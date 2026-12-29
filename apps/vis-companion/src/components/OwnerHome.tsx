@@ -1,9 +1,8 @@
 import { type ComponentProps, useEffect, useState } from 'react';
-import { openSessions } from '../lib/identity-attach';
-import { SharedSpaceChat } from './SharedSpaceChat';
 import type { Call } from '../lib/identity-client';
 import { councilAccess, councilLinks, type Attach } from '../lib/identity-council';
 import { ownerDevices } from '../lib/identity-devices';
+import type { Decide } from '../lib/people-decisions';
 import { invitations, people, projects, projectShare, removePerson } from '../lib/identity-people';
 import { CouncilAttachments } from './CouncilAttachments';
 import { InvitePerson } from './InvitePerson';
@@ -12,7 +11,15 @@ import { ProjectSharing } from './ProjectSharing';
 import { RemoveMember } from './RemoveMember';
 import { Button } from './ui/button';
 
-type Props = { call: Call; machine: string; attach: Attach; signer: () => Promise<WebAssembly.Module> };
+type Props = {
+  call: Call;
+  machine: string;
+  attach: Attach;
+  module: WebAssembly.Module;
+  decide?: Decide;
+  decisionPending?: boolean;
+  lastDecision?: object;
+};
 type Member = {
   human: string;
   name: string;
@@ -50,12 +57,10 @@ async function load({ call, attach }: Pick<Props, 'call' | 'attach'>): Promise<M
 
 /** What the gateway owner manages: people, their read-only projects and Council links. */
 export function OwnerHome(props: Props) {
-  const { call, machine, attach, signer } = props;
+  const { call, machine, attach, module, decide, decisionPending, lastDecision } = props;
   const [invite, setInvite] = useState<ComponentProps<typeof InvitePerson>['access'] | null>(null);
   const [devices, setDevices] = useState<ComponentProps<typeof OwnerDevices>['access'] | null>(null);
-  const [chat, setChat] = useState(false);
   const [round, setRound] = useState(0);
-  const [unopened, setUnopened] = useState<'sessions' | 'devices' | null>(null);
   const [members, setMembers] = useState<Member[] | 'failed'>();
   useEffect(() => {
     let current = true;
@@ -64,30 +69,30 @@ export function OwnerHome(props: Props) {
       () => { if (current) setMembers('failed'); },
     );
     return () => { current = false; };
-  }, [call, attach, round]);
+  }, [call, attach, round, lastDecision]);
   function refresh() {
     setMembers(undefined);
     setRound(round + 1);
   }
-  if (chat) return <SharedSpaceChat onBack={() => setChat(false)} />;
+  function invitePerson() {
+    const access = invitations(call, machine);
+    setInvite(decide ? { ...access, decide: (request, allow) => decide(allow ? 'member approval' : 'member decline',
+      next => invitations(next, machine).decide(request, allow)) } : access);
+  }
+  function manageDevices() {
+    const access = ownerDevices(call, module);
+    setDevices(decide ? { ...access, approve: shown => decide('device approval',
+      next => ownerDevices(next, module).approve(shown)) } : access);
+  }
   if (invite) return <InvitePerson access={invite} onBack={() => { setInvite(null); refresh(); }} />;
-  if (devices) return <OwnerDevices access={devices} onBack={() => setDevices(null)} />;
-  return <main className="mx-auto flex min-w-0 max-w-2xl flex-col gap-(--layout-lg) [overflow-wrap:anywhere]">
-    <h1 className="type-navigation-title"><bdi>{machine}</bdi></h1>
+  if (devices) return <OwnerDevices access={devices} decisionPending={decisionPending} onBack={() => setDevices(null)} />;
+  return <div className="flex min-w-0 flex-col gap-(--layout-lg) [overflow-wrap:anywhere]">
+    <h2 className="type-navigation-title"><bdi>{machine}</bdi></h2>
     <div className="flex flex-wrap gap-(--layout-gap)">
-      <Button nativeClick variant="outline" onClick={() => {
-        setUnopened(null);
-        openSessions().catch(() => setUnopened('sessions'));
-      }}>Open sessions</Button>
-      <Button variant="outline" onClick={() => setChat(true)}>Shared Space chat</Button>
-      <Button nativeClick onClick={() => setInvite(invitations(call, machine))}>Invite person</Button>
-      <Button nativeClick variant="outline" onClick={() => {
-        setUnopened(null);
-        signer().then(module => setDevices(ownerDevices(call, module)), () => setUnopened('devices'));
-      }}>My devices</Button>
+      <Button nativeClick disabled={decisionPending} onClick={invitePerson}>Invite person</Button>
+      <Button nativeClick variant="outline" disabled={decisionPending} onClick={manageDevices}>My devices</Button>
       <Button nativeClick variant="outline" disabled={!members} onClick={refresh}>Refresh</Button>
     </div>
-    {unopened && <output>Could not open {unopened}. Try again.</output>}
     {!members && <output>Loading people…</output>}
     {members === 'failed' && <output>Could not load people. Try Refresh.</output>}
     {Array.isArray(members) && !members.length && <p>No other people yet</p>}
@@ -98,5 +103,5 @@ export function OwnerHome(props: Props) {
         {member.links.map(({ session, access }) => <CouncilAttachments key={session} access={access} />)}
       </section>
     ))}
-  </main>;
+  </div>;
 }

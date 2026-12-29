@@ -3,7 +3,10 @@ import { type ReactNode, type RefObject, useEffect, useEffectEvent, useLayoutEff
 
 import type { GatewayConn, SpeechPrefs, ThemePref, SettingGroup } from '../lib/types';
 import type { Setting } from '../lib/wire.generated';
-import { GatewayClient } from '../lib/gateway';
+import { GatewayClient, normalizeBase } from '../lib/gateway';
+import { pinnedGateway } from '../lib/identity-client';
+import { IDENTITY_HASH, PEOPLE_SETTINGS_HASH } from '../lib/identity-link';
+import { isMemberAt, ROLE } from '../lib/identity-transport';
 import { useBrand } from '../lib/brand';
 import { paintThemePref } from '../lib/theme';
 import {
@@ -60,8 +63,9 @@ import { machineLabel } from '../lib/fleet';
 import { SettingsBandsOpen } from './settings/settings-layout-context';
 import { ConnectionPanel } from './settings/SettingsLayout';
 import { SettingsPage } from './settings/settings-page';
+import { PeopleSettings } from './settings/PeopleSettings';
 
-type Page = 'application' | MachineSection;
+type Page = 'application' | 'people' | MachineSection;
 
 /** A machine's identity across an address change: a URL is a property of it, not it. */
 /** Icon for one settings page in the section list. */
@@ -316,9 +320,10 @@ function useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl }
   // Opening a machine in the list never changes the page beside it.
   const [expandedId, setExpandedId] = useState(providerMachineUrl || machineUrl ? selectedId : undefined);
   const expanded = gateways.find((conn) => machineId(conn) === expandedId);
+  const peopleLink = typeof location !== 'undefined' && location.hash === PEOPLE_SETTINGS_HASH;
   const [requestedPage, setPage] = useState<Page>(() =>
-    providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'application');
-  const [isPageShown, setIsPageShown] = useState(Boolean(providerMachineUrl || machineUrl));
+    peopleLink ? 'people' : providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'application');
+  const [isPageShown, setIsPageShown] = useState(Boolean(peopleLink || providerMachineUrl || machineUrl));
   return {
     selected, setSelectedId, expanded, expandedId, setExpandedId,
     requestedPage, setPage, isPageShown, setIsPageShown,
@@ -413,8 +418,17 @@ function useSettingsDialog({
     health, retry, hiddenMachines, shownMachines,
   } = useMachineCatalogs({ gateways, recovery, contextSession }, selected, expanded, search, needle);
 
-  const offline = selected && health[selected.url]?.state === 'offline' && requestedPage !== 'application';
-  const page = offline || !selected ? 'application' : requestedPage;
+  const hasPeople = typeof location !== 'undefined' && localStorage.getItem(ROLE) === 'owner' &&
+    Boolean(pinnedGateway()) && gateways.some(conn => normalizeBase(conn.url) === location.origin);
+  const memberProjects = typeof location !== 'undefined' && isMemberAt(location.origin) &&
+    gateways.some(conn => normalizeBase(conn.url) === location.origin) && hit('Shared projects and Council') ? (
+      <Button variant="plain" nativeClick className="rail-list-row w-full min-h-10 text-left type-navigation-section mouse:min-h-8"
+        onClick={() => { location.hash = IDENTITY_HASH; location.reload(); }}>Shared projects and Council</Button>
+    ) : null;
+  const peopleFound = hasPeople && hit('People · Invite person · My devices · Sharing');
+  const offline = selected && health[selected.url]?.state === 'offline' && requestedPage !== 'application' && requestedPage !== 'people';
+  const page: Page = requestedPage === 'people' && hasPeople ? 'people'
+    : offline || !selected || requestedPage === 'people' ? 'application' : requestedPage;
 
   const { thinkingSave, appRows } = useThinkingPreferences(gateways, primaryUrl, health, hit, setErr);
   const isEngineShown = hit('Vis on this computer', 'update');
@@ -423,9 +437,9 @@ function useSettingsDialog({
   const isAppFound = Boolean(local.engine && isEngineShown) || appRows.length > 0 || hasAppearance || isDiagnosticsShown;
   const isAppEmpty = Boolean(needle) && !isAppFound;
 
-  const unavailable = selected && page !== 'application' && (failedUrl === selected.url || health[selected.url]?.state === 'auth');
-  const sectionTitle = (id: Page) =>
-    id === 'application' ? 'Application' : sections.find((section) => section.id === id)?.title ?? 'General';
+  const unavailable = selected && page !== 'application' && page !== 'people' && (failedUrl === selected.url || health[selected.url]?.state === 'auth');
+  const sectionTitle = (id: Page) => id === 'application' ? 'Application' : id === 'people' ? 'People'
+    : sections.find((section) => section.id === id)?.title ?? 'General';
   const choose = (next: Page) => {
     setIsAdding(false);
     setPage(next);
@@ -447,7 +461,7 @@ function useSettingsDialog({
         className={cn(
           'rail-list-row w-full min-w-0 text-left transition-colors',
           navigationState,
-          id === 'application'
+          !machine
             ? 'project-row-height type-navigation-section emphasis-regular'
             : 'session-row-height type-navigation-detail emphasis-label',
         )}
@@ -468,7 +482,7 @@ function useSettingsDialog({
     page, isPageShown: isPageShown && !offline, setIsPageShown, setMachineGroups, expandedGroups, failedUrl, setFailedUrl,
     diagOpen, setDiagOpen, health, retry, hiddenMachines, shownMachines, thinkingSave, appRows,
     isEngineShown, hasAppearance, isDiagnosticsShown, isAppEmpty, sectionTitle, navItem,
-    hasIdentity, unavailable, retryCount, setRetryCount,
+    hasIdentity, unavailable, retryCount, setRetryCount, hasPeople, peopleFound, memberProjects,
     openMachine(conn: GatewayConn) {
       setSelectedId(machineId(conn));
       choose('general');
@@ -637,6 +651,8 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
             {machineList}
           </div>
           {navItem('application')}
+          {model.hasPeople && navItem('people')}
+          {model.memberProjects}
         </>
       )}
     </nav>
@@ -739,6 +755,8 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
   return needle ? (
     <SettingsBandsOpen.Provider key="search" value>
       <div className="space-y-(--layout-sm)">
+        {model.peopleFound && model.navItem('people')}
+        {model.memberProjects}
         {shownMachines.length > 0 && (
           <MachineRows
             conns={shownMachines}
@@ -773,7 +791,7 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
   ) : (
     <SettingsBandsOpen.Provider key={page} value>
       <SettingsPage.Provider value={pageHeader}>
-        {page === 'application' || !selected ? application
+        {page === 'people' ? <PeopleSettings /> : page === 'application' || !selected ? application
           : (
             <>
               {showIdentity && <MachineIdentity key={`identity:${selected.url}`} conn={selected}
@@ -800,7 +818,7 @@ function SettingsBreadcrumb({ model, title, showPage }: { model: SettingsDialogM
       )}
       <Text as="p" variant="label" className="flex min-w-0 overflow-hidden whitespace-pre rhythm-row">
         <span className="shrink-0 text-dialog-hint">{'Settings / '}</span>
-        {!needle && !model.isAdding && selected && !model.unavailable && page !== 'application' && (
+        {!needle && !model.isAdding && selected && !model.unavailable && page !== 'application' && page !== 'people' && (
           <>
             <span className="truncate text-dialog-hint">{machineLabel(selected)}</span>
             <span className="shrink-0 text-dialog-hint">{' / '}</span>
@@ -813,12 +831,18 @@ function SettingsBreadcrumb({ model, title, showPage }: { model: SettingsDialogM
 }
 
 export function SettingsDialog(props: SettingsDialogProps) {
+  // A deep link may arrive over another open page or a filtered search.
+  const people = typeof location !== 'undefined' && location.hash === PEOPLE_SETTINGS_HASH;
+  return <SettingsView key={people ? 'people' : 'settings'} {...props} />;
+}
+
+function SettingsView(props: SettingsDialogProps) {
   const model = useSettingsDialog(props);
   const {
     notice, onDismissNotice, onClose, needle, selected, page, isPageShown, health, sectionTitle,
     hasIdentity,
   } = model;
-  const machineAvailable = !selected || page === 'application' || health[selected.url]?.state === 'online' || health[selected.url]?.state === 'auth';
+  const machineAvailable = !selected || page === 'application' || page === 'people' || health[selected.url]?.state === 'online' || health[selected.url]?.state === 'auth';
   const showIdentity = page === 'general' && hasIdentity;
   const showPage = model.isAdding || (isPageShown && (machineAvailable || showIdentity));
   const [actions, setActions] = useState<HTMLDivElement | null>(null);

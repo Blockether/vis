@@ -1,5 +1,4 @@
 import { hidesSession, hidesProject, useRemovals } from './sessions/background-delete';
-import { PeopleButton } from '../components/PeopleButton';
 import { Users } from 'lucide-react';
 import { iconSize } from '@/components/ui/classes';
 import { clientFor } from '../lib/gateway';
@@ -613,7 +612,6 @@ function MachineBar({ view }: { view: SessionsView }) {
   const { retries, retryMachine } = view.retries;
   const { tallies, switcherMachines, selectScope } = view.machineBadges;
   const { showStrip } = view.layout;
-  const picked = switcherMachines.find((machine) => machineKey(machine.conn) === scope);
   // ONE MACHINE SWITCH under the list. The search dialog offers the same choice as a
   // picker (`searchMachine`), because a search asks the machine the switch has picked.
   const machineSwitch = (
@@ -661,7 +659,6 @@ function MachineBar({ view }: { view: SessionsView }) {
             {creating.label}
           </span>
         )}
-        {picked && <PeopleButton url={picked.conn.url} />}
         {machineActions}
       </div>
     </div>

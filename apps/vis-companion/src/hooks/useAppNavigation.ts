@@ -4,6 +4,7 @@ import type { GatewayConn } from '../lib/types';
 import type { SettingLevel } from '../lib/wire.generated';
 import { nextOpenTarget, type OpenTarget } from '../lib/open-session';
 import { GatewayClient, normalizeBase } from '../lib/gateway';
+import { PEOPLE_SETTINGS_HASH } from '../lib/identity-link';
 import type { TranscriptHit } from '../lib/transcript-hit';
 import {
   forgetOpenSession,
@@ -79,11 +80,15 @@ function sessionRoot(origin: Parameters<typeof projectPath>[0]) {
 function useAppSettings(openTarget: OpenTarget | null) {
   const [settingsDestination, setSettingsDestination] = useState<{
     machines?: boolean;
+    people?: boolean;
     providerMachineUrl?: string;
     /** The provider row that machine settings focus, from a Sign in button (#406). */
     providerId?: string;
     machineUrl?: string;
   } | null>(null);
+  const applySettingsRoute = useCallback((hash: string) => {
+    setSettingsDestination(current => hash === PEOPLE_SETTINGS_HASH ? { people: true } : current?.people ? null : current);
+  }, []);
   // Settings of one project, group or session that another settings dialog opened (#373).
   const [scopedSettings, setScopedSettings] = useState<{
     client: GatewayClient;
@@ -109,7 +114,7 @@ function useAppSettings(openTarget: OpenTarget | null) {
   }, []);
   return {
     settingsDestination, setSettingsDestination, scopedSettings, setScopedSettings,
-    openSettings, openMachineSettings, openProviderSettings, openScopedSettings,
+    openSettings, openMachineSettings, openProviderSettings, openScopedSettings, applySettingsRoute,
   };
 }
 
@@ -189,6 +194,8 @@ function useHashRoute(
   spaceId: string | null,
   openSpace: (id: string) => void,
   fromShare: boolean,
+  peopleSettingsOpen: boolean,
+  applySettingsRoute: (hash: string) => void,
 ) {
   const [routeApplied, setRouteApplied] = useState(false);
   // Hash routing: a session is a shareable URL (#/s/<sid>?gw=<gateway-url>).
@@ -197,6 +204,7 @@ function useHashRoute(
   // locally (its bearer token is never in the link).
   const applyRoute = useCallback(
     (hash: string) => {
+      applySettingsRoute(hash);
       const route = parseRoute(hash);
       if (route.name === 'space') return openSpace(route.id);
       if (route.name === 'session') {
@@ -209,7 +217,7 @@ function useHashRoute(
       }
       setOpenTarget(null);
     },
-    [conns, active, openGatewaySession, openSpace, setOpenTarget],
+    [conns, active, openGatewaySession, openSpace, setOpenTarget, applySettingsRoute],
   );
 
   // Apply the initial hash once connections are loaded, then track hashchange.
@@ -266,7 +274,7 @@ function useHashRoute(
     const gwId = conns.find((c) => c.url === openTarget?.conn.url)?.id ?? openTarget?.conn.id;
     const desired = openTarget
       ? sessionHash(openTarget.sid, gwId)
-      : spaceId ? `#/space/${spaceId}` : '#/';
+      : spaceId ? `#/space/${spaceId}` : peopleSettingsOpen ? PEOPLE_SETTINGS_HASH : '#/';
     const current = window.location.hash || '#/';
     if (current === desired) return;
     // Opening a session is this app's ONE forward navigation, so it is the one
@@ -286,7 +294,7 @@ function useHashRoute(
       return;
     }
     if (isOpening) pushedSessionRef.current = true;
-  }, [openTarget, spaceId, ready, routeApplied, conns, fromShare]);
+  }, [openTarget, spaceId, ready, routeApplied, conns, fromShare, peopleSettingsOpen]);
 
   // Leaving a session is a history STEP, not a state reset: entering pushed an
   // entry, so popping it is what keeps the address bar, the back gesture and the
@@ -437,6 +445,7 @@ export function useAppNavigation(launch: WebLaunch | null, dictation: Dictation 
   }, [closeOverlays]);
   const { routeApplied, leaveSession } = useHashRoute(
     gateways, openTarget, setOpenTarget, openGatewaySession, spaceId, openSpace, space?.through !== undefined,
+    settingsDestination?.people === true, settings.applySettingsRoute,
   );
   const { active, primary, conns, setOffline, setActive, addConnection } = gateways;
   // The share still owed a session. The SHELL holds it because the list is the

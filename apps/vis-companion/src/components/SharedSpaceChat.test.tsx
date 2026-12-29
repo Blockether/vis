@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { useState } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PIN, READER, ROLE } from '../lib/identity-transport';
@@ -10,8 +11,17 @@ let listSharedSpaces: typeof import('../lib/identity-chat').listSharedSpaces;
 let SessionAttachments: typeof import('./SessionAttachments').SessionAttachments;
 let OpenSharedSpace: typeof import('./pending-space-share').OpenSharedSpace;
 let SpaceConversation: typeof import('./SharedSpaceChat').SpaceConversation;
-let SharedSpaceChat: typeof import('./SharedSpaceChat').SharedSpaceChat;
-let MemberHome: typeof import('./MemberHome').MemberHome;
+let useSharedSpaces: typeof import('../lib/use-shared-spaces').useSharedSpaces;
+
+// Exercise the production list hook and transcript together. App.sharedSpaces covers navigation.
+function RoomList() {
+  const [id, select] = useState<string>();
+  const { spaces, refresh, checking, generation } = useSharedSpaces(true, Boolean(id));
+  const room = Array.isArray(spaces) && spaces.find(item => item.id === id);
+  if (room) return <SpaceConversation key={room.id} space={room} checking={checking} retryAccess={refresh} generation={generation} />;
+  return Array.isArray(spaces) && spaces.length ? spaces.map(item =>
+    <button key={item.id} onClick={() => select(item.id)}>{item.name}</button>) : <p>No Shared Spaces.</p>;
+}
 let offered: string;
 
 const session = 'bob-private-session';
@@ -28,8 +38,8 @@ const click = (name: string) => fireEvent.click(button(name));
 beforeEach(async () => {
   // A new tab has no cached login or channel from the previous test.
   vi.resetModules();
-  [{ GatewayClient }, { listSharedSpaces }, { SessionAttachments }, { SharedSpaceChat, SpaceConversation }, { OpenSharedSpace }, { MemberHome }] = await Promise.all([
-    import('../lib/gateway'), import('../lib/identity-chat'), import('./SessionAttachments'), import('./SharedSpaceChat'), import('./pending-space-share'), import('./MemberHome'),
+  [{ GatewayClient }, { listSharedSpaces }, { SessionAttachments }, { SpaceConversation }, { OpenSharedSpace }, { useSharedSpaces }] = await Promise.all([
+    import('../lib/gateway'), import('../lib/identity-chat'), import('./SessionAttachments'), import('./SharedSpaceChat'), import('./pending-space-share'), import('../lib/use-shared-spaces'),
   ]);
   offered = credential;
   // The other signed-in browser tab hands over its current login. No keys or own modules are mocked.
@@ -289,12 +299,7 @@ it.each([403, 200])('clears the read-only preview on withdrawal (%i) and refresh
     }
   });
   server.answer({ identitySession: { human: [] } });
-  render(<MemberHome call={async operation => {
-    if (operation === 'personal') return { id: 'personal', total: 0, sessions: [] };
-    if (operation === 'projects') return { projects: [] };
-    throw new Error('Unexpected request');
-  }} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Shared Space chat' }));
+  render(<RoomList />);
   fireEvent.click(await screen.findByRole('button', { name: 'Read only' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Preview memo.txt' }));
   expect(await screen.findByText('<b>hi</b')).toBeVisible();
@@ -331,7 +336,7 @@ it('confirms withdrawal, keeps the trace, and discards a late open response', as
       default: throw new Error('Unexpected request');
     }
   });
-  render(<SharedSpaceChat onBack={() => {}} />);
+  render(<RoomList />);
   fireEvent.click(await screen.findByRole('button', { name: 'Team room' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Download memo.txt' }));
   click('Withdraw…');
@@ -352,7 +357,7 @@ it('shows a direct Space invitation in open chat and file pickers when Bob retur
     if (params.action === 'list') return { spaces: shared ? [scope] : [] };
     throw new Error('Unexpected request');
   });
-  render(<SharedSpaceChat onBack={() => {}} />);
+  render(<RoomList />);
   await screen.findByText('No Shared Spaces.');
   await openShare();
   await screen.findByText('No Shared Spaces where you can share a file.');
@@ -374,7 +379,7 @@ const people = [
 const chatPage = (messages: object[], more = false) => ({ messages, more, people, audience: 'reviewed' });
 
 async function openTeamChat() {
-  render(<SharedSpaceChat onBack={() => {}} />);
+  render(<RoomList />);
   fireEvent.click(await screen.findByRole('button', { name: 'Team room' }));
   return screen.findByRole('textbox', { name: 'Message' });
 }
@@ -581,7 +586,7 @@ it('aborts the older history before rendering the confirmed withdrawal', async (
 // Production room list. Please keep names private during renewal.
 it('hides room names while renewing a refused list', async () => {
   const server = gateway(() => ({ spaces: [scope] }));
-  render(<SharedSpaceChat onBack={() => {}} />);
+  render(<RoomList />);
   await screen.findByRole('button', { name: 'Team room' });
   server.answer({ identitySession: () => new Promise<Response>(() => {}), identityChat: () => reply(403) });
   fireEvent(window, new Event('online'));
@@ -626,6 +631,226 @@ it('replaces a stalled list probe on reconnect without losing the draft', async 
   expect(input).toHaveValue('Draft');
 });
 
+// Production composer. A pasted replacement is not a chosen person.
+it('drops an ID when deletion joins parts of two labels', async () => {
+  const server = gateway(({ params }) => {
+    if (params.action === 'list') return { spaces: [scope] };
+    if (params.action === 'write') return { id: 1 };
+    return chatPage([]);
+  });
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: '@' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
+  fireEvent.input(input, { inputType: 'insertText', target: { value: '@Alice @Alice' } });
+  fireEvent.input(input, { inputType: 'deleteContentBackward', target: { value: '@Alice', selectionStart: 1, selectionEnd: 1 } });
+  click('Send message');
+  await act(async () => {});
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body).toMatchObject({ mentions: [] });
+});
+
+it.each([false, true])('respects paste over a mention and undo (%s)', async undoPaste => {
+  const server = gateway(({ params }) => {
+    if (params.action === 'list') return { spaces: [scope] };
+    if (params.action === 'write') return { id: 1 };
+    return chatPage([]);
+  });
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: '@' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
+  if (!(input instanceof HTMLTextAreaElement)) throw new Error('Expected composer');
+  input.setSelectionRange(0, 7);
+  fireEvent.paste(input, { clipboardData: { getData: () => '@Alice' } });
+  fireEvent.input(input, { inputType: 'insertFromPaste', target: { value: '@Alice' } });
+  if (undoPaste) fireEvent.input(input, { inputType: 'historyUndo', target: { value: '@Alice ' } });
+  click('Send message');
+  await act(async () => {});
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)
+    .toMatchObject({ mentions: undoPaste ? ['alice'] : [] });
+});
+
+// Production composer. Please keep pasted text distinct from a selection.
+it.each([false, true])('tracks the original mention across identical edits (undo: %s)', async restore => {
+  const server = gateway(({ params }) => {
+    if (params.action === 'list') return { spaces: [scope] };
+    if (params.action === 'write') return { id: 1 };
+    return chatPage([]);
+  });
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: '@' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
+  fireEvent.input(input, { inputType: 'insertFromPaste', target: { value: '@Alice @Alice ', selectionStart: 7, selectionEnd: 7 } });
+  fireEvent.input(input, { inputType: 'deleteContentBackward', target: { value: '@Alice ', selectionStart: 7, selectionEnd: 7 } });
+  if (restore) {
+    fireEvent.input(input, { inputType: 'historyUndo', target: { value: '@Alice @Alice ' } });
+    fireEvent.input(input, { inputType: 'historyUndo', target: { value: '@Alice ' } });
+  }
+  click('Send message');
+  await act(async () => {});
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body).toMatchObject({ mentions: restore ? ['alice'] : [] });
+});
+
+// Production composer. Keep replacement text separate from a selected mention.
+it('drops the ID when a replacement overwrites the selected label', async () => {
+  const server = gateway(({ params }) => {
+    if (params.action === 'list') return { spaces: [scope] };
+    if (params.action === 'write') return { id: 1 };
+    return chatPage([]);
+  });
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: '@' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
+  if (!(input instanceof HTMLTextAreaElement)) throw new Error('Expected composer');
+  input.setSelectionRange(0, 7);
+  fireEvent(input, new InputEvent('beforeinput', { bubbles: true, inputType: 'insertReplacementText', data: '@Alice!' }));
+  fireEvent.input(input, { inputType: 'insertReplacementText', data: '@Alice!', target: { value: '@Alice!' } });
+  click('Send message');
+  await act(async () => {});
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body).toMatchObject({ mentions: [] });
+});
+
+// Production rendering. Please keep Markdown in participant labels literal.
+it('shows a mention as the exact participant label, not a Markdown link', async () => {
+  const name = '[Alice](https://example.com)';
+  gateway(({ params }) => params.action === 'list' ? { spaces: [scope] }
+    : chatPage([{ ...sender, text: `Hello @${name}`, mentions: [name] }]));
+  await openTeamChat();
+  expect(screen.getByText(`@${name}`, { selector: 'bdi' })).toBeVisible();
+  expect(screen.queryByRole('link')).toBeNull();
+});
+
+it('preserves Markdown outside a selected mention', async () => {
+  gateway(({ params }) => params.action === 'list' ? { spaces: [scope] }
+    : chatPage([{ ...sender, text: '**Release ready** @Alice', mentions: ['Alice'] }]));
+  await openTeamChat();
+  expect(screen.getByText('Release ready', { selector: 'strong' })).toBeVisible();
+});
+
+it('keeps the recipient visible inside a Markdown destination', async () => {
+  gateway(({ params }) => params.action === 'list' ? { spaces: [scope] }
+    : chatPage([{ ...sender, text: '[docs](https://example.com/@Alice)', mentions: ['Alice'] }]));
+  await openTeamChat();
+  expect(screen.getByRole('region', { name: 'Transcript' })).toHaveTextContent('@Alice');
+});
+
+// Production composer. Please keep edited identifiers distinct from selected people.
+it.each(['@Alice_Bob', 'Bob_@Alice', '@Alice.Bob', '@Alice@example.com'])('drops the selected ID after editing to %s', async value => {
+  const server = gateway(({ params }) => {
+    if (params.action === 'list') return { spaces: [scope] };
+    if (params.action === 'write') return { id: 1 };
+    return chatPage([]);
+  });
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: '@' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
+  fireEvent.change(input, { target: { value } });
+  click('Send message');
+  await act(async () => {});
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body).toMatchObject({ mentions: [] });
+});
+
+// Production composer. Please keep identical labels distinguishable.
+it('disambiguates identical participant labels before selection', async () => {
+  const server = gateway(({ params }) => {
+    if (params.action === 'list') return { spaces: [scope] };
+    if (params.action === 'write') return { id: 1 };
+    return { ...chatPage([]), people: [...people, { id: 'alice2', name: 'Alice', mine: false }] };
+  });
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: '@' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice · alice2' }));
+  click('Send message');
+  await act(async () => {});
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)
+    .toMatchObject({ text: '@Alice · alice2 ', mentions: ['alice2'] });
+});
+
+// Production composer. Please keep overlapping display names covered.
+it('keeps the selected person when the following word completes another name', async () => {
+  const server = gateway(({ params }) => {
+    if (params.action === 'list') return { spaces: [scope] };
+    if (params.action === 'write') return { id: 1 };
+    return { ...chatPage([]), people: [...people, { id: 'alice2', name: 'Alice Lee', mine: false }] };
+  });
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: '@' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
+  fireEvent.change(input, { target: { value: '@Alice Lee', selectionStart: 2, selectionEnd: 2 } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
+  expect(input).toHaveValue('@Alice Lee');
+  fireEvent.change(input, { target: { value: '@' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice Lee' }));
+  fireEvent.change(input, { target: { value: '@' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
+  fireEvent.change(input, { target: { value: '@Alice Lee' } });
+  click('Send message');
+  await act(async () => {});
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)
+    .toMatchObject({ mentions: ['alice'] });
+});
+
+it('sends only the longer mention when it replaces its prefix', async () => {
+  const server = gateway(({ params }) => {
+    if (params.action === 'list') return { spaces: [scope] };
+    if (params.action === 'write') return { id: 1 };
+    return { ...chatPage([]), people: [...people, { id: 'alice2', name: 'Alice Lee', mine: false }] };
+  });
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: '@' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
+  fireEvent.change(input, { target: { value: '@Alice!', selectionStart: 2, selectionEnd: 2 } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice Lee' }));
+  click('Send message');
+  await act(async () => {});
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)
+    .toMatchObject({ text: '@Alice Lee!', mentions: ['alice2'] });
+});
+
+// Production Space composer. Please keep keyboard selection and removal covered.
+it('suggests the whole room except me and sends only mentions left in the text', async () => {
+  const server = gateway(({ params }) => {
+    if (params.action === 'list') return { spaces: [scope] };
+    if (params.action === 'write') return { id: 1 };
+    return { ...chatPage([]), people: [...people, { id: 'eve', name: 'Eve Lee · 9876', mine: false }] };
+  });
+  const input = await openTeamChat();
+  const type = (value: string) => fireEvent.change(input, { target: { value } });
+  fireEvent.change(input, { target: { value: 'Hello @world', selectionStart: 7, selectionEnd: 7 } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
+  expect(input).toHaveValue('Hello @Alice world');
+  fireEvent.change(input, { target: { value: '@Ali.com', selectionStart: 4, selectionEnd: 4 } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
+  expect(input).toHaveValue('@Alice .com');
+  fireEvent.change(input, { target: { value: '@Alice!', selectionStart: 3, selectionEnd: 3 } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(input).toHaveValue('@Alice!');
+  fireEvent.change(input, { target: { value: '(@Alice)!', selectionStart: 2, selectionEnd: 2 } });
+  fireEvent.click(screen.getByRole('option', { name: 'Eve Lee · 9876' }));
+  expect(input).toHaveValue('(@Eve Lee · 9876)!');
+  fireEvent.change(input, { target: { value: '@Alice!', selectionStart: 1, selectionEnd: 1 } });
+  fireEvent.click(screen.getByRole('option', { name: 'Eve Lee · 9876' }));
+  expect(input).toHaveValue('@Eve Lee · 9876!');
+  type('@Eve L');
+  expect(screen.getByRole('option', { name: 'Eve Lee · 9876' })).toBeVisible();
+  type('me@example.org');
+  expect(screen.queryByRole('listbox')).toBeNull();
+  type('@');
+  expect(screen.getAllByRole('option').map(row => row.textContent)).toEqual(['Alice', 'Eve Lee · 9876']);
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(input).toHaveValue('@Eve Lee · 9876 ');
+  type('@Eve Lee · 9876 @AL');
+  expect(screen.getAllByRole('option')).toHaveLength(1);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  type('@Alice ');
+  type('Hey **@Alice ');
+  type('Hey **@Alice**!');
+  type('Hey ****!');
+  fireEvent.input(input, { target: { value: 'Hey **@Alice**!' }, inputType: 'historyUndo' });
+  click('Send message');
+  await vi.waitFor(() => expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)
+    .toMatchObject({ text: 'Hey **@Alice**!', mentions: ['alice'] }));
+});
+
 it('writes plain text with selected participants and reuses the request on an unknown outcome', async () => {
   let writes = 0;
   const server = gateway(({ params }) => {
@@ -638,9 +863,8 @@ it('writes plain text with selected participants and reuses the request on an un
     }
   });
   const input = await openTeamChat();
-  fireEvent.change(input, { target: { value: '<b>Hi</b>\nBye' } });
-  click('Add @mentions');
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Alice' }));
+  fireEvent.change(input, { target: { value: '<b>Hi</b>\nBye @al' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
   click('Send message');
   expect(await screen.findByRole('alert')).toHaveTextContent('delivery is unknown');
   expect(input).toBeDisabled();
@@ -652,7 +876,7 @@ it('writes plain text with selected participants and reuses the request on an un
   expect(screen.getByText('You')).toBeVisible();
   expect(screen.queryByText('File withdrawn')).toBeNull();
   const [first, retry] = server.to('identityChat').filter(call => call.params.action === 'write');
-  expect(first?.body).toEqual({ space: 'team', text: '<b>Hi</b>\nBye', mentions: ['alice'],
+  expect(first?.body).toEqual({ space: 'team', text: '<b>Hi</b>\nBye @Alice ', mentions: ['alice'],
     audience: 'reviewed', request: expect.stringMatching(/^[\da-f-]{36}$/) });
   expect(retry?.body).toEqual(first?.body);
   expect(input).toHaveValue('');
@@ -670,17 +894,20 @@ it('blocks a draft on audience change until the new audience is reviewed, then a
     }
   });
   const input = await openTeamChat();
-  fireEvent.change(input, { target: { value: 'Hello' } });
-  click('Add @mentions');
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Alice' }));
+  fireEvent.change(input, { target: { value: 'Hello @' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
   changed = true;
   fireEvent(window, new Event('online'));
   expect(await screen.findByRole('alert')).toHaveTextContent('The audience changed');
   expect(button('Send message')).toBeDisabled();
   expect(server.to('identityChat').some(call => call.params.action === 'write')).toBe(false);
   click('Use this audience');
-  expect(screen.queryByRole('checkbox', { name: 'Alice' })).toBeNull();
-  expect(screen.getByRole('checkbox', { name: 'Eve' })).not.toBeChecked();
+  expect(button('Send message')).toBeDisabled();
+  expect(input).toHaveValue('Hello @Alice ');
+  fireEvent.change(input, { target: { value: 'Hello @' } });
+  expect(screen.queryByRole('option', { name: 'Alice' })).toBeNull();
+  expect(screen.getByRole('option', { name: 'Eve' })).toBeVisible();
+  fireEvent.change(input, { target: { value: 'Hello' } });
   click('Send message');
   await act(async () => {});
   expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)

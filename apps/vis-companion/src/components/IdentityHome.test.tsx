@@ -9,15 +9,15 @@ const client = vi.hoisted(() => ({
   Refused: class Refused extends Error {},
 }));
 vi.mock('../lib/identity-client', () => client);
-vi.mock('./OwnerHome', () => ({ OwnerHome: () => <p>Owner page</p> }));
+const openPeopleSettings = vi.hoisted(() => vi.fn(async (_signal: AbortSignal) => {}));
+vi.mock('../lib/identity-attach', () => ({ openPeopleSettings }));
 vi.mock('./MemberHome', () => ({ MemberHome: ({ guest }: { guest: boolean }) => <p>{guest ? 'Guest' : 'Member'} page</p> }));
 import { IdentityHome } from './IdentityHome';
 
 const signer = vi.fn(async () => ({}) as WebAssembly.Module);
-const attach = vi.fn(async () => 'added' as const);
 const call = vi.fn(async (operation: string, _body: object): Promise<unknown> =>
   operation === 'people' ? { people: [] } : {});
-const show = () => render(<IdentityHome signer={signer} attach={attach} />);
+const show = () => render(<IdentityHome signer={signer} />);
 const link = `vis://owner/${'ab'.repeat(32)}#${'cd'.repeat(32)}`;
 
 beforeEach(() => {
@@ -26,9 +26,10 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.resetAllMocks(); call.mockImplementation(async operation => operation === 'people' ? { people: [] } : {}); });
 
-it('opens the owner page only when the gateway lists people', async () => {
+it('hands off to People Settings only when the gateway lists people', async () => {
   show();
-  expect(await screen.findByText('Owner page')).toBeVisible();
+  expect(await screen.findByText('Opening People settings…')).toBeVisible();
+  expect(openPeopleSettings).toHaveBeenCalledOnce();
   expect(screen.queryByText('Member page')).toBeNull();
   expect(client.saveRole.mock.calls).toEqual([['owner']]);
 });
@@ -73,7 +74,7 @@ it.each([
   expect(screen.queryByText('Member page')).toBeNull();
   call.mockImplementation(async () => ({ people: [] }));
   fireEvent.click(retry);
-  expect(await screen.findByText('Owner page')).toBeVisible();
+  expect(await screen.findByText('Opening People settings…')).toBeVisible();
 });
 
 it('claims with a pasted link and clears it from the page', async () => {
@@ -84,7 +85,7 @@ it('claims with a pasted link and clears it from the page', async () => {
   expect(client.signIn).not.toHaveBeenCalled();
   fireEvent.change(field, { target: { value: ` ${link} ` } });
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-  expect(await screen.findByText('Owner page')).toBeVisible();
+  expect(await screen.findByText('Opening People settings…')).toBeVisible();
   expect(client.claimGateway.mock.calls[0][1]).toBe(link);
   expect(client.joinGateway).not.toHaveBeenCalled();
 });
@@ -104,7 +105,7 @@ it('keeps the cause of a failed link private', async () => {
 it('follows an invitation from the address once, also for a browser that is signed in', async () => {
   client.joinGateway.mockResolvedValue(null);
   const invitation = `vis://invite/person/${'ab'.repeat(32)}#${'cd'.repeat(32)}`;
-  render(<IdentityHome signer={signer} attach={attach} invite={invitation} />);
+  render(<IdentityHome signer={signer} invite={invitation} />);
   expect(await screen.findByText('Could not use this link. Ask for a new one.')).toBeVisible();
   expect(client.joinGateway.mock.calls.map(args => args[1])).toEqual([invitation]);
   expect(client.signIn).not.toHaveBeenCalled();
@@ -112,11 +113,11 @@ it('follows an invitation from the address once, also for a browser that is sign
 
 it('claims with an owner link from the address only after Continue', async () => {
   client.pinnedGateway.mockReturnValueOnce(null);
-  render(<IdentityHome signer={signer} attach={attach} invite={link} />);
+  render(<IdentityHome signer={signer} invite={link} />);
   expect(await screen.findByLabelText('Owner link or invitation')).toHaveValue(link);
   expect(client.claimGateway).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-  expect(await screen.findByText('Owner page')).toBeVisible();
+  expect(await screen.findByText('Opening People settings…')).toBeVisible();
   expect(client.claimGateway.mock.calls.map(args => args[1])).toEqual([link]);
 });
 
@@ -131,31 +132,31 @@ it('adds this device only after a click and shows the number until the approval'
     client.pinnedGateway.mockReturnValue(new Uint8Array(32));
     return { number: '042137', endsAt: 0, approved };
   });
-  render(<IdentityHome signer={signer} attach={attach} invite={deviceLink} />);
+  render(<IdentityHome signer={signer} invite={deviceLink} />);
   const add = await screen.findByRole('button', { name: 'Add this device' });
   expect(client.addDevice).not.toHaveBeenCalled();
   expect(client.signIn).not.toHaveBeenCalled();
   fireEvent.click(add);
   expect(await screen.findByLabelText('Number')).toHaveTextContent('042137');
   expect(client.addDevice.mock.calls[0][1]).toBe('ab'.repeat(32));
-  expect(screen.queryByText('Owner page')).toBeNull();
+  expect(screen.queryByText('Opening People settings…')).toBeNull();
   approve();
-  expect(await screen.findByText('Owner page')).toBeVisible();
+  expect(await screen.findByText('Opening People settings…')).toBeVisible();
 });
 
 it('opens nothing when the owner does not approve the device', async () => {
   client.pinnedGateway.mockReturnValue(null);
   client.addDevice.mockResolvedValue({ number: '042137', endsAt: 0, approved: async () => { throw new client.Refused(); } });
-  render(<IdentityHome signer={signer} attach={attach} invite={deviceLink} />);
+  render(<IdentityHome signer={signer} invite={deviceLink} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Add this device' }));
   expect(await screen.findByText('Could not use this link. Ask for a new one.')).toBeVisible();
   expect(client.signIn).not.toHaveBeenCalled();
-  expect(screen.queryByText('Owner page')).toBeNull();
+  expect(screen.queryByText('Opening People settings…')).toBeNull();
 });
 
 it('sends no code of another address to this gateway', async () => {
   client.pinnedGateway.mockReturnValue(null);
-  render(<IdentityHome signer={signer} attach={attach} />);
+  render(<IdentityHome signer={signer} />);
   const field = await screen.findByLabelText('Owner link or invitation');
   fireEvent.change(field, { target: { value: deviceLink } });
   fireEvent.submit(field);

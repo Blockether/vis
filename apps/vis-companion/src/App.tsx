@@ -618,10 +618,10 @@ function SessionStack({
   );
 }
 
-function SpacePane({ sessions, navigation }: { sessions: AppNavigation; navigation: React.ReactNode }) {
+function SpacePane({ sessions, navigation, canSplit }: { sessions: AppNavigation; navigation: React.ReactNode; canSplit: boolean }) {
   const { sharedSpaces, spaceId, refreshSpaces } = sessions;
   const space = Array.isArray(sharedSpaces) && sharedSpaces.find(item => item.id === spaceId);
-  return <div className="flex h-full min-w-0 flex-1 flex-col">
+  return <div className={`flex flex-col ${canSplit ? DESK_PANE_CLASS : PHONE_PANE_CLASS}`}>
     <div data-window-band className="flex h-[var(--rail-band)] shrink-0 items-center">{navigation}</div>
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto edge-start edge-end pb-(--layout-safe-bottom-plus-md)">
       {sessions.through !== undefined && <p role="status">File shared.</p>}
@@ -654,7 +654,7 @@ function SessionWorkspace({ state, layout, stack }: { state: ShellState; layout:
       {canSplit && shellView === 'sessions' && (
         <EmptyPane navigation={navigation} />
       )}
-      {layout.spaceOpen && shellView === 'session' && <SpacePane sessions={sessions} navigation={navigation} />}
+      {layout.spaceOpen && shellView === 'session' && <SpacePane sessions={sessions} navigation={navigation} canSplit={canSplit} />}
       <OpenSharedSpace.Provider value={(space, through) => {
         sessions.openSpace(space.id, through);
         void sessions.refreshSpaces();

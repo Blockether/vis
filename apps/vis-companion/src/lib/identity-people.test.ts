@@ -3,7 +3,7 @@ import { captureGatewayTime } from './identity-client-clock';
 import type { Call } from './identity-client';
 
 import {
-  createPersonalSession, invitations, people, personal, personalHistory, projectHistory, projects,
+  invitations, people, personal, personalHistory, projectHistory, projects,
   projectSessions, projectShare, removePerson,
 } from './identity-people';
 
@@ -97,9 +97,8 @@ it('reads every page of Personal and refuses a list that changed', async () => {
   }
 });
 
-it('creates and opens a Personal session', async () => {
-  const call = answers({ session: 's' }, { title: 'Report review', messages: [] });
-  expect(await createPersonalSession(call, 'p')).toBe('s');
+it('opens a Personal session', async () => {
+  const call = answers({ title: 'Report review', messages: [] });
   expect(await personalHistory(call, 'p', 's')).toEqual({ title: 'Report review', messages: [] });
   expect(call).toHaveBeenLastCalledWith('personal/history', { project: 'p', session: 's' });
 });

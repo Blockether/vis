@@ -4,10 +4,8 @@ import {
   type SharedFile, type SharedSpace, type SpaceAudience, type SpaceMessage, type SpaceWrite,
 } from '../lib/identity-chat';
 import { randomUuid } from '../lib/uuid';
-import { useSharedSpaces } from '../lib/use-shared-spaces';
 import { AttachmentFileActions } from './AttachmentFileActions';
 import { Button } from './ui/button';
-import { Checkbox } from './ui/checkbox';
 import { SharedTranscriptMessage } from './ChatContent';
 import { transcriptColumnClass } from './transcript-column';
 import { TRANSCRIPT_SCROLLER_CLASS } from './transcript-layout';
@@ -16,37 +14,6 @@ import { Textarea } from './ui/textarea';
 const CHAT_REFRESH_MS = 10_000;
 const MESSAGE_LIMIT = 4_096;
 const MENTION_LIMIT = 32;
-export function SharedSpaceChat({ onBack }: { onBack: () => void }) {
-  return <section aria-label="Shared Space chat" className="mx-auto flex h-[85dvh] min-w-0 max-w-6xl flex-col gap-(--layout-sm)">
-    <Button className="self-start" variant="ghost" onClick={onBack}>Back to workspace</Button>
-    <SpacePicker />
-  </section>;
-}
-
-function SpacePicker() {
-  const [id, setSelected] = useState<string>();
-  const { spaces, refresh, checking, generation } = useSharedSpaces(true, Boolean(id));
-  const selected = Array.isArray(spaces) ? spaces.find(space => space.id === id) : undefined;
-  if (id && !selected) {
-    setSelected(undefined);
-  }
-  if (selected) return <>
-    <Button variant="ghost" onClick={() => setSelected(undefined)}>Back to Shared Spaces</Button>
-    <SpaceConversation key={selected.id} space={selected} checking={checking} retryAccess={refresh} generation={generation} />
-  </>;
-  if (!spaces) return <p role="status">Loading Shared Spaces…</p>;
-  if (spaces === 'failed') return <>
-    <p role="alert">Could not load Shared Spaces.</p>
-    <Button variant="outline" onClick={refresh}>Try again</Button>
-  </>;
-  if (!spaces.length) return <p>No Shared Spaces.</p>;
-  return <nav aria-label="Shared Spaces"><ul className="divide-y divide-edge">
-    {spaces.map(space => <li key={space.id}>
-      <Button variant="ghost" onClick={() => setSelected(space.id)}><bdi>{space.name}</bdi></Button>
-    </li>)}
-  </ul></nav>;
-}
-
 type History = SpaceAudience & { generation: number; messages: SpaceMessage[]; more: boolean };
 
 export function SpaceConversation({ space, through, checking = false, retryAccess, generation = 0 }: {
@@ -236,6 +203,25 @@ export function SpaceConversation({ space, through, checking = false, retryAcces
   </section>;
 }
 
+type Mention = SpaceAudience['people'][number] & { at: number };
+
+function continuesName(tail: string) {
+  return /^(?:[\p{L}\p{M}\p{N}_@-]|[.'’+][\p{L}\p{M}\p{N}_])/u.test(tail);
+}
+
+function mentionAt(text: string, name: string, at: number) {
+  return at >= 0 && text.startsWith(`@${name}`, at) && !/[\p{L}\p{M}\p{N}_@]$/u.test(text.slice(0, at))
+    && !continuesName(text.slice(at + name.length + 1));
+}
+
+function hasMention(text: string, name: string) {
+  const label = `@${name}`;
+  for (let at = text.indexOf(label); at >= 0; at = text.indexOf(label, at + 1)) {
+    if (mentionAt(text, name, at)) return true;
+  }
+  return false;
+}
+
 function MessageComposer({ space, members, loading, refresh, onRefusal }: {
   onRefusal: () => void;
   space: string;
@@ -244,28 +230,123 @@ function MessageComposer({ space, members, loading, refresh, onRefusal }: {
   refresh: (through?: number) => void;
 }) {
   const [draft, setDraft] = useState('');
-  const [mentions, setMentions] = useState<string[]>([]);
+  const [selected, setSelected] = useState<Mention[]>([]);
+  const undo = useRef<{ text: string; selected: Mention[] }[]>([]);
+  const redo = useRef<{ text: string; selected: Mention[] }[]>([]);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const pasted = useRef<{ start: number; end: number } | undefined>(undefined);
+  const [caret, setCaret] = useState<number>();
+  const [activeIndex, setActiveIndex] = useState(0);
   const [reviewed, setReviewed] = useState<string>();
-  const [picker, setPicker] = useState(false);
   const [refused, setRefused] = useState(false);
   const [pending, setPending] = useState<SpaceWrite>();
   const [sending, setSending] = useState(false);
   const active = useRef<AbortController | null>(null);
   const pickerId = useId();
   const audience = members?.audience;
-  const others = members?.people.filter(person => !person.mine) ?? [];
+  const participants = members?.people ?? [];
+  const others = participants.filter(person => !person.mine).map(person =>
+    participants.some(other => other.id !== person.id && other.name === person.name)
+      ? { ...person, name: `${person.name} · ${person.id}` } : person);
   const changed = Boolean(audience && reviewed && audience !== reviewed);
+  const mentions = [...new Set(selected.map(person => person.id))];
+  const query = caret === undefined ? undefined : /(?:^|[^\p{L}\p{M}\p{N}_@])@([^@\r\n]*)$/u.exec(draft.slice(0, caret))?.[1];
+  const suggestions = query === undefined || changed || refused || pending || sending ? [] :
+    others.filter(person => person.name.toLowerCase().includes(query.toLowerCase()));
+  const index = activeIndex < suggestions.length ? activeIndex : 0;
   const count = [...draft].length;
-  const canSend = Boolean(audience && !loading && !changed && !refused && !sending && draft.trim() && count <= MESSAGE_LIMIT);
+
+  function editDraft(text: string, position: number | undefined, inputType?: string, picked?: Mention, data?: string | null) {
+    // Only browser undo/redo can restore a deleted selection. Pasting its label is plain text.
+    const back = inputType === 'historyUndo';
+    const from = back ? undo.current : redo.current;
+    const to = back ? redo.current : undo.current;
+    if (!back && inputType !== 'historyRedo') from.length = 0;
+    let match = from.length - 1;
+    while (match >= 0 && from[match].text !== text) match--;
+    if (draft.length <= MESSAGE_LIMIT * 2) to.push({ text: draft, selected });
+    // Browsers can coalesce several edits into a single undo.
+    if (match >= 0) to.push(...from.splice(match + 1).reverse());
+    if (to.length > 64) to.splice(0, to.length - 64);
+    const restored = match >= 0 ? from.pop()?.selected : undefined;
+    let prefix = 0;
+    while (prefix < Math.min(draft.length, text.length) && draft[prefix] === text[prefix]) prefix++;
+    let end = draft.length;
+    const delta = text.length - draft.length;
+    while (end > 0 && end + delta > 0 && draft[end - 1] === text[end + delta - 1]) end--;
+    // Identical adjacent labels make the changed range ambiguous. The caret
+    // is just after the inserted text, or at the start of a deletion.
+    if (!inputType) prefix = Math.min(prefix, end);
+    if (inputType && position !== undefined && end < prefix + Math.max(0, -delta)) {
+      end = Math.max(end, Math.min(prefix + Math.max(0, -delta), position - delta));
+      prefix = Math.min(prefix, end, position);
+    }
+    const replacement = pasted.current;
+    pasted.current = undefined;
+    if (inputType?.startsWith('insert') && data && position !== undefined && position >= data.length
+      && text.slice(position - data.length, position) === data && position - delta >= position - data.length) {
+      prefix = position - data.length;
+      end = position - delta;
+    }
+    if (replacement && inputType === 'insertFromPaste') {
+      prefix = replacement.start;
+      end = replacement.end;
+    }
+    const next = selected.flatMap(person => {
+      if (person.at + person.name.length + 1 > prefix && person.at < end) return [];
+      const start = person.at >= end ? person.at + delta : person.at;
+      if (start === picked?.at || !mentionAt(text, person.name, start)) return [];
+      return [{ ...person, at: start }];
+    });
+    if (picked) next.push(picked);
+    setSelected(restored ?? next);
+    setDraft(text);
+    setReviewed(held => held ?? audience);
+    setCaret(position);
+    setActiveIndex(0);
+  }
+
+  function choose(person: SpaceAudience['people'][number]) {
+    if (query === undefined || caret === undefined) return;
+    const start = caret - query.length;
+    const prefix = draft.slice(0, start) + person.name;
+    // Only consume text past the caret when the full mention already exists.
+    let end = -1;
+    for (const candidates of [selected.filter(item => item.at === start - 1), [person], others]) {
+      for (const { name } of candidates) {
+        const after = start + name.length;
+        if (after >= caret && draft.slice(start, after).toLowerCase() === name.toLowerCase()
+          && !continuesName(draft.slice(after))) end = Math.max(end, after);
+      }
+      if (end >= caret) break;
+    }
+    const tail = draft.slice(Math.max(caret, end));
+    const insert = prefix + (!continuesName(tail) && /^[\s.,;:!?)]/u.test(tail) ? '' : ' ');
+    editDraft(insert + tail, insert.length, undefined, { ...person, at: start - 1 });
+    setCaret(undefined);
+    const input = editor.current;
+    input?.focus();
+    requestAnimationFrame(() => {
+      if (input && input.value === insert + tail) input.setSelectionRange(insert.length, insert.length);
+    });
+  }
+
+  useEffect(() => {
+    if (suggestions.length) document.getElementById(`${pickerId}-${index}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [pickerId, index, suggestions.length]);
+  const invalidMention = selected.some(person => !others.some(other => other.id === person.id && other.name === person.name));
+  const canSend = Boolean(!invalidMention && mentions.length <= MENTION_LIMIT && audience && !loading && !changed && !refused && !sending && draft.trim() && count <= MESSAGE_LIMIT);
 
   useEffect(() => () => active.current?.abort(), []);
 
   function clearDraft() {
     setDraft('');
-    setMentions([]);
+    setSelected([]);
+    undo.current.length = 0;
+    redo.current.length = 0;
     setReviewed(undefined);
     setPending(undefined);
-    setPicker(false);
+    setCaret(undefined);
     setRefused(false);
   }
 
@@ -298,11 +379,44 @@ function MessageComposer({ space, members, loading, refresh, onRefusal }: {
   if (!members && !draft && !pending) return null;
   return <form className="flex min-w-0 flex-col gap-(--layout-sm) border-t border-edge pt-(--layout-sm)"
     onSubmit={event => { event.preventDefault(); void send(); }}>
-    <Textarea aria-label="Message" placeholder="Write a message" autoGrow dir="auto" value={draft}
-      disabled={sending || Boolean(pending)} onChange={event => {
-        setDraft(event.target.value);
-        setReviewed(held => held ?? audience);
-      }} />
+    <div className="relative min-w-0">
+      {!!suggestions.length && <div id={pickerId} role="listbox" aria-label="Mention someone"
+        className="absolute inset-x-0 bottom-full z-10 flex max-h-[30dvh] flex-col overflow-y-auto border border-edge bg-ink">
+        {suggestions.map((person, at) => <Button key={person.id} id={`${pickerId}-${at}`} type="button"
+          role="option" tabIndex={-1} aria-selected={at === index} variant="ghost"
+          className="shrink-0 justify-start aria-selected:bg-hover" onMouseDown={event => event.preventDefault()}
+          onClick={() => choose(person)}><bdi>{person.name}</bdi></Button>)}
+      </div>}
+      <Textarea ref={editor} aria-label="Message" placeholder="Write a message · @ to mention" autoGrow dir="auto" value={draft}
+        aria-autocomplete="list" aria-controls={suggestions.length ? pickerId : undefined}
+        aria-activedescendant={suggestions.length ? `${pickerId}-${index}` : undefined}
+        disabled={sending || Boolean(pending)} onChange={({ currentTarget, nativeEvent }) => {
+          const { inputType, data } = nativeEvent as InputEvent;
+          editDraft(currentTarget.value, currentTarget.selectionStart, inputType, undefined, data);
+        }}
+        onPaste={({ currentTarget, clipboardData }) => {
+          const { selectionStart: start, selectionEnd: end } = currentTarget;
+          pasted.current = { start, end };
+          // Replacing a selection with identical text may not fire onChange.
+          if (start !== end && clipboardData.getData('text/plain') === draft.slice(start, end)) {
+            setSelected(items => items.filter(item => item.at >= end || item.at + item.name.length + 1 <= start));
+          }
+        }}
+        onSelect={({ currentTarget }) => setCaret(currentTarget.selectionStart === currentTarget.selectionEnd ? currentTarget.selectionStart : undefined)}
+        onBlur={() => setCaret(undefined)}
+        onKeyDown={event => {
+          if (!suggestions.length || event.nativeEvent.isComposing) return;
+          const { key } = event;
+          if (key === 'Escape') setCaret(undefined);
+          else if (key === 'Enter' && !event.shiftKey) choose(suggestions[index]);
+          else if (key === 'ArrowUp' || key === 'ArrowDown') {
+            setActiveIndex((index + (key === 'ArrowUp' ? -1 : 1) + suggestions.length) % suggestions.length);
+          } else return;
+          event.preventDefault();
+          event.stopPropagation();
+        }} />
+    </div>
+    {mentions.length > MENTION_LIMIT && <p role="alert">Up to {MENTION_LIMIT} mentions per message.</p>}
     <p className="text-dialog-hint">{members ? <>
       Visible to everyone in this Space{others.length ? ': ' : '.'}
       {others.map((person, i) => <span key={person.id}>{i > 0 && ', '}<bdi>{person.name}</bdi></span>)}
@@ -314,28 +428,14 @@ function MessageComposer({ space, members, loading, refresh, onRefusal }: {
       : 'Retrying uses the same request.'}</p> : (changed || refused) && <p role="alert">
       {changed ? 'The audience changed. Review who can see your message.' : 'The message was refused. Review the audience before trying again.'}
     </p>}
+    {members && invalidMention && !changed && !refused && !pending &&
+      <p role="alert">Remove outdated mentions before sending to this audience.</p>}
     {(changed || refused) && !pending && members && <Button type="button" className="self-start" variant="outline"
       disabled={loading || sending} onClick={() => {
         setReviewed(members.audience);
-        setMentions([]);
         setRefused(false);
       }}>Use this audience</Button>}
-    {picker && others.length > 0 && <fieldset id={pickerId} className="flex min-w-0 flex-col items-start"
-      disabled={changed || refused || sending || Boolean(pending)}>
-      <legend className="text-dialog-hint">Mention people (optional, no notifications)</legend>
-      {mentions.length === MENTION_LIMIT && <p className="text-dialog-hint">Up to {MENTION_LIMIT} mentions per message.</p>}
-      {others.map(person => {
-        const selected = mentions.includes(person.id);
-        return <Checkbox key={person.id} checked={selected} disabled={!selected && mentions.length >= MENTION_LIMIT}
-          onCheckedChange={checked => {
-            setReviewed(held => held ?? audience);
-            setMentions(held => checked ? [...held, person.id] : held.filter(id => id !== person.id));
-          }}><bdi>{person.name}</bdi></Checkbox>;
-      })}
-    </fieldset>}
     <div className="flex flex-wrap gap-(--layout-sm)">
-      {!pending && others.length > 0 && <Button type="button" variant="ghost" aria-expanded={picker} aria-controls={picker ? pickerId : undefined}
-        onClick={() => setPicker(open => !open)}>Add @mentions{mentions.length ? ` (${mentions.length})` : ''}</Button>}
       <Button type="submit" disabled={!canSend}>{sending ? 'Sending…' : pending ? 'Retry message' : 'Send message'}</Button>
       {pending && <Button type="button" variant="ghost" disabled={sending} onClick={clearDraft}>Discard retry</Button>}
     </div>
@@ -350,10 +450,15 @@ function MessageRow({ space, message, onWithdraw, stale, onRefusal }: {
   onWithdraw: (id: number) => Promise<void>;
 }) {
   const author = <><bdi>{message.sender}</bdi>{message.mine && <span> You</span>}</>;
+  const text = message.text ?? '';
+  const names = message.mentions ?? [];
+  // Markdown may hide names in link destinations or change the label itself.
+  // Keep the original Markdown and show verified recipients separately in that case.
+  const labels = names.filter(name => !hasMention(text, name) || /[<[*_~`&\\$]/u.test(text));
   return <li><SharedTranscriptMessage author={author} createdAt={message.sent_at} text={message.text}>
-    {Boolean(message.mentions?.length) && <p className="flex flex-wrap gap-x-(--layout-sm) text-dialog-hint">
+    {labels.length > 0 && <p className="flex flex-wrap gap-x-(--layout-sm) text-dialog-hint">
       <span className="sr-only">Mentions: </span>
-      {message.mentions?.map(name => <bdi key={name}>@{name}</bdi>)}
+      {labels.map(name => <bdi key={name}>@{name}</bdi>)}
     </p>}
     {message.file ? !stale && <ChatFile {...{ space, onWithdraw, onRefusal }} id={message.id} file={message.file} mine={message.mine} /> :
       message.text === undefined && <p>File withdrawn</p>}

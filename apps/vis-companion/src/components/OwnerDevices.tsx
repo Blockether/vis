@@ -23,7 +23,9 @@ async function newCode(access: Access): Promise<CodePage[]> {
 }
 
 /** The devices of the owner. Only the browser with the key of the person adds or removes one. */
-export function OwnerDevices({ access, onBack }: { access: Access; onBack: () => void }) {
+export function OwnerDevices({ access, onBack, decisionPending }: {
+  access: Access; onBack: () => void; decisionPending?: boolean;
+}) {
   const [devices, setDevices] = useState<Device[] | 'failed'>();
   const [canDecide, setCanDecide] = useState(false);
   const [round, setRound] = useState(0);
@@ -48,12 +50,12 @@ export function OwnerDevices({ access, onBack }: { access: Access; onBack: () =>
     setRound(value => value + 1);
   }
 
-  return <main className="mx-auto flex min-w-0 max-w-2xl flex-col gap-(--layout-lg) [overflow-wrap:anywhere]">
-    <Button nativeClick variant="link" className="self-start" disabled={busy} onClick={onBack}>
+  return <section aria-label="My devices" className="mx-auto flex min-w-0 max-w-2xl flex-col gap-(--layout-lg) [overflow-wrap:anywhere]">
+    <Button nativeClick variant="link" className="self-start" disabled={busy || decisionPending} onClick={onBack}>
       <ChevronIcon back className="size-(--vis-icon-row)" />
-      Back to machine
+      Back to People
     </Button>
-    <h1 className="type-navigation-title">My devices</h1>
+    <h2 className="type-navigation-title">My devices</h2>
     {!devices && <output>Loading devices…</output>}
     {devices === 'failed' && <output>Could not load devices. Go back and try again.</output>}
     {Array.isArray(devices) && <ul aria-label="Devices" className="flex flex-col gap-(--layout-gap)">
@@ -75,7 +77,7 @@ export function OwnerDevices({ access, onBack }: { access: Access; onBack: () =>
     {Array.isArray(devices) && !canDecide &&
       <p>Add or remove devices in the browser where you claimed this gateway.</p>}
     {canDecide && <AddDevice access={access} onAdded={() => setRound(value => value + 1)} />}
-  </main>;
+  </section>;
 }
 
 function AddDevice({ access, onAdded }: { access: Access; onAdded: () => void }) {

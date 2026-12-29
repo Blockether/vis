@@ -21,7 +21,7 @@ vi.mock('./gateway', () => {
   };
 });
 import type { PendingAttachment } from './attachments';
-import { attachToSession, loadSigner, openPeople, openSessions } from './identity-attach';
+import { attachToSession, loadSigner, openPeopleSettings, openSessions } from './identity-attach';
 import { sessionHash } from './router';
 
 const origin = 'https://gateway.example';
@@ -77,11 +77,23 @@ it('opens the ordinary Companion and saves this gateway only when it is missing'
   expect(page.reload).toHaveBeenCalledTimes(2);
 });
 
-it('opens the signed-in page in a new root', () => {
-  page.hash = '#/';
-  openPeople();
-  expect(page.hash).toBe('#/identity');
+it('replaces the enrollment entry when opening People so Back cannot reopen it', async () => {
+  const replaceState = vi.fn((_state, _title, hash: string) => {
+    expect(page.reload).not.toHaveBeenCalled();
+    page.hash = hash;
+  });
+  vi.stubGlobal('history', { state: null, replaceState });
+  await openPeopleSettings();
+  expect(replaceState).toHaveBeenCalledExactlyOnceWith(null, '', '#/settings/people');
+  expect(page.hash).toBe('#/settings/people');
   expect(page.reload).toHaveBeenCalledOnce();
+});
+
+it('does not open Settings after leaving the enrollment page', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await expect(openPeopleSettings(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(page.reload).not.toHaveBeenCalled();
 });
 
 it('reports a build without the local signer', async () => {

@@ -5,7 +5,15 @@ import { reply } from './test-gateway';
 import { renderApp } from './app-harness';
 import { PIN, READER, ROLE } from './lib/identity-transport';
 
-it.each(['member', 'owner'])('opens a shared chat as a main pane for a signed-in %s', async role => {
+// Production shell. Please keep this regression: a full-height phone list
+// pushed the Space composer below the window when the sidebar collapsed.
+it.each([
+  ['member', false], ['owner', false], ['member', true], ['owner', true],
+] as const)('opens a shared chat as a main pane for a signed-in %s (desk: %s)', async (role, desk) => {
+  const media = window.matchMedia;
+  const viewport = vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
+    ...media(query), matches: desk && query.includes('pointer: fine'),
+  }));
   localStorage.setItem(PIN, 'a'.repeat(64));
   localStorage.setItem(READER, 'b'.repeat(64));
   localStorage.setItem(ROLE, role);
@@ -30,16 +38,26 @@ it.each(['member', 'owner'])('opens a shared chat as a main pane for a signed-in
     const chat = await screen.findByRole('region', { name: 'Chat in Design' });
     expect(chat.closest('[role="dialog"]')).toBeNull();
     expect(await within(chat).findByText('No messages in this chat.')).toBeVisible();
+    const composer = within(chat).getByRole('textbox', { name: 'Message' });
+    const pane = composer.closest('main > div');
+    if (desk) {
+      expect(pane).toHaveClass('flex-1');
+      expect(pane).not.toHaveClass('absolute');
+    } else {
+      expect(pane).toHaveClass('absolute', 'inset-0', 'bg-ink');
+    }
     outage = true;
     fireEvent(window, new Event('online'));
     expect(await within(chat).findByText('Could not refresh chat.')).toBeVisible();
     expect(location.hash).toBe('#/space/shared-one');
     expect(view.requests.some(call => call.params.sid === 'shared-one')).toBe(false);
+    if (desk) return;
     fireEvent.click(screen.getByRole('button', { name: 'Back to sessions' }));
     await waitFor(() => expect(chat).not.toBeInTheDocument());
   } finally {
     view.unmount();
     view.restore();
+    viewport.mockRestore();
     vi.unstubAllGlobals();
     localStorage.clear();
   }

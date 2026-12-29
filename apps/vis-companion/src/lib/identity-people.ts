@@ -174,10 +174,6 @@ export async function personal(call: Call): Promise<{ id: string; sessions: Row[
   }
 }
 
-export async function createPersonalSession(call: Call, project: string): Promise<string> {
-  return text(record(await call('personal/session', { project })).session);
-}
-
 export async function personalHistory(call: Call, project: string, session: string) {
   const reply = record(await call('personal/history', { project, session }));
   return { title: optional(reply.title), messages: messages(reply.messages) };

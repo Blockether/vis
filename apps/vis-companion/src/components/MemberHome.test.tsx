@@ -79,6 +79,9 @@ it('reads a shared project without any action on it', async () => {
   await screen.findByText('Shared answer');
   expect(call).toHaveBeenCalledWith('projects/history', { project: 'growth', session: 'g1' });
   expect(screen.getByText('Read-only · Shared by the gateway owner')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Personal' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Shared Space chat' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'New session' })).toBeNull();
   expect(screen.queryByRole('region', { name: 'Council' })).toBeNull();
 });
 
@@ -92,18 +95,18 @@ it('says that an invitation expired and lets the member invite again', async () 
   expect(call).toHaveBeenCalledWith('council/invite', { session: 's1' });
 });
 
-it.each(['Refresh', 'New session'])('suspends private actions while %s checks the role', async action => {
+it('suspends private actions while Refresh checks the role', async () => {
   let finish!: (value: object) => void;
   const pending = new Promise<object>(resolve => { finish = resolve; });
-  const call = gateway({ session: () => pending, 'personal/session': { session: 's1' } });
+  const call = gateway({ session: () => pending });
   render(<MemberHome call={call} />);
   await screen.findByText('Personal');
   call.mockClear();
-  press(action);
+  press('Refresh');
   await waitFor(() => expect(call).toHaveBeenCalledWith('session', {}));
   expect(screen.queryByRole('button', { name: 'Weekly notes' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Open sessions' })).toBeNull();
-  expect(call.mock.calls.map(([op]) => op)).toEqual(action === 'Refresh' ? ['session'] : ['personal/session', 'session']);
+  expect(call.mock.calls.map(([op]) => op)).toEqual(['session']);
   await act(async () => finish({ role: 'Guest' }));
   expect(await screen.findByText('Growth')).toBeVisible();
   expect(screen.queryByText('Personal')).toBeNull();
@@ -399,16 +402,6 @@ it('keeps verified Personal data but no shared names if refreshing shares fails'
   await screen.findByText('Shared projects unavailable. Refresh to try again.');
   expect(screen.queryByText('Growth')).toBeNull();
   expect(screen.getByText('Exact copy')).toBeVisible();
-});
-
-// Production MemberHome. Please keep this regression for switching views.
-it('preserves the Council review across a visit to Shared Spaces', async () => {
-  await review(gateway(linked));
-  press('Shared Space chat');
-  press('Back to workspace');
-  expect(await screen.findByText('Exact copy')).toBeVisible();
-  press('Cancel');
-  expect(await screen.findByLabelText('File for the owner')).toHaveValue('Account activations: 42');
 });
 
 it('preserves an unsent Personal draft when refreshing shared access', async () => {

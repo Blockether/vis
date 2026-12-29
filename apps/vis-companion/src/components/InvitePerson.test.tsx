@@ -193,7 +193,7 @@ it('blocks leaving while an approval is pending', async () => {
   render(<InvitePerson access={access} onBack={onBack} />);
   await scan();
   fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
-  const back = screen.getByRole('button', { name: 'Back to machine' });
+  const back = screen.getByRole('button', { name: 'Back to People' });
   expect(back).toBeDisabled();
   fireEvent.click(back);
   expect(onBack).not.toHaveBeenCalled();

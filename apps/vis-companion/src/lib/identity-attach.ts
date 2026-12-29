@@ -2,7 +2,7 @@ import { attachmentLimits } from './attachments';
 import { addToDraft, draftMessageKey, flushDraftMessages } from './draft-messages';
 import { GatewayClient, normalizeBase } from './gateway';
 import type { Attach } from './identity-council';
-import { IDENTITY_HASH } from './identity-link';
+import { PEOPLE_SETTINGS_HASH } from './identity-link';
 import { sessionHash } from './router';
 import { loadConnections, upsertConnection } from './storage';
 
@@ -25,19 +25,19 @@ export const attachToSession: Attach = async (session, file) => {
   return result;
 };
 
-/** Open the ordinary Companion with this gateway in it. The reload starts a new root. */
-export async function openSessions(): Promise<void> {
+/** The reload replaces the enrollment root with the ordinary Companion. */
+async function openCompanion(hash: string, { replace = false, signal }: { replace?: boolean; signal?: AbortSignal } = {}): Promise<void> {
   const known = (await loadConnections()).some(({ url }) => normalizeBase(url) === location.origin);
+  signal?.throwIfAborted();
   if (!known) await upsertConnection({ url: location.origin, label: location.host });
-  location.hash = '#/';
+  signal?.throwIfAborted();
+  if (replace) history.replaceState(history.state, '', hash);
+  else location.hash = hash;
   location.reload();
 }
 
-/** Open the signed-in page of this gateway. The reload starts a new root. */
-export function openPeople(): void {
-  location.hash = IDENTITY_HASH;
-  location.reload();
-}
+export const openSessions = () => openCompanion('#/');
+export const openPeopleSettings = (signal?: AbortSignal) => openCompanion(PEOPLE_SETTINGS_HASH, { replace: true, signal });
 
 /** The local signer of an activated gateway. An ordinary gateway does not have it. */
 export async function loadSigner(): Promise<WebAssembly.Module> {

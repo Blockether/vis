@@ -1,12 +1,11 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { openPeopleSettings } from '../lib/identity-attach';
 import { isPersonInvitation, type EnrollmentPrompt } from '../lib/enrollment';
 import { addDevice, type Call, claimGateway, joinGateway, pinnedGateway, Refused, saveRole, signIn } from '../lib/identity-client';
-import type { Attach } from '../lib/identity-council';
 import { deviceSecret, identityLink, isElsewhere } from '../lib/identity-link';
 import { people, workspaceRole } from '../lib/identity-people';
 import { Enrollment } from './Enrollment';
 import { MemberHome } from './MemberHome';
-import { OwnerHome } from './OwnerHome';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 
@@ -16,7 +15,8 @@ type View =
   | { phase: 'add'; secret: string }
   | { phase: 'waiting'; number: string }
   | { phase: 'invited'; prompt: EnrollmentPrompt }
-  | { phase: 'owner' | 'member' | 'guest'; call: Call };
+  | { phase: 'owner' }
+  | { phase: 'member' | 'guest'; call: Call };
 
 /** Log in with the keys of this browser. Only the owner may list people. */
 async function enter(signer: Signer, signal: AbortSignal): Promise<View> {
@@ -25,7 +25,7 @@ async function enter(signer: Signer, signal: AbortSignal): Promise<View> {
   try {
     await people(call);
     saveRole('owner');
-    return { phase: 'owner', call };
+    return { phase: 'owner' };
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
   }
@@ -46,8 +46,27 @@ async function follow(link: string, signer: Signer, signal: AbortSignal): Promis
   return enter(signer, signal);
 }
 
-/** The signed-in page of one activated gateway. It never opens the paired fleet. */
-export function IdentityHome({ signer, attach, invite = null }: { signer: Signer; attach: Attach; invite?: string | null }) {
+function OwnerHandoff() {
+  const [failed, setFailed] = useState(false);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    void openPeopleSettings(controller.signal).catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    });
+    return () => controller.abort();
+  }, [round]);
+  return failed ? <>
+    <output>Could not open People settings.</output>
+    <Button variant="outline" onClick={() => {
+      setFailed(false);
+      setRound(value => value + 1);
+    }}>Try again</Button>
+  </> : <output>Opening People settings…</output>;
+}
+
+/** Enrollment and workspace access for the gateway that serves this page. */
+export function IdentityHome({ signer, invite = null }: { signer: Signer; invite?: string | null }) {
   const secret = invite && deviceSecret(invite);
   // A page must not join a device to a gateway before the person says so.
   const [view, setView] = useState<View>(secret ? { phase: 'add', secret } : { phase: 'busy' });
@@ -98,9 +117,7 @@ export function IdentityHome({ signer, attach, invite = null }: { signer: Signer
       .then(next => { if (!signal.aborted) setView(next); });
   }
 
-  if (view.phase === 'owner' && 'call' in view) {
-    return <OwnerHome call={view.call} machine={location.host} attach={attach} signer={signer} />;
-  }
+  if (view.phase === 'owner') return <OwnerHandoff />;
   if ('call' in view) return <MemberHome key={view.phase} call={view.call} guest={view.phase === 'guest'} />;
   if ('prompt' in view) return <Enrollment prompt={view.prompt} onClose={retry} />;
   if ('secret' in view) {

@@ -2,6 +2,7 @@ import { reachOf } from './endpoints';
 import { isPersonInvitation } from './enrollment';
 /** The address of the signed-in page. It carries no link and no secret. */
 export const IDENTITY_HASH = '#/identity';
+export const PEOPLE_SETTINGS_HASH = '#/settings/people';
 
 const known = /^vis:\/\/(?:owner|invite\/person)\/[0-9a-f]{64}#[0-9a-f]{64}$/;
 

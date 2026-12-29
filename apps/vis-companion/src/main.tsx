@@ -10,7 +10,7 @@ import { loadHost, stampShellHost, stampViewport } from './lib/host';
 import { perfActive } from './lib/perf';
 import { watchThemePref } from './lib/storage';
 import { followSystemTheme, paintStoredTheme, paintThemePref } from './lib/theme';
-import { attachToSession, loadSigner } from './lib/identity-attach';
+import { loadSigner } from './lib/identity-attach';
 import { IDENTITY_HASH, takeIdentityLink } from './lib/identity-link';
 import { READER, ROLE } from './lib/identity-transport';
 import { takeWebLaunch } from './lib/web-launch';
@@ -58,14 +58,14 @@ if (typeof window !== 'undefined') {
   });
   // A link opened in this tab changes only the fragment. Load again, before the router reads it.
   window.addEventListener('hashchange', (event) => {
-    if (!location.hash.startsWith(`${IDENTITY_HASH}?`)) return;
+    if (location.hash !== IDENTITY_HASH && !location.hash.startsWith(`${IDENTITY_HASH}?`)) return;
     event.stopImmediatePropagation();
     location.reload();
   });
 }
 // Chosen once per page load. The two roots never replace each other.
 const signedIn = typeof window !== 'undefined' && location.hash === IDENTITY_HASH;
-const identity = { signer: loadSigner, attach: attachToSession, invite };
+const identity = { signer: loadSigner, invite };
 
 const root = createRoot(document.getElementById('root')!);
 

@@ -3,10 +3,9 @@ import { Activity, useEffect, useRef, useState } from 'react';
 import { sessionTitle } from '../lib/draft-messages';
 import type { Call } from '../lib/identity-client';
 import { openSessions } from '../lib/identity-attach';
-import { SharedSpaceChat } from './SharedSpaceChat';
 import { memberCouncil, type LinkState } from '../lib/identity-council';
 import {
-  createPersonalSession, personal, personalHistory, projectHistory, projects, projectSessions, workspaceRole,
+  personal, personalHistory, projectHistory, projects, projectSessions, workspaceRole,
 } from '../lib/identity-people';
 import { CouncilFiles } from './CouncilFiles';
 import { MessageIcon } from './icons';
@@ -128,15 +127,12 @@ function Transcript({ call, group, session }: { call: Call; group: Group; sessio
 
 /** The workspace of a member: their Personal sessions and projects shared read-only. */
 export function MemberHome({ call, guest = false }: { call: Call; guest?: boolean }) {
-  const created = useRef<{ project: string; session: string } | undefined>(undefined);
   const personalGroup = useRef<HTMLElement>(null);
   const [access, setAccess] = useState<'checking' | 'failed' | 'ready'>('checking');
   const [groups, setGroups] = useState<Group[] | null>();
   // Without a session, the files of the project are open.
   const [open, setOpen] = useState<{ project: string; session?: string }>();
-  const [chat, setChat] = useState(false);
   const [round, setRound] = useState(0);
-  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
@@ -149,28 +145,11 @@ export function MemberHome({ call, guest = false }: { call: Call; guest?: boolea
     }
     void refreshWorkspace().catch(() => null).then(next => {
       if (!live) return;
-      if (created.current) {
-        const pending = created.current;
-        created.current = undefined;
-        setOpen(next?.groups.some(row => row.personal && row.id === pending.project) ? pending : undefined);
-      }
       setGroups(next?.groups ?? null);
       setAccess(next?.failed ? 'failed' : 'ready');
     });
     return () => { live = false; };
   }, [call, guest, round]);
-
-  function create(project: string) {
-    setBusy(true);
-    setNotice('');
-    void createPersonalSession(call, project).then(
-      session => {
-        created.current = { project, session };
-        reload();
-      },
-      () => setNotice('Could not create a session. Try again.'),
-    ).then(() => setBusy(false));
-  }
 
   function reload() {
     // Clear shared data immediately without unmounting a private draft.
@@ -193,24 +172,17 @@ export function MemberHome({ call, guest = false }: { call: Call; guest?: boolea
   const hasPersonal = groups.some(row => row.personal);
   const group = groups.find(({ id }) => id === open?.project);
   const session = group?.sessions.find(({ id }) => id === open?.session);
-  return <>
-    {chat && <SharedSpaceChat onBack={() => setChat(false)} />}
-    <Activity mode={chat ? 'hidden' : 'visible'}>
-    <div className="grid gap-(--layout-md) md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+  return <div className="grid gap-(--layout-md) md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
     <nav aria-label="Sessions" className="grid content-start gap-(--layout-md)">
       {refresh}
       {access === 'failed' && <output>Shared projects unavailable. Refresh to try again.</output>}
-      {hasPersonal && access !== 'checking' && <>
-        <Button nativeClick variant="outline" onClick={openOwn}>Open sessions</Button>
-        <Button variant="outline" onClick={() => setChat(true)}>Shared Space chat</Button>
-      </>}
+      {hasPersonal && access !== 'checking' && <Button nativeClick variant="outline" onClick={openOwn}>Open sessions</Button>}
       {access !== 'checking' && groups.map(({ id, name, personal: own, files, sessions }) => (
         <section key={id} aria-label={name} ref={own ? personalGroup : undefined} tabIndex={own ? -1 : undefined}>
           <h2 className="type-navigation-title"><bdi>{name}</bdi></h2>
           {!own && <p>Read-only · Shared by the gateway owner</p>}
           {files && <Button aria-label={`Files in ${name}`} aria-pressed={open?.project === id && !open.session}
             onClick={() => setOpen({ project: id })}>Files</Button>}
-          {own && <Button disabled={busy} onClick={() => create(id)}>New session</Button>}
           {!sessions.length && <p>No sessions</p>}
           <ul>
             {sessions.map(row => (
@@ -244,7 +216,5 @@ export function MemberHome({ call, guest = false }: { call: Call; guest?: boolea
         {hasPersonal && <Button variant="link" onClick={returnToPersonal}>Return to Personal</Button>}
       </div>
       : <p>{open ? 'Session unavailable' : groups.length ? 'Choose a session' : 'No shared projects'}</p>}
-    </div>
-    </Activity>
-  </>;
+  </div>;
 }
