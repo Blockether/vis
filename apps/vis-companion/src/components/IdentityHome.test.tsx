@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const client = vi.hoisted(() => ({
@@ -29,7 +29,8 @@ afterEach(() => { cleanup(); vi.resetAllMocks(); call.mockImplementation(async o
 it('hands off to People Settings only when the gateway lists people', async () => {
   show();
   expect(await screen.findByText('Opening People settings…')).toBeVisible();
-  expect(openPeopleSettings).toHaveBeenCalledOnce();
+  // The call starts in an effect, and a busy machine can run that effect after the text shows.
+  await waitFor(() => expect(openPeopleSettings).toHaveBeenCalledOnce());
   expect(screen.queryByText('Member page')).toBeNull();
   expect(client.saveRole.mock.calls).toEqual([['owner']]);
 });
