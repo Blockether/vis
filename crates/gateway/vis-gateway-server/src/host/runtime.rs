@@ -626,6 +626,13 @@ impl Installed {
                 facts.session.id.clone(),
             ))
             .await?;
+        // The client can declare its own tools again.
+        let gateway = self.gateway.lock().upgrade();
+        if let Some(gateway) = gateway {
+            let clients = &gateway.services().client_extensions;
+            names.tools = clients.held_tools(&facts.session.id);
+        }
+        let own = names.tools.len();
         super::extensions::Installed::declared_names(
             self.home.clone(),
             facts.root.as_deref().map(PathBuf::from),
@@ -635,7 +642,9 @@ impl Installed {
             names,
         )
         .await
-        .map_err(|_| config_error())
+        .map_err(|_| config_error())?;
+        names.tools.drain(..own);
+        Ok(())
     }
 
     pub(crate) async fn run_block(

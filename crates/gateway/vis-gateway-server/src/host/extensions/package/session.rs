@@ -52,7 +52,7 @@ use vis_contract::{
     },
 };
 use vis_contract::{env::Var, worker::Namespace};
-use vis_gateway_core::extensions::{HeldTool, Names};
+use vis_gateway_core::extensions::{HeldTool, Holder, Names};
 #[cfg(unix)]
 use vis_policy::WorkerPaths;
 #[cfg(unix)]
@@ -1962,6 +1962,7 @@ impl Extensions {
     }
 
     /// Add the names of the extensions and tools that a scope declares. This starts no worker.
+    /// An extension that cannot take its names does not load, so its names stay free.
     pub(in crate::host) async fn declared_names(
         home: PathBuf,
         root: Option<PathBuf>,
@@ -1972,13 +1973,10 @@ impl Extensions {
     ) -> io::Result<()> {
         let (rows, _) = Self::reviewed(home, root, resources, realm, runtime).await?;
         for (row, loose) in rows {
-            names
-                .tools
-                .extend(named_tools(&row, loose).map(|tool| HeldTool {
-                    name: tool.public,
-                    extension: row.name.clone(),
-                }));
-            names.extensions.push(row.name.clone());
+            let tools = named_tools(&row, loose).map(|tool| tool.public);
+            if names.take(&row.name, tools).is_ok() {
+                names.extensions.push(row.name.clone());
+            }
         }
         Ok(())
     }
@@ -2052,6 +2050,10 @@ impl Extensions {
             // Start the workers that the session needs at once at the same time.
             // Admit them in declaration order after all have answered.
             let mut names = reserved(runtime.descriptor());
+            if let Some(gateway) = host.gateway.upgrade() {
+                let clients = &gateway.services().client_extensions;
+                names.tools = clients.held_tools(&host.session);
+            }
             let mut rows = Vec::new();
             let mut starts = Vec::new();
             let load = Load {
@@ -2149,6 +2151,7 @@ impl Extensions {
             Some(HeldTool {
                 name: name.clone(),
                 extension,
+                holder: Holder::Gateway,
             })
         })
     }

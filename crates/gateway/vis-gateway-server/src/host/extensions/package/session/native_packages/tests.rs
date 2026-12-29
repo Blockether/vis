@@ -326,6 +326,82 @@ fn the_same_bytes_reinstall_from_another_source() {
     assert!(native::publish_in(&home.0, &directory, &changed).is_err());
 }
 
+/// The tool of the client hid the tool of the extension, and nobody was told.
+#[tokio::test]
+async fn an_extension_does_not_take_a_tool_name_from_a_client() {
+    use vis_gateway_core::{Gateway, extensions::Names, ports::Readiness, testing};
+
+    let (home, source) = (workspace(), workspace());
+    let target = Target::host().unwrap();
+    disable_built_ins(&home.0, target);
+    let review = review_tree(&source.0, "1.0.0", target);
+    native::publish_in(&home.0, &home.0.join("extensions"), &review).unwrap();
+    let runtime = Arc::new(session_only(target, &home.0));
+    let (store, opened, _worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let ports = vis_gateway_core::Ports {
+        clock: Arc::new(testing::ManualClock::default()),
+        random: Arc::new(testing::CountedIds::default()),
+        spawner: Arc::new(testing::InlineSpawner),
+    };
+    let config = vis_gateway_core::Config::default();
+    let gateway = Gateway::with_services(config, ports, Readiness::Ready, Default::default());
+    let gateway = Arc::new(gateway);
+    let clients = &gateway.services().client_extensions;
+    let manifest = json!({"extensions":[{"name":"notes", "description":"Notes.",
+        "alias":"notes", "symbols":[{"name":"example.greet", "tag":"observation",
+            "hidden":false, "doc":"Greet.", "params":[], "varargs":false,
+            "contract":{"version":1, "name":"example.greet", "tag":"observation",
+                "description":"Greet.", "signature":"()", "parameters":[],
+                "returns":{"kind":"any", "name":"Any"}}}]}]});
+    clients
+        .register("one".into(), "app".into(), manifest, &Names::default())
+        .unwrap();
+    let realm = ConfigSources {
+        global: true,
+        project: false,
+    };
+    let failure = async || {
+        let host = HostContext {
+            store: store.clone(),
+            session: "one".into(),
+            attachments: Default::default(),
+            gateway: Arc::downgrade(&gateway),
+        };
+        let home = home.0.clone();
+        let load = Extensions::load_report(home, None, &source.0, realm, runtime.clone(), host);
+        let (_, loaded, failed) = load.await.unwrap();
+        assert!(loaded.is_empty());
+        let [failure] = failed.as_slice() else {
+            panic!("{failed:?}")
+        };
+        assert_eq!(failure.label(), "greet");
+        failure.error.clone()
+    };
+    assert_eq!(
+        failure().await,
+        "The tool name `example.greet` is taken: the client extension `notes` has the tool `example.greet` until its client leaves. Rename the tool, or reload the extensions after that."
+    );
+    // The extension that did not load holds no name, so the client can declare its tools again.
+    let names = async |tools: Vec<HeldTool>| {
+        let mut names = Names {
+            tools,
+            ..Names::default()
+        };
+        let (home, runtime) = (home.0.clone(), runtime.clone());
+        Extensions::declared_names(home, None, &source.0, realm, runtime, &mut names)
+            .await
+            .unwrap();
+        (names.extensions, names.tools.len())
+    };
+    assert_eq!(names(clients.held_tools("one")).await, (vec![], 1));
+    clients.detach_session("one");
+    assert_eq!(names(vec![]).await, (vec!["greet".to_owned()], 1));
+    // Now the load starts the worker, which is not a program here.
+    let why = failure().await;
+    assert!(!why.contains("is taken"), "{why}");
+}
+
 #[tokio::test]
 #[ignore = "needs the built SDK greet example, vis-agent, a language runtime and jail resources"]
 async fn install_native_greet_for_language_and_session_only_runtimes() {

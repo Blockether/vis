@@ -201,6 +201,15 @@ pub struct Names {
 pub struct HeldTool {
     pub name: String,
     pub extension: String,
+    pub holder: Holder,
+}
+
+/// Who runs the extension of a tool.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Holder {
+    Gateway,
+    /// The name is free again when the client leaves.
+    Client,
 }
 
 impl Names {
@@ -216,8 +225,11 @@ impl Names {
                 self.tools.truncate(before);
                 return Err(why);
             }
-            let extension = extension.to_owned();
-            self.tools.push(HeldTool { name, extension });
+            self.tools.push(HeldTool {
+                name,
+                extension: extension.to_owned(),
+                holder: Holder::Gateway,
+            });
         }
         Ok(())
     }
@@ -230,14 +242,20 @@ impl Names {
             ));
         }
         let mut held = self.tools.iter();
-        if let Some(HeldTool { name, extension }) =
-            held.find(|held| names_collide(&held.name, tool))
-        {
-            return Err(format!(
+        let Some(held) = held.find(|held| names_collide(&held.name, tool)) else {
+            return Ok(());
+        };
+        let HeldTool {
+            name, extension, ..
+        } = held;
+        Err(match held.holder {
+            Holder::Gateway => format!(
                 "The tool name `{tool}` is taken: the extension `{extension}` has the tool `{name}`. Rename the tool."
-            ));
-        }
-        Ok(())
+            ),
+            Holder::Client => format!(
+                "The tool name `{tool}` is taken: the client extension `{extension}` has the tool `{name}` until its client leaves. Rename the tool, or reload the extensions after that."
+            ),
+        })
     }
 }
 

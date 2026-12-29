@@ -3,7 +3,7 @@
 mod validate;
 use validate::Refused;
 
-use super::{Names, names_collide};
+use super::{HeldTool, Holder, Names, names_collide};
 use crate::ApiError;
 use serde_json::Value;
 use std::{
@@ -296,6 +296,19 @@ impl Registry {
         all.get(sid).map(|r| r.specs.clone()).unwrap_or_default()
     }
 
+    /// The tools that the client of a session has now.
+    pub fn held_tools(&self, sid: &str) -> Vec<HeldTool> {
+        let specs = self.declarations(sid);
+        let held = specs.iter().flat_map(|spec| {
+            spec.symbols.iter().map(|tool| HeldTool {
+                name: tool.name.clone(),
+                extension: spec.name.clone(),
+                holder: Holder::Client,
+            })
+        });
+        held.collect()
+    }
+
     pub fn binding(&self, sid: &str) -> Option<Binding> {
         self.0.lock().get(sid).map(|r| Binding {
             sid: sid.into(),
@@ -532,6 +545,7 @@ mod tests {
             tools: vec![crate::extensions::HeldTool {
                 name: "notes/add".into(),
                 extension: "notes".into(),
+                holder: Holder::Gateway,
             }],
         };
         let refusal = |wire: Value| {
@@ -566,6 +580,17 @@ mod tests {
             refusal(named("notes.add")),
             "The tool name `notes.add` is taken: the extension `notes` has the tool `notes/add`. Rename the tool."
         );
+        let client = Registry::default();
+        register(&client, "a");
+        let mut later = Names {
+            tools: client.held_tools("s"),
+            ..Names::default()
+        };
+        assert_eq!(
+            later.take("echo", ["fixture.echo".to_owned()]).unwrap_err(),
+            "The tool name `fixture.echo` is taken: the client extension `fixture` has the tool `fixture.echo` until its client leaves. Rename the tool, or reload the extensions after that."
+        );
+        assert!(client.held_tools("other").is_empty());
         let mut held = manifest();
         held["extensions"][0]["name"] = "greeting".into();
         assert_eq!(

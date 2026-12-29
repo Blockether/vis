@@ -161,6 +161,8 @@ one. The message names your tool and the name that it collides with. Rename the 
 - The keywords and the built-in names of the session language are reserved too, such as `print`,
   `open` and `list`.
 - Two extensions cannot have the same tool name. The second one does not load.
+- A client can register a tool before an extension with the same tool name loads. Then the
+  extension does not load. When the client is gone, reload the extensions.
 
 A tool of an installed extension has the alias before its name: `inventory/edit` is free. A group
 has its own name in that place. A tool of an extension file has no alias, so `edit` is not free there.
