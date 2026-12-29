@@ -81,6 +81,7 @@ Add rules only at zero findings. Clippy already tracks `unwrap`, `expect`, `pani
 | `queue-error-wire` | `QueueError::api_error` |
 | `header-lookup-inline` | `vis_llm_providers::ports::header` |
 | `gateway-wall-clock-inline` | `crate::server::wall_ms` in vis-gateway-server |
+| `json-writer` | `vis_codec::json`, or `vis_codec::wire::json_len` for the length alone |
 | `shared-get-mut-panic` | Build the value, then share it (`ModelDriverBuilder`) |
 
 ## Dependencies

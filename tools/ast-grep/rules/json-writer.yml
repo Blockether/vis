@@ -1,0 +1,30 @@
+id: json-writer
+language: rust
+severity: error
+message: Write JSON with vis_codec::json. The writer of serde_json is slow in a crate that is built for size.
+note: |
+  serde_json makes its writer anew in each crate, and the release builds most crates for size.
+  `to_string`, `to_vec`, `append` and `in_pieces` of `vis_codec::json` write the same text 3 times
+  faster, and `vis_codec::wire::json_len` only counts it. Tests may use both. The identity pages
+  keep serde_json: they do not write much, and their code changes apart from the gateway.
+rule:
+  kind: scoped_identifier
+  regex: ^serde_json::to_(string|vec|writer)$
+  not:
+    inside:
+      follows:
+        kind: attribute_item
+        regex: \btest\b
+        stopBy: { not: { kind: attribute_item } }
+      stopBy: end
+files:
+  - crates/gateway/*/src/**/*.rs
+ignores:
+  - "**/tests.rs"
+  - "**/*_tests.rs"
+  - "**/tests/**"
+  - "**/fixture.rs"
+  - "**/fixtures.rs"
+  - crates/gateway/vis-agent/**
+  - crates/gateway/vis-gateway-server/src/client_proof.rs
+  - crates/gateway/vis-gateway-server/src/client_proof/**

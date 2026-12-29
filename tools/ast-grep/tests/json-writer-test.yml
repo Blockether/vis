@@ -1,0 +1,28 @@
+id: json-writer
+valid:
+  - "fn f(v: &Value) -> Result<String> { vis_codec::json::to_string(v) }"
+  - "fn f(v: &Value) -> Result<String> { serde_json::to_string_pretty(v) }"
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn f(v: &Value) { serde_json::to_string(v).unwrap(); }
+    }
+  - |
+    #[cfg(test)]
+    #[path = "x.rs"]
+    mod tests {
+        fn f(v: &Value) { serde_json::to_vec(v).unwrap(); }
+    }
+  - |
+    #[cfg(all(test, unix))]
+    mod tests {
+        fn f(v: &Value) { serde_json::to_vec(v).unwrap(); }
+    }
+  - |
+    #[tokio::test]
+    async fn f() { serde_json::to_vec(&1).unwrap(); }
+invalid:
+  - "fn f(v: &Value) -> Result<String> { serde_json::to_string(v) }"
+  - "fn f(v: &Value) { serde_json::to_vec(v).unwrap(); }"
+  - "fn f(v: Option<Value>) { v.map(serde_json::to_string); }"
+  - "fn f(o: File, v: &Value) { serde_json::to_writer(o, v).unwrap(); }"

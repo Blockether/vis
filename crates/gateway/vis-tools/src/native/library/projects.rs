@@ -263,7 +263,7 @@ fn save_owners(root: &Path, owners: &[PathBuf]) {
         root: name.to_owned(),
         owners,
     };
-    let Ok(text) = serde_json::to_vec(&saved) else {
+    let Ok(text) = vis_codec::json::to_vec(&saved) else {
         return;
     };
     let temp = file.with_extension(format!("{}.tmp", std::process::id()));

@@ -670,7 +670,7 @@ fn record_exit(path: &std::path::Path, state: &ProcessState, is_silent: bool) {
         exit: exit.map(Into::into),
         is_silent,
     };
-    if let Ok(row) = serde_json::to_vec(&end) {
+    if let Ok(row) = vis_codec::json::to_vec(&end) {
         let _ = std::fs::write(path, row);
     }
 }

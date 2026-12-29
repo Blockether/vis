@@ -426,7 +426,7 @@ pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_
     // The provider starts a process only in its private folders or a write
     // grant. The package root is read only, so the tool runs in the work folder.
     command.current_dir("");
-    let mut input = serde_json::to_vec(tool.request).map_err(io::Error::other)?;
+    let mut input = vis_codec::json::to_vec(tool.request).map_err(io::Error::other)?;
     input.push(b'\n');
     let mut process = context
         .spawn(&command, WindowsStdio::Pipes)
