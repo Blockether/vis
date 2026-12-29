@@ -7,7 +7,8 @@ note: |
   or an extension defines is `JSONValue` or `JSONObject` of `_wire.py`. A value whose type only the
   author of an extension knows is `AuthorValue`. A value that the code only passes on is `object`.
   Exceptions:
-  - `_wire.py` defines `AuthorValue`, the one open name.
+  - `_wire.py` defines `AuthorValue`, the one open name of the SDK.
+  - `session_contract.py` defines `GuestValue`, the one open name of the session worker.
 rule:
   any:
     - kind: identifier
@@ -17,5 +18,8 @@ rule:
 files:
   - crates/gateway/*/sdk/src/**/*.py
   - crates/gateway/*/sdk/src/**/*.pyi
+  - crates/gateway/*/package/**/*.py
+  - crates/gateway/*/resources/**/*.py
 ignores:
   - crates/gateway/*/sdk/src/blockether/vis/_wire.py
+  - crates/gateway/*/resources/*/session_contract.py

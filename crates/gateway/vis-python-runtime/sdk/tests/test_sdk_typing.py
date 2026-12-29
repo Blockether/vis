@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import blockether.vis as vis
 import pytest
-from sdk_paths import SDK
+from sdk_paths import RUNTIME, SDK
 
 _SYMBOL_TAG_FIXTURE = """from typing import assert_type
 
@@ -298,8 +298,12 @@ _EXAMPLES = {
 }
 
 
+#: The code of the extension worker and of the session worker.
+_WORKERS = (RUNTIME / "package/session", RUNTIME / "resources/vis-python")
+
+
 def _pyright_report(root):
-    """Check the SDK sources and every example in one Pyright process."""
+    """Check the SDK, the workers and every example in one Pyright process."""
     package = Path(vis.__file__).resolve().parent
     for name, source in _EXAMPLES.items():
         # An author checks an extension with the standard rules, not with those of the SDK.
@@ -315,6 +319,10 @@ def _pyright_report(root):
         f"{base}/{name.removeprefix('src/blockether/vis/')}"
         for name in settings["strict"]
     ]
+    # The workers import their modules by name, not from a package.
+    settings["extraPaths"] = [
+        os.path.relpath(path, root.resolve()) for path in _WORKERS
+    ]
     config = root / "pyrightconfig.json"
     config.write_text(json.dumps(settings), encoding="utf-8")
     command = [
@@ -328,6 +336,7 @@ def _pyright_report(root):
         "--warnings",
         "--outputjson",
         str(package),
+        *map(str, _WORKERS),
         *(str(root / name) for name in _EXAMPLES),
     ]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -383,7 +392,11 @@ def test_sdk_sources_pass_pyright_standard(pyright):
     # standard-mode finding needs a fix or an explicit suppression (#315).
     package = Path(vis.__file__).resolve().parent
     assert pyright.found("sdk") == []
-    shipped = sum(path.suffix in {".py", ".pyi"} for path in package.rglob("*"))
+    shipped = sum(
+        path.suffix in {".py", ".pyi"}
+        for folder in (package, *_WORKERS)
+        for path in folder.rglob("*")
+    )
     assert pyright.summary["filesAnalyzed"] == shipped + len(_EXAMPLES)
 
 

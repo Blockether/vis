@@ -23,5 +23,7 @@ To regenerate the wire types in `_types_generated.py`, run `cargo run --bin vis-
 
 Name the type of each value. A shape of the contract has a type in `_types_generated.py`. Open data has a
 named type in `_wire.py`, such as `JSONObject`. Ruff and the rule `sdk-loose-json` refuse `Any`.
+The same rules and the same Pyright test cover the workers in `package/` and `resources/vis-python/`.
+The workers import types only under `TYPE_CHECKING`, so that they start as fast as without them.
 
 `VIS_TEST_LOCAL_COMMAND` can select a built Vis engine for the live tests.

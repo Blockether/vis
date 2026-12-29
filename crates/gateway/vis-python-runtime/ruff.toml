@@ -7,17 +7,28 @@ indent-width = 4
 extend-exclude = [".venv", "__pycache__", "build", "dist", "target", "node_modules"]
 
 [lint]
-select = ["E4", "E7", "E9", "F", "W", "I", "B", "UP", "C4"]
+# Each function of the shipped code states the type of each parameter and of its result.
+select = [
+  "E4", "E7", "E9", "F", "W", "I", "B", "UP", "C4",
+  "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ANN204", "ANN205", "ANN206", "ANN401",
+]
 ignore = [
   # Shims mirror third-party APIs, so signatures keep their upstream shape.
   "B008",
 ]
 
 [lint.per-file-ignores]
+"{bench,scripts,test}/**" = ["ANN", "I002"]
+"{build-package,conftest}.py" = ["ANN", "I002"]
 "**/vis-python/*.py" = [
   "F821", "E401", "E402", "E701", "E702", "E731", "I001", "B007", "B023",
   "B904", "B905", "F841", "UP", "C4",
 ]
+
+# Up to Python 3.13 an annotation is read at import, unless a module has this import.
+# MicroPython refuses some of them, and a newer Python does not show the fault.
+[lint.isort]
+required-imports = ["from __future__ import annotations"]
 
 [format]
 quote-style = "double"
