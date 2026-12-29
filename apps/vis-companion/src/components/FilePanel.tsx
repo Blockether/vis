@@ -6,7 +6,6 @@
  * between the files. A press on an open file moves its tab to the new line.
  */
 
-import { createPortal } from "react-dom";
 import { useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import type { GatewayClient } from "../lib/gateway";
@@ -80,38 +79,98 @@ function FilePathBar({
   );
 }
 
-function OpenFileView({
-  client,
-  sid,
-  file,
-  previewSlot,
-  openerSlot,
-  notes,
-}: {
-  client: GatewayClient;
-  sid: string;
-  file: OpenFile;
-  previewSlot: HTMLElement | null;
-  openerSlot: HTMLElement | null;
-  notes: LineComments;
-}) {
-  const read = useSessionFile(client, sid, file.path, file.line);
-  return (
-    <>
-      {openerSlot && createPortal(
-        <OpenInMenu compact client={client} sid={sid} path={file.path} line={file.line} onFailure={read.setFailure} />,
-        openerSlot,
-      )}
-      <SessionFileView client={client} sid={sid} file={file} read={read} previewSlot={previewSlot} notes={notes} />
-    </>
-  );
+function previewKind(path: string) {
+  return isMarkdownMedia(undefined, path) ? "Markdown" : /\.html?$/i.test(path) ? "HTML" : null;
 }
 
 function previewFormat(read: SessionFileRead, file: OpenFile) {
-  const text = read.file?.kind === "text" && read.file.lines.length ? read.file : null;
-  return text && isMarkdownMedia(undefined, file.path) ? "Markdown"
-    : text && !text.is_truncated && text.first_line === 1 && /\.html?$/i.test(file.path) ? "HTML"
-    : null;
+  const text = read.file;
+  if (text?.kind !== "text" || !text.lines.length) return null;
+  const kind = previewKind(file.path);
+  return kind === "HTML" && (text.is_truncated || text.first_line !== 1) ? null : kind;
+}
+
+function useFilePreview(client: GatewayClient, sid: string, path: string) {
+  return useVisitState(
+    previewKind(path) ? JSON.stringify([client.base, sid, "file-preview", path]) : null,
+    false,
+  );
+}
+
+function PreviewButton({ client, sid, path, format, onSelect, phone = false, disabled = false }: {
+  client: GatewayClient;
+  sid: string;
+  path: string;
+  format: "Markdown" | "HTML";
+  onSelect?: (path: string) => void;
+  phone?: boolean;
+  disabled?: boolean;
+}) {
+  const [preview, setPreview] = useFilePreview(client, sid, path);
+  return (
+    <Button
+      variant={phone ? "ghost" : "plain"}
+      size={phone ? "icon" : undefined}
+      data-keep-draft=""
+      aria-label={onSelect ? `${format} preview for ${path}` : `${format} preview`}
+      aria-pressed={preview}
+      disabled={disabled}
+      title={preview ? "Show source" : "Show preview"}
+      className={phone ? "aria-pressed:text-accent-ink" : cn(
+        "flex w-9 shrink-0 items-center justify-center hover:opacity-80 mouse:w-5",
+        !onSelect && "text-accent-foreground",
+      )}
+      onClick={() => {
+        setPreview(!preview);
+        onSelect?.(path);
+      }}
+    >
+      <VisibilityIcon shown={preview} className={phone ? undefined : "size-(--vis-icon-chip)"} />
+    </Button>
+  );
+}
+
+/** Images and the file tree can resize the document and its viewport independently. */
+function useFileScroll(key: string, ready: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [saved, save] = useVisitState<number | null>(key, null);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box || !ready) return;
+    // Capture the last scroll before removing the file tree changes the viewport.
+    let top = saved ?? box.scrollTop;
+    let observer: ResizeObserver | undefined;
+    const restore = () => { box.scrollTop = top; };
+    if (saved !== null) restore();
+    const article = box.querySelector("article");
+    if (top > 0 && typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(restore);
+      observer.observe(box);
+      if (article) observer.observe(article);
+    }
+    const stop = () => {
+      observer?.disconnect();
+      observer = undefined;
+    };
+    const remember = () => {
+      if (!observer) top = box.scrollTop;
+    };
+    box.addEventListener("scroll", remember);
+    box.addEventListener("wheel", stop, { passive: true });
+    box.addEventListener("pointerdown", stop);
+    box.addEventListener("keydown", stop);
+    box.addEventListener("touchstart", stop, { passive: true });
+    return () => {
+      stop();
+      box.removeEventListener("scroll", remember);
+      box.removeEventListener("wheel", stop);
+      box.removeEventListener("pointerdown", stop);
+      box.removeEventListener("keydown", stop);
+      box.removeEventListener("touchstart", stop);
+      save(top);
+    };
+  }, [ready, saved, save]);
+  return ref;
 }
 
 export function SessionFileView({
@@ -119,7 +178,6 @@ export function SessionFileView({
   sid,
   file,
   read,
-  previewSlot,
   notes,
   onClose,
 }: {
@@ -127,33 +185,18 @@ export function SessionFileView({
   sid: string;
   file: OpenFile;
   read: SessionFileRead;
-  previewSlot?: HTMLElement | null;
   notes?: LineComments;
   onClose?: () => void;
 }) {
   const format = previewFormat(read, file);
-  // Review unmounts the file view. Keep the choice for this path across the visit.
-  const [preview, setPreview] = useVisitState(
-    format ? JSON.stringify([client.base, sid, "file-preview", file.path]) : null,
-    false,
-  );
-  const toggle = format && (
-    <Button
-      variant={onClose ? "ghost" : "plain"}
-      size={onClose ? "icon" : undefined}
-      data-keep-draft=""
-      aria-label={`${format} preview`}
-      aria-pressed={preview}
-      title={preview ? "Show source" : "Show preview"}
-      className={onClose ? "aria-pressed:text-accent-ink" : "grid h-full w-9 place-items-center hover:opacity-80 mouse:w-6"}
-      onClick={() => setPreview(!preview)}
-    >
-      <VisibilityIcon shown={preview} className={onClose ? undefined : "size-(--vis-icon-action)"} />
-    </Button>
+  const [enabled] = useFilePreview(client, sid, file.path);
+  const preview = enabled && format;
+  const scroll = useFileScroll(
+    JSON.stringify([client.base, sid, "file-scroll", file.path, file.line, preview || "source"]),
+    !!read.file,
   );
   return (
     <>
-      {previewSlot && createPortal(toggle, previewSlot)}
       <FilePathBar
         onClose={onClose}
         client={client}
@@ -162,16 +205,16 @@ export function SessionFileView({
         line={file.line}
         onFailure={read.setFailure}
       >
-        {onClose && toggle}
+        {onClose && format && <PreviewButton phone client={client} sid={sid} path={file.path} format={format} />}
       </FilePathBar>
-      <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", preview ? "bg-panel" : "bg-code py-(--layout-xs) face-code type-trace-detail")}>
+      <div ref={scroll} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", preview ? "bg-panel" : "bg-code py-(--layout-xs) face-code type-trace-detail")}>
         <FileBody
           sid={sid}
           client={client}
           path={file.path}
           line={file.line}
           read={read}
-          preview={preview ? format : null}
+          preview={preview || null}
           notes={notes}
         />
       </div>
@@ -207,9 +250,8 @@ export function FilePanel({
   /** Put one prompt with every comment into the composer. */
   onPrompt?: (text: string) => void;
 }) {
-  const [openerSlot, setOpenerSlot] = useState<HTMLDivElement | null>(null);
-  const [previewSlot, setPreviewSlot] = useState<HTMLSpanElement | null>(null);
   const shown = files.find((file) => file.path === active) ?? files[0];
+  const read = useSessionFile(client, sid, shown?.path ?? "", shown?.line);
   const leftArrow = useRef<HTMLButtonElement>(null);
   const rightArrow = useRef<HTMLButtonElement>(null);
   const tabStrip = useRef<HTMLDivElement>(null);
@@ -321,6 +363,7 @@ export function FilePanel({
             {files.map((file) => {
               const isSelected = file === shown;
               const name = fileName(file.path);
+              const format = previewKind(file.path);
               return (
                 <Closable
                   key={file.path}
@@ -329,9 +372,14 @@ export function FilePanel({
                   icon={<FileTypeIcon path={file.path} />}
                   label={name}
                   selected={isSelected}
-                  action={isSelected && <span ref={setPreviewSlot} className="flex shrink-0 items-center text-accent-foreground empty:hidden" />}
+                  action={format && (
+                    <PreviewButton client={client} sid={sid} path={file.path} format={format}
+                      disabled={isSelected && !previewFormat(read, file)}
+                      onSelect={isSelected ? undefined : onSelect} />
+                  )}
                   open={{
                     ...{ "data-file-tab": file.path },
+                    className: format ? "mouse:pr-0" : undefined,
                     title: homeifyPath(file.path),
                     onClick: () => onSelect(file.path),
                   }}
@@ -359,7 +407,7 @@ export function FilePanel({
             onSelect={onSelect}
           />
         )}
-        <div ref={setOpenerSlot} className="flex shrink-0 items-center empty:hidden" />
+        {shown && <OpenInMenu key={shown.path} compact client={client} sid={sid} path={shown.path} line={shown.line} onFailure={read.setFailure} />}
         {files.length > 1 && <span data-close-rule aria-hidden="true" className="h-3 w-px shrink-0 bg-dialog-hint/40" />}
         {files.length > 1 && (
           <CloseButton
@@ -376,13 +424,12 @@ export function FilePanel({
           aria-label={fileName(shown.path)}
           className="flex min-h-0 flex-1 flex-col"
         >
-          <OpenFileView
+          <SessionFileView
             key={`${shown.path}:${shown.line ?? ""}`}
             client={client}
             sid={sid}
             file={shown}
-            previewSlot={previewSlot}
-            openerSlot={openerSlot}
+            read={read}
             notes={{
               comments: comments.filter(
                 (comment) => comment.path === shown.path,

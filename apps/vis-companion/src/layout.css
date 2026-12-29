@@ -174,14 +174,6 @@
   min-height: calc(var(--layout-header) - var(--layout-pixel));
 }
 
-@utility sidebar-tabs-height {
-  min-height: var(--layout-header);
-
-  @variant mouse {
-    min-height: var(--layout-xxl);
-  }
-}
-
 @utility draft-row {
   min-height: var(--layout-field);
   /* The surrounding comment panel already draws both edges. */
@@ -250,7 +242,7 @@
 
 /* Compact fields share a baseline and keep the full touch target. */
 @utility picker-height {
-  &[data-slot] {
+  &[data-slot], &[role="tab"] {
     height: var(--vis-touch-target);
 
     @variant mouse {

@@ -29,6 +29,7 @@ export function useSessionFile(client: GatewayClient, sid: string, path: string,
   const isRenewed = useRef(false);
 
   useEffect(() => {
+    if (!path) return;
     const abort = new AbortController();
     isRenewed.current = false;
     void client

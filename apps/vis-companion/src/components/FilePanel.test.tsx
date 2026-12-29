@@ -170,6 +170,13 @@ describe("FilePanel", () => {
   it("remembers each file's preview across Review and file switches", async () => {
     const client = gateway();
     client.suggestFiles = vi.fn().mockResolvedValue([]);
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal("ResizeObserver", class {
+      resize: () => void;
+      constructor(resize: () => void) { this.resize = resize; }
+      observe(element: Element) { observers.set(element, this.resize); }
+      disconnect() {}
+    });
     const files = [{ path: "README.md" }, { path: "docs/README.md" }];
     const sidebar = (selected: string, active = files[0].path, sid = "preview-session") => (
       <SessionSidebar client={client} sid={sid} selected={selected} onSelect={vi.fn()}
@@ -180,17 +187,44 @@ describe("FilePanel", () => {
     const eye = () => screen.findByRole("button", { name: "Markdown preview" });
     const view = render(sidebar("files"));
     fireEvent.click(await eye());
+    const scroller = (await screen.findByRole("article")).parentElement!;
+    scroller.scrollTop = 317;
+    fireEvent.scroll(scroller);
+    // The file tree can collapse before the file view unmounts.
+    scroller.scrollTop = 0;
     view.rerender(sidebar("review"));
     expect(screen.getByText("Changes")).toBeVisible();
     view.rerender(sidebar("files"));
     expect(await eye()).toHaveAttribute("aria-pressed", "true");
-    expect(await screen.findByRole("article")).toBeVisible();
+    const restored = (await screen.findByRole("article")).parentElement!;
+    expect(restored.scrollTop).toBe(317);
+    restored.scrollTop = 90;
+    observers.get(restored)?.();
+    expect(restored.scrollTop).toBe(317);
+    fireEvent.wheel(restored);
+    restored.scrollTop = 112;
+    fireEvent.scroll(restored);
     view.rerender(sidebar("files", files[1].path));
     expect(await eye()).toHaveAttribute("aria-pressed", "false");
     view.rerender(sidebar("files"));
     expect(await eye()).toHaveAttribute("aria-pressed", "true");
+    expect((await screen.findByRole("article")).parentElement!.scrollTop).toBe(112);
     view.rerender(sidebar("files", files[0].path, "other-session"));
     expect(await eye()).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("shows a compact preview action on inactive files without reading them", async () => {
+    const client = gateway();
+    const onSelect = vi.fn();
+    show(client, [{ path: APP }, { path: "guide.md" }, { path: "index.html" }], APP, { onSelect });
+    await screen.findByText("const");
+    const eye = screen.getByRole("button", { name: "Markdown preview for guide.md" });
+    expect(eye.querySelector("svg")).toHaveClass("size-(--vis-icon-chip)");
+    expect(screen.getByRole("button", { name: "HTML preview for index.html" })).toBeVisible();
+    expect(client.readPath).toHaveBeenCalledTimes(1);
+    fireEvent.click(eye);
+    expect(onSelect).toHaveBeenCalledWith("guide.md");
+    expect(eye).toHaveAttribute("aria-pressed", "true");
   });
 
   it("renders Markdown and keeps a pending line comment when returning to source", async () => {
