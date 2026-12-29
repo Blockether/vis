@@ -20,6 +20,8 @@ struct Owner {
     runtime: Arc<Package>,
     snapshot: Snapshot,
     specs: Vec<SettingSpec>,
+    /// A sentence about each setting that Vis leaves out.
+    left_out: Vec<String>,
     worker_settings: HelloLimits,
 }
 
@@ -76,12 +78,13 @@ impl Catalog {
                 {
                     continue;
                 }
-                let specs =
+                let (specs, left_out) =
                     services::settings::declarations(&snapshot.declaration, snapshot.project);
                 let owner = Owner {
                     runtime: runtime.clone(),
                     snapshot,
                     specs,
+                    left_out,
                     worker_settings: worker_settings.clone(),
                 };
                 match position {
@@ -160,15 +163,20 @@ impl Catalog {
         );
         let mut owners = self.owners;
         owners.sort_by_key(|owner| owner.snapshot.project);
-        for owner in owners.into_iter().rev() {
+        for mut owner in owners.into_iter().rev() {
             let count = result.specs.len();
-            result.specs.extend(
-                owner
-                    .specs
-                    .iter()
-                    .filter(|s| claimed.insert(s.id.clone()))
-                    .cloned(),
-            );
+            let mut left_out = std::mem::take(&mut owner.left_out);
+            for spec in &owner.specs {
+                if claimed.insert(spec.id.clone()) {
+                    result.specs.push(spec.clone());
+                } else {
+                    left_out.push(format!(
+                        "Setting \"{}\" is left out: another setting has this name.",
+                        spec.id
+                    ));
+                }
+            }
+            tell(&mut result.sections, owner.snapshot.name(), &left_out);
             for spec in tail(&result.specs, count) {
                 if has_handler(&owner.snapshot.declaration, &spec.id, "on_change") {
                     result.change_hooks.insert(spec.id.clone());
@@ -311,6 +319,14 @@ fn skill_source_uses_the_installation_not_the_skill_name() {
 fn has_handler(declaration: &Manifest, id: &str, slot: &str) -> bool {
     let mut rows = declaration.settings.iter();
     rows.any(|row| row.id == id && row.handler(slot).is_some())
+}
+
+/// Say in the section of an extension which of its settings Vis leaves out.
+fn tell(sections: &mut [SettingsExtension], name: &str, left_out: &[String]) {
+    let section = sections.iter_mut().find(|section| section.name == name);
+    if let Some(section) = section.filter(|_| !left_out.is_empty()) {
+        section.error = Some(left_out.join(" "));
+    }
 }
 
 fn section(

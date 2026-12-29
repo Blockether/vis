@@ -65,6 +65,8 @@ pub struct SettingSpec {
     pub owner: String,
     #[serde(default = "overridable")]
     pub inheritance: SettingInheritance,
+    /// A row does not say it. Only Vis gives its own settings a place on the settings page.
+    #[serde(skip_deserializing)]
     pub group: Option<SettingGroup>,
     pub parent: Option<String>,
     pub choices: Option<Vec<String>>,
@@ -109,12 +111,21 @@ impl BuiltIn {
     }
 }
 
+/// A setting in `builtins.json`, with its place on the settings page.
+#[derive(Deserialize)]
+struct BuiltInRow {
+    group: Option<SettingGroup>,
+    #[serde(flatten)]
+    spec: SettingSpec,
+}
+
 /// Built-in declarations, in registry traversal order.
 pub fn builtins() -> &'static [SettingSpec] {
     static SPECS: LazyLock<Vec<SettingSpec>> = LazyLock::new(|| {
-        let specs: Vec<SettingSpec> =
-            super::read_generated(include_bytes!("builtins.gen.json.zst"));
-        specs.into_iter().map(windows_shell).collect()
+        let rows: Vec<BuiltInRow> = super::read_generated(include_bytes!("builtins.gen.json.zst"));
+        rows.into_iter()
+            .map(|BuiltInRow { group, spec }| windows_shell(SettingSpec { group, ..spec }))
+            .collect()
     });
     &SPECS
 }
@@ -148,9 +159,9 @@ impl SettingSpec {
 
     /// Read one row from a reviewed package. The package owns the setting;
     /// only its bound read and write callbacks can make it external.
-    pub fn extension(row: &Value, owner: &str, external: bool) -> Option<Self> {
-        let spec = Self::deserialize(row).ok()?;
-        Some(Self {
+    pub fn extension(row: &Value, owner: &str, external: bool) -> serde_json::Result<Self> {
+        let spec = Self::deserialize(row)?;
+        Ok(Self {
             owner: owner.into(),
             is_external: external,
             ..spec
@@ -986,8 +997,11 @@ mod tests {
 
     #[test]
     fn the_text_of_a_revision_keeps_its_bytes() {
-        let text = |spec: Value, own: Option<Value>| {
-            let spec = SettingSpec::extension(&spec, "fixture", false).unwrap();
+        let text = |spec: Value, group, own: Option<Value>| {
+            let spec = SettingSpec {
+                group,
+                ..SettingSpec::extension(&spec, "fixture", false).unwrap()
+            };
             let resolved = ResolvedValue {
                 value: own.clone().unwrap_or_else(|| spec.default.clone()),
                 source: SettingSource::Global,
@@ -1005,7 +1019,7 @@ mod tests {
             text
         };
         assert_eq!(
-            text(json!({"id":"a","label":"A","default":false}), None),
+            text(json!({"id":"a","label":"A","default":false}), None, None),
             concat!(
                 r#"{"default":false,"id":"a","inheritance":"override","#,
                 r#""inherited_source":"default","inherited_value":false,"#,
@@ -1016,11 +1030,11 @@ mod tests {
             )
         );
         let secret = json!({"id":"b","label":"B","type":"string","default":"x","is_secret":true,
-            "description":"D","parent":"a","group":"skills","editor":"presets",
+            "description":"D","parent":"a","editor":"presets",
             "choices":["x","y"],"channels":["stable","beta"],"editor_options":
             {"slots":[{"id":"finish","label":"Finish"}],"builtin":[]}});
         assert_eq!(
-            text(secret, Some(json!("y"))),
+            text(secret, Some(SettingGroup::Skills), Some(json!("y"))),
             concat!(
                 r#"{"channels":["beta","stable"],"choices":["x","y"],"default":"x","#,
                 r#""description":"D","editor":"presets","editor_options":{"builtin":[],"#,
@@ -1058,6 +1072,9 @@ mod tests {
                 json!({"default":false,"owner":false,"is_external":null}),
                 true,
             ),
+            // Only Vis gives its own settings a place on the page.
+            (json!({"default":false,"group":"Fixture tools"}), true),
+            (json!({"default":false,"group":"sounds"}), true),
             (json!({"default":false,"description":42}), false),
             (json!({"default":false,"scopes":null}), false),
             (json!({"default":false,"scopes":["machine"]}), false),
@@ -1083,9 +1100,11 @@ mod tests {
             let mut row = json!({"id":"mode", "label":"Mode"});
             let fields = row.as_object_mut().unwrap();
             fields.extend(extra.as_object().unwrap().clone());
-            let spec = SettingSpec::extension(&row, "fixture", true);
+            let spec = SettingSpec::extension(&row, "fixture", true).ok();
             assert_eq!(spec.is_some(), is_setting, "{row}");
-            assert!(spec.is_none_or(|spec| spec.owner == "fixture" && spec.is_external));
+            assert!(spec.is_none_or(|spec| spec.owner == "fixture"
+                && spec.is_external
+                && spec.group.is_none()));
         }
     }
 

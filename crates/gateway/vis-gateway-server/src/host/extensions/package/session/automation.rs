@@ -105,7 +105,7 @@ pub(in crate::host) fn run_automation<'a>(
         let (bound, user, snapshot) = find().await.ok_or_else(missing)?;
         let source = snapshot.loose_review.clone();
         let asked = Arc::new(AtomicBool::new(false));
-        let specs = services::settings::declarations(&snapshot.declaration, snapshot.project);
+        let (specs, _) = services::settings::declarations(&snapshot.declaration, snapshot.project);
         let (worker, _, _) = start(
             bound,
             resources,

@@ -34,6 +34,12 @@ const catalog = (origin: 'global' | 'project', path: string): Settings => ({
       toggles: [{ id: 'mcp_tools', label: 'MCP tools', type: 'boolean', enabled: true, source: 'default' }],
     },
     {
+      id: 'extension:mixer',
+      title: 'mixer',
+      extension: { name: 'mixer', origin, path: `${path}/mixer.py`, status: 'loaded', error: 'Setting "tint" is left out: unknown variant `tint`.' },
+      toggles: [],
+    },
+    {
       id: 'extension:notifier',
       title: 'notifier',
       extension: { name: 'notifier', origin, path: `${path}/notifier.py`, status: 'stale', error: 'NameError: sound' },
@@ -87,11 +93,14 @@ it('keeps a failed project extension visible and runs its code only on request',
 
   expect(await screen.findByText(/Extension failed to load/)).toHaveTextContent('SyntaxError: invalid syntax');
   const { band, names, scope } = extensionsBand(4);
-  expect(names).toEqual(['broken.py', 'language-rust', 'notifier']);
+  expect(names).toEqual(['broken.py', 'language-rust', 'mixer', 'notifier']);
   expect(scope('broken.py')).toBe('project');
   expect(scope('language-rust')).toBeNull();
   expect(band).not.toHaveTextContent('.vis/extensions');
   expect(band).not.toContainElement(screen.getByRole('heading', { name: 'Agent' }));
+  // The extension runs, so only the setting that Vis left out is wrong.
+  const mixer = within(band).getByRole('region', { name: 'mixer' });
+  expect(within(mixer).getByRole('status')).toHaveTextContent(/^Setting "tint" is left out: unknown variant `tint`\.$/);
   const notifier = within(band).getByRole('region', { name: 'notifier' });
   expect(within(notifier).getByText(/Vis uses the last loaded version/)).toHaveTextContent('NameError: sound');
   expect(within(notifier).getByRole('switch', { name: 'Desktop alerts: on' })).toBeInTheDocument();
@@ -154,7 +163,7 @@ it('reloads machine extensions from machine settings and shows a refusal', async
 
   expect(await screen.findByText(/Extension failed to load/)).toBeInTheDocument();
   const { band, names, scope } = extensionsBand(5);
-  expect(names).toEqual(['broken.py', 'language-rust', 'notifier']);
+  expect(names).toEqual(['broken.py', 'language-rust', 'mixer', 'notifier']);
   expect(scope('broken.py')).toBe('global');
   expect(scope('notifier')).toBe('global');
   expect(scope('language-rust')).toBeNull();

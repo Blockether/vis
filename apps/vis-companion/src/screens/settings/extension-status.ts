@@ -7,9 +7,9 @@ export function extensionScope(group: SettingGroup): 'project' | 'global' | unde
   return origin === 'project' || origin === 'global' ? origin : undefined;
 }
 
-/** A failed load keeps its section visible, even when it has no settings. */
-export function hasExtensionNotice(group: SettingGroup): boolean {
-  return Boolean(group.extension && group.extension.status !== 'loaded');
+/** An error keeps its section visible, even when it has no settings. */
+export function hasExtensionNotice({ extension }: SettingGroup): boolean {
+  return Boolean(extension && (extension.status !== 'loaded' || extension.error));
 }
 
 /** A reload report: a short summary that stays visible, and details that a reader opens. */

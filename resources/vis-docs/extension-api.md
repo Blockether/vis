@@ -119,8 +119,10 @@ async def report() -> str:
 | `scopes` | Where people can set the value. |
 | `description` | Help text. |
 | `parent` | Group for related settings. |
-| `is_secret=True` | Marks a secret value. |
+| `is_secret=True` | Marks a secret value. A project extension cannot have one. |
 | `on_change` | Receives the old value, new value, and scope. |
+
+Vis leaves out a setting that it cannot read. The settings page names it under the extension.
 
 [Change settings through the gateway](configuration-api.md).
 

@@ -50,14 +50,28 @@ struct Read {
     reply: oneshot::Sender<Value>,
 }
 
-pub(in super::super) fn declarations(declaration: &Manifest, project: bool) -> Vec<SettingSpec> {
-    declaration
+/// The settings of a package, and a sentence about each row that Vis leaves out.
+pub(in super::super) fn declarations(
+    declaration: &Manifest,
+    project: bool,
+) -> (Vec<SettingSpec>, Vec<String>) {
+    let mut left_out = Vec::new();
+    let specs = declaration
         .settings
         .iter()
         .filter_map(|row| {
             let external = row.is_external();
-            let mut spec = SettingSpec::extension(&row.json, &declaration.name, external)?;
+            let spec = SettingSpec::extension(&row.json, &declaration.name, external);
+            let mut leave_out = |reason: &dyn std::fmt::Display| {
+                left_out.push(format!("Setting \"{}\" is left out: {reason}.", row.id));
+            };
+            let mut spec = spec.inspect_err(|error| leave_out(error)).ok()?;
             if (project || external) && spec.is_secret {
+                leave_out(&if project {
+                    "a project extension cannot have a secret"
+                } else {
+                    "an extension cannot keep a secret itself"
+                });
                 return None;
             }
             if project {
@@ -73,7 +87,8 @@ pub(in super::super) fn declarations(declaration: &Manifest, project: bool) -> V
             }
             Some(spec)
         })
-        .collect()
+        .collect();
+    (specs, left_out)
 }
 
 impl Settings {
@@ -245,13 +260,38 @@ mod tests {
     }
 
     #[test]
+    fn a_setting_that_vis_leaves_out_gives_its_name_and_the_reason() {
+        let declaration = declared(json!({"name":"fixture", "settings":[
+            {"id":"mode","label":"Mode","default":false,"group":"Fixture tools"},
+            {"id":"tint","label":"Tint","type":"object","default":{},"editor":"tint"},
+            {"id":"token","label":"Token","type":"string","default":"","is_secret":true}
+        ]}));
+        let (specs, left_out) = declarations(&declaration, true);
+        let kept: Vec<_> = specs.iter().map(|spec| spec.id.as_str()).collect();
+        assert_eq!(kept, ["mode"]);
+        let [tint, token] = left_out.as_slice() else {
+            panic!("{left_out:?}");
+        };
+        assert!(
+            tint.starts_with("Setting \"tint\" is left out: unknown variant `tint`"),
+            "{tint}"
+        );
+        assert!(
+            token.starts_with("Setting \"token\" is left out: a project"),
+            "{token}"
+        );
+        assert_eq!(declarations(&declaration, false).1.len(), 1);
+    }
+
+    #[test]
     fn only_declared_external_settings_accept_a_typed_fallback() {
         let declaration = declared(json!({"name":"fixture", "settings":[
             {"id":"ordinary","label":"Ordinary","default":false},
             {"id":"external","label":"External","default":false,"read":"read","write":"write"}
         ]}));
         let root = Path::new("/fixture");
-        let specs = declarations(&declaration, true);
+        let (specs, left_out) = declarations(&declaration, true);
+        assert_eq!(left_out, Vec::<String>::new());
         assert_eq!(specs[0].scopes, [SettingScope::Project]);
         let settings = Settings::start(
             root,

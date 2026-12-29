@@ -35,19 +35,22 @@ export function SkillSources({ groups, rows, searching, headingLevel = 4 }: {
   );
 }
 
-/** The load error of one extension section, or nothing while it loads normally. */
+const STATUS_TEXT = {
+  failed: 'Extension failed to load.',
+  stale: 'Reload failed. Vis uses the last loaded version.',
+  // The extension runs. Its error names the settings that Vis left out.
+  loaded: undefined,
+};
+
+/** The error of one extension section, or nothing when the whole extension loads. */
 export function ExtensionNotice({ group }: { group: SettingGroup }) {
   const extension = group.extension;
   if (!extension || !hasExtensionNotice(group)) return null;
-  const stale = extension.status === 'stale';
   return (
     <div className="px-(--layout-gutter) py-(--layout-section)">
-      {extension.status !== 'loaded' && (
-        <Alert variant={stale ? 'warning' : 'destructive'}>
-          {stale ? 'Reload failed. Vis uses the last loaded version.' : 'Extension failed to load.'}
-          {extension.error ? ` ${extension.error}` : ''}
-        </Alert>
-      )}
+      <Alert variant={extension.status === 'failed' ? 'destructive' : 'warning'}>
+        {[STATUS_TEXT[extension.status], extension.error].filter(Boolean).join(' ')}
+      </Alert>
     </div>
   );
 }

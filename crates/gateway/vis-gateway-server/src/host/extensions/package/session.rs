@@ -1960,7 +1960,14 @@ impl Extensions {
                 .then(nested::Dispatcher::channel);
             let declarations: Vec<_> = snapshots
                 .iter()
-                .map(|row| services::settings::declarations(&row.declaration, row.project))
+                .map(|row| {
+                    let (specs, left_out) =
+                        services::settings::declarations(&row.declaration, row.project);
+                    for text in left_out {
+                        glog!(session = host.session; "The extension {}: {text}", row.name());
+                    }
+                    specs
+                })
                 .collect();
             let mut claimed: BTreeMap<_, usize> = vis_config::settings::builtins()
                 .iter()

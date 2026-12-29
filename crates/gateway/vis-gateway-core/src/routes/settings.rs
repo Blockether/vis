@@ -884,7 +884,9 @@ impl Resolved {
         for extension in sections {
             let name = &extension.name;
             let rows = by_extension.remove(name).unwrap_or_default();
-            if !rows.is_empty() || extension.status != SettingsExtensionStatus::Loaded {
+            let is_whole =
+                extension.status == SettingsExtensionStatus::Loaded && extension.error.is_none();
+            if !rows.is_empty() || !is_whole {
                 groups.push(SettingsGroup {
                     extension: Some(extension.clone()),
                     ..SettingsGroup::new(format!("extension:{name}"), name.clone(), nest(&rows))
@@ -1622,6 +1624,68 @@ mod tests {
             .unwrap();
         assert_eq!(effective, fallback.current().value);
         assert_eq!(reads.0.load(Ordering::SeqCst), 1);
+    }
+
+    /// The page dropped such settings without a word.
+    #[test]
+    fn the_page_shows_an_extension_that_lost_a_setting() {
+        use crate::{
+            Config, Ports,
+            ports::Readiness,
+            services::{HostSettings, Services, SettingHost},
+            testing::{CountedIds, InlineSpawner, ManualClock, ready},
+        };
+
+        struct Host;
+        impl SettingHost for Host {
+            fn catalog<'a>(&'a self, _: SettingTarget<'a>) -> ApiFuture<'a, HostSettings> {
+                let row = json!({"id":"mode","label":"Mode","default":false,"group":"sounds"});
+                let section = |name: &str, error: Option<&str>| SettingsExtension {
+                    error: error.map(str::to_owned),
+                    ..SettingsExtension::new(
+                        name.into(),
+                        SettingsExtensionOrigin::Global,
+                        SettingsExtensionStatus::Loaded,
+                    )
+                };
+                let host = HostSettings {
+                    specs: vec![vis_config::SettingSpec::extension(&row, "whole", false).unwrap()],
+                    sections: vec![
+                        section("lost", Some("It lost one.")),
+                        section("whole", None),
+                    ],
+                    ..HostSettings::default()
+                };
+                Box::pin(async { Ok(host) })
+            }
+        }
+        let mut services = Services::default();
+        services.configuration.settings = Arc::new(Host);
+        let gateway = Gateway::with_services(
+            Config::default(),
+            Ports {
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
+            },
+            Readiness::Ready,
+            services,
+        );
+        let scope = ready(target(&gateway, SettingScope::Global, None)).unwrap();
+        let page =
+            ready(Resolved::read(&gateway, scope))
+                .unwrap()
+                .catalog(None, None, &BTreeMap::new());
+        let of_extensions: Vec<_> = page
+            .groups
+            .iter()
+            .filter(|group| group.extension.is_some())
+            .map(|group| (group.id.as_str(), group.toggles.len()))
+            .collect();
+        assert_eq!(
+            of_extensions,
+            [("extension:lost", 0), ("extension:whole", 1)]
+        );
     }
 
     #[test]
