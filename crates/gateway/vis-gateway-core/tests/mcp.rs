@@ -682,3 +682,22 @@ fn an_edit_keeps_the_named_saved_values_and_drops_the_others() {
     );
     assert_eq!(refused["error"]["type"], "invalid-server");
 }
+
+// The saved `env` belongs to the child process. A server that becomes remote has no place for it.
+#[test]
+fn a_saved_server_can_change_its_transport() {
+    let g = setup();
+    let save = |body: Value| request(&g, "POST", SERVERS, body, 200, "mcp_server");
+    save(json!({"name":"figma-dev","server":
+        {"transport":"stdio","command":"fixture-mcp","env":{"A":"saved-a"}}}));
+    let remote = json!({"transport":"streamable_http","url":"https://mcp.example.test/mcp"});
+    save(json!({"name":"figma-dev","server":remote,"keep_headers":[]}));
+    let saved = ready(g.services().mcp.own(&SettingOwner::Global)).unwrap();
+    assert_eq!(json!(saved["figma-dev"].spec)["url"], remote["url"]);
+    save(json!({"name":"figma-dev","server":{"transport":"stdio","command":"fixture-mcp"}}));
+    let saved = ready(g.services().mcp.own(&SettingOwner::Global)).unwrap();
+    assert_eq!(
+        json!(saved["figma-dev"].spec),
+        json!({"transport":"stdio","command":"fixture-mcp"})
+    );
+}

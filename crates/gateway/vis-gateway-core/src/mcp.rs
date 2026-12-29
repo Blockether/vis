@@ -13,7 +13,7 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_contract::{
-    config::McpServer,
+    config::{McpServer, McpTransport},
     foreign,
     mcp::{
         McpAuthCancelled, McpAuthFlow, McpAuthStatus, McpCallbackMode, McpServerRow,
@@ -1118,44 +1118,56 @@ pub(crate) struct Written {
 
 impl Written {
     /// The whole definition. A name that the saved server does not have is an error, so a write
-    /// never stores an empty secret.
-    pub(crate) fn over(self, saved: Option<&McpServer>) -> Result<McpServer, ApiError> {
-        let invalid = |message: String| fault(400, "mcp/invalid-server", message);
-        let mut spec = self.server;
-        let env = saved.and_then(McpServer::stdio);
-        let env = env.and_then(|stdio| stdio.env.as_ref());
+    /// never stores an empty secret. Saved values of another transport do not fit and go away.
+    pub(crate) fn over(mut self, saved: Option<&McpServer>) -> Result<McpServer, ApiError> {
+        self.server.shift_remove("name");
+        let mut server = McpServer::read_exact(&Value::Object(self.server))
+            .map_err(|_| invalid_server("Invalid MCP server definition".into()))?;
+        let (mut no_env, mut no_headers) = (None, None);
+        let (env, headers) = match &mut server.transport {
+            McpTransport::Stdio(stdio) => (&mut stdio.env, &mut no_headers),
+            McpTransport::StreamableHttp(remote) | McpTransport::Sse(remote) => {
+                (&mut no_env, &mut remote.headers)
+            }
+        };
+        let stdio = saved.and_then(McpServer::stdio);
         let remote = saved.and_then(McpServer::remote);
-        let headers = remote.and_then(|remote| remote.headers.as_ref());
-        for (names, key, saved) in [
-            (self.keep_env, "env", env),
-            (self.keep_headers, "headers", headers),
-        ] {
-            let Some(names) = names else {
-                continue;
-            };
-            let map = spec.entry(key).or_insert_with(|| json!({}));
-            let map = map.as_object_mut();
-            let map = map.ok_or_else(|| invalid(format!("{key} must be an object")))?;
-            for name in names {
-                let value = saved.and_then(|saved| saved.get(&name));
-                let value = value.ok_or_else(|| {
-                    invalid(format!("The saved server has no {key} value named {name}"))
-                })?;
-                map.insert(name, json!(value));
-            }
+        let saved_env = stdio.and_then(|stdio| stdio.env.as_ref());
+        let saved_headers = remote.and_then(|remote| remote.headers.as_ref());
+        keep(env, "env", self.keep_env, saved_env)?;
+        keep(headers, "headers", self.keep_headers, saved_headers)?;
+        if let Some(written) = server.remote_mut()
+            && written.auth.is_none()
+        {
+            written.auth = remote.and_then(|remote| remote.auth.clone());
         }
-        spec.shift_remove("name");
-        let auth = remote.and_then(|remote| remote.auth.as_ref());
-        for (key, saved) in [
-            ("env", env.map(|env| json!(env))),
-            ("headers", headers.map(|headers| json!(headers))),
-            ("auth", auth.map(|auth| json!(auth))),
-        ] {
-            if let Some(saved) = saved.filter(|_| !spec.contains_key(key)) {
-                spec.insert(key.into(), saved);
-            }
-        }
-        McpServer::read_exact(&Value::Object(spec))
-            .map_err(|_| invalid("Invalid MCP server definition".into()))
+        Ok(server)
     }
+}
+
+/// Puts the `saved` values of `names` into `written`, the `key` map of a server.
+fn keep(
+    written: &mut Option<BTreeMap<String, String>>,
+    key: &str,
+    names: Option<Vec<String>>,
+    saved: Option<&BTreeMap<String, String>>,
+) -> Result<(), ApiError> {
+    let Some(names) = names else {
+        if written.is_none() {
+            *written = saved.cloned();
+        }
+        return Ok(());
+    };
+    let written = written.get_or_insert_default();
+    for name in names {
+        let value = saved.and_then(|saved| saved.get(&name)).ok_or_else(|| {
+            invalid_server(format!("The saved server has no {key} value named {name}"))
+        })?;
+        written.insert(name, value.clone());
+    }
+    Ok(())
+}
+
+fn invalid_server(message: String) -> ApiError {
+    fault(400, "mcp/invalid-server", message)
 }
