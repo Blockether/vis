@@ -16,7 +16,7 @@ use std::{
 };
 use vis_contract::shell::{ShellResult, ShellStatus};
 use vis_gateway_core::ports::BoxFuture;
-use vis_testkit::assert_schema;
+use vis_testkit::{assert_schema, heap};
 
 struct Scratch(PathBuf);
 impl Scratch {
@@ -190,6 +190,24 @@ fn native_search_uses_local_ignore_rules_and_checked_paths() {
         !text.contains("skip.txt") && !text.contains("link.txt"),
         "{value}"
     );
+}
+
+#[test]
+fn show_reads_a_large_file_into_one_block() {
+    let root = Scratch::new();
+    let text = "a line of a large file\n".repeat(100_000);
+    fs::write(root.0.join("large.txt"), &text).unwrap();
+    let id = Ids::default();
+    let files = NativeFiles::new(&root, &id);
+    let mut tools = Tools::new(&files, &root, &id);
+    let request = args(json!(["large.txt"]), Value::Null);
+    let (page, used) = heap::used(|| tools.call(&caller("native"), "show", request));
+    let Some(HostResult::Value { value }) = page else {
+        panic!("{page:?}");
+    };
+    let shown = value["__vis_page__"]["text"].as_str().unwrap();
+    assert!(shown.starts_with("large.txt  1-250 of 100000\n1│ a line of a large file\n"));
+    assert!(used.bytes < text.len() + 128 * 1024, "{used:?}");
 }
 
 /// One stream of 60 MB, more than the host can hold as one text.

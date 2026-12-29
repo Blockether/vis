@@ -1,7 +1,10 @@
 use crate::{Access, Caller, Error, Files, Policy, Replay, Window, page_count};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::{borrow::Cow, fmt::Write};
+use std::{
+    borrow::Cow,
+    fmt::{NumBuffer, Write},
+};
 use vis_contract::{
     activity::{DiffLine, DiffLineKind, Evidence},
     foreign,
@@ -95,6 +98,18 @@ struct ShowOptions<'a> {
     display: Option<Cow<'a, str>>,
 }
 
+/// About the size of the break, the number and the mark before a line.
+const LINE_MARK_BYTES: usize = 12;
+
+/// Add a line of a file with its number. A page can have thousands, so this does not go
+/// through a format.
+pub(crate) fn number_line(text: &mut String, number: usize, row: &str) {
+    text.push('\n');
+    text.push_str(number.format_into(&mut NumBuffer::new()));
+    text.push_str("│ ");
+    text.push_str(row);
+}
+
 pub(crate) fn show(
     tools: &crate::Tools<'_>,
     caller: &Caller,
@@ -165,26 +180,30 @@ pub(crate) fn show(
                 .saturating_add(bound(&limit).saturating_mul(count.unwrap_or(1)))
         }
     });
-    let mut body = String::new();
-    let mut total = 0;
     let mut rows = lines(text);
-    for (_, row) in rows.by_ref().take(stop) {
-        total += 1;
-        if start <= total {
-            let _ = write!(body, "\n{total}│ {row}");
-        }
-    }
-    if let Some(rest) = rows.next().and_then(|(offset, _)| text.get(offset..)) {
-        total += vis_guest::runtime::file_text::line_count(rest);
-    }
-    let stop = stop.min(total);
-    let region = if start <= stop {
-        format!("{start}-{stop}")
-    } else {
+    let before = rows
+        .by_ref()
+        .take(stop.min(start.saturating_sub(1)))
+        .count();
+    let shown = rows.by_ref().take(stop.saturating_sub(before));
+    let shown: Vec<_> = shown.map(|(_, row)| row).collect();
+    let rest = rows.next().and_then(|(offset, _)| text.get(offset..));
+    let rest = rest.map_or(0, vis_guest::runtime::file_text::line_count);
+    let last = before.saturating_add(shown.len());
+    let total = last.saturating_add(rest);
+    let region = if shown.is_empty() {
         "0 lines".into()
+    } else {
+        format!("{start}-{last}")
     };
-    let text = format!("{display}  {region} of {total}{body}");
-    let cursor = (end.is_none() && stop < total).then_some(stop + 1);
+    // A long page can have a megabyte, so the text gets its block at once.
+    let bytes: usize = shown.iter().map(|row| row.len() + LINE_MARK_BYTES).sum();
+    let mut text = String::with_capacity(bytes.saturating_add(256));
+    let _ = write!(text, "{display}  {region} of {total}");
+    for (row, number) in shown.into_iter().zip(start..) {
+        number_line(&mut text, number, row);
+    }
+    let cursor = (end.is_none() && last < total).then(|| last.saturating_add(1));
     let footer = cursor.map(|next| format!("… more lines remain; next starts at {next}."));
     let kept = json!(ShowOptions {
         limit: Some(limit_raw),
@@ -202,10 +221,11 @@ pub(crate) fn show(
         search.accessed(&permit.path);
     }
     if is_window {
-        return Ok(Window::text(match footer {
-            Some(footer) => format!("{text}\n{footer}"),
-            None => text,
-        }));
+        if let Some(footer) = footer {
+            text.push('\n');
+            text.push_str(&footer);
+        }
+        return Ok(Window::text(text));
     }
     Ok(Window::Page(Box::new(crate::Page {
         text,

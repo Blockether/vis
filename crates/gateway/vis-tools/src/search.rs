@@ -1,5 +1,8 @@
 use crate::{
-    Access, Caller, Error, Page, Replay, Window, file::lines, glob::Pattern, integer, page_count,
+    Access, Caller, Error, Page, Replay, Window,
+    file::{lines, number_line},
+    glob::Pattern,
+    integer, page_count,
 };
 use regex_automata::meta::Regex;
 use serde::Deserialize;
@@ -472,7 +475,7 @@ impl Sheet {
             }
             let start = shown.unwrap_or(start).max(start);
             for (i, row) in rows.iter().enumerate().take(end).skip(start) {
-                let _ = write!(self.body, "\n{}│ {}", i + 1, cut(row, || tests.find(row)));
+                number_line(&mut self.body, i + 1, &cut(row, || tests.find(row)));
             }
             shown = Some(end.max(start));
         }

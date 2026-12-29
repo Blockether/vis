@@ -263,8 +263,8 @@ impl Opened {
 
     fn read_limited(&mut self, max: usize, path: &str) -> Result<Vec<u8>, Error> {
         // Leave space to probe EOF. The size from open is only a hint.
-        let hint = self.initial_size().min(1024 * 1024) as usize;
-        let mut bytes = Vec::with_capacity(max.min(hint + 1));
+        let hint = usize::try_from(self.initial_size()).unwrap_or(usize::MAX);
+        let mut bytes = Vec::with_capacity(max.min(hint.saturating_add(1)));
         (&mut self.file)
             .take(max as u64)
             .read_to_end(&mut bytes)
