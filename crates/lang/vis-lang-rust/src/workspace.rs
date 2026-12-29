@@ -198,27 +198,39 @@ impl Tool for WorkspaceTool {
 
 const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
+/// A dependency as `Cargo.toml` writes it.
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+struct DependencyRow<'a> {
+    package: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_features: Option<bool>,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    features: &'a [String],
+}
+
 // Keep Cargo's names out of the command syntax and quote values as TOML, including Windows paths.
 fn dependency(name: &str, package: &str, path: Option<&str>, dep: &Dependency) -> Option<String> {
     if !ra_ap_rustc_lexer::is_ident(name) {
         return None;
     }
-    let mut fields = toml::Table::new();
-    fields.insert("package".into(), package.into());
-    if let Some(path) = path {
-        fields.insert("path".into(), path.into());
-    } else if dep.source.as_deref() == Some(CRATES_IO) {
-        fields.insert("version".into(), dep.req.as_str().into());
-    } else {
+    let is_published = dep.source.as_deref() == Some(CRATES_IO);
+    let version = (path.is_none() && is_published).then_some(dep.req.as_str());
+    if path.is_none() && version.is_none() {
         return None;
     }
-    if !dep.uses_default_features {
-        fields.insert("default-features".into(), false.into());
-    }
-    if !dep.features.is_empty() {
-        fields.insert("features".into(), dep.features.clone().into());
-    }
-    let config = toml::Value::Table(fields).to_string();
+    let row = DependencyRow {
+        package,
+        path,
+        version,
+        default_features: (!dep.uses_default_features).then_some(false),
+        features: &dep.features,
+    };
+    let config = toml::Value::try_from(row).ok()?.to_string();
     (!config.contains(['\n', '\r'])).then(|| format!(":dep {name} = {config}\n"))
 }
 

@@ -58,10 +58,9 @@ pub fn extension() -> Extension {
     reason = "The text ships in the binary, and a test reads it."
 )]
 pub fn declaration() -> Value {
-    let mut metadata: Map<String, Value> =
-        serde_json::from_str(include_str!("package.json")).expect("valid metadata");
-    metadata.insert("version".into(), env!("CARGO_PKG_VERSION").into());
-    vis_extension::manifest::declaration(&extension(), metadata.into()).expect("valid Rust tools")
+    let file = include_str!("package.json");
+    let metadata = vis_lang::package(file, env!("CARGO_PKG_VERSION")).expect("valid metadata");
+    vis_extension::manifest::declaration(&extension(), metadata).expect("valid Rust tools")
 }
 pub fn driver() -> anyhow::Result<()> {
     Ok(live::serve(live::connect()?)?)

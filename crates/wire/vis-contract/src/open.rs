@@ -144,6 +144,11 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Named<T> {
     }
 }
 
+/// Write the fields of a typed row over those of an open object.
+pub fn write_fields(fields: &mut Object, row: impl Serialize) {
+    fields.extend(fields_of(row));
+}
+
 /// The fields of a typed row, for a place that the contract leaves open.
 pub fn fields_of(row: impl Serialize) -> Object {
     match serde_json::to_value(row) {

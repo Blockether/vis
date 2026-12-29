@@ -179,18 +179,27 @@ fn encoded(result: impl vis_lang::Present) -> Result<Value> {
 fn fault(message: impl Into<String>) -> Error {
     Error::fault("javascript", message, None)
 }
+/// The declaration file with the shared prompt.
+#[derive(Serialize)]
+struct Described {
+    #[serde(flatten)]
+    package: Value,
+    prompt: &'static str,
+}
+
 /// The package declaration: name, alias, prompt, permissions and tool groups.
 #[expect(
     clippy::expect_used,
     reason = "The text ships in the binary, and a test reads it."
 )]
 pub fn declaration() -> Value {
-    let mut fields: Map<String, Value> =
-        serde_json::from_str(vis_lang::language_text!("declaration.json"))
-            .expect("declaration.json is valid JSON");
-    fields.insert("version".into(), env!("CARGO_PKG_VERSION").into());
-    fields.insert("prompt".into(), vis_lang::PROMPT.into());
-    fields.into()
+    let file = vis_lang::language_text!("declaration.json");
+    let package = vis_lang::package(file, env!("CARGO_PKG_VERSION"));
+    let declaration = Described {
+        package: package.expect("declaration.json is valid JSON"),
+        prompt: vis_lang::PROMPT,
+    };
+    encode_result(declaration).expect("The declaration is JSON")
 }
 
 /// The JavaScript tools with the shared language prompt.

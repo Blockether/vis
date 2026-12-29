@@ -6,6 +6,7 @@ use crate::results::{
 };
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::Value;
+use vis_contract::open;
 
 /// A result that an agent and a user read as a text.
 pub trait Present: Serialize {
@@ -479,6 +480,14 @@ struct Reply {
     not_loaded: Option<Vec<IgnoredAny>>,
 }
 
+/// What [`time_reply`] writes in an answer.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Timed {
+    Text { text: String },
+    Field { duration_ms: u64 },
+}
+
 /// Add the worker round trip only when the tool did not report its own time.
 pub fn time_reply(value: &mut Value, ms: u64) {
     let Some(fields) = value.as_object_mut() else {
@@ -496,7 +505,7 @@ pub fn time_reply(value: &mut Value, ms: u64) {
             } else {
                 time_last_line(&mut text, ms);
             }
-            fields.insert("text".into(), text.into());
+            open::write_fields(fields, Timed::Text { text });
         }
         Ok(Reply {
             duration_ms: None,
@@ -504,7 +513,7 @@ pub fn time_reply(value: &mut Value, ms: u64) {
             not_loaded: Some(_),
             ..
         }) => {
-            fields.insert("duration_ms".into(), ms.into());
+            open::write_fields(fields, Timed::Field { duration_ms: ms });
         }
         Ok(_) | Err(_) => {}
     }

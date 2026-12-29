@@ -32,7 +32,7 @@ pub mod tools;
 mod typecheck;
 mod version;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use vis_extension::Extension;
 
 use tools::{
@@ -61,9 +61,8 @@ pub fn extension() -> Extension {
     reason = "The text ships in the binary, and a test reads it."
 )]
 pub fn declaration() -> Value {
-    let mut metadata: Map<String, Value> =
-        serde_json::from_str(vis_lang::language_text!("src/package.json")).expect("valid metadata");
-    metadata.insert("version".into(), env!("CARGO_PKG_VERSION").into());
-    vis_extension::manifest::declaration(&extension(), metadata.into())
+    let file = vis_lang::language_text!("src/package.json");
+    let metadata = vis_lang::package(file, env!("CARGO_PKG_VERSION")).expect("valid metadata");
+    vis_extension::manifest::declaration(&extension(), metadata)
         .expect("the Python worker declaration is valid")
 }

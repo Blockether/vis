@@ -12,10 +12,11 @@ use crate::{
     rules::Shape,
     services::ApiFuture,
 };
+use serde::Serialize;
 use std::borrow::Cow;
 use vis_contract::{
     council::{CouncilSource, CouncilSpaceRequest, CouncilWatch},
-    open::{Any, Object},
+    open::{self, Any, Object},
 };
 
 pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
@@ -82,14 +83,18 @@ fn binding<'a>(
     })
 }
 
+/// The entry that the path names. The rules refuse one that is not a number.
+#[derive(Serialize)]
+struct EntryPath {
+    entry_id: Any,
+}
+
 fn entry<'a>(gw: &'a Gateway, request: &'a Request, params: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(params, Param::EntryId);
         let mut fields = query(request);
-        fields.insert(
-            "entry_id".into(),
-            whole(&id).map_or_else(|| id.into(), Any::from),
-        );
+        let entry_id = whole(&id).map_or_else(|| id.into(), Any::from);
+        open::write_fields(&mut fields, EntryPath { entry_id });
         let read = ReadRequest::Entry(arguments(&fields, Shape::CouncilGetRequest)?);
         let sid = council_session(gw, params).await?;
         answer(200, council::read(gw, &sid, read).await?)

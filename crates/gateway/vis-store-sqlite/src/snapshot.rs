@@ -13,13 +13,15 @@ use rusqlite::{
     Connection, Error as Damaged,
     types::{Type, ValueRef},
 };
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_codec::etag::sha256_hex;
 use vis_contract::{
     base64::base64_encode,
-    open::fields_of,
+    open::{self, fields_of},
     snapshot::{Attachment, Council, Row, Session, Setting, Step, Tree, Turn},
+    turns::RequestKind,
 };
 
 fn cell(source: &rusqlite::Row<'_>, place: usize, column: &str) -> rusqlite::Result<Value> {
@@ -108,10 +110,28 @@ fn turn_soul(db: &Connection, id: &str) -> Result<Row> {
             Some(entries) => entries.iter().for_each(|entry| add(&entry.content)),
             None => add(&first.content),
         }
-        soul.insert("request_kind".into(), "user".into());
-        soul.insert("user_request".into(), request.into());
+        let request = RequestCells {
+            request_kind: RequestKind::User,
+            user_request: &request,
+        };
+        open::write_fields(&mut soul, request);
     }
     Ok(soul)
+}
+
+/// The request of a turn that a Council message started.
+#[derive(Serialize)]
+struct RequestCells<'a> {
+    request_kind: RequestKind,
+    user_request: &'a str,
+}
+
+/// Where the bytes of a file are. The snapshot has them in `Tree::blobs`.
+#[derive(Serialize)]
+struct FileCells<'a> {
+    bytes_sha256: &'a str,
+    storage_uri: Option<&'a str>,
+    storage_codec: &'static str,
 }
 
 /// The files of a turn. Private viewer keys stay on this gateway.
@@ -140,9 +160,12 @@ fn files(
         let bytes = vis_codec::attachment::unpack(stored, codec, limit);
         let bytes = bytes.map_err(|_| INCOMPLETE)?.ok_or(INCOMPLETE)?;
         let sha = sha256_hex(&bytes);
-        row.insert("bytes_sha256".into(), sha.as_str().into());
-        row.insert("storage_uri".into(), Value::Null);
-        row.insert("storage_codec".into(), "raw".into());
+        let cells = FileCells {
+            bytes_sha256: &sha,
+            storage_uri: None,
+            storage_codec: "raw",
+        };
+        open::write_fields(&mut row, cells);
         blobs.entry(sha).or_insert_with(|| base64_encode(&bytes));
         files.push(Attachment(row));
         Ok(())

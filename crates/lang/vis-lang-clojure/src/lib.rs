@@ -23,7 +23,7 @@ pub mod request;
 pub mod tools;
 pub mod wire;
 use declaration::Row;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use vis_extension::{CallContext, Extension, HandlerFuture, Result, Tool, manifest};
 
 /// The namespace every Clojure tool answers under.
@@ -70,8 +70,7 @@ pub fn extension() -> Extension {
     reason = "The text ships in the binary, and a test reads it."
 )]
 pub fn declaration() -> Value {
-    let mut metadata: Map<String, Value> =
-        serde_json::from_str(vis_lang::language_text!("src/package.json")).expect("valid metadata");
-    metadata.insert("version".into(), env!("CARGO_PKG_VERSION").into());
-    manifest::declaration(&extension(), metadata.into()).expect("valid Clojure tools")
+    let file = vis_lang::language_text!("src/package.json");
+    let metadata = vis_lang::package(file, env!("CARGO_PKG_VERSION")).expect("valid metadata");
+    manifest::declaration(&extension(), metadata).expect("valid Clojure tools")
 }

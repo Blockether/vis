@@ -3,7 +3,7 @@
 //! The store writes the tree, the gateway removes credentials from it, and an import reads it.
 //! A row has the columns that its table had when the file was made, so a row stays a map.
 
-use crate::open::Object;
+use crate::open::{self, Object};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -82,7 +82,15 @@ pub struct Attachment(pub Row);
 impl Attachment {
     /// Name the bytes of the file.
     pub fn set_bytes(&mut self, sha256: &str, size: usize) {
-        self.0.insert("bytes_sha256".into(), sha256.into());
-        self.0.insert("size_bytes".into(), size.into());
+        #[derive(Serialize)]
+        struct Bytes<'a> {
+            bytes_sha256: &'a str,
+            size_bytes: usize,
+        }
+        let bytes = Bytes {
+            bytes_sha256: sha256,
+            size_bytes: size,
+        };
+        open::write_fields(&mut self.0, bytes);
     }
 }
