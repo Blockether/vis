@@ -179,7 +179,7 @@ describe("FilePanel", () => {
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-pressed", "true");
     expect(await screen.findByRole("heading", { name: "Notes" })).toBeVisible();
-    expect(screen.getByRole("article")).toHaveClass("type-document-page", "p-(--layout-action)");
+    expect(screen.getByRole("article")).toHaveClass("face-interface", "type-document-copy", "p-(--layout-action)");
     fireEvent.click(toggle);
     expect(screen.getByRole("textbox")).toHaveValue("Draft");
   });
