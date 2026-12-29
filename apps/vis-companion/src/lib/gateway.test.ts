@@ -4,7 +4,6 @@ import { mergeQueueBacklog } from './gateway';
 import { STORY_GOAL } from '../dev/story-data';
 import gatewaySchema from '../../../../contract/schema/gateway.json';
 import councilWake from '../../../../contract/fixtures/council-wake.json';
-import viewCases from '../../../../contract/fixtures/view.json';
 import type { Session, SessionCreateRequest, SessionGoal } from './wire.generated';
 import { gatewayCall, inOrder, mockGateway, reply, sessionMatch, type GatewayCall } from '../test-gateway';
 import { sessionRow } from '../test-wire';
@@ -865,7 +864,11 @@ describe('GatewayClient project-page snapshots', () => {
 
   // Report: an opened review read its whole view again after each change of one file.
   it('reads only the frames that a held app view missed, or the whole view when they do not fit', async () => {
-    const { base, target, frame } = viewCases.delta;
+    const [base, target] = ['+one\n', '+two\n'];
+    const frame = {
+      first_seq: 2,
+      patch: { view_id: 'live-one', seq: 2, ops: [{ op: 'set', node_id: 'change', patch: target }] },
+    };
     const wire = (seq: number, patch: string) => ({
       id: 'live-one',
       title: 'Review',
@@ -885,8 +888,8 @@ describe('GatewayClient project-page snapshots', () => {
     expect(asked(0)).toBe('1');
     expect(read).toMatchObject({ seq: 2, nodes: [{ patch: target }] });
     expect(fetches).toHaveBeenCalledTimes(1);
-    // The edits are not for this string: the client reads the whole view.
-    const other = await client.liveView('s1', 'live-one', undefined, liveViewFromWire(wire(1, `${base}+more\n`)));
+    // The held view is older than the frame before this one: the client reads the whole view.
+    const other = await client.liveView('s1', 'live-one', undefined, liveViewFromWire(wire(0, base)));
     expect(other).toMatchObject({ seq: 2, nodes: [{ patch: target }] });
     expect(asked(2)).toBeNull();
   });

@@ -2069,53 +2069,219 @@ class AppViewVariant1(TypedDict):
     view: ViewLiveView
 
 
-class ViewViewDeltaPatchOpsItem(TypedDict):
-    op: CommonNonBlankString
+class ViewLiveOpVariant1(TypedDict):
+    op: Literal["set"]
+    node_id: CommonNonBlankString
+    segments: NotRequired[ViewTallySegments]
+    rows: NotRequired[ViewCompareRows]
+    start_line: NotRequired[ViewCodeStartLine]
+    marks: NotRequired[ViewCodeMarks]
+    title: NotRequired[CommonNonBlankString]
+    text: NotRequired[str]
+    detail: NotRequired[str]
+    tone: NotRequired[ViewTone]
+    label: NotRequired[CommonNonBlankString]
+    description: NotRequired[CommonNonBlankString]
+    value: NotRequired[None | float]
+    done: NotRequired[int]
+    total: NotRequired[int]
+    steps: NotRequired[list[ViewStep]]
+    lanes: NotRequired[list[ViewLane]]
+    badges: NotRequired[list[ViewBadgeItem]]
+    items: NotRequired[list[ViewListItem]]
+    series: NotRequired[list[ViewChartSeries]]
+    kind: NotRequired[ViewChartKind]
+    categories: NotRequired[list[CommonNonBlankString]]
+    is_ordered: NotRequired[bool]
+    selected_ids: NotRequired[list[CommonNonBlankString]]
+    links: NotRequired[list[ViewLink]]
+    level: NotRequired[int]
+    language: NotRequired[CommonNonBlankString]
+    variant: NotRequired[ViewSpinnerVariant]
+    is_active: NotRequired[bool]
+    is_disabled: NotRequired[bool]
+    clicks: NotRequired[int]
+    meta: NotRequired[CommonNonBlankString]
+    is_selectable: NotRequired[bool]
+    patch: NotRequired[str]
+    previews: NotRequired[list[ViewDiffPreview]]
+    old_revision: NotRequired[CommonNonBlankString]
+    new_revision: NotRequired[CommonNonBlankString]
+    background: NotRequired[ViewSceneColor]
+    fov: NotRequired[float]
+    is_wrapping: NotRequired[bool]
+    tick_ms: NotRequired[int]
+    zoom: NotRequired[float]
+    focus: NotRequired[str]
+    is_locked: NotRequired[bool]
+    flow: NotRequired[ViewCanvasFlow]
+    pattern: NotRequired[ViewCanvasPattern]
+    is_open: NotRequired[bool]
 
 
-class ViewViewDeltaPatch(TypedDict):
-    """A `live_patch`. An operation comes without each key that a splice gives."""
+class ViewSceneObjectChange(TypedDict):
+    """A change of one scene object. Keys that it leaves out keep their value. A new id
+    needs a `mesh`.
+    """
 
+    id: CommonNonBlankString
+    mesh: NotRequired[CommonNonBlankString]
+    x: NotRequired[float]
+    y: NotRequired[float]
+    z: NotRequired[float]
+    rx: NotRequired[float]
+    ry: NotRequired[float]
+    rz: NotRequired[float]
+    scale: NotRequired[float]
+    color: NotRequired[ViewSceneColor]
+    is_emissive: NotRequired[bool]
+
+
+class ViewLiveOpVariant2(TypedDict):
+    op: Literal["append"]
+    node_id: CommonNonBlankString
+    tone: NotRequired[Literal["idle", "running", "ok", "warn", "error"]]
+    lines: NotRequired[list[str]]
+    rows: NotRequired[list[ViewRow]]
+    groups: NotRequired[list[ViewTableGroup]]
+    steps: NotRequired[list[ViewStep]]
+    lanes: NotRequired[list[ViewLane]]
+    badges: NotRequired[list[ViewBadgeItem]]
+    items: NotRequired[list[ViewListItem]]
+    series: NotRequired[list[ViewChartSeries]]
+    links: NotRequired[list[ViewLink]]
+    objects: NotRequired[list[ViewSceneObjectChange]]
+    meshes: NotRequired[list[ViewSceneMesh]]
+    cards: NotRequired[list[ViewCanvasCard]]
+
+
+class ViewLiveOpVariant3(TypedDict):
+    op: Literal["remove"]
+    node_id: CommonNonBlankString
+    item_ids: list[CommonNonBlankString]
+
+
+class ViewLiveOpVariant4(TypedDict):
+    op: Literal["clear"]
+    node_id: CommonNonBlankString
+
+
+class ViewLiveOpVariant5(TypedDict):
+    """Replace every row of a table at once. Selected ids whose rows are gone are
+    dropped.
+    """
+
+    op: Literal["replace"]
+    node_id: CommonNonBlankString
+    rows: list[ViewRow]
+
+
+class ViewLiveOpVariant6(TypedDict):
+    op: Literal["set-value"]
+    node_id: CommonNonBlankString
+    value: ViewInputValue
+
+
+class ViewLiveOpVariant7(TypedDict):
+    op: Literal["add-node"]
+    node_spec: ViewComponent
+    after: NotRequired[None | CommonNonBlankString]
+
+
+class ViewLiveOpVariant8(TypedDict):
+    op: Literal["remove-node"]
+    node_id: CommonNonBlankString
+
+
+class ViewThreadChange(TypedDict):
+    """A thread that a patch puts into its node. To change only the resolution of an
+    existing thread, give its id and is_resolved without messages.
+    """
+
+    id: CommonNonBlankString
+    anchor: NotRequired[ViewAnchor]
+    item_id: NotRequired[CommonNonBlankString]
+    messages: NotRequired[list[ViewMessage]]
+    draft: NotRequired[str]
+    is_resolved: NotRequired[bool]
+
+
+class ViewLiveOpVariant9(TypedDict):
+    op: Literal["thread"]
+    node_id: CommonNonBlankString
+    thread: ViewThreadChange
+
+
+class ViewLiveOpVariant10(TypedDict):
+    op: Literal["submission"]
+    submission: ViewSubmission
+
+
+class ViewLiveOpVariant11(TypedDict):
+    op: Literal["shortcuts"]
+    shortcuts: list[ViewShortcut]
+
+
+class ViewLiveOpVariant12(TypedDict):
+    op: Literal["agent-note"]
+    text: str
+
+
+class ViewLiveOpVariant13(TypedDict):
+    op: Literal["log"]
+    level: ViewLogLevel
+    message: str
+    detail: NotRequired[str]
+    at: NotRequired[int]
+    source: NotRequired[Literal["app", "host"]]
+
+
+ViewLiveOp: TypeAlias = (
+    ViewLiveOpVariant1
+    | ViewLiveOpVariant2
+    | ViewLiveOpVariant3
+    | ViewLiveOpVariant4
+    | ViewLiveOpVariant5
+    | ViewLiveOpVariant6
+    | ViewLiveOpVariant7
+    | ViewLiveOpVariant8
+    | ViewLiveOpVariant9
+    | ViewLiveOpVariant10
+    | ViewLiveOpVariant11
+    | ViewLiveOpVariant12
+    | ViewLiveOpVariant13
+)
+
+
+class ViewLiveTable(TypedDict):
+    """All columns and rows of a table. The gateway adds it to a patch that changed
+    which columns are numeric.
+    """
+
+    op: Literal["set"]
+    node_id: CommonNonBlankString
+    columns: list[ViewTableColumn]
+    rows: list[ViewRow]
+
+
+ViewClientOp: TypeAlias = ViewLiveOp | ViewLiveTable
+
+
+class ViewLivePatch(TypedDict):
     view_id: CommonNonBlankString
     seq: int
-    ops: list[ViewViewDeltaPatchOpsItem]
-
-
-class ViewStringEdit(TypedDict):
-    """One change of a string. At `start`, `delete` UTF-16 code units of the base
-    string go out and `insert` comes in. `start` counts in the base string.
-    """
-
-    start: int
-    delete: int
-    insert: str
-
-
-class ViewPatchSplice(TypedDict):
-    """A long string of one `set` or `add-node` operation, as edits of a base string.
-    The operation comes without the key. The base is the string that the node has
-    for the key before the operation. For a node that an earlier operation of the
-    frame removed, the base is the string that the node had when the frame started.
-    """
-
-    op_index: int
-    node_id: NotRequired[CommonNonBlankString]
-    key: CommonNonBlankString
-    base_hash: int
-    edits: list[ViewStringEdit]
+    ops: list[ViewClientOp]
 
 
 class ViewViewDelta(TypedDict):
-    """One published frame of an app, as a read with `since` gives it. A string with
-    more characters than `x-vis-splice-above-chars` comes as a `patch_splice` when
-    the node had a string of that length before. The gateway keeps the newest frames
-    of an app while their strings hold at most `x-vis-chars-kept` characters. It
-    answers the whole view when the frames hold more characters than the view.
+    """One published frame of an app, as a read with `since` gives it. The gateway
+    keeps the newest frames of an app while their strings hold at most `x-vis-chars-
+    kept` characters. It answers the whole view when the frames hold more characters
+    than the view.
     """
 
     first_seq: int
-    patch: ViewViewDeltaPatch
-    splices: list[ViewPatchSplice]
+    patch: ViewLivePatch
 
 
 class AppViewVariant2(TypedDict):

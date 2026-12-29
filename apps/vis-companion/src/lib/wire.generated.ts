@@ -7813,39 +7813,10 @@ export type ViewPatchEvent = {
     }
 );
 
-/** One change of a string. */
-export interface ViewStringEdit {
-  start: number;
-  delete: number;
-  insert: string;
-}
-
-/** A long string of one `set` or `add-node` operation, as edits of a base string. */
-export interface ViewPatchSplice {
-  /** The index of the operation in `ops`. */
-  op_index: number;
-  /** The node that has the key. */
-  node_id?: CommonNonBlankString;
-  /** The key of the node that the edits give. */
-  key: CommonNonBlankString;
-  /** The hash of the base string: `h = 31 * h + unit` for each UTF-16 code unit, kept as a signed 32-bit number. */
-  base_hash: number;
-  /** In ascending order of `start`, without overlap. */
-  edits: ViewStringEdit[];
-}
-
 /** One published frame of an app, as a read with `since` gives it. */
 export interface ViewViewDelta {
   first_seq: number;
-  /** A `live_patch`. */
-  patch: {
-    view_id: CommonNonBlankString;
-    seq: number;
-    ops: {
-      op: CommonNonBlankString;
-    }[];
-  };
-  splices: ViewPatchSplice[];
+  patch: ViewLivePatch;
 }
 
 export interface ViewOption {

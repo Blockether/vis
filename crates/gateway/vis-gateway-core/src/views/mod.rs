@@ -193,7 +193,6 @@ impl Feed {
 #[derive(Debug, Serialize)]
 pub(crate) struct Delta {
     first_seq: u64,
-    splices: [u8; 0],
     patch: LivePatch,
 }
 
@@ -413,7 +412,6 @@ impl Entry {
             let delta = Arc::new(Delta {
                 first_seq: seq,
                 patch: LivePatch { view_id, seq, ops },
-                splices: [],
             });
             if row.view.is_app() {
                 self.keep_delta(delta.clone());

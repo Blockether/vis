@@ -41,14 +41,12 @@ import type {
   ViewMedia,
   ViewMessage,
   ViewPatchEvent,
-  ViewPatchSplice,
   ViewPicture,
   ViewPlacement,
   ViewRow,
   ViewShortcut,
   ViewSpinnerVariant,
   ViewStep,
-  ViewStringEdit,
   ViewSubmission,
   ViewSubmissionComment,
   ViewTableColumn,
@@ -2019,104 +2017,6 @@ export function findLiveNode(nodes: readonly LiveNode[], id: string): LiveNode |
   return undefined;
 }
 
-/** The hash that the gateway gives for the base string of a splice (view.json `patch_splice`). */
-function stringHash(value: string): number {
-  let hash = 0;
-  for (let at = 0; at < value.length; at += 1) hash = (Math.imul(31, hash) + value.charCodeAt(at)) | 0;
-  return hash;
-}
-
-/** `base` after `edits` (view.json `string_edit`), or `null` when they do not fit it. */
-function editedString(base: string, edits: unknown): string | null {
-  if (!Array.isArray(edits)) return null;
-  const parts: string[] = [];
-  let at = 0;
-  for (const raw of edits) {
-    const edit = record<ViewStringEdit>(raw);
-    if (!edit || typeof edit.insert !== 'string') return null;
-    const { start, delete: removed } = edit;
-    if (!Number.isInteger(start) || !Number.isInteger(removed)) return null;
-    const from = start as number;
-    const to = from + (removed as number);
-    if (from < at || to < from || to > base.length) return null;
-    parts.push(base.slice(at, from), edit.insert);
-    at = to;
-  }
-  parts.push(base.slice(at));
-  return parts.join('');
-}
-
-/** A node spec whose keys a splice names. */
-type SpecRecord = Record<string, JsonValue>;
-
-/** The node specs of `spec` and of its `children`. */
-function specNodes(spec: SpecRecord | null): SpecRecord[] {
-  return spec ? [spec, ...keyed<SpecRecord, SpecRecord>(spec.children, (child) => child).flatMap(specNodes)] : [];
-}
-
-/** Node spec `spec` with `value` at `key` in its node `id`. */
-function specWithKey(
-  spec: SpecRecord,
-  id: string,
-  key: string,
-  value: string,
-): SpecRecord {
-  if (spec.id === id) return { ...spec, [key]: value };
-  if (!Array.isArray(spec.children)) return spec;
-  return {
-    ...spec,
-    children: spec.children.map((child) => {
-      const nested = record<SpecRecord>(child);
-      return nested ? specWithKey(nested, id, key, value) : child;
-    }),
-  };
-}
-
-/**
- * The operations of a frame with each spliced string in its operation (view.json
- * `patch_splice`, the rule of `resolved-delta` in the contract). The base of a
- * splice is the value that an earlier operation of the frame gave the node, else
- * the value that `view` holds. `null` when a splice does not fit: the reader then
- * takes the whole view.
- */
-function splicedOps(view: LiveView, ops: readonly unknown[], splices: readonly unknown[]): unknown[] | null {
-  const known = new Map<string, unknown>();
-  const fresh = new Set<string>();
-  const slot = (id: string, key: string) => `${id}\u0000${key}`;
-  const resolved: unknown[] = [];
-  for (const [index, raw] of ops.entries()) {
-    let op = record<ViewClientOp>(raw);
-    for (const item of splices) {
-      const splice = record<ViewPatchSplice>(item);
-      if (!op || splice?.op_index !== index) continue;
-      const key = text(splice.key);
-      const id = text(splice.node_id ?? op.node_id);
-      const held = fresh.has(id)
-        ? undefined
-        : record<SpecRecord>(findLiveNode(view.nodes, id))?.[key];
-      const base = known.has(slot(id, key)) ? known.get(slot(id, key)) : held;
-      if (key === '' || typeof base !== 'string' || stringHash(base) !== splice.base_hash) return null;
-      const value = editedString(base, splice.edits);
-      if (value === null) return null;
-      const spec = record<SpecRecord>(op.node_spec);
-      op = op.op === 'add-node' && spec ? { ...op, node_spec: specWithKey(spec, id, key, value) } : { ...op, [key]: value };
-    }
-    const added = op?.op === 'add-node' ? specNodes(record<SpecRecord>(op.node_spec)) : [];
-    for (const node of added) {
-      const id = text(node.id);
-      fresh.add(id);
-      for (const [key, value] of Object.entries(node)) if (key !== 'children') known.set(slot(id, key), value);
-    }
-    if (op?.op === 'set') {
-      for (const [key, value] of Object.entries(op)) {
-        if (key !== 'op' && key !== 'node_id') known.set(slot(text(op.node_id), key), value);
-      }
-    }
-    resolved.push(op ?? raw);
-  }
-  return resolved;
-}
-
 /** A frame of the stream, of a read with `since`, or of a record. */
 type PatchFrame = ViewPatchEvent | ViewViewDelta;
 
@@ -2133,10 +2033,6 @@ type PatchFrame = ViewPatchEvent | ViewViewDelta;
  * A list entry of an app has no body, and a patch changes nothing that a list
  * shows: it stays as it is. An elided frame (`is_elided`) says that the gateway
  * left out a large patch: a view that is behind `last_seq` is stale.
- *
- * A frame from a read with `since` (view.json `view_delta`) has `splices`: long
- * strings as edits of the strings that this view holds. A splice that does not
- * fit the view makes it stale.
  */
 export function applyLivePatch(view: LiveView, frame: unknown): LiveView {
   const envelope = record<PatchFrame>(frame);
@@ -2155,10 +2051,7 @@ export function applyLivePatch(view: LiveView, frame: unknown): LiveView {
   // A gap lost operations. An overlap would apply some operations twice.
   if (firstSeq !== view.seq + 1) return { ...view, is_stale: true };
   const ops = Array.isArray(patch.ops) ? patch.ops : [];
-  const splices = Array.isArray(envelope?.splices) ? envelope.splices : [];
-  const resolved = splices.length ? splicedOps(view, ops, splices) : ops;
-  if (resolved === null) return { ...view, is_stale: true };
-  return { ...resolved.reduce<LiveView>(applyOp, view), seq };
+  return { ...ops.reduce<LiveView>(applyOp, view), seq };
 }
 
 /** The ops that can change the drafts of an app. */

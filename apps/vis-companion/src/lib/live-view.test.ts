@@ -560,42 +560,6 @@ describe('a patch frame', () => {
     expect(applyLivePatch(held, frame(held, 1, [{ op: 'set', node_id: 'now', text: 'x' }]))).toBe(held);
   });
 
-  // Report: an opened review read its whole view again after each change of one
-  // file. A read with `since` now gives the long patch as edits of the held string.
-  it('folds a frame with a splice into the long string that the view holds', () => {
-    const { base, target, frame: delta } = canonical.delta;
-    const app = liveViewFromWire({
-      id: 'live-one',
-      title: 'Review',
-      placement: 'attachment',
-      seq: 1,
-      nodes: [{ id: 'change', type: 'diff', patch: base, new_revision: 'fff0001' }],
-    });
-    if (!app) throw new Error('the app must be paintable');
-    const patched = applyLivePatch(app, delta);
-    expect(patched.seq).toBe(2);
-    expect(patched.nodes[0]).toMatchObject({ patch: target, new_revision: 'fff0002' });
-    // The edits are for one string only: a view with another string reads the view.
-    const other = { ...app, nodes: [{ ...app.nodes[0], patch: `${base}+more\n` } as LiveNode] };
-    expect(applyLivePatch(other, delta).is_stale).toBe(true);
-    expect(applyLivePatch({ ...app, nodes: [] }, delta).is_stale).toBe(true);
-  });
-
-  // Report: a review that changed its threads added its diff again, and the reader
-  // took the whole view. The splice of an added node has its own `node_id`.
-  it('folds a frame that adds a node again with the long string as edits', () => {
-    const fold = canonical.delta_fold;
-    const app = liveViewFromWire({ title: 'Review', placement: 'attachment', ...fold.view });
-    if (!app) throw new Error('the app must be paintable');
-    const whole = applyLivePatch(app, { first_seq: fold.frame.first_seq, patch: fold.patch });
-    const patched = applyLivePatch(app, fold.frame);
-    expect(patched.is_stale).toBeUndefined();
-    expect(patched).toEqual(whole);
-    expect(patched.nodes[0]).toMatchObject({ patch: fold.patch.ops[2].patch, label: 'Again' });
-    const other = { ...app, nodes: [{ ...app.nodes[0], patch: 'other' } as LiveNode] };
-    expect(applyLivePatch(other, fold.frame).is_stale).toBe(true);
-  });
-
   // Without this, a session list that asks for summaries shows no app at all.
   it('keeps an app that a list sends without its body', () => {
     const entry = liveViewFromWire({ id: 'app-1', title: 'Review', placement: 'attachment', icon: 'review', seq: 4, is_summary: true });
