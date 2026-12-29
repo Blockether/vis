@@ -166,7 +166,7 @@ The runtime manifest and the binding describe how to read a session.
 The `history` guide says:
 
 ```text
-History: `s = await read_session()` lists turns: status, counts, request, answer and error. `turn=N`, or `from_turn=A, to_turn=B` up to 10 turns, adds s.turns[i].iterations[j].blocks[k]. `id` reads another session, `search="words"` gives matches. code, stdout, error, answer and request are handles: `await x.read()` gives the whole text. A block's shells[n].output is its process log; iteration.routing lists model fallbacks. Logs: ~/.vis/logs.
+History: `s = await read_session()` lists turns: status, counts, request, answer and error. `turn=N`, or `from_turn=A, to_turn=B` up to 10 turns, adds s.turns[i].iterations[j].blocks[k]. `session_id` reads another session, `search="words"` gives matches. code, stdout, error, answer and request are handles: `await x.read()` gives the whole text. A block's shells[n].output is its process log; iteration.routing lists model fallbacks. Logs: ~/.vis/logs.
 ```
 
 ## search

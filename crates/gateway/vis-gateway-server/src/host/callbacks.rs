@@ -351,6 +351,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_history_guide_names_each_argument_of_the_call() {
+        let session = super::super::runtime::interpreter::LANGUAGE
+            .session
+            .as_ref();
+        let guides = session
+            .unwrap()
+            .presentation
+            .as_ref()
+            .unwrap()
+            .guides
+            .as_ref();
+        let guide = guides.unwrap().history.as_deref().unwrap();
+        let call = OwnTool::named("read_session").unwrap().binding();
+        for ToolParameter { name, .. } in call.parameters {
+            let mut words = guide.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+            assert!(
+                words.any(|word| word == name),
+                "the guide does not name {name}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn cancelled_fold_waiter_still_publishes_before_the_next_revision() {
         async {
