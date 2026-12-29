@@ -482,6 +482,17 @@ impl SessionQueue {
         let Some(id) = effects.launch.take() else {
             return;
         };
+        let is_command = self
+            .get(&id)
+            .is_some_and(|turn| command_request(&turn.input.request));
+        let has_joined = self
+            .queued()
+            .any(|turn| turn.deliver == Some(Deliver::NextIteration));
+        let deliver = if has_joined && !is_command {
+            Deliver::NextTurn
+        } else {
+            Deliver::TurnEnd
+        };
         let Some(turn) = self.turns.get_mut(&id) else {
             return;
         };
@@ -491,8 +502,9 @@ impl SessionQueue {
         turn.status = Status::Queued;
         turn.started_at = None;
         turn.queued_at.get_or_insert(now);
-        turn.deliver = Some(Deliver::TurnEnd);
-        effects.events.push(turn.queued(Deliver::TurnEnd));
+        // Rows that joined this start wait for its first step. Keep them with it.
+        turn.deliver = Some(deliver);
+        effects.events.push(turn.queued(deliver));
     }
 
     /// True while a client holds the queued turn `id` for editing.
@@ -809,7 +821,7 @@ impl SessionQueue {
         }
         let text = request.unwrap_or(&turn.presentation.request);
         let deliver = deliver.or(turn.deliver).unwrap_or_default();
-        if deliver == Deliver::NextIteration && command_request(text) {
+        if deliver != Deliver::TurnEnd && command_request(text) {
             return Err(QueueError::NotSteerable);
         }
         Ok(())
@@ -1116,9 +1128,19 @@ impl SessionQueue {
         if self.queue.get(index).is_some_and(|id| self.fenced(id)) {
             return effects;
         }
+        // The messages for one next turn go before the ones that wait for their own turn.
+        let has_group = self
+            .queued()
+            .any(|turn| turn.deliver == Some(Deliver::NextTurn) && !turn.edit_held(now));
+        let index = self
+            .queue
+            .iter()
+            .position(|id| has_group && !self.fenced(id) && self.joins_start(id, now))
+            .unwrap_or(index);
         let Some(id) = self.queue.remove(index) else {
             return effects;
         };
+        let is_group = self.joins_start(&id, now);
         let Some(turn) = self.turns.get_mut(&id) else {
             return effects;
         };
@@ -1129,7 +1151,32 @@ impl SessionQueue {
         let drained = TurnDrained::new(id.as_str().into());
         effects.events.push(Payload::TurnQueuedDrained(drained));
         effects.launch = Some(id);
+        if is_group {
+            effects.events.extend(self.gather_next_turn(now));
+        }
         effects
+    }
+
+    /// True when the queued turn `id` starts in one turn with the other marked rows.
+    fn joins_start(&self, id: &str, now: u64) -> bool {
+        self.turns.get(id).is_some_and(|turn| {
+            !turn.edit_held(now) && turn.deliver.is_some_and(|mode| mode != Deliver::TurnEnd)
+        })
+    }
+
+    /// Send the other `next_turn` rows into the first step of the turn that starts now.
+    fn gather_next_turn(&mut self, now: u64) -> Vec<Payload> {
+        let mut events = Vec::new();
+        for id in &self.queue {
+            let Some(turn) = self.turns.get_mut(id) else {
+                continue;
+            };
+            if turn.deliver == Some(Deliver::NextTurn) && !turn.edit_held(now) {
+                turn.deliver = Some(Deliver::NextIteration);
+                events.push(turn.edited());
+            }
+        }
+        events
     }
 }
 

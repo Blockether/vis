@@ -68,7 +68,7 @@ export function useSessionEvents({
   sessionNotices: { setError },
   modelPreferences: { setModelPref, modelPrefRevisionRef, commitModelPref },
   turnState: {
-    setLoading, setDetailLabels, setConnected, setRunning, setRunningTurn, setTranscript,
+    setLoading, setDetailLabels, setConnected, setRunning, setRunningTurn, setLastSettledTurnId, setTranscript,
     setOpeningTurn, rememberAttachmentRows, turnsRef,
   },
   turnQueue: {
@@ -228,6 +228,8 @@ export function useSessionEvents({
       if (disposed) return;
       const finishedId = eventString(event, 'turn_id');
       if (!finishedId) return;
+      // The next queued turn can start in this same batch, without an idle frame.
+      setLastSettledTurnId(finishedId);
       subscriptions.recovery(sid)?.proveReceipt(finishedId);
       if (submitsInFlightRef.current) endedInFlightRef.current.add(finishedId);
       guessed.delete(finishedId);
@@ -701,7 +703,7 @@ export function useSessionEvents({
     handOverSettledRow, rememberAttachmentRows,
     setDetailLabels, queuePausedRevisionRef, setQueuePaused, queueRevisionRef,
     modelPrefRevisionRef, archiveRevisionRef, setSession, setRefusedDraft, setModelPref,
-    setDefaultPref, runningTurnRef, setRunning, setRunningTurn, setTranscript, setOpeningTurn, setTurns,
+    setDefaultPref, runningTurnRef, setRunning, setRunningTurn, setLastSettledTurnId, setTranscript, setOpeningTurn, setTurns,
     setTurnsFresh, setError, setLoading, followingRef,
     predictionTurn, setPrediction, setQueued, setQueueMove, turnsRef,
     flushRunningTurnEventsBeforeRotationRestoreRef, setConnected, setEarlierRetry,

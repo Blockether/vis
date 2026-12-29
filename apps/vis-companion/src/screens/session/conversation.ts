@@ -117,6 +117,7 @@ export function useTurnState({
   const [runningTurnSeed] = useState(() => seedRunningTurn(client, sid));
   const [running, setRunning] = useState(runningTurnSeed?.status === 'running');
   const [runningTurn, setRunningTurn] = useState<RunningTurn | null>(runningTurnSeed ?? null);
+  const [lastSettledTurnId, setLastSettledTurnId] = useState<string>();
   // The steps of the transcript store, as of the last publish.
   const [transcript, setTranscript] = useState(() => client.sessionTranscript(sid).state);
   // The running turn that this visit opened on while its steps before `from` are read.
@@ -139,7 +140,8 @@ export function useTurnState({
 
   return {
     loading, setLoading, setDetailLabels, sessionAgentName, sessionGoal, connected, setConnected, openedAt,
-    runningTurnSeed, running, setRunning, runningTurn, setRunningTurn, transcript, setTranscript,
+    runningTurnSeed, running, setRunning, runningTurn, setRunningTurn, lastSettledTurnId, setLastSettledTurnId,
+    transcript, setTranscript,
     openingTurn, setOpeningTurn,
     setAttachmentCache,
     attachmentRows, recordingMetadata, rememberAttachmentRows, turnsRef,

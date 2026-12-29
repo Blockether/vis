@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from 'react';
+import { Component, type RefObject } from 'react';
 
 import { MOTION_KEY, wantsMotion } from './list-motion';
 import { plainMarkdown } from './markdown-source';
@@ -8,8 +8,12 @@ import type { QueuedTurn } from './types';
 export const FLIGHT_MS = 420;
 const LANDING_MS = 700;
 const PULSE_MS = 180;
+/** How long a message that left the queue waits for its place in the transcript. */
+const ARRIVAL_MS = 3_000;
 
 type Queue = { sid: string; queued: readonly QueuedTurn[]; open: boolean; listId: string };
+/** A message that left the queue, with the place where it stood. */
+type Departure = { item: QueuedTurn; from: DOMRect; isRow: boolean };
 type Flight = { turnId: string; request: string; endsAt: number; animation: Animation };
 
 const GHOST_CLASS = 'pointer-events-none absolute left-0 top-0 z-20 max-w-[70%] origin-top-left truncate border border-accent-edge '
@@ -25,13 +29,46 @@ function hideRow(row: HTMLElement | undefined, duration: number) {
   if (duration > 0) row?.animate([{ opacity: 0 }, { opacity: 0, offset: 0.8 }, { opacity: 1 }], { duration });
 }
 
-/** The messages on their way to one queue. It lives outside React: only the browser animates it. */
+/** The text that flies. */
+function ghostOf(host: HTMLElement, item: QueuedTurn): HTMLElement {
+  const ghost = host.ownerDocument.createElement('div');
+  ghost.dataset.queueFlight = '';
+  ghost.setAttribute('aria-hidden', 'true');
+  ghost.className = GHOST_CLASS;
+  ghost.textContent = plainMarkdown(item.preview) || item.attachments.map((file) => file.filename).join(', ');
+  host.append(ghost);
+  return ghost;
+}
+
+/** Name a place on the screen inside `host`. */
+function placeIn(host: HTMLElement) {
+  const origin = host.getBoundingClientRect();
+  return (box: DOMRect, lift = 0) =>
+    `translate(${box.left - origin.left - host.clientLeft}px, ${box.top - origin.top - host.clientTop - lift}px)`;
+}
+
+/** The message in the running turn: its request, or a message that a step of the turn took. */
+function arrivalOf(pane: HTMLElement, turnId: string): HTMLElement | undefined {
+  for (const turn of pane.querySelectorAll<HTMLElement>('[data-live="true"][data-turn-id]')) {
+    if (turn.dataset.turnId === turnId) {
+      const request = turn.querySelector<HTMLElement>('[data-search-side="request"]');
+      return request?.querySelector<HTMLElement>('[data-search-text]') ?? request ?? undefined;
+    }
+    const taken = Array.from(turn.querySelectorAll<HTMLElement>('[data-queued-turn]'))
+      .find((node) => node.dataset.queuedTurn === turnId);
+    if (taken) return taken;
+  }
+}
+
+/** The messages on their way to and from one queue. It lives outside React: only the browser animates it. */
 class QueueFlights {
   private seen: { sid: string; ids: ReadonlySet<string> } | null = null;
   private readonly flights = new Map<HTMLElement, Flight>();
   private isOpen = false;
+  private readonly waits = new Set<() => void>();
 
   stop() {
+    for (const end of this.waits) end();
     for (const [ghost, { animation }] of this.flights) {
       animation.onfinish = null;
       animation.cancel();
@@ -71,15 +108,8 @@ class QueueFlights {
       if (!target) continue;
       hideRow(row, FLIGHT_MS);
 
-      const ghost = footer.ownerDocument.createElement('div');
-      ghost.dataset.queueFlight = '';
-      ghost.setAttribute('aria-hidden', 'true');
-      ghost.className = GHOST_CLASS;
-      ghost.textContent = plainMarkdown(item.preview) || item.attachments.map((file) => file.filename).join(', ');
-      footer.append(ghost);
-      const origin = footer.getBoundingClientRect();
-      const at = (box: DOMRect, lift = 0) =>
-        `translate(${box.left - origin.left - footer.clientLeft}px, ${box.top - origin.top - footer.clientTop - lift}px)`;
+      const ghost = ghostOf(footer, item);
+      const at = placeIn(footer);
       const from = editor.getBoundingClientRect();
       const to = target.getBoundingClientRect();
       const animation = ghost.animate([
@@ -103,17 +133,107 @@ class QueueFlights {
       };
     }
   }
+
+  /** Fly the messages that left the queue to their places in the transcript, once each one shows there. */
+  depart(root: HTMLElement | null, departures: readonly Departure[]) {
+    const pane = root?.closest('footer')?.parentElement;
+    if (!pane || pane.ownerDocument.hidden) return;
+    let waiting = departures.filter((departure) => !this.land(pane, departure));
+    if (!waiting.length) return;
+    const observer = new MutationObserver(() => {
+      waiting = waiting.filter((departure) => !this.land(pane, departure));
+      if (!waiting.length) end();
+    });
+    const timer = window.setTimeout(() => end(), ARRIVAL_MS);
+    const end = () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      this.waits.delete(end);
+    };
+    this.waits.add(end);
+    observer.observe(pane, { childList: true, subtree: true });
+  }
+
+  /** Start one flight. False while the transcript does not show the message. */
+  private land(pane: HTMLElement, { item, from, isRow }: Departure): boolean {
+    const target = arrivalOf(pane, item.turnId);
+    if (!target) return false;
+    // The message takes its place at once, but shows when its text lands there.
+    const cover = target.animate([{ opacity: 0 }, { opacity: 0, offset: 0.8 }, { opacity: 1 }], { duration: FLIGHT_MS });
+    // The transcript follows its end before the next frame, so the place is right only then.
+    const frame = requestAnimationFrame(() => {
+      this.waits.delete(drop);
+      const to = target.getBoundingClientRect();
+      const view = (target.closest('[role="region"]') ?? pane).getBoundingClientRect();
+      if (!target.isConnected || to.top < view.top || to.top >= view.bottom) {
+        cover.cancel();
+        return;
+      }
+      const ghost = ghostOf(pane, item);
+      const at = placeIn(pane);
+      const animation = ghost.animate([
+        { transform: `${at(from)} scale(${isRow ? 1 : 0.25})`, opacity: isRow ? 1 : 0.15 },
+        { transform: at(to), opacity: 1, offset: 0.85 },
+        { transform: at(to), opacity: 0 },
+      ], { duration: FLIGHT_MS, easing: 'cubic-bezier(.3, 0, .2, 1)' });
+      this.flights.set(ghost, { turnId: item.turnId, request: item.request, endsAt: performance.now() + FLIGHT_MS, animation });
+      animation.onfinish = () => {
+        this.flights.delete(ghost);
+        ghost.remove();
+        target.animate([{ backgroundColor: 'var(--color-accent-surface)' }, { backgroundColor: 'transparent' }],
+          { duration: LANDING_MS, easing: 'ease-out' });
+      };
+    });
+    const drop = () => {
+      cancelAnimationFrame(frame);
+      cover.cancel();
+      this.waits.delete(drop);
+    };
+    this.waits.add(drop);
+    return true;
+  }
 }
 
 /**
  * Fly a message that this device sends from the composer to the queue: to its row in an open
- * list, else to the queue control. Only a stand-in row starts a flight, so a message from
- * another device or an earlier visit stays still. Reduced motion turns the effect off.
+ * list, else to the queue control. Only a stand-in row starts that flight, so a message from
+ * another device or an earlier visit stays still. When a queued message goes into a turn, it
+ * flies on to its place in the transcript. Reduced motion turns both off.
+ *
+ * A class, because only `getSnapshotBeforeUpdate` can measure a row that this commit removes.
  */
-export function useQueueFlight(rootRef: RefObject<HTMLElement | null>, { sid, queued, open, listId }: Queue) {
-  const [flights] = useState(() => new QueueFlights());
-  useLayoutEffect(() => () => flights.stop(), [flights, sid]);
-  useLayoutEffect(() => {
-    flights.update(rootRef.current, { sid, queued, open, listId });
-  }, [flights, rootRef, sid, queued, open, listId]);
+export class QueueFlight extends Component<Queue & { root: RefObject<HTMLElement | null> }> {
+  private readonly flights = new QueueFlights();
+
+  componentDidMount() {
+    this.flights.update(this.props.root.current, this.props);
+  }
+
+  getSnapshotBeforeUpdate(before: Readonly<Queue>): Departure[] {
+    const { root: { current: root }, sid, queued } = this.props;
+    if (!root || before.sid !== sid || before.queued === queued) return [];
+    if (typeof root.animate !== 'function' || !wantsMotion(root.ownerDocument.defaultView)) return [];
+    const ids = new Set(queued.map((item) => item.turnId));
+    const control = root.querySelector<HTMLElement>(`[aria-controls="${before.listId}"]`);
+    return before.queued.flatMap((item) => {
+      if (item.sending || ids.has(item.turnId)) return [];
+      const row = before.open ? rowOf(root, item.turnId) : undefined;
+      const node = row ?? control;
+      return node ? [{ item, from: node.getBoundingClientRect(), isRow: !!row }] : [];
+    });
+  }
+
+  componentDidUpdate(before: Readonly<Queue>, _: unknown, departures: Departure[]) {
+    if (before.sid !== this.props.sid) this.flights.stop();
+    this.flights.update(this.props.root.current, this.props);
+    if (departures.length) this.flights.depart(this.props.root.current, departures);
+  }
+
+  componentWillUnmount() {
+    this.flights.stop();
+  }
+
+  render() {
+    return null;
+  }
 }

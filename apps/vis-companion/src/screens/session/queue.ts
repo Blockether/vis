@@ -345,21 +345,29 @@ export function useQueuedDrafts({
     arrangeQueued(order, deliver && { [item.turnId]: deliver },
       () => client.moveQueuedTurn(sid, item.turnId, position, deliver));
   };
-  /** Send exactly these messages into the running turn at its next step. The others wait for its end. */
-  const steerQueued = (ids: readonly string[]) => {
-    const plain = queued.filter((row) => !isCommandRequest(row.request));
+  const plainQueued = () => queued.filter((row) => !isCommandRequest(row.request));
+  /** Give these messages a new delivery, in one preview. */
+  const markQueued = (next: (row: QueuedTurn) => Delivery, sendAll?: () => Promise<unknown>) => {
     const deliver: Record<string, Delivery> = {};
-    for (const row of plain) {
-      const next = ids.includes(row.turnId) ? 'next_iteration' : 'turn_end';
-      if (next !== (row.deliver ?? 'turn_end')) deliver[row.turnId] = next;
+    for (const row of plainQueued()) {
+      const mode = next(row);
+      if (mode !== (row.deliver ?? 'turn_end')) deliver[row.turnId] = mode;
     }
     const changes = Object.entries(deliver);
     if (!changes.length) return;
-    // The gateway marks the whole queue in one step, so no message can miss the others.
-    arrangeQueued(queued.map((row) => row.turnId), deliver, () => plain.every((row) => ids.includes(row.turnId))
-      ? client.sendQueueNow(sid)
-      : Promise.all(changes.map(([id, next]) => client.markQueuedTurn(sid, id, next))));
+    arrangeQueued(queued.map((row) => row.turnId), deliver,
+      sendAll ?? (() => Promise.all(changes.map(([id, mode]) => client.markQueuedTurn(sid, id, mode)))));
   };
+  /** Send exactly these messages into the running turn at its next step. */
+  const steerQueued = (ids: readonly string[]) => {
+    // The gateway marks the whole queue in one step, so no message can miss the others.
+    const isAll = plainQueued().every((row) => ids.includes(row.turnId));
+    markQueued((row) => ids.includes(row.turnId) ? 'next_iteration' : row.deliver === 'next_turn' ? 'next_turn' : 'turn_end',
+      isAll ? () => client.sendQueueNow(sid) : undefined);
+  };
+  /** Send exactly these messages together in the next turn. The others wait for their own turns. */
+  const gatherQueued = (ids: readonly string[]) => markQueued((row) => !ids.includes(row.turnId) ? 'turn_end'
+    : row.deliver === 'next_iteration' ? 'next_iteration' : 'next_turn');
   // The bytes are kept on the CLIENT, not in this screen: leaving the session
   // unmounts `SessionScreen`, and a running turn whose images lived only in screen
   // state came back text-only until the persisted row landed on top.
@@ -369,6 +377,6 @@ export function useQueuedDrafts({
 
   return {
     authoredQueueRef, rememberQueued, restoreComposerImages, recallAttachments, restoreCancelledQueued,
-    landedRef, noteLanded, queueEdit, setQueueEdit, editQueued, moveQueued, steerQueued, rememberSent,
+    landedRef, noteLanded, queueEdit, setQueueEdit, editQueued, moveQueued, steerQueued, gatherQueued, rememberSent,
   };
 }

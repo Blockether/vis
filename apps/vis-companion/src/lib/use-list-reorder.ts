@@ -28,15 +28,19 @@ function swallowClick() {
   window.addEventListener('pointerdown', () => controller.abort(), options);
 }
 
-function startDrag({ event, list, from, count, held, isLine, onStop, onDrop }: {
+/** A line between the rows, without a height. It stops at entry `min`. */
+type DragLine = { min: number };
+
+function startDrag({ event, list, from, count, held, line, onTarget, onStop, onDrop }: {
   event: PointerEvent<HTMLElement>;
   list: HTMLElement;
   from: number;
   count: number;
   /** A touch must rest before it lifts the row. A quick swipe stays with the scroller. */
   held: boolean;
-  /** A line between the rows follows the pointer, and the rows it passes make place for it. */
-  isLine: boolean;
+  /** The dragged entry is a line that moves from gap to gap under the pointer. */
+  line?: DragLine;
+  onTarget?: (drag: { from: number; to: number } | null) => void;
   onStop: () => void;
   onDrop: (to: number) => void;
 }): (() => void) | null {
@@ -58,13 +62,14 @@ function startDrag({ event, list, from, count, held, isLine, onStop, onDrop }: {
   function paint() {
     const at = y + list.scrollTop - scroll;
     const gap = boxes.filter(box => box.top + box.height / 2 < at).length;
-    to = gap > from ? gap - 1 : gap;
+    const before = to;
+    to = Math.max(line?.min ?? 0, gap > from ? gap - 1 : gap);
+    if (to !== before) onTarget?.({ from, to });
     clearLine();
     if (to === from) return;
-    if (isLine) {
+    if (line) {
       const passed = to > from ? [from + 1, to + 1] : [to, from];
       const way = boxes.slice(...passed).reduce((sum, box) => sum + box.height, 0);
-      rows.slice(...passed).forEach(row => { row.style.translate = `0 ${to > from ? -boxes[from].height : boxes[from].height}px`; });
       rows[from].style.translate = `0 ${to > from ? way : -way}px`;
       return;
     }
@@ -95,6 +100,7 @@ function startDrag({ event, list, from, count, held, isLine, onStop, onDrop }: {
     cancelAnimationFrame(frame);
     onStop();
     if (!dragging) return;
+    onTarget?.(null);
     if (source.hasPointerCapture(pointerId)) source.releasePointerCapture(pointerId);
     clearLine();
     delete rows[from].dataset.dragging;
@@ -155,6 +161,8 @@ export function useListReorder(
   keys: readonly string[],
   move: (from: number, to: number) => void,
   disabled = false,
+  /** The entry that moves and its place under the pointer, for a preview of the drop. */
+  onTarget?: (drag: { from: number; to: number } | null) => void,
 ) {
   const skipMotion = useListMotion(container, keys);
   const cancel = useRef<(() => void) | null>(null);
@@ -174,20 +182,20 @@ export function useListReorder(
 
   return {
     /** Pointer props of the whole row. A line between the rows needs no held touch. */
-    row: (from: number, isLine = false) => ({
+    row: (from: number, line?: DragLine) => ({
       onPointerDown(event: PointerEvent<HTMLElement>) {
         const list = container.current;
         const target = event.target as Element;
         if (!list || disabled || keys.length < 2 || event.button !== 0 || cancel.current) return;
         // React also sends events from a popover that a chip in the row opened.
         if (!event.currentTarget.contains(target) || target.closest('[data-reorder-ignore]')) return;
-        const held = !isLine && event.pointerType !== 'mouse';
+        const held = !line && event.pointerType !== 'mouse';
         if (held) holdPageSelection(event);
         cancel.current = startDrag({
-          event, list, from, held, isLine, count: keys.length,
+          event, list, from, held, line, onTarget, count: keys.length,
           onStop: () => { cancel.current = null; },
           onDrop: to => {
-            if (isLine) skipMotion();
+            if (line) skipMotion();
             move(from, to);
           },
         });

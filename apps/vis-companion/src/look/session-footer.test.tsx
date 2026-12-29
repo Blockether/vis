@@ -27,7 +27,7 @@ it.each(['all', 'expanded', 'queued', 'team', 'running'])('shows the live footer
     const after = (a: Element, b: Element) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING;
     expect(after(footer.querySelector('[data-live-phase]')!, list)).toBeTruthy();
     expect(after(list, footer.querySelector('[data-agent-dock]')!)).toBeTruthy();
-    expect(list).toContainElement(screen.getByRole('slider', { name: /steer/ }));
+    expect(list).toContainElement(screen.getByRole('slider', { name: /next turn/ }));
   }
   if (state === 'expanded') expect(footer.querySelector('[data-agent-dock] [aria-expanded="true"]')).toBeVisible();
 });

@@ -8,7 +8,7 @@ import { QueuedTurnsTray, QueueToggle } from '../../components/QueuedTurnsTray';
 import { SessionArchivedBar } from '../../components/SessionArchived';
 import { ArrowDownIcon } from '../../components/icons';
 import { keepKeyboardInside } from '../../lib/keyboard';
-import { useQueueFlight } from '../../lib/queue-flight';
+import { QueueFlight } from '../../lib/queue-flight';
 import { speechOutput } from '../../lib/speech';
 import { liveVoicePanel } from './live-voice-panel';
 import { ComposerCard } from './ComposerCard';
@@ -43,7 +43,7 @@ export function PhaseStatus({ model, joined, queue }: { model: SessionViewModel;
   };
   if (joined) return <TeamPhase {...props} />;
   return (
-    <div data-live-phase className="w-full min-w-0 border-b border-edge max-sm:bg-ink sm:border sm:border-b-0 sm:border-field-edge edge-inner py-(--layout-sm)">
+    <div data-live-phase className="w-full min-w-0 border-b border-edge max-sm:bg-ink sm:border sm:border-b-0 sm:border-field-edge edge-inner">
       <TurnPhaseLine docked {...props} />
     </div>
   );
@@ -55,7 +55,7 @@ function PhaseAndQueue({ model, joined }: { model: SessionViewModel; joined: boo
   const { setError } = model.sessionNotices;
   const { running, runningTurn } = model.turnState;
   const { queueMove, visibleQueue, queuePaused } = model.turnQueue;
-  const { editQueued, moveQueued, steerQueued } = model.queuedDrafts;
+  const { editQueued, moveQueued, steerQueued, gatherQueued } = model.queuedDrafts;
   // The fold belongs to one session: another session starts folded.
   const [openQueue, setOpenQueue] = useState<string | null>(null);
   const fold = {
@@ -68,21 +68,26 @@ function PhaseAndQueue({ model, joined }: { model: SessionViewModel; joined: boo
   // Without a running line, or with a paused queue to continue, the queue keeps its own header.
   const inPhaseLine = runningTurn?.status === 'running' && !queuePaused && queued.length > 0;
   const rows = { client, sid, queued, running, onError: setError };
+  // The count of the transcript goes on in the queue.
+  const settled = model.visibleTurns.visibleTurns.at(-1)?.position;
+  const lastTurn = runningTurn ? runningTurn.position ?? (settled === undefined ? undefined : settled + 1) : settled;
   const root = useRef<HTMLDivElement>(null);
-  useQueueFlight(root, { sid, queued, open: fold.open, listId: fold.listId });
 
   return (
     // The draft keeps the keyboard until the editor of a queued message takes it over.
     <div ref={root} className="contents" onMouseDown={keepKeyboardInside}>
+      <QueueFlight root={root} sid={sid} queued={queued} open={fold.open} listId={fold.listId} />
       <PhaseStatus model={model} joined={joined} queue={inPhaseLine && <QueueToggle count={queued.length} {...fold} />} />
       <QueuedTurnsTray
         key={sid}
         {...rows}
         {...fold}
         paused={queuePaused}
+        lastTurn={lastTurn}
         moving={queueMove !== null}
         onMove={moveQueued}
         onSteer={steerQueued}
+        onGather={gatherQueued}
         onEdit={editQueued}
         inPhaseLine={inPhaseLine}
       />

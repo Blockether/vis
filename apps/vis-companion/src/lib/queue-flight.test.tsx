@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react';
 import { useRef } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MOTION_KEY } from './list-motion';
-import { FLIGHT_MS, useQueueFlight } from './queue-flight';
+import { FLIGHT_MS, QueueFlight } from './queue-flight';
 import type { QueuedTurn } from './types';
 
 const turn = (turnId: string, request: string, sending?: boolean): QueuedTurn =>
@@ -12,17 +12,27 @@ const turn = (turnId: string, request: string, sending?: boolean): QueuedTurn =>
 const waiting = turn('q1', 'First');
 const sent = turn('sending:1', 'Second', true);
 
-function Footer({ queued, open = false, sid = 's' }: { queued: QueuedTurn[]; open?: boolean; sid?: string }) {
+function Footer({ queued, open = false, sid = 's', live, taken = [] }: {
+  queued: QueuedTurn[]; open?: boolean; sid?: string; live?: QueuedTurn; taken?: QueuedTurn[];
+}) {
   const root = useRef<HTMLDivElement>(null);
-  useQueueFlight(root, { sid, queued, open, listId: 'list' });
   return (
-    <footer>
-      <div ref={root}>
-        <button type="button" aria-controls="list">Queued</button>
-        <div id="list">{queued.map((item) => <p key={item.turnId} {...{ [MOTION_KEY]: item.turnId }}>{item.preview}</p>)}</div>
+    <div>
+      <div role="region" aria-label="Transcript">
+        {live && <article data-live="true" data-turn-id={live.turnId}>
+          <article data-search-side="request"><div data-search-text>{live.request}</div></article>
+          {taken.map((item) => <div key={item.turnId} data-queued-turn={item.turnId}>{item.request}</div>)}
+        </article>}
       </div>
-      <div data-composer-card><div role="textbox" aria-label="Message" tabIndex={0} /></div>
-    </footer>
+      <footer>
+        <div ref={root}>
+          <QueueFlight root={root} sid={sid} queued={queued} open={open} listId="list" />
+          <button type="button" aria-controls="list">Queued</button>
+          <div id="list">{queued.map((item) => <p key={item.turnId} {...{ [MOTION_KEY]: item.turnId }}>{item.preview}</p>)}</div>
+        </div>
+        <div data-composer-card><div role="textbox" aria-label="Message" tabIndex={0} /></div>
+      </footer>
+    </div>
   );
 }
 
@@ -86,4 +96,75 @@ it('removes the message on its way when the footer goes away', () => {
   view.rerender(<Footer queued={[sent]} />);
   view.unmount();
   expect(ghosts()).toHaveLength(0);
+});
+
+// User request: a message that leaves the queue jumps to its place in the chat.
+describe('from the queue to the chat', () => {
+  const next = turn('q2', 'Second');
+  const frame = () => act(() => new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()); }));
+  const flying = () => Array.from(ghosts(), (ghost) => ghost.textContent);
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('role') === 'region') return new DOMRect(0, 0, 300, 200);
+      const isRow = this.hasAttribute(MOTION_KEY);
+      return new DOMRect(0, isRow ? 250 : 100, 300, 20);
+    });
+  });
+
+  it('flies from the row that the same update removes', async () => {
+    const view = render(<Footer open queued={[waiting, next]} />);
+    view.rerender(<Footer open queued={[next]} live={waiting} />);
+    const place = view.container.querySelector('[data-search-text]')!;
+    expect(played.find(({ node }) => node === place)!.frames[0]).toEqual({ opacity: 0 });
+    await frame();
+    expect(flying()).toEqual(['First']);
+    const flight = played.find(({ node }) => node === ghosts()[0])!;
+    expect(flight.frames[0].transform).toBe('translate(0px, 150px) scale(1)');
+    expect(flight.frames[1].transform).toBe('translate(0px, 0px)');
+    act(() => flight.end());
+    expect(flying()).toEqual([]);
+    expect(played.at(-1)!.node).toBe(place);
+  });
+
+  it('waits for the step that takes a message of the same turn', async () => {
+    const view = render(<Footer queued={[waiting, next]} />);
+    view.rerender(<Footer queued={[]} live={waiting} />);
+    await frame();
+    expect(flying()).toEqual(['First']);
+    view.rerender(<Footer queued={[]} live={waiting} taken={[next]} />);
+    await frame();
+    await frame();
+    expect(flying()).toEqual(['First', 'Second']);
+  });
+
+  it('stays still for a deleted message, a place out of view, another session and reduced motion', async () => {
+    const view = render(<Footer queued={[waiting, next]} />);
+    view.rerender(<Footer queued={[next]} />);
+    await frame();
+    expect(flying()).toEqual([]);
+    view.rerender(<Footer sid="other" queued={[]} live={next} />);
+    await frame();
+    expect(flying()).toEqual([]);
+    view.rerender(<Footer sid="other" queued={[waiting]} />);
+    reduced = true;
+    view.rerender(<Footer sid="other" queued={[]} live={waiting} />);
+    await frame();
+    expect(flying()).toEqual([]);
+    reduced = false;
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('role') === 'region' ? new DOMRect(0, 0, 300, 200) : new DOMRect(0, 400, 300, 20);
+    });
+    view.rerender(<Footer sid="other" queued={[next]} />);
+    view.rerender(<Footer sid="other" queued={[]} live={next} />);
+    await frame();
+    expect(flying()).toEqual([]);
+  });
+
+  it('stops waiting and flying when the footer goes away', async () => {
+    const view = render(<Footer queued={[waiting, next]} />);
+    view.rerender(<Footer queued={[]} live={waiting} />);
+    await frame();
+    view.unmount();
+    expect(flying()).toEqual([]);
+  });
 });

@@ -1,7 +1,7 @@
 mod sent;
 
 use sent::Sent;
-use serde_json::json;
+use serde_json::{Value, json};
 use vis_contract::{
     context::{
         Environment, Host, MoreShells, OmittedImages, Position, Project, ProjectKind,
@@ -10,7 +10,7 @@ use vis_contract::{
     event::Payload,
     sessions::{SessionAgent, SessionRole},
     shell::Interpreter,
-    turns::AttachmentPreview,
+    turns::{AttachmentPreview, TurnQueueEdit, TurnRequest},
 };
 use vis_engine::{
     context::{self, Limits},
@@ -25,11 +25,23 @@ use vis_gateway_core::{
 use vis_llm_providers::canonical::{CacheTtl, Role};
 use vis_testkit::assert_schema;
 
+/// The edit of a request.
+fn edit(body: Value) -> QueueEdit {
+    let body: TurnQueueEdit = serde_json::from_value(body).unwrap();
+    QueueEdit::try_from(body).unwrap()
+}
+
+/// The message of a request.
+fn message(body: Value) -> Submission {
+    let body: TurnRequest = serde_json::from_value(body).unwrap();
+    Submission::try_from(body).unwrap()
+}
+
 fn admission(id: &str, text: &str, key: &str) -> Admission {
     Admission {
         turn_id: id.into(),
         now: 42,
-        input: Submission::read(json!({"request":text,"idempotency_key":key})).unwrap(),
+        input: message(json!({"request":text,"idempotency_key":key})),
         previews: Previews::default(),
     }
 }
@@ -128,6 +140,58 @@ fn live_voice_marks_only_spoken_messages_at_admission() {
     );
 }
 
+// User decision: the messages above the line in the queue make one next turn.
+#[test]
+fn messages_for_the_next_turn_start_together_and_leave_the_running_turn_alone() {
+    let mut q = SessionQueue::new("s".into());
+    q.submit(admission("r", "first", "r")).unwrap();
+    for (id, text) in [("x", "/command"), ("a", "a"), ("b", "b"), ("c", "c")] {
+        q.submit(admission(id, text, id)).unwrap();
+    }
+    let next = || edit(json!({"deliver":"next_turn"}));
+    for id in ["a", "b"] {
+        q.edit(id, next(), 42).unwrap().iter().for_each(wire_event);
+    }
+    assert_eq!(q.edit("x", next(), 42), Err(QueueError::NotSteerable));
+    assert!(!q.has_marked("r", 43));
+    assert!(q.take_marked("r", 2, 43).0.is_empty());
+
+    let ended = q.settle("r", Landing::Completed, 50, 2, vec![]);
+    assert_eq!(ended.launch.as_deref(), Some("a"));
+    ended.events.iter().for_each(wire_event);
+    let (sent, _) = q.take_marked("a", 1, 51);
+    let ids = sent
+        .iter()
+        .map(|row| row.turn_id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["b"]);
+    let rest = q
+        .queued()
+        .map(|turn| turn.turn_id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(rest, ["x", "c"]);
+}
+
+#[test]
+fn a_deferred_launch_keeps_the_next_turn_together() {
+    let mut q = SessionQueue::new("s".into());
+    q.submit(admission("r", "first", "r")).unwrap();
+    for id in ["a", "b", "c"] {
+        q.submit(admission(id, id, id)).unwrap();
+    }
+    for id in ["a", "b"] {
+        let change = edit(json!({"deliver":"next_turn"}));
+        q.edit(id, change, 42).unwrap();
+    }
+    let mut ended = q.settle("r", Landing::Completed, 50, 1, vec![]);
+    q.defer_launch(51, &mut ended);
+    q.set_draining(false);
+    assert_eq!(q.drain_idle(52).launch.as_deref(), Some("a"));
+    let (sent, _) = q.take_marked("a", 1, 53);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].turn_id, "b");
+}
+
 // Queued send-now is one ordered iteration input.
 #[test]
 fn queue_marks_moves_and_holds_a_sent_receipt() {
@@ -146,8 +210,8 @@ fn queue_marks_moves_and_holds_a_sent_receipt() {
         assert_schema("gateway", "turn", &json!(accepted.turn));
         accepted.effects.events.iter().for_each(wire_event);
     }
-    let edit = QueueEdit::read(json!({"queue_position":1})).unwrap();
-    q.edit("b", edit, 42).unwrap().iter().for_each(wire_event);
+    let change = edit(json!({"queue_position":1}));
+    q.edit("b", change, 42).unwrap().iter().for_each(wire_event);
     let sent = q.send_now(42);
     assert_schema("gateway", "queue_send_now", &json!(sent.answer));
     assert_eq!(
@@ -157,11 +221,7 @@ fn queue_marks_moves_and_holds_a_sent_receipt() {
     sent.events.iter().for_each(wire_event);
     assert!(q.send_now(42).events.is_empty());
     assert_eq!(
-        q.edit(
-            "b",
-            QueueEdit::read(json!({"request":"! command"})).unwrap(),
-            42
-        ),
+        q.edit("b", edit(json!({"request":"! command"})), 42),
         Err(QueueError::NotSteerable)
     );
     let (delivery, events) = q.take_marked("r", 2, 50);
@@ -196,8 +256,7 @@ fn queue_marks_moves_and_holds_a_sent_receipt() {
 /// Hold, save, release and expiry keep the row's ID, place and delivery mode.
 #[test]
 fn a_held_queued_turn_waits_for_its_editor_alone() {
-    let hold =
-        |token: &str| QueueEdit::read(json!({"edit_action":"hold","edit_token":token})).unwrap();
+    let hold = |token: &str| edit(json!({"edit_action":"hold","edit_token":token}));
     let mut q = SessionQueue::new("s".into());
     q.submit(admission("r", "first", "r")).unwrap();
     q.submit(admission("a", "alpha", "a")).unwrap();
@@ -243,11 +302,10 @@ fn a_held_queued_turn_waits_for_its_editor_alone() {
     assert!(q.queued().any(|turn| turn.turn_id == "a"));
 
     // Saving applies the edit, drops the hold and keeps ID and mode.
-    let mut save = QueueEdit::read(json!({
+    let mut save = edit(json!({
         "edit_action":"save","edit_token":"t-a","request":"alpha edited",
         "display_request":"Alpha","attachments":[{"filename":"a.txt"}]
-    }))
-    .unwrap();
+    }));
     let chip = AttachmentPreview::new("a.txt".into(), "text/plain".into(), 5, "5B".into());
     save.previews = Previews {
         request: Some("alpha edited".into()),
@@ -279,8 +337,7 @@ fn a_held_queued_turn_waits_for_its_editor_alone() {
 /// A client that closes its editor loses the hold, and the row starts.
 #[test]
 fn an_expired_hold_releases_the_row() {
-    let hold =
-        |token: &str| QueueEdit::read(json!({"edit_action":"hold","edit_token":token})).unwrap();
+    let hold = |token: &str| edit(json!({"edit_action":"hold","edit_token":token}));
     let mut q = SessionQueue::new("s".into());
     q.submit(admission("r", "first", "r")).unwrap();
     q.submit(admission("a", "alpha", "a")).unwrap();
@@ -305,7 +362,7 @@ fn an_expired_hold_releases_the_row() {
     let cancelled = q
         .edit(
             "c",
-            QueueEdit::read(json!({"edit_action":"cancel","edit_token":"t-c"})).unwrap(),
+            edit(json!({"edit_action":"cancel","edit_token":"t-c"})),
             320,
         )
         .unwrap();
@@ -322,12 +379,11 @@ fn a_save_after_its_hold_ran_out_is_refused() {
     let mut q = SessionQueue::new("s".into());
     q.submit(admission("r", "first", "r")).unwrap();
     q.submit(admission("a", "alpha", "a")).unwrap();
-    let hold = QueueEdit::read(json!({"edit_action":"hold","edit_token":"t-a"})).unwrap();
+    let hold = edit(json!({"edit_action":"hold","edit_token":"t-a"}));
     q.edit("a", hold, 100).unwrap();
-    let stale = QueueEdit::read(json!({
+    let stale = edit(json!({
         "edit_action":"save","edit_token":"t-a","request":"too late"
-    }))
-    .unwrap();
+    }));
     assert_eq!(
         q.edit("a", stale, 100 + EDIT_HOLD_MS),
         Err(QueueError::EditExpired)

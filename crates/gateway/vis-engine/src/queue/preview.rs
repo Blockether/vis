@@ -84,12 +84,8 @@ pub fn attachment_previews(
 }
 
 fn inline_preview(row: &RequestFile) -> Option<AttachmentPreview> {
-    let file = &row.file;
-    let filename = file
-        .filename
-        .as_deref()
-        .filter(|name| !super::blank(name))?;
-    let media = file.media_type.as_deref();
+    let filename = row.filename.as_deref().filter(|name| !super::blank(name))?;
+    let media = row.media_type.as_deref();
     let media = media.filter(|media| !super::blank(media));
     // Each base64 digit contributes six bits. Padding contributes none.
     let digits = row.base64.as_deref();
@@ -101,7 +97,7 @@ fn inline_preview(row: &RequestFile) -> Option<AttachmentPreview> {
         size,
         format_bytes(size),
     );
-    preview.reference = file.reference.clone().filter(|text| image_reference(text));
+    preview.reference = row.reference.clone().filter(|text| image_reference(text));
     Some(preview)
 }
 

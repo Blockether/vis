@@ -381,7 +381,7 @@ const other = { ...waiting, turnId: 'other', request: 'Other request', preview: 
 const last = { ...waiting, turnId: 'last', request: 'Last request', preview: 'Last request' };
 const queuedRow = (position: number) => {
   openQueue();
-  // The steer line stands between the messages of a running turn.
+  // The gather line stands between the messages of a running turn.
   return screen.getAllByRole('listitem').filter((row) => !within(row).queryByRole('slider'))[position - 1];
 };
 
@@ -415,11 +415,12 @@ describe('queue order', () => {
     expect(queuedRow(1)).toHaveTextContent('Other request');
   });
 
-  // User request: the messages above the pulled line go into the running turn together.
-  it('steers the messages above the line, all of them in one request, and takes a refusal back', async () => {
+  // User decision: the messages above the pulled line make one next turn.
+  it('gathers the messages above the line for the next turn, and takes a refusal back', async () => {
     const events = subscriptionHub();
-    const markQueuedTurn = vi.fn().mockResolvedValue(undefined);
-    const sendQueueNow = vi.fn().mockRejectedValueOnce(new Error('The turn has ended.')).mockResolvedValue(undefined);
+    const markQueuedTurn = vi.fn().mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('The turn has ended.')).mockResolvedValue(undefined);
+    const sendQueueNow = vi.fn();
     await act(async () => {
       renderSessionScreen({
         client: { cachedQueuedTurns: () => [waiting, other], markQueuedTurn, sendQueueNow },
@@ -432,17 +433,18 @@ describe('queue order', () => {
     const line = () => screen.getByRole('slider');
     const pull = (key: string) => act(async () => { fireEvent.keyDown(line(), { key }); });
     await pull('ArrowDown');
-    expect(markQueuedTurn.mock.calls).toEqual([['s1', waiting.turnId, 'next_iteration']]);
-    expect(line()).toHaveAttribute('aria-valuenow', '1');
-    await pull('ArrowDown');
-    expect(sendQueueNow).toHaveBeenCalledOnce();
+    expect(markQueuedTurn.mock.calls).toEqual([
+      ['s1', waiting.turnId, 'next_turn'], ['s1', other.turnId, 'next_turn'],
+    ]);
     expect(await screen.findByText('The turn has ended.')).toBeVisible();
     expect(line()).toHaveAttribute('aria-valuenow', '1');
     await pull('ArrowDown');
     expect(line()).toHaveAttribute('aria-valuenow', '2');
-    expect(markQueuedTurn).toHaveBeenCalledOnce();
+    expect(sendQueueNow).not.toHaveBeenCalled();
     await pull('ArrowUp');
-    expect(markQueuedTurn).toHaveBeenLastCalledWith('s1', other.turnId, 'turn_end');
+    expect(markQueuedTurn.mock.calls.slice(-2)).toEqual([
+      ['s1', waiting.turnId, 'turn_end'], ['s1', other.turnId, 'turn_end'],
+    ]);
     expect(line()).toHaveAttribute('aria-valuenow', '1');
   });
 

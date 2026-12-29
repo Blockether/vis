@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { type ComponentProps, useState } from 'react';
-import { cleanup, fireEvent, render as mount, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as mount, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GatewayClient } from '../lib/gateway';
@@ -10,9 +10,9 @@ import { QueuedTurnsTray } from './QueuedTurnsTray';
 afterEach(cleanup);
 
 /** The footer owns the fold. */
-function Tray(props: Omit<ComponentProps<typeof QueuedTurnsTray>, 'open' | 'onOpenChange' | 'listId' | 'onSteer'> & Partial<Pick<ComponentProps<typeof QueuedTurnsTray>, 'onSteer'>>) {
+function Tray(props: Omit<ComponentProps<typeof QueuedTurnsTray>, 'open' | 'onOpenChange' | 'listId' | 'onSteer' | 'onGather'> & Partial<Pick<ComponentProps<typeof QueuedTurnsTray>, 'onSteer' | 'onGather'>>) {
   const [open, setOpen] = useState(false);
-  return <QueuedTurnsTray onSteer={vi.fn()} {...props} open={open} onOpenChange={setOpen} listId="queue" />;
+  return <QueuedTurnsTray onSteer={vi.fn()} onGather={vi.fn()} {...props} open={open} onOpenChange={setOpen} listId="queue" />;
 }
 
 /** The tray starts folded, so a test of its rows opens it first. */
@@ -80,7 +80,7 @@ describe('queued turns tray', () => {
 
   // User decision: the running line has the toggle, so the folded queue adds no row.
   it('draws only its open list when the running line holds the toggle', () => {
-    const tray = (open: boolean, rows: QueuedTurn[]) => <QueuedTurnsTray client={gateway()} sid="s" queued={rows}
+    const tray = (open: boolean, rows: QueuedTurn[]) => <QueuedTurnsTray onGather={vi.fn()} client={gateway()} sid="s" queued={rows}
       open={open} onOpenChange={vi.fn()} onSteer={vi.fn()} listId="queue" inPhaseLine
       running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />;
     const view = mount(tray(false, queued));
@@ -103,7 +103,7 @@ describe('queued turns tray', () => {
     const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
       .mockReturnValue(new DOMRect(0, window.innerHeight - 100, 320, 200));
     try {
-      const tray = (open: boolean) => <QueuedTurnsTray client={gateway()} sid="s" queued={queued}
+      const tray = (open: boolean) => <QueuedTurnsTray onGather={vi.fn()} client={gateway()} sid="s" queued={queued}
         open={open} onOpenChange={vi.fn()} onSteer={vi.fn()} listId="queue" inPhaseLine
         running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />;
       const view = mount(tray(false));
@@ -408,26 +408,40 @@ describe('queued turns tray', () => {
 });
 
 // User decision: one line to pull in place of an arrow on each message.
-describe('the steer line', () => {
+describe('the line that gathers the next turn', () => {
   const third: QueuedTurn = { ...second, turnId: 'turn-4', request: 'Update the docs', preview: 'Update the docs' };
-  const setup = (rows: QueuedTurn[], running = true) => {
+  const setup = (rows: QueuedTurn[], running = true, lastTurn: number | undefined = 1) => {
     const onMove = vi.fn();
     const onSteer = vi.fn();
-    render(<Tray client={gateway()} sid="s" queued={rows} running={running} paused={null}
-      onMove={onMove} onSteer={onSteer} onEdit={noEdit} onError={vi.fn()} />);
+    const onGather = vi.fn();
+    render(<Tray client={gateway()} sid="s" queued={rows} running={running} paused={null} lastTurn={lastTurn}
+      onMove={onMove} onSteer={onSteer} onGather={onGather} onEdit={noEdit} onError={vi.fn()} />);
     const items = screen.getAllByRole('listitem');
-    items.forEach((item, i) => vi.spyOn(item, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, i * 30, 320, 30)));
+    // Each message is 30 px tall. The line between them has no height.
+    const isLine = (item: HTMLElement) => !!within(item).queryByRole('slider');
+    const tops = items.map((_, i) => items.slice(0, i).filter((item) => !isLine(item)).length * 30);
+    items.forEach((item, i) => vi.spyOn(item, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, tops[i], 320, isLine(item) ? 0 : 30)));
     // The list is taller than any drag here, so no drag scrolls it.
     vi.spyOn(screen.getByRole('region', { name: 'Queued messages' }), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -500, 320, 1000));
-    const drag = (from: number, clientY: number, pointerType = 'mouse') => {
+    const drag = (item: HTMLElement, clientY: number, pointerType = 'mouse') => {
       const pointer = { pointerType, pointerId: 7, button: 0, clientX: 40 };
-      fireEvent.pointerDown(items[from], { ...pointer, clientY: from * 30 + 15 });
-      fireEvent.pointerMove(items[from], { ...pointer, clientY });
-      fireEvent.pointerUp(items[from], { ...pointer, clientY });
+      const at = tops[items.indexOf(item)];
+      fireEvent.pointerDown(item, { ...pointer, clientY: isLine(item) ? at : at + 15 });
+      fireEvent.pointerMove(item, { ...pointer, clientY });
+      fireEvent.pointerUp(item, { ...pointer, clientY });
     };
-    return { onMove, onSteer, items, drag };
+    const line = items.find(isLine)!;
+    const itemOf = (row: QueuedTurn) => items.find((item) => item.textContent!.includes(row.preview))!;
+    return { onMove, onSteer, onGather, items, line, itemOf, drag };
   };
-  const marked = (row: QueuedTurn): QueuedTurn => ({ ...row, deliver: 'next_iteration' });
+  /** The turn number and the text of each message, as the list shows them. */
+  const turns = () => screen.getAllByRole('listitem').filter((item) => !within(item).queryByRole('slider')).map((item) => {
+    const label = item.querySelector('[data-turn-label]')!;
+    return `${label.classList.contains('opacity-0') ? '' : label.textContent} ${item.textContent!.slice(label.textContent!.length)}`;
+  });
+  const frame = () => act(() => new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()); }));
+  const marked = (row: QueuedTurn): QueuedTurn => ({ ...row, deliver: 'next_turn' });
+  const steered = (row: QueuedTurn): QueuedTurn => ({ ...row, deliver: 'next_iteration' });
 
   // User report: the messages were smaller than the Team and Queued labels.
   it('sets the message at the size of the footer labels', () => {
@@ -436,84 +450,131 @@ describe('the steer line', () => {
     expect(screen.getByRole('button', { name: 'Edit queued message 1' }).parentElement).toHaveClass('type-trace-copy');
   });
 
-  it.each(['mouse', 'touch'])('steers the messages above it in one call: %s', (pointerType) => {
-    const { onSteer, onMove, items, drag } = setup([queued[0], second, third]);
-    expect(items[0]).toHaveTextContent('Pull down to steer');
+  // User decision: turn numbers show what goes together, without a sentence on the line.
+  it('numbers the turns on from the running one', () => {
+    const { line } = setup([queued[0], second, third]);
+    expect(turns()).toEqual([`T2 ${queued[0].preview}`, `T3 ${second.preview}`, `T4 ${third.preview}`]);
+    expect(line).toHaveTextContent(/^$/);
+    cleanup();
+    setup([marked(queued[0]), marked(second), third]);
+    expect(turns()).toEqual([`T2 ${queued[0].preview}`, ` ${second.preview}`, `T3 ${third.preview}`]);
+    cleanup();
+    // The numbers keep one width, so the messages stay under each other.
+    setup([queued[0], second], true, 8);
+    expect(turns()).toEqual([`T9  ${queued[0].preview}`, `T10 ${second.preview}`]);
+  });
+
+  it('shows no number while the running turn has none', () => {
+    render(<Tray client={gateway()} sid="s" queued={[queued[0], second]} running paused={null}
+      onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />);
+    expect(document.querySelector('[data-turn-label]')).toBeNull();
+    expect(screen.getByRole('slider')).toBeInTheDocument();
+  });
+
+  it.each(['mouse', 'touch'])('gathers the messages above it in one call: %s', (pointerType) => {
+    const { onGather, onMove, items, line, drag } = setup([queued[0], second, third]);
+    expect(items[1]).toBe(line);
     expect(screen.queryByRole('button', { name: /steer/i })).toBeNull();
-    drag(0, 80, pointerType);
-    expect(onSteer).toHaveBeenCalledExactlyOnceWith(['turn-2', 'turn-3']);
+    drag(line, 50, pointerType);
+    expect(onGather).toHaveBeenCalledExactlyOnceWith(['turn-2', 'turn-3']);
     expect(onMove).not.toHaveBeenCalled();
     items.forEach(item => expect(item.style.translate).toBe(''));
   });
 
-  it('follows the pointer while it is pulled', async () => {
-    const { items } = setup([queued[0], second]);
+  it('shows the new turns while it is pulled, and puts them back on Escape', async () => {
+    const { line, onGather } = setup([queued[0], second, third]);
     const pointer = { pointerType: 'mouse', pointerId: 7, button: 0, clientX: 40 };
-    fireEvent.pointerDown(items[0], { ...pointer, clientY: 15 });
-    fireEvent.pointerMove(items[0], { ...pointer, clientY: 50 });
-    await new Promise(resolve => requestAnimationFrame(resolve));
-    expect(items.map(item => item.style.translate)).toEqual(['0px 30px', '0px -30px', '']);
+    fireEvent.pointerDown(line, { ...pointer, clientY: 30 });
+    fireEvent.pointerMove(line, { ...pointer, clientY: 50 });
+    await frame();
+    expect(line.style.translate).toBe('0px 30px');
+    expect(turns()).toEqual([`T2 ${queued[0].preview}`, ` ${second.preview}`, `T3 ${third.preview}`]);
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(items.map(item => item.style.translate)).toEqual(['', '', '']);
+    expect(line.style.translate).toBe('');
+    expect(turns()[1]).toBe(`T3 ${second.preview}`);
+    expect(onGather).not.toHaveBeenCalled();
   });
 
   // The screen stops the running turn on an Escape that nothing took.
   it('takes Escape for the drag only while an entry is lifted', () => {
-    const { items } = setup([queued[0], second]);
+    const { itemOf } = setup([queued[0], second]);
     const pointer = { pointerType: 'mouse', pointerId: 7, button: 0, clientX: 40 };
-    fireEvent.pointerDown(items[1], { ...pointer, clientY: 45 });
-    fireEvent.pointerMove(items[1], { ...pointer, clientY: 80 });
+    fireEvent.pointerDown(itemOf(second), { ...pointer, clientY: 45 });
+    fireEvent.pointerMove(itemOf(second), { ...pointer, clientY: 80 });
     expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(false);
     expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(true);
   });
 
-  it('moves with the arrow keys', () => {
-    const { onSteer } = setup([marked(queued[0]), second]);
+  it('moves with the arrow keys and keeps the first message above it', () => {
+    const { onGather } = setup([marked(queued[0]), marked(second), third]);
     const line = screen.getByRole('slider');
-    expect(line).toHaveAttribute('aria-valuenow', '1');
+    expect(line).toHaveAttribute('aria-valuenow', '2');
     fireEvent.keyDown(line, { key: 'ArrowDown' });
     fireEvent.keyDown(line, { key: 'ArrowUp' });
-    expect(onSteer.mock.calls).toEqual([[['turn-2', 'turn-3']], [[]]]);
+    expect(onGather.mock.calls).toEqual([[['turn-2', 'turn-3', 'turn-4']], [[]]]);
+    cleanup();
+    const alone = setup([queued[0], second]);
+    fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowUp' });
+    alone.drag(alone.line, 2);
+    expect(alone.onGather).not.toHaveBeenCalled();
   });
 
-  it('puts the steered messages first, also when they stand later in the shared queue', () => {
-    const { items } = setup([queued[0], second, marked(third)]);
-    expect(items.map(item => item.textContent)).toEqual([third.preview, 'Steer above, after the turn below', queued[0].preview, second.preview]);
+  it('puts the gathered messages first, also when they stand later in the shared queue', () => {
+    const { onGather, line, drag } = setup([queued[0], second, marked(third)]);
+    expect(turns()).toEqual([`T2 ${third.preview}`, `T3 ${queued[0].preview}`, `T4 ${second.preview}`]);
+    drag(line, 50);
+    expect(onGather).toHaveBeenCalledExactlyOnceWith(['turn-4', 'turn-2']);
   });
 
-  it('changes the order below the line without steering', () => {
-    const { onMove, onSteer, drag } = setup([queued[0], second, third]);
-    drag(3, 35);
-    expect(onMove).toHaveBeenCalledExactlyOnceWith(third, 1);
-    expect(onSteer).not.toHaveBeenCalled();
+  it('changes the order below the line without gathering', () => {
+    const { onMove, onGather, itemOf, drag } = setup([queued[0], second, third]);
+    drag(itemOf(third), 35);
+    expect(onMove).toHaveBeenCalledExactlyOnceWith(third, 2);
+    expect(onGather).not.toHaveBeenCalled();
   });
 
-  it('steers a message dragged over the line, and takes it back', () => {
-    const first = setup([marked(queued[0]), second, third]);
-    first.drag(3, 2);
-    expect(first.onMove).toHaveBeenCalledExactlyOnceWith(third, 1, 'next_iteration');
+  it('puts a message before a lone first one, or behind the next, as its own turn', () => {
+    const up = setup([queued[0], second, third]);
+    up.drag(up.itemOf(third), 2);
+    expect(up.onMove).toHaveBeenCalledExactlyOnceWith(third, 1);
+    cleanup();
+    const down = setup([queued[0], second, third]);
+    down.drag(down.itemOf(queued[0]), 40);
+    expect(down.onMove).toHaveBeenCalledExactlyOnceWith(queued[0], 2);
+    expect(up.onGather).not.toHaveBeenCalled();
+    expect(down.onGather).not.toHaveBeenCalled();
+  });
+
+  it('gathers a message dragged over the line, and takes it back', () => {
+    const join = setup([queued[0], second, third]);
+    join.drag(join.itemOf(third), 25);
+    expect(join.onGather).toHaveBeenCalledExactlyOnceWith(['turn-2', 'turn-4']);
+    cleanup();
+    const first = setup([marked(queued[0]), marked(second), third]);
+    first.drag(first.itemOf(third), 2);
+    expect(first.onMove).toHaveBeenCalledExactlyOnceWith(third, 1, 'next_turn');
     cleanup();
     const back = setup([marked(queued[0]), marked(second), third]);
-    back.drag(0, 118);
+    back.drag(back.itemOf(queued[0]), 88);
     expect(back.onMove).toHaveBeenCalledExactlyOnceWith(marked(queued[0]), 3, 'turn_end');
   });
 
   // User report: a message dragged to the gap beside the line showed no mark there.
-  it('marks the gap beside the line for a dragged message', async () => {
-    const { items } = setup([marked(queued[0]), second, third]);
+  it('marks the gap beside the line and shows the turn of a dragged message', async () => {
+    const { items, line, itemOf } = setup([marked(queued[0]), second, third]);
     const pointer = { pointerType: 'mouse', pointerId: 7, button: 0, clientX: 40 };
     const dragTo = async (clientY: number) => {
       fireEvent.pointerMove(items[3], { ...pointer, clientY });
-      await new Promise(resolve => requestAnimationFrame(resolve));
+      await frame();
     };
-    fireEvent.pointerDown(items[3], { ...pointer, clientY: 105 });
-    await dragTo(35);
-    expect(items[1]).toContainElement(screen.getByRole('slider'));
-    expect(items[1]).toHaveAttribute('data-drop', 'before');
-    expect(items[1]).toHaveClass('data-drop:after:bg-drop-line');
-    await dragTo(50);
+    fireEvent.pointerDown(items[3], { ...pointer, clientY: 75 });
+    await dragTo(25);
+    expect(line).toHaveAttribute('data-drop', 'before');
+    expect(line).toHaveClass('data-drop:after:bg-drop-line');
+    expect(itemOf(third).querySelector('[data-turn-label]')).toHaveTextContent('T2');
+    await dragTo(40);
     expect(items[2]).toHaveAttribute('data-drop', 'before');
-    expect(items[2]).toHaveClass('data-drop:after:bg-drop-line');
+    expect(itemOf(third).querySelector('[data-turn-label]')).toHaveTextContent('T3');
     fireEvent.keyDown(window, { key: 'Escape' });
   });
 
@@ -524,14 +585,18 @@ describe('the steer line', () => {
     expect(screen.queryByRole('slider')).toBeNull();
     const steer = screen.getByRole('button', { name: 'Steer, queued message 1' });
     expect(steer).toHaveTextContent(/^Steer$/);
+    // User report: Steer looked like plain text. It has the face of a button.
+    expect(steer).toHaveClass('bg-accent', 'text-accent-foreground', 'h-(--layout-inline-height)');
     // User request: a line between Steer and the bin.
     expect(steer.nextElementSibling).toHaveAttribute('data-action-divider');
     expect(steer.nextElementSibling!.nextElementSibling).toHaveAccessibleName('Delete queued message 1');
     fireEvent.click(steer);
     expect(onSteer).toHaveBeenLastCalledWith(['turn-2']);
     cleanup();
-    const back = setup([marked(queued[0])]);
-    fireEvent.click(screen.getByRole('button', { name: 'Next step, queued message 1' }));
+    const back = setup([steered(queued[0])]);
+    const next = screen.getByRole('button', { name: 'Next step, queued message 1' });
+    expect(next).toHaveClass('border-field-edge', 'h-(--layout-inline-height)');
+    fireEvent.click(next);
     expect(back.onSteer).toHaveBeenLastCalledWith([]);
     cleanup();
     setup([queued[0], second]);
@@ -541,18 +606,32 @@ describe('the steer line', () => {
     expect(screen.queryByRole('button', { name: /^Steer/ })).toBeNull();
   });
 
-  it('keeps commands under the line and needs a running turn', () => {
+  it('shows a message that goes into the running turn above the group, and takes it back alone', () => {
+    const { onSteer, onGather } = setup([marked(queued[0]), second, steered(third)]);
+    expect(turns()).toEqual([`T1 ${third.preview}Next step`, `T2 ${queued[0].preview}`, `T3 ${second.preview}`]);
+    fireEvent.click(screen.getByRole('button', { name: 'Next step, queued message 1' }));
+    expect(onSteer).toHaveBeenCalledExactlyOnceWith([]);
+    expect(onGather).not.toHaveBeenCalled();
+    cleanup();
+    const both = setup([steered(queued[0]), second]);
+    fireEvent.click(screen.getByRole('button', { name: 'Steer, queued message 2' }));
+    expect(both.onSteer).toHaveBeenCalledExactlyOnceWith(['turn-2', 'turn-3']);
+  });
+
+  it('keeps commands in their own turns and needs a running turn', () => {
     const command = { ...second, turnId: 'cmd', request: '/compact', preview: '/compact' };
-    const { onMove, onSteer, drag } = setup([command, third]);
-    drag(0, 85);
-    expect(onSteer).toHaveBeenCalledExactlyOnceWith(['turn-4']);
-    drag(1, 2);
+    const { onMove, onGather, line, itemOf, drag } = setup([queued[0], command, third]);
+    drag(itemOf(command), 25);
     expect(onMove).not.toHaveBeenCalled();
+    // The pull goes past the command to the next message that can join.
+    drag(line, 50);
+    expect(onGather).toHaveBeenCalledExactlyOnceWith(['turn-2', 'turn-4']);
     cleanup();
     setup([command]);
     expect(screen.queryByRole('slider')).toBeNull();
     cleanup();
     setup([queued[0], second], false);
     expect(screen.queryByRole('slider')).toBeNull();
+    expect(turns()).toEqual([`T2 ${queued[0].preview}`, `T3 ${second.preview}`]);
   });
 });

@@ -25,7 +25,9 @@ describe('PhaseStatus above the queue', () => {
   });
 
   it('joins the composer with the same line when nothing is queued', () => {
-    expect(band([])).toHaveClass('border-b', 'border-edge', 'sm:border', 'sm:border-b-0', 'sm:border-field-edge', 'py-(--layout-sm)', 'edge-inner');
+    expect(band([])).toHaveClass('border-b', 'border-edge', 'sm:border', 'sm:border-b-0', 'sm:border-field-edge', 'edge-inner');
+    // User report: the running line was higher than the queued messages under it.
+    expect(band([])!.firstElementChild).toHaveClass('footer-row-height');
   });
 });
 
