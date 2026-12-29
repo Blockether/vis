@@ -321,12 +321,12 @@ fn ext4(file: &File) -> bool {
 mod tests {
     use super::*;
     use crate::worker::host::{PackageDigestInput, review::portable_sha256};
-    use vis_contract::package::Target;
     use std::{
         fs::FileTimes,
         os::unix::fs::symlink,
         sync::atomic::{AtomicUsize, Ordering},
     };
+    use vis_contract::package::Target;
     use vis_testkit::load_fixture;
 
     #[cfg(target_os = "macos")]
