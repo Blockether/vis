@@ -1,3 +1,4 @@
+import { nativeTab } from './useProfileAction';
 import type { BrowserCommand } from '../lib/browser-command';
 import { browserCovered } from '../lib/browser-control';
 import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useSyncExternalStore, type Ref } from 'react';
@@ -6,15 +7,17 @@ import { currentPrivateRoute, proxyOptions, watchPrivateLinks, type HostInvoke }
 
 export type Selection = { label: string; path: string };
 export type BrowserReply = { kind: 'browser'; id: string; ok: boolean; text: string; reset?: boolean };
-export type PageEvent = BrowserReply | { kind: 'load'; url: string; loading: boolean } | ({ kind: 'selection'; url: string } & Selection) | { kind: 'cancel' };
+export type PageEvent = BrowserReply | { kind: 'download'; ok: boolean } | { kind: 'load'; url: string; loading: boolean } | ({ kind: 'selection'; url: string } & Selection) | { kind: 'cancel' };
 type Bounds = { x: number; y: number; width: number; height: number };
 type Navigation = { kind: 'browser'; id: string; command: BrowserCommand } | { kind: 'back' | 'forward' | 'reload' } | { kind: 'navigate'; url: string }
   | { kind: 'annotate'; active: boolean } | { kind: 'zoom'; factor: number };
 type Action = Navigation | { kind: 'route'; route: ReturnType<typeof proxyOptions> | null } | { kind: 'hide' | 'close' } | { kind: 'place'; bounds: Bounds };
+type PageAction = { kind: 'devtools' | 'stopFind' | 'print' | 'saveScreenshot' }
+  | { kind: 'findInPage'; text: string; backwards: boolean };
 export type PageHandle = {
   send(action: Navigation): void;
   capture(): Promise<string>;
-  openDevtools(): Promise<void>;
+  perform(action: PageAction): Promise<unknown>;
 };
 
 type Props = {
@@ -28,19 +31,6 @@ type Props = {
   onPage: (event: PageEvent) => void;
   onError: () => void;
 };
-
-// Keep a tab's command order across reloads and user-agent changes.
-// Other tabs never wait for this tab's native view.
-function nativeTab() {
-  const panel = Array.from(crypto.getRandomValues(new Uint8Array(16)));
-  panel[6] = (panel[6] & 15) | 64;
-  panel[8] = (panel[8] & 63) | 128;
-  let pending = Promise.resolve();
-  function enqueue(task: () => Promise<unknown>, failed: (error: unknown) => void) {
-    pending = pending.then(task).then(() => {}, failed);
-  }
-  return { panel, enqueue };
-}
 
 function measure(node: HTMLElement): Bounds | null {
   const box = node.getBoundingClientRect();
@@ -93,19 +83,21 @@ export function DesktopPage({ ref, session, invoke, active, url, userAgent, scal
         onError();
       });
     },
-    async openDevtools() {
+    async perform(action) {
       const node = slot.current;
       // The menu hides the native child. Place it again once the menu has closed.
-      await new Promise(resolve => setTimeout(resolve, 0));
-      position.current();
-      return new Promise<void>((resolve, reject) => {
+      if (action.kind !== 'findInPage' && action.kind !== 'stopFind') {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        position.current();
+      }
+      return new Promise<unknown>((resolve, reject) => {
         enqueue(async () => {
-          if (!node || slot.current !== node || !visible.current || document.hidden || browserCovered()) {
-            throw new Error('Focus this Browser tab before opening DevTools.');
+          if (!node || slot.current !== node ||
+            (action.kind !== 'stopFind' && (!visible.current || document.hidden || browserCovered()))) {
+            throw new Error('Focus this Browser tab first.');
           }
-          await invoke('browser_panel_update', { panel, action: { kind: 'devtools' } });
-          resolve();
-        }, error => reject(error instanceof Error ? error : new Error('Could not open DevTools. Focus this tab and try again.')));
+          resolve(await invoke('browser_panel_update', { panel, action }));
+        }, reject);
       });
     },
     capture() {

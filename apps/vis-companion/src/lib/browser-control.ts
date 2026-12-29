@@ -5,7 +5,7 @@ import { randomUuid } from './uuid';
 import type { ClientCalls, ClientCallResult, ClientExtensions } from './wire.generated';
 
 export function browserCovered() {
-  return !!document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-slot="popover-content"]');
+  return !!document.querySelector('dialog[open],[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-slot="popover-content"]');
 }
 
 export interface BrowserClient {

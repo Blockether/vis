@@ -35,7 +35,9 @@ fn encode(png: &NSData) -> Result<String, &'static str> {
     Ok(format!("data:image/png;base64,{data}"))
 }
 
-fn png(image: &NSImage) -> Result<String, &'static str> {
+type Output<T> = fn(&NSData) -> Result<T, &'static str>;
+
+fn png<T>(image: &NSImage, output: Output<T>) -> Result<T, &'static str> {
     // A WKWebView snapshot can have a non-bitmap image representation.
     // SAFETY: No custom drawing rectangle, context or hints are provided.
     let cg_image =
@@ -46,13 +48,19 @@ fn png(image: &NSImage) -> Result<String, &'static str> {
     let bytes = unsafe {
         bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
     };
-    encode(bytes.as_deref().ok_or(FAILED)?)
+    output(
+        bytes
+            .as_deref()
+            .filter(|data| data.length() > 0)
+            .ok_or(FAILED)?,
+    )
 }
 
-fn capture(
+fn capture<T: Send + 'static>(
     view: &WKWebView,
     main: MainThreadMarker,
-    reply: mpsc::Sender<Result<String, &'static str>>,
+    reply: mpsc::Sender<Result<T, &'static str>>,
+    output: Output<T>,
 ) -> Result<(), &'static str> {
     let window = view.window().ok_or(UNAVAILABLE)?;
     if view.isHiddenOrHasHiddenAncestor() || !window.isVisible() || window.isMiniaturized() {
@@ -67,7 +75,9 @@ fn capture(
         }
         // SAFETY: WebKit keeps both arguments alive through its completion callback.
         let result = if error.is_null() {
-            unsafe { image.as_ref() }.ok_or(FAILED).and_then(png)
+            unsafe { image.as_ref() }
+                .ok_or(FAILED)
+                .and_then(|image| png(image, output))
         } else {
             Err(FAILED)
         };
@@ -82,13 +92,16 @@ fn capture(
     Ok(())
 }
 
-pub(super) async fn screenshot(view: &tauri::Webview) -> Result<String, String> {
+async fn snapshot<T: Send + 'static>(
+    view: &tauri::Webview,
+    output: Output<T>,
+) -> Result<T, String> {
     let (reply, mut answer) = mpsc::channel(1);
     view.with_webview(move |platform| {
         let result = MainThreadMarker::new().ok_or(FAILED).and_then(|main| {
             // SAFETY: Tauri supplies this tab's WKWebView for the duration of this main-thread call.
             let native = unsafe { &*platform.inner().cast::<WKWebView>() };
-            capture(native, main, reply.clone())
+            capture(native, main, reply.clone(), output)
         });
         if let Err(message) = result {
             let _ = reply.try_send(Err(message));
@@ -100,6 +113,15 @@ pub(super) async fn screenshot(view: &tauri::Webview) -> Result<String, String> 
         .map_err(|_| "The screenshot timed out.")?
         .ok_or(FAILED)?
         .map_err(str::to_owned)
+}
+
+pub(super) async fn screenshot(view: &tauri::Webview) -> Result<String, String> {
+    snapshot(view, encode).await
+}
+
+// Keep PNG bytes native for a manual save. Only the download metadata goes to the shell.
+pub(super) async fn file_bytes(view: &tauri::Webview) -> Result<Vec<u8>, String> {
+    snapshot(view, |data| Ok(data.to_vec())).await
 }
 
 #[cfg(test)]

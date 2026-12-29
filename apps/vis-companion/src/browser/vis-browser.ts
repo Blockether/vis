@@ -1,4 +1,4 @@
-import type { BrowserCommand } from '../lib/browser-command';
+import type { BrowserCommand, BrowserUiCommand } from '../lib/browser-command';
 
 type PageKey = Extract<BrowserCommand, { kind: 'press' }>['key'];
 type Direction = Extract<BrowserCommand, { kind: 'scroll' }>['direction'];
@@ -866,26 +866,140 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
     }
   }
 
+  // Find in page belongs to the UI port, independently of agent control and evaluation.
+  // Search runs of inline text. A match can span formatting but not separate paragraphs.
+  function pageMatches(query: string, requested: number) {
+    const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const pattern = new RegExp(literal, 'giu');
+    const marks: Range[] = [];
+    const parts: { node: Text; start: number }[] = [];
+    let active: Range | undefined;
+    let total = 0;
+    let run = '';
+    function flush() {
+      if (!run) return;
+      let part = 0;
+      for (const match of run.matchAll(pattern)) {
+        const index = total++;
+        // Bound the paint work, but keep counting and allow navigation to every match.
+        if (marks.length >= 2000 && requested >= 0 && index !== requested) continue;
+        const end = match.index + match[0].length;
+        while (parts[part + 1]?.start <= match.index) part++;
+        const range = document.createRange();
+        range.setStart(parts[part].node, match.index - parts[part].start);
+        while (parts[part + 1]?.start < end) part++;
+        range.setEnd(parts[part].node, end - parts[part].start);
+        if (marks.length < 2000) marks.push(range);
+        if (index === requested || requested < 0) active = range;
+      }
+      parts.length = 0;
+      run = '';
+    }
+    function visit(node: Node) {
+      if (node instanceof Text && node.length) {
+        parts.push({ node, start: run.length });
+        run += node.data;
+      } else if (node instanceof Element) {
+        if (node.matches('script,style,noscript,template,input,textarea,select,[hidden],[inert]')) return;
+        const style = getComputedStyle(node);
+        if (style.display === 'none' || style.contentVisibility === 'hidden' || style.visibility === 'hidden' ||
+          style.visibility === 'collapse' || style.opacity === '0') return;
+        const block = node.localName === 'br' || (style.display && !['inline', 'contents'].includes(style.display));
+        if (block) flush();
+        if (node instanceof HTMLDetailsElement && !node.open) {
+          const summary = node.querySelector(':scope > summary');
+          if (summary) visit(summary);
+        } else {
+          for (let child = node.firstChild; child; child = child.nextSibling) visit(child);
+        }
+        if (block) flush();
+      }
+    }
+    visit(document.body);
+    flush();
+    const current = requested < 0 ? total : requested < total ? requested + 1 : Math.min(total, 1);
+    return { marks, active: active ?? marks[0], current, total };
+  }
+
+  // Custom highlights paint actual text ranges without wrapping or editing page nodes.
+  function markPage(active: Range, marks: Range[]) {
+    if (window.CSS?.highlights && typeof Highlight === 'function' && 'adoptedStyleSheets' in document) {
+      const name = 'vis-find-' + nonce();
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(
+        '::highlight(' + name + ') { color: MarkText; background-color: Mark }' +
+        '::highlight(' + name + '-active) { color: HighlightText; background-color: Highlight }'
+      );
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+      CSS.highlights.set(name, new Highlight(...marks.filter(mark => mark !== active)));
+      CSS.highlights.set(name + '-active', new Highlight(active));
+      return () => {
+        CSS.highlights.delete(name);
+        CSS.highlights.delete(name + '-active');
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet);
+      };
+    }
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(active);
+    return () => {
+      if (selection?.rangeCount && selection.getRangeAt(0) === active) selection.removeAllRanges();
+    };
+  }
+
   const origin = document.currentScript?.dataset.visParent;
   const allowEvaluation = document.currentScript?.hasAttribute('data-vis-evaluate');
   if (origin && /^https?:\/\//.test(origin) && window.parent !== window) {
     let port: MessagePort | undefined;
+    let search: { query: string; current: number; clear: () => void } | undefined;
+    function clearSearch() {
+      search?.clear();
+      search = undefined;
+    }
+    function findInPage(command: BrowserUiCommand, done: Done) {
+      if (typeof command.text !== 'string' || typeof command.backwards !== 'boolean') return done(false, 'Invalid search.');
+      const query = compact(command.text);
+      const previous = search?.query === query ? search.current : 0;
+      clearSearch();
+      if (!query) return done(true, JSON.stringify({ found: false, current: 0, total: 0 }));
+      if (!document.body || document.hidden) return done(false, 'Wait for the page to become visible.');
+      const { marks, active, current, total } = pageMatches(query, command.backwards ? Math.max(-1, previous - 2) : previous);
+      if (active) {
+        search = { query, current, clear: markPage(active, marks) };
+        active.startContainer.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        const rect = active.getBoundingClientRect?.();
+        if (rect && (rect.top < 0 || rect.bottom > innerHeight)) window.scrollBy(0, rect.top - innerHeight / 2);
+      }
+      return done(true, JSON.stringify({ found: !!active, current, total }));
+    }
+    window.addEventListener('pagehide', clearSearch);
     window.addEventListener('message', event => {
       if (event.source !== window.parent || event.origin !== origin || event.data?.kind !== 'vis.browser' || !event.ports[0]) return;
       if (port) {
+        clearSearch();
         port.close();
         detach(host[key]);
       }
       port = event.ports[0];
       const reply = port;
-      port.onmessage = ({ data }: MessageEvent<{ id: string; command: BrowserCommand }>) => {
-        if (typeof data?.id !== 'string') return;
+      port.onmessage = ({ data }: MessageEvent<{ id: string; command: BrowserCommand | BrowserUiCommand }>) => {
+        if (port !== reply || typeof data?.id !== 'string') return;
+        const done: Done = (ok, text) => reply.postMessage({ kind: 'browser', id: data.id, ok, text });
+        if (data.command?.kind === 'find-in-page') {
+          try { findInPage(data.command, done); }
+          catch { done(false, 'The page changed. Search again.'); }
+          return;
+        }
         if (data.command?.kind === 'evaluate' && !allowEvaluation) {
           reply.postMessage({ kind: 'browser', id: data.id, ok: false, text: 'This site did not enable data-vis-evaluate.' });
           return;
         }
-        run(data.command, (ok, text) => reply.postMessage({ kind: 'browser', id: data.id, ok, text }));
-        if (data.command?.kind === 'detach') reply.close();
+        run(data.command, done);
+        if (data.command?.kind === 'detach') {
+          clearSearch();
+          reply.close();
+          port = undefined;
+        }
       };
     });
   }

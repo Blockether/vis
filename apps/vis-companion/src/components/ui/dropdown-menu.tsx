@@ -47,6 +47,8 @@ export type DropdownMenuEntry = {
   hint?: string;
   children?: readonly DropdownMenuEntry[];
   isSeparator?: boolean;
+  /** Inline actions keep the menu open. Their buttons participate in arrow navigation. */
+  controls?: ReactNode;
 };
 
 type DropdownLevel = { item: DropdownMenuEntry; trigger: HTMLElement };
@@ -114,7 +116,7 @@ export const DropdownMenuContent = forwardRef<HTMLDivElement, DropdownMenuConten
 );
 DropdownMenuContent.displayName = 'DropdownMenuContent';
 
-function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, onDismiss, panelRef, style }: {
+function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, onDismiss, panelRef, style, spacious }: {
   id?: string;
   label: string;
   items: readonly DropdownMenuEntry[];
@@ -125,6 +127,7 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
   onDismiss: () => void;
   panelRef: RefObject<HTMLDivElement | null>;
   style?: CSSProperties;
+  spacious?: boolean;
 }) {
   return (
     <DropdownMenuContent
@@ -133,7 +136,7 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
       id={id}
       tabIndex={-1}
       label={label}
-      className={style ? 'fixed' : 'absolute'}
+      className={cn(style ? 'fixed' : 'absolute', spacious && 'w-[min(17rem,calc(100vw-1.5rem))] py-(--layout-xs)')}
       style={style}
       onKeyDown={(event) => {
         if (event.key === 'Escape' || event.key === 'Tab' || (event.key === 'ArrowLeft' && onBack)) {
@@ -148,13 +151,19 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
       {onBack && <DropdownMenuBack menuItem onSelect={onBack} />}
       {items.map((item) => item.isSeparator ? (
         <DropdownMenuSeparator key={item.id} title={item.hint} />
+      ) : item.controls ? (
+        <div key={item.id} role="group" aria-label={item.label}
+          className="flex min-h-(--layout-menu-row) items-center justify-between gap-(--layout-gap) px-(--layout-menu-inset) py-(--layout-sm)">
+          <span>{item.label}</span>
+          {item.controls}
+        </div>
       ) : (
         <DropdownMenuItem
           key={item.id}
           size="sm"
           variant={item.variant}
           role={item.checked === undefined ? 'menuitem' : item.indicator === 'checkbox' ? 'menuitemcheckbox' : 'menuitemradio'}
-          className={item.indicator && 'aria-checked:bg-transparent aria-checked:text-white'}
+          className={cn(item.indicator && 'aria-checked:bg-transparent aria-checked:text-white', spacious && 'min-h-(--layout-choice-height)')}
           tabIndex={-1}
           data-node-id={item.id}
           disabled={item.disabled}
@@ -230,6 +239,8 @@ type DropdownMenuWithItemsProps = {
   /** `end` ends the panel under the trigger's right edge. */
   align?: 'start' | 'end';
   items: readonly DropdownMenuEntry[];
+  /** A long command list can use the available height up to the viewport limit. */
+  spacious?: boolean;
   disabled?: boolean;
   onSelect: (id: string) => void;
   nodeId?: string;
@@ -250,7 +261,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
 
 /** A command menu with nested levels and keyboard focus. */
 function DropdownMenuWithItems({
-  label, icon, items, disabled, onSelect, nodeId, hint, variant = 'outline', className, align = 'start',
+  label, icon, items, disabled, onSelect, nodeId, hint, variant = 'outline', className, align = 'start', spacious,
 }: DropdownMenuWithItemsProps) {
   const menuId = useId();
   const [open, setOpen] = useState(false);
@@ -279,7 +290,7 @@ function DropdownMenuWithItems({
     layerRef: layer,
     panelRef: panel,
     triggerRef: trigger,
-    maxHeight: MENU_HEIGHT,
+    maxHeight: spacious ? window.innerHeight : MENU_HEIGHT,
     isTriggerWide: false,
     align,
     onOpen: (menu) => (menu.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? menu).focus({ preventScroll: true }),
@@ -335,7 +346,7 @@ function DropdownMenuWithItems({
           className="fixed inset-0 z-[60]"
           onClick={(event) => { if (event.target === event.currentTarget) dismiss(); }}
         >
-          <DropdownPanel id={menuId} panelRef={panel} label={label} items={items} branch={activeLevels[0]?.item.id} onChoose={choose} onDismiss={dismiss} onSubmenu={(item, anchor) => openSubmenu(0, item, anchor)} />
+          <DropdownPanel id={menuId} spacious={spacious} panelRef={panel} label={label} items={items} branch={activeLevels[0]?.item.id} onChoose={choose} onDismiss={dismiss} onSubmenu={(item, anchor) => openSubmenu(0, item, anchor)} />
           {activeLevels.map((level, i) => (
             <DropdownSub key={level.item.id} level={level} branch={activeLevels[i + 1]?.item.id} onChoose={choose} onDismiss={dismiss} onBack={() => goBack(i, level.trigger)} onSubmenu={(item, anchor) => openSubmenu(i + 1, item, anchor)} />
           ))}

@@ -15,3 +15,6 @@ export type PageCommand =
   | { kind: 'scroll'; direction: typeof directions[number] };
 
 export type BrowserCommand = Exclude<PageCommand, { kind: 'screenshot' }>;
+
+// Local controls on the cooperating frame port. Never registered as agent tools.
+export type BrowserUiCommand = { kind: 'find-in-page'; text: string; backwards: boolean };

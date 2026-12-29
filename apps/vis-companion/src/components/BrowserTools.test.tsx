@@ -14,7 +14,7 @@ function open(session: string) {
   fireEvent.submit(field.closest('form')!);
 }
 function options() {
-  fireEvent.click(screen.getByRole('button', { name: 'Browser options' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Page tools' }));
 }
 
 it('opens native DevTools on the current child, without an agent or a new webview', async () => {

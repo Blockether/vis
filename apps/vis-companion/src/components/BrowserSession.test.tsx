@@ -58,7 +58,7 @@ function tabId(reply: ClientCallResult) {
 }
 
 function toggle() {
-  fireEvent.click(screen.getByRole('button', { name: 'Browser options' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Page tools' }));
   fireEvent.click(screen.getByText('Allow agent control'));
 }
 
@@ -404,4 +404,23 @@ it('allows agent JavaScript only on an approved live document and revokes it on 
   await send('browser.snapshot', { tab });
   expect(await evaluate()).toMatchObject({ status: 'failure' });
   expect(received).toEqual(['snapshot', 'evaluate', 'snapshot']);
+});
+
+it('releases control immediately and never restores a grant with the preference', async () => {
+  const { gateway } = harness(false, 'settings-disable');
+  toggle();
+  await screen.findByText('Agent control on');
+  const change = (allowed: boolean) => {
+    localStorage.setItem('vis.browserPreferences', JSON.stringify({ agentControl: allowed }));
+    fireEvent(window, new StorageEvent('storage', { key: 'vis.browserPreferences' }));
+  };
+  try {
+    change(false);
+    await waitFor(() => expect(gateway.to('clientRelease')).toHaveLength(1));
+    expect(screen.queryByText('Agent control on')).toBeNull();
+    change(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Page tools' }));
+    expect(screen.getByText('Allow agent control')).toBeVisible();
+    expect(gateway.to('clientLease')).toHaveLength(1);
+  } finally { localStorage.removeItem('vis.browserPreferences'); }
 });

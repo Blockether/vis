@@ -4,6 +4,11 @@
 #[cfg(target_os = "macos")]
 #[path = "browser_capture.rs"]
 mod browser_capture;
+#[path = "browser_downloads.rs"]
+mod downloads;
+#[cfg(target_os = "macos")]
+#[path = "browser_macos.rs"]
+mod macos;
 
 use crate::proxy_browser::{
     PanelId, ProxyRouteOptions, close_panel_proxy, panel_proxy, proxy_browser_available,
@@ -92,6 +97,9 @@ pub enum Page {
         ok: bool,
         text: String,
         reset: bool,
+    },
+    Download {
+        ok: bool,
     },
     Cancel,
 }
@@ -433,6 +441,21 @@ pub enum Action {
     },
     Screenshot,
     Devtools,
+    FindInPage {
+        text: String,
+        backwards: bool,
+    },
+    StopFind,
+    Print,
+    SaveScreenshot,
+    Downloads,
+    RevealDownload {
+        id: String,
+    },
+    OpenDownloads,
+    ClearData,
+    Passwords,
+    AutofillSettings,
     Annotate {
         active: bool,
     },
@@ -514,6 +537,7 @@ pub async fn browser_panel_open(
     }
     let app = webview.app_handle().clone();
     let picks = events.clone();
+    let download_events = events.clone();
     let source = app.clone();
     #[cfg(target_os = "macos")]
     let committed = std::sync::Arc::<std::sync::Mutex<Option<Url>>>::default();
@@ -521,6 +545,7 @@ pub async fn browser_panel_open(
     let document = committed.clone();
     let mut builder = WebviewBuilder::new(panel.label(), WebviewUrl::External(page))
         .devtools(true)
+        .on_download(move |view, event| downloads::handle(view, event, &download_events))
         .on_navigation(move |url| {
             #[cfg(target_os = "macos")]
             if url.scheme() == "vis-browser" && url.host_str() == Some("fragment") {
@@ -621,24 +646,74 @@ pub async fn browser_panel_open(
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum Update {
+    Image(String),
+    Found(bool),
+    Downloads(Vec<downloads::Download>),
+    Saved(downloads::Download),
+}
+
 #[tauri::command]
 pub async fn browser_panel_update(
     webview: Webview,
     panel: PanelId,
     action: Action,
-) -> Result<Option<String>, String> {
-    if matches!(action, Action::Close) {
-        return close(&webview, panel).map(|()| None);
-    }
-    let view = webview
-        .get_webview(&panel.label())
-        .ok_or("Browser closed.")?;
+) -> Result<Option<Update>, String> {
+    // The start page has no child view. Its owner still manages the profile and downloads.
+    let child = || webview.get_webview(&panel.label()).ok_or("Browser closed.");
     match action {
-        Action::Navigate { url } => view.navigate(address(&url)?),
-        Action::Back => view.eval("history.back()"),
-        Action::Forward => view.eval("history.forward()"),
-        Action::Reload => view.reload(),
-        Action::Devtools => return open_devtools(&view).await.map(|()| None),
+        Action::Close => return close(&webview, panel).map(|()| None),
+        Action::Navigate { url } => child()?.navigate(address(&url)?),
+        Action::Back => child()?.eval("history.back()"),
+        Action::Forward => child()?.eval("history.forward()"),
+        Action::Reload => child()?.reload(),
+        Action::Devtools => return open_devtools(&child()?).await.map(|()| None),
+        Action::Downloads => {
+            let folder = downloads::folder(&webview)?;
+            return downloads::list(&folder).map(|rows| Some(Update::Downloads(rows)));
+        }
+        Action::RevealDownload { id } => return downloads::reveal(&webview, &id).map(|()| None),
+        Action::OpenDownloads => return downloads::open(&webview).map(|()| None),
+        #[cfg(target_os = "macos")]
+        Action::Passwords => return macos::open(macos::SystemPanel::Passwords).map(|()| None),
+        #[cfg(target_os = "macos")]
+        Action::AutofillSettings => {
+            return macos::open(macos::SystemPanel::Autofill).map(|()| None);
+        }
+        #[cfg(target_os = "macos")]
+        Action::ClearData => return macos::clear_data(&webview, panel).await.map(|()| None),
+        #[cfg(target_os = "macos")]
+        Action::FindInPage { text, backwards } => {
+            return macos::find(&child()?, macos::Search::Text { text, backwards })
+                .await
+                .map(|found| Some(Update::Found(found)));
+        }
+        #[cfg(target_os = "macos")]
+        Action::StopFind => {
+            return macos::find(&child()?, macos::Search::Stop)
+                .await
+                .map(|_| None);
+        }
+        #[cfg(target_os = "macos")]
+        Action::Print => child()?.print(),
+        #[cfg(target_os = "macos")]
+        Action::SaveScreenshot => {
+            let png = browser_capture::file_bytes(&child()?).await?;
+            let folder = downloads::folder(&webview)?;
+            return downloads::save(&folder, "Screenshot.png", &png)
+                .map(|row| Some(Update::Saved(row)));
+        }
+        #[cfg(not(target_os = "macos"))]
+        Action::Print => child()?.eval("window.print()"),
+        #[cfg(not(target_os = "macos"))]
+        Action::Passwords
+        | Action::AutofillSettings
+        | Action::ClearData
+        | Action::FindInPage { .. }
+        | Action::StopFind
+        | Action::SaveScreenshot => return Err("This Browser action requires macOS.".into()),
         Action::Browser {
             id,
             command,
@@ -646,6 +721,7 @@ pub async fn browser_panel_update(
             install,
             deadline_ms,
         } => {
+            let view = child()?;
             let reply: Channel<Page> = reply.channel_on(webview);
             let script = browser_script(&id, &command, install, deadline_ms)?;
             #[cfg(target_os = "macos")]
@@ -666,24 +742,29 @@ pub async fn browser_panel_update(
         }
         Action::Screenshot => {
             #[cfg(target_os = "macos")]
-            return browser_capture::screenshot(&view).await.map(Some);
+            return browser_capture::screenshot(&child()?)
+                .await
+                .map(|data| Some(Update::Image(data)));
             #[cfg(not(target_os = "macos"))]
             return Err("Browser screenshots require macOS.".into());
         }
-        Action::Annotate { active: true } => view
-            .set_focus()
-            .and_then(|_| view.eval(include_str!("browser_selection.js"))),
-        Action::Annotate { active: false } => view.eval("window.__visCancelPick?.()"),
+        Action::Annotate { active: true } => {
+            let view = child()?;
+            view.set_focus()
+                .and_then(|_| view.eval(include_str!("browser_selection.js")))
+        }
+        Action::Annotate { active: false } => child()?.eval("window.__visCancelPick?.()"),
         Action::Route { route } => return set_panel_route(panel, route).map(|()| None),
-        Action::Zoom { factor } => view.set_zoom(factor.clamp(0.025, 3.0)),
-        Action::Place { bounds } => view
-            .set_bounds(tauri::Rect {
+        Action::Zoom { factor } => child()?.set_zoom(factor.clamp(0.025, 3.0)),
+        Action::Place { bounds } => {
+            let view = child()?;
+            view.set_bounds(tauri::Rect {
                 position: bounds.position().into(),
                 size: bounds.size().into(),
             })
-            .and_then(|_| view.show()),
-        Action::Hide => view.hide(),
-        Action::Close => unreachable!(),
+            .and_then(|_| view.show())
+        }
+        Action::Hide => child()?.hide(),
     }
     .map(|()| None)
     .map_err(|error| error.to_string())
@@ -705,6 +786,32 @@ mod tests {
         let action = r#"{"kind":"devtools"}"#;
         assert!(serde_json::from_str::<Action>(action).is_ok());
         assert!(serde_json::from_str::<PageCommand>(action).is_err());
+    }
+
+    #[test]
+    fn browser_menu_actions_are_owner_only() {
+        for action in [
+            r#"{"kind":"findInPage","text":"Warszawa","backwards":true}"#,
+            r#"{"kind":"stopFind"}"#,
+            r#"{"kind":"print"}"#,
+            r#"{"kind":"saveScreenshot"}"#,
+            r#"{"kind":"downloads"}"#,
+            r#"{"kind":"revealDownload","id":"abc"}"#,
+            r#"{"kind":"openDownloads"}"#,
+            r#"{"kind":"clearData"}"#,
+            r#"{"kind":"passwords"}"#,
+            r#"{"kind":"autofillSettings"}"#,
+        ] {
+            assert!(serde_json::from_str::<Action>(action).is_ok(), "{action}");
+            assert!(serde_json::from_str::<PageCommand>(action).is_err());
+        }
+        for action in [
+            r#"{"kind":"findInPage","text":"Warszawa"}"#,
+            r#"{"kind":"revealDownload","path":"/tmp/other"}"#,
+            r#"{"kind":"openPassword","name":"example"}"#,
+        ] {
+            assert!(serde_json::from_str::<Action>(action).is_err());
+        }
     }
 
     #[test]

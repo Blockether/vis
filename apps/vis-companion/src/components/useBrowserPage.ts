@@ -1,3 +1,4 @@
+import type { BrowserUiCommand } from '../lib/browser-command';
 import { useCallback, useContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { isPrivateLink } from '../lib/private-links';
@@ -20,7 +21,9 @@ type Page = {
   go(url: string, delta?: number, navigate?: boolean): void;
 };
 
-function destination(page: Page, command: BrowserAction) {
+type Action = BrowserAction | BrowserUiCommand;
+
+function destination(page: Page, command: Action) {
   switch (command.kind) {
     case 'back': return { url: page.back, delta: -1 };
     case 'forward': return { url: page.forward, delta: 1 };
@@ -44,7 +47,7 @@ export function useBrowserPage(slot: string, native: RefObject<PageHandle | null
   const receive = useRef<((reply: BrowserReply) => void) | null>(null);
   const port = useRef<MessagePort | null>(null);
   const ready = useRef<(() => void) | null>(null);
-  const channel = useRef<((command: BrowserAction, signal: AbortSignal) => Promise<string>) | null>(null);
+  const channel = useRef<((command: Action, signal: AbortSignal) => Promise<string>) | null>(null);
   const connected = !!tabs || page.inspecting;
   useLayoutEffect(() => {
     if (grant.current && (!tabs || !page.focused || page.loading || page.error || current.current.url !== page.url)) {
@@ -71,13 +74,13 @@ export function useBrowserPage(slot: string, native: RefObject<PageHandle | null
       return { address: url.split(/[?#]/, 1)[0], focused, loading };
     };
     let busy = false;
-    async function run(command: BrowserAction, signal: AbortSignal) {
+    async function run(command: Action, signal: AbortSignal) {
       // The local inspector and the agent share a single reply channel.
       if (busy) throw new Error('A Browser command is running. Refresh after it finishes.');
       busy = true;
       return execute(command, signal).finally(() => { busy = false; });
     }
-    async function execute(command: BrowserAction, signal: AbortSignal) {
+    async function execute(command: Action, signal: AbortSignal) {
       const available = () => !closed && !signal.aborted && !document.hidden &&
         current.current.focused && !current.current.obstructed && !browserCovered();
       if (!available()) throw new Error('Return to the visible Browser page first.');
@@ -123,6 +126,7 @@ export function useBrowserPage(slot: string, native: RefObject<PageHandle | null
       if (command.kind === 'back' || command.kind === 'forward' || command.kind === 'reload' || command.kind === 'navigate') {
         throw new Error('Invalid navigation.');
       }
+      if (desktop && command.kind === 'find-in-page') throw new Error('Use native find on desktop.');
       const id = randomUuid();
       return new Promise<string>((resolve, reject) => {
         function finish(ok: boolean, text: string) {
@@ -148,14 +152,14 @@ export function useBrowserPage(slot: string, native: RefObject<PageHandle | null
           if (reply?.kind !== 'browser' || reply.id !== id || typeof reply.ok !== 'boolean' || typeof reply.text !== 'string') return;
           finish(reply.ok, reply.text);
         };
-        if (desktop) {
+        if (desktop && command.kind !== 'find-in-page') {
           if (!native.current) return abort();
           attached = true;
           native.current.send({ kind: 'browser', id, command });
           return;
         }
         // Never send a field value to a new document. Only an explicit observation can attach.
-        if (!port.current && (command.kind === 'snapshot' || command.kind === 'find' || command.kind === 'wait' ||
+        if (!port.current && (command.kind === 'find-in-page' || command.kind === 'snapshot' || command.kind === 'find' || command.kind === 'wait' ||
           command.kind === 'console' || command.kind === 'network.list' || command.kind === 'heap.snapshot' ||
           command.kind === 'trace.start')) {
           const iframe = frame.current;
@@ -191,5 +195,14 @@ export function useBrowserPage(slot: string, native: RefObject<PageHandle | null
     return channel.current({ kind }, signal);
   }, []);
 
-  return { control, frame, inspect, disconnect, javascript, allowJavascript, reply: (event: BrowserReply) => receive.current?.(event) };
+  const searchFrame = useCallback(async (text: string, backwards: boolean, signal: AbortSignal) => {
+    if (!channel.current) throw new Error('Open a visible page first.');
+    const answer = await channel.current({ kind: 'find-in-page', text, backwards }, signal);
+    const data: unknown = JSON.parse(answer);
+    if (!data || typeof data !== 'object' || !('current' in data) || !('total' in data) ||
+      typeof data.current !== 'number' || typeof data.total !== 'number') throw new Error('Search result unavailable.');
+    return data.total ? data.current + '/' + data.total : 'No matches';
+  }, []);
+
+  return { control, frame, inspect, searchFrame, disconnect, javascript, allowJavascript, reply: (event: BrowserReply) => receive.current?.(event) };
 }

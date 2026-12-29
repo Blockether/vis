@@ -95,7 +95,7 @@ function PhaseAndQueue({ model, joined }: { model: SessionViewModel; joined: boo
   );
 }
 
-function SessionComposer({ model }: { model: SessionViewModel }) {
+function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: boolean }) {
   const { client, sid } = model.route;
   const { session, draftMessageId, isArchived, isUnarchiving, unarchiveError } = model.conversation;
   const { setQueued, queueDeltasRef, noteQueueDelta } = model.turnQueue;
@@ -124,7 +124,7 @@ function SessionComposer({ model }: { model: SessionViewModel }) {
         />
       )}
       {/* Keep the draft mounted while the footer replaces the input controls. */}
-      <div className={isArchived ? 'hidden' : 'contents'} hidden={isArchived}>
+      <div className={isArchived || hidden ? 'hidden' : 'contents'} hidden={isArchived || hidden}>
         {isVoicePanelShown && (
           <div className="empty:hidden max-sm:border-b max-sm:border-edge max-sm:bg-ink max-sm:edge-inner max-sm:py-(--layout-compact) sm:mb-(--layout-compact)">
             <LiveVoicePanel
@@ -162,7 +162,7 @@ function SessionComposer({ model }: { model: SessionViewModel }) {
   );
 }
 
-export function SessionFooter({ model }: { model: SessionViewModel }) {
+export function SessionFooter({ model, hideComposer }: { model: SessionViewModel; hideComposer?: boolean }) {
   const { sid, onOpenSession } = model.route;
   const { isArchived } = model.conversation;
   const { safeBottomStyle } = model.draft;
@@ -221,7 +221,7 @@ export function SessionFooter({ model }: { model: SessionViewModel }) {
         {/* A subagent session takes no input: its leader gives it work. */}
         {!isSubagent && (
           <>
-            <SessionComposer model={model} />
+            <SessionComposer model={model} hidden={hideComposer} />
           </>
         )}
       </footer>

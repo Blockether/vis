@@ -322,7 +322,8 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
   patchedCargo = patchedCargo.replace(
     /^(objc2-web-kit = \{[^}\n]*features = \[)([^\]]*)\]/m,
     (_, prefix, features) => {
-      const flags = ['WKWebView', 'WKSnapshotConfiguration', 'WKContentWorld', 'WKFrameInfo', 'block2', 'objc2-app-kit'];
+      const flags = ['WKWebView', 'WKSnapshotConfiguration', 'WKContentWorld', 'WKFrameInfo', 'WKFindConfiguration',
+        'WKFindResult', 'WKWebsiteDataStore', 'block2', 'objc2-app-kit'];
       const missing = flags.filter(flag => !features.includes('"' + flag + '"'));
       return prefix + missing.map(flag => `\n  "${flag}",`).join('') + features + ']';
     },
@@ -353,7 +354,8 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
   ];
   if (!capability.permissions.includes(ZOOM_PERMISSION)) capability.permissions.push(ZOOM_PERMISSION);
   writeFileSync(capabilityPath, `${JSON.stringify(capability, null, 2)}\n`);
-  for (const name of [...HOST_MODULES.map(([host]) => `${host}.rs`), 'browser_selection.js', 'browser_capture.rs', 'web_content.rs', 'notifications.rs']) {
+  for (const name of [...HOST_MODULES.map(([host]) => `${host}.rs`), 'browser_selection.js', 'browser_capture.rs',
+    'browser_macos.rs', 'browser_downloads.rs', 'web_content.rs', 'notifications.rs']) {
     const source = readFileSync(new URL(`../native/desktop/${name}`, import.meta.url), 'utf8');
     writeFileSync(join(sourceDir, name), name === 'proxy_browser.rs' ? disableWindowDevtools(source) : source);
   }

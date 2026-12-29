@@ -9,3 +9,6 @@ export const OpenMachineSettings = createContext<((base: string) => void) | unde
 export const OpenScopedSettings = createContext<
   ((client: GatewayClient, target: SettingLevel) => void) | undefined
 >(undefined);
+
+/** Opens Browser preferences on this device over the current session. */
+export const OpenBrowserSettings = createContext<(() => void) | undefined>(undefined);

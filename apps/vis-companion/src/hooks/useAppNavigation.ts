@@ -80,6 +80,7 @@ function sessionRoot(origin: Parameters<typeof projectPath>[0]) {
 function useAppSettings(openTarget: OpenTarget | null) {
   const [settingsDestination, setSettingsDestination] = useState<{
     machines?: boolean;
+    browser?: boolean;
     people?: boolean;
     providerMachineUrl?: string;
     /** The provider row that machine settings focus, from a Sign in button (#406). */
@@ -98,6 +99,7 @@ function useAppSettings(openTarget: OpenTarget | null) {
   // its providers, so its cog opens that machine instead of asking the question again.
   // A provider's own Sign in button also names that provider, so its row is focused (#406).
   const openSettings = useCallback(() => setSettingsDestination({}), []);
+  const openBrowserSettings = useCallback(() => setSettingsDestination({ browser: true }), []);
   const openProviderSettings = useCallback(
     (providerId?: string) =>
       setSettingsDestination(openTarget ? { providerMachineUrl: openTarget.conn.url, providerId } : {}),
@@ -114,7 +116,7 @@ function useAppSettings(openTarget: OpenTarget | null) {
   }, []);
   return {
     settingsDestination, setSettingsDestination, scopedSettings, setScopedSettings,
-    openSettings, openMachineSettings, openProviderSettings, openScopedSettings, applySettingsRoute,
+    openSettings, openBrowserSettings, openMachineSettings, openProviderSettings, openScopedSettings, applySettingsRoute,
   };
 }
 

@@ -1,4 +1,5 @@
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { useBrowserPreferences } from '../lib/browser-preferences';
 import { ResizablePanel } from './LivePanel';
 import { useSessionActive } from '../lib/session-active';
 import { parseCall, BrowserContext, type BrowserClient, browserTabs } from '../lib/browser-control';
@@ -21,7 +22,11 @@ export function BrowserSession({ transport, running, executing, visible, reveal,
   const active = useSessionActive();
   const [tabs] = useState(browserTabs);
   const wake = useRef<() => void>(() => {});
-  const [enabled, enable] = useState(false);
+  const [prefs] = useBrowserPreferences();
+  const [granted, enable] = useState(false);
+  const enabled = granted && prefs.agentControl;
+  // Restoring the preference must never restore a previous lease.
+  if (!prefs.agentControl && granted) enable(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const nextDelay = useEffectEvent((delay: number) => running ? delay : IDLE_POLL_MS);
@@ -144,7 +149,7 @@ export function BrowserSession({ transport, running, executing, visible, reveal,
     setStatus(enabled ? '' : 'Connecting agent…');
     enable(!enabled);
   }
-  return <BrowserContext.Provider value={transport ? { enabled, visible: visible && active, status, error, toggle, tabs } : null}>
+  return <BrowserContext.Provider value={transport && prefs.agentControl ? { enabled, visible: visible && active, status, error, toggle, tabs } : null}>
     {children}
   </BrowserContext.Provider>;
 }

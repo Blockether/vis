@@ -43,6 +43,8 @@ import { SwipeActions } from '../components/SwipeActions';
 import { SettingsSearch } from '@/components/ui/settings-search';
 import { cn } from '@/lib/utils';
 import { AppearanceRows, GeneralRow } from './settings/AppearanceRows';
+import { BrowserSettings } from './settings/BrowserSettings';
+import { browserSettingsMatch } from './settings/browser-rows';
 import { appearanceMatches } from '../lib/appearance';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
@@ -65,7 +67,11 @@ import { ConnectionPanel } from './settings/SettingsLayout';
 import { SettingsPage } from './settings/settings-page';
 import { PeopleSettings, type PeopleRole } from './settings/PeopleSettings';
 
-type Page = 'application' | 'people' | MachineSection;
+type Page = 'application' | 'browser' | 'people' | MachineSection;
+
+function isMachinePage(page: Page): page is MachineSection {
+  return page !== 'application' && page !== 'people' && page !== 'browser';
+}
 
 /** A machine's identity across an address change: a URL is a property of it, not it. */
 /** Icon for one settings page in the section list. */
@@ -107,6 +113,7 @@ type SettingsDialogProps = {
    */
   onSelectAddress?: (conn: GatewayConn, url: string, pinned: boolean) => void | Promise<void>;
   startOnMachines?: boolean;
+  startOnBrowser?: boolean;
   recovery?: { url?: string; onRecovered: () => void };
   notice?: string | null;
   onDismissNotice?: () => void;
@@ -305,8 +312,8 @@ function useSearchShortcut(searchInput: RefObject<HTMLInputElement | null>, setI
   }, [searchInput, setIsPageShown]);
 }
 
-function useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl }: Pick<
-  SettingsDialogProps, 'gateways' | 'primaryUrl' | 'providerMachineUrl' | 'machineUrl'
+function useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl, startOnBrowser }: Pick<
+  SettingsDialogProps, 'gateways' | 'primaryUrl' | 'providerMachineUrl' | 'machineUrl' | 'startOnBrowser'
 >) {
   // ONE SECTION AT A TIME. A route names its machine and section; else the machine
   // the app talks to opens on its General page. On a phone the list shows first.
@@ -322,8 +329,8 @@ function useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl }
   const expanded = gateways.find((conn) => machineId(conn) === expandedId);
   const peopleLink = typeof location !== 'undefined' && location.hash === PEOPLE_SETTINGS_HASH;
   const [requestedPage, setPage] = useState<Page>(() =>
-    peopleLink ? 'people' : providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'application');
-  const [isPageShown, setIsPageShown] = useState(Boolean(peopleLink || providerMachineUrl || machineUrl));
+    peopleLink ? 'people' : startOnBrowser ? 'browser' : providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'application');
+  const [isPageShown, setIsPageShown] = useState(Boolean(peopleLink || startOnBrowser || providerMachineUrl || machineUrl));
   return {
     selected, setSelectedId, expanded, expandedId, setExpandedId,
     requestedPage, setPage, isPageShown, setIsPageShown,
@@ -337,6 +344,7 @@ function useSettingsDialog({
   providerId,
   machineUrl,
   startOnMachines = false,
+  startOnBrowser = false,
   recovery,
   notice,
   onDismissNotice,
@@ -408,7 +416,7 @@ function useSettingsDialog({
   const {
     selected, setSelectedId, expanded, expandedId, setExpandedId,
     requestedPage, setPage, isPageShown, setIsPageShown,
-  } = useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl });
+  } = useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl, startOnBrowser });
   useSearchShortcut(searchInput, setIsPageShown);
 
   const [diagOpen, setDiagOpen] = useState(true);
@@ -425,20 +433,22 @@ function useSettingsDialog({
   const hasPeople = peopleRole !== null;
   const peopleFound = hasPeople && hit('People · My profile · My devices · Sharing · Shared projects · Shared Spaces · Collaborators',
     peopleRole === 'owner' ? 'Invite person' : '');
-  const offline = selected && health[selected.url]?.state === 'offline' && requestedPage !== 'application' && requestedPage !== 'people';
-  const page: Page = requestedPage === 'people' && hasPeople ? 'people'
-    : offline || !selected || requestedPage === 'people' ? 'application' : requestedPage;
+  const offline = selected && health[selected.url]?.state === 'offline' && isMachinePage(requestedPage);
+  const available = requestedPage === 'people' ? hasPeople : !isMachinePage(requestedPage) || (selected && !offline);
+  const page: Page = available ? requestedPage : 'application';
 
   const { thinkingSave, appRows } = useThinkingPreferences(gateways, primaryUrl, health, hit, setErr);
   const isEngineShown = hit('Vis on this computer', 'update');
   const hasAppearance = appearanceMatches(needle, hasBrandTheme);
   const isDiagnosticsShown = hit('Diagnostics');
   const isAppFound = Boolean(local.engine && isEngineShown) || appRows.length > 0 || hasAppearance || isDiagnosticsShown;
-  const isAppEmpty = Boolean(needle) && !isAppFound;
+  const browserFound = Boolean(needle) && browserSettingsMatch(needle);
+  const isAppEmpty = Boolean(needle) && !isAppFound && !browserFound;
 
-  const unavailable = selected && page !== 'application' && page !== 'people' && (failedUrl === selected.url || health[selected.url]?.state === 'auth');
-  const sectionTitle = (id: Page) => id === 'application' ? 'Application' : id === 'people' ? 'People'
-    : sections.find((section) => section.id === id)?.title ?? 'General';
+  const unavailable = selected && isMachinePage(page) && (failedUrl === selected.url || health[selected.url]?.state === 'auth');
+  const sectionTitle = (id: Page) => isMachinePage(id)
+    ? sections.find((section) => section.id === id)?.title ?? 'General'
+    : { application: 'Application', browser: 'Browser', people: 'People' }[id];
   const choose = (next: Page) => {
     setIsAdding(false);
     setPage(next);
@@ -480,7 +490,7 @@ function useSettingsDialog({
     clearSearch, clearSearchText, chooseTheme, changeSpeech, selected, expandedId, setExpandedId,
     page, isPageShown: isPageShown && !offline, setIsPageShown, setMachineGroups, expandedGroups, failedUrl, setFailedUrl,
     diagOpen, setDiagOpen, health, retry, hiddenMachines, shownMachines, thinkingSave, appRows,
-    isEngineShown, hasAppearance, isDiagnosticsShown, isAppEmpty, sectionTitle, navItem,
+    isEngineShown, hasAppearance, isDiagnosticsShown, isAppEmpty, browserFound, sectionTitle, navItem,
     hasIdentity, unavailable, retryCount, setRetryCount, hasPeople, peopleFound, peopleRole,
     openMachine(conn: GatewayConn) {
       setSelectedId(machineId(conn));
@@ -650,6 +660,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
             {machineList}
           </div>
           {navItem('application')}
+          {navItem('browser')}
           {model.hasPeople && navItem('people')}
         </>
       )}
@@ -769,6 +780,7 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
           </Text>
         )}
         <SettingsPage.Provider value={pageHeader}>{application}</SettingsPage.Provider>
+        {model.browserFound && <BrowserSettings query={needle} />}
       </div>
     </SettingsBandsOpen.Provider>
   ) : model.isAdding ? (
@@ -788,7 +800,9 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
   ) : (
     <SettingsBandsOpen.Provider key={page} value>
       <SettingsPage.Provider value={pageHeader}>
-        {page === 'people' ? model.peopleRole && <PeopleSettings key={model.peopleRole} role={model.peopleRole} onClose={model.onClose} /> : page === 'application' || !selected ? application
+        {page === 'browser' ? <BrowserSettings />
+          : page === 'people' ? model.peopleRole && <PeopleSettings key={model.peopleRole} role={model.peopleRole} onClose={model.onClose} />
+          : page === 'application' || !selected ? application
           : (
             <>
               {showIdentity && <MachineIdentity key={`identity:${selected.url}`} conn={selected}
@@ -815,7 +829,7 @@ function SettingsBreadcrumb({ model, title, showPage }: { model: SettingsDialogM
       )}
       <Text as="p" variant="label" className="flex min-w-0 overflow-hidden whitespace-pre rhythm-row">
         <span className="shrink-0 text-dialog-hint">{'Settings / '}</span>
-        {!needle && !model.isAdding && selected && !model.unavailable && page !== 'application' && page !== 'people' && (
+        {!needle && !model.isAdding && selected && !model.unavailable && isMachinePage(page) && (
           <>
             <span className="truncate text-dialog-hint">{machineLabel(selected)}</span>
             <span className="shrink-0 text-dialog-hint">{' / '}</span>
@@ -830,7 +844,7 @@ function SettingsBreadcrumb({ model, title, showPage }: { model: SettingsDialogM
 export function SettingsDialog(props: SettingsDialogProps) {
   // A deep link may arrive over another open page or a filtered search.
   const people = typeof location !== 'undefined' && location.hash === PEOPLE_SETTINGS_HASH;
-  return <SettingsView key={people ? 'people' : 'settings'} {...props} />;
+  return <SettingsView key={people ? 'people' : props.startOnBrowser ? 'browser' : 'settings'} {...props} />;
 }
 
 function SettingsView(props: SettingsDialogProps) {
@@ -839,7 +853,7 @@ function SettingsView(props: SettingsDialogProps) {
     notice, onDismissNotice, onClose, needle, selected, page, isPageShown, health, sectionTitle,
     hasIdentity,
   } = model;
-  const machineAvailable = !selected || page === 'application' || page === 'people' || health[selected.url]?.state === 'online' || health[selected.url]?.state === 'auth';
+  const machineAvailable = !selected || !isMachinePage(page) || health[selected.url]?.state === 'online' || health[selected.url]?.state === 'auth';
   const showIdentity = page === 'general' && hasIdentity;
   const showPage = model.isAdding || (isPageShown && (machineAvailable || showIdentity));
   const [actions, setActions] = useState<HTMLDivElement | null>(null);

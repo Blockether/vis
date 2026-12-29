@@ -147,13 +147,43 @@ Move files you want to keep into the project. Run `git worktree remove` on a tem
 
 Vis clears scratch after session deletion and managed processes stop, or after 7 days without a turn if nothing claims it. Open environments, managed Bash processes, and managed REPLs hold claims. Untracked detached processes hold none.
 
+## Browser settings and history
+
+Open **Browser** in the right sidebar. Choose **Browser options** (the three dots) → **Browser settings**.
+You can also open **Settings** → **Browser**. These choices apply on this device.
+
+- Search with Google (default), DuckDuckGo or Bing. Enter a web address to go straight to the site.
+- Set page zoom from 50% to 200% (default 100%). Use **Zoom** in the menu to change just this tab.
+- **Save history** keeps up to 100 visits per Space by default. Turning it off leaves past visits in **History**.
+- Turn off **Agent control option** to stop sharing and hide **Allow agent control**. Turning it back on requires a new grant.
+
+Choose **Hide composer** to hide the input without losing your draft. Choose **Show composer** to bring it back.
+Use **Device toolbar** to fit the page to a phone, tablet or desktop. On the web this changes the viewport only.
+In **Find in page**, press Enter for the next match, Shift+Enter for the previous one and Escape to close.
+Web pages need the [site script](#share-a-browser-tab-with-the-agent) for Find.
+
+### Save a page or clear browsing data
+
+Use **Browser options** → **Print** or **Take a screenshot**. On Mac, **Downloads** lists up to 100 recent files
+and screenshots in `Downloads/Vis Browser`. On the web, Print includes the visible page.
+To save a screenshot in a supported desktop browser, select the current Vis tab when prompted.
+To let a site download files on the web, choose **Downloads** → **Allow downloads and reload**.
+
+**Clear browsing data** removes the selected data after confirmation. History belongs to the Space on this device.
+On Mac, clearing site data signs you out and closes the page in this tab. Other tabs keep their data.
+On the web, manage site data in the host browser.
+
+Use **Passwords and autofill** to find your system or browser settings.
+**Import cookies and passwords** explains how to import logins with your password manager.
+Vis does not copy sign-in cookies. Sign in on the site in the Browser tab.
+
 ## Share a Browser tab with the agent
 
 **Browser** lets you and the agent use the same page in the right sidebar.
 For example, ask the agent to fill a form, edit a field yourself, then ask it to click **Preview**.
 
 1. As the gateway owner, open **Browser** in an idle session. Only one client can supply tools to the session.
-2. Open **Browser options** and choose **Allow agent control**. Wait for **Agent control on**.
+2. Open **Page tools** and choose **Allow agent control**. Wait for **Agent control on**.
 3. Ask the agent to open a page or use the current tab. Keep the session in front.
 4. Choose **Stop agent control** to disconnect. Closing the sidebar keeps control on. The agent can reopen it.
 
@@ -179,7 +209,7 @@ The site's content security policy can still block evaluation.
 
 ### Inspect the page
 
-Open **Browser options** and choose **Page diagnostics**. You can inspect the page without giving the agent control.
+Open **Page tools** and choose **Page diagnostics**. You can inspect the page without giving the agent control.
 In the web app, diagnostics need the same site script as page commands.
 
 - **Snapshot** shows visible text and the references the agent can use.
@@ -190,7 +220,7 @@ In the web app, diagnostics need the same site script as page commands.
 - In **Trace**, choose **Record trace**, use the page, then choose **Stop recording** to see a summary.
 - **Memory** counts DOM elements and frames. Some engines also report JavaScript heap size.
 
-Choose **Refresh** to read the current values. On desktop, **Browser options** → **Open DevTools**
+Choose **Refresh** to read the current values. On desktop, **Page tools** → **Open DevTools**
 opens the native inspector for the same tab. Use it to inspect markup or debug JavaScript.
 The agent can read error counts and locations without **Allow JS**.
 

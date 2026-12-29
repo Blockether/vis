@@ -1,3 +1,10 @@
+import './browser-print.css';
+import { captureBrowserPage } from '../lib/browser-capture';
+import { useBrowserPreferences, type BrowserPreferences } from '../lib/browser-preferences';
+import { BrowserOptions } from './BrowserOptions';
+import { BrowserFind } from './BrowserFind';
+import { BrowserData, type BrowserSheet } from './BrowserData';
+import { browserError, useProfileAction } from './useProfileAction';
 import { BrowserTools } from './BrowserTools';
 import { useBrowserPage } from './useBrowserPage';
 import { useEffect, useRef, useState } from 'react';
@@ -13,19 +20,41 @@ import { BrowserComments, type BrowserComment } from './BrowserComments';
 import { PageSurface, type Viewport } from './BrowserViewport';
 import { BrowserRegion } from './BrowserRegion';
 import { DesktopPage, type PageEvent, type PageHandle, type Selection } from './DesktopPage';
-import { ArrowOutIcon, CopyIcon, DeviceIcon, KeyArrowIcon, MoreIcon, RefreshIcon, SelectIcon, ThinkingIcon, WebLinkIcon } from './icons';
-import { Button } from './ui/button';
+import { ArrowOutIcon, CodeIcon, CopyIcon, DeviceIcon, KeyArrowIcon, RefreshIcon, SelectIcon, ThinkingIcon, WebLinkIcon } from './icons';
+import { Button, CloseButton } from './ui/button';
 import { iconSize } from './ui/classes';
 import { DropdownMenu } from './ui/dropdown-menu';
 import { Input } from './ui/input';
 
-function webAddress(text: string): string | null {
+const engines = {
+  google: { name: 'Google', url: 'https://www.google.com/search?' },
+  bing: { name: 'Bing', url: 'https://www.bing.com/search?' },
+  duckduckgo: { name: 'DuckDuckGo', url: 'https://duckduckgo.com/?' },
+};
+
+function printPage(page: HTMLIFrameElement) {
+  if (!page.isConnected || page.closest('[hidden]')) return;
+  page.setAttribute('data-print-browser', '');
+  try { window.print(); } finally { page.removeAttribute('data-print-browser'); }
+}
+
+function frameStyle(fit: { width: number; height: number; scale: number } | null, zoom: number) {
+  if (!fit && zoom === 1) return;
+  const scale = (fit?.scale ?? 1) * zoom;
+  return {
+    width: fit ? Math.round(fit.width / scale) : 100 / zoom + '%',
+    height: fit ? Math.round(fit.height / scale) : 100 / zoom + '%',
+    transform: 'scale(' + scale + ')',
+  };
+}
+
+function webAddress(text: string, engine: BrowserPreferences['searchEngine']): string | null {
   const value = text.trim();
   if (!value || /[\r\n\\]/.test(value)) return null;
   const local = /^(localhost|127(?:\.\d+){3}|\[::1\]|0\.0\.0\.0)(?:[:/?#]|$)/i.test(value);
   if (!local && !value.includes(':') && !value.includes('@') && !isPrivateLink('https://' + value)
     && (/\s/.test(value.split('/')[0]) || !/[./?#]/.test(value))) {
-    return 'https://www.google.com/search?' + new URLSearchParams({ q: value });
+    return engines[engine].url + new URLSearchParams({ q: value });
   }
   const scheme = /^[a-z][\w+.-]*:/i.test(value) && !/^[\w.-]+:\d+(?:[/?#]|$)/.test(value);
   try {
@@ -45,6 +74,13 @@ function visit(history: History, url: string): History {
 
 export function BrowserPanel({ slot, active, session, scope, focused = true }: { slot: string; focused?: boolean; active: boolean; session: string; scope: string }) {
   const invoke = desktopInvoke();
+  const [prefs] = useBrowserPreferences();
+  const profile = useProfileAction(session, invoke);
+  const [sheet, setSheet] = useState<BrowserSheet | null>(null);
+  const [downloads, allowDownloads] = useState(false);
+  const [revision, refreshDownloads] = useState(0);
+  const [finding, find] = useState(false);
+  const [notice, notify] = useState('');
   const recent = useBrowserHistory(scope);
   const [showHistory, setShowHistory] = useState(false);
   const [tools, showTools] = useState(false);
@@ -64,10 +100,12 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const [device, setDevice] = useVisitState<Viewport>(session + ':viewport', null);
   const [devices, showDevices] = useVisitState(session + ':devices', false);
   const agent = userAgentFor(!devices || device === 'width' ? null : device);
-  const [zoom, setZoom] = useState(1);
+  const [override, setZoom] = useState<number>();
+  const zoom = override ?? prefs.zoom;
   const [reload, setReload] = useState(0);
   const url = history.pages[history.index] ?? '';
   const privateLink = !invoke && isPrivateLink(url);
+  const ready = !!url && !showHistory && !privateLink && !loading;
   const allowStorage = !!url && shellHost() === 'web' && url.startsWith('https://') && new URL(url).origin !== window.location.origin;
 
   useEffect(() => {
@@ -107,13 +145,20 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     setComments(true);
   }
 
-  const { control, frame, inspect, disconnect, javascript, allowJavascript, reply } = useBrowserPage(slot, native, {
-    inspecting: tools,
+  const { control, frame, searchFrame, inspect, disconnect, javascript, allowJavascript, reply } = useBrowserPage(slot, native, {
+    inspecting: tools || finding,
     focused: active && focused, back: history.pages[history.index - 1], forward: history.pages[history.index + 1],
-    url, loading, error, desktop: !!invoke, obstructed: picking || showHistory || comments, go,
+    url, loading, error, desktop: !!invoke, obstructed: picking || showHistory || comments || !!sheet, go,
   });
 
   function pageChanged(page: PageEvent) {
+    if (page.kind === 'download') {
+      if (page.ok) {
+        refreshDownloads(value => value + 1);
+        notify('File saved to Downloads.');
+      } else reportInspector('This file could not be downloaded.');
+      return;
+    }
     if (page.kind === 'browser') return reply(page);
     if (page.kind === 'selection') return selected(page);
     if (page.kind === 'cancel') return setPicking(false);
@@ -123,7 +168,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     if (!page.loading) {
       setError('');
       remember(page.url);
-      recent.visit(page.url);
+      if (prefs.history) recent.visit(page.url);
       const replace = requested.current;
       requested.current = false;
       setHistory((previous) => replace
@@ -134,12 +179,15 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
 
   function go(destination: string, delta = 0, navigate = false) {
     if (picking) annotate(false);
+    find(false);
+    notify('');
+    reportInspector('');
     setDraft(null);
     setError('');
     setShowHistory(false);
     // These sites refuse embedding. A desktop child loads them as a top-level document.
     const host = new URL(destination).hostname.replace(/^www\./, '');
-    if (!invoke) recent.visit(destination);
+    if (!invoke && prefs.history) recent.visit(destination);
     if (!invoke && (isPrivateLink(destination) || host === 'wp.pl' || host === 'google.com')) {
       openExternalUrl(destination);
       return;
@@ -169,7 +217,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       setHistory({ pages: [url], index: 0 });
       setLoading(true);
     }
-    setZoom(1);
+    setZoom(undefined);
     setDevice(next);
   }
 
@@ -181,13 +229,36 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       setShowHistory(false);
       showTools(!tools);
     }
-    if (id === 'devtools') {
-      void native.current?.openDevtools().catch(reason => {
-        reportInspector(reason instanceof Error ? reason.message : 'Could not open DevTools for this page.');
-      });
+    if (id === 'find') {
+      if (picking) annotate(false);
+      setComments(false);
+      find(true);
+    }
+    if (id === 'downloads' || id === 'clear' || id === 'import') setSheet(id);
+    if (id === 'passwords' || id === 'autofillSettings') {
+      if (invoke) void profile({ kind: id }).catch(reason => reportInspector(browserError(reason)));
+      else setSheet(id);
+    }
+    if (id === 'devtools' || id === 'capture' || id === 'print') {
+      const page = frame.current;
+      if (invoke) {
+        void native.current?.perform({ kind: id === 'capture' ? 'saveScreenshot' : id }).then(() => {
+          if (id === 'capture') {
+            refreshDownloads(value => value + 1);
+            notify('Screenshot saved to Downloads.');
+          }
+        }).catch(reason => reportInspector(browserError(reason)));
+      } else if (page && id === 'capture') {
+        void captureBrowserPage(page).catch(reason => {
+          if (!(reason instanceof DOMException && reason.name === 'AbortError')) reportInspector(browserError(reason));
+        });
+      } else if (page && id === 'print') {
+        setTimeout(() => printPage(page), 0);
+      }
     }
     if (id === 'agent-control') control?.toggle();
     if (id === 'history') {
+      find(false);
       if (picking) annotate(false);
       setComments(false);
       setShowHistory(true);
@@ -199,6 +270,9 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       else failed();
     }
     if (id === 'new') {
+      find(false);
+      notify('');
+      allowDownloads(false);
       showTools(false);
       setShowHistory(false);
       remember('');
@@ -208,12 +282,8 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       setLoading(false);
       setPicking(false);
       setComments(false);
-      setZoom(1);
+      setZoom(undefined);
       field.current?.focus();
-    }
-    if (id === 'in' || id === 'out' || id === 'reset') {
-      const factor = id === 'reset' ? 1 : zoom + (id === 'in' ? 0.25 : -0.25);
-      setZoom(factor);
     }
   }
 
@@ -223,7 +293,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       <form className="flex @max-sm:flex-wrap @max-sm:justify-between shrink-0 items-center gap-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)"
         onSubmit={(event) => {
           event.preventDefault();
-          const destination = webAddress(draft ?? url);
+          const destination = webAddress(draft ?? url, prefs.searchEngine);
           if (!destination) {
             setError('Enter an HTTP or HTTPS address.');
             return;
@@ -267,21 +337,30 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
             if (devices) chooseDevice(null);
             showDevices(!devices);
           }}><DeviceIcon /></Button>
-        <DropdownMenu label="Browser options" icon={<MoreIcon />} align="end" onSelect={menu} items={[
+        <DropdownMenu label="Page tools" icon={<CodeIcon />} align="end" onSelect={menu} items={[
           { id: 'new', label: 'New page' },
-          { id: 'history', label: 'History' },
           ...(invoke ? [{ id: 'devtools', label: 'Open DevTools', disabled: !url || !focused || showHistory }] : []),
           { id: 'diagnostics', label: tools ? 'Close page diagnostics' : 'Page diagnostics', disabled: !url },
           ...(control ? [{ id: 'agent-control', label: control.enabled ? 'Stop agent control' : 'Allow agent control' }] : []),
           { id: 'open', label: 'Open in browser', icon: <ArrowOutIcon />, disabled: !url },
           { id: 'copy', label: 'Copy URL', icon: <CopyIcon />, disabled: !url },
-          ...(invoke ? [
-            { id: 'in', label: 'Zoom in', disabled: !url || zoom >= 2 },
-            { id: 'out', label: 'Zoom out', disabled: !url || zoom <= 0.5 },
-            { id: 'reset', label: 'Reset zoom (' + zoom * 100 + '%)', disabled: zoom === 1 },
-          ] : []),
         ]} />
+        <BrowserOptions session={session} focused={active && focused && (control?.visible ?? true)}
+          ready={ready} zoom={zoom} changeZoom={setZoom} devices={devices} device={device}
+          choose={(next, enabled) => { chooseDevice(next); showDevices(enabled); }} onSelect={menu} />
       </form>
+      {finding && ready && active && focused && <BrowserFind native={native} searchFrame={searchFrame} close={() => find(false)} />}
+      {sheet && <BrowserData sheet={sheet} desktop={!!invoke} call={profile} canDownload={ready}
+        downloads={downloads} revision={revision} toggleDownloads={() => {
+          setSheet(null);
+          allowDownloads(!downloads);
+          setLoading(true);
+          setReload(value => value + 1);
+        }} clearHistory={() => recent.remove(recent.pages)} clearPage={() => menu('new')} close={() => setSheet(null)} />}
+      {notice && <div role="status" className="flex items-center justify-between edge-start edge-end type-control-detail text-fg">
+        <Button variant="ghost" onClick={() => { notify(''); setSheet('downloads'); }}>{notice}</Button>
+        <CloseButton aria-label="Dismiss download" onClick={() => notify('')} />
+      </div>}
       {control?.enabled && focused && <div className="flex flex-wrap items-center justify-between edge-start edge-end type-control-detail text-fg">
         <span role="status">{control.status}</span>
         {url && !loading && !error && !showHistory && <Button variant="ghost" aria-pressed={javascript}
@@ -302,27 +381,32 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
             {!privateLink && recent.pages.length > 0 ? <BrowserHistory recent={recent} open={go} /> : (
               <div className="flex flex-1 flex-col items-center justify-center gap-(--layout-md) text-dialog-hint">
                 <WebLinkIcon className={iconSize.mark} />
-                <span className="type-control-detail">{privateLink ? 'Open this private link in the app.' : 'Search Google or enter a URL'}</span>
+                <span className="type-control-detail">{privateLink ? 'Open this private link in the app.' : 'Search ' + engines[prefs.searchEngine].name + ' or enter a URL'}</span>
               </div>
             )}
           </div>
         ) : invoke ? (
-          <DesktopPage session={session} key={reload} ref={native} invoke={invoke} active={active && !showHistory} url={url} onPage={pageChanged}
+          <DesktopPage session={session} key={reload} ref={native} invoke={invoke} active={active && !showHistory && !sheet} url={url} onPage={pageChanged}
             userAgent={agent} scale={(fit?.scale ?? 1) * zoom}
             onError={() => { setLoading(false); setError('Could not open this page. Try opening it in your browser.'); }} />
         ) : (
           <>
             <iframe ref={frame} key={String(allowStorage) + reload} title="Browser page" src={url} referrerPolicy="no-referrer"
-              sandbox={allowStorage ? 'allow-forms allow-scripts allow-same-origin' : 'allow-forms allow-scripts'}
+              sandbox={'allow-forms allow-scripts' + (allowStorage ? ' allow-same-origin' : '') + (downloads ? ' allow-downloads' : '')}
               hidden={showHistory} className="absolute left-0 top-0 h-full w-full max-w-none origin-top-left border-0"
-              style={fit ? { width: Math.round(fit.width / fit.scale), height: Math.round(fit.height / fit.scale),
-                transform: 'scale(' + fit.scale + ')' } : undefined}
+              style={frameStyle(fit, zoom)}
               onLoad={event => {
                 disconnect();
                 setLoading(false);
-                recent.setTitle(url, event.currentTarget.contentDocument?.title);
+                if (!prefs.history || !allowStorage || new URL(event.currentTarget.src).origin !== location.origin) return;
+                try {
+                  recent.setTitle(url, event.currentTarget.contentDocument?.title);
+                } catch (reason) {
+                  // WebKit can deny access to a sandboxed document.
+                  if (!(reason instanceof DOMException && reason.name === 'SecurityError')) throw reason;
+                }
               }} />
-            {picking && <BrowserRegion scale={fit?.scale ?? 1} select={selected} />}
+            {picking && <BrowserRegion scale={(fit?.scale ?? 1) * zoom} select={selected} />}
           </>
         )}
       </PageSurface>

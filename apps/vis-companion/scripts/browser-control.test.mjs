@@ -419,14 +419,16 @@ it('measures activity within this document and checks heap support', () => {
   window.close();
 });
 
-it('accepts a cooperating frame port only from its configured parent', () => {
-  const { window, document } = page('<button aria-label="Next"></button>');
+function cooperatingPage(html) {
+  const instance = page(html);
+  const { window, document } = instance;
   const parent = {};
   Object.defineProperty(window, 'parent', { value: parent });
   const tag = document.createElement('script');
   tag.dataset.visParent = 'https://owner.test';
-  Object.defineProperty(document, 'currentScript', { value: tag });
+  Object.defineProperty(document, 'currentScript', { value: tag, configurable: true });
   window.eval(script);
+  Object.defineProperty(document, 'currentScript', { value: null });
   function offer(source, origin) {
     const port = { postMessage: vi.fn(), close: vi.fn() };
     window.dispatchEvent(Object.assign(new window.Event('message'), {
@@ -434,6 +436,22 @@ it('accepts a cooperating frame port only from its configured parent', () => {
     }));
     return port;
   }
+  const connect = () => {
+    const port = offer(parent, 'https://owner.test');
+    let serial = 0;
+    return (text, backwards = false) => {
+      const id = String(++serial);
+      port.onmessage({ data: { id, command: { kind: 'find-in-page', text, backwards } } });
+      const [reply] = port.postMessage.mock.lastCall;
+      expect(reply).toMatchObject({ kind: 'browser', id, ok: true });
+      return JSON.parse(reply.text);
+    };
+  };
+  return { ...instance, parent, offer, connect };
+}
+
+it('accepts a cooperating frame port only from its configured parent', () => {
+  const { parent, offer, window } = cooperatingPage('<button aria-label="Next"></button>');
   expect(offer(parent, 'https://other.test').onmessage).toBeUndefined();
   expect(offer({}, 'https://owner.test').onmessage).toBeUndefined();
   const port = offer(parent, 'https://owner.test');
@@ -447,6 +465,78 @@ it('accepts a cooperating frame port only from its configured parent', () => {
   });
   port.onmessage({ data: { id: 'two', command: { kind: 'detach' } } });
   expect(port.close).toHaveBeenCalledOnce();
+  window.close();
+});
+
+it('cycles visible page matches independently of agent find and clears on close', () => {
+  const { window, document, call, connect } = cooperatingPage(`
+    <p>First marker</p><p style="display:none">marker</p><p hidden>marker</p>
+    <p>Next mar<strong>ker</strong></p><p style="opacity:0">marker</p>
+    <textarea>marker</textarea><input type="password" value="marker">
+    <script>const text = "marker";</script><p>Last MARKER</p>
+  `);
+  const body = document.body.innerHTML;
+  const find = connect();
+  expect(call({ kind: 'find-in-page', text: 'marker', backwards: false }).ok).toBe(false);
+  expect(find('marker')).toEqual({ found: true, current: 1, total: 3 });
+  expect(window.getSelection().toString()).toBe('marker');
+  expect(call({ kind: 'find', text: 'marker' }).text).toContain('First marker');
+  expect(find('marker')).toEqual({ found: true, current: 2, total: 3 });
+  expect(window.getSelection().toString()).toBe('marker');
+  expect(find('marker', true).current).toBe(1);
+  expect(find('marker', true).current).toBe(3);
+  expect(window.getSelection().toString()).toBe('MARKER');
+  expect(find('marker').current).toBe(1);
+  expect(find('')).toEqual({ found: false, current: 0, total: 0 });
+  expect(window.getSelection().rangeCount).toBe(0);
+  expect(find('marker', true).current).toBe(3);
+  expect(find('nothing')).toEqual({ found: false, current: 0, total: 0 });
+  expect(window.getSelection().rangeCount).toBe(0);
+  expect(document.body.innerHTML).toBe(body);
+  window.close();
+});
+
+it('matches literal Unicode text across inline markup and refreshes after edits', () => {
+  const { window, document, connect } = cooperatingPage('<p>Łódź [a.b] <b>next</b></p><p>ŁÓDŹ [axb]</p>');
+  const find = connect();
+  expect(find('łódź [a.b] next')).toEqual({ found: true, current: 1, total: 1 });
+  expect(window.getSelection().toString()).toBe('Łódź [a.b] next');
+  expect(find('nextŁÓDŹ').found).toBe(false);
+  expect(find('łódź').total).toBe(2);
+  document.querySelector('p').remove();
+  expect(find('łódź')).toEqual({ found: true, current: 1, total: 1 });
+  connect();
+  expect(window.getSelection().rangeCount).toBe(0);
+  window.close();
+});
+
+it('leaves a manual text selection intact when clearing the search', () => {
+  const { window, document, connect } = cooperatingPage('<p>First</p><p>Mine</p>');
+  const find = connect();
+  find('First');
+  const manual = document.createRange();
+  manual.selectNodeContents(document.querySelectorAll('p')[1]);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(manual);
+  find('');
+  expect(selection.toString()).toBe('Mine');
+  window.close();
+});
+
+it('skips collapsed text and leaves already visible matches in place', () => {
+  const { window, document, connect } = cooperatingPage(`
+    <details><summary>Visible result</summary><p>Hidden result</p></details>
+    <p style="content-visibility:hidden">Hidden result</p>
+    <p>Other result</p>
+  `);
+  const find = connect();
+  const reveal = vi.spyOn(window.HTMLElement.prototype, 'scrollIntoView');
+  window.Range.prototype.getBoundingClientRect = () => new window.DOMRect(30, 40, 100, 20);
+  expect(find('result')).toEqual({ found: true, current: 1, total: 2 });
+  expect(reveal).not.toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }));
+  document.querySelector('details').open = true;
+  expect(find('result')).toEqual({ found: true, current: 2, total: 3 });
   window.close();
 });
 

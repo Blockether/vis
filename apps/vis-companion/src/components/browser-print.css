@@ -1,0 +1,15 @@
+@media print {
+  body:has(iframe[data-print-browser]) *:not(:has(iframe[data-print-browser]), iframe[data-print-browser]) {
+    display: none !important;
+  }
+  body:has(iframe[data-print-browser]) *:has(iframe[data-print-browser]) {
+    display: contents !important;
+  }
+  iframe[data-print-browser] {
+    position: static !important;
+    display: block !important;
+    transform: none !important;
+    width: 100% !important;
+    height: 98vh !important;
+  }
+}
