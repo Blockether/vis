@@ -29,7 +29,7 @@ it('restores Modern from the single theme picker', async () => {
   await user.click(screen.getByRole('combobox', { name: 'Theme' }));
   await user.click(await screen.findByRole('option', { name: 'Modern' }));
   await waitFor(() => expect(root.dataset.style).toBe('modern'));
-  expect(screen.getByText('Modern')).toHaveClass('emphasis-strong');
+  expect(screen.getByText('Modern')).toHaveClass('type-picker-value', 'emphasis-strong');
   expect(screen.getByLabelText('Theme: Saved').querySelector('svg')).toBeNull();
   delete root.dataset.style;
   paintStoredTheme();
@@ -52,6 +52,9 @@ it('uses the search height and a single frame with full-height mode dividers', (
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   const mode = screen.getByRole('radiogroup', { name: 'Mode' });
   expect(mode).toHaveClass('picker-height', 'border', 'border-field-edge', 'gap-(--layout-pixel)');
+  for (const option of screen.getAllByRole('radio')) {
+    expect(option).toHaveClass('type-picker-value', 'emphasis-strong');
+  }
   expect(screen.getByRole('combobox', { name: 'Theme' })).toHaveClass('picker-height');
   expect(screen.getByRole('searchbox').closest('[data-slot=search-input]')).toHaveClass('picker-height');
 });

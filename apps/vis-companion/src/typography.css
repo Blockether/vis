@@ -99,6 +99,7 @@
 @utility type-control-caption { @apply text-meta; }
 @utility type-control-copy { @apply text-body; }
 @utility type-control-detail { @apply text-ui; }
+@utility type-picker-value { @apply text-body; }
 @utility type-control-title { @apply text-title; }
 @utility type-copy { @apply text-body; }
 @utility type-counter { @apply text-[10px]; }

@@ -35,7 +35,7 @@ export function AppearanceRows({ theme, status, onTheme }: {
             options={families.map((item) => ({
               value: item[mode],
               label: item.label,
-              content: <span className="type-appearance emphasis-strong">{item.label}</span>,
+              content: <span className="type-picker-value emphasis-strong">{item.label}</span>,
               menuContent: <span className="type-appearance">{item.label}</span>,
             }))}
             value={theme} disabled={saving} onValueChange={onTheme} />

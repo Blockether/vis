@@ -15,7 +15,7 @@ export const toggleGroupItemVariants = cva(
   {
     variants: {
       variant: {
-        picker: 'inline-flex h-full flex-1 type-control-detail px-(--layout-control)',
+        picker: 'inline-flex h-full flex-1 type-picker-value emphasis-strong px-(--layout-control)',
         default: '-ml-(--layout-pixel) border type-control-detail inline-flex h-8 min-w-0 px-(--layout-control) focus-visible:ring-2 focus-visible:ring-accent-edge mouse:h-7',
         segments: '-ml-(--layout-pixel) border type-control-detail -mt-(--layout-pixel) flex min-h-11 min-w-16 px-(--layout-md) transition-colors duration-150 focus-visible:border-accent-edge focus-visible:ring-1 focus-visible:ring-accent-edge motion-reduce:transition-none mouse:min-h-7',
       },
