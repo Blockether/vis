@@ -92,7 +92,7 @@ impl Request<'_> {
             return Ok(value.into());
         }
         let path = file.ok_or_else(|| {
-            let grant = self.grant.word();
+            let grant = self.grant.wire();
             self.failure(&format!("`auth` has no `{key}` for the grant `{grant}`."))
         })?;
         if *self.owner != SettingOwner::Global {
@@ -127,7 +127,7 @@ impl Request<'_> {
         let auth = &self.target.auth;
         let pem = self.text(key).await?;
         let client = auth.client_id.as_deref().ok_or_else(|| {
-            let grant = self.grant.word();
+            let grant = self.grant.wire();
             self.failure(&format!(
                 "`auth` has no `client_id` for the grant `{grant}`."
             ))

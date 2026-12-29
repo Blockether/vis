@@ -13,11 +13,9 @@
 
 mod features;
 mod http;
-mod method;
 mod params;
 mod stateless;
 pub use http::{HttpMcp, Prover};
-pub use method::McpMethod;
 pub mod stdio;
 
 use features::{Capabilities, ClientInfo, Features, Given};
@@ -31,7 +29,10 @@ use std::{
     },
     task::Poll,
 };
-use vis_contract::foreign::{self, count, filled, given, integer, object, words};
+use vis_contract::{
+    foreign::{self, count, filled, given, integer, object, words},
+    mcp::McpMethod,
+};
 use vis_gateway_core::mcp::rpc::{
     Answer, Empty, Fault, Message, Page, invalid_response as invalid,
 };
@@ -115,9 +116,9 @@ fn frame(
     };
     let id = next.fetch_add(1, Ordering::SeqCst).saturating_add(1);
     let frame = if answer {
-        vis_gateway_core::mcp::rpc::request(id, method.wire(), params)
+        vis_gateway_core::mcp::rpc::request(id, method, params)
     } else {
-        vis_gateway_core::mcp::rpc::notification(method.wire(), params)
+        vis_gateway_core::mcp::rpc::notification(method, params)
     };
     Ok((answer.then_some(id), frame))
 }
@@ -146,23 +147,16 @@ impl Connection for Connected {
     fn close(&self) -> ApiFuture<'_, ()> {
         self.rpc.close()
     }
-    fn call<'a>(&'a self, method: &'a str, params: Value) -> ApiFuture<'a, Value> {
+    fn call(&self, method: McpMethod, params: Value) -> ApiFuture<'_, Value> {
         self.call_with_input(method, params, None)
     }
     fn call_with_input<'a>(
         &'a self,
-        method: &'a str,
+        method: McpMethod,
         params: Value,
         input: Option<&'a dyn CallInput>,
     ) -> ApiFuture<'a, Value> {
         Box::pin(async move {
-            let method = McpMethod::from_wire(method).ok_or_else(|| {
-                fault(
-                    403,
-                    "mcp/forbidden",
-                    "This MCP request is not available through Vis.",
-                )
-            })?;
             if let Some(roots) = input.and_then(CallInput::roots) {
                 self.use_roots(roots).await;
             }

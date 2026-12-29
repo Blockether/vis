@@ -11,7 +11,7 @@ use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use std::{convert::Infallible, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
-use vis_contract::config::McpServer;
+use vis_contract::{config::McpServer, mcp::McpMethod};
 use vis_gateway_core::{mcp::Definition, testing::ManualClock};
 use vis_llm::native::NativeHttp;
 use vis_llm_providers::ports::Header;
@@ -95,7 +95,7 @@ async fn native_http_lists_and_calls_tools_and_reports_bearer_refusal() {
         assert_eq!(connection.catalog().tools, [json!({"name":"echo"})]);
         let result = connection
             .call(
-                "tools/call",
+                McpMethod::CallTool,
                 json!({"name":"echo","arguments":{"text":"loopback"}}),
             )
             .await

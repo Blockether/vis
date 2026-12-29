@@ -1,7 +1,7 @@
 //! Request facts shared by stateless transports.
 
 use super::{
-    Cause, Info, McpMethod, Rpc,
+    Cause, Info, Rpc,
     features::{self, Capabilities, ClientInfo, Extensions, Features, Given},
     invalid, limit,
 };
@@ -11,7 +11,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-use vis_contract::foreign::{self, fields, filled, given, integer, number, object, word};
+use vis_contract::{
+    foreign::{self, fields, filled, given, integer, number, object, word},
+    mcp::McpMethod,
+};
 use vis_gateway_core::{
     ApiError,
     mcp::{CallInput, FormAnswer, Sampled, fault, rpc::Empty},

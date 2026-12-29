@@ -782,7 +782,7 @@ impl Login {
                 format!(
                     "MCP server '{}' signs in without a browser: its `auth.grant` is {}.",
                     def.name,
-                    grant.word()
+                    grant.wire()
                 ),
             ));
         }

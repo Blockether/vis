@@ -23,7 +23,7 @@ pub mod yaml;
 
 pub use files::{
     Config, ConfigError, ConfigFiles, ConfigFuture, ConfigPaths, ConfigSources, FileEdit, FileSet,
-    MemoryConfigFiles, SESSION_SOURCES, Tier, mcp_json_spec,
+    MemoryConfigFiles, SESSION_SOURCES, Tier, mcp_json_server,
 };
 pub use notices::{Notice, Severity, report, root_alias_valid};
 pub use providers::ProviderConfig;

@@ -8,7 +8,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::lock::Lock;
-use vis_contract::config::McpServer;
+use vis_contract::{config::McpServer, mcp::McpMethod};
 use vis_gateway_core::{
     ApiError,
     mcp::{Definition, FormAnswer, Root, Sampled},
@@ -153,7 +153,7 @@ fn check(modern: bool) {
     .unwrap();
     assert_eq!(server.catalog().tools[0]["name"], "echo");
     let mut call = server.call(
-        "tools/call",
+        McpMethod::CallTool,
         json!({"name":"echo","arguments":{"text":"hello"}}),
     );
     if modern {
@@ -168,7 +168,7 @@ fn check(modern: bool) {
     assert_eq!(answer["content"][0]["text"], "hello");
     assert!(!server.is_closed());
     let result = ready(server.call(
-        "tools/call",
+        McpMethod::CallTool,
         json!({"name":"echo","arguments":{"text":"exit"}}),
     ));
     assert!(result.is_err());
@@ -246,7 +246,7 @@ fn drop_during_poll() {
         spec: fixture(),
     }))
     .unwrap();
-    let mut call = peer.call("tools/call", json!({"name":"fixture"}));
+    let mut call = peer.call(McpMethod::CallTool, json!({"name":"fixture"}));
     let mut cx = Context::from_waker(Waker::noop());
     assert!(call.as_mut().poll(&mut cx).is_pending());
     clock.advance(100);
@@ -359,7 +359,7 @@ fn unsolicited_idle() {
     );
     assert!(!connection.is_closed());
 
-    let mut call = connection.call("tools/call", json!({"name":"echo"}));
+    let mut call = connection.call(McpMethod::CallTool, json!({"name":"echo"}));
     assert!(
         call.as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
@@ -437,7 +437,7 @@ fn calls_and_the_listener_share_the_pipe_on_two_threads() {
     std::thread::scope(|scope| {
         scope.spawn(move || {
             for _ in 0..20_000 {
-                block_on(connection.call("tools/call", json!({"name":"echo"}))).unwrap();
+                block_on(connection.call(McpMethod::CallTool, json!({"name":"echo"}))).unwrap();
             }
         });
         block_on(TASK.take().expect("listener task"));
@@ -556,19 +556,22 @@ fn roots_answer_the_roots_of_the_calling_session() {
     assert!(peer.capabilities.lock().get("sampling").is_none());
     let first = root("file:///work/app", "app");
     let input = Roots(first.clone());
-    let call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
+    let call =
+        connection.call_with_input(McpMethod::CallTool, json!({"name":"echo"}), Some(&input));
     assert_eq!(ready(call).unwrap(), json!({"content":[]}));
     assert_eq!(
         *peer.replies.lock(),
         [json!({"jsonrpc":"2.0","id":"roots-1","result":{"roots":first}})]
     );
     // The same roots again: the server hears of no change.
-    let call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
+    let call =
+        connection.call_with_input(McpMethod::CallTool, json!({"name":"echo"}), Some(&input));
     assert_eq!(ready(call).unwrap(), json!({"content":[]}));
     // Other roots: the server that read the old list gets a short time to read it again.
     let second = root("file:///other", "other");
     let input = Roots(second.clone());
-    let mut call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
+    let mut call =
+        connection.call_with_input(McpMethod::CallTool, json!({"name":"echo"}), Some(&input));
     assert!(
         call.as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
@@ -601,7 +604,8 @@ fn roots_off_offers_no_roots() {
     let connection = roots_connection(&peer, Arc::new(ManualClock::default()), spec);
     assert!(peer.capabilities.lock().get("roots").is_none());
     let input = Roots(root("file:///work/app", "app"));
-    let call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
+    let call =
+        connection.call_with_input(McpMethod::CallTool, json!({"name":"echo"}), Some(&input));
     assert_eq!(ready(call).unwrap(), json!({"content":[]}));
     assert_eq!(
         *peer.replies.lock(),
@@ -632,7 +636,8 @@ fn sampling_goes_to_the_calling_turn() {
         let connection = roots_connection(&peer, Arc::new(ManualClock::default()), spec);
         assert_eq!(peer.capabilities.lock().get("sampling").is_some(), sampling);
         let input = Roots(vec![]);
-        let call = connection.call_with_input("tools/call", json!({"name":"echo"}), Some(&input));
+        let call =
+            connection.call_with_input(McpMethod::CallTool, json!({"name":"echo"}), Some(&input));
         assert_eq!(ready(call).unwrap(), json!({"content":[]}));
         let reply = peer.replies.lock()[0].clone();
         if sampling {

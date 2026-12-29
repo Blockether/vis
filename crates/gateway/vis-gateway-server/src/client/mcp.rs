@@ -6,7 +6,7 @@ use serde::{
     Deserialize, Serialize,
     de::{DeserializeOwned, IgnoredAny},
 };
-use serde_json::{Map, Value, json};
+use serde_json::json;
 use std::io;
 use vis_cli::{Arguments, Globals, Mcp, McpAction, McpServers, Name, Output};
 use vis_contract::{
@@ -33,75 +33,29 @@ const fn label(transport: McpTransportKind) -> &'static str {
     }
 }
 
-/// The part of a server definition that the commands read. It can hold secrets, so it has no
-/// `Debug`.
-#[derive(Deserialize)]
-struct Server {
-    transport: McpTransportKind,
-    #[serde(default)]
-    command: String,
-    #[serde(default)]
-    args: Vec<String>,
-    #[serde(default)]
-    env: Map<String, Value>,
-    #[serde(default)]
-    url: String,
-    #[serde(default)]
-    headers: Map<String, Value>,
-    #[serde(default)]
-    auth: Auth,
-}
-
-#[derive(Default, Deserialize)]
-struct Auth {
-    client_id: Option<String>,
-    callback_port: Option<u16>,
-}
-
-impl Server {
-    fn read(spec: &Value) -> io::Result<Self> {
-        Self::deserialize(spec)
-            .map_err(|error| argument(&format!("Invalid MCP server configuration: {error}")))
-    }
-}
-
 /// The servers that the gateway knows.
 #[derive(Deserialize)]
 struct Inventory {
     servers: Vec<McpServerRow>,
 }
 
-/// The place of a server definition, as `--scope` names it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Scope {
-    User,
-    Local,
-    Project,
-    Session,
+vis_contract::vocabulary! {
+    /// The place of a server definition, as `--scope` names it.
+    Scope {
+        User => "user",
+        Local => "local",
+        Project => "project",
+        Session => "session",
+    }
 }
 
 impl Scope {
     fn parse(word: &str) -> io::Result<Self> {
-        Ok(match word {
-            "user" => Self::User,
-            "local" => Self::Local,
-            "project" => Self::Project,
-            "session" => Self::Session,
-            _ => {
-                return Err(argument(&format!(
-                    "Invalid scope: {word}. Must be one of: local, user, project, session"
-                )));
-            }
+        Self::from_wire(word).ok_or_else(|| {
+            argument(&format!(
+                "Invalid scope: {word}. Must be one of: local, user, project, session"
+            ))
         })
-    }
-
-    const fn name(self) -> &'static str {
-        match self {
-            Self::User => "user",
-            Self::Local => "local",
-            Self::Project => "project",
-            Self::Session => "session",
-        }
     }
 
     /// The scope that the gateway keeps the server in.
@@ -116,7 +70,7 @@ impl Scope {
 
 impl std::fmt::Display for Scope {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str(self.name())
+        out.write_str(self.wire())
     }
 }
 
@@ -396,7 +350,7 @@ fn file_scope(
             )));
         }
         let server = server.ok_or_else(|| argument("Missing required argument 'commandOrUrl'."))?;
-        let file = files.write(scope, name, Some(&json!(server)))?;
+        let file = files.write(scope, name, Some(server))?;
         let text = added(op, name, scope, server);
         return Ok(modified(text, file));
     }
@@ -710,7 +664,7 @@ mod tests {
     #[test]
     fn a_scope_is_one_of_four_words() {
         for word in ["user", "local", "project", "session"] {
-            assert_eq!(Scope::parse(word).unwrap().name(), word);
+            assert_eq!(Scope::parse(word).unwrap().wire(), word);
         }
         assert_eq!(
             Scope::parse("global").unwrap_err().to_string(),
@@ -732,7 +686,10 @@ mod tests {
         }
         let action = |op| {
             let (path, body) = action(op, &args).unwrap();
-            (path, serde_json::from_slice::<Value>(&body).unwrap())
+            (
+                path,
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            )
         };
         assert_eq!(
             action(McpAction::Disable),

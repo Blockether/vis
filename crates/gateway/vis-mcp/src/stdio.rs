@@ -1,7 +1,7 @@
 //! MCP newline frames over an admitted, confined child pipe.
 
 use super::{
-    Cause, Features, Info, McpMethod, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline,
+    Cause, Features, Info, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline,
     initialize_parameters, invalid, limit, read_catalog, stateless, unsolicited,
 };
 use serde_json::Value;
@@ -11,7 +11,7 @@ use std::{
     task::{Poll, Waker},
 };
 use vis_codec::lock::Lock;
-use vis_contract::foreign;
+use vis_contract::{foreign, mcp::McpMethod};
 use vis_gateway_core::{
     ApiError,
     mcp::{
@@ -260,7 +260,7 @@ impl Wire {
     async fn negotiate(&mut self, clock: &dyn Clock, ms: u64) -> Result<(bool, Info), ApiError> {
         let discover = rpc::request(
             1,
-            McpMethod::Discover.wire(),
+            McpMethod::Discover,
             stateless::annotate(Value::Null, &self.features)?,
         );
         deadline(clock, ms, Box::pin(self.write(&discover))).await?;
@@ -278,7 +278,7 @@ impl Wire {
         };
         let init = rpc::request(
             2,
-            McpMethod::Initialize.wire(),
+            McpMethod::Initialize,
             initialize_parameters(&self.features),
         );
         deadline(clock, ms, Box::pin(self.write(&init))).await?;

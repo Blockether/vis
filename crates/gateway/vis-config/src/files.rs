@@ -3,7 +3,7 @@ use crate::{
     document::{self, Key, Step},
     validate, validate_at,
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use std::{
     borrow::Cow,
@@ -13,7 +13,11 @@ use std::{
     sync::Arc,
 };
 use vis_codec::{future::BoxFuture, lock::Lock};
-use vis_contract::{extensions::ExtensionLayer, foreign};
+use vis_contract::{
+    config::{McpAuth, McpRemote, McpServer, McpStdio, McpTransport},
+    extensions::ExtensionLayer,
+    foreign,
+};
 
 pub(crate) const ROUTER_KEYS: [Key; 4] = [
     Key::DefaultProvider,
@@ -650,16 +654,20 @@ fn scalar(v: &Value) -> String {
 }
 
 /// An object whose values become text. `None` when it is empty.
-fn strings<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Map<String, Value>>, D::Error> {
-    let mut map = foreign::fields(from)?.filter(|map| !map.is_empty());
-    for value in map.iter_mut().flat_map(Map::values_mut) {
-        *value = Value::String(scalar(value));
-    }
-    Ok(map)
+fn strings<'de, D: Deserializer<'de>>(
+    from: D,
+) -> Result<Option<BTreeMap<String, String>>, D::Error> {
+    let map = foreign::fields(from)?.filter(|map| !map.is_empty());
+    Ok(map.map(|map| {
+        map.iter()
+            .map(|(key, value)| (key.clone(), scalar(value)))
+            .collect()
+    }))
 }
 
-fn arguments<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
-    Ok(foreign::values(from)?.iter().map(scalar).collect())
+fn arguments<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<String>>, D::Error> {
+    let values = foreign::values(from)?;
+    Ok((!values.is_empty()).then(|| values.iter().map(scalar).collect()))
 }
 
 /// One server entry of Claude Code (`.mcp.json`) or Claude Desktop.
@@ -668,18 +676,21 @@ fn arguments<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error
 struct ClaudeServer<'a> {
     #[serde(borrow, rename = "type", deserialize_with = "foreign::word")]
     kind: Option<Cow<'a, str>>,
-    command: Value,
+    #[serde(deserialize_with = "foreign::filled")]
+    command: Option<String>,
     #[serde(deserialize_with = "arguments")]
-    args: Vec<String>,
+    args: Option<Vec<String>>,
     #[serde(deserialize_with = "strings")]
-    env: Option<Map<String, Value>>,
-    url: Value,
+    env: Option<BTreeMap<String, String>>,
+    #[serde(deserialize_with = "foreign::filled")]
+    url: Option<String>,
     #[serde(deserialize_with = "strings")]
-    headers: Option<Map<String, Value>>,
+    headers: Option<BTreeMap<String, String>>,
     #[serde(deserialize_with = "foreign::object")]
     oauth: ClaudeOauth,
 }
 
+/// The values can have any type: one that Vis cannot use refuses the server.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct ClaudeOauth {
@@ -689,90 +700,65 @@ struct ClaudeOauth {
     callback_port: Option<Value>,
 }
 
-/// The same server as Vis defines it. Nothing has checked the values.
-#[derive(Serialize)]
-#[serde(tag = "transport", rename_all = "snake_case")]
-enum Spec {
-    Stdio {
-        command: Value,
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        args: Vec<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        env: Option<Map<String, Value>>,
-    },
-    StreamableHttp(RemoteSpec),
-    Sse(RemoteSpec),
-}
-
-#[derive(Serialize)]
-struct RemoteSpec {
-    url: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    headers: Option<Map<String, Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    auth: Option<AuthSpec>,
-}
-
-#[derive(Serialize)]
-struct AuthSpec {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    client_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    callback_port: Option<Value>,
-}
-
 impl ClaudeServer<'_> {
-    fn stdio(self) -> Spec {
-        Spec::Stdio {
-            command: self.command,
+    fn stdio(self) -> Option<McpTransport> {
+        Some(McpTransport::Stdio(McpStdio {
+            command: self.command?,
             args: self.args,
+            cwd: None,
             env: self.env,
-        }
+        }))
     }
 
-    fn remote(self) -> RemoteSpec {
-        let ClaudeOauth {
-            client_id,
-            callback_port,
-        } = self.oauth;
-        let has_auth = client_id.is_some() || callback_port.is_some();
-        RemoteSpec {
-            url: self.url,
+    fn remote(self) -> Option<McpRemote> {
+        let callback_port = match self.oauth.callback_port {
+            Some(port) => Some(port.as_u64()?),
+            None => None,
+        };
+        let client_id = self.oauth.client_id.as_ref().map(scalar);
+        Some(McpRemote {
+            url: self.url?,
             headers: self.headers,
-            auth: has_auth.then(|| AuthSpec {
-                client_id: client_id.as_ref().map(scalar),
+            listen: None,
+            auth: (client_id.is_some() || callback_port.is_some()).then(|| McpAuth {
+                client_id,
                 callback_port,
+                ..McpAuth::default()
             }),
-        }
+        })
     }
 }
 
-/// The Vis server spec of one Claude Code server entry (`.mcp.json` or Claude
-/// Desktop), or none when the entry names no transport of Vis. `type` defaults
-/// to stdio for a `command` and to Streamable HTTP for a `url`. The spec is not
-/// validated.
-fn claude_spec(entry: &Value) -> Option<Value> {
+/// The server of one Claude Code entry (`.mcp.json` or Claude Desktop), or none when Vis cannot
+/// use the entry. `type` defaults to stdio for a `command` and to Streamable HTTP for a `url`.
+fn claude_server(entry: &Value) -> Option<McpServer> {
     let server: ClaudeServer = foreign::view(entry);
-    let spec = match server.kind.as_deref() {
+    let transport = match server.kind.as_deref() {
         Some("stdio") => server.stdio(),
-        Some("http") => Spec::StreamableHttp(server.remote()),
-        Some("sse") => Spec::Sse(server.remote()),
-        None if !server.command.is_null() => server.stdio(),
-        None if !server.url.is_null() => Spec::StreamableHttp(server.remote()),
-        _ => return None,
+        Some("http") => server.remote().map(McpTransport::StreamableHttp),
+        Some("sse") => server.remote().map(McpTransport::Sse),
+        None if server.command.is_some() => server.stdio(),
+        None => server.remote().map(McpTransport::StreamableHttp),
+        Some(_) => None,
     };
-    Some(json!(spec))
+    Some(McpServer {
+        transport: transport?,
+        enabled: None,
+        timeout_ms: None,
+        roots: None,
+        sampling: None,
+    })
 }
 
-/// [`claude_spec`] after the `${NAME:-default}` values of `entry` are expanded
+/// [`claude_server`] after the `${NAME:-default}` values of `entry` are expanded
 /// from the environment of `host`.
-pub fn mcp_json_spec(entry: &Value, host: &dyn ConfigFiles) -> Option<Value> {
+pub fn mcp_json_server(entry: &Value, host: &dyn ConfigFiles) -> Option<McpServer> {
     if !entry.is_object() {
         return None;
     }
     let mut entry = entry.clone();
     expand(&mut entry, host, true);
-    claude_spec(&entry)
+    claude_server(&entry)
 }
 
 /// The servers of `.mcp.json`.
@@ -791,9 +777,10 @@ fn merge_mcp(project: &mut Value, text: &str, host: &dyn ConfigFiles) {
     let file: ClaudeFile = foreign::view(&document);
     let mut shared = Map::new();
     for (name, entry) in file.servers.into_iter().flatten() {
-        let Some(spec) = claude_spec(&entry) else {
+        let Some(server) = claude_server(&entry) else {
             continue;
         };
+        let spec = json!(server);
         if validate_at(&[Key::Mcp.wire(), Key::Servers.wire(), &name], spec.clone()).is_ok() {
             shared.insert(name, spec);
         }
@@ -837,6 +824,34 @@ mod tests {
         // Each model call reads the settings many times: one buffer for each folder, not one for
         // each path.
         assert_eq!(used.requests, 5);
+    }
+
+    #[test]
+    fn a_claude_entry_becomes_a_server_or_nothing() {
+        let host = MemoryConfigFiles::default();
+        let read = |entry: Value| mcp_json_server(&entry, &host).map(|server| json!(server));
+        assert_eq!(
+            read(json!({"command":"npx","args":["-y",1],"env":{"PORT":8080}})),
+            Some(
+                json!({"transport":"stdio","command":"npx","args":["-y","1"],
+                "env":{"PORT":"8080"}})
+            )
+        );
+        assert_eq!(
+            read(json!({"url":"https://h/mcp","headers":{},
+                "oauth":{"clientId":7,"callbackPort":8080}})),
+            Some(json!({"transport":"streamable_http","url":"https://h/mcp",
+                "auth":{"client_id":"7","callback_port":8080}}))
+        );
+        for unusable in [
+            json!({"type":"ws","url":"https://h"}),
+            json!({"type":"stdio","url":"https://h"}),
+            json!({"command":" "}),
+            json!({"url":"https://h","oauth":{"callbackPort":"no"}}),
+            json!("npx"),
+        ] {
+            assert!(read(unusable.clone()).is_none(), "{unusable}");
+        }
     }
 
     #[test]

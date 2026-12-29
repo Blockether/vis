@@ -1,12 +1,14 @@
 //! The `local` and `project` scopes of `mcp add`, `add-json` and `remove`, as in `claude mcp`.
 //! `local` is `.vis/config.yml` of the current directory and `project` is its `.mcp.json`.
 
-use super::{Auth, Scope, Server};
+use super::Scope;
 use crate::argument;
 use crate::config::NativeConfigFiles;
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::{
+    borrow::Cow,
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -15,7 +17,7 @@ use vis_config::{
     Config, ConfigPaths, ConfigSources, Tier,
     document::{self, Key, Step},
 };
-use vis_contract::mcp::McpTransportKind;
+use vis_contract::config::{McpRemote, McpServer, McpTransport};
 
 /// The servers of a Vis config.
 const SERVERS: [Step<'static>; 2] = [Step::Key(Key::Mcp), Step::Key(Key::Servers)];
@@ -49,7 +51,7 @@ enum Entry<'a> {
     Stdio {
         command: &'a str,
         args: &'a [String],
-        env: &'a Map<String, Value>,
+        env: Cow<'a, BTreeMap<String, String>>,
     },
     Http(Remote<'a>),
     Sse(Remote<'a>),
@@ -58,8 +60,8 @@ enum Entry<'a> {
 #[derive(Serialize)]
 struct Remote<'a> {
     url: &'a str,
-    #[serde(skip_serializing_if = "Map::is_empty")]
-    headers: &'a Map<String, Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    headers: Option<&'a BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     oauth: Option<Oauth<'a>>,
 }
@@ -70,49 +72,51 @@ struct Oauth<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     client_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    callback_port: Option<u16>,
+    callback_port: Option<u64>,
 }
 
-impl<'a> From<&'a Server> for Entry<'a> {
-    fn from(server: &'a Server) -> Self {
-        let Auth {
-            client_id,
-            callback_port,
-        } = &server.auth;
-        let remote = || Remote {
-            url: &server.url,
-            headers: &server.headers,
-            oauth: (client_id.is_some() || callback_port.is_some()).then_some(Oauth {
-                client_id: client_id.as_deref(),
-                callback_port: *callback_port,
-            }),
-        };
-        match server.transport {
-            McpTransportKind::Stdio => Self::Stdio {
-                command: &server.command,
-                args: &server.args,
-                env: &server.env,
+impl<'a> From<&'a McpServer> for Entry<'a> {
+    fn from(server: &'a McpServer) -> Self {
+        match &server.transport {
+            McpTransport::Stdio(stdio) => Self::Stdio {
+                command: &stdio.command,
+                args: stdio.args.as_deref().unwrap_or_default(),
+                env: stdio.env.as_ref().map_or_else(Cow::default, Cow::Borrowed),
             },
-            McpTransportKind::Sse => Self::Sse(remote()),
-            McpTransportKind::StreamableHttp => Self::Http(remote()),
+            McpTransport::Sse(remote) => Self::Sse(remote.into()),
+            McpTransport::StreamableHttp(remote) => Self::Http(remote.into()),
+        }
+    }
+}
+
+impl<'a> From<&'a McpRemote> for Remote<'a> {
+    fn from(remote: &'a McpRemote) -> Self {
+        let oauth = remote.auth.as_ref().map(|auth| Oauth {
+            client_id: auth.client_id.as_deref(),
+            callback_port: auth.callback_port,
+        });
+        Self {
+            url: &remote.url,
+            headers: remote.headers.as_ref().filter(|rows| !rows.is_empty()),
+            oauth: oauth.filter(|auth| auth.client_id.is_some() || auth.callback_port.is_some()),
         }
     }
 }
 
 /// Put `spec` under `mcp.servers.<name>` of a config, or remove `name` with no `spec`.
-/// An empty server map and an empty `mcp` map are removed.
-fn save_server(raw: &mut Value, name: &str, spec: Option<&Value>) {
+/// An empty server map and an empty `mcp` map are removed. `raw` is the file of the person.
+fn save_server(raw: &mut Value, name: &str, spec: Option<&McpServer>) {
     let servers = document::fields_mut(raw, &SERVERS);
     without(servers, name);
     if let Some(spec) = spec {
-        servers.insert(name.to_owned(), spec.clone());
+        servers.insert(name.to_owned(), json!(spec));
     }
     if servers.is_empty() {
         document::remove(raw, &SERVERS);
     }
 }
 
-/// Does this config layer define `name`? Another shape names no server.
+/// Does this config layer of the person define `name`? Another shape names no server.
 fn declares(layer: &Value, name: &str) -> bool {
     document::fields(layer, &SERVERS).is_some_and(|servers| has(servers, name))
 }
@@ -165,6 +169,7 @@ impl Files {
         self.root.join(".mcp.json")
     }
 
+    /// `.mcp.json` of the person. Other programs also write it, so each unknown key stays.
     fn mcp_json(&self) -> io::Result<Value> {
         let path = self.mcp_json_path();
         if !path.is_file() {
@@ -218,10 +223,10 @@ impl Files {
         &self,
         scope: Scope,
         name: &str,
-        spec: Option<&Value>,
+        spec: Option<&McpServer>,
     ) -> io::Result<PathBuf> {
         if let Some(spec) = spec
-            && vis_config::validate_at(&[Key::Mcp.wire(), Key::Servers.wire(), name], spec.clone())
+            && vis_config::validate_at(&[Key::Mcp.wire(), Key::Servers.wire(), name], json!(spec))
                 .is_err()
         {
             return Err(argument(&format!(
@@ -238,7 +243,7 @@ impl Files {
         without(document::fields_mut(&mut raw, &CLAUDE_SERVERS), name);
         if let Some(spec) = spec {
             let place = [Key::ClaudeServers.into(), name.into()];
-            document::set(&mut raw, &place, Entry::from(&Server::read(spec)?));
+            document::set(&mut raw, &place, Entry::from(spec));
         }
         self.write_mcp_json(&raw)
     }
@@ -247,11 +252,10 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn claude_entries_keep_the_claude_mcp_shape() {
-        let entry = |spec: &Value| json!(Entry::from(&Server::read(spec).unwrap()));
+        let entry = |spec: &Value| json!(Entry::from(&McpServer::read(spec).unwrap()));
         assert_eq!(
             entry(&json!({"transport":"stdio","command":"npx","args":["-y","x"]})),
             json!({"type":"stdio","command":"npx","args":["-y","x"],"env":{}})

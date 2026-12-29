@@ -7,7 +7,7 @@ use std::{
     },
 };
 use vis_codec::lock::Lock;
-use vis_contract::config::McpServer;
+use vis_contract::{config::McpServer, mcp::McpMethod};
 use vis_gateway_core::{
     ApiError, Body, Config, Gateway, Header, Ports, Request,
     mcp::{Catalog, Connection, Definition, Host, MemoryHost, Registry},
@@ -146,7 +146,7 @@ impl Connection for RestartPeer {
     fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
     }
-    fn call<'a>(&'a self, _: &'a str, _: Value) -> ApiFuture<'a, Value> {
+    fn call(&self, _: McpMethod, _: Value) -> ApiFuture<'_, Value> {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
             if self.is_first {
@@ -219,7 +219,7 @@ fn a_closed_connection_is_replaced_without_retrying_the_failed_request() {
     )
     .unwrap();
     let owners = std::slice::from_ref(&owner);
-    let call = || ready(registry.call(owners, name, "resources/list", json!({}), false));
+    let call = || ready(registry.call(owners, name, McpMethod::ListResources, json!({}), false));
     assert!(call().is_err());
     assert_eq!(
         (
@@ -263,7 +263,7 @@ fn a_failed_handshake_does_not_block_the_next_request() {
         ready(registry.call(
             std::slice::from_ref(&owner),
             "fixture",
-            "resources/list",
+            McpMethod::ListResources,
             json!({}),
             false,
         ))
@@ -291,7 +291,7 @@ impl Connection for Peer {
     fn catalog(&self) -> &Catalog {
         &self.0
     }
-    fn call<'a>(&'a self, _: &'a str, params: Value) -> ApiFuture<'a, Value> {
+    fn call(&self, _: McpMethod, params: Value) -> ApiFuture<'_, Value> {
         Box::pin(async move {
             Ok(json!({"content":[{"type":"text","text":params["arguments"]["value"]}]}))
         })
@@ -375,14 +375,14 @@ fn inventory_save_preserves_credentials_and_lifecycle_holds_down_server() {
         ready(g.services().mcp.call(
             &[SettingOwner::Global],
             "figma Dev",
-            "tools/list",
+            McpMethod::ListTools,
             json!({}),
             false
         ))
         .is_err()
     );
     assert_eq!(row("start", Value::Null)["tools"], 2);
-    for (app, method) in [(true, "prompts/get"), (false, "ping")] {
+    for (app, method) in [(true, McpMethod::GetPrompt), (false, McpMethod::Ping)] {
         let error = ready(g.services().mcp.call(
             &[SettingOwner::Global],
             "figma-dev",
@@ -396,7 +396,7 @@ fn inventory_save_preserves_credentials_and_lifecycle_holds_down_server() {
     let list = ready(g.services().mcp.call(
         &[SettingOwner::Global],
         "figma-dev",
-        "tools/list",
+        McpMethod::ListTools,
         json!({}),
         true,
     ))
@@ -406,7 +406,7 @@ fn inventory_save_preserves_credentials_and_lifecycle_holds_down_server() {
         ready(g.services().mcp.call(
             &[SettingOwner::Global],
             "figma-dev",
-            "tools/call",
+            McpMethod::CallTool,
             json!({"name":"private"}),
             true
         ))
@@ -628,7 +628,9 @@ fn project_servers_connect_once_per_session_and_refresh_after_edits() {
     };
     let name = "echo";
     ready(registry.write(group.clone(), name.into(), Some(stdio("fixture")))).unwrap();
-    let list = |id| ready(registry.call(&scope(id), name, "tools/list", json!({}), false)).unwrap();
+    let list = |id| {
+        ready(registry.call(&scope(id), name, McpMethod::ListTools, json!({}), false)).unwrap()
+    };
     assert_eq!(list("first")["tools"][0]["name"], name);
     list("first");
     list("second");

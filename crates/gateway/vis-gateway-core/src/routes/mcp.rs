@@ -457,7 +457,7 @@ fn app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Respo
                 .call(
                     &scope.owners(),
                     &server,
-                    method.wire(),
+                    method.into(),
                     Value::Object(params.unwrap_or_default()),
                     true,
                 )

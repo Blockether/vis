@@ -7,13 +7,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
 use vis_codec::future::BoxFuture;
-use vis_contract::foreign::{self, count, filled, rows as list, string};
+use vis_contract::{
+    foreign::{self, count, filled, rows as list, string},
+    mcp::McpMethod,
+};
 use vis_gateway_core::{
     ApiError,
     mcp::{Registry, rpc::Page as Ask},
     store::SettingOwner,
 };
-use vis_mcp::McpMethod;
 
 /// The source of an MCP resource row.
 const SOURCE: &str = "mcp";
@@ -124,13 +126,7 @@ async fn listed(registry: &Registry, owners: &[SettingOwner], server: &str) -> O
             cursor: cursor.as_deref(),
         });
         let page = registry
-            .call(
-                owners,
-                server,
-                McpMethod::ListResources.wire(),
-                params,
-                false,
-            )
+            .call(owners, server, McpMethod::ListResources, params, false)
             .await
             .ok()?;
         let page: Page = foreign::view(page);
@@ -230,13 +226,7 @@ pub(in crate::host) async fn read(
 ) -> Result<String, ApiError> {
     let params = json!(Read { uri: &row.uri });
     let reply = registry
-        .call(
-            owners,
-            &row.server,
-            McpMethod::ReadResource.wire(),
-            params,
-            false,
-        )
+        .call(owners, &row.server, McpMethod::ReadResource, params, false)
         .await?;
     let reply: Contents = foreign::view(reply);
     let Some(content) = reply.contents.into_iter().next() else {
@@ -295,20 +285,20 @@ mod tests {
         fn catalog(&self) -> &Catalog {
             &self.0
         }
-        fn call<'a>(&'a self, method: &'a str, params: Value) -> ApiFuture<'a, Value> {
+        fn call(&self, method: McpMethod, params: Value) -> ApiFuture<'_, Value> {
             Box::pin(async move {
                 Ok(match method {
-                    "resources/list" => json!({"resources": self.0.resources}),
-                    "prompts/list" => json!({"prompts": self.0.prompts}),
-                    "tools/list" => json!({"tools": self.0.tools}),
-                    "resources/read" if params["uri"] == "u://blob" => {
+                    McpMethod::ListResources => json!({"resources": self.0.resources}),
+                    McpMethod::ListPrompts => json!({"prompts": self.0.prompts}),
+                    McpMethod::ListTools => json!({"tools": self.0.tools}),
+                    McpMethod::ReadResource if params["uri"] == "u://blob" => {
                         json!({"contents":[{"uri":"u://blob","blob":"eA==\n"}]})
                     }
-                    "resources/read" => {
+                    McpMethod::ReadResource => {
                         json!({"contents":[{"uri":params["uri"],"text":"żółw"}]})
                     }
-                    "tools/call" => json!({"content": []}),
-                    "prompts/get" => json!({
+                    McpMethod::CallTool => json!({"content": []}),
+                    McpMethod::GetPrompt => json!({
                         "description": "Review.",
                         "messages": [{"role":"user","content":{"type":"text","text":format!("check {}", params["arguments"]["code"].as_str().unwrap_or_default())}}]
                     }),

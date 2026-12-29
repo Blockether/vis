@@ -1,6 +1,5 @@
 //! The client features that a server definition turns on: roots and sampling.
 
-use crate::McpMethod;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -9,7 +8,7 @@ use std::{
     task::{Poll, Waker},
 };
 use vis_codec::lock::Lock;
-use vis_contract::config::McpServer;
+use vis_contract::{config::McpServer, mcp::McpMethod};
 use vis_gateway_core::{
     mcp::{
         CallInput, FormAnswer, Root, Sampled,

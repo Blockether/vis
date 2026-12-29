@@ -10,7 +10,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::lock::Lock;
-use vis_contract::config::McpServer;
+use vis_contract::{config::McpServer, mcp::McpMethod};
 use vis_gateway_core::{
     mcp::{Definition, FormAnswer, Root, Sampled},
     ports::{BoxFuture, Spawner},
@@ -131,7 +131,7 @@ fn streamable_handshake_catalog_tool_call_and_bearer_refusal() {
     let c = ready(host.connect(&def("mcp", "streamable_http"))).unwrap();
     assert_eq!(c.catalog().tools.len(), 2);
     let result = ready(c.call(
-        "tools/call",
+        McpMethod::CallTool,
         json!({"name":"echo","arguments":{"text":"hello"}}),
     ))
     .unwrap();
@@ -253,7 +253,7 @@ fn stateless_task_polls_with_a_floor_and_returns_only_its_result() {
     for wrong_task in [false, true] {
         peer.wrong_task.store(wrong_task, Ordering::SeqCst);
         let mut call = pin!(conn.call(
-            "tools/call",
+            McpMethod::CallTool,
             json!({"name":"café","arguments":{"settings":{"text":" hi ","count":-2,"enabled":false}}}),
         ));
         assert!(call.as_mut().poll(&mut context).is_pending());
@@ -275,7 +275,7 @@ fn stateless_task_polls_with_a_floor_and_returns_only_its_result() {
     assert_eq!(&peer.calls.lock()[..2], ["server/discover", "tools/list"]);
     assert!(!peer.calls.lock().iter().any(|name| name == "tasks/cancel"));
     let mut pending = conn.call(
-        "tools/call",
+        McpMethod::CallTool,
         json!({"name":"café","arguments":{"settings":{"text":" hi ","count":-2,"enabled":false}}}),
     );
     assert!(pending.as_mut().poll(&mut context).is_pending());
@@ -400,7 +400,7 @@ fn modern_forms_replay_request_state_and_answer_task_inputs_once() {
         let conn = ready(host.connect(&def("mcp", "streamable_http"))).unwrap();
         let answers = Answers::default();
         let mut call = conn.call_with_input(
-            "tools/call",
+            McpMethod::CallTool,
             json!({"name":"fixture","arguments":{"x":1}}),
             Some(&answers),
         );
@@ -432,9 +432,12 @@ fn modern_server_cannot_open_an_undeclared_input() {
     let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
     let conn = ready(host.connect(&def("mcp", "streamable_http"))).unwrap();
     let answers = Answers::default();
-    let error =
-        ready(conn.call_with_input("tools/call", json!({"name":"fixture"}), Some(&answers)))
-            .unwrap_err();
+    let error = ready(conn.call_with_input(
+        McpMethod::CallTool,
+        json!({"name":"fixture"}),
+        Some(&answers),
+    ))
+    .unwrap_err();
     assert_eq!(error.envelope()["error"]["type"], "protocol");
     assert_eq!(answers.0.load(Ordering::SeqCst), 0);
     assert_eq!(&*peer.calls.lock(), &["server/discover", "tools/call"]);
@@ -650,7 +653,7 @@ fn a_stateful_call_resumes_an_id_only_event_without_reposting() {
     let clock = Arc::new(ManualClock::default());
     let transport = HttpMcp::new(peer.clone(), clock.clone());
     let connection = ready(transport.connect(&def("listen", "streamable_http"))).unwrap();
-    let mut call = connection.call("tools/call", json!({"name":"fixture"}));
+    let mut call = connection.call(McpMethod::CallTool, json!({"name":"fixture"}));
     let context = &mut Context::from_waker(Waker::noop());
     assert!(call.as_mut().poll(context).is_pending());
     assert_eq!(peer.calls.lock().len(), 1);
@@ -677,7 +680,7 @@ fn broken_call(cut: &'static str, refused_gets: u8) -> (Arc<ListenPeer>, Vec<u64
     let clock = Arc::new(ManualClock::default());
     let transport = HttpMcp::new(peer.clone(), clock.clone());
     let connection = ready(transport.connect(&def("listen", "streamable_http"))).unwrap();
-    let mut call = connection.call("tools/call", json!({"name":"fixture"}));
+    let mut call = connection.call(McpMethod::CallTool, json!({"name":"fixture"}));
     let context = &mut Context::from_waker(Waker::noop());
     let mut pauses = Vec::new();
     let mut waited = 0;
@@ -733,7 +736,11 @@ fn a_listener_delivers_input_only_when_one_call_has_an_asker() {
         let answers = Answers::default();
         let mut calls: Vec<_> = (0..count)
             .map(|_| {
-                connection.call_with_input("tools/call", json!({"name":"fixture"}), Some(&answers))
+                connection.call_with_input(
+                    McpMethod::CallTool,
+                    json!({"name":"fixture"}),
+                    Some(&answers),
+                )
             })
             .collect();
         let context = &mut Context::from_waker(Waker::noop());
@@ -769,8 +776,11 @@ fn a_call_stream_delivers_input_to_its_own_asker() {
     let transport = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
     let connection = ready(transport.connect(&def("listen", "streamable_http"))).unwrap();
     let answers = Answers::default();
-    let mut call =
-        connection.call_with_input("tools/call", json!({"name":"fixture"}), Some(&answers));
+    let mut call = connection.call_with_input(
+        McpMethod::CallTool,
+        json!({"name":"fixture"}),
+        Some(&answers),
+    );
     assert!(
         call.as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
@@ -863,7 +873,8 @@ fn a_bound_token_sends_a_proof_per_request_and_retries_once_for_the_nonce() {
             ),
         ]
     );
-    let refused = ready(c.call("tools/call", json!({"name":"echo","arguments":{}}))).unwrap_err();
+    let refused =
+        ready(c.call(McpMethod::CallTool, json!({"name":"echo","arguments":{}}))).unwrap_err();
     assert_eq!(
         refused.envelope()["error"]["message"],
         "MCP server refused the call: the sign-in does not grant the scope 'files:write'. Sign in again."
@@ -1043,7 +1054,8 @@ fn http_roots_answer_the_roots_of_the_calling_session() {
         let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
         let conn = ready(host.connect(&input_definition(Some(true), None))).unwrap();
         let input = SessionInput::new(None);
-        let result = ready(conn.call_with_input("tools/call", json!({"name":"x"}), Some(&input)));
+        let result =
+            ready(conn.call_with_input(McpMethod::CallTool, json!({"name":"x"}), Some(&input)));
         assert_eq!(result.unwrap()["content"], json!([]));
         assert!(
             peer.capabilities
@@ -1085,7 +1097,8 @@ fn a_remote_server_gets_no_roots_unless_its_definition_asks() {
         let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
         let conn = ready(host.connect(&input_definition(None, None))).unwrap();
         let input = SessionInput::new(None);
-        let result = ready(conn.call_with_input("tools/call", json!({"name":"x"}), Some(&input)));
+        let result =
+            ready(conn.call_with_input(McpMethod::CallTool, json!({"name":"x"}), Some(&input)));
         assert!(
             peer.capabilities
                 .lock()
@@ -1116,7 +1129,8 @@ fn sampling_goes_to_the_calling_turn_only_when_the_definition_asks() {
             let host = HttpMcp::new(peer.clone(), Arc::new(ManualClock::default()));
             let conn = ready(host.connect(&input_definition(None, Some(sampling)))).unwrap();
             let input = SessionInput::new(sample.clone());
-            let mut call = conn.call_with_input("tools/call", json!({"name":"x"}), Some(&input));
+            let mut call =
+                conn.call_with_input(McpMethod::CallTool, json!({"name":"x"}), Some(&input));
             let result = match call.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
                 Poll::Ready(result) => result,
                 Poll::Pending => Ok(Value::Null),

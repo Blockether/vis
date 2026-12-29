@@ -4,28 +4,31 @@ use super::fault;
 use crate::ApiError;
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
-use vis_contract::foreign::{self, filled, given, integer, present, word};
+use vis_contract::{
+    foreign::{self, filled, given, integer, present, word},
+    mcp::McpMethod,
+};
 
 /// A message to a server. A notification has no id.
 #[derive(Serialize)]
-struct Outgoing<'a> {
+struct Outgoing {
     jsonrpc: &'static str,
-    method: &'a str,
+    method: McpMethod,
     #[serde(skip_serializing_if = "Value::is_null")]
     params: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<u64>,
 }
 
-pub fn request(id: u64, method: &str, params: Value) -> Value {
+pub fn request(id: u64, method: McpMethod, params: Value) -> Value {
     outgoing(Some(id), method, params)
 }
 
-pub fn notification(method: &str, params: Value) -> Value {
+pub fn notification(method: McpMethod, params: Value) -> Value {
     outgoing(None, method, params)
 }
 
-fn outgoing(id: Option<u64>, method: &str, params: Value) -> Value {
+fn outgoing(id: Option<u64>, method: McpMethod, params: Value) -> Value {
     json!(Outgoing {
         jsonrpc: "2.0",
         method,

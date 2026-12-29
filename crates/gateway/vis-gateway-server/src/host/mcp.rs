@@ -85,7 +85,7 @@ use vis_config::{
 use vis_contract::{
     config::McpServer,
     foreign::{self, flag, given, values},
-    mcp::{McpAuthFlow, McpCallbackMode, McpTokenStatus},
+    mcp::{McpAuthFlow, McpCallbackMode, McpMethod, McpTokenStatus},
 };
 use vis_gateway_core::{
     ApiError,
@@ -95,7 +95,7 @@ use vis_gateway_core::{
     store::{SettingOwner, Store},
 };
 use vis_llm_providers::ports::HttpPort;
-use vis_mcp::{HttpMcp, McpMethod};
+use vis_mcp::HttpMcp;
 
 struct Host {
     icons: favicon::Cache,
@@ -649,7 +649,7 @@ pub(super) async fn tool_call(
         .call_with_input(
             owners,
             server,
-            McpMethod::CallTool.wire(),
+            McpMethod::CallTool,
             json!(Call {
                 name: &tool,
                 arguments,
@@ -780,7 +780,7 @@ pub(super) async fn prompt_call(
         .call(
             owners,
             server,
-            McpMethod::GetPrompt.wire(),
+            McpMethod::GetPrompt,
             json!(Call {
                 name: &prompt,
                 arguments,

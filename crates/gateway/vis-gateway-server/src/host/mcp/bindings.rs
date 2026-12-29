@@ -14,6 +14,7 @@ use std::{
 use vis_codec::future::BoxFuture;
 use vis_contract::{
     foreign::{self, flag, maybe, object, rows, text, values, word, words},
+    mcp::McpMethod,
     runtime::{ToolParameter, ToolParameterKind},
     services::SHELL,
 };
@@ -21,7 +22,6 @@ use vis_gateway_core::{
     mcp::{self, Registry, rpc::Page},
     store::SettingOwner,
 };
-use vis_mcp::McpMethod;
 
 /// A server without a cached catalog gets this long to list its tools.
 const DISCOVERY: Duration = Duration::from_secs(3);
@@ -365,7 +365,7 @@ async fn listed(
     name: &str,
     method: McpMethod,
 ) -> Rows {
-    let page = registry.call(owners, name, method.wire(), json!(Page::default()), false);
+    let page = registry.call(owners, name, method, json!(Page::default()), false);
     page.await.map(foreign::view).unwrap_or_default()
 }
 

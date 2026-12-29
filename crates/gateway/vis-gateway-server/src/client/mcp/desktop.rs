@@ -187,10 +187,10 @@ pub(super) fn run(globals: &Globals, args: &Arguments) -> io::Result<Output> {
     let mut output = Output::default();
     let mut imported = 0_usize;
     for original in chosen {
-        let spec = entries
+        let server = entries
             .get(&original)
-            .and_then(|entry| vis_config::mcp_json_spec(entry, &host));
-        let Some(spec) = spec else {
+            .and_then(|entry| vis_config::mcp_json_server(entry, &host));
+        let Some(server) = server else {
             output.stderr.push_str(&format!(
                 "Skipped {original}: Vis cannot use its configuration.\n"
             ));
@@ -200,13 +200,8 @@ pub(super) fn run(globals: &Globals, args: &Arguments) -> io::Result<Output> {
             Ok(taken.contains(&canonical(name)) || (in_files && files.defines(scope, name)?))
         })?;
         match &endpoint {
-            None => drop(files.write(scope, &name, Some(&spec))?),
-            Some(endpoint) => {
-                let server = McpServer::read_exact(&spec).map_err(|_| {
-                    argument(&format!("Invalid MCP server configuration for {name}."))
-                })?;
-                save(endpoint, &name, &server, scope, target)?;
-            }
+            None => drop(files.write(scope, &name, Some(&server))?),
+            Some(endpoint) => save(endpoint, &name, &server, scope, target)?,
         }
         taken.insert(canonical(&name));
         imported = imported.saturating_add(1);

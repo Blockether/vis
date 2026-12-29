@@ -16,7 +16,7 @@ use vis_contract::{
     config::{McpServer, McpTransport},
     foreign,
     mcp::{
-        McpAuthCancelled, McpAuthFlow, McpAuthStatus, McpCallbackMode, McpServerRow,
+        McpAuthCancelled, McpAuthFlow, McpAuthStatus, McpCallbackMode, McpMethod, McpServerRow,
         McpServerStatus, McpTest, McpTestTool, McpTokenStatus,
     },
     open::Object,
@@ -173,10 +173,12 @@ pub trait Connection: Send + Sync {
     fn is_closed(&self) -> bool {
         false
     }
-    fn call<'a>(&'a self, method: &'a str, params: Value) -> ApiFuture<'a, Value>;
+    /// Send a request. The method gives the shape of `params`, and the server defines the arguments
+    /// and the answer.
+    fn call(&self, method: McpMethod, params: Value) -> ApiFuture<'_, Value>;
     fn call_with_input<'a>(
         &'a self,
-        method: &'a str,
+        method: McpMethod,
         params: Value,
         _input: Option<&'a dyn CallInput>,
     ) -> ApiFuture<'a, Value> {
@@ -896,7 +898,7 @@ impl Registry {
         &self,
         owners: &[SettingOwner],
         name: &str,
-        method: &str,
+        method: McpMethod,
         params: Value,
         app: bool,
     ) -> Result<Value, ApiError> {
@@ -908,7 +910,7 @@ impl Registry {
         &self,
         owners: &[SettingOwner],
         name: &str,
-        method: &str,
+        method: McpMethod,
         params: Value,
         app: bool,
         input: Option<&dyn CallInput>,
@@ -945,13 +947,13 @@ impl Registry {
             })
             .ok_or_else(unavailable)?;
         let visible = |tool: &Value| visible_to(tool, if app { "app" } else { "model" });
-        if method == "tools/list" {
+        if method == McpMethod::ListTools {
             let tools = conn.catalog().tools.iter().filter(|tool| visible(tool));
             return Ok(json!(ToolList {
                 tools: tools.collect(),
             }));
         }
-        if method == "tools/call" {
+        if method == McpMethod::CallTool {
             let ToolCall { name, .. } = foreign::view(&params);
             let name = name
                 .ok_or_else(|| fault(403, "mcp-app/forbidden", "tools/call needs a tool name."))?;
@@ -977,7 +979,7 @@ impl Registry {
                 ));
             }
         }
-        let params = if app && method == "tools/call" {
+        let params = if app && method == McpMethod::CallTool {
             let ToolCall { name, arguments } = foreign::view(&params);
             json!(AppCall {
                 name,
@@ -996,18 +998,19 @@ async fn close(link: Link) {
     }
 }
 
-pub(crate) fn require_method(method: &str, app: bool) -> Result<(), ApiError> {
+/// Refuse a method that the caller may not use: an app, or the model.
+fn require_method(method: McpMethod, app: bool) -> Result<(), ApiError> {
     match method {
-        "tools/list"
-        | "tools/call"
-        | "resources/list"
-        | "resources/templates/list"
-        | "resources/read" => Ok(()),
-        "prompts/list" | "prompts/get" if !app => Ok(()),
+        McpMethod::ListTools
+        | McpMethod::CallTool
+        | McpMethod::ListResources
+        | McpMethod::ListTemplates
+        | McpMethod::ReadResource => Ok(()),
+        McpMethod::ListPrompts | McpMethod::GetPrompt if !app => Ok(()),
         _ if app => Err(fault(
             403,
             "mcp-app/forbidden",
-            format!("An MCP App cannot send {} through Vis.", json!(method)),
+            format!("An MCP App cannot send {:?} through Vis.", method.wire()),
         )),
         _ => Err(fault(
             403,

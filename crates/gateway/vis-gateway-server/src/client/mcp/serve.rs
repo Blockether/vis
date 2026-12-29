@@ -20,12 +20,12 @@ use vis_cli::{Arguments, Globals, Name, Output};
 use vis_contract::{
     council::{CouncilEntry, CouncilEntryPage},
     foreign,
+    mcp::McpMethod,
     nullable::Nullable,
     runtime::RuntimeList,
     sessions::{SessionBlock, SessionCreated},
 };
 use vis_gateway_core::mcp::rpc::{self, Answer, Empty, Fault};
-use vis_mcp::McpMethod;
 
 /// The MCP revisions that this server speaks, newest first.
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -142,7 +142,7 @@ impl Subscription {
         receiver: &std::sync::mpsc::Receiver<()>,
     ) {
         let params = json!(Updated { uri });
-        let notice = rpc::notification(McpMethod::ResourceUpdated.wire(), params);
+        let notice = rpc::notification(McpMethod::ResourceUpdated, params);
         while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
             receiver.recv_timeout(Duration::from_secs(1))
         {

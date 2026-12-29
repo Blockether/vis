@@ -8,6 +8,7 @@ use super::record;
 use crate::{
     mcp::McpTransportKind as Kind,
     open::{Object, or_default},
+    vocab::vocabulary,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -112,23 +113,12 @@ impl McpServer {
     }
 }
 
-/// A grant that needs no person.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum McpGrant {
-    ClientCredentials,
-    JwtBearer,
-    EnterpriseManaged,
-}
-
-impl McpGrant {
-    #[must_use]
-    pub const fn word(self) -> &'static str {
-        match self {
-            Self::ClientCredentials => "client_credentials",
-            Self::JwtBearer => "jwt_bearer",
-            Self::EnterpriseManaged => "enterprise_managed",
-        }
+vocabulary! {
+    /// A grant that needs no person.
+    McpGrant {
+        ClientCredentials => "client_credentials",
+        JwtBearer => "jwt_bearer",
+        EnterpriseManaged => "enterprise_managed",
     }
 }
 

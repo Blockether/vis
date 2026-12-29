@@ -3,8 +3,8 @@
 mod input;
 
 use super::{
-    Cause, Features, McpMethod, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline,
-    initial_request, initialize, invalid, limit,
+    Cause, Features, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline, initial_request,
+    initialize, invalid, limit,
     params::{Parameters, header_value},
     read_catalog,
     stateless::{self, VERSION as STATELESS, probe_fallback},
@@ -26,6 +26,7 @@ use vis_codec::sse::{Decoder, Event, Item};
 use vis_contract::{
     config::McpTransport,
     foreign::{self, word},
+    mcp::McpMethod,
 };
 use vis_gateway_core::{
     ApiError,
@@ -273,7 +274,7 @@ impl Connection for AuthNeeded {
     fn resource_metadata(&self) -> Option<String> {
         self.1.clone()
     }
-    fn call<'a>(&'a self, _: &'a str, _: Value) -> ApiFuture<'a, Value> {
+    fn call(&self, _: McpMethod, _: Value) -> ApiFuture<'_, Value> {
         Box::pin(async { Err(auth()) })
     }
 }
