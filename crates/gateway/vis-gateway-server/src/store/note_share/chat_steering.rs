@@ -340,28 +340,37 @@ impl Desk {
         if after < 0 {
             return Err(Invalid);
         }
-        self.with_reader(client, space, |db, stamp| {
-            db.private_history(space, stamp, after)
-        })
+        self.with_reader(
+            client,
+            space,
+            |db, stamp| db.private_history(space, stamp, after),
+            std::convert::identity,
+        )
     }
     /// Only the Space copy, under the same current audience checks as history.
-    pub(crate) fn result_file<R: Admissions>(
+    pub(crate) fn result_file<R: Admissions, T>(
         &mut self,
         client: &Client<'_, R>,
         space: &SharedSpaceId,
+        agent: &Stamp,
         message: i64,
         index: usize,
-    ) -> Result<File, Invalid> {
-        self.with_reader(client, space, |db, stamp| {
-            db.approved_file(space, stamp, message, index)
-        })
+        handoff: impl FnOnce(File) -> T,
+    ) -> Result<T, Invalid> {
+        self.with_reader(
+            client,
+            space,
+            |db, stamp| db.approved_file(space, stamp, agent, message, index),
+            handoff,
+        )
     }
-    fn with_reader<R: Admissions, T>(
+    fn with_reader<R: Admissions, T, U>(
         &mut self,
         client: &Client<'_, R>,
         space: &SharedSpaceId,
         read: impl FnOnce(&mut vis_store_sqlite::spaces::Spaces, &Stamp) -> vis_store_sqlite::Result<T>,
-    ) -> Result<T, Invalid> {
+        handoff: impl FnOnce(T) -> U,
+    ) -> Result<U, Invalid> {
         let (access, _) = self.select_for_session(client, space, None)?.into_parts();
         client.authority.interactive_registry(
             client.credential,
@@ -386,7 +395,7 @@ impl Desk {
                     let _pin = access.pin(&admissions, Some(client.credential))?;
                     let entries =
                         read(&mut self.spaces, &access.audience()[index]).map_err(|_| Invalid)?;
-                    proof.current().then_some(entries).ok_or(Invalid)
+                    proof.current().then(|| handoff(entries)).ok_or(Invalid)
                 })
             },
         )

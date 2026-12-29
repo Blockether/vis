@@ -235,6 +235,7 @@ impl Spaces {
         &mut self,
         room: &SharedSpaceId,
         viewer: &Stamp,
+        agent: &Stamp,
         id: i64,
         index: usize,
     ) -> Result<File> {
@@ -245,9 +246,10 @@ impl Spaces {
             .query_row(
                 "SELECT f.name,f.media_type,f.bytes FROM space_chat_agent_file f
              JOIN space_chat_agent_reader a ON a.space=f.space AND a.message=f.message
+             JOIN space_chat m ON m.space=f.space AND m.id=f.message AND m.author=?6
              JOIN space s ON s.id=f.space
              WHERE s.gateway=?1 AND f.space=?2 AND a.stamp=?3 AND f.message=?4 AND f.position=?5",
-                params![self.gateway, room.to_bytes(), viewer, id, index],
+                params![self.gateway, room.to_bytes(), viewer, id, index, agent],
                 |row| {
                     Ok(File {
                         name: row.get(0)?,
@@ -299,13 +301,21 @@ mod tests {
             matches!(store.private_history(&room, &viewer, 0).unwrap().as_slice(),
             [Entry::Agent { files, .. }] if files.is_empty())
         );
-        assert!(store.approved_file(&room, &viewer, id, 0).is_err());
+        assert!(
+            store
+                .approved_file(&room, &viewer, &[8; 32], id, 0)
+                .is_err()
+        );
         store.db.execute_batch(FILE_SCHEMA).unwrap();
         assert!(
             matches!(store.private_history(&room, &viewer, 0).unwrap().as_slice(),
             [Entry::Agent { files, .. }] if files.is_empty())
         );
-        assert!(store.approved_file(&room, &viewer, id, 0).is_err());
+        assert!(
+            store
+                .approved_file(&room, &viewer, &[8; 32], id, 0)
+                .is_err()
+        );
     }
 
     #[test]
@@ -451,7 +461,11 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert!(store.approved_file(&room, &audience[0], 2, 0).is_err());
+        assert!(
+            store
+                .approved_file(&room, &audience[0], &[8; 32], 2, 0)
+                .is_err()
+        );
         let count: i64 = store
             .db
             .query_row("SELECT count(*) FROM space_chat_agent_file", [], |row| {
@@ -488,10 +502,18 @@ mod tests {
             assert_eq!(db.chat_history(&room, &viewer, 0).unwrap().len(), 2);
             assert!(db.chat_withdraw(&room, &viewer, 2).is_err());
             assert!(db.chat_open(&room, &viewer, 2).is_err());
+            assert!(db.approved_file(&room, &viewer, &[7; 32], 2, 0).is_err());
             for (index, file) in files.iter().enumerate() {
-                assert_eq!(&db.approved_file(&room, &viewer, 2, index).unwrap(), file);
+                assert_eq!(
+                    &db.approved_file(&room, &viewer, &[8; 32], 2, index)
+                        .unwrap(),
+                    file
+                );
             }
-            assert!(db.approved_file(&room, &viewer, 2, files.len()).is_err());
+            assert!(
+                db.approved_file(&room, &viewer, &[8; 32], 2, files.len())
+                    .is_err()
+            );
         }
         assert!(db.private_history(&room, &[9; 32], 0).unwrap().is_empty());
         assert!(
@@ -499,11 +521,18 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert!(db.approved_file(&room, &[9; 32], 2, 0).is_err());
-        assert!(db.approved_file(&room, &[8; 32], 2, 0).is_err());
-        assert!(db.approved_file(&other, &audience[0], 2, 0).is_err());
+        assert!(db.approved_file(&room, &[9; 32], &[8; 32], 2, 0).is_err());
+        assert!(db.approved_file(&room, &[8; 32], &[8; 32], 2, 0).is_err());
+        assert!(
+            db.approved_file(&other, &audience[0], &[8; 32], 2, 0)
+                .is_err()
+        );
         let mut foreign = Spaces::open(&dir.0, "other").unwrap();
-        assert!(foreign.approved_file(&room, &audience[0], 2, 0).is_err());
+        assert!(
+            foreign
+                .approved_file(&room, &audience[0], &[8; 32], 2, 0)
+                .is_err()
+        );
         assert!(
             foreign
                 .private_history(&room, &audience[0], 0)

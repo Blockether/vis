@@ -1,6 +1,7 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { isSpaceAgentQuestion } from '../lib/space-agent';
-import type { SpaceAgentEntry } from '../lib/wire.generated';
+import { useCallback, useRef, useState, type FormEvent } from 'react';
+import { isSpaceAgentQuestion, type SpaceAgentFileReader } from '../lib/space-agent';
+import type { SpaceAgentEntry, SpaceAgentFile } from '../lib/wire.generated';
+import { AttachmentFileActions } from './AttachmentFileActions';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import { Textarea } from './ui/textarea';
@@ -41,7 +42,7 @@ interface SpaceAgentMemberProps {
 
 export type SpaceAgentProps = {
   context: SpaceAgentScope & { agentLabel?: string };
-  history?: { scope: string; entries: readonly SpaceAgentHistoryEntry[] };
+  history?: { scope: string; entries: readonly SpaceAgentHistoryEntry[]; readFile?: SpaceAgentFileReader };
 } & (SpaceAgentMemberProps | { role: 'owner' });
 
 type ActionStatus = 'pending' | 'accepted' | 'unknown';
@@ -75,10 +76,8 @@ function ScopedSpaceAgent(props: SpaceAgentProps) {
               <p className={bodyClass}>{entry.body}</p>
               {entry.files && (
                 <ul aria-label="Reply attachments">
-                  {entry.files.map(file => (
-                    <li key={file.name} className={bodyClass}>
-                      <bdi>{file.name}</bdi> · <bdi>{file.media_type}</bdi> · {file.size} {file.size === 1 ? 'byte' : 'bytes'}
-                    </li>
+                  {entry.files.map((file, index) => (
+                    <PublishedFile key={file.name} message={entry.id} index={index} file={file} readFile={history?.readFile} />
                   ))}
                 </ul>
               )}
@@ -87,6 +86,28 @@ function ScopedSpaceAgent(props: SpaceAgentProps) {
         </ol>
       )}
     </section>
+  );
+}
+
+function PublishedFile({ message, index, file, readFile }: {
+  message: number;
+  index: number;
+  file: SpaceAgentFile;
+  readFile?: SpaceAgentFileReader;
+}) {
+  const read = useCallback((signal: AbortSignal) => {
+    if (!readFile) return Promise.reject(new Error('Attachment read is unavailable.'));
+    return readFile(message, index, file, signal);
+  }, [message, index, file, readFile]);
+  const details = <span><bdi>{file.media_type}</bdi> · {file.size} {file.size === 1 ? 'byte' : 'bytes'}</span>;
+  return (
+    <li className={bodyClass}>
+      {readFile ? (
+        <AttachmentFileActions name={file.name} mediaType={file.media_type} size={file.size} read={read}>
+          {details}
+        </AttachmentFileActions>
+      ) : <><bdi>{file.name}</bdi> · {details}</>}
+    </li>
   );
 }
 

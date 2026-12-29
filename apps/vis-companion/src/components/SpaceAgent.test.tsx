@@ -143,7 +143,7 @@ it('applies the shared scalar and whitespace limits in the question form', async
 
 it('renders only published history for the owner and filters it to the current target', () => {
   const history: SpaceAgentProps['history'] = { scope: context.scope, entries: [
-    { kind: 'agent', id: 1, agent: context.agent, body },
+    { kind: 'agent', id: 1, agent: context.agent, body, files: [{ name: 'report.txt', media_type: 'text/plain', size: 1 }] },
     { kind: 'agent', id: 2, agent: 'Space agent', body: 'Other agent reply' },
     { kind: 'agent', id: 0, agent: context.agent, body: 'Invalid message' },
   ] };
@@ -151,7 +151,8 @@ it('renders only published history for the owner and filters it to the current t
   expect(screen.getByText('Target: Space agent')).toBeVisible();
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
   const items = within(screen.getByRole('list', { name: 'Published agent history' })).getAllByRole('listitem');
-  expect(items).toHaveLength(1);
+  expect(screen.getByRole('list', { name: 'Reply attachments' })).toHaveTextContent('report.txt · text/plain · 1 byte');
+  expect(items).toHaveLength(2);
   expect(within(items[0]!).getByText('Published agent reply')).toBeVisible();
   expect(within(items[0]!).getByText(/Plain text/).textContent).toBe(body);
   expect(screen.queryByText('Other agent reply')).not.toBeInTheDocument();

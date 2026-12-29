@@ -25,6 +25,7 @@ function local(initial: SpaceAgentSnapshot | null, ack: unknown = accepted) {
       return () => { listeners.delete(listener); };
     },
     ask: vi.fn<AuthenticatedSpaceAgentChannel['ask']>().mockResolvedValue(ack),
+    read: vi.fn<AuthenticatedSpaceAgentChannel['read']>(),
   } satisfies AuthenticatedSpaceAgentChannel;
   return {
     channel,
@@ -127,15 +128,116 @@ it('uses Rust name and media type validation without a MIME allowlist', () => {
   expect(spaceAgentWire.entry({ ...entry, files: [{ ...attachment, media_type: ' application/cbor ' }] })).toBe(true);
 });
 
-it.each([member, owner])('shows attachment metadata only to the authenticated $role history view', snapshot => {
+const raster = { name: 'chart.png', media_type: 'image/png', size: 1 };
+const rasterBlob = () => new Blob(['x'], { type: raster.media_type });
+const previewRaster = () => screen.getByRole('button', { name: `Preview ${raster.name}` });
+
+it.each([member, owner])('previews and downloads selected files in the authenticated $role history view', async snapshot => {
   const untrusted = { ...entry, id: entry.id + 1, body: 'Invalid metadata', files: [{ ...attachment, path: 'unsafe' }] };
-  const connection = local({ ...snapshot, entries: [{ ...entry, files: [attachment] }, untrusted] });
-  render(<SpaceAgentPanel channel={connection.channel} labels={labels} />);
-  const list = screen.getByRole('list', { name: 'Reply attachments' });
-  expect(within(list).getByRole('listitem')).toHaveTextContent('result.cbor · application/cbor · 12 bytes');
-  expect(within(list).queryByRole('link')).not.toBeInTheDocument();
-  expect(within(list).queryByRole('button')).not.toBeInTheDocument();
-  expect(screen.queryByText(untrusted.body)).not.toBeInTheDocument();
+  const pin = { ...snapshot, entries: [{ ...entry, files: [attachment, raster] }, untrusted] };
+  const connection = local(pin);
+  const source = rasterBlob();
+  const data = new Blob(['abcdefghijkl'], { type: attachment.media_type });
+  connection.channel.read.mockImplementation(async (_message, index) => index === 0 ? data : source);
+  const create = vi.fn<(blob: Blob) => string>().mockReturnValueOnce('blob:preview').mockReturnValueOnce('blob:download');
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', class extends URL { static createObjectURL = create; static revokeObjectURL = revoke; });
+  const downloads: string[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    downloads.push(this.download);
+  });
+  try {
+    const user = userEvent.setup();
+    const panel = render(<SpaceAgentPanel channel={connection.channel} labels={labels} />);
+    const list = screen.getByRole('list', { name: 'Reply attachments' });
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent(attachment.name);
+    expect(rows[0]).toHaveTextContent('application/cbor · 12 bytes');
+    expect(rows[1]).toHaveTextContent('image/png · 1 byte');
+    expect(within(rows[0]!).queryByRole('button', { name: /preview/i })).not.toBeInTheDocument();
+    expect(within(list).queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.queryByText(untrusted.body)).not.toBeInTheDocument();
+    expect(connection.channel.read).not.toHaveBeenCalled();
+
+    await user.click(previewRaster());
+    expect(await screen.findByRole('img', { name: raster.name })).toBeVisible();
+    expect(connection.channel.read).toHaveBeenNthCalledWith(1, entry.id, 1, pin, expect.any(AbortSignal));
+    panel.rerender(<SpaceAgentPanel channel={connection.channel} labels={new Map(labels)} />);
+    expect(connection.channel.read).toHaveBeenCalledTimes(1);
+    const previewSignal = connection.channel.read.mock.calls[0]![3];
+    await user.click(screen.getByRole('button', { name: `Hide preview of ${raster.name}` }));
+    expect(previewSignal.aborted).toBe(true);
+    expect(revoke).toHaveBeenCalledWith('blob:preview');
+
+    await user.click(screen.getByRole('button', { name: `Download ${attachment.name}` }));
+    expect(connection.channel.read).toHaveBeenNthCalledWith(2, entry.id, 0, pin, expect.any(AbortSignal));
+    expect(downloads).toEqual([attachment.name]);
+    expect(create.mock.calls[1]?.[0]).toMatchObject({ size: data.size, type: 'application/octet-stream' });
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:download'), { timeout: 2_000 });
+  } finally {
+    click.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('aborts pending preview and download on snapshot replacement and ignores late bytes', async () => {
+  const pin = { ...member, entries: [{ ...entry, files: [raster] }] };
+  const connection = local(pin);
+  let finish!: (blob: Blob) => void;
+  const pending = new Promise<Blob>(resolve => { finish = resolve; });
+  connection.channel.read.mockReturnValue(pending);
+  const create = vi.fn();
+  vi.stubGlobal('URL', class extends URL { static createObjectURL = create; });
+  try {
+    const user = userEvent.setup();
+    render(<SpaceAgentPanel channel={connection.channel} labels={labels} />);
+    await user.click(previewRaster());
+    await user.click(screen.getByRole('button', { name: `Download ${raster.name}` }));
+    expect(connection.channel.read).toHaveBeenCalledTimes(2);
+    act(() => connection.update({ ...pin }));
+    expect(connection.channel.read.mock.calls.every(([, , , signal]) => signal.aborted)).toBe(true);
+    await act(async () => finish(rasterBlob()));
+    expect(create).not.toHaveBeenCalled();
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(previewRaster()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('rejects unlisted addresses, changed metadata, invalid bytes and stale or aborted reads', async () => {
+  const pin = { ...member, entries: [{ ...entry, files: [raster] }, { ...entry, id: entry.id + 1, agent: otherId, files: [raster] }] };
+  const connection = local(pin);
+  const { readFile } = requireMemberView(connection);
+  const abort = new AbortController();
+  for (const [message, index, file] of [
+    [entry.id + 1, 0, raster], [entry.id, -1, raster], [entry.id, 0.5, raster], [entry.id, 1, raster],
+    [entry.id, 0, { ...raster, name: 'other.png' }], [entry.id, 0, { ...raster, media_type: 'text/plain' }],
+    [entry.id, 0, { ...raster, size: 2 }],
+  ] as const) {
+    await expect(readFile(message, index, file, abort.signal)).rejects.toThrow('does not match');
+  }
+  const alreadyAborted = new AbortController();
+  alreadyAborted.abort();
+  await expect(readFile(entry.id, 0, raster, alreadyAborted.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(connection.channel.read).not.toHaveBeenCalled();
+
+  for (const blob of [new Blob([], { type: raster.media_type }), new Blob(['x'], { type: 'text/plain' })]) {
+    connection.channel.read.mockResolvedValueOnce(blob);
+    await expect(readFile(entry.id, 0, raster, abort.signal)).rejects.toThrow('metadata');
+  }
+  connection.channel.read.mockResolvedValue(rasterBlob());
+  const cancelled = readFile(entry.id, 0, raster, abort.signal);
+  abort.abort();
+  await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+  const current = new AbortController();
+  const stale = readFile(entry.id, 0, raster, current.signal);
+  connection.update({ ...pin });
+  expect(current.signal.aborted).toBe(false);
+  await expect(stale).rejects.toThrow('not current');
+  await expect(readFile(entry.id, 0, raster, current.signal)).rejects.toThrow('not current');
+  expect(connection.channel.read).toHaveBeenCalledTimes(4);
 });
 
 it('binds only the authenticated role, target and ordered audience', () => {

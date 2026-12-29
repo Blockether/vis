@@ -25,6 +25,8 @@ export interface AuthenticatedSpaceAgentChannel {
   subscribe(listener: () => void): () => void;
   // The second argument is a local pin, not wire data. Implementations must reject retired pins.
   ask(request: Ask, pin: SpaceAgentSnapshot): Promise<unknown>;
+  // Read only a listed file in the pinned history. Reject retired pins and honor cancellation.
+  read(message: number, index: number, pin: SpaceAgentSnapshot, signal: AbortSignal): Promise<Blob>;
 }
 
 const scopeKeys = ['scope', 'space'] as const;
@@ -161,7 +163,9 @@ function stateFor(channel: AuthenticatedSpaceAgentChannel, pin: SpaceAgentSnapsh
   return { sent: state.sent, revision };
 }
 
-type View = { revision: number; entries: readonly Entry[] } & (
+export type SpaceAgentFileReader = (message: number, index: number, file: SpaceAgentFile, signal: AbortSignal) => Promise<Blob>;
+
+type View = { revision: number; entries: readonly Entry[]; readFile: SpaceAgentFileReader } & (
   | { role: 'member'; offer: Offer; port: SpaceAgentPort; sent(): boolean }
   | { role: 'owner'; ownerView: SpaceAgentBinding }
 );
@@ -185,7 +189,29 @@ export function bindSpaceAgent(channel: AuthenticatedSpaceAgentChannel, pin: Spa
   const target = pin.binding;
   const { sent, revision } = stateFor(channel, pin);
   const entries = (pin.entries ?? []).filter(spaceAgentWire.entry).filter(entry => entry.agent === target.agent);
-  if (view.role === 'owner') return { ...view, revision, entries };
+  const readFile: SpaceAgentFileReader = async (message, index, file, signal) => {
+    function checkAccess() {
+      signal.throwIfAborted();
+      if (channel.current() !== pin) throw new Error('Space agent history is not current.');
+    }
+
+    checkAccess();
+    const matching = entries.filter(entry => entry.id === message);
+    const listed = Number.isSafeInteger(index) && index >= 0 && matching.length === 1
+      ? matching[0]?.files?.[index] : undefined;
+    if (!listed || !isSpaceAgentFile(file) || listed.name !== file.name ||
+        listed.media_type !== file.media_type || listed.size !== file.size) {
+      throw new Error('Attachment does not match the published reply.');
+    }
+
+    const blob = await channel.read(message, index, pin, signal);
+    checkAccess();
+    if (!(blob instanceof Blob) || blob.size !== listed.size || blob.type !== new Blob([], { type: listed.media_type }).type) {
+      throw new Error('Attachment does not match its published metadata.');
+    }
+    return blob;
+  };
+  if (view.role === 'owner') return { ...view, revision, entries, readFile };
 
   const key = `${target.space}/${target.scope}`;
 
@@ -210,5 +236,5 @@ export function bindSpaceAgent(channel: AuthenticatedSpaceAgentChannel, pin: Spa
       confirm(await channel.ask(request, pin));
     },
   };
-  return { ...view, revision, port, entries, sent: () => sent.has(key) };
+  return { ...view, revision, port, entries, readFile, sent: () => sent.has(key) };
 }

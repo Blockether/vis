@@ -17,7 +17,7 @@ export function SpaceAgentPanel({ channel, labels, file }: SpaceAgentPanelProps)
     subscribe: (listener: () => void) => channel.subscribe(listener),
   }), [channel]);
   const pin = useSyncExternalStore(subscribe, current, disconnected);
-  const view = bindSpaceAgent(channel, pin);
+  const view = useMemo(() => bindSpaceAgent(channel, pin), [channel, pin]);
   if (!view) return null;
 
   const bound = view.role === 'member' ? view.offer : view.ownerView;
@@ -25,7 +25,7 @@ export function SpaceAgentPanel({ channel, labels, file }: SpaceAgentPanelProps)
   const audience = bound.audience.map(id => ({ id, label: labels.get(id) ?? id }));
   const context = { scope, space, agent, audience, agentLabel: labels.get(agent) ?? agent };
   const entries = view.entries.map(entry => ({ ...entry, kind: 'agent' as const }));
-  const history = { scope, entries };
+  const history = { scope, entries, readFile: view.readFile };
   if (view.role === 'owner') {
     return <SpaceAgent key={view.revision} context={context} role="owner" history={history} />;
   }

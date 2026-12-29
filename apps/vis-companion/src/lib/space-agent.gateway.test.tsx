@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { act, render, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { SpaceAgentPanel } from '../components/SpaceAgentPanel';
 import { spaceAgentWire, type AuthenticatedSpaceAgentChannel, type SpaceAgentSnapshot } from './space-agent';
 
@@ -59,6 +59,14 @@ function panel(io: ReturnType<typeof gateway>, initial: SpaceAgentSnapshot, mess
     // Bind each view to its own role throughout this exchange.
     current: () => connected ? current : null,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    async read(message, index, pin, signal) {
+      if (!connected || current !== pin || signal.aborted) throw new Error('Retired view');
+      const file = await io.send({ message, index }, 'file');
+      signal.throwIfAborted();
+      if (!Array.isArray(file) || typeof file[0] !== 'string' || !Array.isArray(file[1])) throw new Error('Invalid copy');
+      expect(file[1]).toEqual(index === 0 ? Array.from(new TextEncoder().encode('%PDF-1.7\n')) : [137, 80, 78, 71, 13, 10, 26, 10]);
+      return new Blob([Uint8Array.from(file[1])], { type: file[0] });
+    },
     async ask(request, pin) {
       if (!connected || current !== pin || pin.role !== 'member') throw new Error('Not the sender');
       return io.send(request, 'asked');
@@ -88,14 +96,27 @@ function panel(io: ReturnType<typeof gateway>, initial: SpaceAgentSnapshot, mess
       expect(list).toHaveTextContent('answer');
       const files = within(ui.getByRole('list', { name: 'Reply attachments' }));
       const rows = files.getAllByRole('listitem');
-      expect(rows.map(row => row.textContent)).toEqual([
-        'report.pdf · application/pdf · 9 bytes',
-        'chart.png · image/png · 8 bytes',
-      ]);
-      for (const row of rows) expect(row).toBeVisible();
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toHaveTextContent('report.pdf');
+      expect(rows[1]).toHaveTextContent('chart.png');
       expect(ui.queryByText('unused.wav')).toBeNull();
-      expect(files.queryByRole('link')).toBeNull();
-      expect(files.queryByRole('button')).toBeNull();
+      const user = userEvent.setup();
+      const downloads: string[] = [];
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+        downloads.push(this.download);
+      });
+      vi.stubGlobal('URL', class extends URL { static createObjectURL = () => 'blob:result'; static revokeObjectURL = vi.fn(); });
+      try {
+        await user.click(files.getByRole('button', { name: 'Preview chart.png' }));
+        expect(await ui.findByRole('img', { name: 'chart.png' })).toBeVisible();
+        await user.click(files.getByRole('button', { name: 'Hide preview of chart.png' }));
+        await user.click(files.getByRole('button', { name: 'Download report.pdf' }));
+        await vi.waitFor(() => expect(downloads).toEqual(['report.pdf']));
+        await vi.waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2), { timeout: 2000 });
+      } finally {
+        click.mockRestore();
+        vi.unstubAllGlobals();
+      }
     } else expect(list).toBeNull();
     return entries;
   } };
@@ -145,7 +166,7 @@ it.skipIf(!binary)('exchanges agent-published Space replies with the isolated Ru
       const shouldPublish = question === 'chat file';
       const published = await member.history(shouldPublish);
       expect(await owner.history(shouldPublish)).toEqual(published);
-      expect(owner.ui.queryByRole('button')).toBeNull();
+      expect(owner.ui.queryByRole('button', { name: 'Address agent' })).toBeNull();
       owner.close();
       member.close();
     }
