@@ -1,6 +1,5 @@
 use crate::prelude::*;
 use vis_codec::wire::Ordered;
-use vis_contract::{foreign, open::or_default};
 
 /// What an aggregate holds. It gives the owner and the kind of the row.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,6 +50,24 @@ pub enum AggregateKey {
 }
 
 impl AggregateKey {
+    /// Reads the text that `stored` makes.
+    pub fn read(text: &str) -> serde_json::Result<Self> {
+        if text.starts_with('[') {
+            let (voice, number) = serde_json::from_str(text)?;
+            return Ok(Self::Utterance(voice, number));
+        }
+        serde_json::from_str(text).map(Self::Text)
+    }
+
+    /// The key when it is one text.
+    #[must_use]
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::Utterance(..) => None,
+        }
+    }
+
     /// The JSON text in the column of the key.
     pub fn stored(&self) -> Result<String> {
         match self {
@@ -73,23 +90,13 @@ pub fn stored_key(text: &str) -> Result<String> {
 
 /// The fields beside the content.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(default)]
 pub struct AggregateIndex {
-    #[serde(
-        deserialize_with = "or_default",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,
     /// The process that runs a launched turn.
-    #[serde(
-        deserialize_with = "foreign::integer",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_pid: Option<i64>,
-    #[serde(
-        deserialize_with = "or_default",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub voice_session_id: Option<String>,
 }
 
@@ -120,8 +127,7 @@ impl<'a> NewAggregate<'a> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Aggregate {
-    /// `None` for a key that is not a text.
-    pub key: Option<String>,
+    pub key: AggregateKey,
     pub index: Option<AggregateIndex>,
     /// The JSON text of the content. `None` also when the filter does not ask for it.
     pub content: Option<String>,

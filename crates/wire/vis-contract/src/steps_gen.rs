@@ -186,10 +186,6 @@ pub struct StepBlock {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub op: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub result_kind: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub result_detail: Option<FaultDetail>,
     /// user-slash for a slash command, user-bash for a command of the user, else observation.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -224,8 +220,6 @@ impl StepBlock {
             display_language: None,
             scope: None,
             started_at: None,
-            op: None,
-            result_kind: None,
             result_detail: None,
             tag: None,
             tool_call_id: None,

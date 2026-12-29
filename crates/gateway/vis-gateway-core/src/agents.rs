@@ -3107,7 +3107,10 @@ mod tests {
             {"type":"error","id":"e2","code":"provider_rate_limit","message":"429","provider":"backup",
                 "title":"Provider rate-limited"},
         ]);
-        let failure = |blocks: Value| json!(turn_failure(Block::read_all(blocks).as_deref(), None));
+        let failure = |blocks: Value| {
+            let blocks: Option<Vec<Block>> = serde_json::from_value(blocks).unwrap();
+            json!(turn_failure(blocks.as_deref(), None))
+        };
         assert_eq!(
             failure(content.clone()),
             json!({"code":"rate_limited","message":"Provider rate-limited"})

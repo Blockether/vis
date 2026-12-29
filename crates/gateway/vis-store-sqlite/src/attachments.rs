@@ -4,7 +4,7 @@ use crate::{
     Result, SqliteStore, messages::REQUEST, new_id, one, payload, sql::TURN_JOIN, turns::CHAIN,
 };
 use rusqlite::{Connection, named_params, params};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::Serialize;
 use std::{borrow::Cow, collections::BTreeMap};
 use vis_contract::{
     base64::{base64_decode, base64_encode},
@@ -20,14 +20,9 @@ pub(crate) const METADATA:&str="LEFT JOIN session_attachment_meta audio ON audio
  LEFT JOIN session_attachment_meta live ON live.attachment_id=a.id AND live.key='live'
  LEFT JOIN session_attachment_meta origin ON origin.attachment_id=a.id AND origin.key='origin'";
 
-/// The rows of a stored list. None when one of them has another shape.
-fn fitting<T: DeserializeOwned>(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Vec<T>>> {
-    cells.json_or(|rows| serde_json::from_value(rows).ok())
-}
-
-/// Who can see a file. All can see one whose word is not known.
+/// Who can see a file.
 fn audience(cells: &mut Cells<'_>) -> rusqlite::Result<AttachmentAudience> {
-    let audience = cells.text()?.and_then(AttachmentAudience::from_wire);
+    let audience = cells.word(AttachmentAudience::from_wire)?;
     Ok(audience.unwrap_or(AttachmentAudience::Both))
 }
 
@@ -44,14 +39,14 @@ const INFO: Columns<AttachmentInfo> = columns!(AttachmentInfo {
     version: "a.version",
     audience: "a.audience" => audience,
     transcription: "json_extract(transcript.value,'$.text')" => transcription,
-    transcription_segments: "json_extract(transcript.value,'$.segments')" => fitting,
+    transcription_segments: "json_extract(transcript.value,'$.segments')" => Cells::json,
     storage_uri: "a.storage_uri",
     size: "a.size_bytes",
     queued_turn_id: "a.queued_turn_id",
     view_id: "json_extract(live.value,'$.view_id')",
-    owner: "json_extract(live.value,'$.invocation_id'),json_extract(live.value,'$.activity_id')" => owner,
+    owner: "json_extract(live.value,'$.invocation_id')" => owner,
     duration_ms: "json_extract(audio.value,'$.duration_ms')",
-    peaks: "json_extract(audio.value,'$.peaks')" => fitting,
+    peaks: "json_extract(audio.value,'$.peaks')" => Cells::json,
     transcription_status: "json_extract(transcript.value,'$.text'),json_extract(transcript.value,'$.status')"
         => transcription_status,
     origin: "origin.value" => Cells::json,
@@ -92,12 +87,8 @@ fn transcription_status(cells: &mut Cells<'_>) -> rusqlite::Result<Option<String
 }
 
 fn owner(cells: &mut Cells<'_>) -> rusqlite::Result<Option<LiveOwner>> {
-    let owner: Option<String> = cells.get()?;
-    let activity_id = cells.get()?;
-    Ok(owner.map(|invocation_id| LiveOwner {
-        invocation_id,
-        activity_id,
-    }))
+    let invocation_id: Option<String> = cells.get()?;
+    Ok(invocation_id.map(|invocation_id| LiveOwner { invocation_id }))
 }
 
 /// The stored bytes of a file and their codec.
@@ -900,81 +891,18 @@ mod replay_tests {
         assert!(rows.iter().all(|row| row.scope == Some((1, 2))));
     }
 
-    /// Older rows have this text. A reader finds each key by its name.
     #[test]
     fn the_owner_of_a_view_has_one_stored_form() {
-        let owner = |activity: Option<&str>| LiveOwner {
+        let owner = LiveOwner {
             invocation_id: "call".into(),
-            activity_id: activity.map(Into::into),
         };
-        let (named, bare) = (owner(Some("activity")), owner(None));
         let text = |owner, view_id| payload::pack(&Live { owner, view_id }).unwrap();
         assert_eq!(
-            text(Some(&named), Some("view")),
-            r#"{"invocation_id":"call","activity_id":"activity","view_id":"view"}"#
+            text(Some(&owner), Some("view")),
+            r#"{"invocation_id":"call","view_id":"view"}"#
         );
-        assert_eq!(text(Some(&bare), None), r#"{"invocation_id":"call"}"#);
+        assert_eq!(text(Some(&owner), None), r#"{"invocation_id":"call"}"#);
         assert_eq!(text(None, Some("view")), r#"{"view_id":"view"}"#);
-    }
-
-    /// An older gateway or an import can have written them. The file still shows.
-    #[test]
-    fn a_list_of_another_shape_shows_as_none() {
-        let store = SqliteStore::memory().unwrap();
-        let sid = store
-            .session_create(&NewSession {
-                root: "/audio".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        let turn = store
-            .turn_create(&NewTurn {
-                session_id: sid.clone(),
-                attachments: vec![NewAttachment {
-                    media_type: "audio/wav".into(),
-                    base64: Some("YWJj".into()),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            })
-            .unwrap();
-        let id = store.turn_attachments(&turn).unwrap()[0].info.id.clone();
-        let read = |segments: &str, peaks: &str| {
-            let words = format!(r#"{{"text":"hello","segments":{segments}}}"#);
-            let audio = format!(r#"{{"duration_ms":5,"peaks":{peaks}}}"#);
-            store
-                .write(|db| {
-                    db.execute(
-                        "INSERT OR REPLACE INTO session_attachment_meta(attachment_id,key,value)
-                         VALUES(?1,'transcription',?2),(?1,'audio',?3)",
-                        [&id, &words, &audio],
-                    )?;
-                    Ok(())
-                })
-                .unwrap();
-            let info = store.turn_attachments(&turn).unwrap().remove(0).info;
-            assert_eq!(info.transcription.as_deref(), Some("hello"));
-            assert_eq!(info.duration_ms, Some(5));
-            (info.transcription_segments, info.peaks)
-        };
-        let line = SpeechSegment {
-            start: 0.0,
-            end: 1.5,
-            text: "hello".into(),
-        };
-        let old = r#"[{"text":"hello","start":0,"end":1.5,"speaker":1}]"#;
-        assert_eq!(
-            read(old, "[0,100.5]"),
-            (Some(vec![line]), Some(vec![0.0, 100.5]))
-        );
-        assert_eq!(read("[]", "[]"), (Some(vec![]), Some(vec![])));
-        for (segments, peaks) in [
-            ("null", "null"),
-            (r#"[{"text":"hello"}]"#, r#"[0,"loud"]"#),
-            (r#"{"text":"hello"}"#, r#"{"max":100}"#),
-        ] {
-            assert_eq!(read(segments, peaks), (None, None), "{segments} {peaks}");
-        }
     }
 
     #[test]

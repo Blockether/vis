@@ -19,6 +19,7 @@
 - A type lives in the module of its domain, never of a layer or a file. Name it in `crates/tools/vis-dev/src/shapes/list.rs`.
 - Merge two types only when they are one concept: the same meaning of `None` and the same reason to change.
 - One interface. Drop the old one at cutover. No version names or compatibility shims.
+- No migrations and no readers for old data. A change of a stored shape raises `GENERATION`: Vis refuses an older store and leaves it as it is.
 
 ## Work
 - User-visible bug: first write a failing test. Snapshot failure: fix the code.

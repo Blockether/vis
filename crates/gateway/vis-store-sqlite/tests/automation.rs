@@ -1,4 +1,3 @@
-use serde_json::json;
 use vis_contract::automations::*;
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
@@ -117,39 +116,6 @@ fn owner_reload_keeps_pause_and_timestamp_when_unchanged() {
             .unwrap(),
         1
     );
-}
-
-#[test]
-fn a_row_of_an_older_gateway_loads_without_the_fields_that_it_lacks() {
-    let home = std::env::temp_dir().join(format!("vis-automation-{}", std::process::id()));
-    let db = SqliteStore::open(&home).unwrap();
-    let path = db.path().unwrap().to_owned();
-    drop(db);
-    let stored = json!({
-        "name": "Other", "triggers": [{"kind": "sunrise"}, {"kind": "once", "at": 5}],
-        "prompt": "Go", "target": {"mode": "persistent"},
-        "delivery": {"callback": {"url": "https://example.invalid/"}},
-    });
-    let sql = rusqlite::Connection::open(path).unwrap();
-    sql.execute(
-        "INSERT INTO automation(id,name,enabled,definition,created_at,updated_at) VALUES('a','Old',0,?1,1,2)",
-        [stored.to_string()],
-    )
-    .unwrap();
-    drop(sql);
-
-    let db = SqliteStore::open(&home).unwrap();
-    let row = db.automation_get("a").unwrap().unwrap();
-    let mut wanted = definition("Old");
-    wanted.enabled = false;
-    wanted.triggers = vec![Trigger::Once { at: 5 }];
-    wanted.prompt = "Go".into();
-    wanted.target = TargetPersistent { root: None }.into();
-    wanted.delivery.callback = Some(Callback::new("https://example.invalid/".into()));
-    assert!(row.definition == wanted, "{:?}", row.definition);
-    assert_eq!((row.created_at, row.updated_at), (1, 2));
-    drop(db);
-    std::fs::remove_dir_all(home).unwrap();
 }
 
 #[test]

@@ -180,7 +180,7 @@ fn a_child_has_its_own_settings() {
             json!("deep"),
         )
         .await;
-        let checkpoint = json!(DelegationCheckpoint::from(vec![text_message(
+        let checkpoint = json!(DelegationCheckpoint::from_messages(&[text_message(
             Role::User,
             "Inherited.",
         )]));

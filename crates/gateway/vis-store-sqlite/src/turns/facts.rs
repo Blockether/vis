@@ -3,7 +3,6 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use vis_contract::foreign;
 
 pub(super) fn active_session(
     db: &Connection,
@@ -57,22 +56,19 @@ pub(crate) fn pressure_stale(db: &Connection, sid: &str) -> Result<bool> {
 
 pub(super) fn pressure(db: &Connection, sid: &str) -> Result<PressureFacts> {
     Ok(PressureFacts {
-        measurement: one(db, PRESSURE_MEASUREMENT, [sid], |r| {
-            Cells::new(r).json_or(|old| serde_json::from_value(old).ok())
-        })?
-        .flatten(),
+        measurement: one(db, PRESSURE_MEASUREMENT, [sid], |r| Cells::new(r).json())?.flatten(),
         stale: pressure_stale(db, sid)?,
     })
 }
 
-/// The stored steps by the id of their image, in their stored order.
-type Stored = serde_json::Map<String, Value>;
+/// The stored steps by the id of their image.
+pub(crate) type ShownImages = BTreeMap<String, Shown>;
 
-fn decode_shown(cells: &mut Cells<'_>) -> rusqlite::Result<Stored> {
+fn decode_shown(cells: &mut Cells<'_>) -> rusqlite::Result<ShownImages> {
     Ok(cells.json()?.unwrap_or_default())
 }
 
-pub(super) fn local_reinspections(db: &Connection, state: &TurnStateId) -> Result<Stored> {
+pub(super) fn local_reinspections(db: &Connection, state: &TurnStateId) -> Result<ShownImages> {
     Ok(one(
         db,
         "SELECT image_reinspections FROM session_turn_state
@@ -83,40 +79,31 @@ pub(super) fn local_reinspections(db: &Connection, state: &TurnStateId) -> Resul
     .unwrap_or_default())
 }
 
-/// The step that showed an image again: a value of `image_reinspections`. A stored value of
-/// another shape belongs to no run.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(default)]
+/// The step that showed an image again: a value of `image_reinspections`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Shown {
-    #[serde(deserialize_with = "foreign::filled")]
-    turn_id: Option<String>,
-    #[serde(deserialize_with = "foreign::filled")]
-    state_id: Option<String>,
-    #[serde(deserialize_with = "foreign::count")]
-    iteration: Option<u64>,
+    turn_id: String,
+    state_id: String,
+    iteration: u64,
     /// The last step that showed it before, while this one is not done.
-    #[serde(
-        deserialize_with = "foreign::maybe",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) previous: Option<Box<Self>>,
 }
 
 impl Shown {
     pub(crate) fn new(turn: &str, state: &TurnStateId, iteration: u64) -> Self {
         Self {
-            turn_id: Some(turn.to_owned()),
-            state_id: Some(state.as_str().to_owned()),
-            iteration: Some(iteration),
+            turn_id: turn.to_owned(),
+            state_id: state.as_str().to_owned(),
+            iteration,
             previous: None,
         }
     }
 
     /// The position of the step, when it is a step of this run.
     pub(crate) fn owned_iteration(&self, turn: &str, state: &TurnStateId) -> Option<u64> {
-        let is_owned = self.turn_id.as_deref() == Some(turn)
-            && self.state_id.as_deref() == Some(state.as_str());
-        self.iteration.filter(|_| is_owned)
+        let is_owned = self.turn_id == turn && self.state_id == state.as_str();
+        is_owned.then_some(self.iteration)
     }
 }
 
@@ -199,8 +186,7 @@ pub(super) fn reinspections(db: &Connection, sid: &str) -> Result<BTreeMap<Strin
             if shown.contains_key(&id) {
                 continue;
             }
-            let (target, iteration) = match resolve_show(db, &foreign::view(&scope), &turn, &state)?
-            {
+            let (target, iteration) = match resolve_show(db, &scope, &turn, &state)? {
                 Show::Done(position) => (&mut shown, position),
                 Show::Pending(position)
                     if pending_position(db, &turn, &state)? == Some(position) =>
@@ -248,8 +234,7 @@ mod tests {
             })
             .unwrap();
         let shown = serde_json::json!({
-            "missing":{"turn_id":turn,"iteration":1},
-            "invalid":{"turn_id":turn,"iteration":2,
+            "invalid":{"turn_id":turn,"state_id":"other","iteration":2,
                 "previous":{"turn_id":turn,"state_id":state,"iteration":1}},
             "other":{"turn_id":turn,"state_id":"other","iteration":2},
             "wrong_turn":{"turn_id":"other","state_id":state,"iteration":1},
@@ -268,50 +253,6 @@ mod tests {
         let actual = store.session_reinspections(&sid).unwrap();
         assert_eq!(actual.len(), 1);
         assert_eq!(actual["previous"], Reinspection::new(turn, 2));
-    }
-
-    #[test]
-    fn a_measurement_of_another_shape_counts_as_none() {
-        let store = SqliteStore::memory().unwrap();
-        let sid = store
-            .session_create(&NewSession {
-                root: "/work".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        let turn = store
-            .turn_create(&NewTurn {
-                session_id: sid.clone(),
-                ..Default::default()
-            })
-            .unwrap();
-        for (saved, tokens) in [
-            (
-                r#"{"latest_measured_input_tokens":7,"hint":"old"}"#,
-                Some(Some(7)),
-            ),
-            ("{}", Some(None)),
-            (r#"{"latest_measured_input_tokens":"many"}"#, None),
-            ("null", None),
-            ("7", None),
-        ] {
-            store
-                .write(|db| {
-                    db.execute(
-                        "UPDATE session_turn_state SET pressure_measurement=?1,pressure_stale=1
-                         WHERE session_turn_soul_id=?2",
-                        [saved, &turn],
-                    )?;
-                    Ok(())
-                })
-                .unwrap();
-            let facts = store.session_pressure(&sid).unwrap();
-            assert!(facts.stale);
-            let read = facts
-                .measurement
-                .map(|found| found.latest_measured_input_tokens);
-            assert_eq!(read, tokens, "{saved}");
-        }
     }
 
     #[test]

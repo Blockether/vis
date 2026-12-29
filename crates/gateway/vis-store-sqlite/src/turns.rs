@@ -7,14 +7,11 @@ use crate::{
     payload, rows, sessions::latest_state, turn_status,
 };
 use rusqlite::{Connection, Row, params};
-use serde::Deserialize;
-use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_contract::{
     content::Block,
     context::Utilization,
     folds::Intent,
-    foreign,
     nullable::Nullable,
     steps::StepStatus,
     turns::{RequestKind, TurnCouncil, TurnCouncilEntry},
@@ -25,7 +22,7 @@ mod facts;
 mod sources;
 #[cfg(test)]
 mod summary_tests;
-pub(crate) use facts::{Shown, pressure_stale};
+pub(crate) use facts::{Shown, ShownImages, pressure_stale};
 
 fn fold_head(db: &Connection, sid: &str) -> Result<FoldHead> {
     Ok((facts::revision(db, sid)?, events::latest(db, sid)?.0))
@@ -160,35 +157,11 @@ fn summary(turns: &[TurnMeta]) -> TurnSummary {
 }
 
 fn request_kind(cells: &mut Cells<'_>) -> rusqlite::Result<RequestKind> {
-    let is_user = cells.text()? == Some(RequestKind::User.wire());
-    Ok(if is_user {
-        RequestKind::User
-    } else {
-        RequestKind::Council
-    })
-}
-
-/// The ID of a turn and its stored answer. `None` when it stored none. An older gateway saved the
-/// text of an ended goal without an ID.
-fn answer(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Vec<Block>>> {
-    let turn = cells.text()?.unwrap_or_default();
-    let mut blocks = cells.json_or(Block::read_all)?;
-    for block in blocks.iter_mut().flatten() {
-        if let Block::Prose { id, .. } = block
-            && id.is_empty()
-        {
-            *id = goal_note_id(turn);
-        }
-    }
-    Ok(blocks)
-}
-
-fn content(cells: &mut Cells<'_>) -> rusqlite::Result<Vec<Block>> {
-    Ok(answer(cells)?.unwrap_or_default())
+    Ok(cells.word(RequestKind::from_wire)?.unwrap_or_default())
 }
 
 fn prior_outcome(cells: &mut Cells<'_>) -> rusqlite::Result<Option<PriorOutcome>> {
-    Ok(cells.text()?.and_then(|text| text.parse().ok()))
+    cells.word(PriorOutcome::from_wire)
 }
 
 const TURN: Columns<Turn> = columns!(Turn {
@@ -205,7 +178,7 @@ const TURN: Columns<Turn> = columns!(Turn {
     output_tokens: "ts.output_tokens",
     output_reasoning_tokens: "ts.output_reasoning_tokens",
     total_cost: "ts.total_cost_usd",
-    content: "q.id,ts.content_json" => content,
+    content: "ts.content_json" => Cells::list,
     error: "ts.error" => Cells::json,
     provider: "ts.llm_root_provider",
     model: "ts.llm_root_model",
@@ -437,7 +410,6 @@ impl SqliteStore {
                 IterationReadOptions {
                     request_health: false,
                 },
-                None,
             )?;
             Ok(turns
                 .into_iter()
@@ -465,7 +437,7 @@ pub(crate) const HISTORY: Columns<TurnHistory> = columns!(TurnHistory {
     user_request: REQUEST,
     status: "ts.status" => turn_status,
     iteration_count: "(SELECT count(*) FROM session_turn_iteration WHERE session_turn_state_id=ts.id)",
-    content: "q.id,ts.content_json" => shown_answer,
+    content: "ts.content_json" => shown_answer,
 } with { turn_pos: 0 });
 pub(crate) const HISTORY_OF_SESSION: Select<TurnHistory> =
     select!(CHAIN => HISTORY, BRANCH, TURN_JOIN, " ", ORDER);
@@ -478,7 +450,8 @@ fn council_author(cells: &mut Cells<'_>) -> rusqlite::Result<Option<(i64, String
 }
 
 fn shown_answer(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Vec<Block>>> {
-    Ok(answer(cells)?.filter(|blocks| !blocks.is_empty()))
+    let blocks: Vec<Block> = cells.list()?;
+    Ok(Some(blocks).filter(|blocks| !blocks.is_empty()))
 }
 
 pub(crate) fn turn_history_on(db: &Connection, id: &str) -> Result<Vec<TurnHistory>> {
@@ -534,7 +507,7 @@ const CHILD: Columns<ChildTurn> = columns!(ChildTurn {
     id: "q.id",
     created_at: "q.created_at",
     status: "ts.status" => turn_status,
-    content: "q.id,ts.content_json" => content,
+    content: "ts.content_json" => Cells::list,
     duration_ms: "ts.duration_ms",
     provider: "ts.llm_root_provider",
     model: "ts.llm_root_model",
@@ -914,19 +887,20 @@ impl TurnStore for SqliteStore {
     ) -> vis_store::Result<bool> {
         self.write_fact(turn, state, |db, _| {
             let mut shown = facts::local_reinspections(db, state)?;
-            let old: Shown = shown.get(attachment).map(foreign::view).unwrap_or_default();
-            if old.owned_iteration(turn, state) == Some(iteration) {
-                return Ok(true);
-            }
             let mut scope = Shown::new(turn, state, iteration);
-            if let facts::Show::Done(previous) = facts::resolve_show(db, &old, turn, state)? {
-                scope.previous = Some(Box::new(Shown::new(turn, state, previous)));
+            if let Some(old) = shown.get(attachment) {
+                if old.owned_iteration(turn, state) == Some(iteration) {
+                    return Ok(true);
+                }
+                if let facts::Show::Done(previous) = facts::resolve_show(db, old, turn, state)? {
+                    scope.previous = Some(Box::new(Shown::new(turn, state, previous)));
+                }
             }
-            shown.insert(attachment.into(), serde_json::json!(scope));
+            shown.insert(attachment.into(), scope);
             crate::execute_cached(
                 db,
                 "UPDATE session_turn_state SET image_reinspections=?2 WHERE id=?1",
-                params![state.as_str(), payload::pack(&Value::Object(shown))?],
+                params![state.as_str(), payload::pack(&shown)?],
             )?;
             Ok(true)
         })

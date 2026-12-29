@@ -22,7 +22,8 @@ fn add_turn(store: &SqliteStore, session: &str) -> String {
     for position in 1..=3 {
         let step = serde_json::json!({"id":format!("{turn}:{position}"),"position":position,
             "revision":1,"status":"running","blocks":[]});
-        let step = PackedStep::new(&StepRecord::read(step).unwrap()).unwrap();
+        let step =
+            PackedStep::new(&StepRecord::from_json(step.to_string().as_bytes()).unwrap()).unwrap();
         assert!(store.step_put(&turn, None, &step).unwrap());
         if position < 3 {
             store

@@ -79,6 +79,7 @@ fn the_facts_of_a_session_cost_a_few_requests() {
         "id": "goal", "objective": "Ship it.", "status": "active", "iteration_budget": null,
         "tokens_used": 0, "time_used_ms": 0, "revision": 1, "version": 1,
         "created_at": 1, "updated_at": 1, "iterations_used": 0,
+        "history": [{"status": "active", "changed_at": 1, "actor": "user", "reason": "goal_set"}],
     }))
     .unwrap();
     assert!(db.session_compare_goal(&sid, 0, &goal, None).unwrap());
@@ -119,9 +120,7 @@ fn a_step_costs_little_more_than_its_text() {
     let options = IterationReadOptions {
         request_health: true,
     };
-    let ids = [turn];
-    let (turns, cost) = second(|| db.turns_iterations(&ids, options, None).unwrap());
-    let steps = turns.values().next().unwrap();
+    let (steps, cost) = second(|| db.turn_iterations(&turn, options).unwrap());
     assert_eq!(steps.len(), STEPS);
     let text: usize = steps
         .iter()
@@ -159,7 +158,8 @@ fn a_step_that_does_not_fit_costs_nothing() {
         let id = format!("{turn}:{position}");
         let step = json!({"id": id, "position": position, "revision": 1, "status": "done",
             "blocks": [{"id": format!("{id}:0"), "index": 0, "status": "done", "stdout": noise(bytes)}]});
-        let step = PackedStep::new(&StepRecord::read(step).unwrap()).unwrap();
+        let step =
+            PackedStep::new(&StepRecord::from_json(step.to_string().as_bytes()).unwrap()).unwrap();
         assert!(db.step_put(&turn, None, &step).unwrap());
     }
     let limit = StepRead::Newest(StepLimit {

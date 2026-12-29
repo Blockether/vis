@@ -528,29 +528,6 @@
         }
       }
     ],
-    "GET /v1/sessions/:sid/activity/:aid/export": [
-      {
-        "request": {
-          "path": "/v1/sessions/d536af21-a8e8-4439-88fb-674b0dae223b/activity/125c554e-a5a2-4939-98cc-f5670c127083/export",
-          "headers": {
-            "x-vis-client-id": "fixture",
-            "x-vis-min-gateway-protocol": "22",
-            "x-vis-protocol": "23"
-          }
-        },
-        "response": {
-          "status": 200,
-          "headers": {
-            "content-disposition": "attachment; filename=\"activity-125c554e-a5a2-4939-98cc-f5670c127083.txt\"",
-            "content-type": "text/plain; charset=utf-8",
-            "x-vis-activity-revision": "2"
-          },
-          "body": {
-            "text": "ACTIVITY\n\nwrite [succeeded] (0ms)\n  Write example"
-          }
-        }
-      }
-    ],
     "GET /v1/sessions/:sid": [
       {
         "request": {

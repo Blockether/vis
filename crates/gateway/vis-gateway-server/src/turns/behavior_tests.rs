@@ -948,11 +948,12 @@ fn a_child_follow_up_stays_on_the_route_it_ran_on() {
         let h = Harness::start(&home, Scripted { script: script.clone(), titles:false },
             "toggles:\n  subagent_models: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n").await;
         let parent = h.session(Some("Parent")).await;
-        let checkpoint = serde_json::to_string(&DelegationCheckpoint::from(vec![text_message(
-            Role::User,
-            "Inherited.",
-        )]))
-        .unwrap();
+        let checkpoint =
+            serde_json::to_string(&DelegationCheckpoint::from_messages(&[text_message(
+                Role::User,
+                "Inherited.",
+            )]))
+            .unwrap();
         let child = child_of(&h, &parent, checkpoint).await;
         script.reply("one");
         let turn = h.submit(&child, json!({"request":"Try."})).await;
@@ -1001,11 +1002,12 @@ fn a_pinned_child_runs_on_its_pin() {
         let h = Harness::start(&home, Scripted { script: script.clone(), titles:false },
             "toggles:\n  subagent_models: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n").await;
         let parent = h.session(Some("Parent")).await;
-        let checkpoint = serde_json::to_string(&DelegationCheckpoint::from(vec![text_message(
-            Role::User,
-            "Inherited.",
-        )]))
-        .unwrap();
+        let checkpoint =
+            serde_json::to_string(&DelegationCheckpoint::from_messages(&[text_message(
+                Role::User,
+                "Inherited.",
+            )]))
+            .unwrap();
         let child = child_of(&h, &parent, checkpoint).await;
         // PATCH /v1/sessions/:sid/model writes this.
         let pin = ModelPref::new("test".into(), "second".into());
@@ -1282,7 +1284,7 @@ fn a_retry_and_a_follow_up_of_a_child_keep_its_spawn_context() {
         )
         .await;
         let parent = h.session(Some("Parent")).await;
-        let checkpoint = serde_json::to_string(&DelegationCheckpoint::from(vec![
+        let checkpoint = serde_json::to_string(&DelegationCheckpoint::from_messages(&[
             text_message(Role::System, "Inherited checkpoint rule."),
             text_message(Role::User, "Inherited checkpoint dialogue."),
         ]))
@@ -1341,7 +1343,7 @@ fn a_child_with_a_malformed_parent_checkpoint_fails_before_the_provider() {
 
 #[test]
 fn a_child_checkpoint_read_error_stops_before_the_provider() {
-    let checkpoint = serde_json::to_string(&DelegationCheckpoint::from(vec![text_message(
+    let checkpoint = serde_json::to_string(&DelegationCheckpoint::from_messages(&[text_message(
         Role::System,
         "Inherited checkpoint rule.",
     )]))

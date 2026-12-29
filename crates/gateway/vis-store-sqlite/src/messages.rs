@@ -75,7 +75,7 @@ pub(crate) fn deliver(
             "UPDATE session_message SET iteration_id=?3,content=?4,display_content=?5,attachments=?6
              WHERE turn_id=?1 AND queued_turn_id=?2 AND iteration_id IS NULL AND content IS NULL",
             params![turn,message.queued_turn_id.as_str(),iteration,message.request,message.display_request,message.attachment_previews.as_ref().map(payload::pack).transpose()?])?==1 { continue; }
-        // A legacy delivery without a receipt has no verified author.
+        // A message without a receipt has no verified author.
         crate::execute_cached(
             db,
             "INSERT INTO session_message(id,turn_id,position,iteration_id,author_kind,content,display_content,attachments,queued_turn_id,created_at)

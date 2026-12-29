@@ -83,11 +83,6 @@ fn check(db: &Connection, sid: &str) -> Result<()> {
             "A managed session tree is not available for snapshot export.",
         ));
     }
-    if has("SELECT 1 FROM activity_history WHERE session_soul_id=?1 LIMIT 1")? {
-        return Err(Error::Invalid(
-            "Activity history is not available for snapshot export.",
-        ));
-    }
     Ok(())
 }
 
@@ -130,7 +125,6 @@ fn files(
         "SELECT a.*,NULL bytes_sha256,
         json_extract(live.value,'$.view_id') view_id,
         json_extract(live.value,'$.invocation_id') live_invocation_id,
-        json_extract(live.value,'$.activity_id') live_activity_id,
         json_extract(transcript.value,'$.text') transcription,
         json_extract(transcript.value,'$.segments') transcription_segments,
         json_extract(transcript.value,'$.status') transcription_status
@@ -170,7 +164,6 @@ fn turn(
     );
     let mut turn = Turn {
         soul: turn_soul(db, id)?,
-        steps: Some(Vec::new()),
         attachments: files(db, id, blobs, limit)?,
         ..Turn::default()
     };
@@ -180,7 +173,7 @@ fn turn(
             iteration_id,
             step: fields_of(record),
         });
-        turn.steps = Some(steps.collect());
+        turn.steps = steps.collect();
         turn.state = Some(one_row(db, RUN, state.as_str())?);
         turn.iterations = all_rows(db, ITERATIONS, state.as_str())?;
     }

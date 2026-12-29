@@ -2,7 +2,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    Older, list,
     model::{At, title},
     types::{Branch, Field, Form, Item, Joined, Json, Kind, Variant, Word, floats, plain},
 };
@@ -262,10 +261,7 @@ impl Printer {
         self.line("\n#[derive(serde::Deserialize)]");
         self.line(&format!("enum {name}Word {{"));
         for variant in variants {
-            let alias = older(name).filter(|older| older.variant == variant.wire);
-            let alias =
-                alias.map_or_else(String::new, |older| format!(", alias = {:?}", older.word));
-            self.line(&format!("    #[serde(rename = {:?}{alias})]", variant.wire));
+            self.line(&format!("    #[serde(rename = {:?})]", variant.wire));
             self.line(&format!("    {},", title(&plain(&variant.wire))));
         }
         self.line("}");
@@ -293,12 +289,6 @@ impl Printer {
             self.rename(field, "    ");
             self.line(&format!("    {}: {kind},", ident(field)));
         }
-        if let Some(older) = older(name) {
-            self.line(&format!(
-                "    {}: Option<{}>,",
-                older.older_field, older.kind
-            ));
-        }
         self.line("}");
     }
 
@@ -322,9 +312,7 @@ impl Printer {
                 let is_mixed = all
                     .iter()
                     .any(|one| one.is_mixed && one.field.name == field.name);
-                let value =
-                    taken_older(name, variant, field).unwrap_or_else(|| taken(field, is_mixed));
-                format!("{}: {value}", ident(field))
+                format!("{}: {}", ident(field), taken(field, is_mixed))
             });
             let values: Vec<String> = values.collect();
             let reader = format!("    fn into_{}(self) ->", plain(&variant.wire));
@@ -588,23 +576,6 @@ fn taken(field: &Field, is_mixed: bool) -> String {
     }
     let arguments = format!("{value},\n                {:?},", field.name);
     format!("crate::open::needed(\n                {arguments}\n            )?")
-}
-
-/// The older variant that `union` also reads.
-fn older(union: &str) -> Option<&'static Older> {
-    list::OLDER.iter().find(|older| older.union == union)
-}
-
-/// A field that an older gateway could store under another name.
-fn taken_older(union: &str, variant: &Variant, field: &Field) -> Option<String> {
-    let older = older(union)?;
-    let is_here = older.variant == variant.wire && older.field == field.name;
-    is_here.then(|| {
-        format!(
-            "crate::open::needed(self.{}.or(self.{}.map(Into::into)), {:?})?",
-            older.field, older.older_field, older.field
-        )
-    })
 }
 
 fn ident(field: &Field) -> String {

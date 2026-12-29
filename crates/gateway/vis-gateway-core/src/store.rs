@@ -5,7 +5,6 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_contract::{
-    activity::Projection,
     agents::{Agent, AgentCreate, AgentMoment, AgentPatch, SpawnedAgent, TeamClock},
     automations::{AutomationRecord, CallbackRecord, DueCallback, Run, RunRecord, RunStatus},
     content::Block,
@@ -319,22 +318,6 @@ pub struct CallRoute {
     pub llm_routing_trace: Option<Vec<Object>>,
 }
 
-/// A complete projection at one Activity revision.
-#[derive(Clone, Debug)]
-pub struct ActivityPage {
-    pub after: i64,
-    pub next_after: Option<i64>,
-    pub revision: i64,
-    pub projection: Projection,
-}
-
-#[derive(Clone, Debug)]
-pub struct ActivityQuery {
-    pub after: i64,
-    pub limit: usize,
-    pub search: Option<String>,
-}
-
 #[derive(Clone, Debug)]
 pub struct ArtifactBytes {
     pub media_type: String,
@@ -513,7 +496,6 @@ pub trait Store: Send + Sync {
         transcript(id: String, query: TranscriptQuery) -> TranscriptPage;
         history(id: String, offset: i64, limit: i64, steps: bool) -> TranscriptPage;
         session_artifacts(id: String) -> Vec<SessionArtifact>;
-        activity_page(id: String, activity: String, query: ActivityQuery) -> Option<ActivityPage>;
         session_child_ids(id: String) -> Vec<String>;
         artifact_bytes(id: String, iteration: String, index: usize) -> Option<ArtifactBytes>;
         artifact_meta(id: String, iteration: String, index: usize) -> Option<StoredFile>;

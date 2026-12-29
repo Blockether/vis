@@ -187,7 +187,7 @@ fn replay_steps(
         let Some(body) = item.content else {
             return Ok(None);
         };
-        let key = item.key.and_then(|key| key.parse::<u64>().ok());
+        let key = item.key.text().and_then(|key| key.parse::<u64>().ok());
         match recover_step(&body) {
             Ok(step) if key == Some(step.position) => steps.push(step),
             _ => return Ok(None),
@@ -670,7 +670,7 @@ mod tests {
                 let state = run_state(&run);
                 let filter = db::AggregateFilter::parked_steps(&run.session_id, &state);
                 let rows = w.db.extension_aggregate_list(&filter)?;
-                let second = rows.into_iter().find(|r| r.key.as_deref() == Some("2"));
+                let second = rows.into_iter().find(|r| r.key.text() == Some("2"));
                 let second = second.unwrap();
                 let mut step: Value = serde_json::from_str(&second.content.unwrap())?;
                 step["position"] = json!(3);
@@ -855,8 +855,8 @@ mod tests {
             "input": [text_message(Role::User,"Shell · p1: running"),normal.clone()],
         }))
         .unwrap();
-        let legacy = recover_step(&json!(step).to_string()).unwrap();
-        assert_eq!(legacy.input[1], normal);
+        let read = recover_step(&json!(step).to_string()).unwrap();
+        assert_eq!(read.input[1], normal);
         step.input[0].parts.mark_context(1);
         let normal = normal.with_kind(vis_llm_providers::canonical::MessageKind::UserRequest);
         step.input[1] = normal.clone();
@@ -867,16 +867,12 @@ mod tests {
             category: None,
         };
         let event = RoutingEvent::refused(&switch);
-        step.routing_trace = vec![event.clone()];
+        step.routing_trace = vec![event];
         let row = replay_text(&mut step).unwrap();
         assert_eq!(step.routing_trace.len(), 1);
         let step = recover_step(&row).unwrap();
         assert_eq!(step.routing_trace, Vec::new());
         let mut row: Value = serde_json::from_str(&row).unwrap();
-        // An older row can have the trace, with events that Vis no longer writes.
-        row["routing_trace"] = json!([{"event/type":"llm.routing/provider-retry"}, event]);
-        let old = recover_step(&row.to_string()).unwrap();
-        assert_eq!(old.routing_trace, [event]);
         row["replay_marks"] = json!([]);
         assert!(recover_step(&row.to_string()).is_err());
         assert_eq!(step.replay(None, None).first(), Some(&normal));

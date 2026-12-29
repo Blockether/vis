@@ -3,9 +3,7 @@
 
 include!("automations_gen.rs");
 
-use crate::open::or_default;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::fmt;
 
 impl Trigger {
@@ -78,7 +76,7 @@ impl RunStatus {
 }
 
 /// What an automation does: `automation_input` with its defaults. The store keeps it as JSON.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Definition {
     pub name: String,
     pub enabled: bool,
@@ -88,30 +86,6 @@ pub struct Definition {
     pub delivery: Delivery,
     pub model: Option<ModelPin>,
     pub deliver_only: bool,
-}
-
-/// The JSON of a stored definition. The name and the state have their own columns.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct StoredDefinition {
-    #[serde(deserialize_with = "or_default")]
-    triggers: Vec<Value>,
-    #[serde(deserialize_with = "or_default")]
-    prompt: String,
-    #[serde(deserialize_with = "or_default")]
-    target: Target,
-    #[serde(deserialize_with = "or_default")]
-    delivery: StoredDelivery,
-    #[serde(deserialize_with = "or_default")]
-    model: Option<ModelPin>,
-    #[serde(deserialize_with = "or_default")]
-    deliver_only: bool,
-}
-
-#[derive(Default, Deserialize)]
-struct StoredDelivery {
-    push: Option<bool>,
-    callback: Option<Callback>,
 }
 
 impl Definition {
@@ -127,31 +101,6 @@ impl Definition {
             delivery: Delivery::default(),
             model: None,
             deliver_only: false,
-        }
-    }
-
-    /// Read a definition that an older gateway stored. A field that does not have the present
-    /// shape gets its default, so that one bad field never hides the automation.
-    #[must_use]
-    pub fn read(stored: Value, name: String, enabled: bool) -> Self {
-        let stored: StoredDefinition = serde_json::from_value(stored).unwrap_or_default();
-        let triggers = stored.triggers.into_iter();
-        Self {
-            enabled,
-            delivery: Delivery {
-                push: stored.delivery.push.unwrap_or(true),
-                callback: stored.delivery.callback,
-            },
-            model: stored.model,
-            deliver_only: stored.deliver_only,
-            ..Self::new(
-                name,
-                triggers
-                    .filter_map(|trigger| serde_json::from_value(trigger).ok())
-                    .collect(),
-                stored.prompt,
-                stored.target,
-            )
         }
     }
 
@@ -297,45 +246,6 @@ only_id! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn a_stored_definition_keeps_each_field_that_fits() {
-        let whole = json!({
-            "name": "Report", "enabled": true,
-            "triggers": [
-                {"kind": "cron", "expression": "@daily", "timezone": "Europe/Warsaw"},
-                {"kind": "webhook", "signature": "standard", "events": [],
-                    "filters": [{"field": "a.b", "equals": null}, {"field": "n", "in": [1, 2.50]}]},
-            ],
-            "prompt": "Report {a}",
-            "target": {"mode": "temporary", "root": "/project"},
-            "delivery": {"push": false, "callback": {"url": "https://a.invalid/"}},
-            "model": {"model": "m"}, "deliver_only": false,
-        });
-        let read = |stored| Definition::read(stored, "Report".into(), true);
-        assert_eq!(json!(read(whole.clone())), whole);
-
-        let mut old = whole.clone();
-        old["triggers"][0] = json!({"kind": "sunrise"});
-        old["target"] = json!({"mode": "moon"});
-        old["delivery"] = json!({"callback": {"url": "https://a.invalid/"}});
-        old.as_object_mut().unwrap().remove("model");
-        let old = read(old);
-        assert_eq!(old.triggers.len(), 1);
-        assert!(old.webhook().is_some());
-        assert_eq!(old.target, Target::default());
-        assert!(old.delivery.push && old.delivery.callback.is_some());
-        assert_eq!((old.prompt.as_str(), old.model), ("Report {a}", None));
-
-        let empty = Definition::new(
-            "Report".into(),
-            Vec::new(),
-            String::new(),
-            Target::default(),
-        );
-        assert_eq!(read(Value::Null), empty);
-    }
 
     #[test]
     fn the_debug_text_of_a_record_has_no_secret() {

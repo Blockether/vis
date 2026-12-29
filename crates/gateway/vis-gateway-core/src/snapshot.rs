@@ -16,7 +16,7 @@ pub mod trajectory;
 pub use atif::decode_atif;
 
 const MAGIC: &[u8] = b"VISSNAP\0";
-const VERSION: i32 = 4;
+const VERSION: i32 = 5;
 const HEADER: usize = 16;
 const MAX_MANIFEST: usize = 16 * 1024 * 1024;
 
@@ -158,7 +158,7 @@ fn invalid(text: &'static str) -> ApiError {
     ApiError::new(400, "session/invalid-snapshot", text).public(text)
 }
 
-/// Verify the VISSNAP v4 frame, digest and expansion limit before restoring rows.
+/// Verify the VISSNAP frame, digest and expansion limit before restoring rows.
 pub fn decode(data: &[u8], limit: usize) -> Result<Tree, ApiError> {
     if data.len() > limit {
         return Err(too_large("The session snapshot exceeds the size limit"));
@@ -354,7 +354,7 @@ impl Redact {
         self.object(&mut turn.soul);
         self.rows(&mut turn.state);
         self.rows(&mut turn.iterations);
-        for step in turn.steps.iter_mut().flatten() {
+        for step in &mut turn.steps {
             if let Some(id) = &mut step.iteration_id {
                 self.clean(id);
             }

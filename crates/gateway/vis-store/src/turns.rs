@@ -12,10 +12,8 @@ use vis_contract::{
 pub enum TurnStatus {
     Running,
     #[default]
-    #[serde(alias = "success")]
     Done,
     Error,
-    #[serde(alias = "cancelled")]
     Interrupted,
 }
 
@@ -61,17 +59,11 @@ impl PriorOutcome {
             Self::Cancelled => "cancelled",
         }
     }
-}
 
-impl std::str::FromStr for PriorOutcome {
-    type Err = Error;
-
-    fn from_str(text: &str) -> Result<Self> {
-        match text {
-            "complete" => Ok(Self::Complete),
-            "cancelled" => Ok(Self::Cancelled),
-            _ => Err(Error::Invalid("Unknown outcome of a run.")),
-        }
+    pub fn from_wire(word: &str) -> Option<Self> {
+        [Self::Complete, Self::Cancelled]
+            .into_iter()
+            .find(|outcome| outcome.as_str() == word)
     }
 }
 
@@ -143,8 +135,7 @@ pub struct FinishTurn {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FoldFacts {
     pub revision: u64,
-    /// `None` is an old record in a form that no gateway reads now.
-    pub intents: Vec<Option<Intent>>,
+    pub intents: Vec<Intent>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -194,7 +185,6 @@ pub struct Turn {
     pub output_tokens: i64,
     pub output_reasoning_tokens: i64,
     pub total_cost: f64,
-    #[serde(deserialize_with = "vis_contract::content::stored")]
     pub content: Vec<Block>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<StepError>,
@@ -309,7 +299,6 @@ pub struct ChildTurn {
     pub id: String,
     pub created_at: i64,
     pub status: TurnStatus,
-    #[serde(deserialize_with = "vis_contract::content::stored")]
     pub content: Vec<Block>,
     pub duration_ms: i64,
     pub provider: Option<String>,

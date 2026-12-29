@@ -16,7 +16,7 @@ const ENTRY: Columns<CouncilEntry> = columns!(CouncilEntry {
     content: "e.content",
     created_at: "e.created_at",
     source: "e.source" => source,
-    source_ref: "e.source_ref" => origin,
+    source_ref: "e.source_ref" => Cells::json,
     title: "e.title",
     reply_to: "e.reply_to",
     reply_required: "e.reply_required" => reply_required,
@@ -64,7 +64,7 @@ const PENDING: Columns<CouncilPending> = columns!(CouncilPending {
     author_session_id: "e.author_sid",
     created_at: "e.created_at",
     source: "e.source" => source,
-    source_ref: "e.source_ref" => origin,
+    source_ref: "e.source_ref" => Cells::json,
     reply_required: "e.reply_required",
     reply_to: "e.reply_to",
     content: "substr(e.content,1,1025)",
@@ -103,11 +103,6 @@ const REQUESTS_OF_TURN: Select<OpenRequest> = select!(
 
 fn source(cells: &mut Cells<'_>) -> rusqlite::Result<CouncilSource> {
     Ok(cells.word(CouncilSource::from_wire)?.unwrap_or_default())
-}
-
-/// An old entry can name its source in another shape. Such an entry has no source.
-fn origin(cells: &mut Cells<'_>) -> rusqlite::Result<Option<CouncilOrigin>> {
-    cells.json_or(|origin| serde_json::from_value(origin).ok())
 }
 
 fn reply_required(cells: &mut Cells<'_>) -> rusqlite::Result<Option<bool>> {

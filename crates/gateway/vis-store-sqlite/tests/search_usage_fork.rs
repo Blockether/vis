@@ -1,12 +1,12 @@
 use serde_json::json;
 use vis_contract::{
-    calls::{CacheWarm, StoredCall},
+    calls::StoredCall,
     content::Block,
     context::Utilization,
     folds::Intent,
     nullable::Nullable,
     steps::StepError,
-    usage::{HealthRoot, StoredHealth},
+    usage::{HealthRoot, SideCall, SideCallTokens, StoredHealth},
 };
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
@@ -42,10 +42,13 @@ fn roots() -> StoredHealth {
         ..StoredHealth::default()
     }
 }
-fn warm(cost_usd: f64) -> CacheWarm {
-    CacheWarm {
+fn warm(cost_usd: f64) -> SideCall {
+    SideCall {
+        created_at: 1,
+        provider: "p".into(),
+        model: "m".into(),
+        tokens: SideCallTokens::new(1, 1),
         cost_usd: Some(cost_usd),
-        ..CacheWarm::default()
     }
 }
 
@@ -144,7 +147,7 @@ fn usage_counts_current_turn_attempts_and_marks_health_stale() {
             request_health: Some(roots()),
             forms: vec![
                 StoredCall {
-                    tool_name: Some("legacy".into()),
+                    tool_name: Some("other".into()),
                     ..StoredCall::default()
                 },
                 StoredCall {
@@ -429,7 +432,7 @@ fn fork_collapses_sparse_retries_at_each_prefix() {
     db.session_delete_tree(&sid).unwrap();
     let folds = FoldFacts {
         revision: 3,
-        intents: vec![Some(kept), Some(replacement)],
+        intents: vec![kept, replacement],
     };
     assert_eq!(db.session_folds(&child).unwrap(), folds);
     assert_eq!(

@@ -1694,7 +1694,7 @@ fn an_open_goal_stays_in_front_of_the_model() {
     run_all(jobs.collect());
 }
 
-/// An older Vis folded the whole turn of an open goal. The context gives its words again, once
+/// A fold can hide the whole turn of an open goal. The context gives its words again, once
 /// in each turn. A new status does not repeat them.
 #[tokio::test]
 async fn a_goal_that_an_old_fold_hides_is_in_the_context() {

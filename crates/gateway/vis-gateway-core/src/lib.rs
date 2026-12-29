@@ -11,7 +11,6 @@
     )
 )]
 
-pub mod activity;
 #[cfg(test)]
 mod admission_tests;
 pub mod agents;

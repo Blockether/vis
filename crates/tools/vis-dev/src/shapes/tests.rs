@@ -852,7 +852,6 @@ const OPEN: &[(&str, &[&str])] = &[
     (
         "Schema gap: the gateway knows this shape, but the schema says only `object`.",
         &[
-            "gateway.json/$defs/activity_page",
             "gateway.json/$defs/app_list/properties/views/items",
             "gateway.json/$defs/app_view/oneOf/0/properties/view",
             "gateway.json/$defs/step_error/properties/data",

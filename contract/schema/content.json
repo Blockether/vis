@@ -238,38 +238,6 @@
             },
             "request_id": {
               "type": "string"
-            },
-            "log_id": {
-              "type": "string",
-              "description": "Only in a turn of an earlier Vis."
-            },
-            "body": {
-              "type": "string",
-              "description": "Only in a turn of an earlier Vis."
-            },
-            "attempts": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "provider": {
-                    "type": "string"
-                  },
-                  "model": {
-                    "type": "string"
-                  },
-                  "status": {
-                    "type": [
-                      "integer",
-                      "string"
-                    ]
-                  },
-                  "reason": {
-                    "type": "string"
-                  }
-                }
-              },
-              "description": "Only in a turn of an earlier Vis."
             }
           },
           "required": [

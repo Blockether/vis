@@ -1,7 +1,7 @@
 //! What a request with the login of a person can reach.
 use std::sync::Arc;
 use vis_contract::{
-    automations::{AutomationRecord, Definition},
+    automations::{AutomationRecord, Definition, Target, Trigger},
     routes::ROUTES,
 };
 use vis_gateway_core::{
@@ -102,13 +102,11 @@ impl Store for ProjectStore {
 
     fn automation_get(&self, id: String) -> StoreFuture<'_, Option<AutomationRecord>> {
         Box::pin(async move {
-            let definition = Definition::read(
-                serde_json::json!({
-                    "prompt": "Check", "target": {"mode": "new"},
-                    "triggers": [{"kind": "every", "seconds": 60}]
-                }),
+            let definition = Definition::new(
                 "Check".into(),
-                true,
+                vec![Trigger::Every { seconds: 60 }],
+                "Check".into(),
+                Target::default(),
             );
             Ok(Some(AutomationRecord::new(id, definition, 0)))
         })

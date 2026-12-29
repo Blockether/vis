@@ -164,7 +164,7 @@ fn sparse_facts_follow_turn_order_across_retries_and_forks() {
         db.session_folds(&sid).unwrap(),
         FoldFacts {
             revision: 1,
-            intents: vec![Some(intent("first"))]
+            intents: vec![intent("first")]
         }
     );
     assert!(db.save_pressure(&next, &run, &measurement).unwrap());
@@ -226,10 +226,10 @@ fn fold_cas_uses_the_current_branch_and_rejects_running_siblings() {
     let right = turn(&db, &sid, "Right");
     let run = db.turn_states(&right).unwrap()[0].state_id.clone();
     let intents = || db.session_folds(&sid).unwrap().intents;
-    assert_eq!(intents(), [Some(intent("base"))]);
+    assert_eq!(intents(), [intent("base")]);
     let saved = db.append_fold(&right, &run, head, &[0], &intent("right"));
     assert!(saved.unwrap().is_some());
-    assert_eq!(intents(), [Some(intent("right"))]);
+    assert_eq!(intents(), [intent("right")]);
     drop(external);
     drop(db);
     std::fs::remove_dir_all(dir).unwrap();
@@ -662,19 +662,14 @@ fn display_forms_health_and_prose() {
     let options = IterationReadOptions {
         request_health: false,
     };
-    let shown = db
-        .turns_iterations(std::slice::from_ref(&id), options, None)
-        .unwrap();
-    assert!(shown[&id].iter().all(|i| i.request_health.is_none()));
+    let shown = db.turn_iterations(&id, options).unwrap();
+    assert!(shown.iter().all(|i| i.request_health.is_none()));
     assert_eq!(
         db.iterations_exact(&[first.clone(), "missing".into()], options)
             .unwrap()[&first],
-        shown[&id][0]
+        shown[0]
     );
-    assert_eq!(
-        db.session_transcript(&sid).unwrap()[0].iterations,
-        shown[&id]
-    );
+    assert_eq!(db.session_transcript(&sid).unwrap()[0].iterations, shown);
 }
 
 #[test]
@@ -760,7 +755,7 @@ fn running_step(turn: &str, position: i64, revision: i64) -> serde_json::Value {
         "blocks":[
             {"id":format!("{id}:0"),"index":0,"status":"done","stdout":"a"},
             {"id":format!("{id}:1"),"index":1,"status":"running","started_at":5}],
-        "waiting":[{"id":format!("{id}:2"),"index":2,"code":"ls()","tool_call_id":"b"}]})
+        "waiting":[{"id":format!("{id}:2"),"index":2,"status":"running","code":"ls()","tool_call_id":"b"}]})
 }
 
 fn never_ran(step: &serde_json::Value, status: &str) {
@@ -773,7 +768,7 @@ fn never_ran(step: &serde_json::Value, status: &str) {
 }
 
 fn packed(step: &serde_json::Value) -> PackedStep {
-    PackedStep::new(&StepRecord::read(step.clone()).unwrap()).unwrap()
+    PackedStep::new(&StepRecord::from_json(step.to_string().as_bytes()).unwrap()).unwrap()
 }
 
 fn stored_steps(db: &SqliteStore, turn: &str) -> Vec<serde_json::Value> {
@@ -876,8 +871,8 @@ fn a_packed_step_counts_with_all_of_its_bytes() {
     assert_eq!(read(256 * 1024), [true, true, true]);
 }
 
-/// The limit counts what a client gets. An earlier Vis stored more than it shows, and a Polish
-/// letter is longer in the answer than in the store.
+/// The limit counts what a client gets. The store can hold more than that, and a Polish letter is
+/// longer in the answer than in the store.
 #[test]
 fn the_limit_counts_the_step_that_is_shown() {
     let db = SqliteStore::memory().unwrap();

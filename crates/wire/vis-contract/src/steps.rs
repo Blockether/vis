@@ -3,11 +3,7 @@
 
 include!("steps_gen.rs");
 
-use crate::{
-    event::StepTextField,
-    open::{fitting, take_rows},
-};
-use serde_json::Value;
+use crate::event::StepTextField;
 
 /// One file of a session with the turn that made it: `session_artifact_row` in `gateway.json`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -112,46 +108,6 @@ impl Step {
             block.id = crate::ids::BlockId::at(&self.id, block.index);
         }
     }
-
-    /// Read the JSON of a stored step. Only a step of an older shape goes through `read`.
-    pub fn from_json(text: &[u8]) -> serde_json::Result<Option<Self>> {
-        if let Ok(step) = serde_json::from_slice(text) {
-            return Ok(Some(step));
-        }
-        serde_json::from_slice(text).map(Self::read)
-    }
-
-    /// Read a step that an older gateway stored. A field that does not have the present shape
-    /// is left out, so that one bad field never hides the step.
-    #[must_use]
-    pub fn read(value: Value) -> Option<Self> {
-        if let Ok(step) = <Self as serde::Deserialize>::deserialize(&value) {
-            return Some(step);
-        }
-        let Value::Object(mut fields) = value else {
-            return None;
-        };
-        let blocks = take_rows(&mut fields, "blocks").unwrap_or_default();
-        Some(Self {
-            blocks: blocks.iter().filter_map(StepBlock::read).collect(),
-            ..fitting(&fields)?
-        })
-    }
-}
-
-impl StepBlock {
-    /// Read a block that an older gateway stored, as `Step::read`.
-    fn read(value: &Value) -> Option<Self> {
-        fitting(value.as_object()?)
-    }
-}
-
-impl StepUserInput {
-    /// Read a message that an older gateway stored, as `Step::read`.
-    #[must_use]
-    pub fn read(value: &Value) -> Option<Self> {
-        fitting(value.as_object()?)
-    }
 }
 
 /// A step as the store keeps it.
@@ -175,48 +131,24 @@ impl From<Step> for StepRecord {
 }
 
 impl StepRecord {
-    /// Read the JSON of a stored record. Only a record of an older shape goes through `read`.
-    pub fn from_json(text: &[u8]) -> serde_json::Result<Option<Self>> {
-        #[derive(Default, serde::Deserialize)]
+    /// Read the JSON of a stored record.
+    ///
+    /// # Errors
+    /// The text is not a step.
+    pub fn from_json(text: &[u8]) -> serde_json::Result<Self> {
+        #[derive(serde::Deserialize)]
         struct Rest {
             #[serde(default)]
             waiting: Vec<StepBlock>,
         }
-        if let Ok(step) = serde_json::from_slice::<Step>(text) {
-            // `close` turns each waiting call into a block.
-            let rest = if step.status == StepStatus::Running {
-                serde_json::from_slice(text)
-            } else {
-                Ok(Rest::default())
-            };
-            if let Ok(Rest { waiting }) = rest {
-                return Ok(Some(Self { step, waiting }));
-            }
-        }
-        serde_json::from_slice(text).map(Self::read)
-    }
-
-    /// Read a stored record, as `Step::read`.
-    #[must_use]
-    pub fn read(mut value: Value) -> Option<Self> {
-        let waiting = value.get_mut("waiting").map(Value::take);
-        let calls = match waiting {
-            Some(Value::Array(calls)) => calls,
-            _ => Vec::new(),
+        let step: Step = serde_json::from_slice(text)?;
+        // `close` turns each waiting call into a block.
+        let waiting = if step.status == StepStatus::Running {
+            serde_json::from_slice::<Rest>(text)?.waiting
+        } else {
+            Vec::new()
         };
-        Some(Self {
-            step: Step::read(value)?,
-            waiting: calls
-                .into_iter()
-                .filter_map(|mut call| {
-                    // Older rows name no state for a call that did not start.
-                    call.as_object_mut()?
-                        .entry("status")
-                        .or_insert_with(|| StepStatus::Cancelled.wire().into());
-                    StepBlock::read(&call)
-                })
-                .collect(),
-        })
+        Ok(Self { step, waiting })
     }
 
     /// Close the step with `status`. A block that still runs takes the same state. A call of the

@@ -3,7 +3,6 @@
 
 include!("activity_gen.rs");
 
-use crate::open::Any;
 use serde::{
     Deserialize, Deserializer,
     de::{SeqAccess, Visitor},
@@ -106,23 +105,6 @@ impl Counts {
     }
 }
 
-/// A stored history of rows, without the rows.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HistoryRecord {
-    pub state: State,
-    pub counts: Counts,
-    pub revision: i64,
-}
-
-/// A stored row with the identity and the state of its database columns.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RowRecord {
-    pub id: String,
-    pub sequence: i64,
-    pub state: State,
-    pub value: Any,
-}
-
 impl Projection {
     /// The view of `rows`: how many there are of each state, and the state of them together.
     /// `None` without rows.
@@ -138,7 +120,11 @@ impl Projection {
         } else {
             counts.state()
         };
-        (!rows.is_empty()).then(|| Self::new(state, counts, rows))
+        (!rows.is_empty()).then_some(Self {
+            state,
+            counts,
+            rows,
+        })
     }
 }
 
@@ -170,53 +156,5 @@ impl Row {
             presentation: None,
             handle_id: None,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{calls::StoredCall, steps::Step};
-    use serde_json::{Value, json};
-
-    /// Transcripts of version 1.10 have these blocks. Without the older shape a command would lose
-    /// its whole Activity.
-    #[test]
-    fn a_stored_terminal_reads_as_a_shell_block() {
-        let row = |block: Value| {
-            json!({"state":"succeeded","counts":{"running":0,"succeeded":1,"failed":0,"cancelled":0},
-                "rows":[{"id":"call-1","sequence":1,"operation":"bash","presenter":"shell",
-                "signal":"external","state":"succeeded","summary":"make","resources":[],"evidence":[],
-                "presentation":{"headline":"make","summary":"","content":[block]}}]})
-        };
-        let old = row(
-            json!({"type":"terminal","command":["make"],"exit":2,"lines":[
-            {"text":"a","stream":"stdout"},{"text":"","stream":"stdout"},
-            {"text":"bad","stream":"stderr"},{"text":"b","stream":"stdout"}]}),
-        );
-        let new = row(json!({"type":"shell","command":["make"],"exit":2,"output":[
-            {"stream":"stdout","text":"a\n"},{"stream":"stderr","text":"bad"},
-            {"stream":"stdout","text":"b"}]}));
-
-        let calls = json!([{"src":"make","activity":old}]).to_string();
-        let calls = StoredCall::read_all(calls.as_bytes()).unwrap();
-        assert_eq!(json!(calls[0].activity), new);
-
-        let step = json!({"id":"t:1","position":1,"revision":1,"status":"done","blocks":[
-            {"id":"t:1:0","index":0,"status":"done","activity":old}]});
-        let step = Step::from_json(step.to_string().as_bytes())
-            .unwrap()
-            .unwrap();
-        assert_eq!(json!(step.blocks[0].activity), new);
-    }
-
-    #[test]
-    fn a_stored_terminal_without_output_has_no_parts() {
-        let block = json!({"type":"terminal","command":["make"],"lines":[]});
-        let block = Content::deserialize(&block).unwrap();
-        assert_eq!(
-            json!(block),
-            json!({"type":"shell","command":["make"],"output":[]})
-        );
     }
 }

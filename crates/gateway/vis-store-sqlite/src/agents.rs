@@ -3,7 +3,7 @@ use crate::sql;
 use crate::types::*;
 use crate::{Result, SqliteStore, new_id, now_ms, one, rows};
 use rusqlite::{Connection, params, types::ValueRef};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::BTreeMap;
 use vis_contract::{
     agents::{
@@ -104,9 +104,8 @@ fn outcome(cells: &mut Cells<'_>) -> rusqlite::Result<Option<AgentOutcome>> {
     cells.word(AgentOutcome::from_wire)
 }
 
-/// The column has no check, so an old row can hold any text. Such a row has no role.
 fn role(cells: &mut Cells<'_>) -> rusqlite::Result<Option<AgentRole>> {
-    Ok(cells.text()?.and_then(AgentRole::from_wire))
+    cells.word(AgentRole::from_wire)
 }
 
 fn agent_ref(cells: &mut Cells<'_>) -> rusqlite::Result<Option<AgentRef>> {
@@ -131,26 +130,6 @@ fn checkpoint(cells: &mut Cells<'_>) -> rusqlite::Result<Option<String>> {
         return Ok(None);
     }
     cells.unpack_text(cell)
-}
-
-fn compact_checkpoint(db: &Connection, id: i64, project: fn(&str) -> Option<String>) -> Result<()> {
-    let legacy = crate::value(
-        db,
-        "SELECT checkpoint FROM session_agent WHERE rowid=?1",
-        [id],
-        |r| r.get::<_, String>(0),
-    )?;
-    let Some(projected) = project(&legacy) else {
-        // Leave unreadable legacy values untouched rather than destroying data.
-        return Ok(());
-    };
-    let packed = encode_checkpoint(&projected)?;
-    crate::execute_cached(
-        db,
-        "UPDATE session_agent SET checkpoint=?2 WHERE rowid=?1",
-        params![id, packed],
-    )?;
-    Ok(())
 }
 
 fn busy_started_at(status: AgentStatus, start: Option<u64>, end: Option<u64>) -> Option<u64> {
@@ -398,34 +377,6 @@ impl AgentStore for SqliteStore {
         })
     }
 
-    fn maintain_agent_checkpoints(
-        &self,
-        cursor: &mut i64,
-        project: fn(&str) -> Option<String>,
-    ) -> vis_store::Result<bool> {
-        // Scan a small page and decode at most one large checkpoint per idle tick.
-        const ROWS: usize = 32;
-        let batch = self.try_write_maintenance(|db| {
-            let page = rows(
-                db,
-                "SELECT rowid,typeof(checkpoint)='text'
-                 FROM session_agent WHERE rowid>?1 ORDER BY rowid LIMIT ?2",
-                params![*cursor, ROWS],
-                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
-            )?;
-            if let Some(&(id, _)) = page.iter().find(|row| row.1) {
-                compact_checkpoint(db, id, project)?;
-                return Ok((id, true));
-            }
-            Ok((page.last().map_or(*cursor, |r| r.0), page.len() == ROWS))
-        })?;
-        let Some((next, more)) = batch else {
-            return Ok(true);
-        };
-        *cursor = next;
-        Ok(more)
-    }
-
     fn agent_update(&self, sid: &str, patch: &AgentPatch) -> vis_store::Result<Option<AgentRow>> {
         if *patch == AgentPatch::default() {
             return self.agent_info(sid);
@@ -564,7 +515,7 @@ impl AgentStore for SqliteStore {
                 r.get::<_, Option<String>>(0)
             })?;
             let content = text.flatten().map(|text| serde_json::from_str(&text));
-            Ok(content.transpose()?.and_then(Block::read_all))
+            Ok(content.transpose()?)
         })
     }
 }
@@ -609,18 +560,12 @@ const TIMELINE_STEP: Columns<TimelineStep> = columns!(TimelineStep {
     created_at: "created_at",
     finished_at: "finished_at",
     note: "llm_assistant_prose",
-    published: "council_publications" => published,
+    published: "council_publications" => Cells::list,
 });
 const STEPS_OF_TURN: Select<TimelineStep> = select!(
     TIMELINE_STEP,
     "FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position"
 );
-
-/// A publication without an entry is left out.
-fn published(cells: &mut Cells<'_>) -> rusqlite::Result<Vec<Published>> {
-    let entries = cells.rows_or(|entry| Published::deserialize(entry).ok())?;
-    Ok(entries.unwrap_or_default())
-}
 
 #[cfg(test)]
 mod tests {
@@ -745,65 +690,6 @@ mod tests {
         assert_eq!(
             db.agent_checkpoint(&child).unwrap(),
             Some(checkpoint.to_string())
-        );
-    }
-
-    #[test]
-    fn legacy_checkpoint_batch_preserves_retries_and_pending_agents() {
-        let (db, leader, child, _) = sessions();
-        const LEGACY: &str = r#"["rules","large parent history"]"#;
-        let mut ids = vec![child];
-        for _ in 1..10 {
-            let id = db
-                .session_create(&NewSession {
-                    root: "/work".into(),
-                    ..Default::default()
-                })
-                .unwrap();
-            db.write(|sql| {
-                sql.execute("INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,title,depth,inherited_turns,spawn_key,spawn_fingerprint,checkpoint,status,created_at)
-                VALUES(?1,?2,?2,'team','check','Check',1,0,?1,'f',?3,'completed',1)", params![id, leader, LEGACY])?;
-                Ok(())
-            }).unwrap();
-            ids.push(id);
-        }
-        db.write(|sql| {
-            sql.execute(
-                "UPDATE session_agent SET checkpoint=?2 WHERE session_id=?1",
-                params![ids[0], LEGACY],
-            )?;
-            sql.execute(
-                "UPDATE session_agent SET resumed_at=2 WHERE session_id=?1",
-                [&ids[1]],
-            )?;
-            Ok(())
-        })
-        .unwrap();
-        let project = |text: &str| (text == LEGACY).then(|| r#"["rules"]"#.to_owned());
-        let mut cursor = 0;
-        db.write(|_| {
-            assert!(db.maintain_agent_checkpoints(&mut cursor, project)?);
-            assert_eq!(cursor, 0);
-            Ok(())
-        })
-        .unwrap();
-        assert!(db.maintain_agent_checkpoints(&mut cursor, project).unwrap());
-        assert_eq!(
-            db.agent_checkpoint(&ids[0]).unwrap(),
-            Some(r#"["rules"]"#.into())
-        );
-        assert_eq!(db.agent_checkpoint(&ids[1]).unwrap(), Some(LEGACY.into()));
-        assert_eq!(db.agent_checkpoint(&ids[9]).unwrap(), Some(LEGACY.into()));
-        // Restarting the scan skips already migrated payloads rather than projecting twice.
-        cursor = 0;
-        while db.maintain_agent_checkpoints(&mut cursor, project).unwrap() {}
-        assert_eq!(
-            db.agent_claim_iteration(&ids[9]).unwrap(),
-            AgentClaim::Granted
-        );
-        assert_eq!(
-            db.agent_checkpoint(&ids[9]).unwrap(),
-            Some(r#"["rules"]"#.into())
         );
     }
 
@@ -1019,7 +905,7 @@ mod tests {
         }
     }
 
-    /// Only a changed table can hold such a status or outcome: a CHECK refuses it.
+    /// A CHECK refuses such a status or outcome, so only a changed table can hold one.
     #[test]
     fn a_word_outside_the_contract_is_no_panic() {
         let (db, leader, child, _) = sessions();
@@ -1034,9 +920,8 @@ mod tests {
             })
             .unwrap();
         };
-        set("role", "explorer");
-        assert_eq!(db.agent_info(&child).unwrap().unwrap().role, None);
         for (column, wrong, right) in [
+            ("role", "explorer", "implement"),
             ("status", "held", "queued"),
             ("outcome", "unknown", "passed"),
             ("runs", r#"[{"start":1,"end":2,"status":"held"}]"#, "[]"),

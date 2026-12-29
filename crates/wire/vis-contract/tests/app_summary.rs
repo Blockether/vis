@@ -18,7 +18,7 @@ fn app(nodes: usize) -> LiveView {
         "is_reconnectable":true,"is_archived":true,"is_closed":false,"channel_ids":["web"],
         "nodes":vec![thread;nodes],"shortcuts":[{"key":"a"}],"header":["n"],"agent_note":"Open.",
         "submissions":[],"log":[],"timeout_ms":0,"seq":2,"created_at":3});
-    let view = LiveView::read(app.clone()).unwrap();
+    let view = serde_json::from_value::<LiveView>(app.clone()).unwrap();
     assert_eq!(json!(view), app);
     view
 }

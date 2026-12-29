@@ -256,14 +256,7 @@ fn validate_intent(intent: &Intent) -> Result<(), FoldError> {
     Ok(())
 }
 
-fn ledger(saved: Vec<Option<Intent>>) -> Result<Vec<Intent>, FoldError> {
-    let intents: Option<Vec<Intent>> = saved.into_iter().collect();
-    let intents = intents.ok_or_else(|| {
-        refusal(
-            "vis/fold-legacy-ledger",
-            "The saved fold selections use a format this gateway cannot project.",
-        )
-    })?;
+fn ledger(intents: Vec<Intent>) -> Result<Vec<Intent>, FoldError> {
     intents.iter().try_for_each(validate_intent)?;
     Ok(intents)
 }
@@ -728,8 +721,6 @@ mod tests {
     #[test]
     fn saved_fold_scope_must_name_a_canonical_completed_step() {
         assert!(ledger(Vec::new()).unwrap().is_empty());
-        let old_form = ledger(vec![Some(Intent::default()), None]).unwrap_err();
-        assert_eq!(old_form.code, "vis/fold-legacy-ledger");
         for scope in ["oops", "t0/i1", "t1/i0", "t01/i1", "t2/i3", "t3/i1"] {
             let intent = Intent {
                 issued_turn: 2,
@@ -737,7 +728,7 @@ mod tests {
                 scopes: [scope.into()].into(),
                 ..Intent::default()
             };
-            assert!(ledger(vec![Some(intent)]).is_err(), "{scope}");
+            assert!(ledger(vec![intent]).is_err(), "{scope}");
         }
     }
 
@@ -1178,7 +1169,7 @@ mod tests {
                 .unwrap();
         assert_eq!(reply, "folded t1");
         let saved = db.session_folds(&sid).unwrap();
-        let intent = saved.intents[0].as_ref().unwrap();
+        let intent = &saved.intents[0];
         assert_eq!(intent.gist.as_deref(), Some("Settled summary"));
         assert_eq!(intent.issued_iteration, Some(1));
         let pressure = db.session_pressure(&sid).unwrap();

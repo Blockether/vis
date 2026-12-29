@@ -8,10 +8,11 @@ use std::{
     },
 };
 use vis_contract::{
-    calls::{SavedActivity, SavedHistory, StoredCall},
+    activity::{Projection, Row, Signal},
+    calls::StoredCall,
     nullable::Nullable,
     provider::{RouterFleet, RouterProvider},
-    steps::{StepLimit, StepRead, StepRecord},
+    steps::{Step, StepLimit, StepRecord},
     turns::AttachmentAudience,
 };
 use vis_gateway_core::{
@@ -34,6 +35,22 @@ mod council_scope;
 mod member;
 mod session_facts;
 mod session_scope;
+
+/// A step as the store keeps it.
+pub(super) fn packed(step: &Value) -> db::Result<db::PackedStep> {
+    let step = StepRecord::from_json(step.to_string().as_bytes()).unwrap();
+    db::PackedStep::new(&step)
+}
+
+/// The closed step at `position` of `turn` with these other fields.
+fn shown(turn: &str, position: u64, fields: &Value) -> Value {
+    let mut step = json!({"id": format!("{turn}:{position}"), "position": position, "revision": 1,
+        "status": "done", "blocks": []});
+    for (key, value) in fields.as_object().unwrap() {
+        step[key] = value.clone();
+    }
+    step
+}
 
 #[test]
 fn full_disk_explains_how_to_retry() {
@@ -622,6 +639,10 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
     let settled = old.clone();
     store
         .call(move |w| {
+            let block = json!({"id": format!("{settled}:1:0"), "index": 0, "status": "done",
+                "code": "read()", "stdout": stored_excerpt});
+            let step = packed(&shown(&settled, 1, &json!({"blocks": [block]})))?;
+            assert!(w.db.step_put(&settled, None, &step)?);
             let stored =
                 w.db.turn_iterations(&settled, db::IterationReadOptions::default())?;
             assert_eq!(stored[0].forms[0].stdout, Some(stored_excerpt));
@@ -1166,11 +1187,9 @@ async fn m1_schema_answers_and_store_writes() {
     )
     .await;
     assert_eq!(fork_turns["turns"].as_array().unwrap().len(), 1);
-    // A flat checkpoint from an older runtime must not block a transcript fork.
     let state_dir = home.0.join("runtime-state");
-    std::fs::create_dir(&state_dir).unwrap();
-    let checkpoint = state_dir.join(sid);
-    std::fs::write(&checkpoint, b"saved runtime state").unwrap();
+    let checkpoint = state_dir.join(sid).with_extension("peer");
+    std::fs::create_dir_all(&checkpoint).unwrap();
     let transcript_fork = call(
         &g,
         "POST",
@@ -1191,7 +1210,7 @@ async fn m1_schema_answers_and_store_writes() {
         None,
     )
     .await;
-    assert_eq!(std::fs::read(&checkpoint).unwrap(), b"saved runtime state");
+    assert!(checkpoint.exists());
     call(
         &g,
         "DELETE",
@@ -1260,9 +1279,6 @@ async fn m1_schema_answers_and_store_writes() {
     )
     .await;
     assert_eq!(absent["scattered_session_ids"], json!([sid]));
-    let history = checkpoint.with_extension("history");
-    std::fs::create_dir(&history).unwrap();
-    std::fs::write(history.join("catalog.json"), b"saved state catalog").unwrap();
     call(
         &g,
         "POST",
@@ -1273,9 +1289,7 @@ async fn m1_schema_answers_and_store_writes() {
     )
     .await;
     assert!(checkpoint.exists());
-    assert!(history.join("catalog.json").exists());
     call(&g, "DELETE", &path, Value::Null, 204, None).await;
-    assert!(!history.exists(), "Delete kept session checkpoint history.");
     assert!(!checkpoint.exists());
     call(&g, "DELETE", &path, Value::Null, 204, None).await;
     let gone = call(&g, "GET", &path, Value::Null, 404, None).await;
@@ -1338,8 +1352,8 @@ async fn m1_schema_answers_and_store_writes() {
     )
     .await;
     let member_id = member["id"].as_str().unwrap();
-    let member_history = state_dir.join(member_id).with_extension("history");
-    std::fs::create_dir(&member_history).unwrap();
+    let member_checkpoint = state_dir.join(member_id).with_extension("peer");
+    std::fs::create_dir(&member_checkpoint).unwrap();
     let removed = call(
         &g,
         "DELETE",
@@ -1350,7 +1364,7 @@ async fn m1_schema_answers_and_store_writes() {
     )
     .await;
     assert_eq!(removed["deleted_session_ids"], json!([member_id]));
-    assert!(!member_history.exists());
+    assert!(!member_checkpoint.exists());
     drop(g);
     drop(store);
     worker.join().unwrap();
@@ -1820,25 +1834,6 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
     assert_eq!(context["session_vc"], json!({"kind":"none"}));
     let (turn, iid) = store
         .call(move |w| {
-            let history = "00000000-0000-4000-8000-000000000033";
-            w.db.activity_apply(
-                &sid,
-                history,
-                &db::ActivityEdge {
-                    id: "receipt",
-                    sequence: 1,
-                    phase: db::ActivityPhase::Start,
-                    owner: db::ActivityOwner::default(),
-                },
-                &mut |_| {
-                    Ok(json!({
-                        "operation": "cat",
-                        "presenter": "observation",
-                        "classification": "observation",
-                        "summary": "A visible receipt",
-                    }))
-                },
-            )?;
             let image = |filename: &str, audience: AttachmentAudience| db::NewAttachment {
                 media_type: "image/png".into(),
                 base64: Some("AQID".into()),
@@ -1852,21 +1847,39 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
                 attachments: vec![image("request.png", AttachmentAudience::Both)],
                 ..Default::default()
             })?;
+            let receipt = Row {
+                id: "cat".into(),
+                ..Row::quiet(
+                    "cat".into(),
+                    Signal::Observation,
+                    "A visible receipt".into(),
+                )
+            };
+            for (position, step) in (1..).zip([
+                json!({"thinking": "First"}),
+                json!({"assistant_prose": "I will read it.", "attachments": [], "blocks": [{
+                    "id": format!("{turn}:2:0"), "index": 0, "status": "failed", "code": "read()",
+                    "tool_call_id": "call-1", "error": "Test refusal",
+                    "activity": Projection::of(vec![receipt]),
+                }]}),
+            ]) {
+                let step = packed(&shown(&turn, position, &step))?;
+                assert!(w.db.step_put(&turn, None, &step)?);
+            }
             w.db.iteration_append(&db::NewIteration {
                 turn_id: turn.clone(),
+                step_position: Some(1),
                 thinking: Some("First".into()),
                 ..Default::default()
             })?;
             let iid = w.db.iteration_append(&db::NewIteration {
                 turn_id: turn.clone(),
+                step_position: Some(2),
                 forms: vec![StoredCall {
                     src: Some("read()".into()),
                     tool_name: Some("read".into()),
                     tool_call_id: Some("call-1".into()),
                     error: Some("Test refusal".into()),
-                    saved_activity: Some(SavedActivity {
-                        history: SavedHistory { id: history.into() },
-                    }),
                     ..StoredCall::default()
                 }],
                 assistant_prose: Some("I will read it.".into()),
@@ -2433,164 +2446,6 @@ toggles: {provider_fallback: true}
     worker.join().unwrap();
 }
 
-#[tokio::test]
-async fn activity_pages_are_scoped_and_export_never_mixes_revisions() {
-    use std::future::poll_fn;
-
-    let home = Shadow::new();
-    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
-    assert_eq!(opened.await.unwrap(), Ok(()));
-    let store = Arc::new(store);
-    let g = Gateway::with_services(
-        Config::default(),
-        Ports {
-            clock: Arc::new(ManualClock::new(1_750_000_000_000)),
-            random: Arc::new(CountedIds::default()),
-            spawner: Arc::new(InlineSpawner),
-        },
-        Readiness::Ready,
-        Services {
-            store: store.clone(),
-            routing: Arc::new(TestRouting),
-            ..Default::default()
-        },
-    );
-    let session = call(
-        &g,
-        "POST",
-        "/v1/sessions",
-        json!({}),
-        201,
-        Some("session_created"),
-    )
-    .await;
-    let sid = session["id"].as_str().unwrap().to_owned();
-    let aid = "00000000-0000-4000-8000-000000000033";
-    let path = format!("/v1/sessions/{sid}/activity/{aid}");
-    let put = |sequence, text: &'static str| {
-        let sid = sid.clone();
-        store.call(move |w| {
-            w.db.activity_apply(
-                &sid,
-                aid,
-                &db::ActivityEdge {
-                    id: &format!("opaque-{sequence}"),
-                    sequence,
-                    phase: db::ActivityPhase::Start,
-                    owner: db::ActivityOwner::default(),
-                },
-                &mut |_| {
-                    Ok(json!({
-                        "operation": "cat",
-                        "presenter": "observation",
-                        "classification": "observation",
-                        "summary": text,
-                        "private": "hidden-adapter-field",
-                    }))
-                },
-            )
-        })
-    };
-    for i in 1..=33 {
-        put(
-            i,
-            if i == 33 {
-                "Final receipt"
-            } else {
-                "Earlier receipt"
-            },
-        )
-        .await
-        .unwrap();
-    }
-    let first = call(
-        &g,
-        "GET",
-        &format!("{path}?limit=2"),
-        Value::Null,
-        200,
-        None,
-    )
-    .await;
-    assert_schema("activity", "projection", &first);
-    assert_eq!(first["history"]["next_after"], 2);
-    assert_eq!(first["history"]["total"], 33);
-    assert_eq!(first["rows"][0]["fallback"]["headline"], "Reading");
-    assert!(first["rows"][0].get("private").is_none());
-    let found = call(
-        &g,
-        "GET",
-        &format!("{path}?q=FiNaL"),
-        Value::Null,
-        200,
-        None,
-    )
-    .await;
-    assert_eq!(found["rows"][0]["sequence"], 33);
-    let missing = call(
-        &g,
-        "GET",
-        &format!("{path}?q=opaque"),
-        Value::Null,
-        200,
-        None,
-    )
-    .await;
-    assert_eq!(missing["rows"], json!([]));
-    let wrong = format!("/v1/sessions/{aid}/activity/{aid}");
-    call(&g, "GET", &wrong, Value::Null, 404, None).await;
-    call(
-        &g,
-        "GET",
-        &format!("{path}?limit=33"),
-        Value::Null,
-        400,
-        None,
-    )
-    .await;
-    call(
-        &g,
-        "GET",
-        &format!("{path}?revision=32"),
-        Value::Null,
-        409,
-        None,
-    )
-    .await;
-
-    let export = format!("{path}/export");
-    let stable = g.handle(request("GET", &export, Value::Null)).await;
-    assert_eq!(stable.status, 200);
-    assert_eq!(stable.headers.get("x-vis-activity-revision"), Some("33"));
-    let Body::Stream(mut chunks) = stable.body else {
-        panic!("expected a stream");
-    };
-    let head = poll_fn(|cx| chunks.as_mut().poll_next(cx)).await.unwrap();
-    assert!(head.starts_with(b"ACTIVITY\n\ncat [running]\n  Earlier receipt"));
-    let tail = poll_fn(|cx| chunks.as_mut().poll_next(cx)).await.unwrap();
-    assert_eq!(tail, b"\n\ncat [running]\n  Final receipt");
-    assert!(poll_fn(|cx| chunks.as_mut().poll_next(cx)).await.is_none());
-
-    drop(chunks);
-    let changed = g.handle(request("GET", &export, Value::Null)).await;
-    let Body::Stream(mut chunks) = changed.body else {
-        panic!("expected a stream");
-    };
-    assert!(poll_fn(|cx| chunks.as_mut().poll_next(cx)).await.is_some());
-    put(34, "New receipt").await.unwrap();
-    let tail = poll_fn(|cx| chunks.as_mut().poll_next(cx)).await.unwrap();
-    assert!(
-        String::from_utf8(tail)
-            .unwrap()
-            .contains("INCOMPLETE EXPORT")
-    );
-    assert!(poll_fn(|cx| chunks.as_mut().poll_next(cx)).await.is_none());
-    drop(chunks);
-    drop(g);
-    drop(store);
-    worker.join().unwrap();
-}
-
 // The SDK input route. Use the native Store for scope checks.
 #[tokio::test]
 async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
@@ -2822,7 +2677,7 @@ async fn view_records_remain_in_their_scope_after_native_store_restart() {
     assert_schema("view", "live_view", &view);
     let row = ViewRecord {
         owner: Owner::Extension("build".into()),
-        view: vis_contract::view::LiveView::read(view).unwrap(),
+        view: serde_json::from_value(view).unwrap(),
         result: None,
         reload: None,
         logs: BTreeMap::new(),
@@ -3726,6 +3581,10 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
         .await
         .unwrap();
     assert!(saved);
+    let step = packed(&shown(&turn_id, 1, &json!({}))).unwrap();
+    let settled = turn_id.clone();
+    let put = store.call(move |w| w.db.step_put(&settled, None, &step));
+    assert!(put.await.unwrap());
     let files = db::logs::routing_files(&home.0.join("logs"), &sid);
     assert_eq!(files.len(), 1);
     let line: Value =
@@ -3793,102 +3652,10 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     worker.join().unwrap();
 }
 
-/// An earlier Vis saved only the model calls of a turn.
-#[tokio::test]
-async fn old_rows_read_as_steps_with_revision_1_and_their_stored_state() {
-    let home = Shadow::new();
-    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
-    opened.await.unwrap().unwrap();
-    let (sid, turn) = store
-        .call(|w| {
-            let sid = w.db.session_create(&db::NewSession {
-                root: "/work".into(),
-                ..Default::default()
-            })?;
-            let turn = w.db.turn_create(&db::NewTurn {
-                session_id: sid.clone(),
-                ..Default::default()
-            })?;
-            for call in [
-                db::NewIteration {
-                    thinking: Some("Look.".into()),
-                    assistant_prose: Some("I will read it.".into()),
-                    forms: vec![
-                        StoredCall {
-                            src: Some("read()".into()),
-                            tool_name: Some("py".into()),
-                            tool_call_id: Some("a".into()),
-                            scope: Some("t1/i1/f1".into()),
-                            stdout: Some("text".into()),
-                            model_text: Some("for the model".into()),
-                            duration_ms: Some(7),
-                            ..StoredCall::default()
-                        },
-                        StoredCall {
-                            src: Some("fail()".into()),
-                            tool_name: Some("py".into()),
-                            tool_call_id: Some("b".into()),
-                            error: Some("No file.".into()),
-                            ..StoredCall::default()
-                        },
-                    ],
-                    ..Default::default()
-                },
-                db::NewIteration {
-                    error: Some(vis_contract::steps::StepError::new("Provider stopped.")),
-                    ..Default::default()
-                },
-            ] {
-                w.db.iteration_append(&db::NewIteration {
-                    turn_id: turn.clone(),
-                    ..call
-                })?;
-            }
-            Ok((sid, turn))
-        })
-        .await
-        .unwrap();
-    let read = StepRead::All;
-    let found = store.turn_steps(sid, turn.clone(), read).await;
-    let found = found.unwrap().unwrap();
-    let (revisions, steps) = (found.revisions, json!(found.steps));
-    assert_schema(
-        "gateway",
-        "turn_steps",
-        &json!({"turn_id":turn,"revisions":revisions,"steps":steps}),
-    );
-    assert_eq!(
-        json!(revisions),
-        json!([
-            {"id":format!("{turn}:1"),"position":1,"revision":1,"status":"done"},
-            {"id":format!("{turn}:2"),"position":2,"revision":1,"status":"failed"}
-        ])
-    );
-    assert_eq!(steps[0]["thinking"], "Look.");
-    assert_eq!(steps[0]["assistant_prose"], "I will read it.");
-    assert_eq!(
-        steps[0]["blocks"],
-        json!([
-            {"id":format!("{turn}:1:0"),"index":0,"status":"done","scope":"t1/i1/f1",
-                "tool_call_id":"a","duration_ms":7,"code":"read()","stdout":"text"},
-            {"id":format!("{turn}:1:1"),"index":1,"status":"failed","tool_call_id":"b",
-                "code":"fail()","error":"No file."}
-        ])
-    );
-    drop(store);
-    worker.join().unwrap();
-}
-
 // The gateway owns the run of each step. The trace and the transcript carry it, so a
 // client never groups steps by a rule of its own.
 #[tokio::test]
 async fn the_trace_and_the_transcript_carry_the_run_of_each_step() {
-    use vis_engine::{
-        driver::{Record, Run},
-        transcript::{Step, text_message},
-    };
-    use vis_llm_providers::canonical::Role;
-
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     assert_eq!(opened.await.unwrap(), Ok(()));
@@ -3918,65 +3685,35 @@ async fn the_trace_and_the_transcript_carry_the_run_of_each_step() {
     .await;
     let sid = created["id"].as_str().unwrap().to_owned();
     let owner = sid.clone();
-    let (turn_id, run_id) = store
+    let turn_id = store
         .call(move |w| {
             let turn = w.db.turn_create(&db::NewTurn {
                 session_id: owner,
                 user_request: Some("Retry until it works".into()),
                 ..Default::default()
             })?;
-            let state = w.db.turn_states(&turn)?.pop().unwrap().state_id;
-            Ok((turn, state))
+            let error = json!({"error": {"message": "The step failed."}});
+            let steps = [
+                &error,
+                &error,
+                &json!({}),
+                &json!({"assistant_prose": "It works now."}),
+                &json!({}),
+            ];
+            let mut steps: Vec<Step> = (1..)
+                .zip(steps)
+                .map(|(position, step)| {
+                    serde_json::from_value(shown(&turn, position, step)).unwrap()
+                })
+                .collect();
+            vis_gateway_core::trace_run::assign(&mut steps);
+            for step in steps {
+                assert!(w.db.step_put(&turn, None, &db::PackedStep::new(&step.into())?)?);
+            }
+            Ok(turn)
         })
         .await
         .unwrap();
-    let step = |position: u64, error: Option<&str>, prose: Option<&str>| Step {
-        position,
-        turn_position: Some(1),
-        result_delta: None,
-        duration_ms: None,
-        model_duration_ms: None,
-        no_output_text: None,
-        assistant: text_message(Role::Assistant, ""),
-        generated_images: vec![],
-        assistant_prose: prose.map(Into::into),
-        forms: vec![],
-        usage: None,
-        selected_route: None,
-        model_fallback: None,
-        routing_trace: vec![],
-        account: None,
-        input: vec![],
-        follow_up: vec![],
-        answer: None,
-        presentation: None,
-        error: error.map(Into::into),
-    };
-    for record in [
-        step(1, Some("Provider timeout."), None),
-        step(2, Some("Provider timeout."), None),
-        step(3, None, None),
-        step(4, None, Some("It works now.")),
-        step(5, None, None),
-    ] {
-        let run = Run {
-            session_id: sid.clone(),
-            turn_id: turn_id.clone(),
-            run_id: run_id.to_string(),
-        };
-        let (saved, _, _) = store
-            .turn_record(
-                run.into(),
-                Record::Step(Box::new(record)),
-                None,
-                None,
-                None,
-                None,
-            )
-            .await
-            .unwrap();
-        assert!(saved);
-    }
     let expected = json!([
         {"head": 1, "kind": "error", "error": {"message": "The step failed."}},
         {"head": 1, "kind": "error", "error": {"message": "The step failed."}},
@@ -4139,7 +3876,7 @@ async fn utilization_uses_latest_measured_input_and_preserves_cache_details() {
                     25,
                     json!({"model_input_limit":100,"budget_tokens":90,"prompt_cache":cache}),
                 ),
-                (0, json!({"cache-warms":[{"cost-usd":0.01}]})),
+                (0, json!({"cache_warms":[{"cost_usd":0.01,"created_at":1,"provider":"p","model":"m","tokens":{"input":1,"output":1}}]})),
             ] {
                 w.db.iteration_append(&db::NewIteration {
                     turn_id: turn.clone(),
@@ -4166,7 +3903,6 @@ async fn utilization_uses_latest_measured_input_and_preserves_cache_details() {
     worker.join().unwrap();
 }
 
-/// The usage answer had the keys `created-at` and `cost-usd` of the stored row.
 #[tokio::test]
 async fn usage_answers_an_emergency_summary_with_the_keys_of_the_wire() {
     let home = Shadow::new();
@@ -4183,8 +3919,7 @@ async fn usage_answers_an_emergency_summary_with_the_keys_of_the_wire() {
                 session_id: sid.clone(),
                 ..Default::default()
             })?;
-            // The text that databases have.
-            let health = r#"{"model_input_limit":100,"emergency_summaries":[{"cost-usd":0.0015,"created-at":7,"model":"m","provider":"p","tokens":{"input":400,"output":20}}]}"#;
+            let health = r#"{"model_input_limit":100,"emergency_summaries":[{"cost_usd":0.0015,"created_at":7,"model":"m","provider":"p","tokens":{"input":400,"output":20}}]}"#;
             w.db.iteration_append(&db::NewIteration {
                 turn_id,
                 tokens: Some(db::Tokens {
@@ -4622,10 +4357,8 @@ async fn pages_of_long_turns_join_without_a_gap() {
                     ..Default::default()
                 })?;
                 for (position, size) in (1_u64..).zip(steps) {
-                    let step = json!({"id": format!("{turn}:{position}"), "position": position,
-                        "revision": 1, "status": "done", "blocks": [],
-                        "thinking": "12345678".repeat(size * 128)});
-                    let step = db::PackedStep::new(&StepRecord::read(step).unwrap())?;
+                    let step = json!({"thinking": "12345678".repeat(size * 128)});
+                    let step = packed(&shown(&turn, position, &step))?;
                     assert!(w.db.step_put(&turn, None, &step)?);
                 }
                 ids.push(turn);

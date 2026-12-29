@@ -184,7 +184,7 @@ impl Goal {
         }
         Ok(Self(SessionGoal {
             id,
-            history: Some(vec![transition(Status::Active, now, Reason::GoalSet)]),
+            history: vec![transition(Status::Active, now, Reason::GoalSet)],
             objective: objective.into(),
             status: Status::Active,
             iteration_budget: budget,
@@ -200,11 +200,11 @@ impl Goal {
 
     /// The last status change. A goal of an old version can have none.
     pub fn last_change(&self) -> Option<&Transition> {
-        self.history.as_ref()?.last()
+        self.history.last()
     }
 
     pub fn last_change_mut(&mut self) -> Option<&mut Transition> {
-        self.history.as_mut()?.last_mut()
+        self.history.last_mut()
     }
 
     pub fn reached(&self) -> bool {
@@ -393,7 +393,7 @@ impl Goal {
             g.status = status;
             g.version += u64::from(reason != Reason::IterationLimit);
             // Bound the session snapshot carried by list and stream responses.
-            let history = g.history.get_or_insert_default();
+            let history = &mut g.history;
             history.push(transition(status, now, reason));
             history.drain(..history.len().saturating_sub(128));
         })

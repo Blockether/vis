@@ -92,7 +92,7 @@ pub(super) fn load(
     while first > 0 && query.page_bytes.is_none_or(|most| bytes <= most) {
         let from = first.saturating_sub(TURNS_AT_ONCE);
         let part = ids.get(from..first).unwrap_or_default();
-        let found = steps::load(db, sid, part, &turns, &authors, &read)?;
+        let found = steps::load(db, part, &authors, &read)?;
         // Only a page with more turns needs the size of these.
         if from > 0 {
             let shown = found.values().flat_map(|turn| &turn.steps);
@@ -211,9 +211,7 @@ fn transcript_turn(mut turn: db::Turn, authors: db::MessageAuthors) -> Transcrip
         db::TurnStatus::Interrupted if is_cancelled => TranscriptTurnStatus::Cancelled,
         db::TurnStatus::Interrupted => TranscriptTurnStatus::Interrupted,
     };
-    // An old row of a stopped gateway also names a cancel.
     let outcome = turn.prior_outcome;
-    let outcome = outcome.filter(|_| status != TranscriptTurnStatus::Interrupted);
     TranscriptTurn {
         request: turn_request(&turn),
         turn_id: turn.meta.id.into(),
@@ -270,7 +268,7 @@ pub(super) fn history(
     let mut counts = db.turns_block_counts(&ids)?;
     let mut authors = db.message_authors(sid, &ids)?;
     let mut steps = if with_steps {
-        steps::load(db, sid, &ids, &turns, &authors, &StepRead::All)?
+        steps::load(db, &ids, &authors, &StepRead::All)?
     } else {
         BTreeMap::new()
     };

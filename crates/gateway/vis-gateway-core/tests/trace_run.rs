@@ -1,8 +1,8 @@
 //! The run rule against `contract/fixtures/trace-runs.json`.
 
 use serde_json::{Value, json};
-use vis_contract::steps::{Step, StepError};
-use vis_gateway_core::trace_run::{assign, stamp_turn_error};
+use vis_contract::steps::Step;
+use vis_gateway_core::trace_run::assign;
 
 /// A step of the fixture names only the fields that the rule reads.
 fn step(at: usize, fields: &Value) -> Step {
@@ -44,21 +44,4 @@ fn saved_steps_get_the_fixture_runs() {
         let runs: Vec<_> = steps.iter().map(|step| json!(step.run)).collect();
         assert_eq!(&Value::Array(runs), &case["runs"], "{}", case["name"]);
     }
-}
-
-#[test]
-fn the_last_failed_step_of_a_failed_turn_shows_the_turn_error() {
-    let error = StepError::new("Provider request timed out (300000ms).");
-    let mut turn = steps(&json!([
-        {"status": "done", "assistant_prose": "x"},
-        {"status": "failed"},
-    ]));
-    stamp_turn_error(&mut turn, Some(error.clone()));
-    assign(&mut turn);
-    assert_eq!(turn[1].run.as_ref().unwrap().error, Some(error.clone()));
-    assert!(turn[0].error.is_none());
-    // A step that already has its own error keeps it.
-    let mut turn = steps(&json!([{"status": "failed", "error": {"message": "own"}}]));
-    stamp_turn_error(&mut turn, Some(error));
-    assert_eq!(turn[0].error, Some(StepError::new("own")));
 }

@@ -451,7 +451,7 @@ fn message_label(message: &Message) -> &'static str {
             MessageKind::RulesUpdate => "Changed instructions",
         };
     }
-    // Older rows have only wire roles and structured parts, not trusted text markers.
+    // A message without a kind has only its wire role and parts.
     match message.role {
         Role::System | Role::Developer => "System instructions",
         Role::Assistant

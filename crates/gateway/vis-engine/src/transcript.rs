@@ -185,25 +185,17 @@ pub struct Step {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_fallback: Option<ModelFallback>,
     // The routing log keeps the trace. A saved step has none.
-    #[serde(
-        default,
-        deserialize_with = "vis_contract::open::fitting_rows",
-        skip_serializing_if = "Vec::is_empty"
-    )]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub routing_trace: Vec<RoutingEvent>,
     /// Vis account id the step ran on; None is the provider's primary account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
     pub input: Vec<Message>,
     pub follow_up: Vec<Message>,
-    #[serde(default, deserialize_with = "vis_contract::open::or_default")]
+    #[serde(default)]
     pub answer: Option<Vec<Block>>,
     /// A typed presentation selected by the policy, not the final answer itself.
-    #[serde(
-        default,
-        deserialize_with = "vis_contract::open::or_default",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub presentation: Option<Vec<Block>>,
     pub error: Option<String>,
 }
@@ -1034,7 +1026,7 @@ mod tests {
             serde_json::to_string(&messages).unwrap()
         };
         let one = std::slice::from_ref(&intent);
-        // Old rows and calls through a helper have no evidence.
+        // A call through a helper has no evidence.
         let told = "folded t3/i1";
         let whole = |sent: &str| sent.contains("fold_session") && !sent.contains(told);
         assert!(whole(&replay(&step, one)));

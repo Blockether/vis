@@ -44,7 +44,7 @@ pub struct ExtensionSignalOwner<'a> {
     pub name: &'a str,
     pub peer: &'a str,
     pub session: Option<&'a str>,
-    /// Legacy peers omit this field and close streams when the connection ends.
+    /// Without a call, the streams stay open until the connection ends.
     pub call: Option<&'a str>,
     /// When present, a set or dropped signal makes the stream immediately inactive.
     pub closed: Option<WeakSignal>,
@@ -62,8 +62,8 @@ pub enum SignalReply {
 
 impl Gateway {
     /// Serve a package worker's signal operation. The host, not the payload,
-    /// supplies the scope and the worker's active call. A legacy peer uses None
-    /// for the call and keeps its subscriptions until the connection ends.
+    /// supplies the scope and the worker's active call. Without a call, a
+    /// subscription stays until the connection ends.
     pub async fn extension_signal(
         &self,
         caller: ExtensionSignalOwner<'_>,

@@ -42,8 +42,8 @@ const COST: &str = "coalesce(sum(i.cost_usd),0) + (
     SELECT coalesce(sum(max(0,s.total_cost_usd
         - (SELECT coalesce(sum(step.cost_usd),0) FROM session_turn_iteration step
            WHERE step.session_turn_state_id=s.id)
-        - (SELECT coalesce(sum(json_extract(w.value,'$.cost-usd')),0)
-           FROM session_turn_iteration step CROSS JOIN json_each(step.request_health,'$.cache-warms') w
+        - (SELECT coalesce(sum(json_extract(w.value,'$.cost_usd')),0)
+           FROM session_turn_iteration step CROSS JOIN json_each(step.request_health,'$.cache_warms') w
            WHERE step.session_turn_state_id=s.id))),0)
     FROM eligible e JOIN session_turn_state s ON s.id=e.id
     WHERE s.status IN ('interrupted','error') AND s.total_cost_usd>0)";
@@ -327,10 +327,7 @@ impl UsageStore for SqliteStore {
 mod tests {
     use super::*;
     use rusqlite::StatementStatus::VmStep;
-    use vis_contract::{
-        calls::CacheWarm,
-        usage::{HealthRoot, SideCall, SideCallTokens},
-    };
+    use vis_contract::usage::{HealthRoot, SideCall, SideCallTokens};
 
     #[test]
     fn failed_turn_keeps_request_details_and_excludes_warms_from_cost() {
@@ -348,6 +345,13 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
+        let warm = SideCall {
+            created_at: 42,
+            provider: "p".into(),
+            model: "m".into(),
+            tokens: SideCallTokens::new(0, 0),
+            cost_usd: Some(0.125),
+        };
         store
             .iteration_append(&NewIteration {
                 turn_id: turn.clone(),
@@ -358,13 +362,7 @@ mod tests {
                 cost_usd: Some(0.25),
                 request_health: Some(StoredHealth {
                     roots: Some(vec![HealthRoot::new("/linked".into())]),
-                    cache_warms: vec![CacheWarm {
-                        created_at: Some(42),
-                        model: Some("m".into()),
-                        provider: Some("p".into()),
-                        cost_usd: Some(0.125),
-                        ..CacheWarm::default()
-                    }],
+                    cache_warms: vec![warm.clone()],
                     ..StoredHealth::default()
                 }),
                 ..Default::default()
@@ -383,13 +381,6 @@ mod tests {
         assert!((usage.cost_usd - 0.75).abs() < f64::EPSILON);
         let health = usage.health.unwrap();
         assert_eq!(health.roots, Some(vec![HealthRoot::new("/linked".into())]));
-        let warm = SideCall {
-            created_at: 42,
-            provider: "p".into(),
-            model: "m".into(),
-            tokens: SideCallTokens::new(0, 0),
-            cost_usd: Some(0.125),
-        };
         assert_eq!(health.cache_warms, Some(vec![warm]));
     }
 

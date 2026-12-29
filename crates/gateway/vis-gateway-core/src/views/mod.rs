@@ -46,7 +46,7 @@ use answer::Archived;
 pub(crate) use answer::Listed;
 use delivery::{Desk, Reader};
 use ops::Op;
-use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -61,7 +61,6 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     event::{self, Payload, ViewClosed, ViewClosedLive, ViewPatched, ViewPatchedKind},
     nullable::Nullable,
-    open::or_default,
     view::{
         LivePatch, LiveResult, LiveView, Placement, Submission, ViewEnding, ViewEvent,
         ViewEventKind, ViewEvents, ViewOpened, ViewPicture, ViewReadiness, ViewState, ViewStatus,
@@ -113,24 +112,12 @@ impl Owner {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ViewRecord {
     pub owner: Owner,
-    #[serde(deserialize_with = "stored_view")]
     pub view: LiveView,
-    #[serde(default, deserialize_with = "stored_result")]
     pub result: Option<ViewEnding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reload: Option<String>,
-    #[serde(default, deserialize_with = "or_default")]
+    #[serde(default)]
     pub logs: logs::Logs,
-}
-
-fn stored_view<'de, D: Deserializer<'de>>(row: D) -> Result<LiveView, D::Error> {
-    LiveView::read(Value::deserialize(row)?).ok_or_else(|| D::Error::custom("not a View"))
-}
-
-/// A result that does not fit still says that the view is closed.
-fn stored_result<'de, D: Deserializer<'de>>(row: D) -> Result<Option<ViewEnding>, D::Error> {
-    let result = Option::<Value>::deserialize(row)?.map(serde_json::from_value);
-    Ok(result.map(|ending| ending.unwrap_or_else(|_| ViewEnding::Text("closed".into()))))
 }
 
 #[derive(Clone, Debug)]

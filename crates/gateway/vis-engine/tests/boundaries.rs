@@ -509,15 +509,11 @@ fn a_cleared_goal_is_told_to_the_model_in_one_turn() {
 /// wire breaks this test, the goals of all sessions need a migration.
 #[test]
 fn a_stored_goal_reads_and_writes_the_same_json() {
-    let old = r#"{"id":"g","objective":"Build","status":"active","iteration_budget":null,"tokens_used":7,"time_used_ms":9,"revision":2,"version":1,"created_at":100,"updated_at":200,"iterations_used":3}"#;
-    let new = r#"{"id":"g","objective":"Build","status":"paused","history":[{"status":"active","changed_at":100,"actor":"user","reason":"goal_set"},{"status":"paused","changed_at":200,"actor":"gateway","reason":"turn_failed","turn_id":"t1"}],"iteration_budget":5,"tokens_used":7,"time_used_ms":9,"revision":2,"version":1,"created_at":100,"updated_at":200,"iterations_used":3}"#;
-    for stored in [old, new] {
-        let goal: Goal = serde_json::from_str(stored).unwrap();
-        assert_eq!(serde_json::to_string(&goal).unwrap(), stored);
-        assert_eq!(goal.id, "g");
-        assert_eq!((goal.revision, goal.iterations_used), (2, 3));
-    }
-    let goal: Goal = serde_json::from_str(new).unwrap();
+    let stored = r#"{"id":"g","objective":"Build","status":"paused","history":[{"status":"active","changed_at":100,"actor":"user","reason":"goal_set"},{"status":"paused","changed_at":200,"actor":"gateway","reason":"turn_failed","turn_id":"t1"}],"iteration_budget":5,"tokens_used":7,"time_used_ms":9,"revision":2,"version":1,"created_at":100,"updated_at":200,"iterations_used":3}"#;
+    let goal: Goal = serde_json::from_str(stored).unwrap();
+    assert_eq!(serde_json::to_string(&goal).unwrap(), stored);
+    assert_eq!(goal.id, "g");
+    assert_eq!((goal.revision, goal.iterations_used), (2, 3));
     let last = goal.last_change().unwrap();
     assert_eq!(last.reason, goal::Reason::TurnFailed);
 }
@@ -525,18 +521,13 @@ fn a_stored_goal_reads_and_writes_the_same_json() {
 #[test]
 fn goal_history_preserves_known_causes_and_bounds_the_snapshot() {
     let first = Goal::replace(None, "g".into(), "Build", None, 100).unwrap();
-    let mut legacy = json!(first);
-    legacy.as_object_mut().unwrap().remove("history");
-    let old: Goal = serde_json::from_value(legacy.clone()).unwrap();
-    assert_eq!(old.last_change(), None);
-    assert_eq!(json!(old), legacy, "an old goal stays as it is");
-    let mut row = old
-        .pause_on_failure(&old, TurnSettledStatus::Failed, 200)
+    let mut row = first
+        .pause_on_failure(&first, TurnSettledStatus::Failed, 200)
         .unwrap();
-    let history = row.history.as_deref().unwrap();
-    assert_eq!(history.len(), 1);
-    assert_eq!(history[0].reason, goal::Reason::TurnFailed);
-    assert_eq!(history[0].actor, goal::Actor::Gateway);
+    let history = &row.history;
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[1].reason, goal::Reason::TurnFailed);
+    assert_eq!(history[1].actor, goal::Actor::Gateway);
     for now in 201..=332 {
         let next = if row.status == Status::Paused {
             row.resume(now)
@@ -545,7 +536,7 @@ fn goal_history_preserves_known_causes_and_bounds_the_snapshot() {
         };
         row = next.unwrap().unwrap();
     }
-    let history = row.history.as_deref().unwrap();
+    let history = &row.history;
     assert_eq!(history.len(), 128);
     assert_eq!(history[0].changed_at, 205);
     assert_eq!(history[127].changed_at, 332);

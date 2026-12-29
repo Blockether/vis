@@ -21,7 +21,6 @@ pub const CONTEXT_CACHE_SESSIONS: usize = 1_000;
 mod error;
 mod port;
 
-mod activity;
 mod agents;
 mod aggregates;
 mod attachments;
@@ -45,7 +44,6 @@ mod usage;
 pub mod conformance;
 pub mod logs;
 
-pub use activity::*;
 pub use agents::*;
 pub use aggregates::*;
 pub use attachments::*;

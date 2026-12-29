@@ -276,7 +276,7 @@ fn claim_on(db: &Connection, turn: &NewTurn, at: i64) -> Result<(String, TurnRun
     Ok((id, claim))
 }
 
-/// A private checkpoint must not decode as a legacy auto-resume request.
+/// The request of a private turn holds only its text.
 #[cfg(feature = "authority")]
 #[derive(Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]

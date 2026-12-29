@@ -3,23 +3,7 @@
 
 include!("view_gen.rs");
 
-use crate::open::{fitting, take_rows};
-
 impl LiveView {
-    /// Reads a stored view. A field that does not fit is left out, but not one that each view has.
-    /// The nodes move, so no tree is copied.
-    #[must_use]
-    pub fn read(row: serde_json::Value) -> Option<Self> {
-        let serde_json::Value::Object(mut fields) = row else {
-            return None;
-        };
-        let nodes = take_rows(&mut fields, "nodes")?;
-        Some(Self {
-            nodes,
-            ..fitting(&fields)?
-        })
-    }
-
     /// An app keeps its state after its owner stops.
     #[must_use]
     pub fn is_app(&self) -> bool {

@@ -4,10 +4,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use vis_contract::{
     foreign,
-    open::{fitting_rows, or_default},
+    open::or_default,
     turns::{
         AttachmentPreview, RequestFile, TurnComment, TurnDelivery, TurnEditAction, TurnFeatures,
-        features,
     },
 };
 
@@ -32,13 +31,9 @@ pub struct Submission {
     pub model: Option<String>,
     pub reasoning_default: Value,
     pub extra_body: Option<Map<String, Value>>,
-    #[serde(deserialize_with = "features")]
     pub turn_features: Option<TurnFeatures>,
     pub attachments: Vec<RequestFile>,
-    #[serde(
-        deserialize_with = "fitting_rows",
-        skip_serializing_if = "Vec::is_empty"
-    )]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<TurnComment>,
     pub display_request: Option<String>,
     /// The root of this turn when it is not the session root. Only the gateway
@@ -334,9 +329,9 @@ mod tests {
         );
     }
 
-    /// A client can send any feature. The queue and the checkpoints keep the old ones as text.
+    /// The queue and the checkpoints keep a message as text.
     #[test]
-    fn a_feature_that_does_not_fit_counts_as_absent() {
+    fn the_features_of_a_message_have_their_shape() {
         let read = |features: &str| {
             let body = format!(r#"{{"request":"run","turn_features":{features}}}"#);
             Submission::read(serde_json::from_str(&body).unwrap())
@@ -360,19 +355,12 @@ mod tests {
         let row = json!(stored).to_string();
         assert_eq!(serde_json::from_str::<Submission>(&row).unwrap(), stored);
 
-        let odd = r#"{"n":18446744073709551615,"a":{"b":[null]},"retry":"no",
-            "thinking_display":7,"prefer_providers":["p"]}"#;
-        let features = TurnFeatures {
-            prefer_providers: Some(vec!["p".into()]),
-            ..TurnFeatures::default()
-        };
-        assert_eq!(read(odd).unwrap().turn_features, Some(features));
         assert_eq!(read("null").unwrap().turn_features, None);
         assert_eq!(
             read("{}").unwrap().turn_features,
             Some(TurnFeatures::default())
         );
-        for body in ["[]", "1", "true", r#""retry""#] {
+        for body in ["1", "true", r#""retry""#, r#"{"retry":"no"}"#] {
             assert_eq!(refusal(read(body)), "invalid request");
         }
     }
@@ -395,15 +383,17 @@ mod tests {
     }
 
     #[test]
-    fn a_comment_of_another_shape_does_not_stop_a_message() {
+    fn a_message_keeps_its_comments() {
         let comment = json!({"view_id":"v","node_id":"n","thread_id":"t"});
-        let body = json!({"request":"run","comments":[1, comment, {"view_id":"v"}]});
+        let body = json!({"request":"run","comments":[comment]});
         let message = Submission::read(body).unwrap();
         assert_eq!(json!(message.comments), json!([comment]));
         assert_eq!(
             serde_json::from_value::<Submission>(json!(message)).unwrap(),
             message
         );
+        let odd = json!({"request":"run","comments":[comment, {"view_id":"v"}]});
+        assert_eq!(refusal(Submission::read(odd)), "invalid request");
     }
 
     #[test]

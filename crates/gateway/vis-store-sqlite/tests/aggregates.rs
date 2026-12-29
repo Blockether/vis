@@ -21,7 +21,7 @@ fn a_put_replaces_the_row_of_the_same_key_and_scope() {
         ..AggregateFilter::of(kind)
     };
     let created = db.extension_aggregate_get(&f).unwrap().unwrap();
-    assert_eq!(created.key.as_deref(), f.key);
+    assert_eq!(created.key.text(), f.key);
     assert_eq!(
         created.content.as_deref(),
         Some(r#"{"a":true,"nested":{"b":[1,2.5,null]}}"#)

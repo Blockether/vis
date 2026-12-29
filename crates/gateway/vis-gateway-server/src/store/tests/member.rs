@@ -1138,10 +1138,8 @@ async fn a_member_reads_only_own_projects_and_sessions() {
                         user_request: Some("Stored question".into()),
                         ..Default::default()
                     })?;
-                    w.db.iteration_append(&db::NewIteration {
-                        turn_id: turn.clone(),
-                        ..Default::default()
-                    })?;
+                    let step = packed(&shown(&turn, 1, &json!({})))?;
+                    assert!(w.db.step_put(&turn, None, &step)?);
                     Ok::<_, db::Error>(turn)
                 })
                 .collect::<Result<Vec<_>, _>>()

@@ -6,8 +6,11 @@ use vis_contract::{
     calls::StoredCall,
     content::Block,
     extensions::StateEntry,
+    ids::{BlockId, StepId},
     sessions::SessionGoal,
-    steps::{IterationAttachment, StepError, StepStatus, StepUserInput},
+    steps::{
+        IterationAttachment, Step as ShownStep, StepBlock, StepError, StepStatus, StepUserInput,
+    },
     turns::{
         AttachmentAudience, QueueHold, RequestFile, RequestKind, TurnSettledStatus as Settled,
         TurnUtilization,
@@ -29,6 +32,21 @@ struct ReplayHistory {
     source_key: String,
     tokens: u64,
     last_read: Instant,
+}
+
+/// The only step of a slash command.
+fn command_step(turn: &str, call: &StoredCall) -> ShownStep {
+    let id = StepId::at(turn, 1);
+    let block = StepBlock {
+        code: call.src.clone().into(),
+        scope: call.scope.clone(),
+        tag: call.tag.clone(),
+        ..StepBlock::new(BlockId::at(&id, 0), 0, StepStatus::Done)
+    };
+    let mut step = [ShownStep::new(id, 1, 1, StepStatus::Done, vec![block])];
+    vis_gateway_core::trace_run::assign(&mut step);
+    let [step] = step;
+    step
 }
 
 // Settled replay contains text and tool pairs, not uploaded media. Bound
@@ -103,7 +121,7 @@ fn own(row: &mut db::NewAggregate<'_>) {
 fn launched(row: db::Aggregate) -> Option<(i64, db::AbandonedRun)> {
     let pid = row.index?.owner_pid?;
     let run = db::AbandonedRun {
-        turn_id: row.key?,
+        turn_id: row.key.text()?.to_owned(),
         session_id: row.session?,
         state_id: row.turn_state?,
     };
@@ -966,7 +984,7 @@ impl NativeStore {
     pub(crate) fn dead_step(&self, tid: String, is_ended: bool) -> StoreFuture<'_, ()> {
         self.call(move |w| {
             let id = vis_contract::ids::StepId::at(&tid, 1);
-            let step = vis_contract::steps::Step::new(id, 1, 1, StepStatus::Running, Vec::new());
+            let step = ShownStep::new(id, 1, 1, StepStatus::Running, Vec::new());
             w.db.step_put(&tid, None, &db::PackedStep::new(&step.into())?)?;
             if is_ended {
                 w.db.turn_finish(&tid, &db::FinishTurn::default())?;
@@ -1034,16 +1052,20 @@ impl NativeStore {
     ) -> StoreFuture<'_, ()> {
         self.call(move |w| {
             let state = run_state(&run);
+            let call = StoredCall {
+                src: Some(request.clone()),
+                tag: Some("user-slash".into()),
+                scope: Some(format!("t{position}/i1/f1")),
+                ..StoredCall::default()
+            };
+            let step = db::PackedStep::new(&command_step(&run.turn_id, &call).into())?;
+            w.db.step_put(&run.turn_id, Some(&state), &step)?;
             let saved = w.db.iteration_append_run(
                 &db::NewIteration {
                     turn_id: run.turn_id,
-                    code: request.clone(),
-                    forms: vec![StoredCall {
-                        src: Some(request),
-                        tag: Some("user-slash".into()),
-                        scope: Some(format!("t{position}/i1/f1")),
-                        ..StoredCall::default()
-                    }],
+                    step_position: Some(1),
+                    code: request,
+                    forms: vec![call],
                     answer: Some(content),
                     duration_ms: Some(0),
                     llm_full_duration_ms: Some(0),
@@ -1342,7 +1364,7 @@ fn state(
         State::List => {
             let mut values = serde_json::Map::new();
             for row in worker.db.extension_aggregate_list(&root)? {
-                if let Some(key) = row.key.clone() {
+                if let Some(key) = row.key.text().map(str::to_owned) {
                     let value = decode(row)?;
                     if sdk || !value.is_null() {
                         values.insert(key, value);
@@ -1517,6 +1539,49 @@ mod tests {
         worker.join().unwrap();
     }
 
+    /// A client shows the stored steps, so a command needs one too.
+    #[tokio::test]
+    async fn a_slash_command_has_its_step() {
+        let home = super::super::tests::Shadow::new();
+        let (store, opened, worker) =
+            NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let run = store
+            .call(|w| {
+                let session_id = w.db.session_create(&db::NewSession {
+                    root: "/tmp".into(),
+                    ..Default::default()
+                })?;
+                let turn_id = w.db.turn_create(&db::NewTurn {
+                    session_id: session_id.clone(),
+                    status: Some(db::TurnStatus::Running),
+                    ..Default::default()
+                })?;
+                let run_id = w.db.turn_states(&turn_id)?.remove(0).state_id.into_string();
+                Ok(Run {
+                    session_id,
+                    turn_id,
+                    run_id,
+                })
+            })
+            .await
+            .unwrap();
+        let (sid, tid) = (run.session_id.clone(), run.turn_id.clone());
+        let command = store.record_host_command(run, "/check now".into(), 1, vec![]);
+        command.await.unwrap();
+        let found = store.turn_steps(sid, tid.clone(), StepRead::All).await;
+        let found = found.unwrap().unwrap();
+        assert_eq!(
+            json!(found.steps),
+            json!([{"id":format!("{tid}:1"),"position":1,"revision":1,"status":"done",
+                "run":{"head":1,"kind":"steps"},
+                "blocks":[{"id":format!("{tid}:1:0"),"index":0,"status":"done",
+                    "code":"/check now","scope":"t1/i1/f1","tag":"user-slash"}]}])
+        );
+        drop(store);
+        worker.join().unwrap();
+    }
+
     /// The packing and the write of a step are one job. A turn that goes away between them
     /// must not lose the step.
     #[test]
@@ -1549,7 +1614,7 @@ mod tests {
         });
         let run = tokio.block_on(created).unwrap();
         let id = vis_contract::ids::StepId::at(&run.turn_id, 1);
-        let mut view = vis_contract::steps::Step::new(id, 1, 1, StepStatus::Done, Vec::new());
+        let mut view = ShownStep::new(id, 1, 1, StepStatus::Done, Vec::new());
         view.thinking = Some("word ".repeat(4096));
         let mut write = store.turn_record(
             run.clone().into(),

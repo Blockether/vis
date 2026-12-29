@@ -1,8 +1,7 @@
 //! Project stored session history into ATIF without a host dependency.
 use crate::{ApiError, store::SessionRecord};
 use serde::Serialize;
-pub use vis_contract::calls::CacheWarm;
-use vis_contract::{calls::StoredCall, content::Block};
+use vis_contract::{calls::StoredCall, content::Block, usage::SideCall};
 
 #[derive(Debug)]
 pub struct Budget {
@@ -36,7 +35,7 @@ pub struct ModelCall {
     pub thinking: Option<String>,
     pub prose: Option<String>,
     pub metrics: Metrics,
-    pub warms: Vec<CacheWarm>,
+    pub warms: Vec<SideCall>,
     pub files: Vec<File>,
     pub calls: Vec<StoredCall>,
 }
@@ -236,27 +235,21 @@ struct WarmStep {
     source: Source,
     message: &'static str,
     extra: WarmExtra,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    timestamp: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    model_name: Option<String>,
-    #[serde(skip_serializing_if = "WarmMetrics::is_empty")]
+    timestamp: String,
+    model_name: String,
     metrics: WarmMetrics,
 }
 
 #[derive(Debug, Serialize)]
 struct WarmExtra {
     is_cache_warm: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    provider: Option<String>,
+    provider: String,
 }
 
-#[derive(Debug, PartialEq, Default, Serialize)]
+#[derive(Debug, Serialize)]
 struct WarmMetrics {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    prompt_tokens: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    completion_tokens: Option<u64>,
+    prompt_tokens: u64,
+    completion_tokens: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     cached_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -265,13 +258,7 @@ struct WarmMetrics {
     cost_usd: Option<f64>,
 }
 
-impl WarmMetrics {
-    fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-}
-
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Serialize)]
 struct CacheCreated {
     cache_creation_tokens: u64,
 }
@@ -452,12 +439,12 @@ impl Document {
     }
 }
 
-fn warm_cost(warm: &CacheWarm) -> Option<f64> {
+fn warm_cost(warm: &SideCall) -> Option<f64> {
     warm.cost_usd
         .filter(|cost| cost.is_finite() && *cost >= 0.0)
 }
 
-fn warm_step(warm: CacheWarm, id: usize) -> WarmStep {
+fn warm_step(warm: SideCall, id: usize) -> WarmStep {
     let tokens = &warm.tokens;
     let cost_usd = warm_cost(&warm);
     WarmStep {
@@ -468,7 +455,7 @@ fn warm_step(warm: CacheWarm, id: usize) -> WarmStep {
             is_cache_warm: true,
             provider: warm.provider,
         },
-        timestamp: warm.created_at.map(iso_timestamp),
+        timestamp: iso_timestamp(warm.created_at.try_into().unwrap_or(i64::MAX)),
         model_name: warm.model,
         metrics: WarmMetrics {
             prompt_tokens: tokens.input,

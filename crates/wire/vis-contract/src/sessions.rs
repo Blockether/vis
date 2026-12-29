@@ -2,7 +2,6 @@
 
 include!("sessions_gen.rs");
 
-use crate::open::fitting;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -66,13 +65,5 @@ impl GoalStatus {
             self,
             Self::Active | Self::Paused | Self::Blocked | Self::BudgetLimited
         )
-    }
-}
-
-impl SessionGoal {
-    /// Read a goal that an older gateway stored, as `Step::read`.
-    #[must_use]
-    pub fn read(value: &Value) -> Option<Self> {
-        fitting(value.as_object()?)
     }
 }

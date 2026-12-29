@@ -188,7 +188,7 @@
       ]
     },
     "fallback": {
-      "description": "The headline and object when a row has no presentation. Old rows can omit this value.",
+      "description": "The headline and object when a row has no presentation.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -563,44 +563,6 @@
           "items": {
             "$ref": "#/$defs/row"
           }
-        },
-        "history": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "id": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "revision": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "total": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "after": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "next_after": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "minimum": 1
-            }
-          },
-          "required": [
-            "id",
-            "revision",
-            "total",
-            "after",
-            "next_after"
-          ],
-          "x-vis-max-page-rows": 32,
-          "x-vis-page-target-bytes": 1048576
         }
       },
       "required": [

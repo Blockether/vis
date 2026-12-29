@@ -17,7 +17,6 @@ use vis_contract::{
     turns::{ForkPoint, ModelRoute, TranscriptTurn, TranscriptTurnStatus, TurnList},
 };
 
-mod activity;
 mod attachments;
 mod export;
 mod history;
@@ -57,16 +56,6 @@ pub(super) const ROUTES: super::Area = &[
         attachments::turn_list,
     ),
     (Method::Get, super::tickets::TURN, attachments::turn_bytes),
-    (
-        Method::Get,
-        "/v1/sessions/:sid/activity/:aid",
-        activity::page,
-    ),
-    (
-        Method::Get,
-        "/v1/sessions/:sid/activity/:aid/export",
-        activity::export,
-    ),
     (
         Method::Get,
         "/v1/sessions/:sid/iterations/:iid/attachments/:idx/link",

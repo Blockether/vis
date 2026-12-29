@@ -4247,15 +4247,11 @@
       }
     },
     "live_owner": {
-      "description": "Host-stamped Activity invocation and optional persistent history that own a live view.",
+      "description": "The tool call that owns a live view. The host stamps it.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "invocation_id": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "activity_id": {
           "type": "string",
           "format": "uuid"
         }

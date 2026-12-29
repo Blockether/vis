@@ -6,11 +6,7 @@ use crate::{Error, Result, SqliteStore, new_id, now_ms, one, rows};
 use rusqlite::{Connection, Params, params};
 use std::collections::{BTreeMap, BTreeSet};
 use vis_codec::id::is_uuid;
-use vis_contract::{
-    agents::TeamCounts,
-    sessions::{SessionGoal, SessionOrigin},
-    snapshot::Tree,
-};
+use vis_contract::{agents::TeamCounts, sessions::SessionGoal, snapshot::Tree};
 
 pub(crate) fn latest_state(db: &Connection, sid: &str) -> Result<Option<SessionStateId>> {
     one(db, LATEST_STATE, [sid], |r| {
@@ -27,7 +23,7 @@ const SESSION: Columns<SessionRecord> = columns!(SessionRecord {
     runtime_id: "s.runtime_id",
     external_id: "s.external_id",
     title: "st.title",
-    goal: "s.goal" => goal,
+    goal: "s.goal" => Cells::json,
     model: "st.llm_root_model",
     version: "coalesce(st.version,0)",
     created_at: "s.created_at",
@@ -37,7 +33,7 @@ const SESSION: Columns<SessionRecord> = columns!(SessionRecord {
     space_ids: SPACE_IDS => Cells::list,
     favorite_rank: "s.favorite_rank",
     archived_at: "s.archived_at",
-    origin: "s.origin" => origin,
+    origin: "s.origin" => Cells::json,
     imported_from: "s.imported_from" => Cells::json,
     provider: "st.llm_root_provider",
     project_name: "p.name",
@@ -82,7 +78,7 @@ const LISTED: Columns<SessionListRow> = columns!(SessionListRow {
     channel: "s.channel",
     external_id: "s.external_id",
     title: "st.title",
-    goal: "s.goal" => goal,
+    goal: "s.goal" => Cells::json,
     version: "st.version",
     fork_count: "(SELECT count(*) FROM session_state child
         WHERE child.session_soul_id=s.id AND child.parent_state_id IS NOT NULL)",
@@ -128,16 +124,6 @@ const SET_TITLE: &str = text!(
     ")"
 );
 
-/// The goal of a session row. A row of an older gateway can hold one that no client can read.
-fn goal(cells: &mut Cells<'_>) -> rusqlite::Result<Option<SessionGoal>> {
-    cells.json_or(|goal| SessionGoal::read(&goal))
-}
-
-/// An origin that this gateway does not know is absent.
-fn origin(cells: &mut Cells<'_>) -> rusqlite::Result<Option<SessionOrigin>> {
-    cells.json_or(|origin| serde_json::from_value(origin).ok())
-}
-
 fn session_project(cells: &mut Cells<'_>) -> rusqlite::Result<SessionProject> {
     Ok(SessionProject::new(cells.get()?, cells.get()?))
 }
@@ -165,12 +151,6 @@ fn forked_from(cells: &mut Cells<'_>) -> rusqlite::Result<Option<ForkedFrom>> {
 
 pub(crate) fn get_session(db: &Connection, id: &str) -> Result<Option<SessionRecord>> {
     SESSION_BY_ID.one(db, [id])
-}
-
-/// A goal for the change of it. Unlike `goal`, this one refuses a goal that does not fit.
-fn whole_goal(text: &str) -> serde_json::Result<SessionGoal> {
-    // A struct refuses a key that comes twice. A `Value` has the last one.
-    serde_json::from_str(text).or_else(|_| serde_json::from_value(serde_json::from_str(text)?))
 }
 
 impl SqliteStore {
@@ -473,7 +453,7 @@ impl SessionStore for SqliteStore {
 
     fn session_goal(&self, id: &str) -> vis_store::Result<Option<SessionGoal>> {
         const GOAL: &str = "SELECT goal FROM session_soul WHERE id=?1";
-        self.read(|db| Ok(one(db, GOAL, [id], |r| Cells::new(r).parse(whole_goal))?.flatten()))
+        self.read(|db| Ok(one(db, GOAL, [id], |r| Cells::new(r).json())?.flatten()))
     }
 
     fn session_compare_goal(
@@ -506,10 +486,10 @@ impl SessionStore for SqliteStore {
                    UNION ALL SELECT goal,0,position FROM session_past_goal WHERE session_soul_id=?1)
                  ORDER BY is_present DESC,position DESC LIMIT ?2",
                 params![id, PAST_GOALS],
-                |r| goal(&mut Cells::new(r)),
+                |r| Cells::new(r).needed_json(),
             )?;
             goals.reverse();
-            Ok(goals.into_iter().flatten().collect())
+            Ok(goals)
         })
     }
 

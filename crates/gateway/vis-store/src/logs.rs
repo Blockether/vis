@@ -14,7 +14,7 @@ use vis_contract::open::Object;
 /// The folder of the routing trace files in a dated log folder.
 pub const ROUTING: &str = "routing";
 
-/// One routing event of one model step. An older log can hold events of another shape.
+/// One routing event of one model step.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct RoutingLine<E = Object> {
     pub at_ms: i64,

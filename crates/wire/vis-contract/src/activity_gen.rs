@@ -340,7 +340,7 @@ enum ContentWord {
     File,
     #[serde(rename = "progress")]
     Progress,
-    #[serde(rename = "shell", alias = "terminal")]
+    #[serde(rename = "shell")]
     Shell,
 }
 
@@ -366,7 +366,6 @@ struct ContentFields {
     output: Option<Vec<ContentShellOutput>>,
     omitted_lines: Option<u64>,
     exit: Option<i64>,
-    lines: Option<ShellLines>,
 }
 
 impl ContentFields {
@@ -476,7 +475,7 @@ impl ContentFields {
     fn into_shell(self) -> Result<Content, String> {
         Ok(Content::Shell(ContentShell {
             command: crate::open::needed(self.command, "command")?,
-            output: crate::open::needed(self.output.or(self.lines.map(Into::into)), "output")?,
+            output: crate::open::needed(self.output, "output")?,
             omitted_lines: self.omitted_lines,
             exit: self.exit,
         }))
@@ -663,7 +662,7 @@ impl TryFrom<EvidenceFields> for Evidence {
     }
 }
 
-/// The headline and object when a row has no presentation. Old rows can omit this value.
+/// The headline and object when a row has no presentation.
 /// `activity.json` `/$defs/fallback`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fallback {
@@ -740,33 +739,6 @@ pub struct Projection {
     pub state: State,
     pub counts: Counts,
     pub rows: Vec<Row>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub history: Option<ProjectionHistory>,
-}
-
-impl Projection {
-    /// The required fields. Each other field is absent.
-    #[must_use]
-    pub const fn new(state: State, counts: Counts, rows: Vec<Row>) -> Self {
-        Self {
-            state,
-            counts,
-            rows,
-            history: None,
-        }
-    }
-}
-
-/// `activity.json` `/$defs/projection/properties/history`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ProjectionHistory {
-    /// Bounds: `format` `uuid`.
-    pub id: String,
-    pub revision: u64,
-    pub total: u64,
-    pub after: u64,
-    /// Bounds: `minimum` 1.
-    pub next_after: Option<u64>,
 }
 
 /// `activity.json` `/$defs/resource`.

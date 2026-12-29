@@ -1,13 +1,10 @@
 use crate::columns::{Cells, text};
 use crate::sql::{CHAIN, ORDER, TURN_JOIN};
 use crate::types::*;
-use crate::{
-    Result, SqliteStore, iterations::user_input, messages::STEP_INPUT, turns::read_council,
-};
+use crate::{Result, SqliteStore, messages::STEP_INPUT, turns::read_council};
 use memchr::memmem;
 use rusqlite::Statement;
 use serde::Deserialize;
-use serde_json::Value;
 use std::{borrow::Cow, ops::Range};
 use vis_contract::foreign;
 use vis_schema::FindRegex;
@@ -103,18 +100,8 @@ fn read_blocks(cells: &mut Cells<'_>, target: Target<'_>, page: &mut Page) -> Re
     let Some(text) = cells.text()? else {
         return Ok(());
     };
-    if let Ok(blocks) = serde_json::from_str::<Vec<SpokenBlock<'_>>>(text) {
-        for block in blocks {
-            read_block(&block, target, page);
-        }
-        return Ok(());
-    }
-    // An older gateway can have saved a row of another shape.
-    let content = serde_json::from_str(text).map_err(|error| cells.refuse(error))?;
-    if let Value::Array(blocks) = content {
-        for block in &blocks {
-            read_block(&foreign::view(block), target, page);
-        }
+    for block in serde_json::from_str::<Vec<SpokenBlock<'_>>>(text)? {
+        read_block(&block, target, page);
     }
     Ok(())
 }
@@ -131,7 +118,7 @@ fn read_steps(
     while let Some(row) = steps.next()? {
         let mut cells = Cells::new(row);
         let part = cells.text()?;
-        if let Some(inputs) = user_input(&mut cells)? {
+        if let Some(inputs) = cells.json::<Vec<vis_contract::steps::StepUserInput>>()? {
             let requests = inputs
                 .iter()
                 .map(|input| {

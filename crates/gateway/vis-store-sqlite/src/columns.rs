@@ -10,7 +10,6 @@ use rusqlite::{
     types::{FromSql, FromSqlError, ValueRef},
 };
 use serde::de::DeserializeOwned;
-use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// The cells of a row, from left to right.
@@ -76,34 +75,23 @@ impl<'r> Cells<'r> {
         self.parse(serde_json::from_str)
     }
 
+    /// The same for a cell that is never empty.
+    pub(crate) fn needed_json<T: DeserializeOwned>(&mut self) -> rusqlite::Result<T> {
+        self.needed(serde_json::from_str)
+    }
+
+    /// What `parse` makes of the text of a cell that is never empty.
+    pub(crate) fn needed<T, E: std::error::Error + Send + Sync + 'static>(
+        &mut self,
+        parse: impl FnOnce(&'r str) -> std::result::Result<T, E>,
+    ) -> rusqlite::Result<T> {
+        let value = self.parse(parse)?;
+        value.ok_or_else(|| self.refuse(FromSqlError::InvalidType))
+    }
+
     /// The same for a list. An empty cell is an empty list.
     pub(crate) fn list<T: DeserializeOwned>(&mut self) -> rusqlite::Result<Vec<T>> {
         Ok(self.json()?.unwrap_or_default())
-    }
-
-    /// The same for a cell that an older gateway can have written in a shape that only `older`
-    /// reads.
-    pub(crate) fn json_or<T: DeserializeOwned>(
-        &mut self,
-        older: impl FnOnce(Value) -> Option<T>,
-    ) -> rusqlite::Result<Option<T>> {
-        let read = |text| {
-            serde_json::from_str(text)
-                .map(Some)
-                .or_else(|_| serde_json::from_str(text).map(older))
-        };
-        Ok(self.parse(read)?.flatten())
-    }
-
-    /// The same for a list whose rows `older` reads one by one. Another value is no list.
-    pub(crate) fn rows_or<T: DeserializeOwned>(
-        &mut self,
-        older: fn(&Value) -> Option<T>,
-    ) -> rusqlite::Result<Option<Vec<T>>> {
-        self.json_or(|rows| {
-            let rows = rows.as_array()?;
-            Some(rows.iter().filter_map(older).collect())
-        })
     }
 
     /// What `parse` makes of the text of the next cell.
@@ -125,7 +113,12 @@ impl<'r> Cells<'r> {
         self.unpack(cell, parse)
     }
 
-    /// The same for the cell that was read last.
+    /// The value of the next cell, whose JSON text can be a Zstandard frame.
+    pub(crate) fn packed_json<T: DeserializeOwned>(&mut self) -> rusqlite::Result<Option<T>> {
+        self.packed(|text| serde_json::from_slice(text))
+    }
+
+    /// What `parse` makes of the JSON text of the cell that was read last, as `packed`.
     pub(crate) fn unpack<T>(
         &self,
         cell: ValueRef<'_>,

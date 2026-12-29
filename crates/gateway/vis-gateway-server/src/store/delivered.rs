@@ -344,7 +344,7 @@ mod tests {
                 };
                 for (forms, prose, input) in [
                     (vec![], Some("Only text."), None),
-                    (vec![form], None, Some(vec![StepUserInput::read(&row("a")).unwrap()])),
+                    (vec![form], None, Some(vec![serde_json::from_value(row("a")).unwrap()])),
                     (vec![], Some("The answer."), None),
                 ] {
                     db.iteration_append(&db::NewIteration {
@@ -358,7 +358,7 @@ mod tests {
                 // The step view that a stop left has "a" again, and "queued" and "own".
                 let view = json!({"id":"old:4","position":4,"revision":1,"status":"interrupted","blocks":[],
                     "user_input":[row("a"),row("b"),row("queued"),row("own")]});
-                db.step_put(&old, None, &db::PackedStep::new(&vis_contract::steps::StepRecord::read(view).unwrap())?)?;
+                db.step_put(&old, None, &super::super::tests::packed(&view)?)?;
                 // "b" has a view and a receipt, "c" has only the receipt.
                 for (id, step) in [("b", 4), ("c", 5)] {
                     db.extension_aggregate_put(&sent(&sid, &old, id, step))?;

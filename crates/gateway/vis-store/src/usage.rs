@@ -1,11 +1,8 @@
 use crate::prelude::*;
-pub use vis_contract::usage::{ExtensionUsage, SubagentUsage, UsageTotals};
-use vis_contract::{
-    calls::CacheWarm,
-    usage::{
-        BudgetState, HealthPart, HealthRoot, RequestHealth, RootGuidance, StoredHealth, percent,
-    },
+use vis_contract::usage::{
+    BudgetState, HealthPart, HealthRoot, RequestHealth, RootGuidance, StoredHealth, percent,
 };
+pub use vis_contract::usage::{ExtensionUsage, SubagentUsage, UsageTotals};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TurnStats {
@@ -42,7 +39,6 @@ impl Measurement {
             |root: &&HealthRoot| matches!(root.guidance, Some(RootGuidance::Available { .. }));
         let count = |roots: usize| u64::try_from(roots).unwrap_or(u64::MAX);
         let ready = |roots: &Vec<HealthRoot>| count(roots.iter().filter(is_ready).count());
-        let warms = saved.cache_warms.into_iter();
         RequestHealth {
             before_fold_input_tokens: saved.before_fold_input_tokens,
             budget_tokens: saved.budget_tokens,
@@ -64,7 +60,7 @@ impl Measurement {
             estimated_root_count: saved.roots.as_ref().map(ready),
             roots: saved.roots,
             emergency_summaries: given(saved.emergency_summaries),
-            cache_warms: given(warms.filter_map(CacheWarm::side_call).collect()),
+            cache_warms: given(saved.cache_warms),
             fold_events: given(saved.fold_events),
             ..RequestHealth::new(
                 input,

@@ -31,7 +31,6 @@ use vis_gateway_core::automation::RunFilter;
 use vis_gateway_core::{ports::BoxFuture, secrets::SecretRow, store::*, views::ViewRecord};
 use vis_store as db;
 
-mod activity;
 mod agents;
 mod automation;
 pub(crate) mod backend;
@@ -92,16 +91,10 @@ fn remove_checkpoints(home: &Path, id: &str) -> io::Result<()> {
         Ok(_) => return Err(io::Error::other("Use a regular checkpoint directory.")),
         Err(error) => return Err(error),
     }
-    let path = dir.join(id);
-    let missing_ok = |result: io::Result<()>| match result {
+    match fs::remove_dir_all(dir.join(id).with_extension("peer")) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result,
-    };
-    let single = missing_ok(fs::remove_file(&path));
-    let history = missing_ok(fs::remove_dir_all(path.with_extension("history")));
-    single
-        .and(history)
-        .and(missing_ok(fs::remove_dir_all(path.with_extension("peer"))))
+    }
 }
 
 #[cfg(any(
@@ -1471,13 +1464,12 @@ impl Store for NativeStore {
         read: StepRead,
     ) -> StoreFuture<'_, Option<TurnSteps>> {
         self.read(move |r| {
-            let Some(row) = r.db.session_turn(&id, &turn)? else {
+            if r.db.session_turn(&id, &turn)?.is_none() {
                 return Ok(None);
-            };
+            }
             let authors = r.db.message_authors(&id, std::slice::from_ref(&turn))?;
-            let row = BTreeMap::from([(turn.clone(), row)]);
             let ids = std::slice::from_ref(&turn);
-            let mut found = steps::load(r.db, &id, ids, &row, &authors, &read)?;
+            let mut found = steps::load(r.db, ids, &authors, &read)?;
             let found = found.remove(&turn).unwrap_or_default();
             Ok(Some(TurnSteps {
                 turn_id: turn.into(),
@@ -1725,14 +1717,6 @@ impl Store for NativeStore {
     ) -> StoreFuture<'_, TranscriptPage> {
         self.read(move |r| transcript::history(r.db, &id, offset, limit, steps))
     }
-    fn activity_page(
-        &self,
-        id: String,
-        activity: String,
-        query: ActivityQuery,
-    ) -> StoreFuture<'_, Option<ActivityPage>> {
-        self.read(move |r| activity::page(r.db, &id, &activity, query))
-    }
     fn session_artifacts(&self, id: String) -> StoreFuture<'_, Vec<SessionArtifact>> {
         self.read(move |r| transcript::artifacts(r.db, &id))
     }
@@ -1764,10 +1748,8 @@ impl Store for NativeStore {
                 w.db.save_attachment_meta(&sid, &id, "visualization", &state)?;
                 return Ok(state);
             }
-            if let Some(state) = w.db.attachment_meta(&sid, &id, "visualization")? {
-                return Ok(state);
-            }
-            w.views.migrate_visualization(&*w.db, &sid, &id)
+            let state = w.db.attachment_meta(&sid, &id, "visualization")?;
+            Ok(state.unwrap_or_else(|| json!({})))
         })
     }
 

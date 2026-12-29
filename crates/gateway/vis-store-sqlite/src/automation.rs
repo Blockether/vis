@@ -29,8 +29,12 @@ const AUTOMATION_OF_OWNER: Select<AutomationRecord> = select!(
 );
 
 fn definition(cells: &mut Cells<'_>) -> rusqlite::Result<Definition> {
-    let stored = cells.json()?.unwrap_or_default();
-    Ok(Definition::read(stored, cells.get()?, cells.get()?))
+    let stored: Definition = cells.needed_json()?;
+    Ok(Definition {
+        name: cells.get()?,
+        enabled: cells.get()?,
+        ..stored
+    })
 }
 
 fn owner(cells: &mut Cells<'_>) -> rusqlite::Result<Option<AutomationOwner>> {

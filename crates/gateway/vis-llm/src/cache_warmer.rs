@@ -4,8 +4,8 @@ use crate::pricing::{self, Breakdown};
 use std::sync::{Arc, Weak};
 use vis_codec::lock::Lock;
 use vis_contract::{
-    calls::{CacheWarm, WarmTokens},
     provider::Pricing,
+    usage::{SideCall, SideCallTokens},
 };
 use vis_engine::driver::Cancel;
 use vis_llm_providers::{
@@ -27,18 +27,17 @@ pub struct WarmCost {
 
 impl WarmCost {
     /// The row in the request health of the model call.
-    pub fn saved(&self) -> CacheWarm {
+    pub fn saved(&self) -> SideCall {
         let usage = &self.usage;
-        CacheWarm {
-            created_at: Some(self.started_at),
-            model: Some(self.route.model.clone()),
-            provider: Some(self.route.provider.clone()),
-            tokens: WarmTokens {
-                input: Some(usage.input),
-                output: Some(usage.output),
+        SideCall {
+            created_at: self.started_at.try_into().unwrap_or_default(),
+            model: self.route.model.clone(),
+            provider: self.route.provider.clone(),
+            tokens: SideCallTokens {
                 cached: Some(usage.cache_read),
                 cache_created: Some(usage.cache_write),
                 reasoning: Some(usage.reasoning).filter(|tokens| *tokens != 0),
+                ..SideCallTokens::new(usage.input, usage.output)
             },
             cost_usd: self.cost.map(Breakdown::total),
         }

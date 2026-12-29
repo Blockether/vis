@@ -84,7 +84,7 @@ const RECORD: Columns<RecordRow> = columns!(RecordRow {
 });
 
 fn record(cells: &mut Cells<'_>) -> rusqlite::Result<Option<StepRecord>> {
-    Ok(cells.packed(StepRecord::from_json)?.flatten())
+    cells.packed(StepRecord::from_json)
 }
 
 impl RecordRow {
@@ -110,7 +110,8 @@ const SHOWN: Columns<ShownRow> = columns!(ShownRow {
     is_shown: IS_SHOWN,
 });
 
-/// How many times longer an earlier Vis can have stored a step than it is shown.
+/// How many times longer a stored step can be than the one that a client gets: an open one also
+/// holds the calls that wait.
 const STORED_LONGER: usize = 2;
 
 /// The steps of the latest attempt of each turn in a JSON array, from the newest. A view is read
@@ -265,7 +266,7 @@ pub(crate) fn turns_steps_on(
             let turn = found.entry(row.head.turn).or_insert_with(empty);
             let is_read = row.is_shown && turn.has_room(packed_json::length(view));
             let step = if is_read {
-                let step = cells.unpack(view, Step::from_json)?.flatten();
+                let step = cells.unpack(view, |text| serde_json::from_slice(text))?;
                 let step = step.unwrap_or_else(|| bare(revision.clone()));
                 turn.take(step, is_limited)
             } else {

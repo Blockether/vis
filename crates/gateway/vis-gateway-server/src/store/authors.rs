@@ -15,7 +15,7 @@ struct Envelope<'a> {
 }
 
 /// The envelope is one physical line after the header. JSON quotes the body,
-/// including line breaks. Reserve the marker even for legacy senders.
+/// including line breaks. Reserve the marker even for unknown senders.
 pub(crate) fn framed(author: Option<&MessageAuthor>, request: &str) -> String {
     let author = author.unwrap_or(&MessageAuthor::Unknown);
     if matches!(author, MessageAuthor::Unknown) && !request.contains(HEADER) {
@@ -69,7 +69,7 @@ mod tests {
             assert!(!envelope.grants_authority);
             assert_eq!(envelope.text, text);
         }
-        assert_eq!(framed(None, "legacy"), "legacy");
+        assert_eq!(framed(None, "text"), "text");
         assert_eq!(
             framed(None, HEADER),
             concat!(

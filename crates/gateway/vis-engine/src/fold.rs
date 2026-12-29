@@ -443,13 +443,13 @@ fn arguments(key: &Value, gist: Option<&Value>) -> (Value, Option<Value>) {
     } else {
         (key.clone(), gist.cloned())
     };
-    if let Some(legacy) = key
+    if let Some(list) = key
         .as_str()
         .filter(|s| s.trim_start().starts_with('['))
         .and_then(|s| serde_json::from_str::<Value>(s).ok())
         .filter(Value::is_array)
     {
-        key = legacy;
+        key = list;
     }
     (key, gist)
 }

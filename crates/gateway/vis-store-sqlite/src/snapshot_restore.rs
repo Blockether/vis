@@ -14,9 +14,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{borrow::Cow, collections::BTreeMap};
 use vis_contract::{
-    foreign,
     snapshot::{self, Attachment, Row, Tree},
     steps::{StepRecord, StepStatus},
+    turns::AttachmentPreview,
 };
 
 pub(crate) const INVALID: Error = Error::Invalid("The session snapshot tree is damaged");
@@ -39,9 +39,10 @@ struct Step {
 
 impl Turn {
     fn read(mut rows: snapshot::Turn) -> Result<Self> {
-        let steps = rows.steps.take().unwrap_or_default().into_iter();
+        let steps = std::mem::take(&mut rows.steps).into_iter();
         let steps = steps.map(|row| {
-            let record = StepRecord::read(Value::Object(row.step)).ok_or(INVALID)?;
+            let step = vis_codec::json::to_vec(&row.step)?;
+            let record = StepRecord::from_json(&step).map_err(|_| INVALID)?;
             let iteration_id = row.iteration_id;
             Ok(Step {
                 iteration_id,
@@ -84,20 +85,15 @@ impl RunCells<'_> {
 
 /// One message that a step took.
 #[derive(Default, Deserialize)]
-#[serde(default)]
 struct Message<'a> {
-    #[serde(borrow, deserialize_with = "foreign::word")]
+    #[serde(borrow)]
     request: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::word")]
+    #[serde(borrow)]
     display_request: Option<Cow<'a, str>>,
-    attachment_previews: Option<Value>,
-    #[serde(borrow, deserialize_with = "foreign::word")]
+    attachment_previews: Option<Vec<AttachmentPreview>>,
+    #[serde(borrow)]
     queued_turn_id: Option<Cow<'a, str>>,
 }
-
-#[derive(Deserialize)]
-#[serde(transparent)]
-struct Messages<'a>(#[serde(borrow, deserialize_with = "foreign::rows")] Vec<Message<'a>>);
 
 #[derive(Deserialize)]
 struct FileCells<'a> {
@@ -106,7 +102,6 @@ struct FileCells<'a> {
     media_type: Option<&'a str>,
     view_id: Option<&'a str>,
     live_invocation_id: Option<&'a str>,
-    live_activity_id: Option<&'a str>,
     transcription: Option<&'a str>,
     /// The JSON of the segments.
     transcription_segments: Option<&'a str>,
@@ -117,16 +112,14 @@ impl FileCells<'_> {
     /// The parts of a file that are in another table.
     fn metadata(&self) -> Result<NewAttachment> {
         let segments = self.transcription_segments.map(serde_json::from_str);
-        let segments: Option<Value> = segments.transpose()?;
         Ok(NewAttachment {
             media_type: self.media_type.ok_or(INVALID)?.into(),
             view_id: self.view_id.map(str::to_owned),
             owner: self.live_invocation_id.map(|id| LiveOwner {
                 invocation_id: id.into(),
-                activity_id: self.live_activity_id.map(str::to_owned),
             }),
             transcription: self.transcription.map(str::to_owned),
-            transcription_segments: segments.and_then(|rows| serde_json::from_value(rows).ok()),
+            transcription_segments: segments.transpose().map_err(|_| INVALID)?,
             transcription_status: self.transcription_status.map(str::to_owned),
             ..NewAttachment::default()
         })
@@ -191,11 +184,6 @@ impl Plan {
             let bytes = vis_contract::base64::base64_decode(&data);
             let bytes = bytes.filter(|bytes| vis_codec::etag::sha256_hex(bytes) == sha);
             files.insert(sha, bytes.ok_or(INVALID)?);
-        }
-        if !session.histories.is_empty() {
-            return Err(Error::Invalid(
-                "Activity history is not supported in snapshot import.",
-            ));
         }
         if tree
             .council
@@ -352,7 +340,8 @@ impl<'a> Restored<'a> {
     /// The file names no author that this gateway can check.
     fn message(&mut self, step: Option<&str>, sent: &Message<'_>, at: Option<i64>) -> Result<()> {
         self.messages = self.messages.saturating_add(1);
-        let previews = sent.attachment_previews.as_ref().map(Value::to_string);
+        let previews = sent.attachment_previews.as_ref();
+        let previews = previews.map(vis_codec::json::to_string).transpose()?;
         execute_cached(
             self.db,
             "INSERT INTO session_message(id,turn_id,position,iteration_id,author_kind,content,display_content,attachments,queued_turn_id,created_at)
@@ -413,8 +402,8 @@ impl<'a> Restored<'a> {
         }
         insert(self.db, "session_turn_iteration", row, None, &own)?;
         let input = run.user_input.unwrap_or("[]");
-        let input: Messages<'_> = serde_json::from_str(input).map_err(|_| INVALID)?;
-        for sent in &input.0 {
+        let input: Vec<Message<'_>> = serde_json::from_str(input).map_err(|_| INVALID)?;
+        for sent in &input {
             self.message(Some(&id), sent, None)?;
         }
         Ok(())

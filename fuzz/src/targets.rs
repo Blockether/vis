@@ -37,7 +37,7 @@ pub fn wire_json(data: &[u8]) {
         wire::parse_json(&canonical).is_some(),
         "canonical JSON does not parse"
     );
-    let _ = vis_contract::content::Block::read_all(value.clone());
+    let _ = serde_json::from_value::<Vec<vis_contract::content::Block>>(value.clone());
     let ordered = wire::ordered_json_str(&value);
     assert_eq!(
         ordered.len(),

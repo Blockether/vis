@@ -69,7 +69,7 @@ impl Oracle {
     fn check(&self, db: &SqliteStore, sid: &str) {
         let facts = db.session_folds(sid).unwrap();
         assert_eq!(facts.revision, self.revision);
-        let intents = self.live.iter().map(|(_, intent)| Some(intent.clone()));
+        let intents = self.live.iter().map(|(_, intent)| intent.clone());
         assert_eq!(facts.intents, intents.collect::<Vec<_>>());
         assert_eq!(db.fold_head(sid).unwrap().0, self.revision);
     }

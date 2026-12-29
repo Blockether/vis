@@ -2,7 +2,6 @@
 
 use crate::prelude::*;
 use vis_contract::{
-    activity::HistoryRecord,
     agents::AgentMoment,
     automations::{
         AutomationOwner, AutomationRecord, CallbackRecord, Definition, DueCallback, Run, RunRecord,
@@ -279,14 +278,6 @@ pub trait IterationStore {
         replay: &ReplayStep,
     ) -> Result<Option<String>>;
     fn turn_iterations(&self, id: &str, options: IterationReadOptions) -> Result<Vec<Iteration>>;
-    /// With `newest`, read only that many of the last model calls of each turn, and the
-    /// calls before them back to one with a text or a message of the user.
-    fn turns_iterations(
-        &self,
-        ids: &[String],
-        options: IterationReadOptions,
-        newest: Option<usize>,
-    ) -> Result<BTreeMap<String, Vec<Iteration>>>;
     /// Latest-attempt counters, routing, and the tool forms used to compute usage.
     /// Does not read the code, answer, or request health.
     fn turns_iteration_usage(
@@ -391,15 +382,6 @@ pub trait AgentStore {
     ) -> Result<BTreeMap<String, vis_contract::agents::TeamClock>>;
     /// The JSON text of what a child knows of its parent.
     fn agent_checkpoint(&self, sid: &str) -> Result<Option<String>>;
-    /// Project one bounded batch of legacy agent checkpoints. Start `cursor` at zero.
-    /// A busy writer defers the batch without advancing the cursor. Returns true while work remains.
-    fn maintain_agent_checkpoints(
-        &self,
-        _cursor: &mut i64,
-        _project: fn(&str) -> Option<String>,
-    ) -> Result<bool> {
-        Ok(false)
-    }
     fn agent_update(&self, sid: &str, patch: &AgentPatch) -> Result<Option<AgentRow>>;
     /// Count one more step and mark the child as running, unless its leader cancelled it.
     fn agent_claim_iteration(&self, sid: &str) -> Result<AgentClaim>;
@@ -460,28 +442,6 @@ pub trait CouncilStore {
     ) -> Result<usize>;
     /// Add the current turn of the session to the source of a new entry.
     fn council_source(&self, origin: CouncilOrigin) -> Result<CouncilOrigin>;
-}
-
-/// Durable Activity histories.
-pub trait ActivityStore {
-    /// `reduce` receives the prior durable row. It supplies the complete next row
-    /// without external effects. Identity and lifecycle state come from the store.
-    fn activity_apply(
-        &self,
-        sid: &str,
-        aid: &str,
-        event: &ActivityEdge<'_>,
-        reduce: &mut dyn FnMut(Option<&Value>) -> Result<Value>,
-    ) -> Result<HistoryRecord>;
-    /// The presenter owns search text. The predicate receives a complete row.
-    fn activity_records(
-        &self,
-        sid: &str,
-        aid: &str,
-        after: i64,
-        limit: usize,
-        keep: &mut dyn FnMut(&Value) -> bool,
-    ) -> Result<Option<ActivityPage>>;
 }
 
 /// Secrets that the gateway masks as `[secret:NAME]`.
@@ -615,7 +575,6 @@ pub trait Store:
     + UsageStore
     + AgentStore
     + CouncilStore
-    + ActivityStore
     + AutomationStore
     + SecretStore
     + AggregateStore
@@ -634,17 +593,11 @@ pub trait Store:
         Ok(false)
     }
 
-    /// On idle, sweep one batch of request health and expired prompt-cache data.
-    /// Return true if more batches may be ready.
-    fn maintain_request_data(&self) -> Result<bool> {
+    /// On idle, remove one batch of expired prompt caches. True when more can be ready.
+    fn maintain_prompt_cache(&self) -> Result<bool> {
         Ok(false)
     }
 
     /// Release the backend. A later call returns [`Error::Closed`].
     fn close(&mut self);
-    /// Compact one bounded batch of legacy model steps and tool forms.
-    /// True asks the idle worker to check again.
-    fn maintain_json_payloads(&self) -> Result<bool> {
-        Ok(false)
-    }
 }

@@ -1,6 +1,6 @@
 //! Read ATIF JSON as history, never as executable state or permissions.
 use super::too_large;
-use crate::{ApiError, http::unwritten, views::Sent};
+use crate::{ApiError, http::unwritten, tool_output, trace_run, views::Sent};
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -8,8 +8,11 @@ use vis_contract::{
     calls::StoredCall,
     content::Block,
     foreign::{self, filled, given, object},
+    ids::{BlockId, StepId},
+    nullable::Nullable,
     open::fields_of,
-    snapshot::{Session, Tree, Turn},
+    snapshot::{self, Session, Tree, Turn},
+    steps::{Step as Shown, StepBlock, StepRecord, StepStatus},
 };
 
 /// A list of objects. Nothing when the JSON has another shape.
@@ -216,6 +219,10 @@ struct Iteration {
     cost_usd: Option<f64>,
     #[serde(flatten)]
     tokens: Tokens,
+    #[serde(skip)]
+    is_failed: bool,
+    #[serde(skip)]
+    calls: Vec<StoredCall>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -476,7 +483,55 @@ fn iteration(step: Step, id: usize, created: i64) -> Result<Iteration, ApiError>
         finished_at: finished_at.unwrap_or(created_at),
         cost_usd: cost(&step.metrics.cost_usd)?,
         tokens: Tokens::read(&step.metrics)?,
+        is_failed,
+        calls,
     })
+}
+
+/// The transcript step that a model call shows. The restore gives it the ID of its turn.
+fn shown(row: &Iteration, position: u64) -> Shown {
+    let filled = |text: &String| Some(text.clone()).filter(|text| !text.trim().is_empty());
+    let status = |is_failed| {
+        if is_failed {
+            StepStatus::Failed
+        } else {
+            StepStatus::Done
+        }
+    };
+    let id = StepId::at("", position);
+    let blocks = row.calls.iter().zip(0..).map(|(call, index)| {
+        let output = call.stdout.as_deref();
+        StepBlock {
+            code: call.src.clone().map_or(Nullable::Null, Nullable::Value),
+            tool_call_id: call.tool_call_id.clone(),
+            stdout: output.map(|output| tool_output::inline(output).0.into()),
+            error: call.error.clone(),
+            ..StepBlock::new(BlockId::at(&id, index), index, status(call.error.is_some()))
+        }
+    });
+    let blocks = blocks.collect();
+    Shown {
+        thinking: filled(&row.llm_thinking),
+        assistant_prose: filled(&row.llm_assistant_prose),
+        llm_model: row.llm_actual_model.clone(),
+        ..Shown::new(id, position, 1, status(row.is_failed), blocks)
+    }
+}
+
+/// The transcript steps of a turn, each with its model call.
+fn shown_steps(rows: &[Iteration]) -> Vec<snapshot::Step> {
+    let mut steps: Vec<_> = rows
+        .iter()
+        .zip(1..)
+        .map(|(row, at)| shown(row, at))
+        .collect();
+    trace_run::assign(&mut steps);
+    let named = rows.iter().zip(steps);
+    let named = named.map(|(row, step)| snapshot::Step {
+        iteration_id: Some(row.id.clone()),
+        step: fields_of(StepRecord::from(step)),
+    });
+    named.collect()
 }
 
 fn turn(user: Option<&Step>, steps: Vec<Step>, now: i64, pos: usize) -> Result<Turn, ApiError> {
@@ -531,6 +586,7 @@ fn turn(user: Option<&Step>, steps: Vec<Step>, now: i64, pos: usize) -> Result<T
             total_cost_usd: billed,
             tokens,
         })),
+        steps: shown_steps(&iterations),
         iterations: iterations.into_iter().map(fields_of).collect(),
         ..Turn::default()
     })

@@ -21,10 +21,6 @@ these fields. `FinishTurn` carries no context snapshot.
 reinspections from the session's latest branch. Each save checks the turn
 and state IDs. A stale run gets `Ok(false)` and changes nothing.
 
-When migrating a backend, keep these facts with their source turn states.
-Discard the old `session_turn_state.ctx` projection after extracting the facts.
-Leave turn history and logs intact.
-
 ### Fold events
 
 SQLite stores changes in `session_fold_event`. Replay the active chain across
@@ -33,9 +29,7 @@ Each event has two JSON arrays. Drop the entries at the strictly increasing,
 zero-based indices in `removed`, measured against the array before the event.
 Then append the intents in `added`.
 
-Migration compares successive snapshots, including inherited ones. It skips
-identical snapshots and drops `session_turn_state.fold_intents` after recording
-the changes. A fork copies events from all retries to the destination state
+A fork copies events from all retries to the destination state
 in version and event ID order. Deleting a state cascades to its events.
 
 The gateway reuses a session's `FoldSnapshot` while `fold_head` matches.
@@ -52,9 +46,13 @@ The host reads the files of the step through it.
 `turn_finish` closes an open step of its run. `interrupt_open_steps` closes the steps
 that a stopped gateway left open.
 
-Migration adds the empty table and rewrites no row, so its time does not grow with
-the store. A turn from before generation 50 has only `session_turn_iteration` rows.
-The host reads them as steps with revision 1 and the status of the row.
+A slash command calls no model. It saves its one step beside its `session_turn_iteration` row.
+
+### Schema changes
+
+`vis_schema.generation` names the shape of the store. A gateway opens only a store of its
+own generation. It refuses any other store with an error and changes nothing. There are no
+migrations: a change of the schema, or of the JSON in a column, raises `GENERATION`.
 
 ## Add a backend
 

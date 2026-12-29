@@ -474,26 +474,12 @@ impl LiveClose {
     }
 }
 
-/// Host-stamped Activity invocation and optional persistent history that own a live view.
+/// The tool call that owns a live view. The host stamps it.
 /// `view.json` `/$defs/live_owner`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LiveOwner {
     /// Bounds: `format` `uuid`.
     pub invocation_id: String,
-    /// Bounds: `format` `uuid`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub activity_id: Option<String>,
-}
-
-impl LiveOwner {
-    /// The required fields. Each other field is absent.
-    #[must_use]
-    pub const fn new(invocation_id: String) -> Self {
-        Self {
-            invocation_id,
-            activity_id: None,
-        }
-    }
 }
 
 /// `view.json` `/$defs/live_patch`.
@@ -1538,7 +1524,7 @@ pub struct ViewLog {
     /// One-based source line numbers for the returned lines.
     pub line_numbers: Vec<u64>,
     /// For a nonempty search query: offsets for the previous and next pages, in that order. Null
-    /// means there is no page in that direction. Earlier gateways omit this field.
+    /// means there is no page in that direction.
     /// Bounds: `minItems` 2, `maxItems` 2.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_offsets: Option<Vec<Option<u64>>>,

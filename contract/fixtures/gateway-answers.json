@@ -3269,15 +3269,6 @@
         }
       }
     },
-    "GET /v1/sessions/:sid/activity/:aid": {
-      "status": 404,
-      "body": {
-        "error": {
-          "type": "activity_not_found",
-          "message": "Activity history not found in this session"
-        }
-      }
-    },
     "GET /v1/sessions/:sid/agents/:child-id/timeline": {
       "status": 404,
       "body": {

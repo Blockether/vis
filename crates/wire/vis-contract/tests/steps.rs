@@ -139,10 +139,7 @@ fn a_union_reads_its_word_in_any_place() {
     assert!(matches!(read, Ok(Content::Compare { .. })) || !is_valid("content", &json!([compare])));
     same::<Evidence>(&json!({"text":"2","kind":"result"}));
     same::<Block>(&json!({"id":"b","type":"tool","tool":"t","status":"completed","output":null}));
-    same::<Block>(
-        &json!({"id":"b","type":"error","code":"c","message":"m","status":503,
-        "attempts":[{"status":429},{"status":"timeout"}]}),
-    );
+    same::<Block>(&json!({"id":"b","type":"error","code":"c","message":"m","status":503}));
 }
 
 fn is_valid(name: &str, value: &Value) -> bool {
@@ -180,7 +177,7 @@ fn a_goal_without_a_limit_says_null() {
 }
 
 #[test]
-fn a_stored_record_reads_the_same_from_text() {
+fn a_stored_record_keeps_its_waiting_calls() {
     let block = json!({"id":"t:1:0","index":0,"status":"running"});
     let step = json!({"id":"t:1","position":1,"revision":3,"status":"running","blocks":[block]});
     let with = |key: &str, value: Value| {
@@ -188,21 +185,19 @@ fn a_stored_record_reads_the_same_from_text() {
         record[key] = value;
         record
     };
+    for record in [step.clone(), with("waiting", json!([block]))] {
+        let text = serde_json::to_vec(&record).unwrap();
+        let held = StepRecord::from_json(&text).unwrap();
+        assert_eq!(json!(held), record);
+    }
     for record in [
-        step.clone(),
-        with("waiting", json!([block])),
-        // Older shapes: one field, one block and the waiting calls do not fit.
-        with("thinking", json!(7)),
         with("blocks", json!([block, {"id":"t:1:1"}])),
         with("waiting", json!([block, {"id":"t:1:1"}])),
-        with("waiting", json!(null)),
         json!({"id":"t:1"}),
         json!([]),
     ] {
         let text = serde_json::to_vec(&record).unwrap();
-        let held = StepRecord::from_json(&text).unwrap();
-        assert_eq!(held, StepRecord::read(record.clone()), "{record}");
-        assert_eq!(Step::from_json(&text).unwrap(), Step::read(record));
+        assert!(StepRecord::from_json(&text).is_err(), "{record}");
     }
     assert!(StepRecord::from_json(b"{").is_err());
 }

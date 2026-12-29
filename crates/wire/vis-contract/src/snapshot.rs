@@ -3,7 +3,7 @@
 //! The store writes the tree, the gateway removes credentials from it, and an import reads it.
 //! A row has the columns that its table had when the file was made, so a row stays a map.
 
-use crate::{foreign, open::Object};
+use crate::open::Object;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -41,9 +41,6 @@ pub struct Session {
     #[serde(skip_deserializing)]
     pub agent: Option<Row>,
     pub turns: Vec<Turn>,
-    /// The Activity rows. An export has none, and an import refuses them.
-    #[serde(default, deserialize_with = "foreign::object")]
-    pub histories: Row,
     /// The model that an ATIF file names.
     #[serde(rename = "atif-model-name", skip_serializing_if = "Option::is_none")]
     pub atif_model_name: Option<String>,
@@ -62,8 +59,7 @@ pub struct Turn {
     /// A turn that never ran has none.
     pub state: Option<Row>,
     pub iterations: Vec<Row>,
-    /// An older file has none.
-    pub steps: Option<Vec<Step>>,
+    pub steps: Vec<Step>,
     pub attachments: Vec<Attachment>,
     #[serde(rename = "council-later-entry-ids", skip_deserializing)]
     pub council_later_entry_ids: Vec<i64>,

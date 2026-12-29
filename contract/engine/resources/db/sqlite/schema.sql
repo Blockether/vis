@@ -43,7 +43,6 @@ CREATE UNIQUE INDEX idx_project_owner_root
   ON project(owner_id, root)
   WHERE root IS NOT NULL;
 
--- BEGIN SPACES
 -- =============================================================================
 -- space: a Space. It belongs to its owner, not to a project, and it is
 -- also the Council boundary of its members. Two Spaces can have the same name.
@@ -77,7 +76,6 @@ CREATE TABLE space_member (
 
 CREATE INDEX idx_space_member_session
   ON space_member(session_id, added_at, space_id);
--- END SPACES
 
 -- =============================================================================
 -- session_soul — pure identity.
@@ -153,7 +151,6 @@ CREATE TABLE session_soul (
 );
 
 -- Managed delegation metadata. Context is a model-message snapshot, never runtime handles.
--- BEGIN SESSION AGENT
 CREATE TABLE session_agent (
   session_id       TEXT PRIMARY KEY NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
   parent_id        TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
@@ -213,7 +210,6 @@ CREATE INDEX idx_session_agent_parent ON session_agent(parent_id, created_at);
 CREATE INDEX idx_session_agent_leader_status ON session_agent(leader_id, status);
 CREATE UNIQUE INDEX idx_session_agent_ordinal ON session_agent(parent_id, ordinal)
   WHERE ordinal IS NOT NULL;
--- END SESSION AGENT
 
 -- The clock of each team: the agents that worked in one turn of a leader. The write of an agent
 -- row stores it in the same transaction, so no reader adds
@@ -342,7 +338,6 @@ CREATE INDEX idx_session_state_summary
 -- session_turn_soul — immutable identity of a turn, branch-local. session_message
 -- holds the messages that it received.
 -- =============================================================================
--- BEGIN TURN SOUL
 CREATE TABLE session_turn_soul (
   id                     TEXT PRIMARY KEY NOT NULL,
   session_state_id       TEXT NOT NULL
@@ -351,10 +346,11 @@ CREATE TABLE session_turn_soul (
   request_kind           TEXT NOT NULL DEFAULT 'user'
                          CHECK (request_kind IN ('user', 'council')),
   created_at             INTEGER NOT NULL,
+  -- 1: the runtime checkpoint of the turn is gone.
+  checkpoint_pruned      INTEGER NOT NULL DEFAULT 0 CHECK (checkpoint_pruned IN (0, 1)),
 
   UNIQUE (session_state_id, position)
 );
--- END TURN SOUL
 
 -- The usage rollup chooses the newest completed model for each session.
 CREATE INDEX idx_session_turn_soul_state_created
@@ -423,7 +419,7 @@ CREATE TABLE session_turn_state (
   -- Per-turn final outcome, derived at turn end.
   prior_outcome                TEXT
                                CHECK (prior_outcome IS NULL OR
-                                      prior_outcome IN ('complete', 'cancelled', 'error')),
+                                      prior_outcome IN ('complete', 'cancelled')),
 
   -- JSON-encoded STRUCTURED terminal error for a status='error' turn. NULL for
   -- a successful turn.
@@ -455,26 +451,23 @@ CREATE INDEX idx_session_turn_state_running
   ON session_turn_state(session_turn_soul_id, version)
   WHERE status = 'running';
 
--- BEGIN FOLD EVENTS
-CREATE TABLE IF NOT EXISTS session_fold_event (
+CREATE TABLE session_fold_event (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
   state_id  TEXT NOT NULL REFERENCES session_turn_state(id) ON DELETE CASCADE,
   removed   TEXT NOT NULL,
   added     TEXT NOT NULL,
   result_count INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_fold_event_state ON session_fold_event(state_id, id);
+CREATE INDEX idx_fold_event_state ON session_fold_event(state_id, id);
 -- The fold cache uses the event id to identify its contents.
-CREATE TRIGGER IF NOT EXISTS trg_fold_event_immutable
+CREATE TRIGGER trg_fold_event_immutable
 BEFORE UPDATE ON session_fold_event
 BEGIN
   SELECT RAISE(ABORT, 'fold events are immutable');
 END;
--- END FOLD EVENTS
 
--- BEGIN TURN FACT INDEXES
 -- A fork copies the run, including its old index keys. Take them from the new turn.
-CREATE TRIGGER IF NOT EXISTS trg_turn_fact_ai
+CREATE TRIGGER trg_turn_fact_ai
 AFTER INSERT ON session_turn_state
 WHEN NEW.fold_revision IS NOT NULL
   OR NEW.pressure_measurement IS NOT NULL OR NEW.pressure_stale IS NOT NULL
@@ -486,7 +479,7 @@ BEGIN
 END;
 
 -- The turn's branch and position are immutable. Fill the keys once on the first fact.
-CREATE TRIGGER IF NOT EXISTS trg_turn_fact_au
+CREATE TRIGGER trg_turn_fact_au
 AFTER UPDATE OF session_turn_soul_id, fold_revision,
                 pressure_measurement, pressure_stale, image_reinspections ON session_turn_state
 WHEN NEW.fact_branch IS NULL OR NEW.session_turn_soul_id <> OLD.session_turn_soul_id
@@ -496,19 +489,18 @@ BEGIN
   ) WHERE rowid = NEW.rowid;
 END;
 
-CREATE INDEX IF NOT EXISTS idx_turn_fact_fold_revision
+CREATE INDEX idx_turn_fact_fold_revision
   ON session_turn_state(fact_branch, fact_position, version)
   WHERE fact_branch IS NOT NULL AND fold_revision IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_turn_fact_pressure_measurement
+CREATE INDEX idx_turn_fact_pressure_measurement
   ON session_turn_state(fact_branch, fact_position, version)
   WHERE fact_branch IS NOT NULL AND pressure_measurement IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_turn_fact_pressure_stale
+CREATE INDEX idx_turn_fact_pressure_stale
   ON session_turn_state(fact_branch, fact_position, version)
   WHERE fact_branch IS NOT NULL AND pressure_stale IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_turn_fact_image_reinspections
+CREATE INDEX idx_turn_fact_image_reinspections
   ON session_turn_state(fact_branch, fact_position, version)
   WHERE fact_branch IS NOT NULL AND image_reinspections IS NOT NULL;
--- END TURN FACT INDEXES
 
 -- =============================================================================
 -- session_turn_iteration — one LLM round-trip within a session_turn_state.
@@ -642,7 +634,6 @@ BEGIN
   END;
 END;
 
--- BEGIN PAST GOALS
 -- The goals of a session before the one in session_soul.goal, oldest first.
 CREATE TABLE session_past_goal (
   session_soul_id  TEXT NOT NULL
@@ -651,9 +642,7 @@ CREATE TABLE session_past_goal (
   goal             TEXT NOT NULL CHECK (json_valid(goal)),
   PRIMARY KEY (session_soul_id, position)
 );
--- END PAST GOALS
 
--- BEGIN TURN STEPS
 -- One transcript step as the gateway sends it. The open step is replaced.
 CREATE TABLE session_turn_step (
   session_turn_state_id  TEXT NOT NULL
@@ -672,16 +661,9 @@ CREATE TABLE session_turn_step (
 
 CREATE INDEX idx_session_turn_step_open
   ON session_turn_step(session_turn_state_id) WHERE status = 'running';
--- END TURN STEPS
 
--- Begin request health retention.
--- NULL last_rowid means the one-time sweep has finished.
-CREATE TABLE IF NOT EXISTS request_health_sweep (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
-  last_rowid INTEGER
-);
-
--- Enforce the same retention for appends, forks, and snapshot restores.
+-- Only the newest measured call of a turn keeps its whole request health. This holds for
+-- appends, forks and restored files.
 CREATE TRIGGER trg_request_health_retention
 AFTER INSERT ON session_turn_iteration
 WHEN NEW.input_tokens > 0 OR NEW.request_health IS NOT NULL
@@ -689,7 +671,7 @@ BEGIN
   UPDATE session_turn_iteration
   SET request_health = CASE WHEN json_valid(request_health) THEN
     NULLIF(json_patch('{}', json_object(
-      'cache-warms', CASE WHEN json_array_length(request_health, '$."cache-warms"') > 0 THEN json_extract(request_health, '$."cache-warms"') END,
+      'cache_warms', CASE WHEN json_array_length(request_health, '$.cache_warms') > 0 THEN json_extract(request_health, '$.cache_warms') END,
       'fold_events', CASE WHEN json_array_length(request_health, '$.fold_events') > 0 THEN json_extract(request_health, '$.fold_events') END
     )), '{}') ELSE request_health END
   WHERE rowid = CASE WHEN NEW.input_tokens > 0 THEN (
@@ -700,10 +682,8 @@ BEGIN
   ) ELSE NEW.rowid END
   AND request_health IS NOT NULL;
 END;
--- End request health retention.
 
--- One revision per changed turn state. Row -1 supplies the initial revision of
--- older states, and changes if the store repairs these triggers. No backfill.
+-- One revision per changed turn state. Row -1 has the revision of a state without a change.
 CREATE TABLE session_turn_replay_revision (
   id INTEGER PRIMARY KEY,
   turn_state_id TEXT UNIQUE REFERENCES session_turn_state(id) ON DELETE CASCADE,
@@ -714,6 +694,13 @@ INSERT INTO session_turn_replay_revision (id, revision) VALUES (-1, hex(randombl
 
 CREATE TRIGGER trg_session_turn_replay_revision_insert
 AFTER INSERT ON session_turn_iteration
+BEGIN
+  INSERT INTO session_turn_replay_revision (turn_state_id, revision) VALUES (NEW.session_turn_state_id, hex(randomblob(16)))
+  ON CONFLICT(turn_state_id) DO UPDATE SET revision = excluded.revision;
+END;
+
+CREATE TRIGGER trg_session_turn_replay_revision_update
+AFTER UPDATE ON session_turn_iteration
 BEGIN
   INSERT INTO session_turn_replay_revision (turn_state_id, revision) VALUES (NEW.session_turn_state_id, hex(randomblob(16)))
   ON CONFLICT(turn_state_id) DO UPDATE SET revision = excluded.revision;
@@ -734,7 +721,6 @@ CREATE TABLE request_roots (
   roots TEXT NOT NULL
 );
 
--- BEGIN TURN STATS
 -- Turn counts and reply times for the session lists, across all states of a soul.
 CREATE TABLE session_turn_stats (
   session_soul_id TEXT PRIMARY KEY NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
@@ -765,7 +751,6 @@ CREATE INDEX idx_session_turn_contribution_time
   ON session_turn_contribution(session_soul_id, latest_turn_at DESC)
   WHERE latest_turn_at IS NOT NULL;
 
--- BEGIN MEASUREMENT INDEXES
 -- Skip unmeasured tails both between turns and within a single attempt.
 CREATE INDEX idx_iteration_measured
   ON session_turn_iteration(session_turn_state_id, position) WHERE input_tokens > 0;
@@ -845,8 +830,6 @@ BEGIN
   UPDATE session_turn_stats SET answer_count = answer_count + NEW.answer - OLD.answer
   WHERE session_soul_id = NEW.session_soul_id;
 END;
-
--- END MEASUREMENT INDEXES
 
 -- Each change to the counts also refreshes the two heads. Count assignments
 -- can leave the values unchanged: an iteration can change only the reply time.
@@ -939,10 +922,8 @@ BEGIN
   UPDATE session_turn_contribution SET session_soul_id = NEW.session_soul_id
   WHERE turn_id IN (SELECT id FROM session_turn_soul WHERE session_state_id = NEW.id);
 END;
--- END TURN STATS
 
--- Logs are not store data. Generation 29 moved the model routing trace from the
--- llm_routing_event table to the log files under logs/<date>/routing/.
+-- Logs are not store data. The model routing trace is in logs/<date>/routing/.
 
 -- =============================================================================
 -- extension_aggregate — extension-owned durable sidecar state.
@@ -1177,7 +1158,6 @@ CREATE TABLE session_attachment_meta (
 -- a query containing punctuation only matches nothing.
 -- =============================================================================
 
--- BEGIN SESSION MESSAGES
 -- =============================================================================
 -- session_message: one row for each message that a turn received. The rows without
 -- an iteration started the turn; the others came into the running turn.
@@ -1211,9 +1191,7 @@ CREATE TABLE session_message (
 );
 CREATE INDEX idx_session_message_iteration ON session_message(iteration_id) WHERE iteration_id IS NOT NULL;
 CREATE INDEX idx_session_message_council ON session_message(council_entry_id) WHERE council_entry_id IS NOT NULL;
--- END SESSION MESSAGES
 
--- BEGIN REQUEST SEARCH
 -- The request index covers each message, also one sent into a running turn.
 CREATE VIEW transcript_request_text AS
 SELECT m.rowid AS rowid, coalesce(e.content, m.content) AS content
@@ -1253,8 +1231,6 @@ BEGIN
   INSERT INTO transcript_request_fts(rowid, content)
   SELECT rowid, content FROM transcript_request_text WHERE rowid = new.rowid;
 END;
-
--- END REQUEST SEARCH
 
 -- Assistant iterations. Only HUMAN-READABLE reply text is indexed:
 -- `llm_assistant_prose` and `llm_thinking`.
@@ -1338,7 +1314,6 @@ CREATE TABLE council_ping (
 
 CREATE INDEX idx_council_ping_entry ON council_ping(entry_id, recipient_sid);
 CREATE INDEX idx_council_ping_pending ON council_ping(recipient_sid, space_id, entry_id) WHERE state = 'pending';
--- END COUNCIL PING
 
 -- Keep the last Task row until its terminal event reaches the gateway journal.
 CREATE TABLE host_task_intent (
@@ -1351,30 +1326,6 @@ CREATE TABLE host_task_intent (
   payload TEXT NOT NULL,
   PRIMARY KEY (session_id, task_id)
 );
-
--- Activity keeps admitted invocation details independently of transcript page budgets.
-CREATE TABLE activity_history (
-  id TEXT PRIMARY KEY NOT NULL,
-  session_soul_id TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
-  revision INTEGER NOT NULL DEFAULT 0,
-  metadata TEXT NOT NULL,
-  owner_pid INTEGER,
-  owner_started_at INTEGER
-);
-CREATE INDEX idx_activity_history_session ON activity_history(session_soul_id, id);
-
-CREATE TABLE activity_invocation (
-  history_id TEXT NOT NULL REFERENCES activity_history(id) ON DELETE CASCADE,
-  id TEXT NOT NULL,
-  sequence INTEGER NOT NULL,
-  state TEXT NOT NULL,
-  visible INTEGER NOT NULL,
-  payload TEXT NOT NULL,
-  PRIMARY KEY (history_id, id),
-  UNIQUE (history_id, sequence)
-);
-CREATE INDEX idx_activity_invocation_running
-  ON activity_invocation(history_id, sequence) WHERE state = 'running';
 
 -- Sparse settings follow the entity, not a cached runtime or a client.
 CREATE TABLE session_setting (
@@ -1475,7 +1426,7 @@ CREATE TABLE vis_schema (
   updated_at INTEGER NOT NULL
 );
 
--- Runtime checkpoint ledger (generation 33).
+-- Runtime checkpoint ledger.
 CREATE TABLE runtime_checkpoint_writer (
   session_id TEXT PRIMARY KEY NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
   generation TEXT NOT NULL CHECK (generation <> '')
@@ -1497,42 +1448,7 @@ CREATE TABLE runtime_checkpoint (
 );
 CREATE INDEX idx_runtime_checkpoint_session ON runtime_checkpoint(session_id, sequence DESC);
 
--- Runtime checkpoint pruning (generation 34).
--- A CHECK on ADD COLUMN scans the existing table. The default is valid;
--- enforce the same rule on new rows and changes without reading old rows.
-ALTER TABLE session_turn_soul ADD COLUMN checkpoint_pruned INTEGER NOT NULL DEFAULT 0;
-CREATE TRIGGER trg_checkpoint_pruned_insert
-BEFORE INSERT ON session_turn_soul
-WHEN NEW.checkpoint_pruned NOT IN (0, 1)
-BEGIN
-  SELECT RAISE(ABORT, 'Invalid checkpoint_pruned');
-END;
-CREATE TRIGGER trg_checkpoint_pruned_update
-BEFORE UPDATE OF checkpoint_pruned ON session_turn_soul
-WHEN NEW.checkpoint_pruned NOT IN (0, 1)
-BEGIN
-  SELECT RAISE(ABORT, 'Invalid checkpoint_pruned');
-END;
-
--- JSON payload compaction (generation 36).
--- Each row tracks the last rowid checked for one table. NULL marks completion.
-CREATE TABLE IF NOT EXISTS vis_json_payload_progress (
-  name TEXT PRIMARY KEY NOT NULL,
-  cursor INTEGER
-);
-
--- Background packing changes no replay data. Its guard is transactional.
-DROP TRIGGER IF EXISTS trg_session_turn_replay_revision_update;
-CREATE TRIGGER trg_session_turn_replay_revision_update
-AFTER UPDATE ON session_turn_iteration
-WHEN typeof(OLD.tool_calls) <> 'text' OR typeof(NEW.tool_calls) <> 'blob'
-  OR NOT EXISTS (SELECT 1 FROM vis_json_payload_progress WHERE name='repacking-tool-calls')
-BEGIN
-  INSERT INTO session_turn_replay_revision (turn_state_id, revision) VALUES (NEW.session_turn_state_id, hex(randomblob(16)))
-  ON CONFLICT(turn_state_id) DO UPDATE SET revision = excluded.revision;
-END;
-
--- Sealed secrets (generation 40).
+-- Sealed secrets.
 -- =============================================================================
 -- secret — values that the gateway masks as [secret:NAME] before a model sees
 -- text, and substitutes into tool calls that name them. `sealed` is the value
@@ -1542,9 +1458,8 @@ END;
 -- session_id NULL: a global secret. `hosts`: JSON array of the hosts a tool call
 -- carrying the value may reach; NULL: any host the jail allows. `expires_at`:
 -- the row is deleted then, at most three days after it was written. Secrets from
--- configuration are not stored here. Generation 38 rows had no expiry: dropped.
+-- configuration are not stored here.
 -- =============================================================================
-DROP TABLE IF EXISTS secret;
 CREATE TABLE secret (
   id          INTEGER PRIMARY KEY,
   session_id  TEXT REFERENCES session_soul(id) ON DELETE CASCADE,

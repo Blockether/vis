@@ -36,7 +36,7 @@ fn change(store: &SqliteStore, sql: &str, args: &[&dyn rusqlite::ToSql]) {
         .unwrap();
 }
 
-/// One change that a gateway makes, or that an older store or a clock change can leave.
+/// One change that a gateway makes, or that a clock change can leave.
 fn step(store: &SqliteStore, dice: &mut Dice, sessions: &mut Vec<String>, entry: i64) {
     let Some(session) = dice.pick(sessions).cloned() else {
         return sessions.push(add_session(store));
@@ -117,7 +117,7 @@ fn step(store: &SqliteStore, dice: &mut Dice, sessions: &mut Vec<String>, entry:
                 for turn in &mut tree.sessions[0].turns {
                     if dice.below(3) == 0 {
                         turn.state = None;
-                        turn.steps = None;
+                        turn.steps = Vec::new();
                     }
                 }
                 let input = RestoreSnapshot {

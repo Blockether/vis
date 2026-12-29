@@ -111,17 +111,6 @@ impl Runs {
     }
 }
 
-/// Give the last failed step of a failed turn the error of the turn. The store keeps
-/// only the status of a failed step, so without it the step says only that it failed.
-pub fn stamp_turn_error(steps: &mut [Step], turn_error: Option<StepError>) {
-    if let Some(step) = steps.last_mut()
-        && step.status == StepStatus::Failed
-        && step.error.is_none()
-    {
-        step.error = turn_error;
-    }
-}
-
 /// Write `run` into each step of one turn, in order.
 pub fn assign(steps: &mut [Step]) {
     let mut runs = Runs::default();

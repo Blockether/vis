@@ -3,7 +3,7 @@
 
 include!("turns_gen.rs");
 
-use crate::{event::TurnFile, foreign, open::fitting};
+use crate::{event::TurnFile, foreign};
 use std::borrow::Cow;
 
 /// What the cancel of a turn answers: `turn_cancel` in `gateway.json`. It is written by hand,
@@ -107,18 +107,6 @@ impl<'de> serde::Deserialize<'de> for RequestFile {
     }
 }
 
-/// A client writes the features of a turn. One that does not fit counts as absent, and another key
-/// is dropped.
-///
-/// # Errors
-/// The value is neither an object nor null.
-pub fn features<'de, D: serde::Deserializer<'de>>(
-    from: D,
-) -> Result<Option<TurnFeatures>, D::Error> {
-    let fields: Option<crate::open::Object> = serde::Deserialize::deserialize(from)?;
-    Ok(fields.map(|fields| fitting(&fields).unwrap_or_default()))
-}
-
 impl TurnFeatures {
     /// What a call beside the turn takes from it. The rest belongs to the route and to the
     /// answer of the turn.
@@ -160,9 +148,8 @@ impl ModelRoute {
     }
 }
 
-/// The saved pause of a queue. A pause that is not readable is the first one after a failed
-/// turn, so its queue stays paused.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+/// The saved pause of a queue. The first one comes after a failed turn.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct QueueHold {
     pub reason: QueuePauseReason,
     /// It goes up with each pause.
@@ -191,32 +178,6 @@ impl QueueHold {
             at: i64::try_from(self.at).ok(),
             ..QueuePaused::new(self.reason, u64::try_from(held).unwrap_or(u64::MAX))
         }
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for QueueHold {
-    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        #[derive(Default, serde::Deserialize)]
-        #[serde(default)]
-        struct Saved<'a> {
-            #[serde(borrow, deserialize_with = "foreign::word")]
-            reason: Option<Cow<'a, str>>,
-            #[serde(rename = "gen", deserialize_with = "foreign::count")]
-            generation: Option<u64>,
-            #[serde(deserialize_with = "foreign::count")]
-            at: Option<u64>,
-        }
-        let saved = Saved::deserialize(from)?;
-        let first = Self::default();
-        let reason = saved
-            .reason
-            .as_deref()
-            .and_then(QueuePauseReason::from_wire);
-        Ok(Self {
-            reason: reason.unwrap_or(first.reason),
-            generation: saved.generation.unwrap_or(first.generation),
-            at: saved.at.unwrap_or(first.at),
-        })
     }
 }
 
@@ -249,26 +210,15 @@ mod tests {
         );
     }
 
-    /// An older gateway saved only the reason, and one saved a plain `true`.
     #[test]
-    fn a_saved_pause_always_reads() {
-        let saved = |text| foreign::read::<QueueHold>(text).unwrap_or_default();
-        let first = QueueHold::default();
-        let stopped = QueueHold {
-            reason: QueuePauseReason::TurnInterrupted,
-            ..first
-        };
-        assert_eq!(saved(r#"{"reason":"turn_interrupted"}"#), stopped);
-        for text in ["true", "}", "{}", r#"{"reason":"gone","gen":"2","at":-1}"#] {
-            assert_eq!(saved(text), first, "{text}");
-        }
+    fn a_saved_pause_has_three_keys() {
         let third = QueueHold {
+            reason: QueuePauseReason::TurnInterrupted,
             generation: 3,
             at: 7,
-            ..stopped
         };
         let text = serde_json::to_string(&third).unwrap();
         assert_eq!(text, r#"{"reason":"turn_interrupted","gen":3,"at":7}"#);
-        assert_eq!(saved(&text), third);
+        assert_eq!(serde_json::from_str::<QueueHold>(&text).unwrap(), third);
     }
 }

@@ -14,7 +14,6 @@ const MEDIA: &[&str] = &[
     "application/json",
     "application/manifest+json",
     "application/vnd.vis.app+json",
-    "application/vnd.vis.diff+json",
     "application/vnd.vis.live+json",
     "application/vnd.vis.live+ndjson",
     "application/wasm",

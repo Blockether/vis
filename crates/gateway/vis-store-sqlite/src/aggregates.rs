@@ -2,23 +2,18 @@ use crate::columns::{Cells, Columns, columns, text};
 use crate::types::*;
 use crate::{Error, Result, SqliteStore, new_id, now_ms, one, packed_json, rows};
 use rusqlite::{Connection, params, params_from_iter, types::ToSqlOutput};
-use vis_contract::foreign;
 
 const ROW: Columns<Aggregate> = columns!(Aggregate {
     key: "aggregate_key" => key,
-    index: "index_data" => index,
+    index: "index_data" => Cells::json,
     content: "CASE WHEN ?1 THEN content END" => content,
     session: "session_soul_id",
     turn_state: "session_turn_state_id" => Cells::id_or_none,
     created_at: "created_at",
 });
 
-fn key(cells: &mut Cells<'_>) -> rusqlite::Result<Option<String>> {
-    cells.json_or(|_| None)
-}
-
-fn index(cells: &mut Cells<'_>) -> rusqlite::Result<Option<AggregateIndex>> {
-    cells.parse(foreign::read)
+fn key(cells: &mut Cells<'_>) -> rusqlite::Result<AggregateKey> {
+    cells.needed(AggregateKey::read)
 }
 
 /// The JSON text of the content, which can be a Zstandard frame.
@@ -289,7 +284,9 @@ mod tests {
             let found = store.extension_aggregate_list(&filter).unwrap();
             let newest = store.extension_aggregate_get(&filter).unwrap();
             assert_eq!(newest.as_ref(), found.first());
-            let keys = found.into_iter().map(|row| row.key.unwrap());
+            let keys = found
+                .into_iter()
+                .map(|row| row.key.text().unwrap().to_owned());
             keys.collect::<String>()
         };
         let session = AggregateScope::Session;

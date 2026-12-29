@@ -663,7 +663,7 @@ mod tests {
     fn sample_files_and_syntax_imports_are_not_runtime_bindings() {
         let lua = externals("# interpreter -\nhttps://example.org/a/lua 1234").unwrap();
         for path in [
-            "contract/fixtures/diff.json",
+            "contract/fixtures/view.json",
             "crates/lang/example/test/fixtures/input.json",
         ] {
             assert_eq!(source_count(path, "a.lua", &lua), 0);

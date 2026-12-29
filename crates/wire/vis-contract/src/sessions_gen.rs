@@ -506,10 +506,9 @@ pub struct SessionGoal {
     /// Bounds: `minLength` 1, `maxLength` 44000, `pattern` `\S`.
     pub objective: String,
     pub status: GoalStatus,
-    /// The latest status changes of this goal, oldest first. Older records may have no history.
+    /// The latest status changes of this goal, oldest first.
     /// Bounds: `maxItems` 128.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub history: Option<Vec<GoalTransition>>,
+    pub history: Vec<GoalTransition>,
     /// Maximum loop iterations for this goal; null means unlimited. Tokens are not a budget unit.
     /// Bounds: `minimum` 1, `maximum` 9007199254740991.
     pub iteration_budget: Option<u64>,

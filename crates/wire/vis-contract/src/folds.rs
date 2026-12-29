@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 /// One fold: the turns and steps that a gist replaces for the model.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Intent {
-    /// Manual folds and older records carry no compaction reason.
+    /// A fold by the model has no compaction reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction: Option<TransportReason>,
     pub issued_turn: u64,

@@ -113,8 +113,9 @@ mod tests {
 
     #[test]
     fn child_snapshot_names_its_leader_and_its_open_goal() {
-        let goal = SessionGoal::read(&json!({
+        let goal: SessionGoal = serde_json::from_value(json!({
             "id":"goal", "objective":"Ship it", "status":"active", "iteration_budget":null,
+            "history":[{"status":"active","changed_at":1,"actor":"user","reason":"goal_set"}],
             "iterations_used":0, "tokens_used":0, "time_used_ms":0, "revision":1, "version":1,
             "created_at":1, "updated_at":1
         }))

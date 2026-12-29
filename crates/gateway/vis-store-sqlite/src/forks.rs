@@ -2,12 +2,12 @@ use crate::columns::Cells;
 use crate::{
     Error, Result, SqliteStore, new_id, now_ms, one, payload, rows,
     sessions::latest_state,
-    turns::{CHAIN, Shown, latest_turn},
+    turns::{CHAIN, Shown, ShownImages, latest_turn},
 };
 use rusqlite::{Connection, params, params_from_iter, types::Value as SqlValue};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use vis_contract::{content::Block, foreign};
+use vis_contract::content::Block;
 use vis_store::{PriorOutcome, SessionStateId, TurnStateId, TurnStatus};
 
 /// The DDL owns the copy columns. Override only identity and lifecycle fields.
@@ -46,15 +46,6 @@ fn copy(
     Ok(())
 }
 
-fn iteration_copy_fields(db: &Connection) -> Result<String> {
-    let statement = db.prepare_cached("SELECT * FROM session_turn_iteration LIMIT 0")?;
-    Ok(statement
-        .column_names()
-        .filter(|name| !crate::sql::RETIRED_ITERATION_FIELDS.contains(name))
-        .collect::<Vec<_>>()
-        .join(","))
-}
-
 #[derive(Default)]
 struct ForkIds {
     attachments: BTreeMap<String, String>,
@@ -87,9 +78,7 @@ impl CopiedRun<'_> {
     }
 
     fn reinspections(&self, db: &Connection, ids: &ForkIds, text: &str) -> Result<SqlValue> {
-        let Value::Object(shown) = payload::json(text)? else {
-            return Err(Error::Invalid("Image reinspections must be an object."));
-        };
+        let shown: ShownImages = serde_json::from_str(text)?;
         let outcomes = rows(
             db,
             "SELECT position,status='done' FROM session_turn_iteration WHERE session_turn_state_id=?1",
@@ -98,19 +87,19 @@ impl CopiedRun<'_> {
         )?
         .into_iter()
         .collect::<BTreeMap<_, _>>();
-        let mut copied = serde_json::Map::new();
+        let mut copied = ShownImages::new();
         for (id, scope) in shown {
             let Some(attachment) = ids.attachments.get(&id) else {
                 continue;
             };
-            if let Some(mapped) = self.remap_scope(&foreign::view(&scope), &outcomes) {
-                copied.insert(attachment.clone(), json!(mapped));
+            if let Some(mapped) = self.remap_scope(&scope, &outcomes) {
+                copied.insert(attachment.clone(), mapped);
             }
         }
         if copied.is_empty() {
             return Ok(SqlValue::Null);
         }
-        Ok(payload::pack(&Value::Object(copied))?.into())
+        Ok(payload::pack(&copied)?.into())
     }
 
     // Only folds and pressure inherit across retries. Image deltas belong to one run.
@@ -252,7 +241,6 @@ fn copy_turn(
          WHERE s.session_turn_soul_id=?1 ORDER BY s.version,e.id",
         params![old, state.as_str()],
     )?;
-    let fields = iteration_copy_fields(db)?;
     for from in rows(
         db,
         "SELECT id FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",
@@ -267,7 +255,7 @@ fn copy_turn(
             ("id", to.clone().into()),
             ("session_turn_state_id", state.as_str().to_owned().into()),
         ];
-        copy(db, "session_turn_iteration", &fields, &from, &changes)?;
+        copy(db, "session_turn_iteration", "*", &from, &changes)?;
     }
     crate::messages::copy(db, old, &id, |from| {
         iterations.get(from).map(String::as_str)

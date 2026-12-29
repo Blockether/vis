@@ -1,11 +1,7 @@
 //! JSON that the contract leaves open, and the readers of the generated unions.
 
-use serde::{
-    Deserialize, Deserializer, Serialize,
-    de::{DeserializeOwned, value::MapDeserializer},
-};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
-use std::{cell::Cell, iter};
 
 /// Any JSON. Only a place that the contract leaves open has this type.
 pub type Any = Value;
@@ -68,37 +64,4 @@ pub fn fitting_rows<'de, T: DeserializeOwned, D: Deserializer<'de>>(
     let rows: Vec<Value> = or_default(rows)?;
     let fitting = rows.into_iter().map(serde_json::from_value);
     Ok(fitting.filter_map(Result::ok).collect())
-}
-
-/// The value of `fields`. A field that does not fit counts as absent, so a needed one gives `None`.
-pub(crate) fn fitting<T: DeserializeOwned>(fields: &Object) -> Option<T> {
-    let mut odd = Vec::new();
-    loop {
-        let at = Cell::new(None);
-        let known = fields.iter().filter(|(key, _)| !odd.contains(key));
-        let known = known.map(|(key, value)| {
-            at.set(Some(key));
-            (key.as_str(), value)
-        });
-        // An error after the last field is not about its value.
-        let end = iter::from_fn(|| {
-            at.set(None);
-            None
-        });
-        let read = T::deserialize(MapDeserializer::<_, serde_json::Error>::new(
-            known.chain(end),
-        ));
-        match read {
-            Ok(value) => return Some(value),
-            Err(_) => odd.push(at.get()?),
-        }
-    }
-}
-
-/// Move the list `name` out of a stored object, which keeps an empty one.
-pub(crate) fn take_rows(fields: &mut Object, name: &str) -> Option<Vec<Value>> {
-    match fields.insert(name.to_owned(), Value::Array(Vec::new())) {
-        Some(Value::Array(rows)) => Some(rows),
-        _ => None,
-    }
 }

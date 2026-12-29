@@ -55,13 +55,8 @@ pub(super) fn clocks(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec
     store.read_now(move |r| Ok(r.db.team_clocks(&leader)?.into_values().collect()))
 }
 
-pub(super) fn create(store: &NativeStore, mut input: AgentCreate) -> StoreFuture<'_, SpawnedAgent> {
+pub(super) fn create(store: &NativeStore, input: AgentCreate) -> StoreFuture<'_, SpawnedAgent> {
     store.call(move |w| {
-        // Alternate turn owners may still submit the full canonical message array.
-        if crate::turns::is_history(&input.checkpoint) {
-            input.checkpoint = crate::turns::project_agent_checkpoint(&input.checkpoint)
-                .ok_or(db::Error::Invalid("Invalid parent checkpoint."))?;
-        }
         // A child takes the folder and the owner of its parent.
         if let Some(parent) = w.session_page(&input.parent)? {
             let owner = parent.session.owner_id.as_deref();

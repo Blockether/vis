@@ -117,7 +117,7 @@ impl Facts {
                     let saved = db.append_fold(&id, &state, head, &removed, &intent);
                     assert!(saved.unwrap().is_some());
                     self.folds.revision += 1;
-                    self.folds.intents = vec![Some(intent)];
+                    self.folds.intents = vec![intent];
                     self.pressure.stale = true;
                 }
                 Show(key, iteration) => {
@@ -200,7 +200,7 @@ fn finished_and_superseded_runs_and_lost_fold_cas_change_nothing() {
     .unwrap();
     expected.folds = FoldFacts {
         revision: 1,
-        intents: vec![Some(intent("retry"))],
+        intents: vec![intent("retry")],
     };
     expected.pressure.measurement = Some(measured(12));
     expected
@@ -213,7 +213,7 @@ fn finished_and_superseded_runs_and_lost_fold_cas_change_nothing() {
     let next = db.append_fold(&id, &retry, head, &[0], &intent("next"));
     assert!(next.unwrap().is_some());
     expected.folds.revision = 2;
-    expected.folds.intents = vec![Some(intent("next"))];
+    expected.folds.intents = vec![intent("next")];
     expected.pressure.stale = true;
     finish(&db, &id, &retry);
     assert_eq!(Facts::read(&db, &sid), expected);

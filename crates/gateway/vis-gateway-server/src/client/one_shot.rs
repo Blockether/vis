@@ -2,7 +2,7 @@ use super::*;
 use std::io::Write as _;
 use vis_codec::sse::{Decoder, Item};
 use vis_contract::{
-    content::{self, Block},
+    content::Block,
     event::{StepText, StepTextField, StepUpdated},
     open::or_default,
     sessions::ModelPref,
@@ -17,7 +17,6 @@ struct Turn {
     status: String,
     #[serde(deserialize_with = "or_default")]
     error: Option<Problem>,
-    #[serde(deserialize_with = "content::stored")]
     content: Vec<Block>,
 }
 
@@ -1213,15 +1212,15 @@ mod tests {
 
     #[test]
     fn json_output_keeps_the_fields_that_the_command_does_not_know() {
-        let record = json!({"status":"completed","later":[1],"content":[{"type":"later"}]});
+        let record = json!({"status":"completed","later":[1],"content":[]});
         let Value::Object(record) = record else {
             unreachable!()
         };
         let answer = Answer::new(record).unwrap();
-        assert!(answer.turn.is_complete() && answer.turn.content.is_empty());
+        assert!(answer.turn.is_complete());
         assert_eq!(
             answer.json("s"),
-            "{\"status\":\"completed\",\"later\":[1],\"content\":[{\"type\":\"later\"}],\"session_id\":\"s\"}\n"
+            "{\"status\":\"completed\",\"later\":[1],\"content\":[],\"session_id\":\"s\"}\n"
         );
     }
 }

@@ -10,7 +10,6 @@
     )
 )]
 
-mod activity;
 #[cfg(feature = "authority")]
 pub mod admission;
 mod agents;
@@ -30,7 +29,6 @@ pub mod credentials;
 #[cfg(feature = "authority")]
 pub mod federation;
 mod forks;
-mod fts_rebuild;
 mod history;
 mod iterations;
 mod maintenance;
@@ -40,7 +38,6 @@ mod navigation;
 pub mod ownership;
 mod packed_json;
 mod payload;
-mod payload_maintenance;
 mod private;
 #[cfg(feature = "authority")]
 pub mod profiles;

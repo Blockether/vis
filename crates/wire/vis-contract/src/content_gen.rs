@@ -226,15 +226,6 @@ pub struct BlockError {
     pub provider: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
-    /// Only in a turn of an earlier Vis.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub log_id: Option<String>,
-    /// Only in a turn of an earlier Vis.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub body: Option<String>,
-    /// Only in a turn of an earlier Vis.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub attempts: Option<Vec<BlockErrorAttempts>>,
 }
 
 impl BlockError {
@@ -253,9 +244,6 @@ impl BlockError {
             status: None,
             provider: None,
             request_id: None,
-            log_id: None,
-            body: None,
-            attempts: None,
         }
     }
 }
@@ -320,9 +308,6 @@ struct BlockFields {
     next_step: Option<serde_json::Value>,
     provider: Option<serde_json::Value>,
     request_id: Option<serde_json::Value>,
-    log_id: Option<serde_json::Value>,
-    body: Option<serde_json::Value>,
-    attempts: Option<serde_json::Value>,
     attachment_id: Option<serde_json::Value>,
     name: Option<serde_json::Value>,
     media_type: Option<serde_json::Value>,
@@ -405,9 +390,6 @@ impl BlockFields {
             status: crate::open::field(self.status, "status")?,
             provider: crate::open::field(self.provider, "provider")?,
             request_id: crate::open::field(self.request_id, "request_id")?,
-            log_id: crate::open::field(self.log_id, "log_id")?,
-            body: crate::open::field(self.body, "body")?,
-            attempts: crate::open::field(self.attempts, "attempts")?,
         }))
     }
 
@@ -445,45 +427,6 @@ impl TryFrom<BlockFields> for Block {
             BlockWord::Error => fields.into_error(),
             BlockWord::Attachment => fields.into_attachment(),
             BlockWord::Notice => fields.into_notice(),
-        }
-    }
-}
-
-/// `content.json` `/$defs/block/oneOf/8/properties/attempts/items`.
-/// Other keys are allowed. This type drops them.
-#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct BlockErrorAttempts {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<BlockErrorAttemptsStatus>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-/// `content.json` `/$defs/block/oneOf/8/properties/attempts/items/properties/status`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(untagged, try_from = "crate::open::Any")]
-pub enum BlockErrorAttemptsStatus {
-    Number(i64),
-    Text(String),
-}
-
-impl TryFrom<crate::open::Any> for BlockErrorAttemptsStatus {
-    type Error = String;
-
-    fn try_from(value: crate::open::Any) -> Result<Self, String> {
-        match value {
-            crate::open::Any::Number(_) => crate::open::exact(value).map(Self::Number),
-            crate::open::Any::String(_) => crate::open::exact(value).map(Self::Text),
-            crate::open::Any::Null
-            | crate::open::Any::Bool(_)
-            | crate::open::Any::Array(_)
-            | crate::open::Any::Object(_) => {
-                Err("The value is not one of: number, text.".to_owned())
-            }
         }
     }
 }

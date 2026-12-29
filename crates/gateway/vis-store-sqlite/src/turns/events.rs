@@ -46,16 +46,7 @@ fn result_count(count: usize, removed: &[usize], added: usize) -> Result<usize> 
         .ok_or(Error::Invalid("Fold count overflow."))
 }
 
-/// The added intents of an event. Each one in another form is `None`: a later event can remove it.
-fn added(cells: &mut Cells<'_>) -> rusqlite::Result<Vec<Option<Intent>>> {
-    let added = cells.json_or(|rows| {
-        let rows = rows.as_array()?.iter();
-        Some(rows.map(|row| Intent::deserialize(row).ok()).collect())
-    });
-    Ok(added?.unwrap_or_default())
-}
-
-pub(super) fn replay(db: &Connection, sid: &str) -> Result<Vec<Option<Intent>>> {
+pub(super) fn replay(db: &Connection, sid: &str) -> Result<Vec<Intent>> {
     let mut statement = db.prepare_cached(EVENTS)?;
     let mut rows = statement.query([sid])?;
     let mut intents = replay::Replay::default();
@@ -63,7 +54,7 @@ pub(super) fn replay(db: &Connection, sid: &str) -> Result<Vec<Option<Intent>>> 
     while let Some(row) = rows.next()? {
         let mut cells = Cells::new(row);
         let removed: Vec<usize> = cells.list()?;
-        let added = added(&mut cells)?;
+        let added: Vec<Intent> = cells.list()?;
         count = result_count(count, &removed, added.len())?;
         intents.apply(&removed, added)?;
         if count != cells.get::<usize>()? {
@@ -131,7 +122,7 @@ mod tests {
 
     fn gists(db: &SqliteStore, sid: &str) -> Vec<Option<String>> {
         let saved = db.session_folds(sid).unwrap().intents;
-        saved.into_iter().map(|fold| fold?.gist).collect()
+        saved.into_iter().map(|fold| fold.gist).collect()
     }
 
     fn running() -> (SqliteStore, String, String, TurnStateId) {
@@ -159,7 +150,7 @@ mod tests {
         let (read_head, saved) = db.fold_snapshot(&sid).unwrap();
         assert_eq!(read_head, head);
         assert_eq!(saved.revision, head.0);
-        assert_eq!(saved.intents, [Some(intent("first"))]);
+        assert_eq!(saved.intents, [intent("first")]);
         assert_ne!(head.1, 0);
         assert!(db.save_pressure(&turn, &state, &measured(1)).unwrap());
         let stale = (head.0, 0);
@@ -277,26 +268,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(db.append_fold(&turn, &retry, next, &[1], &intent).is_err());
-    }
-
-    #[test]
-    fn a_fold_in_an_old_form_stays_until_a_later_fold_removes_it() {
-        let (db, sid, turn, state) = running();
-        fold(&db, &sid, (&turn, &state), &[], "a");
-        fold(&db, &sid, (&turn, &state), &[], "b");
-        db.write(|conn| {
-            conn.execute("DROP TRIGGER trg_fold_event_immutable", [])?;
-            conn.execute(
-                "UPDATE session_fold_event SET added='[\"old\"]'
-                 WHERE id=(SELECT min(id) FROM session_fold_event)",
-                [],
-            )?;
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(gists(&db, &sid), [None, Some("b".into())]);
-        fold(&db, &sid, (&turn, &state), &[0], "c");
-        assert_eq!(gists(&db, &sid), [Some("b".into()), Some("c".into())]);
     }
 
     #[test]

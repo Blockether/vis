@@ -15,19 +15,15 @@ impl SqliteStore {
         self.read(|db| {
             const ANSWER: &str = text!(
                 CHAIN,
-                " SELECT q.id,s.content_json FROM chain c
+                " SELECT coalesce(json_array_length(s.content_json),0)>0 FROM chain c
                 JOIN session_turn_soul q ON q.session_state_id=c.id
                 JOIN session_turn_state s ON s.session_turn_soul_id=q.id
                 WHERE q.id=?2 AND s.id=?3 AND s.status='done'"
             );
-            let Some(Some(blocks)) =
-                one(db, ANSWER, params![session, turn, state.as_str()], |r| {
-                    answer(&mut Cells::new(r))
-                })?
-            else {
-                return Ok(None);
-            };
-            if blocks.is_empty() {
+            let has_answer = one(db, ANSWER, params![session, turn, state.as_str()], |r| {
+                r.get(0)
+            })?;
+            if has_answer != Some(true) {
                 return Ok(None);
             }
             let messages = message_sources(db, turn, state)?;

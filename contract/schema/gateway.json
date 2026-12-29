@@ -3,11 +3,6 @@
   "$id": "https://vis.blockether.com/schema/gateway.json",
   "title": "Gateway contract",
   "$ref": "#/$defs/session",
-  "x-vis-session-metadata-audit": {
-    "legacy_live_ms": 30000,
-    "disconnected_ms": 5000,
-    "repair_retry_ms": 500
-  },
   "x-vis-routes": [
     {
       "audience": "sdk",
@@ -4765,105 +4760,6 @@
         "get": {
           "request": "none",
           "response": "json",
-          "response_schema": "activity_page",
-          "parameters": [
-            {
-              "name": "after",
-              "in": "query",
-              "schema": {
-                "type": "integer"
-              },
-              "description": "The last row cursor from the previous Activity history page."
-            },
-            {
-              "name": "limit",
-              "in": "query",
-              "schema": {
-                "type": "integer"
-              },
-              "description": "The maximum number of Activity rows to return."
-            },
-            {
-              "name": "q",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The text to find in the Activity history."
-            },
-            {
-              "name": "revision",
-              "in": "query",
-              "schema": {
-                "type": "integer"
-              },
-              "description": "The Activity revision that the page must match."
-            }
-          ],
-          "tag": "observation",
-          "summary": "Read activity history",
-          "description": "Read a page of stored Activity history. Supply `revision` to keep pages on the same revision; a different revision returns 409.",
-          "section": "Transcripts",
-          "statuses": {
-            "200": {
-              "description": "The Activity history page and its revision."
-            },
-            "409": {
-              "schema": "error_response",
-              "description": "The Activity revision changed. Read the history again before you retry."
-            }
-          }
-        }
-      },
-      "path": "/v1/sessions/:sid/activity/:aid"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "get": {
-          "request": "none",
-          "response": "binary",
-          "statuses": {
-            "200": {
-              "media": [
-                "text/plain"
-              ],
-              "description": "A text file with the redacted Activity history.",
-              "headers": [
-                "Content-Disposition",
-                "X-Vis-Activity-Revision"
-              ]
-            },
-            "409": {
-              "transport": "json",
-              "schema": "error_response",
-              "description": "The Activity revision changed. Read the history again before you retry."
-            }
-          },
-          "parameters": [
-            {
-              "name": "revision",
-              "in": "query",
-              "schema": {
-                "type": "integer"
-              },
-              "description": "The Activity revision that the export must match."
-            }
-          ],
-          "tag": "observation",
-          "summary": "Export activity history",
-          "description": "Stream the full redacted Activity history as plain text. A different requested revision returns 409. If the Activity changes during the stream, the export stops and the client must retry.",
-          "section": "Transcripts"
-        }
-      },
-      "path": "/v1/sessions/:sid/activity/:aid/export"
-    },
-    {
-      "audience": "sdk",
-      "operations": {
-        "get": {
-          "request": "none",
-          "response": "json",
           "extension": "background",
           "response_schema": "session_artifacts",
           "tag": "observation",
@@ -9504,12 +9400,6 @@
           "type": "integer",
           "minimum": 0
         },
-        "op": {
-          "type": "string"
-        },
-        "result_kind": {
-          "type": "string"
-        },
         "result_detail": {
           "$ref": "#/$defs/fault_detail"
         },
@@ -12948,7 +12838,7 @@
         },
         "history": {
           "type": "array",
-          "description": "The latest status changes of this goal, oldest first. Older records may have no history.",
+          "description": "The latest status changes of this goal, oldest first.",
           "maxItems": 128,
           "items": {
             "$ref": "#/$defs/goal_transition"
@@ -12998,6 +12888,7 @@
         "id",
         "objective",
         "status",
+        "history",
         "iteration_budget",
         "iterations_used",
         "tokens_used",
@@ -14478,14 +14369,6 @@
       ]
     },
     "error_response": {
-      "x-vis-shell-argument-errors": {
-        "shell-cwd-outside-roots": "Shell cwd is outside the allowed filesystem roots.",
-        "shell-cwd-not-found": "Shell cwd does not exist.",
-        "shell-program-not-found": "Shell program was not found on the child PATH.",
-        "shell-cwd-not-directory": "Shell cwd is not a directory.",
-        "shell-env-invalid-name": "Shell env requires valid environment variable names.",
-        "shell-env-blocked-name": "Shell env cannot set a variable that runs code before the process jail."
-      },
       "type": "object",
       "properties": {
         "error": {
@@ -21798,7 +21681,7 @@
           "description": "One-based source line numbers for the returned lines."
         },
         "page_offsets": {
-          "description": "For a nonempty search query: offsets for the previous and next pages, in that order. Null means there is no page in that direction. Earlier gateways omit this field.",
+          "description": "For a nonempty search query: offsets for the previous and next pages, in that order. Null means there is no page in that direction.",
           "type": "array",
           "minItems": 2,
           "maxItems": 2,
@@ -23645,9 +23528,6 @@
         "count",
         "ids"
       ]
-    },
-    "activity_page": {
-      "type": "object"
     },
     "agent_note": {
       "type": "object",

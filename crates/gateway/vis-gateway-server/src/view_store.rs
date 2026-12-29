@@ -1,4 +1,4 @@
-//! View snapshots for this host. Do not write to the View journals of earlier Vis versions.
+//! View snapshots for this host.
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -272,27 +272,6 @@ impl ViewStore {
         result
     }
 
-    pub(crate) fn migrate_visualization(
-        &self,
-        store: &dyn db::Store,
-        sid: &str,
-        aid: &str,
-    ) -> db::Result<serde_json::Value> {
-        let Some(dir) = self.scope(Some(sid)).filter(|_| is_uuid(aid)) else {
-            return Ok(serde_json::json!({}));
-        };
-        let file = dir.join("visualizations").join(format!("{aid}.json"));
-        let bytes = match fs::read(&file) {
-            Ok(bytes) => bytes,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(serde_json::json!({})),
-            Err(err) => return Err(err.into()),
-        };
-        let state = serde_json::from_slice(&bytes)?;
-        store.save_attachment_meta(sid, aid, "visualization", &state)?;
-        let _ = fs::remove_file(file);
-        Ok(state)
-    }
-
     pub(crate) fn put(&mut self, row: &ViewRecord) -> db::Result<()> {
         let sid = session(row);
         if let Some(sid) = sid {
@@ -365,12 +344,6 @@ fn a_view_file_of_another_shape_does_not_hide_the_others() {
     let rows = store.list(Some(sid)).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].view.id, good);
-    // One optional field of another shape is left out.
-    row["view"]["nodes"] = serde_json::json!([]);
-    row["view"]["icon"] = serde_json::json!({"name":7});
-    ViewStore::write_snapshot(&dir, bad, &row).unwrap();
-    let loaded = store.get(Some(sid), bad).unwrap().unwrap();
-    assert_eq!(loaded.view.agent_note.as_deref(), Some("app"));
     fs::remove_dir_all(home).unwrap();
 }
 
@@ -459,14 +432,10 @@ fn visualization_choices_survive_reopen_without_becoming_model_notes() {
         {"variant":1,"path":"button#play","label":"Play","comment":"Use green"}
     ]});
     let mut views = ViewStore::new(&home);
-    let dir = views.scope(Some(sid)).unwrap().join("visualizations");
-    ViewStore::write_snapshot(&dir, aid, &choices).unwrap();
     let before = store.iteration_attachments_meta(&iteration).unwrap();
-    assert_eq!(
-        views.migrate_visualization(&store, sid, aid).unwrap(),
-        choices
-    );
-    assert!(!dir.join(format!("{aid}.json")).exists());
+    store
+        .save_attachment_meta(sid, aid, "visualization", &choices)
+        .unwrap();
     drop(store);
     let store = vis_store_sqlite::SqliteStore::open(&home).unwrap();
     assert_eq!(
