@@ -1081,18 +1081,21 @@ fn metrics_count_registrations_and_negotiate_prometheus() {
 }
 
 /// Answers an operation on the state with its own words.
-struct StateEcho;
+/// Keeps what each request asked for.
+#[derive(Default)]
+struct StateLog(std::sync::Mutex<Vec<String>>);
 
-impl Turns for StateEcho {
+impl Turns for StateLog {
     fn sdk_state(&self, owner: String, op: State) -> ApiFuture<'_, StateAnswer> {
         Box::pin(async move {
-            Ok(if let State::Get(_) = op {
-                StateAnswer::Entry(StateEntry {
+            self.0.lock().unwrap().push(format!("{owner} {op:?}"));
+            Ok(match op {
+                State::Get(_) => StateAnswer::Entry(StateEntry {
                     found: false,
                     value: None,
-                })
-            } else {
-                json!(format!("{owner} {op:?}")).into()
+                }),
+                State::Pop(_, default) => default.into(),
+                _ => Value::Null.into(),
             })
         })
     }
@@ -1100,6 +1103,7 @@ impl Turns for StateEcho {
 
 #[test]
 fn sdk_state_reads_only_the_bodies_of_the_schema() {
+    let log = Arc::new(StateLog::default());
     let gateway = Gateway::with_services(
         Config {
             token: TOKEN.into(),
@@ -1112,7 +1116,7 @@ fn sdk_state_reads_only_the_bodies_of_the_schema() {
         },
         Readiness::Ready,
         Services {
-            turns: Arc::new(StateEcho),
+            turns: log.clone(),
             ..Services::default()
         },
     );
@@ -1145,8 +1149,10 @@ fn sdk_state_reads_only_the_bodies_of_the_schema() {
             r#"me Pop("k", Bool(true))"#,
         ),
     ] {
+        let value = body.get("default").cloned();
         let answer = send(method, path, Some(body));
-        assert_eq!(data(&answer), json!({"value":told}));
+        assert_eq!(data(&answer), json!({"value":value}));
+        assert_eq!(log.0.lock().unwrap().last().unwrap(), told);
     }
     let object = "The body must be a JSON object.";
     for (method, path, body, fault) in [

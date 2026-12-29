@@ -772,7 +772,9 @@ fn rejects_oversized_start_fields_but_accepts_long_prompt_text() {
                 self.hub
                     .publish(&call.session.session.id, 0, start, true)
                     .unwrap();
-                Ok(Response::json(202, &json!({"turn_id":TURN})))
+                let turn = json!({"turn_id":TURN, "session_id":call.session.session.id,
+                    "status":"streaming", "request_kind":"user", "created_at":0});
+                Ok(Response::json(202, &turn))
             })
         }
     }

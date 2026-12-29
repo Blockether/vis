@@ -1224,7 +1224,7 @@ async fn a_member_reads_only_own_projects_and_sessions() {
                         &id,
                         Some("provider"),
                         Some("model"),
-                        Some("alices-account"),
+                        Some("a11ce000-0000-4000-8000-000000000001"),
                     )?;
                     Ok::<_, db::Error>([project.id, id])
                 };
@@ -1272,7 +1272,7 @@ async fn a_member_reads_only_own_projects_and_sessions() {
         assert_eq!(page.contains("Bob space"), is_member);
         assert_eq!(page.contains("Alice space"), !is_member);
     }
-    let account = "alices-account".to_owned();
+    let account = "a11ce000-0000-4000-8000-000000000001".to_owned();
     let hers = [&alices, &alice, &space, &roots[0], &account].map(String::as_str);
     let mut leaks = Vec::new();
     let mut check = |who: &str, path: &str, text: &str, foreign: &[&str]| {

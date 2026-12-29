@@ -263,6 +263,26 @@ fn member_closed() -> ApiError {
     )
 }
 
+/// Fail the test when the answer is not what the contract says about the route.
+#[cfg(feature = "check-answers")]
+fn check_answer(route: &Route, response: &Response) {
+    // `cargo test` builds the program with this feature too, and a person can start that program.
+    static IS_PROGRAM: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::current_exe().is_ok_and(|path| path.file_stem().is_some_and(|name| name == "vis"))
+    });
+    if *IS_PROGRAM {
+        return;
+    }
+    let is_json = response.headers.get(Header::ContentType) == Some("application/json")
+        && response.headers.get(Header::ContentEncoding).is_none();
+    if let Body::Bytes(answer) = &response.body
+        && is_json
+        && response.status < 300
+    {
+        vis_testkit::assert_answer(route.method.as_str(), route.path, response.status, answer);
+    }
+}
+
 fn unauthorized() -> ApiError {
     ApiError::new(401, "unauthorized", "missing or invalid bearer token")
 }
@@ -646,7 +666,12 @@ impl Gateway {
                 .ok_or_else(|| ApiError::new(405, "method-not-allowed", "method not allowed"))?;
             let handler = handler_for(route)
                 .ok_or_else(|| ApiError::new(501, "not-implemented", "route is not implemented"))?;
-            handler(self, request, params).await
+            let answer = handler(self, request, params).await;
+            #[cfg(feature = "check-answers")]
+            if let Ok(response) = &answer {
+                check_answer(route, response);
+            }
+            answer
         } else {
             let stripped = path.trim_end_matches('/');
             if stripped.len() < path.len() && contract_routes::find(stripped).is_some() {

@@ -14,18 +14,15 @@
 pub mod counterexample;
 pub mod heap;
 pub mod link;
+mod names;
 pub mod schedules;
+mod schemas;
 
-use jsonschema::{Draft, Retrieve, Uri};
-use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use serde_json::Value;
 use std::{error::Error, fs, path::Path};
 
 #[path = "../../../tools/testenv/workspace.rs"]
 mod workspace;
-
-const SCHEMA_BASE: &str = "https://vis.blockether.com/schema/";
 
 /// Find the Cargo workspace above the current directory.
 pub fn current_workspace() -> std::io::Result<std::path::PathBuf> {
@@ -72,24 +69,8 @@ fn read(group: &str, name: &str) -> Result<Value, Box<dyn Error + Send + Sync>> 
     Ok(serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?)
 }
 
-struct LocalSchemas;
-
-impl Retrieve for LocalSchemas {
-    fn retrieve(&self, uri: &Uri<String>) -> Result<Value, Box<dyn Error + Send + Sync>> {
-        let file = uri
-            .as_str()
-            .strip_prefix(SCHEMA_BASE)
-            .ok_or_else(|| format!("A Vis schema cannot refer to {uri}"))?;
-        let schema = read("schema", file)?;
-        if schema.get("$id").and_then(Value::as_str) != Some(uri.as_str()) {
-            return Err(format!("Schema $id does not match {uri}").into());
-        }
-        Ok(schema)
-    }
-}
-
-/// Check a single `$defs` entry. Cross-file references resolve to the
-/// checked-in schema directory, never the network.
+/// Check a single `$defs` entry. References resolve to the schema files of this build, never to
+/// the network.
 pub fn validate_schema(file: &str, def_name: &str, value: &Value) -> Result<(), String> {
     let def = def_name.replace('~', "~0").replace('/', "~1");
     validate_reference(file, &format!("#/$defs/{def}"), value)
@@ -102,40 +83,29 @@ pub fn validate_root_schema(file: &str, value: &Value) -> Result<(), String> {
 
 fn validate_reference(file: &str, fragment: &str, value: &Value) -> Result<(), String> {
     let file = file_name(file).ok_or_else(|| format!("Invalid schema file name {file:?}"))?;
-    let reference = format!("{SCHEMA_BASE}{file}{fragment}");
-    validator(&reference)?.validate(value).map_err(|e| {
-        format!(
-            "{reference} at {}: does not satisfy {}",
-            e.instance_path(),
-            e.schema_path()
-        )
-    })
+    let reference = format!("{}{file}{fragment}", schemas::BASE);
+    schemas::validator(&reference)?
+        .validate(value)
+        .map_err(|e| {
+            format!(
+                "{reference} at {}: does not satisfy {}",
+                e.instance_path(),
+                e.schema_path()
+            )
+        })
 }
 
-/// Compiled validators by reference. A validator reads and compiles each schema
-/// file that it refers to, so a test that checks many values builds each one once.
-fn validator(reference: &str) -> Result<Arc<jsonschema::Validator>, String> {
-    static BUILT: OnceLock<Mutex<HashMap<String, Arc<jsonschema::Validator>>>> = OnceLock::new();
-    let built = BUILT.get_or_init(Mutex::default);
-    if let Some(validator) = built
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(reference)
-    {
-        return Ok(validator.clone());
+/// Check a JSON answer of a route: it fits the schema of its status and has no name that the
+/// contract lacks. A client cannot read such a name.
+#[expect(clippy::panic, reason = "A test helper fails its test with a panic")]
+#[track_caller]
+pub fn assert_answer(method: &str, path: &str, status: u16, answer: &[u8]) {
+    let route = format!("{method} {path} {status}");
+    match heap::uncounted(|| names::check_answer(method, path, status, answer)) {
+        Err(error) => panic!("{route}: {error}"),
+        Ok(names) if !names.is_empty() => panic!("{route}: the contract lacks {names:?}"),
+        Ok(_) => {}
     }
-    let validator = Arc::new(
-        jsonschema::options()
-            .with_draft(Draft::Draft202012)
-            .with_retriever(LocalSchemas)
-            .build(&json!({"$ref": reference}))
-            .map_err(|e| format!("Cannot load {reference}: {e}"))?,
-    );
-    built
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(reference.to_owned(), validator.clone());
-    Ok(validator)
 }
 
 #[expect(clippy::panic, reason = "A test helper fails its test with a panic")]
@@ -205,6 +175,22 @@ impl IgnoreFixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_answer_has_no_name_that_the_contract_lacks() {
+        let lacks = |path: &str, answer: Value| {
+            names::check_answer("GET", path, 200, answer.to_string().as_bytes()).unwrap()
+        };
+        assert_eq!(
+            lacks("/v1/mcp/servers", json!({"servers":[]})),
+            Vec::<String>::new()
+        );
+        let more = json!({"servers":[], "more":1});
+        assert_eq!(lacks("/v1/mcp/servers", more), ["/more"]);
+        assert!(names::check_answer("GET", "/v1/mcp/servers", 200, b"{}").is_err());
+        assert!(names::check_answer("GET", "/v1/no-route", 200, b"{}").is_err());
+    }
 
     #[test]
     fn gateway_defs_are_validated_offline() {
@@ -231,10 +217,5 @@ mod tests {
             .unwrap_err();
         assert!(invalid.contains("/automations/0"), "{invalid}");
         assert!(validate_schema("gateway", "not_a_def", &Value::Null).is_err());
-        assert!(
-            LocalSchemas
-                .retrieve(&Uri::parse(String::from("https://example.com/gateway.json")).unwrap())
-                .is_err()
-        );
     }
 }

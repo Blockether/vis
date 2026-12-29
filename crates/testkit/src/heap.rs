@@ -83,3 +83,11 @@ pub fn used<T>(work: impl FnOnce() -> T) -> (T, Used) {
     };
     (out, used)
 }
+
+/// Run `work` without a count: a check inside the code that a test measures.
+pub(crate) fn uncounted<T>(work: impl FnOnce() -> T) -> T {
+    let before = USED.get();
+    let out = work();
+    USED.set(before);
+    out
+}

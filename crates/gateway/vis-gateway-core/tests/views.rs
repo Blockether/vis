@@ -1894,7 +1894,9 @@ impl Turns for Desk {
             if is_refused {
                 return Err(ApiError::new(429, "busy", "Busy."));
             }
-            Ok(Response::json(202, &json!({"turn_id":"turn-1"})))
+            let turn = json!({"turn_id":"turn-1", "session_id":SID, "status":"queued",
+                "request_kind":"user", "created_at":0});
+            Ok(Response::json(202, &turn))
         })
     }
 }

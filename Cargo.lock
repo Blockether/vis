@@ -3960,6 +3960,7 @@ dependencies = [
  "vis-contract",
  "vis-events",
  "vis-expr",
+ "vis-gateway-core",
  "vis-schema",
  "vis-secrets-masking",
  "vis-testkit",

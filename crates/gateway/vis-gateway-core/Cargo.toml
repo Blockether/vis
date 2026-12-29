@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Only for tests: check each JSON answer of a route against the contract.
+check-answers = ["dep:vis-testkit"]
+
 [dependencies]
 vis-config = { path = "../vis-config" }
 vis-codec = { path = "../../wire/vis-codec" }
@@ -14,6 +18,7 @@ vis-events = { path = "../vis-events" }
 vis-expr = { path = "../../wire/vis-expr" }
 vis-schema = { path = "../../wire/vis-schema" }
 vis-secrets-masking = { path = "../vis-secrets-masking" }
+vis-testkit = { path = "../../testkit", optional = true }
 serde_json = "=1.0.157"
 serde = { version = "=1.0.230", features = ["derive", "rc"] }
 crc32fast = "=1.5.6"
@@ -22,6 +27,7 @@ futures-core = { version = "=0.3.34", default-features = false }
 jiff = { version = "=1.1.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 
 [dev-dependencies]
+vis-gateway-core = { path = ".", features = ["check-answers"] }
 vis-testkit = { path = "../../testkit" }
 jsonschema = { version = "=0.46.10", default-features = false }
 
