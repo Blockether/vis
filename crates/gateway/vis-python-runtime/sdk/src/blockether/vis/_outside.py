@@ -43,6 +43,7 @@ if TYPE_CHECKING:
         JSONValue,
         SdkViewEvents,
         SdkViewStatus,
+        ViewEnding,
     )
     from blockether.vis.testing import _LocalLiveWatches, _ViewReadiness
 
@@ -960,7 +961,7 @@ class _HeldLive(TypedDict):
     seq: int
     condition: threading.Condition
     watches: _LocalLiveWatches
-    result: NotRequired[dict[str, Any]]
+    result: NotRequired[ViewEnding]
 
 
 _LIVE_VIEWS: dict[str, _HeldLive] = {}

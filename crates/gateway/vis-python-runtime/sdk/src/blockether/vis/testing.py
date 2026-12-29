@@ -28,7 +28,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Empty, Full, Queue
 from types import TracebackType
-from typing import Any, Literal, NamedTuple, TypedDict, TypeVar, cast
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Literal,
+    NamedTuple,
+    TypedDict,
+    TypeVar,
+    cast,
+)
 
 from blockether.vis import _binding, _contracts, _records, errors
 from blockether.vis._backend import Args
@@ -40,6 +48,9 @@ from blockether.vis._local_shell import (
     stream_text,
 )
 from blockether.vis._wire import JSONValue, to_wire
+
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
 
 __all__ = ["LocalBackend", "LiveRecorder", "assert_tree", "assert_catalog", "bounds"]
 
@@ -1186,7 +1197,7 @@ class _LocalLiveWatches:
         self,
         condition: threading.Condition,
         readiness: Callable[[int, int], _ViewReadiness | None],
-        closed_result: Callable[[], dict[str, JSONValue] | str | None],
+        closed_result: Callable[[], _types.ViewEnding | None],
     ) -> None:
         self._condition = condition
         self._readiness = readiness
@@ -1194,7 +1205,7 @@ class _LocalLiveWatches:
         self._watches = {}
         self._next_id = 0
 
-    def call(self, envelope: Mapping[str, Any]) -> dict[str, Any]:
+    def call(self, envelope: Mapping[str, Any]) -> _types.SdkViewWatchReply:
         op = envelope["op"]
         if op == "watch":
             baseline = (envelope["after_seq"], envelope["after"])
@@ -1210,7 +1221,7 @@ class _LocalLiveWatches:
             self._condition.notify_all()
             return {"readiness": "cancelled"}
 
-        def ready() -> dict[str, JSONValue] | None:
+        def ready() -> _types.SdkViewWatchReply | None:
             return self._watches.get(watch_id, ((), {"readiness": "closed"}))[1]
 
         if result := self._condition.wait_for(ready, envelope["timeout_ms"] / 1000):
@@ -1218,10 +1229,10 @@ class _LocalLiveWatches:
             return result
         return {}
 
-    def _reply(self, ready: _ViewReadiness) -> dict[str, JSONValue]:
-        answer: dict[str, JSONValue] = {"readiness": ready}
-        if ready == "closed":
-            answer["result"] = self._closed_result()
+    def _reply(self, ready: _ViewReadiness) -> _types.SdkViewWatchReply:
+        answer: _types.SdkViewWatchReply = {"readiness": ready}
+        if ready == "closed" and (ending := self._closed_result()) is not None:
+            answer["result"] = ending
         return answer
 
     def notify(self, *, closed: bool = False) -> None:
@@ -1296,7 +1307,7 @@ class _DeliveringLock:
         self._depth = depth
 
 
-_CopiedJSON = TypeVar("_CopiedJSON", bound="JSONValue")
+_CopiedJSON = TypeVar("_CopiedJSON")
 
 
 class _RecordedPatch(TypedDict, total=False):
@@ -1610,7 +1621,7 @@ class LiveRecorder:
             if receipt["idempotency_key"] == token:
                 return {"is_accepted": True, "submission": self._copy(receipt)}
         now = time.time_ns() // 1_000_000
-        receipt = {
+        receipt: _types.ViewSubmission = {
             "id": uuid.uuid4().hex,
             "idempotency_key": token,
             "status": "accepted",
@@ -1660,14 +1671,18 @@ class LiveRecorder:
         raise KeyError(thread_id or node["id"])
 
     @staticmethod
-    def _receipt(view: dict[str, Any], submission_id: str) -> dict[str, Any]:
+    def _receipt(view: dict[str, Any], submission_id: str) -> _types.ViewSubmission:
         for receipt in view.get("submissions", []):
             if receipt["id"] == submission_id:
                 return receipt
         raise KeyError(submission_id)
 
     @staticmethod
-    def _advance(receipt: dict[str, Any], status: str, note: str | None = None) -> None:
+    def _advance(
+        receipt: _types.ViewSubmission,
+        status: _types.ViewSubmissionStatus,
+        note: str | None = None,
+    ) -> None:
         stages = _contracts.definition("view", "submission_status")["enum"]
         old = receipt["status"]
         if old not in {"answered", "failed"} and stages.index(status) > stages.index(
