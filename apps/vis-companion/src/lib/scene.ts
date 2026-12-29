@@ -4,6 +4,8 @@
  */
 
 import viewSchema from '../../../../contract/schema/view.json';
+import { record, type Unchecked } from './unchecked';
+import { componentSchema } from './view';
 import type { ViewSceneMesh, ViewSceneObject } from './wire.generated';
 
 export type Vec3 = [number, number, number];
@@ -17,40 +19,30 @@ export interface SceneLight {
   direction: Vec3;
 }
 
-interface SceneDefs {
-  scene_object: { properties: Record<string, { default?: unknown }> };
-  scene_builtin_mesh: { oneOf: { const: string; 'x-vis-vertices': Vec3[]; 'x-vis-faces': Vec3[] }[] };
-  component: {
-    oneOf: {
-      properties: Record<string, { const?: unknown; default?: unknown }>;
-      'x-vis-light'?: SceneLight;
-    }[];
-  };
-}
-
-const DEFS = viewSchema.$defs as unknown as SceneDefs;
-const SCENE_BRANCH = DEFS.component.oneOf.find((branch) => branch.properties.type?.const === 'scene');
-if (!SCENE_BRANCH?.['x-vis-light']) throw new Error('view.json has no scene component');
+const SCENE = componentSchema('scene');
+const LIGHT = SCENE['x-vis-light'];
+if (!LIGHT) throw new Error('view.json has no light for a scene');
 
 /** The camera-space light every surface shades a scene with. */
-export const SCENE_LIGHT: SceneLight = SCENE_BRANCH['x-vis-light'];
+export const SCENE_LIGHT: SceneLight = { ...LIGHT, direction: LIGHT.direction as Vec3 };
 
 /** The builtin meshes, by name, exactly as the schema ships them. */
 export const SCENE_MESHES: Record<string, Omit<ViewSceneMesh, 'id'>> = Object.fromEntries(
-  DEFS.scene_builtin_mesh.oneOf.map((mesh) => [
+  viewSchema.$defs.scene_builtin_mesh.oneOf.map((mesh) => [
     mesh.const,
-    { vertices: mesh['x-vis-vertices'], faces: mesh['x-vis-faces'] },
+    { vertices: mesh['x-vis-vertices'] as Vec3[], faces: mesh['x-vis-faces'] as Vec3[] },
   ]),
 );
 
-const objectDefault = (key: string) => DEFS.scene_object.properties[key]?.default;
-const sceneDefault = (key: string) => SCENE_BRANCH.properties[key]?.default;
+const OBJECT = viewSchema.$defs.scene_object.properties;
+const { background, fov, is_wrapping, tick_ms } = SCENE.properties;
+if (!background || !fov || !is_wrapping || !tick_ms) throw new Error('view.json has no scene settings');
 
 export const SCENE_DEFAULTS = {
-  background: sceneDefault('background') as string,
-  fov: sceneDefault('fov') as number,
-  is_wrapping: sceneDefault('is_wrapping') as boolean,
-  tick_ms: sceneDefault('tick_ms') as number,
+  background: background.default,
+  fov: fov.default,
+  is_wrapping: is_wrapping.default,
+  tick_ms: tick_ms.default,
 };
 
 const COLOR = /^#[0-9a-f]{6}$/i;
@@ -71,25 +63,25 @@ export function sceneColor(value: unknown, fallback: string): string {
  * its mesh, so a change without one answers `null`.
  */
 export function sceneObjectFromWire(
-  raw: Record<string, unknown>,
+  raw: Unchecked<ViewSceneObject>,
   base?: ViewSceneObject,
 ): ViewSceneObject | null {
   const id = typeof raw.id === 'string' ? raw.id : '';
   const mesh = typeof raw.mesh === 'string' && raw.mesh !== '' ? raw.mesh : base?.mesh;
   if (id === '' || !mesh) return null;
   const pose = Object.fromEntries(
-    POSE_KEYS.map((key) => [key, finite(raw[key]) ?? base?.[key] ?? (objectDefault(key) as number)]),
+    POSE_KEYS.map((key) => [key, finite(raw[key]) ?? base?.[key] ?? OBJECT[key].default]),
   ) as ScenePose;
   return {
     id,
     mesh,
     ...pose,
     scale: pose.scale > 0 ? pose.scale : 1,
-    color: sceneColor(raw.color, base?.color ?? (objectDefault('color') as string)),
+    color: sceneColor(raw.color, base?.color ?? OBJECT.color.default),
     is_emissive:
       typeof raw.is_emissive === 'boolean'
         ? raw.is_emissive
-        : (base?.is_emissive ?? (objectDefault('is_emissive') as boolean)),
+        : (base?.is_emissive ?? OBJECT.is_emissive.default),
   };
 }
 
@@ -99,8 +91,8 @@ export function mergeSceneObjects(held: ViewSceneObject[], changes: unknown): Vi
   const merged = held.slice();
   const at = new Map(held.map((one, index) => [one.id, index]));
   for (const change of changes) {
-    if (!change || typeof change !== 'object') continue;
-    const raw = change as Record<string, unknown>;
+    const raw = record<ViewSceneObject>(change);
+    if (!raw) continue;
     const index = at.get(String(raw.id));
     const next = sceneObjectFromWire(raw, index === undefined ? undefined : merged[index]);
     if (!next) continue;
@@ -126,7 +118,7 @@ function triples(value: unknown, isIndex: boolean): Vec3[] | null {
 }
 
 /** A custom mesh, or `null` when a face names a missing vertex. */
-export function sceneMeshFromWire(raw: Record<string, unknown>): ViewSceneMesh | null {
+export function sceneMeshFromWire(raw: Unchecked<ViewSceneMesh>): ViewSceneMesh | null {
   const id = typeof raw.id === 'string' ? raw.id : '';
   const vertices = triples(raw.vertices, false);
   const faces = triples(raw.faces, true);

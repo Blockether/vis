@@ -52,6 +52,7 @@ export const HUMAN_INPUT_REQUESTS: Record<string, HumanInputRequest> = {
     submit_label: 'Deploy',
     cancel_label: 'Not now',
     is_cancellable: true,
+    created_at: 0,
   },
   markdown: {
     id: 'req-markdown',
@@ -61,6 +62,7 @@ export const HUMAN_INPUT_REQUESTS: Record<string, HumanInputRequest> = {
     submit_label: 'Run',
     cancel_label: 'Cancel',
     is_cancellable: true,
+    created_at: 0,
   },
   long: {
     id: 'req-long',
@@ -105,6 +107,7 @@ export const HUMAN_INPUT_REQUESTS: Record<string, HumanInputRequest> = {
     submit_label: 'Cut the release',
     cancel_label: 'Abort',
     is_cancellable: true,
+    created_at: 0,
   },
   uncancellable: {
     id: 'req-secret',
@@ -119,6 +122,7 @@ export const HUMAN_INPUT_REQUESTS: Record<string, HumanInputRequest> = {
     submit_label: 'Unlock',
     cancel_label: 'Cancel',
     is_cancellable: false,
+    created_at: 0,
   },
   rejected: {
     id: 'req-rejected',
@@ -145,6 +149,7 @@ export const HUMAN_INPUT_REQUESTS: Record<string, HumanInputRequest> = {
     submit_label: 'Deploy',
     cancel_label: 'Not now',
     is_cancellable: true,
+    created_at: 0,
   },
   minimal: {
     id: 'req-minimal',
@@ -153,6 +158,7 @@ export const HUMAN_INPUT_REQUESTS: Record<string, HumanInputRequest> = {
     submit_label: 'Submit',
     cancel_label: 'Cancel',
     is_cancellable: true,
+    created_at: 0,
   },
   slider: {
     id: 'req-slider',
@@ -173,6 +179,7 @@ export const HUMAN_INPUT_REQUESTS: Record<string, HumanInputRequest> = {
     submit_label: 'Roll out',
     cancel_label: 'Hold',
     is_cancellable: true,
+    created_at: 0,
   },
   otp: {
     id: 'req-otp',
@@ -193,6 +200,7 @@ export const HUMAN_INPUT_REQUESTS: Record<string, HumanInputRequest> = {
     submit_label: 'Sign',
     cancel_label: 'Cancel',
     is_cancellable: true,
+    created_at: 0,
   },
   grouped: {
     id: 'req-grouped',
@@ -238,5 +246,6 @@ export const HUMAN_INPUT_REQUESTS: Record<string, HumanInputRequest> = {
     submit_label: 'Connect',
     cancel_label: 'Hold',
     is_cancellable: true,
+    created_at: 0,
   },
 };

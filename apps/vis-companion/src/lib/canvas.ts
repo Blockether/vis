@@ -1,6 +1,7 @@
 /** The board layout and camera of a live `canvas`. */
 
 import viewSchema from '../../../../contract/schema/view.json';
+import { componentSchema } from './view';
 import type { LiveCanvasCard, LiveCanvasEdge } from './live-view';
 import { clamp, type Point, type Size } from './zoom-pan';
 import type {
@@ -10,34 +11,15 @@ import type {
   ViewCanvasSize,
 } from './wire.generated';
 
-interface CanvasDefs {
-  component: { oneOf: { properties: Record<string, { const?: unknown; minimum?: number; maximum?: number }> }[] };
-}
-
-const CANVAS_BRANCH = (viewSchema.$defs as unknown as CanvasDefs).component.oneOf.find(
-  (branch) => branch.properties.type?.const === 'canvas',
-);
-const ZOOM = CANVAS_BRANCH?.properties.zoom;
-if (!CANVAS_BRANCH || ZOOM?.minimum === undefined || ZOOM.maximum === undefined) {
-  throw new Error('view.json has no canvas component');
-}
+const { zoom: ZOOM, threads: THREADS } = componentSchema('canvas').properties;
+if (ZOOM?.minimum === undefined || ZOOM.maximum === undefined) throw new Error('view.json has no canvas zoom');
 
 /** The largest scale of a board (`view.json` canvas `zoom`). 1 is a card at full size. */
 export const CANVAS_MAX_ZOOM = ZOOM.maximum;
 const CANVAS_OWNER_MIN_ZOOM = ZOOM.minimum;
-interface CanvasThreadBounds {
-  properties: {
-    threads: {
-      items: {
-        allOf: { properties?: { messages: { items: { properties: { body: { maxLength: number } } } } } }[];
-      };
-    };
-  };
-}
-
-const THREAD_BOUNDS = (CANVAS_BRANCH as unknown as CanvasThreadBounds).properties.threads.items.allOf.find(
-  (part) => part.properties,
-)?.properties;
+const THREAD_ITEMS = THREADS?.items;
+const THREAD_BOUNDS = THREAD_ITEMS && 'allOf' in THREAD_ITEMS
+  ? THREAD_ITEMS.allOf?.find((part) => part.properties)?.properties : undefined;
 if (!THREAD_BOUNDS) throw new Error('view.json has no bounds for a canvas thread');
 /** The default manual zoom limit. A large board can zoom out farther to fit. */
 const MANUAL_MIN_ZOOM = 0.1;

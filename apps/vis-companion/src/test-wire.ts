@@ -13,7 +13,9 @@ import type {
   Session,
   SessionAgent,
   Space,
+  ViewInputView,
 } from './lib/wire.generated';
+import { humanInputRequestFromWire } from './lib/human-input';
 
 /**
  * Whole wire rows for tests. The gateway sends every required field, so a test names only
@@ -239,3 +241,11 @@ export function gatewayStatus(fields: Partial<GatewayStatus> = {}): GatewayStatu
 
 /** An Activity from a JSON fixture of the contract, whose words TypeScript reads as plain strings. */
 export const activityFrom = (json: unknown) => structuredClone(json) as ActivityProjection;
+
+/** A question as the sheet reads it. A test names only the fields and the nodes that it is about. */
+export function inputRequest({ nodes, ...fields }: Partial<Omit<ViewInputView, 'nodes'>> & { nodes: object[] }) {
+  return humanInputRequestFromWire({
+    id: 'r', title: 'T', submit_label: 'Submit', cancel_label: 'Cancel', is_cancellable: true, timeout_ms: 0,
+    created_at: 0, ...fields, nodes: nodes as ViewInputView['nodes'],
+  });
+}

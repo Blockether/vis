@@ -26,7 +26,7 @@ const form = () =>
     extension: 'deploy',
     nodes: [
       { id: 'name', type: 'plaintext', label: 'Name', value: 'Ada' },
-      { id: 'token', type: 'password', label: 'Token', is_set: true },
+      { id: 'token', type: 'password', label: 'Token' },
       { id: 'go', type: 'button', label: 'Start', action: 'submit' },
       {
         id: 'pick',
@@ -78,7 +78,7 @@ describe('live inputs and cards', () => {
     expect(onChange).toHaveBeenLastCalledWith('name', 'Grace');
   });
 
-  it('submits every input, but leaves a secret the host already holds', async () => {
+  it('submits every input with the value that it shows', async () => {
     const onChange = vi.fn();
     const onSubmit = vi.fn();
     render(<LiveViewPanel view={form()} onChange={onChange} onSubmit={onSubmit} inDialog />);
@@ -87,7 +87,7 @@ describe('live inputs and cards', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Start' }));
     });
     expect(onChange).toHaveBeenCalledWith('name', 'Linus');
-    expect(onSubmit).toHaveBeenCalledWith('go', { name: 'Linus' });
+    expect(onSubmit).toHaveBeenCalledWith('go', { name: 'Linus', token: '' });
   });
 
   // User report 2026-11-14: a row of buttons that are tabs did not show the open tab.

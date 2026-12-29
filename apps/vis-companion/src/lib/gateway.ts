@@ -38,6 +38,7 @@ import type {
   AgentsAgent,
   AgentsTeamClock,
   AppList,
+  AppView,
   AttachRequest,
   AttachResponse,
   AttachmentLink,
@@ -180,7 +181,7 @@ import type {
 } from './types';
 import { PROTOCOL_HEADERS } from './compat';
 import { SessionTranscript } from './session-transcript';
-import { inputViewsFromWire, type HumanInputRequest } from './human-input';
+import { humanInputRequestFromWire, type HumanInputRequest } from './human-input';
 import type { TranscriptHit } from './transcript-hit';
 import {
   appSummary,
@@ -1142,10 +1143,9 @@ interface CreationControls {
 // A short handoff across clients, not a second persistent settings cache.
 const creationControls = new Map<string, CreationControls>();
 
-interface SessionViewsAnswer {
-  live_views: { views: unknown[] };
-  input_views: { requests: unknown[] };
-}
+/** A session with the optional sections `K` that the request asked for. */
+type SessionWith<K extends keyof Session> = Session & Required<Pick<Session, K>>;
+type SessionViewsAnswer = SessionWith<'live_views' | 'input_views'>;
 
 interface SessionOpenSnapshot {
   session: Session;
@@ -5571,11 +5571,9 @@ export class GatewayClient {
     const sections = this.isMember ? 'queued,transcript' : 'queued,transcript,live_views,input_views,model';
     const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${FIRST_PAINT_TURNS}&iteration_limit=${TURN_STEP_LIMIT}&attachments=descriptors&summary=true`;
     const since = this.sessionTranscript(sid).state.seq;
-    const { data } = await this.requestFull<Session & SessionViewsAnswer & {
-      attach: SessionAttachCursor; queued_turns: Turn[]; queue_paused: QueuePausedMarker | null;
-      transcript: { turns: HeldTurn[]; total: number; offset: number; has_more: boolean };
-      model_settings: SessionModel;
-    }>('GET', path, undefined, signal, undefined, true, 0, undefined, undefined, OPEN_BODY_GAP_MS);
+    const { data } = await this.requestFull<SessionWith<
+      'attach' | 'queued_turns' | 'queue_paused' | 'transcript' | 'live_views' | 'input_views' | 'model_settings'
+    >>('GET', path, undefined, signal, undefined, true, 0, undefined, undefined, OPEN_BODY_GAP_MS);
     signal.throwIfAborted();
     const { attach, queued_turns, queue_paused, transcript, live_views, input_views, model_settings, ...row } =
       this.isMember ? { ...data!, ...CLOSED_SECTIONS } : data!;
@@ -5590,7 +5588,7 @@ export class GatewayClient {
     this.storeQueuedTurns(sid, queued_turns);
     this.queuePaused.set(sid, queue_paused ?? null);
     return { session, attach, transcript: history, liveViews: liveViewsFromWire(live_views.views).map(appSummary),
-      inputViews: inputViewsFromWire(input_views.requests), model: model_settings };
+      inputViews: input_views.requests.map(humanInputRequestFromWire), model: model_settings };
   }
 
   /**
@@ -7262,7 +7260,7 @@ export class GatewayClient {
 
   async inputViews(sid: string, signal?: AbortSignal): Promise<HumanInputRequest[]> {
     const { input_views } = await this.sessionViews(sid, signal);
-    return inputViewsFromWire(input_views.requests);
+    return input_views.requests.map(humanInputRequestFromWire);
   }
 
   /** Apply one closed operator action to either View kind. */
@@ -7280,7 +7278,7 @@ export class GatewayClient {
     const response = await this.request<SessionAppLaunchers>(
       'GET', `/v1/sessions/${encodeURIComponent(sid)}/app-launchers`, undefined, signal,
     );
-    return Array.isArray(response.apps) ? response.apps : [];
+    return response.apps;
   }
 
   launchSessionApp(sid: string, extension: string, key: string): Promise<SessionAppLaunched> {
@@ -7295,17 +7293,12 @@ export class GatewayClient {
   /** Apply changes since the held sequence, or use the replacement picture. */
   private async readView(path: string, signal?: AbortSignal, held?: LiveView | null): Promise<LiveView | null> {
     if (held && !held.is_summary) {
-      const response = await this.request<{ view?: unknown; patches?: unknown }>(
-        'GET',
-        `${path}?since=${held.seq}`,
-        undefined,
-        signal,
-      );
-      if (!Array.isArray(response.patches)) return liveViewFromWire(response.view);
+      const response = await this.request<AppView>('GET', `${path}?since=${held.seq}`, undefined, signal);
+      if (!('patches' in response)) return liveViewFromWire(response.view);
       const folded = response.patches.reduce<LiveView>((view, frame) => applyLivePatch(view, frame), held);
       if (!folded.is_stale) return folded;
     }
-    const response = await this.request<{ view: unknown }>('GET', path, undefined, signal);
+    const response = await this.request<Extract<AppView, { view: unknown }>>('GET', path, undefined, signal);
     return liveViewFromWire(response.view);
   }
 

@@ -141,6 +141,7 @@ export function renderApp({
       });
     }
     if (given !== undefined) return answer(given);
+    if (route === 'sessionAppLaunchers') return answer({ apps: [] });
     if (route === 'router') return answer({ providers: [] });
     if (route === 'devices') return answer({ devices: [], push: pushStatus() });
     if (route === 'streamAttach') {

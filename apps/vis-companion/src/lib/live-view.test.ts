@@ -1001,7 +1001,7 @@ describe('set-value', () => {
             { id: 'replicas', type: 'range', label: 'Replicas', min: 1, max: 9 },
           ],
         },
-        { id: 'token', type: 'password', label: 'Token', is_set: false },
+        { id: 'token', type: 'password', label: 'Token' },
         { id: 'note', type: 'status', text: 'Ready' },
       ],
     });

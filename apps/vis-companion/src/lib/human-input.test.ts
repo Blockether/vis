@@ -6,8 +6,6 @@ import {
   applyInputViewEvent,
   clampHumanInputRange,
   humanInputRange,
-  humanInputRequestFromWire,
-  inputViewsFromWire,
   humanInputFormChange,
   humanInputFormRefused,
   humanInputFormStart,
@@ -23,14 +21,15 @@ import {
   type HumanInputRequest,
 } from './human-input';
 import { sseEvent, inputOpened, viewClosed } from '../test-events';
+import { inputRequest } from '../test-wire';
 
 it('reads the canonical SDK input View and its field values', async () => {
   const { default: canonical } = await import(
     '../../../../contract/fixtures/view.json'
   );
-  const request = humanInputRequestFromWire(canonical.input);
-  expect(request?.id).toBe(canonical.answer.request_id);
-  expect(request?.nodes[0]).toMatchObject({
+  const request = inputRequest(canonical.input);
+  expect(request.id).toBe(canonical.answer.request_id);
+  expect(request.nodes[0]).toMatchObject({
     id: 'name',
     name: 'name',
     type: 'plaintext',
@@ -48,12 +47,10 @@ function closed(view_id: string, reason: ViewInputReason = 'submitted'): InputVi
 }
 
 function parsed(): HumanInputRequest {
-  const request = humanInputRequestFromWire(WIRE);
-  if (!request) throw new Error('the engine fixture must parse');
-  return request;
+  return inputRequest(WIRE);
 }
 
-describe('humanInputRequestFromWire', () => {
+describe('the request that the sheet reads', () => {
   it('reads the engine projection field for field', () => {
     const request = parsed();
     expect(request.id).toBe('req-1');
@@ -120,12 +117,10 @@ describe('humanInputRequestFromWire', () => {
       latest: '2026-12-31',
     });
     // A bound in another form is no bound, and an absent mode is the schema default.
-    const request = humanInputRequestFromWire({
-      id: 'r',
-      title: 'T',
+    const request = inputRequest({
       nodes: [{ id: 'at', type: 'datetime', min: '09:00', max: '2026-12-31T18:00' }],
     });
-    expect(request?.nodes[0]).toEqual({
+    expect(request.nodes[0]).toEqual({
       id: 'at',
       name: 'at',
       type: 'datetime',
@@ -137,57 +132,47 @@ describe('humanInputRequestFromWire', () => {
   });
 
   it('labels a field by its id when the spec gave no label', () => {
-    const request = humanInputRequestFromWire({
-      id: 'r',
-      title: 'T',
+    const request = inputRequest({
       nodes: [{ id: 'token', type: 'plaintext' }],
     });
-    expect(request?.nodes[0]?.label).toBe('token');
-    expect(request?.cancel_label).toBe('Cancel');
-    expect(request?.is_cancellable).toBe(true);
+    expect(request.nodes[0]?.label).toBe('token');
+    expect(request.cancel_label).toBe('Cancel');
+    expect(request.is_cancellable).toBe(true);
   });
 
   it('names a field by its wire name, or by the `id` spelling of that name', () => {
-    const named = humanInputRequestFromWire({
-      id: 'r',
-      title: 'T',
+    const named = inputRequest({
       nodes: [
         { name: 'token', type: 'plaintext', label: 'API token', description: 'from 1Password' },
       ],
     });
-    expect(named?.nodes[0]?.name).toBe('token');
-    expect(named?.nodes[0]?.id).toBe('token');
-    expect(named?.nodes[0]?.label).toBe('API token');
-    expect(named?.nodes[0]?.description).toBe('from 1Password');
+    expect(named.nodes[0]?.name).toBe('token');
+    expect(named.nodes[0]?.id).toBe('token');
+    expect(named.nodes[0]?.label).toBe('API token');
+    expect(named.nodes[0]?.description).toBe('from 1Password');
   });
 
   it('carries a deadline, and reads 0 as no deadline at all', () => {
-    const deadline = humanInputRequestFromWire({
-      id: 'r',
-      title: 'T',
+    const deadline = inputRequest({
       nodes: [{ id: 'a', type: 'plaintext' }],
       timeout_ms: 120_000,
     });
-    expect(deadline?.timeout_ms).toBe(120_000);
+    expect(deadline.timeout_ms).toBe(120_000);
 
     // The engine's indefinite wait. Keeping the 0 would read as a deadline that
     // already passed on a form that is simply parked until the operator answers.
-    const forever = humanInputRequestFromWire({
-      id: 'r',
-      title: 'T',
+    const forever = inputRequest({
       nodes: [{ id: 'a', type: 'plaintext' }],
       timeout_ms: 0,
     });
-    expect(forever?.timeout_ms).toBeUndefined();
-    expect('timeout_ms' in (forever ?? {})).toBe(false);
+    expect(forever.timeout_ms).toBeUndefined();
+    expect('timeout_ms' in forever).toBe(false);
   });
 
   // Issue #392: a subagent's form also reaches its parent session, so the header
   // names the subagent and its parent.
   it('names the subagent and parent that ask, and nothing for a top-level form', () => {
-    const child = humanInputRequestFromWire({
-      id: 'r',
-      title: 'T',
+    const child = inputRequest({
       nodes: [{ id: 'a', type: 'plaintext' }],
       origin: {
         session_id: 'child-1',
@@ -196,39 +181,22 @@ describe('humanInputRequestFromWire', () => {
         parent_title: 'Deploy DEV13',
       },
     });
-    expect(child?.origin).toEqual({
+    expect(child.origin).toEqual({
       session_id: 'child-1',
       title: 'Read logs',
       parent_session_id: 'leader-1',
       parent_title: 'Deploy DEV13',
     });
-    expect(originLabel(child?.origin)).toEqual({ agent: 'Read logs', parent: 'Deploy DEV13' });
+    expect(originLabel(child.origin)).toEqual({ agent: 'Read logs', parent: 'Deploy DEV13' });
     expect(
       originLabel({ session_id: '0123456789abcdef', parent_session_id: 'fedcba9876543210' }),
     ).toEqual({ agent: '01234567', parent: 'fedcba98' });
 
-    const top = humanInputRequestFromWire({
-      id: 'r',
-      title: 'T',
+    const top = inputRequest({
       nodes: [{ id: 'a', type: 'plaintext' }],
       origin: { session_id: 'leader-1', title: 'Deploy DEV13' },
     });
-    expect(originLabel(top?.origin)).toBeNull();
-    expect(humanInputRequestFromWire({ id: 'r', title: 'T', nodes: [{ id: 'a', type: 'plaintext' }], origin: {} })?.origin)
-      .toBeUndefined();
-  });
-  it.each([
-    null,
-    { id: 'r', nodes: [{ id: 'a', type: 'plaintext' }] },
-    { id: 'r', title: 'T', nodes: [] },
-    { id: 'r', title: 'T', nodes: [{ type: 'plaintext' }] },
-  ])('refuses an unanswerable frame %j', (input) => {
-    expect(humanInputRequestFromWire(input)).toBeNull();
-  });
-
-  it('keeps only the requests a REST snapshot can show', () => {
-    expect(inputViewsFromWire([WIRE, null, { id: 'x' }]).map((row) => row.id)).toEqual(['req-1']);
-    expect(inputViewsFromWire(undefined)).toEqual([]);
+    expect(originLabel(top.origin)).toBeNull();
   });
 });
 
@@ -252,23 +220,19 @@ describe('initialHumanInputValues', () => {
   });
 
   it('never starts a checkbox or multiple select from a foreign default', () => {
-    const request = humanInputRequestFromWire({
-      id: 'r',
-      title: 'T',
+    const request = inputRequest({
       nodes: [
         { id: 'flag', type: 'checkbox', default: 'yes' },
         { id: 'many', type: 'select', is_multiple: true, default: ['a', 7] },
       ],
     });
-    expect(request && initialHumanInputValues(request)).toEqual({ flag: false, many: ['a'] });
+    expect(initialHumanInputValues(request)).toEqual({ flag: false, many: ['a'] });
   });
 
   it('keeps a field literally named __proto__ answerable', () => {
-    const request = humanInputRequestFromWire({
-      id: 'r',
-      title: 'T',
+    const request = inputRequest({
       nodes: [{ id: '__proto__', type: 'plaintext', is_required: true }],
-    }) as HumanInputRequest;
+    });
     const values = initialHumanInputValues(request);
     // `values[id] = …` on an object literal hits the prototype setter: the
     // field silently vanishes and the POST omits the value the engine is
@@ -311,14 +275,14 @@ describe('decorations', () => {
   });
 
   it('drops ink with nothing to paint', () => {
-    const request = humanInputRequestFromWire({
-      ...(fixture as Record<string, unknown>),
+    const request = inputRequest({
+      ...fixture,
       nodes: [
         { type: 'heading', text: '   ' },
         { name: 'a', type: 'plaintext' },
       ],
     });
-    expect(request?.nodes.map((field) => field.type)).toEqual(['plaintext']);
+    expect(request.nodes.map((field) => field.type)).toEqual(['plaintext']);
   });
 });
 
@@ -359,18 +323,14 @@ describe('applyInputViewEvent', () => {
   it('leaves the list ALONE for anything it cannot act on', () => {
     const pending = applyInputViewEvent([], requested());
     expect(applyInputViewEvent(pending, closed('other'))).toBe(pending);
-    expect(applyInputViewEvent(pending, requested({ id: 'bad' }))).toBe(pending);
   });
 });
 
 describe('range fields', () => {
   const slider = (extra: Record<string, unknown> = {}) => {
-    const request = humanInputRequestFromWire({
-      id: 'r',
-      title: 'T',
+    const request = inputRequest({
       nodes: [{ id: 'risk', type: 'range', ...extra }],
     });
-    if (!request) throw new Error('a range request must parse');
     return request.nodes[0]!;
   };
 
@@ -389,20 +349,16 @@ describe('range fields', () => {
   });
 
   it('starts on the minimum, not on an empty string', () => {
-    const request = humanInputRequestFromWire({
-      id: 'r',
-      title: 'T',
+    const request = inputRequest({
       nodes: [{ id: 'risk', type: 'range', min: 5, max: 9 }],
     });
-    expect(request && initialHumanInputValues(request)).toEqual({ risk: 5 });
+    expect(initialHumanInputValues(request)).toEqual({ risk: 5 });
   });
 
   it('opens on the zero at the far left of the track', () => {
-    const request = humanInputRequestFromWire({
-      id: 'r',
-      title: 'T',
+    const request = inputRequest({
       nodes: [{ id: 'risk', type: 'range', min: 0, max: 10, default: 0 }],
-    }) as HumanInputRequest;
+    });
     // 0 is falsy: a default read as `fallback || min` moves the slider off the
     // answer the extension asked for, forever.
     expect(initialHumanInputValues(request)).toEqual({ risk: 0 });
@@ -412,11 +368,9 @@ describe('range fields', () => {
 const only = (
   extra: Record<string, unknown>,
 ): { request: HumanInputRequest; field: HumanInputField } => {
-  const request = humanInputRequestFromWire({
-    id: 'r',
-    title: 'T',
+  const request = inputRequest({
     nodes: [{ id: 'f', ...extra }],
-  }) as HumanInputRequest;
+  });
   return { request, field: request.nodes[0] as HumanInputField };
 };
 
@@ -442,14 +396,12 @@ describe('otp fields', () => {
 
 describe('the form state machine', () => {
   const request = () =>
-    humanInputRequestFromWire({
-      id: 'r',
-      title: 'T',
+    inputRequest({
       nodes: [
         { id: 'who', type: 'plaintext', is_required: true },
         { id: 'code', type: 'otp' },
       ],
-    }) as HumanInputRequest;
+    });
 
   it('never invents an error of its own, however wrong the answer is', () => {
     // A required field left blank and an OTP with two digits in it. The form has

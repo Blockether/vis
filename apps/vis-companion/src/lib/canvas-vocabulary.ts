@@ -24,7 +24,7 @@ import type {
 const DEFS = viewSchema.$defs;
 
 function words<T extends string>(def: { enum: string[] }): readonly T[] {
-  return def.enum as unknown as readonly T[];
+  return def.enum as readonly string[] as readonly T[];
 }
 
 export const CANVAS_KINDS = words<ViewCanvasKind>(DEFS.canvas_kind);

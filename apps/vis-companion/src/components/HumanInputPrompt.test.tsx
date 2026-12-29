@@ -11,13 +11,14 @@ import fixture from '../lib/human-input.fixture.json';
 import canonical from '../../../../contract/fixtures/view.json';
 import {
   humanInputIsDecoration,
-  humanInputRequestFromWire,
   initialHumanInputValues,
   HUMAN_INPUT_CHOICE_MARKS,
   HUMAN_INPUT_NODE_TYPES,
   type HumanInputField,
   type HumanInputValues,
 } from '../lib/human-input';
+import type { ViewInputOrigin } from '../lib/wire.generated';
+import { inputRequest } from '../test-wire';
 
 const noop = () => {};
 
@@ -259,13 +260,12 @@ describe('human input sheet', () => {
 it('adds a second choice to a multiple select in an Ask', async () => {
   const shape = canonical.select_shapes.find(({ valid, fields }) => valid && fields.is_multiple);
   if (!shape) throw new Error('the shared fixture must have a multiple select');
-  const request = humanInputRequestFromWire({
+  const request = inputRequest({
     ...canonical.input,
     nodes: [{ id: 'regions', type: 'select', label: 'Regions', ...shape.fields,
       options: [{ value: 'a', label: 'Europe' }, { value: 'b', label: 'Asia' }],
     }],
   });
-  if (!request) throw new Error('the shared multiple select must parse');
   const onChange = vi.fn();
   cleanup();
   render(<HumanInputSheet request={request} values={initialHumanInputValues(request)}
@@ -285,8 +285,7 @@ it('adds a second choice to a multiple select in an Ask', async () => {
 // dialog that has already stopped somebody's run, and it fails here instead of
 // in front of the operator.
 describe('the engine’s whole node vocabulary', () => {
-  const request = humanInputRequestFromWire(fixture);
-  if (!request) throw new Error('the engine fixture must parse');
+  const request = inputRequest(fixture);
   cleanup();
   render(
     <HumanInputSheet
@@ -393,15 +392,13 @@ describe('a pause stands in the session that asked it', () => {
 describe('human input origin', () => {
   const longParent = 'Deploy the release candidate to DEV13';
 
-  function originRow(origin?: Record<string, string>) {
+  function originRow(origin?: ViewInputOrigin) {
     cleanup();
-    const request = humanInputRequestFromWire({
-      id: 'r',
+    const request = inputRequest({
       title: 'PingID code',
       nodes: [{ id: 'code', type: 'plaintext' }],
       ...(origin ? { origin } : {}),
     });
-    if (!request) throw new Error('the request must parse');
     render(
       <HumanInputSheet
         request={request}

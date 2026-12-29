@@ -24,6 +24,7 @@ import type {
   ViewCanvasPicture,
   ViewChartKind,
   ViewChartSeries,
+  ViewClientOp,
   ViewComponent,
   ViewDiffPreview,
   ViewDraftEntry,
@@ -32,23 +33,31 @@ import type {
   ViewLinkTarget,
   ViewListItem,
   ViewLiveOwner,
+  ViewLivePatch,
+  ViewLiveResult,
   ViewLiveView,
   ViewLiveViewSummary,
   ViewLogEntry,
   ViewMedia,
   ViewMessage,
+  ViewPatchEvent,
+  ViewPatchSplice,
   ViewPicture,
   ViewPlacement,
   ViewRow,
   ViewShortcut,
   ViewSpinnerVariant,
   ViewStep,
+  ViewStringEdit,
   ViewSubmission,
+  ViewSubmissionComment,
   ViewTableColumn,
   ViewTableGroup,
   ViewThread,
   ViewTone,
+  ViewViewDelta,
 } from './wire.generated';
+import { keyed, optionalNumber, optionalText, record, text, type Unchecked } from './unchecked';
 import {
   VIEW_CLOSE_EVENT,
   VIEW_OPEN_EVENT,
@@ -178,14 +187,13 @@ export type LiveDiffPreview = Omit<ViewDiffPreview, 'node'> & { node: WireNode<'
 
 /**
  * A form input inside a live view. `field` is the form's own field; `value` is
- * the current value, absent for a secret, which only says `is_set`.
+ * the current value, absent for a secret, which the host never sends.
  */
 export type LiveInputNode = Pick<WireNode<LiveInputType>, 'id' | 'when' | 'bind' | 'hint' | 'is_growing' | 'label'> &
   Pick<ViewComponentOf<'select'>, 'display'> & {
     type: LiveInputType;
     field: HumanInputField;
     value?: JsonValue;
-    is_set?: boolean;
   };
 
 export type LiveContainerNode =
@@ -253,8 +261,7 @@ export type LiveNodeOf<T extends LiveNode['type']> = Extract<LiveNode, { type: T
 
 /** Trusted engine identity of the operation that opened a live view. */
 export function liveOwnerFromWire(value: unknown): ViewLiveOwner | undefined {
-  const owner = record(value);
-  const invocation = owner && optionalText(owner.invocation_id);
+  const invocation = optionalText(record<ViewLiveOwner>(value)?.invocation_id);
   if (!invocation) return undefined;
   return { invocation_id: invocation };
 }
@@ -338,7 +345,7 @@ function nonBlank(value: unknown): string | undefined {
   return one && one.trim() !== '' ? one : undefined;
 }
 
-function shortcutFromWire(raw: WireObject): ViewShortcut | null {
+function shortcutFromWire(raw: Unchecked<ViewShortcut>): ViewShortcut | null {
   const key = text(raw.key);
   if (!isLiveShortcutKey(key)) return null;
   const label = optionalText(raw.label)?.trim().slice(0, VIEW_SHORTCUT_LABEL_MAX);
@@ -362,40 +369,13 @@ export function liveShortcutsFromWire(raw: unknown): ViewShortcut[] {
   return kept;
 }
 
-/** An object of a frame. It comes from `JSON.parse`, and nothing checked its keys. */
-type WireObject = Record<string, JsonValue>;
-
-function record(value: unknown): WireObject | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as WireObject)
-    : null;
-}
-
-function text(value: unknown): string {
-  return typeof value === 'string' ? value : '';
-}
-
 function enabled<K extends string>(key: K, value: unknown) {
   return optional(key, value === true ? true : undefined);
-}
-
-function optionalText(value: unknown): string | undefined {
-  const trimmed = text(value).trim();
-  return trimmed === '' ? undefined : trimmed;
-}
-
-function optionalNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 function count(value: unknown, fallback: number): number {
   const given = optionalNumber(value);
   return given === undefined ? fallback : Math.max(0, Math.trunc(given));
-}
-
-function rows(value: unknown): WireObject[] {
-  if (!Array.isArray(value)) return [];
-  return value.map(record).filter((row): row is WireObject => row !== null);
 }
 
 function lines(value: unknown): string[] {
@@ -433,14 +413,14 @@ function linkTarget(value: unknown): ViewLinkTarget {
 function order(value: unknown): LiveNodeOf<'table'>['order'] {
   const name = text(value);
   if (inVocabulary(LIVE_ORDERS, name)) return name;
-  const sorted = record(value);
+  const sorted = record<Exclude<LiveNodeOf<'table'>['order'], string>>(value);
   const by = sorted ? optionalText(sorted.by) : undefined;
   if (!by) return 'insertion';
   const dir = text(sorted?.dir) === 'desc' ? 'desc' : 'asc';
   return { by, dir };
 }
 
-function stepFromWire(raw: WireObject): ViewStep | null {
+function stepFromWire(raw: Unchecked<ViewStep>): ViewStep | null {
   const id = text(raw.id);
   if (id === '') return null;
   return {
@@ -458,7 +438,7 @@ function epochMs(value: unknown): number | undefined {
 }
 
 /** A lane without a start, or one that ends before it starts, has no place on the scale. */
-function laneFromWire(raw: WireObject): ViewLane | null {
+function laneFromWire(raw: Unchecked<ViewLane>): ViewLane | null {
   const id = text(raw.id);
   const start = epochMs(raw.start);
   const end = epochMs(raw.end);
@@ -473,19 +453,19 @@ function laneFromWire(raw: WireObject): ViewLane | null {
   };
 }
 
-function badgeFromWire(raw: WireObject): Filled<ViewBadgeItem, 'tone'> | null {
+function badgeFromWire(raw: Unchecked<ViewBadgeItem>): Filled<ViewBadgeItem, 'tone'> | null {
   const id = text(raw.id);
   if (id === '') return null;
   return { id, label: text(raw.label) || id, tone: tone(raw.tone) };
 }
 
-function listItemFromWire(raw: WireObject): Filled<ViewListItem, 'tone'> | null {
+function listItemFromWire(raw: Unchecked<ViewListItem>): Filled<ViewListItem, 'tone'> | null {
   const id = text(raw.id);
   if (id === '') return null;
   return { id, text: text(raw.text), tone: tone(raw.tone), detail: optionalText(raw.detail) };
 }
 
-function canvasEdgeFromWire(raw: WireObject): LiveCanvasEdge | null {
+function canvasEdgeFromWire(raw: Unchecked<ViewCanvasEdge>): LiveCanvasEdge | null {
   const from = text(raw.from);
   if (from === '') return null;
   const label = optionalText(raw.label);
@@ -512,13 +492,13 @@ function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]
 function canvasPictureFromWire(raw: unknown): LiveCanvasPicture | undefined {
   const picture = pictureFromWire(raw);
   if (!picture) return undefined;
-  const fields = record(raw);
+  const fields = record<ViewCanvasPicture>(raw);
   return { ...picture, alt: optionalText(fields?.alt) ?? 'Picture', fit: canvasPictureFit(fields?.fit) };
 }
 
 /** The media of a canvas item, or nothing without a kind, a web address and an alt text. */
 function canvasMediaFromWire(raw: unknown): ViewCanvasMedia | undefined {
-  const media = record(raw);
+  const media = record<ViewCanvasMedia>(raw);
   const kind = canvasMediaKind(media?.kind);
   const url = text(media?.url).trim();
   const alt = optionalText(media?.alt);
@@ -526,7 +506,7 @@ function canvasMediaFromWire(raw: unknown): ViewCanvasMedia | undefined {
   return { kind, url, alt };
 }
 
-function canvasCardFromWire(raw: WireObject): LiveCanvasCard | null {
+function canvasCardFromWire(raw: Unchecked<ViewCanvasCard>): LiveCanvasCard | null {
   const id = text(raw.id);
   if (id === '') return null;
   const column = optionalNumber(raw.column);
@@ -565,7 +545,7 @@ function chartKind(value: unknown): ViewChartKind {
 }
 
 /** A value that is not a finite number has no place on the scale. */
-function chartSeriesFromWire(raw: WireObject): Filled<ViewChartSeries, 'tone'> | null {
+function chartSeriesFromWire(raw: Unchecked<ViewChartSeries>): Filled<ViewChartSeries, 'tone'> | null {
   const id = text(raw.id);
   if (id === '') return null;
   return {
@@ -582,7 +562,7 @@ function chartCategories(value: unknown): string[] | undefined {
   return Array.isArray(value) ? value.map((category) => text(category)) : undefined;
 }
 
-function columnFromWire(raw: WireObject): ViewTableColumn | null {
+function columnFromWire(raw: Unchecked<ViewTableColumn>): ViewTableColumn | null {
   const id = text(raw.id);
   if (id === '') return null;
   return {
@@ -591,7 +571,7 @@ function columnFromWire(raw: WireObject): ViewTableColumn | null {
   };
 }
 
-function rowFromWire(raw: WireObject): LiveRow | null {
+function rowFromWire(raw: Unchecked<ViewRow>): LiveRow | null {
   const id = text(raw.id);
   if (id === '') return null;
   return {
@@ -603,7 +583,7 @@ function rowFromWire(raw: WireObject): LiveRow | null {
   };
 }
 
-function groupFromWire(raw: WireObject): ViewTableGroup | null {
+function groupFromWire(raw: Unchecked<ViewTableGroup>): ViewTableGroup | null {
   const id = text(raw.id);
   if (id === '') return null;
   const label = optionalText(raw.label);
@@ -619,7 +599,7 @@ function groupFromWire(raw: WireObject): ViewTableGroup | null {
   };
 }
 
-function linkFromWire(raw: WireObject): ViewLink | null {
+function linkFromWire(raw: Unchecked<ViewLink>): ViewLink | null {
   const id = text(raw.id);
   const target = text(raw.target);
   if (id === '' || target === '') return null;
@@ -633,7 +613,7 @@ function linkFromWire(raw: WireObject): ViewLink | null {
 }
 
 function anchorFromWire(value: unknown): ViewAnchor | undefined {
-  const raw = record(value);
+  const raw = record<ViewAnchor>(value);
   const path = raw ? optionalText(raw.path) : undefined;
   const line = raw ? optionalNumber(raw.line) : undefined;
   if (!raw || !path || line === undefined || line < 1) return undefined;
@@ -651,13 +631,13 @@ function anchorFromWire(value: unknown): ViewAnchor | undefined {
 }
 
 function authorFromWire(value: unknown): ViewAuthor {
-  const raw = record(value);
+  const raw = record<ViewAuthor>(value);
   const kind = raw?.kind === 'agent' || raw?.kind === 'extension' ? raw.kind : 'human';
   const name = optionalText(raw?.name);
   return name ? { kind, name } : { kind };
 }
 
-function messageFromWire(raw: WireObject): ViewMessage | null {
+function messageFromWire(raw: Unchecked<ViewMessage>): ViewMessage | null {
   const id = text(raw.id);
   const body = text(raw.body);
   if (id === '' || body === '') return null;
@@ -692,7 +672,7 @@ function draftFromWire(value: unknown, hasMessages: boolean): string | undefined
 }
 
 /** The thread fields that a thread node and a diff thread share. */
-function threadPartsFromWire(raw: WireObject): Omit<ViewThread, 'id'> {
+function threadPartsFromWire(raw: Unchecked<ViewThread>): Omit<ViewThread, 'id'> {
   const anchor = anchorFromWire(raw.anchor);
   const itemId = text(raw.item_id);
   const messages = keyed(raw.messages, messageFromWire);
@@ -706,29 +686,34 @@ function threadPartsFromWire(raw: WireObject): Omit<ViewThread, 'id'> {
   };
 }
 
-function threadFromWire(raw: WireObject): ViewThread | null {
+function threadFromWire(raw: Unchecked<ViewThread>): ViewThread | null {
   const id = text(raw.id);
   if (id === '') return null;
   return { id, ...threadPartsFromWire(raw) };
 }
 
+function commentFromWire(raw: Unchecked<ViewSubmissionComment>): ViewSubmissionComment | null {
+  const threadId = text(raw.thread_id);
+  const body = text(raw.body);
+  if (threadId === '' || body === '') return null;
+  return {
+    node_id: text(raw.node_id),
+    thread_id: threadId,
+    message_id: text(raw.message_id),
+    ...optional('item_id', text(raw.item_id) || undefined),
+    body,
+  };
+}
+
 /** One Send receipt read from the wire, or null when it has no id or no known stage. */
-export function submissionFromWire(raw: Record<string, unknown>): ViewSubmission | null {
+export function submissionFromWire(raw: Unchecked<ViewSubmission>): ViewSubmission | null {
   const id = text(raw.id);
   const status = text(raw.status);
   if (id === '' || !inVocabulary(LIVE_SUBMISSION_STATUSES, status)) return null;
   const nodeId = optionalText(raw.node_id);
   const revision = optionalText(raw.revision);
   const note = optionalText(raw.note);
-  const comments = rows(raw.comments)
-    .map((comment) => ({
-      node_id: text(comment.node_id),
-      thread_id: text(comment.thread_id),
-      message_id: text(comment.message_id),
-      ...optional('item_id', text(comment.item_id) || undefined),
-      body: text(comment.body),
-    }))
-    .filter((comment) => comment.thread_id !== '' && comment.body !== '');
+  const comments = keyed(raw.comments, commentFromWire);
   const created = count(raw.created_at, 0);
   return {
     id,
@@ -764,7 +749,7 @@ export function upsertSubmission(
 
 /** One picture read from the wire, or null without a known format. */
 function pictureFromWire(raw: unknown): ViewPicture | null {
-  const picture = record(raw);
+  const picture = record<ViewPicture>(raw);
   if (!picture) return null;
   const media = text(picture.media_type);
   const data = text(picture.data);
@@ -787,7 +772,7 @@ function isMediaType(value: string): value is MediaType {
 
 /** One version, playable or reduced to facts by the host. */
 function mediaFromWire(raw: unknown, kind: ViewCanvasMedia['kind']): LiveMediaSource | undefined {
-  const source = record(raw);
+  const source = record<ViewMedia>(raw);
   if (!source) return undefined;
   const given = text(source.media_type);
   const mediaType = isMediaType(given) && given.startsWith(`${kind}/`) ? given : undefined;
@@ -808,7 +793,7 @@ function mediaFromWire(raw: unknown, kind: ViewCanvasMedia['kind']): LiveMediaSo
 }
 
 /** One log entry read from the wire, or null when a required key is wrong. */
-export function logEntryFromWire(raw: Record<string, unknown>): ViewLogEntry | null {
+export function logEntryFromWire(raw: Unchecked<ViewLogEntry>): ViewLogEntry | null {
   const level = text(raw.level);
   const message = text(raw.message);
   const seq = count(raw.seq, 0);
@@ -826,6 +811,8 @@ export function logEntryFromWire(raw: Record<string, unknown>): ViewLogEntry | n
   };
 }
 
+type LogOp = Extract<ViewClientOp, { op: 'log' }>;
+
 /**
  * The `log` op appended to an app log (`app/append-log`). The new entry takes
  * the next seq, and only the newest `LIVE_APP_LOG_MAX` entries stay. The host
@@ -834,7 +821,7 @@ export function logEntryFromWire(raw: Record<string, unknown>): ViewLogEntry | n
  */
 export function appendLog(
   log: readonly ViewLogEntry[],
-  op: WireObject,
+  op: Unchecked<LogOp>,
   now: number,
 ): readonly ViewLogEntry[] {
   const last = log.length > 0 ? log[log.length - 1].seq : 0;
@@ -866,7 +853,7 @@ function clipDetail(text: string, limit: number): string {
  * A log op with its texts inside the schema bounds (`app/cut-log-texts`). The
  * message is trimmed and cut at its end. A long detail loses its middle.
  */
-function cutLogTexts(op: WireObject): WireObject {
+function cutLogTexts(op: Unchecked<LogOp>): Unchecked<LogOp> {
   const { message, detail } = op;
   return {
     ...op,
@@ -899,12 +886,6 @@ function upsertThread(node: LiveLeafNode, thread: ViewThread): LiveNode {
   return node;
 }
 
-function keyed<T>(value: unknown, parse: (raw: WireObject) => T | null): T[] {
-  return rows(value)
-    .map(parse)
-    .filter((item): item is T => item !== null);
-}
-
 /**
  * One node, or `null` when the app cannot paint it: half a node is worse than none.
  */
@@ -924,13 +905,13 @@ export function liveLogicPath(raw: unknown): StatePath | undefined {
 }
 
 function liveNodeFromWire(raw: unknown): LiveNode | null {
-  const node = record(raw);
+  const node = record<WireNode<ViewComponent['type']>>(raw);
   if (!node) return null;
   const id = text(node.id);
   const type = text(node.type);
   if (id === '') return null;
   // What every node carries whatever it paints: its address, its condition and its bindings.
-  const bind = record(node.bind);
+  const bind = record<Record<string, JsonValue>>(node.bind);
   const shared = {
     id,
     ...('when' in node ? { when: node.when } : {}),
@@ -973,7 +954,6 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
       field,
       ...(type === 'select' && inVocabulary(['menu', 'radio'] as const, node.display) ? { display: node.display } : {}),
       ...('value' in node ? { value: node.value } : {}),
-      ...(node.is_set === undefined ? {} : { is_set: node.is_set === true }),
     };
   }
   if (!LIVE_NODE_TYPES.includes(type)) return null;
@@ -1200,7 +1180,7 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
 type CanvasSettings = Pick<LiveNodeOf<'canvas'>, 'zoom' | 'focus' | 'is_locked' | 'flow' | 'pattern'>;
 
 /** The camera and board keys of a canvas that `raw` carries, the others from `held`. */
-function canvasSettings(raw: WireObject, held: CanvasSettings): CanvasSettings {
+function canvasSettings(raw: Unchecked<CanvasSettings>, held: CanvasSettings): CanvasSettings {
   const zoom = optionalNumber(raw.zoom);
   return {
     zoom: zoom !== undefined && zoom >= 0 ? Math.min(CANVAS_MAX_ZOOM, zoom) : held.zoom,
@@ -1214,7 +1194,7 @@ function canvasSettings(raw: WireObject, held: CanvasSettings): CanvasSettings {
 type SceneSettings = Pick<LiveNodeOf<'scene'>, 'background' | 'fov' | 'is_wrapping' | 'tick_ms'>;
 
 /** The settable keys of a scene that `raw` carries, the others from `held`. */
-function sceneSettings(raw: WireObject, held: SceneSettings): SceneSettings {
+function sceneSettings(raw: Unchecked<SceneSettings>, held: SceneSettings): SceneSettings {
   const fov = optionalNumber(raw.fov);
   const tick = optionalNumber(raw.tick_ms);
   return {
@@ -1239,9 +1219,9 @@ function diffToolbarFromWire(raw: unknown): { children?: LiveNode[] } {
 
 /** The media of a diff file, not part of the view's node tree. */
 function diffPreviewsFromWire(raw: unknown): LiveDiffPreview[] {
-  return keyed(raw, (preview) => {
+  return keyed(raw, (preview: Unchecked<ViewDiffPreview>) => {
     const path = text(preview.path);
-    const rawNode = record(preview.node);
+    const rawNode = record<ViewDiffPreview['node']>(preview.node);
     if (!path.trim() || (rawNode?.type !== 'image' && rawNode?.type !== 'media')) return null;
     const node = liveNodeFromWire(rawNode);
     return node?.type === 'image' || node?.type === 'media' ? { path, node } : null;
@@ -1270,14 +1250,14 @@ function liveNodesFromWire(raw: unknown): LiveNode[] {
 }
 /** One view, or `null` when its current closed contract cannot be painted. */
 export function liveViewFromWire(raw: unknown): LiveView | null {
-  const view = record(raw);
+  const view = record<ViewLiveView | ViewLiveViewSummary>(raw);
   if (!view) return null;
   const id = text(view.id);
   const title = text(view.title).trim();
   if (id === '' || title === '') return null;
 
   const isSummary = view.is_summary === true;
-  const state = record(view.state);
+  const state = record<NonNullable<ViewLiveView['state']>>(view.state);
   const nodes = isSummary ? [] : liveNodesFromWire(view.nodes);
   if (!isSummary && nodes.length === 0) return null;
 
@@ -1311,29 +1291,25 @@ export function liveViewFromWire(raw: unknown): LiveView | null {
     ...(typeof view.settings_key === 'string' ? { settings_key: view.settings_key } : {}),
     ...(Array.isArray(view.log) ? { log: keyed(view.log, logEntryFromWire) } : {}),
     ...(isSummary ? { is_summary: true as const } : {}),
-    ...(isSummary && Array.isArray(view.drafts) ? { drafts: draftsFromWire(view.drafts) } : {}),
+    ...(isSummary && Array.isArray(view.drafts) ? { drafts: keyed(view.drafts, draftFromEntry) } : {}),
   };
 }
 
-function draftsFromWire(raw: unknown[]): ViewDraftEntry[] {
-  return rows(raw).flatMap((entry) => {
-    const nodeId = text(entry.node_id);
-    const threadId = text(entry.thread_id);
-    if (nodeId === '' || threadId === '' || typeof entry.body !== 'string') return [];
-    const anchor = anchorFromWire(entry.anchor);
-    const itemId = text(entry.item_id);
-    const quote = optionalText(entry.quote);
-    return [
-      {
-        node_id: nodeId,
-        thread_id: threadId,
-        body: entry.body,
-        ...(anchor ? { anchor } : {}),
-        ...(itemId === '' ? {} : { item_id: itemId }),
-        ...(quote ? { quote } : {}),
-      },
-    ];
-  });
+function draftFromEntry(entry: Unchecked<ViewDraftEntry>): ViewDraftEntry | null {
+  const nodeId = text(entry.node_id);
+  const threadId = text(entry.thread_id);
+  if (nodeId === '' || threadId === '' || typeof entry.body !== 'string') return null;
+  const anchor = anchorFromWire(entry.anchor);
+  const itemId = text(entry.item_id);
+  const quote = optionalText(entry.quote);
+  return {
+    node_id: nodeId,
+    thread_id: threadId,
+    body: entry.body,
+    ...(anchor ? { anchor } : {}),
+    ...(itemId === '' ? {} : { item_id: itemId }),
+    ...(quote ? { quote } : {}),
+  };
 }
 
 /** The saved drafts of the thread nodes in `nodes`, in reading order (`app/drafts`). */
@@ -1560,7 +1536,7 @@ function appendKey(
   }
 }
 
-function setBranch(node: LiveContainerNode | LiveNodeOf<'menu'>, op: WireObject): LiveNode {
+function setBranch(node: LiveContainerNode | LiveNodeOf<'menu'>, op: Unchecked<ViewClientOp>): LiveNode {
   if (node.type === 'flex' || node.type === 'grid') return node;
   const label = 'label' in op ? optionalText(op.label) : node.label;
   if (node.type === 'menu') return { ...node, label: label ?? node.label };
@@ -1580,7 +1556,7 @@ function setBranch(node: LiveContainerNode | LiveNodeOf<'menu'>, op: WireObject)
 }
 
 /** `set` MERGES the keys it carries onto the node (`live/apply-set`). */
-function applySet(node: LiveLeafNode, op: WireObject): LiveNode {
+function applySet(node: LiveLeafNode, op: Unchecked<ViewClientOp>): LiveNode {
   switch (node.type) {
     case 'divider':
       return node;
@@ -1702,7 +1678,6 @@ function applySet(node: LiveLeafNode, op: WireObject): LiveNode {
         return {
           ...node,
           ...('value' in op ? { value: op.value } : {}),
-          ...('is_set' in op ? { is_set: op.is_set === true } : {}),
           ...(node.type === 'toggle' && typeof op.label === 'string' ? { label: op.label, field: { ...node.field, label: op.label } } : {}),
         };
       }
@@ -1716,7 +1691,7 @@ function applySet(node: LiveLeafNode, op: WireObject): LiveNode {
  * reads of it. `total_lines` still counts the record, so a panel that joined late
  * knows how much came before the lines it was sent. Every other node upserts by id.
  */
-function applyAppend(node: LiveLeafNode, op: WireObject): LiveNode {
+function applyAppend(node: LiveLeafNode, op: Unchecked<ViewClientOp>): LiveNode {
   const key = appendKey(node);
   if (!key) return node;
   if (node.type === 'log') {
@@ -1781,7 +1756,7 @@ function applyAppend(node: LiveLeafNode, op: WireObject): LiveNode {
   }
 }
 
-function applyRemove(node: LiveLeafNode, op: WireObject): LiveNode {
+function applyRemove(node: LiveLeafNode, op: Unchecked<ViewClientOp>): LiveNode {
   switch (node.type) {
     case 'table': {
       const tableRows = withoutIds(node.rows, op.item_ids);
@@ -1857,15 +1832,15 @@ function applyClear(node: LiveLeafNode): LiveNode {
  * `replace` makes the op's rows the whole table (`live/apply-replace`). A selected
  * row that comes back stays selected, and a row that is gone loses its selection.
  */
-function applyReplace(node: LiveLeafNode, op: WireObject): LiveNode {
+function applyReplace(node: LiveLeafNode, op: Unchecked<ViewClientOp>): LiveNode {
   if (node.type !== 'table') return node;
   const tableRows = upsert([], keyed(op.rows, rowFromWire));
   return { ...node, rows: tableRows, selected_ids: selectedIds(node.selected_ids, tableRows) };
 }
 
 /** `thread` puts one whole thread in place (`app/upsert-thread`). */
-function applyThread(node: LiveLeafNode, op: WireObject): LiveNode {
-  const raw = record(op.thread);
+function applyThread(node: LiveLeafNode, op: Unchecked<ViewClientOp>): LiveNode {
+  const raw = record<ViewThread>(op.thread);
   const thread = raw ? threadFromWire(raw) : null;
   return thread ? upsertThread(node, thread) : node;
 }
@@ -1930,7 +1905,7 @@ function dropNode(nodes: LiveNode[], id: string): LiveNode[] {
   return changed ? next : nodes;
 }
 
-/** The secret inputs: the host keeps no value of theirs, only `is_set`. */
+/** The secret inputs: the host keeps no value of theirs. */
 const LIVE_SECRET_TYPES: readonly LiveInputType[] = ['password', 'otp'];
 
 /** True when the host never holds or sends the value of this input. */
@@ -1962,7 +1937,7 @@ function inLiveInputDomain(node: LiveInputNode, value: unknown): boolean {
  * one when the value is `null`. A secret input, a node that is no input and a
  * value outside the input's domain leave the node as it was.
  */
-function applySetValue(node: LiveLeafNode, op: WireObject): LiveNode {
+function applySetValue(node: LiveLeafNode, op: Unchecked<ViewClientOp>): LiveNode {
   if (!isLiveInputNode(node) || isLiveSecretInput(node) || !('value' in op)) return node;
   if (op.value === null) {
     if (!('value' in node)) return node;
@@ -1973,11 +1948,11 @@ function applySetValue(node: LiveLeafNode, op: WireObject): LiveNode {
 }
 
 function applyOp(view: LiveView, raw: unknown): LiveView {
-  const op = record(raw);
+  const op = record<ViewClientOp>(raw);
   if (!op) return view;
   const name = text(op.op);
   if (name === 'submission') {
-    const raw = record(op.submission);
+    const raw = record<ViewSubmission>(op.submission);
     const submission = raw ? submissionFromWire(raw) : null;
     if (!submission) return view;
     return { ...view, submissions: upsertSubmission(view.submissions ?? [], submission) };
@@ -2026,7 +2001,7 @@ function applyOp(view: LiveView, raw: unknown): LiveView {
   return nodes === view.nodes ? view : { ...view, nodes };
 }
 
-function applyAddition(view: LiveView, op: WireObject): LiveView {
+function applyAddition(view: LiveView, op: Unchecked<ViewClientOp>): LiveView {
   const node = liveNodeFromWire(op.node_spec);
   if (!node) return view;
   const after = optionalText(op.after);
@@ -2057,7 +2032,7 @@ function editedString(base: string, edits: unknown): string | null {
   const parts: string[] = [];
   let at = 0;
   for (const raw of edits) {
-    const edit = record(raw);
+    const edit = record<ViewStringEdit>(raw);
     if (!edit || typeof edit.insert !== 'string') return null;
     const { start, delete: removed } = edit;
     if (!Number.isInteger(start) || !Number.isInteger(removed)) return null;
@@ -2071,24 +2046,27 @@ function editedString(base: string, edits: unknown): string | null {
   return parts.join('');
 }
 
-/** The node specs of `spec` and of its `children`, as wire records. */
-function specNodes(spec: WireObject | null): WireObject[] {
-  return spec ? [spec, ...rows(spec.children).flatMap((child) => specNodes(child))] : [];
+/** A node spec whose keys a splice names. */
+type SpecRecord = Record<string, JsonValue>;
+
+/** The node specs of `spec` and of its `children`. */
+function specNodes(spec: SpecRecord | null): SpecRecord[] {
+  return spec ? [spec, ...keyed<SpecRecord, SpecRecord>(spec.children, (child) => child).flatMap(specNodes)] : [];
 }
 
 /** Node spec `spec` with `value` at `key` in its node `id`. */
 function specWithKey(
-  spec: WireObject,
+  spec: SpecRecord,
   id: string,
   key: string,
   value: string,
-): WireObject {
+): SpecRecord {
   if (spec.id === id) return { ...spec, [key]: value };
   if (!Array.isArray(spec.children)) return spec;
   return {
     ...spec,
     children: spec.children.map((child) => {
-      const nested = record(child);
+      const nested = record<SpecRecord>(child);
       return nested ? specWithKey(nested, id, key, value) : child;
     }),
   };
@@ -2107,23 +2085,23 @@ function splicedOps(view: LiveView, ops: readonly unknown[], splices: readonly u
   const slot = (id: string, key: string) => `${id}\u0000${key}`;
   const resolved: unknown[] = [];
   for (const [index, raw] of ops.entries()) {
-    let op = record(raw);
+    let op = record<ViewClientOp>(raw);
     for (const item of splices) {
-      const splice = record(item);
+      const splice = record<ViewPatchSplice>(item);
       if (!op || splice?.op_index !== index) continue;
       const key = text(splice.key);
       const id = text(splice.node_id ?? op.node_id);
       const held = fresh.has(id)
         ? undefined
-        : (findLiveNode(view.nodes, id) as unknown as WireObject | undefined)?.[key];
+        : record<SpecRecord>(findLiveNode(view.nodes, id))?.[key];
       const base = known.has(slot(id, key)) ? known.get(slot(id, key)) : held;
       if (key === '' || typeof base !== 'string' || stringHash(base) !== splice.base_hash) return null;
       const value = editedString(base, splice.edits);
       if (value === null) return null;
-      const spec = record(op.node_spec);
+      const spec = record<SpecRecord>(op.node_spec);
       op = op.op === 'add-node' && spec ? { ...op, node_spec: specWithKey(spec, id, key, value) } : { ...op, [key]: value };
     }
-    const added = op?.op === 'add-node' ? specNodes(record(op.node_spec)) : [];
+    const added = op?.op === 'add-node' ? specNodes(record<SpecRecord>(op.node_spec)) : [];
     for (const node of added) {
       const id = text(node.id);
       fresh.add(id);
@@ -2138,6 +2116,9 @@ function splicedOps(view: LiveView, ops: readonly unknown[], splices: readonly u
   }
   return resolved;
 }
+
+/** A frame of the stream, of a read with `since`, or of a record. */
+type PatchFrame = ViewPatchEvent | ViewViewDelta;
 
 /**
  * One patch folded into the view it names (`live/apply-patch`).
@@ -2158,15 +2139,15 @@ function splicedOps(view: LiveView, ops: readonly unknown[], splices: readonly u
  * fit the view makes it stale.
  */
 export function applyLivePatch(view: LiveView, frame: unknown): LiveView {
-  const envelope = record(frame);
+  const envelope = record<PatchFrame>(frame);
+  const patch = record<ViewLivePatch>(envelope?.patch);
   if (view.is_summary) {
-    const seq = count(envelope?.is_elided === true ? envelope.last_seq : record(envelope?.patch)?.seq, 0);
+    const seq = count(envelope?.is_elided === true ? envelope.last_seq : patch?.seq, 0);
     return seq > view.seq && touchesDrafts(view, envelope) ? { ...view, is_stale: true } : view;
   }
   if (envelope?.is_elided === true) {
     return count(envelope.last_seq, 0) > view.seq ? { ...view, is_stale: true } : view;
   }
-  const patch = record(envelope?.patch);
   if (!patch) return view;
   const seq = count(patch.seq, 0);
   if (seq <= view.seq) return view;
@@ -2184,12 +2165,12 @@ export function applyLivePatch(view: LiveView, frame: unknown): LiveView {
 const DRAFT_OPS = new Set(['thread', 'remove', 'remove-node', 'replace', 'clear', 'add-node']);
 
 /** True when a patch can change the drafts that the list entry `view` holds. */
-function touchesDrafts(view: LiveView, envelope: WireObject | null): boolean {
+function touchesDrafts(view: LiveView, envelope: Unchecked<PatchFrame> | null): boolean {
   if (envelope?.is_elided === true) return (view.drafts?.length ?? 0) > 0;
-  const ops = Array.isArray(record(envelope?.patch)?.ops) ? (record(envelope?.patch)?.ops as unknown[]) : [];
+  const ops = record<ViewLivePatch>(envelope?.patch)?.ops;
   const held = new Set((view.drafts ?? []).map((draft) => draft.node_id));
-  return ops.some((raw) => {
-    const op = record(raw);
+  return Array.isArray(ops) && ops.some((raw) => {
+    const op = record<ViewClientOp>(raw);
     const name = text(op?.op);
     return name === 'thread' || (DRAFT_OPS.has(name) && held.has(text(op?.node_id)));
   });
@@ -2315,7 +2296,7 @@ export interface LiveRecord {
 
 /** A verdict carries only mutable presentation fields; restore declaration identity. */
 function recordedViewFromWire(raw: unknown, declared: LiveView | null): LiveView | null {
-  const partial = record(raw);
+  const partial = record<ViewLiveView>(raw);
   if (!partial) return null;
   if (!declared) return liveViewFromWire(partial);
   return liveViewFromWire({
@@ -2324,6 +2305,12 @@ function recordedViewFromWire(raw: unknown, declared: LiveView | null): LiveView
     id: declared.id,
   });
 }
+
+/** One line of a record. `patch` lines have the shape of the stream. */
+type RecordLine =
+  | { kind: 'open'; view: ViewLiveView }
+  | ({ kind: 'patch' } & ViewViewDelta)
+  | { kind: 'close'; at: number; result: ViewLiveResult };
 
 /** The NDJSON record of one view, or `null` when not one line of it is paintable. */
 export function liveRecordFromText(source: string): LiveRecord | null {
@@ -2337,7 +2324,7 @@ export function liveRecordFromText(source: string): LiveRecord | null {
     } catch {
       break;
     }
-    const frame = record(parsed);
+    const frame = record<RecordLine>(parsed);
     if (!frame) break;
     const kind = text(frame.kind);
     if (kind === 'open') {
@@ -2345,15 +2332,15 @@ export function liveRecordFromText(source: string): LiveRecord | null {
     } else if (kind === 'patch' && view) {
       view = applyLivePatch(view, frame);
     } else if (kind === 'close') {
-      const result = record(frame.result);
+      const result = record<ViewLiveResult & { selection_snapshots: LiveSelectionSnapshot[] }>(frame.result);
       if (!result) continue;
       // The verdict states the reason; `is_completed` is the engine's own answer
       // to "did it finish", and a stop carries the note the human typed into it.
       view = recordedViewFromWire(result.view, view) ?? view;
       const selectionSnapshots = Array.isArray(result.selection_snapshots)
         ? result.selection_snapshots
-            .map(record)
-            .filter((snapshot): snapshot is WireObject => snapshot !== null)
+            .map((snapshot) => record<LiveSelectionSnapshot>(snapshot))
+            .filter((snapshot) => snapshot !== null)
             .map((snapshot) => {
               const snapshotView = liveViewFromWire(snapshot.view);
               const nodeId = text(snapshot.node_id);

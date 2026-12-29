@@ -11,6 +11,7 @@ import viewSchema from '../../../../contract/schema/view.json';
 import type { SseEvent } from './types';
 import {
   VIEW_CLOSE_EVENT,
+  componentSchema,
   isViewContainerType,
   type ViewFlexLayout,
   type ViewGridLayout,
@@ -24,10 +25,12 @@ import {
 import type {
   ViewComponent,
   ViewDatetimeMode,
+  ViewFormComponent,
   ViewInputOrigin,
   ViewInputValue,
   ViewInputView,
 } from './wire.generated';
+import { keyed, optionalNumber, optionalText, text, type Unchecked } from './unchecked';
 
 /** The closed set of fields that can carry an ANSWER (`view.spec/field-types`). */
 export const HUMAN_INPUT_FIELD_TYPES = [
@@ -70,19 +73,9 @@ export const HUMAN_INPUT_NODE_TYPES = [
 export const HUMAN_INPUT_RANGE_DEFAULTS = { min: 0, max: 100, step: 1 } as const;
 export const HUMAN_INPUT_OTP_DEFAULTS = { length: 6, ceiling: 12 } as const;
 
-type DatetimeModeSchema = {
-  const: ViewDatetimeMode;
-  'x-vis-form': string;
-  'x-vis-pattern': string;
-};
-type DatetimeFieldSchema = {
-  properties: { type?: { const?: string }; mode?: { default: ViewDatetimeMode } };
-};
-const DATETIME_MODES = viewSchema.$defs.datetime_mode.oneOf as unknown as DatetimeModeSchema[];
+const DATETIME_MODES = viewSchema.$defs.datetime_mode.oneOf;
 /** What a `datetime` field asks for (`datetime_mode` in view.json). CLOSED. */
-export const HUMAN_INPUT_DATETIME_MODES: readonly ViewDatetimeMode[] = DATETIME_MODES.map(
-  (mode) => mode.const,
-);
+export const HUMAN_INPUT_DATETIME_MODES = DATETIME_MODES.map((mode) => mode.const as ViewDatetimeMode);
 /** The form of the text of each mode, as a person reads it: `YYYY-MM-DD`. */
 export const HUMAN_INPUT_DATETIME_FORMS = Object.fromEntries(
   DATETIME_MODES.map((mode) => [mode.const, mode['x-vis-form']]),
@@ -90,13 +83,8 @@ export const HUMAN_INPUT_DATETIME_FORMS = Object.fromEntries(
 const DATETIME_PATTERNS = Object.fromEntries(
   DATETIME_MODES.map((mode) => [mode.const, new RegExp(mode['x-vis-pattern'])]),
 ) as Record<ViewDatetimeMode, RegExp>;
-const DATETIME_DEFAULT_MODE =
-  (viewSchema.$defs.component.oneOf as unknown as DatetimeFieldSchema[]).find(
-    (branch) => branch.properties.type?.const === 'datetime',
-  )?.properties.mode?.default ?? 'datetime';
-const selectFoldAt = (
-  viewSchema.$defs.component.oneOf as unknown as (DatetimeFieldSchema & { 'x-vis-fold-at'?: number })[]
-).find((branch) => branch.properties.type?.const === 'select')?.['x-vis-fold-at'];
+const DATETIME_DEFAULT_MODE = componentSchema('datetime').properties.mode?.default as ViewDatetimeMode;
+const selectFoldAt = componentSchema('select')['x-vis-fold-at'];
 if (selectFoldAt === undefined) throw new Error('The select schema needs x-vis-fold-at.');
 /** From this many options on, a `select` is one line that opens a list (`x-vis-fold-at`). */
 export const HUMAN_INPUT_SELECT_FOLD_AT = selectFoldAt;
@@ -174,7 +162,7 @@ export interface HumanInputField
 }
 
 export interface HumanInputRequest
-  extends Omit<ViewInputView, 'nodes' | 'timeout_ms' | 'created_at'> {
+  extends Omit<ViewInputView, 'nodes' | 'timeout_ms'> {
   nodes: HumanInputField[];
   /**
    * The engine's deadline for this ask, in milliseconds. ABSENT means there is
@@ -182,7 +170,6 @@ export interface HumanInputRequest
    * never tells the operator a form is about to expire when it is not.
    */
   timeout_ms?: number;
-  created_at?: number;
 }
 
 /** Fields whose answers must not leave the active form except on submit. */
@@ -195,21 +182,6 @@ export type HumanInputValue = NonNullable<ViewInputValue>;
 
 export type HumanInputValues = Record<string, HumanInputValue>;
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-function text(value: unknown): string {
-  return typeof value === 'string' ? value : '';
-}
-
-function optionalText(value: unknown): string | undefined {
-  const trimmed = text(value).trim();
-  return trimmed === '' ? undefined : trimmed;
-}
-
 function fieldType(value: unknown): HumanInputFieldType | null {
   const name = text(value);
   return (HUMAN_INPUT_NODE_TYPES as readonly string[]).includes(name)
@@ -217,22 +189,14 @@ function fieldType(value: unknown): HumanInputFieldType | null {
     : null;
 }
 
-function optionFromWire(raw: unknown): HumanInputOption | null {
-  const row = record(raw);
-  if (!row) return null;
+function optionFromWire(row: Unchecked<HumanInputOption>): HumanInputOption | null {
   const value = text(row.value);
   if (value === '') return null;
   return { value, label: text(row.label) || value, ...viewCommandIcon(row.icon) };
 }
 
-/** One finite number off the wire — a `range` bound, or nothing. */
-function bound(raw: unknown): number | undefined {
-  return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
-}
-
-function fieldFromWire(raw: unknown): HumanInputField | null {
-  const row = record(raw);
-  if (!row) return null;
+/** One form input. A live view reads its inputs here too, and an old record of one can hold any shape. */
+export function humanInputFieldFromWire(row: Unchecked<ViewFormComponent>): HumanInputField | null {
   const type = fieldType(row.type);
   if (!type) return null;
   const growth = row.is_growing === true ? { is_growing: true } : {};
@@ -247,9 +211,7 @@ function fieldFromWire(raw: unknown): HumanInputField | null {
   const id = text(row.name) || text(row.id);
   if (id === '') return null;
   if (isViewContainerType(type)) {
-    const children = (Array.isArray(row.children) ? row.children : [])
-      .map(fieldFromWire)
-      .filter((field): field is HumanInputField => field !== null);
+    const children = keyed(row.children, humanInputFieldFromWire);
     if (!children.length) return null;
     return {
       id,
@@ -266,11 +228,7 @@ function fieldFromWire(raw: unknown): HumanInputField | null {
       ...(optionalText(row.description) ? { description: optionalText(row.description) } : {}),
     };
   }
-  const options = Array.isArray(row.options)
-    ? row.options
-        .map(optionFromWire)
-        .filter((option): option is HumanInputOption => option !== null)
-    : undefined;
+  const options = Array.isArray(row.options) ? keyed(row.options, optionFromWire) : undefined;
   const description = optionalText(row.description);
   const placeholder = optionalText(row.placeholder);
   const minLength =
@@ -310,68 +268,23 @@ function fieldFromWire(raw: unknown): HumanInputField | null {
     ...(options ? { options } : {}),
     ...(minLength ? { min_length: minLength } : {}),
     ...(maxLength ? { max_length: maxLength } : {}),
-    ...(bound(row.min) === undefined ? {} : { min: bound(row.min) }),
-    ...(bound(row.max) === undefined ? {} : { max: bound(row.max) }),
-    ...(bound(row.step) === undefined ? {} : { step: bound(row.step) }),
+    ...(optionalNumber(row.min) === undefined ? {} : { min: optionalNumber(row.min) }),
+    ...(optionalNumber(row.max) === undefined ? {} : { max: optionalNumber(row.max) }),
+    ...(optionalNumber(row.step) === undefined ? {} : { step: optionalNumber(row.step) }),
     ...(row.default === undefined ? {} : { default: row.default }),
   };
 }
 
-/**
- * One pending request off the wire, or `null` when the frame cannot be shown as
- * a form. A malformed request must never park the screen behind a dialog the
- * operator cannot answer — the TUI stays authoritative in that case.
- */
-export function humanInputRequestFromWire(raw: unknown): HumanInputRequest | null {
-  const row = record(raw);
-  if (!row) return null;
-  const id = text(row.id);
-  const title = text(row.title).trim();
-  if (id === '' || title === '') return null;
-  const nodes = (Array.isArray(row.nodes) ? row.nodes : [])
-    .map(fieldFromWire)
-    .filter((field): field is HumanInputField => field !== null);
-  if (!nodes.length) return null;
-  const description = optionalText(row.description);
-  const source = optionalText(row.source);
-  const sessionId = optionalText(row.session_id);
-  const origin = originFromWire(row.origin);
-  // `0` is the engine's INDEFINITE wait, not a deadline that already passed:
-  // drop it so nothing downstream counts down to zero on a form that is
-  // simply parked until the operator answers it.
-  const timeoutMs =
-    typeof row.timeout_ms === 'number' && row.timeout_ms > 0 ? row.timeout_ms : undefined;
+/** One pending request as the sheet reads it. */
+export function humanInputRequestFromWire(view: ViewInputView): HumanInputRequest {
+  const { timeout_ms, nodes, ...request } = view;
   return {
-    id,
-    title,
-    nodes,
-    submit_label: text(row.submit_label).trim() || 'Submit',
-    cancel_label: text(row.cancel_label).trim() || 'Cancel',
-    // Only an explicit `false` locks the operator out of dismissing the form.
-    is_cancellable: row.is_cancellable !== false,
-    ...(description ? { description } : {}),
-    ...(source ? { source } : {}),
-    ...(sessionId ? { session_id: sessionId } : {}),
-    ...(origin ? { origin } : {}),
-    ...(timeoutMs ? { timeout_ms: timeoutMs } : {}),
-    ...(typeof row.created_at === 'number' ? { created_at: row.created_at } : {}),
-  };
-}
-
-/** One form input from the wire, the same parser a live view uses for its inputs. */
-export const humanInputFieldFromWire = fieldFromWire;
-function originFromWire(raw: unknown): ViewInputOrigin | undefined {
-  const row = record(raw);
-  const sessionId = row ? optionalText(row.session_id) : undefined;
-  if (!row || !sessionId) return undefined;
-  const title = optionalText(row.title);
-  const parentId = optionalText(row.parent_session_id);
-  const parentTitle = optionalText(row.parent_title);
-  return {
-    session_id: sessionId,
-    ...(title ? { title } : {}),
-    ...(parentId ? { parent_session_id: parentId } : {}),
-    ...(parentTitle ? { parent_title: parentTitle } : {}),
+    ...request,
+    nodes: keyed(nodes, humanInputFieldFromWire),
+    // `0` is the engine's INDEFINITE wait, not a deadline that already passed:
+    // drop it so nothing downstream counts down to zero on a form that is
+    // simply parked until the operator answers it.
+    ...(timeout_ms > 0 ? { timeout_ms } : {}),
   };
 }
 
@@ -388,13 +301,6 @@ export function originLabel(
     agent: origin.title ?? origin.session_id.slice(0, 8),
     parent: origin.parent_title ?? origin.parent_session_id.slice(0, 8),
   };
-}
-
-/** Every pending request from the `input_views` section. */
-export function inputViewsFromWire(raw: unknown): HumanInputRequest[] {
-  return (Array.isArray(raw) ? raw : [])
-    .map(humanInputRequestFromWire)
-    .filter((request): request is HumanInputRequest => request !== null);
 }
 
 /** A `range` field's bounds, with the engine's own defaults filled in. */
@@ -570,13 +476,9 @@ export function applyInputViewEvent(
     return kept.length === pending.length ? pending : kept;
   }
   const request = humanInputRequestFromWire(event.view);
-  if (!request) return pending;
   const index = pending.findIndex((row) => row.id === request.id);
   if (index < 0) {
-    const createdAt = request.created_at;
-    const after = createdAt === undefined ? -1 : pending.findIndex(
-      (row) => row.created_at !== undefined && row.created_at > createdAt,
-    );
+    const after = pending.findIndex((row) => row.created_at > request.created_at);
     return after < 0 ? [...pending, request] : [...pending.slice(0, after), request, ...pending.slice(after)];
   }
   const merged = pending.slice();

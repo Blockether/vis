@@ -1677,15 +1677,13 @@ function submitScope(nodes: readonly LiveNode[], id: string, scope = nodes): rea
   return undefined;
 }
 
-/** Every input value a submit sends. A secret the host already holds stays there. */
+/** Every input value a submit sends. */
 function liveSubmitValues(
   nodes: readonly LiveNode[],
   typed: Record<string, HumanInputValue>,
 ): Record<string, HumanInputValue> {
   return Object.fromEntries(
-    liveInputNodes(nodes)
-      .filter((node) => Object.hasOwn(typed, node.id) || !node.is_set)
-      .map((node) => [node.id, liveInputValue(node, typed)]),
+    liveInputNodes(nodes).map((node) => [node.id, liveInputValue(node, typed)]),
   );
 }
 

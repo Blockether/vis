@@ -89,6 +89,7 @@ export const ROUTES = {
   router: 'GET /v1/router',
   searchSessions: 'GET /v1/sessions/actions/search',
   session: 'GET /v1/sessions/:sid',
+  sessionAppLaunchers: 'GET /v1/sessions/:sid/app-launchers',
   sessionSnapshot: 'GET /v1/sessions/:sid/snapshot',
   sessionUsage: 'GET /v1/sessions/:sid/usage',
   setSessionModel: 'PATCH /v1/sessions/:sid/model',
