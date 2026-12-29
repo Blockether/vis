@@ -463,7 +463,10 @@ impl Installed {
                 return Err(ApiError::new(
                     400,
                     "runtime-unavailable",
-                    format!("Session runtime is not available: {}. {error}", json!(id)),
+                    format!(
+                        "Session runtime is not available: {}. {error}",
+                        crate::json_text(&id)
+                    ),
                 )
                 .extra("runtime_id", id.as_str()));
             }
@@ -472,7 +475,7 @@ impl Installed {
             return Err(ApiError::new(
                 400,
                 "unknown-runtime",
-                format!("Unknown session runtime: {}", json!(id)),
+                format!("Unknown session runtime: {}", crate::json_text(&id)),
             )
             .extra("runtime_id", id));
         };
@@ -912,7 +915,10 @@ fn runtime_unavailable(id: &str) -> ApiError {
     ApiError::new(
         400,
         "runtime-unavailable",
-        format!("Session runtime is not available: {}", json!(id)),
+        format!(
+            "Session runtime is not available: {}",
+            crate::json_text(&id)
+        ),
     )
     .extra("runtime_id", id)
 }
@@ -1037,9 +1043,31 @@ fn package_tool(
     let definition = ToolDefinition {
         name: tool.name.clone(),
         description: Some(tool.description.clone()),
-        schema: json!({"type":"object","properties":{(&key):{"type":"string"}}, "required":[key], "additionalProperties":false}),
+        schema: source_schema(&key),
     };
     Some((definition, key, desc.language.clone(), prompt))
+}
+
+/// The schema of a tool that takes one text with the name `key`.
+pub(crate) fn source_schema(key: &str) -> Value {
+    #[derive(Serialize)]
+    struct Schema<'a> {
+        r#type: &'static str,
+        properties: BTreeMap<&'a str, Text>,
+        required: [&'a str; 1],
+        #[serde(rename = "additionalProperties")]
+        additional_properties: bool,
+    }
+    #[derive(Serialize)]
+    struct Text {
+        r#type: &'static str,
+    }
+    json!(Schema {
+        r#type: "object",
+        properties: BTreeMap::from([(key, Text { r#type: "string" })]),
+        required: [key],
+        additional_properties: false,
+    })
 }
 
 /// The jail resources of the running gateway bundle.
@@ -3586,8 +3614,11 @@ impl vis_tools::native::Environment for ShellEnv {
                 crate::shell_profile::config_defaults(&mut env, &self.home);
             }
             apply_variables(self.variables.as_ref(), true, &mut env)?;
-            env.insert("HOME".into(), self.home.to_string_lossy().into_owned());
-            env.insert("PATH".into(), jailed_path(&self.home, cwd));
+            env.insert(
+                vis_guest::Var::Home.into(),
+                self.home.to_string_lossy().into_owned(),
+            );
+            env.insert(vis_guest::Var::Path.into(), jailed_path(&self.home, cwd));
             env.extend(self.proxy.iter().cloned());
             if let Ok(developer) = env::var("DEVELOPER_DIR") {
                 env.insert("DEVELOPER_DIR".into(), developer);

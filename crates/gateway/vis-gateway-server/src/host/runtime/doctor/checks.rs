@@ -1,6 +1,6 @@
 //! The host checks: system, mounts, providers, speech and foundation.
 
-use super::{Get, Level, Message};
+use super::{Level, Message, Served};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -13,7 +13,7 @@ use vis_config::ProviderConfig;
 use vis_contract::{
     config::{ConfiguredProvider, Sandbox},
     foreign,
-    open::or_default,
+    voice::SpeechModelStatus,
 };
 
 /// Byte counts with a space: `441 B`, `1.2 KB`, `150 KB`, `2.4 GB`.
@@ -258,45 +258,25 @@ fn provider_id(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-/// The provider rows of `/v1/router`, as far as the check reads them.
-#[derive(Deserialize)]
-struct Fleet {
-    providers: Vec<FleetRow>,
-}
-
-#[derive(Deserialize)]
-struct FleetRow {
-    id: String,
-    #[serde(default, deserialize_with = "or_default")]
-    models: Vec<FleetModel>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum FleetModel {
-    Name(String),
-    Row { name: String },
-}
-
 /// The models of each provider that a model picker shows: the router fleet of the running
 /// gateway, else the configured providers.
-fn fleet(config: &ProviderConfig, gateway: Option<&Get<'_>>) -> BTreeMap<String, BTreeSet<String>> {
-    let answer = gateway.and_then(|get| get("/v1/router?probe=changed").ok());
-    let Some(fleet) = answer.and_then(|answer| Fleet::deserialize(answer).ok()) else {
+fn fleet(
+    config: &ProviderConfig,
+    gateway: Option<&dyn Served>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let answer = gateway.and_then(|gateway| gateway.fleet("/v1/router?probe=changed").ok());
+    let Some(fleet) = answer else {
         let rows = config.providers.iter();
         let names = |row: &ConfiguredProvider| row.models.iter().map(|m| m.name.clone()).collect();
         return rows.map(|row| (row.id.clone(), names(row))).collect();
     };
-    let name = |model| match model {
-        FleetModel::Name(name) | FleetModel::Row { name } => name,
-    };
     let rows = fleet.providers.into_iter();
-    rows.map(|row| (row.id, row.models.into_iter().map(name).collect()))
+    rows.map(|row| (row.id, row.models.into_iter().collect()))
         .collect()
 }
 
 /// Check that each router root in the configuration names a provider the picker shows.
-pub(super) fn providers(config: &ProviderConfig, gateway: Option<&Get<'_>>) -> Vec<Message> {
+pub(super) fn providers(config: &ProviderConfig, gateway: Option<&dyn Served>) -> Vec<Message> {
     let named = |text: &Option<String>| text.as_deref().and_then(provider_id);
     let defaults = &config.default_models;
     let default =
@@ -390,7 +370,7 @@ pub(super) fn providers(config: &ProviderConfig, gateway: Option<&Get<'_>>) -> V
 }
 
 /// The speech runtime line and the state of each automatic speech model.
-pub(super) fn speech(gateway: Option<&Get<'_>>) -> Vec<Message> {
+pub(super) fn speech(gateway: Option<&dyn Served>) -> Vec<Message> {
     let targets = [
         (
             "gigaam",
@@ -406,13 +386,10 @@ pub(super) fn speech(gateway: Option<&Get<'_>>) -> Vec<Message> {
         ),
     ];
     // One failed read hides every model state.
-    let states: Option<Vec<String>> = gateway.and_then(|get| {
+    let states: Option<Vec<SpeechModelStatus>> = gateway.and_then(|gateway| {
         targets
             .iter()
-            .map(|(.., path)| {
-                let state = get(path).map(foreign::view::<ModelState>)?;
-                Ok(state.status.unwrap_or_else(|| "unavailable".into()))
-            })
+            .map(|(.., path)| gateway.model(path).map(|model| model.status))
             .collect::<io::Result<_>>()
             .ok()
     });
@@ -422,17 +399,17 @@ pub(super) fn speech(gateway: Option<&Get<'_>>) -> Vec<Message> {
         "Speech runtime: one built-in gateway subsystem".into(),
     )];
     for (index, (check, family, label, _)) in targets.into_iter().enumerate() {
-        let state = states
-            .as_ref()
-            .and_then(|rows| rows.get(index))
-            .map(String::as_str);
-        out.push(if state == Some("ready") {
+        let state = states.as_ref().and_then(|rows| rows.get(index));
+        out.push(if state == Some(&SpeechModelStatus::Ready) {
             vis(Level::Info, check, format!("{label}: ready in gateway"))
         } else {
             vis(
                 Level::Warn,
                 check,
-                format!("{label}: {}", state.unwrap_or("gateway unavailable")),
+                format!(
+                    "{label}: {}",
+                    state.map_or("gateway unavailable", |state| state.wire())
+                ),
             )
             .fix(format!(
                 "Run `vis-agent speech models download --{family}`."
@@ -512,14 +489,6 @@ fn env_refs(value: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-/// The state of a speech model, as the gateway tells it.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ModelState {
-    #[serde(deserialize_with = "foreign::filled")]
-    status: Option<String>,
-}
-
 /// The providers of a configuration. Any of their texts can name a variable.
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -582,6 +551,19 @@ pub(super) fn image_render() -> Message {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_contract::{provider::RouterFleet, voice::VoiceModel};
+
+    /// A gateway that answers each path with JSON.
+    struct Stub<F>(F);
+
+    impl<F: Fn(&str) -> io::Result<Value>> Served for Stub<F> {
+        fn fleet(&self, path: &str) -> io::Result<RouterFleet> {
+            Ok(serde_json::from_value(self.0(path)?)?)
+        }
+        fn model(&self, path: &str) -> io::Result<VoiceModel> {
+            Ok(serde_json::from_value(self.0(path)?)?)
+        }
+    }
 
     #[test]
     fn a_refused_jail_namespace_is_an_error_with_its_cause() {
@@ -676,10 +658,13 @@ mod tests {
         );
         assert!(rows[1].2.starts_with("Available: ") && rows[1].2.contains("mine, "));
         assert!(rows[1].2.ends_with(". Fix default_provider / fallback_provider in ~/.vis/config.yml — never the committed vis.yml."));
-        let fleet = |path: &str| -> io::Result<Value> {
+        let mut mine = vis_testkit::load_fixture("provider-accounts")["row"].take();
+        mine["id"] = json!("mine");
+        mine["models"] = json!(["missing"]);
+        let fleet = Stub(|path: &str| {
             assert_eq!(path, "/v1/router?probe=changed");
-            Ok(json!({"providers":[{"id":"mine","models":["missing"]}]}))
-        };
+            Ok(json!({"providers":[mine]}))
+        });
         let rows = providers(
             &ProviderConfig::read(&json!({"default_provider":"mine","default_model":"missing"})),
             Some(&fleet),
@@ -703,13 +688,13 @@ mod tests {
             offline[2].remediation.as_deref(),
             Some("Run `vis-agent speech models download --pokka`.")
         );
-        let get = |path: &str| -> io::Result<Value> {
+        let get = Stub(|path: &str| {
             Ok(if path.contains("pokka") {
-                json!({"status":"ready"})
+                json!({"status":"ready","engine":"pokka-local"})
             } else {
-                json!({"status":"missing"})
+                json!({"status":"absent","engine":"gigaam-local"})
             })
-        };
+        });
         let rows: Vec<_> = speech(Some(&get))
             .into_iter()
             .map(|m| (m.level, m.check, m.message))
@@ -719,7 +704,7 @@ mod tests {
             (
                 Level::Warn,
                 Some("gigaam"),
-                "GigaAM ASR model: missing".into()
+                "GigaAM ASR model: absent".into()
             )
         );
         assert_eq!(
@@ -730,7 +715,7 @@ mod tests {
                 "Pokka speech voice: ready in gateway".into()
             )
         );
-        let broken = |_: &str| -> io::Result<Value> { Err(io::Error::other("503")) };
+        let broken = Stub(|_: &str| Err(io::Error::other("503")));
         assert_eq!(
             speech(Some(&broken))[2].message,
             "Pokka speech voice: gateway unavailable"

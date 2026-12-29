@@ -127,9 +127,9 @@ pub(super) fn command(
         .args(&input.args)
         .current_dir(cwd(approved, pin, dirs, input.cwd.as_deref())?)
         .env_clear()
-        .env("HOME", &dirs.home)
-        .env("PATH", path)
-        .env("TMPDIR", &dirs.tmp);
+        .env(vis_guest::Var::Home, &dirs.home)
+        .env(vis_guest::Var::Path, path)
+        .env(vis_guest::Var::TmpDir, &dirs.tmp);
     // Chromium on macOS ignores TMPDIR and puts its singleton socket in the
     // per-user temp folder, which the jail does not grant.
     #[cfg(target_os = "macos")]

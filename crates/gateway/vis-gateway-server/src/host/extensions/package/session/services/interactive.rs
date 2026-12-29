@@ -8,10 +8,10 @@ use super::{
 };
 use crate::host::extensions::package::gateway_call::shaped;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::sync::{Arc, Weak};
 use tokio::sync::{mpsc, oneshot};
-use vis_contract::{open::or_default, worker::CallId};
+use vis_contract::{foreign, worker::CallId};
 use vis_gateway_core::{
     ApiError, Gateway,
     views::{ExtensionViewBinding, Owner},
@@ -258,8 +258,17 @@ struct Field<'a> {
 struct LiveOwner {
     on_event: Option<Value>,
     hooks: Option<Value>,
-    #[serde(deserialize_with = "or_default")]
+    #[serde(deserialize_with = "foreign::string")]
     view_id: Option<String>,
+}
+
+/// A form of a worker. The host knows the session, so the worker can only repeat it.
+#[derive(Deserialize)]
+struct OwnForm {
+    #[serde(default, deserialize_with = "foreign::given")]
+    session_id: Option<Value>,
+    #[serde(flatten)]
+    form: Map<String, Value>,
 }
 
 impl LiveOwner {
@@ -286,7 +295,7 @@ async fn run(
         .upgrade()
         .ok_or_else(|| ApiError::new(503, "engine-unavailable", "The gateway stopped."))?;
     if matches!(door, Door::Live) {
-        let live = LiveOwner::deserialize(&payload).unwrap_or_default();
+        let live = foreign::view::<LiveOwner>(&payload);
         if !sid.is_empty() && !live.is_generation(&gateway) {
             return relay.live(&gateway, sid, owner, payload).await;
         }
@@ -304,12 +313,11 @@ async fn run(
     let body = if let Some(question) = &question {
         question.form()
     } else {
-        let fields = payload.as_object_mut().ok_or_else(invalid)?;
-        let session = fields.remove("session_id");
-        if session.is_some_and(|value| value != sid) || !is_form(&payload) {
+        let OwnForm { session_id, form } = shaped(payload).ok_or_else(invalid)?;
+        if session_id.is_some_and(|given| given != sid) || !is_form(&form) {
             return Err(invalid());
         }
-        payload
+        Value::Object(form)
     };
     let views = gateway.views().clone();
     drop(gateway);

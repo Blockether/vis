@@ -408,29 +408,6 @@ pub fn activity_presentation(value: &Value) -> bool {
 
 pub const ACTIVITY_PUBLISH: &str = "activity-publish";
 
-type CouncilRead = (
-    &'static str,
-    &'static [&'static str],
-    &'static [&'static str],
-);
-
-const COUNCIL_READS: &[CouncilRead] = &[
-    ("council.threads", &[], &["space_id", "after", "limit"]),
-    (
-        "council.read",
-        &[],
-        &["space_id", "thread_id", "after", "limit"],
-    ),
-    ("council.get", &["entry_id"], &["space_id"]),
-    ("council.members", &[], &["space_id"]),
-];
-
-pub fn council_read_options(name: &str) -> Option<&'static [&'static str]> {
-    COUNCIL_READS
-        .iter()
-        .find_map(|&(service, _, optional)| (name == service).then_some(optional))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

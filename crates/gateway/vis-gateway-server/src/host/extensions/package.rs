@@ -916,12 +916,15 @@ fn recover(container: &Path, catalog: &Path, id: &str) -> io::Result<()> {
         return Ok(());
     }
     real_dir(&txn)?;
-    let row: Value = match document(&txn.join("journal.json"), 4096) {
+    let row: Journal = match document(&txn.join("journal.json"), 4096) {
         Err(e) if e.kind() == ErrorKind::NotFound => return fs::remove_dir_all(&txn),
+        Err(e) if e.kind() == ErrorKind::InvalidData => {
+            return Err(bad(
+                "The package transaction is not valid. No files replaced.",
+            ));
+        }
         result => result?,
     };
-    let row: Journal = serde_json::from_value(row)
-        .map_err(|_| bad("The package transaction is not valid. No files replaced."))?;
     let current = pointer(container, "current")?;
     if current == row.next {
         let previous = row.previous.as_deref().filter(|_| row.previous != row.next);
@@ -964,7 +967,8 @@ fn declared_entry<'a>(
 ) -> io::Result<(&'a str, &'a str)> {
     let rows = &declaration.implementations;
     let Some(Implementation::Entry(implementation)) = rows.get(id) else {
-        return Err(if rows.contains_key("native") {
+        let is_native = |row: &Implementation| matches!(row, Implementation::Native { .. });
+        return Err(if rows.values().any(is_native) {
             io::Error::other(
                 "The package is native. Install it from its Extension Center ID or the vis-extension-release.json of its release.",
             )

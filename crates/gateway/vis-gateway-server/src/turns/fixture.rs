@@ -112,7 +112,7 @@ impl Factories for Fixture {
                     tools: vec![ToolDefinition {
                         name: "py3".into(),
                         description: None,
-                        schema: json!({"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}),
+                        schema: crate::host::runtime::source_schema("code"),
                     }]
                     .into(),
                     ..Default::default()

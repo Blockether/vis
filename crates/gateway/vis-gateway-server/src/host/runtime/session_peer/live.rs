@@ -9,7 +9,7 @@ use crate::host::{
     project_work,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     io,
     sync::{
@@ -234,9 +234,9 @@ pub(super) fn session_command(
     )?;
     command
         .current_dir(root)
-        .env("HOME", home)
-        .env("VIS_HOME", scratch)
-        .env("TMPDIR", scratch);
+        .env(vis_guest::Var::Home, home)
+        .env(vis_guest::Var::VisHome, scratch)
+        .env(vis_guest::Var::TmpDir, scratch);
     // Windows expanduser reads USERPROFILE, not HOME. Set it before inheritance.
     #[cfg(windows)]
     command.env("USERPROFILE", home);
@@ -495,7 +495,7 @@ impl RuntimeWorker for Worker {
                     .0
                     .session
                     .interrupt(InterruptReason::User)
-                    .map(|accepted| json!(accepted))
+                    .map(Value::Bool)
                     .map_err(fault);
             }
             Err(fault("This operation is not part of the session peer."))
@@ -659,6 +659,7 @@ fn repair(mut source: String, change: &Repair) -> Option<String> {
 #[cfg(test)]
 mod evaluation_tests {
     use super::*;
+    use serde_json::json;
 
     fn report(result: Result<Value, SessionError>) -> EvalReport {
         EvalReport {

@@ -49,6 +49,14 @@ struct Versioned {
     version: Option<String>,
 }
 
+/// The declaration file of a built-in package. The declaration in the repository names no program.
+#[derive(Serialize)]
+struct Built<'a> {
+    #[serde(flatten)]
+    declaration: &'a Value,
+    implementations: Implementations,
+}
+
 /// How a built-in package runs: the gateway itself is its program.
 #[derive(Serialize)]
 struct Implementations {
@@ -140,14 +148,14 @@ impl Door {
         let path = |path: &Path| path.as_os_str().to_owned();
         let home = if jailed { &run } else { user };
         let mut env = BTreeMap::from([
-            ("HOME".to_owned(), path(home)),
-            ("TMPDIR".to_owned(), path(&run)),
-            ("VIS_HOME".to_owned(), path(state.unwrap_or(&run))),
-            ("VIS_USER_HOME".to_owned(), path(user)),
-            ("VIS_HOST_BUILD".to_owned(), crate::host_build().into()),
+            (vis_guest::Var::Home.into(), path(home)),
+            (vis_guest::Var::TmpDir.into(), path(&run)),
+            (vis_guest::Var::VisHome.into(), path(state.unwrap_or(&run))),
+            (vis_guest::Var::UserHome.into(), path(user)),
+            (vis_guest::Var::HostBuild.into(), crate::host_build().into()),
         ]);
         if let Some(path) = env::var_os("PATH") {
-            env.insert("PATH".to_owned(), path);
+            env.insert(vis_guest::Var::Path.into(), path);
         }
         Ok(Self {
             policy: Arc::new(policy),
@@ -251,7 +259,7 @@ pub(super) fn select(source: &PackageScope<'_>, review: &mut Review) {
 fn snapshot(
     source: &PackageScope<'_>,
     name: &str,
-    mut declaration: Value,
+    declaration: Value,
     make: Make,
 ) -> io::Result<Snapshot> {
     let PackageScope {
@@ -265,13 +273,14 @@ fn snapshot(
     let scratch = Scratch(path);
     let frozen = scratch.0.join("snapshot");
     fs::create_dir(&frozen)?;
-    if let Some(fields) = declaration.as_object_mut() {
-        fields.insert("implementations".into(), json!(Implementations::BUILT_IN));
-    }
     let installed = frozen.join("vis-extension.json");
     fs::write(
         &installed,
-        vis_codec::json::to_vec(&declaration).map_err(io::Error::other)?,
+        vis_codec::json::to_vec(&Built {
+            declaration: &declaration,
+            implementations: Implementations::BUILT_IN,
+        })
+        .map_err(io::Error::other)?,
     )?;
     let declaration = manifest::Declaration::read(declaration)?;
     let policy = grants::policy_with(

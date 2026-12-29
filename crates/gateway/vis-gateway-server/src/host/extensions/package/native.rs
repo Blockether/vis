@@ -72,11 +72,11 @@ fn artifact(root: &Path) -> io::Result<(Declaration, String, ProtocolRange)> {
             "Use a valid publication declaration in vis-extension.json.",
         ));
     }
-    let Some(Implementation::Native {
-        entry: worker,
-        protocol,
-    }) = declaration.implementations.get("native")
-    else {
+    let native = |row: &Implementation| match row {
+        Implementation::Native { entry, protocol } => Some((entry.clone(), *protocol)),
+        Implementation::Entry(_) => None,
+    };
+    let Some((worker, protocol)) = declaration.implementations.values().find_map(native) else {
         return Err(bad(
             "Declare implementations.native with an entry and protocol range.",
         ));
@@ -86,8 +86,7 @@ fn artifact(root: &Path) -> io::Result<(Declaration, String, ProtocolRange)> {
             "The native extension worker protocol is outside the package range.",
         ));
     }
-    entry(root, worker)?;
-    let (worker, protocol) = (worker.clone(), *protocol);
+    entry(root, &worker)?;
     Ok((declaration, worker, protocol))
 }
 

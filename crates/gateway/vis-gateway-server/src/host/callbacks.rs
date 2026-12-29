@@ -1,5 +1,6 @@
 //! Move admitted worker calls into gateway tasks.
 
+mod calls;
 mod history;
 pub(in crate::host) mod secrets;
 #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
@@ -7,7 +8,7 @@ pub(in crate::host) mod session_peer;
 mod tasks;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     sync::{Arc, LazyLock, Weak},
     time::Duration,
@@ -24,148 +25,15 @@ use vis_contract::{
     ids::{AgentRef, SessionId},
     open::Object,
     runtime::{ToolBinding, ToolParameter},
-    services,
 };
 use vis_gateway_core::{
-    ApiError, Gateway,
-    agents::{self, Done, GuestAnswer},
-    council,
-    extensions::client::Binding,
-    refs::Ref,
-    store::SettingOwner,
+    ApiError, Gateway, agents, extensions::client::Binding, refs::Ref, store::SettingOwner,
 };
 #[cfg(test)]
 use vis_guest::native::HostFailure;
 use vis_guest::native::{CallbackCancel, SessionCalls, SessionRequest};
 
-const GOAL: &str = "update_goal";
-const PACKAGE_FOLD: &str = "fold_session";
-const CALLS: &[(&str, &[&str], &str)] = &[
-    (
-        "council.run",
-        &["tasks"],
-        "Start children from {\"title\": ..., \"task\": ..., \"role\": \"research|implement|verify\"}. The title is required: one short line that names the work for people. Returns one handle per child. To wait for earlier children, call again in the same turn with {\"title\": \"Summarize the checks\", \"task\": \"Summarize\", \"after\": [kids[0], kids[1]]} in tasks. The child starts when all listed tasks complete. A task that verifies the result of a child always names that child in after, also when it has already ended. Omit after for independent tasks. Pass handles to council.publish as ping.",
-    ),
-    (
-        "council.cancel",
-        &["task"],
-        "Leader: stop a child by task ID (a18) or session ID.",
-    ),
-    (
-        "council.changed",
-        &[],
-        "Watch child requests and pings to this session. Pass the batch cursor as after. Returns a watch handle.",
-    ),
-    (
-        "council.ask",
-        &["question"],
-        "Ask the leader a question and wait for the answer.",
-    ),
-    (
-        "council.answer",
-        &["session_id", "text"],
-        "Answer the open question of a child.",
-    ),
-    (
-        "council.result",
-        &["text", "outcome"],
-        "Report the result of this child: one line, outcome passed or failed.",
-    ),
-    (
-        "council.record",
-        &["session_id"],
-        "Read the record of a child: status, result and answer.",
-    ),
-    (
-        "council.publish",
-        &["content"],
-        "Post or reply. Use ping=kids or ping=[kids[0]] with handles from council.run, not tokens. Session IDs also work. For ended children wait on the returned `tasks`.",
-    ),
-    (
-        "council.read",
-        &[],
-        "Read the messages of the Space, or of one thread.",
-    ),
-    ("council.threads", &[], "List the threads of the Space."),
-    (
-        "council.get",
-        &["entry_id"],
-        "Read one message with its replies.",
-    ),
-    (
-        "council.members",
-        &[],
-        "List the active sessions of the Space.",
-    ),
-];
-
-/// List the secrets of the session. No value comes back.
-const LIST_SECRETS: &str = "secrets.list";
-/// Read one value, inside the block that asked.
-const GET_SECRET: &str = "secrets.get";
-const SECRET_CALLS: &[(&str, &[&str], &str)] = &[
-    (
-        LIST_SECRETS,
-        &[],
-        "List the secrets of this session: name, kind, source, scope and hosts. No value comes back.",
-    ),
-    (
-        GET_SECRET,
-        &["name"],
-        "Read the value of a secret in this block, for a local use. The block's printed output is masked.",
-    ),
-];
-
-/// The secret calls that every runtime binds.
-fn secret_call(name: &str) -> bool {
-    SECRET_CALLS
-        .iter()
-        .any(|(call, _, _)| same_binding(name, call))
-}
-
-/// The bindings of the secret calls. They are not Council calls, so every session has them.
-fn secret_bindings() -> Vec<ToolBinding> {
-    let binding = |tool: &str, parameters: Vec<ToolParameter>| ToolBinding {
-        tool: tool.into(),
-        parameters,
-        summary: SECRET_CALLS
-            .iter()
-            .find(|(call, _, _)| *call == tool)
-            .map_or("", |(_, _, summary)| *summary)
-            .into(),
-        is_built_in: false,
-    };
-    vec![
-        binding(LIST_SECRETS, vec![]),
-        binding(GET_SECRET, vec![ToolParameter::new("name", true)]),
-    ]
-}
-
-fn council_call(name: &str, council: bool, subagents: bool) -> bool {
-    match name {
-        "council.publish" | "council.read" | "council.threads" | "council.get"
-        | "council.members" => council,
-        _ => subagents && CALLS.iter().any(|(call, _, _)| *call == name),
-    }
-}
-
-fn council_options(tool: &str) -> &'static [&'static str] {
-    match tool {
-        "council.ask" => &["reply_timeout"],
-        "council.result" => &["outcome"],
-        "council.changed" => &["after"],
-        "council.publish" => &[
-            "space_id",
-            "thread_id",
-            "title",
-            "ping",
-            "idempotency_key",
-            "reply_required",
-            "reply_to",
-        ],
-        _ => services::council_read_options(tool).unwrap_or_default(),
-    }
-}
+use calls::OwnTool;
 
 pub(super) fn same_binding(left: &str, right: &str) -> bool {
     fn flat(value: &str) -> impl Iterator<Item = u8> + '_ {
@@ -179,16 +47,12 @@ pub(super) fn same_binding(left: &str, right: &str) -> bool {
 
 /// Each name that the gateway binds. No other tool can have one of them, or be inside one.
 static OWN: LazyLock<Vec<String>> = LazyLock::new(|| {
-    let calls = SECRET_CALLS.iter().chain(CALLS).map(|(call, _, _)| *call);
-    let calls = calls.chain([GOAL, PACKAGE_FOLD, history::TOOL, history::TEXT_TOOL]);
     let services = super::runtime::bindings::with_session_services(Vec::new(), true);
     let services = services
         .into_iter()
         .chain(super::runtime::bindings::session_services(true));
-    calls
-        .map(str::to_owned)
-        .chain(services.map(|binding| binding.tool))
-        .collect()
+    let calls = calls::TOOLS.iter().map(|tool| tool.name.to_owned());
+    calls.chain(services.map(|binding| binding.tool)).collect()
 });
 
 pub(super) fn reserved(name: &str) -> bool {
@@ -325,7 +189,29 @@ struct Signature {
     parameters: Vec<ToolParameter>,
 }
 
+/// Who answers a call that the gateway routes.
+#[derive(Clone, Copy)]
+enum Route<'a> {
+    Own(&'static OwnTool),
+    Mcp(&'a McpTool),
+    Installed(&'a super::extensions::Installed),
+}
+
 impl Bindings {
+    fn route(&self, name: &str) -> Option<Route<'_>> {
+        let own = OwnTool::named(name).filter(|tool| tool.is_bound(self));
+        own.map(Route::Own)
+            .or_else(|| {
+                let mut tools = self.mcp_tools.iter();
+                tools.find(|tool| tool.id == name).map(Route::Mcp)
+            })
+            .or_else(|| {
+                let installed = self.installed.as_deref();
+                let holder = installed.filter(|extensions| extensions.contains(name));
+                holder.map(Route::Installed)
+            })
+    }
+
     pub fn from_client(gw: &Gateway, sid: &str) -> Self {
         let registry = &gw.services().client_extensions;
         let mut tools = Vec::new();
@@ -375,40 +261,8 @@ impl Bindings {
     }
 
     pub fn declarations(&self) -> Vec<ToolBinding> {
-        CALLS
-            .iter()
-            .filter(|(name, _, _)| council_call(name, self.council, self.subagents))
-            .map(|(name, fields, summary)| (*name, *fields, *summary))
-            .chain(self.goal.then_some((
-                GOAL,
-                &["status"][..],
-                "Set the active goal to complete or blocked.",
-            )))
-            .chain(self.fold.is_some().then_some((
-                PACKAGE_FOLD,
-                &["key"][..],
-                "Fold completed work. Pass a gist to keep a short summary.",
-            )))
-            .map(|(name, fields, summary)| {
-                let gist = (name == PACKAGE_FOLD).then_some(("gist", false));
-                let parameters = fields
-                    .iter()
-                    .filter(|field| !matches!(**field, "outcome"))
-                    .map(|field| (*field, name != GOAL))
-                    .chain(council_options(name).iter().map(|field| (*field, false)))
-                    .chain(gist)
-                    .map(|(field, required)| ToolParameter::new(field, required))
-                    .collect();
-                ToolBinding {
-                    tool: name.into(),
-                    parameters,
-                    summary: summary.into(),
-                    is_built_in: name == PACKAGE_FOLD,
-                }
-            })
-            .chain(secret_bindings())
-            .chain(self.history.then(history::binding))
-            .chain(self.history.then(history::text_binding))
+        let own = calls::TOOLS.iter().filter(|tool| tool.is_bound(self));
+        own.map(OwnTool::binding)
             .chain(self.extension_tools())
             .chain(self.mcp_tools.iter().map(McpTool::declaration))
             .collect()
@@ -428,120 +282,6 @@ fn refused(problem: impl std::fmt::Display) -> ApiError {
     )
 }
 
-/// Council calls that read an ID, with the form they take and the fix for another form.
-const COUNCIL_IDS: &[(&str, &[&str], &str, &str)] = &[
-    (
-        "council.cancel",
-        &["task"],
-        "text",
-        "council.cancel takes a task ID or a session ID string. For a handle, pass the handle's id or use task.operation(handle, \"cancel\")",
-    ),
-    (
-        "council.record",
-        &["session_id"],
-        "text",
-        "council.record takes the session ID string of a child; council.members lists them",
-    ),
-    (
-        "council.answer",
-        &["session_id"],
-        "text",
-        "council.answer takes the session ID string of a child; council.members lists them",
-    ),
-    (
-        "council.publish",
-        &["thread_id", "reply_to"],
-        "entry",
-        "council.publish takes entry IDs as integers, from council.read or council.threads. To reach a session, pass ping=[session_id] or ping=[handle]",
-    ),
-    (
-        "council.get",
-        &["entry_id"],
-        "entry",
-        "council.get takes the integer entry_id that council.read and council.publish return",
-    ),
-    (
-        "council.read",
-        &["thread_id"],
-        "entry",
-        "council.read takes the integer thread_id that council.threads returns",
-    ),
-];
-
-/// The ID arguments of `name`: a handle dict, a list or a string where an ID belongs.
-fn ids(name: &str, fields: &Object) -> Result<(), ApiError> {
-    let Some((_, keys, form, fix)) = COUNCIL_IDS.iter().find(|(call, _, _, _)| *call == name)
-    else {
-        return Ok(());
-    };
-    for key in *keys {
-        let Some(value) = fields.get(*key).filter(|value| !value.is_null()) else {
-            continue;
-        };
-        let held = match *form {
-            "text" => value.is_string(),
-            _ => value.as_i64().is_some(),
-        };
-        if !held {
-            let expected = if *form == "text" {
-                "an ID string"
-            } else {
-                "an integer entry ID"
-            };
-            return Err(refused(format!(
-                "\"{key}\" of {name} takes {expected}, got {}. {fix}",
-                json_type(value)
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// A value as a fault names it: its type, never the value that a caller wrote.
-fn json_type(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "a boolean",
-        Value::Number(n) if n.is_i64() || n.is_u64() => "an integer",
-        Value::Number(_) => "a number",
-        Value::String(_) => "a string",
-        Value::Array(_) => "a list",
-        Value::Object(_) => "an object",
-    }
-}
-
-/// The arguments of `fold_session`. The store checks them.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Fold {
-    key: Value,
-    #[serde(deserialize_with = "foreign::given")]
-    gist: Option<Value>,
-}
-
-/// The arguments of `update_goal`.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Goal {
-    #[serde(deserialize_with = "foreign::filled")]
-    status: Option<String>,
-}
-
-struct Dispatch {
-    gw: Weak<Gateway>,
-    sid: String,
-    activation: String,
-    bindings: Bindings,
-    // Serialize admission and scope checks for fold calls.
-    fold: Mutex<()>,
-}
-
-struct Control<'a> {
-    cancel: &'a CallbackCancel,
-    waiting: &'a (dyn Fn(bool) + Sync),
-    fold_span: Option<std::ops::Range<usize>>,
-}
-
 fn fold_failed() -> ApiError {
     ApiError::new(
         500,
@@ -558,205 +298,13 @@ fn fold_refusal(error: vis_engine::fold::FoldError) -> ApiError {
     reply
 }
 
-async fn dispatch(
-    gw: &Arc<Gateway>,
-    sid: &str,
-    activation: &str,
-    name: &str,
-    mut args: Object,
-    bindings: &Bindings,
-    control: Control<'_>,
-) -> Result<Value, ApiError> {
-    if name == history::TOOL && bindings.history {
-        return history::read(gw, sid, activation, bindings.manual_history.as_ref(), args).await;
-    }
-    if name == history::TEXT_TOOL && bindings.history {
-        let manual = bindings.manual_history.as_ref();
-        return history::read_text(gw, sid, activation, manual, args).await;
-    }
-    if name == PACKAGE_FOLD
-        && let Some(binding) = &bindings.fold
-    {
-        let invocation = binding.active.form(sid);
-        let guard = crate::store::folds::publication(&binding.ledger).await;
-        let (run, iteration, _) = invocation
-            .filter(|owner| binding.active.form(sid).as_ref() == Some(owner))
-            .filter(|(run, _, _)| {
-                !control.cancel.is_cancelled()
-                    && run.turn_id == activation
-                    && gw.services().turns.active_activation(sid, activation)
-            })
-            .ok_or_else(|| {
-                ApiError::new(
-                    409,
-                    "inactive-session",
-                    "Folding requires an active session block.",
-                )
-            })?;
-        let Fold { key, gist } = foreign::view(args);
-        let store = binding.store.clone();
-        let audit = binding.audit.clone();
-        let before = binding.ledger.snapshot();
-        return guard
-            .publish(Some(binding.block.issued(control.fold_span)), async move {
-                store
-                    .fold_session(Arc::unwrap_or_clone(run), iteration, key, gist)
-                    .await
-                    .map_err(|_| fold_failed())?
-                    .map(|(receipt, after)| {
-                        audit.manual(&before, &after);
-                        (receipt, after)
-                    })
-                    .map_err(|error| {
-                        audit.rejected(&before);
-                        fold_refusal(error)
-                    })
-            })
-            .await
-            .map_err(|_| fold_failed())?
-            .map(Value::String);
-    }
-    if name == GOAL && bindings.goal {
-        let Goal { status } = foreign::view(args);
-        let status = status.ok_or_else(|| {
-            ApiError::new(400, "invalid-request", "update_goal requires a status.")
-        })?;
-        return gw
-            .services()
-            .turns
-            .update_goal(sid.into(), activation.into(), status)
-            .await;
-    }
-    if secret_call(name) {
-        return secrets::call(gw, sid, activation, name, args).await;
-    }
-    let mcp = bindings.mcp_tools.iter().find(|tool| tool.id == name);
-    let client = bindings.tools.iter().any(|tool| tool.tool == name);
-    let extension = bindings.installed.as_ref().filter(|ext| ext.contains(name));
-    if mcp.is_some() || client || extension.is_some() {
-        if !gw.services().turns.active_activation(sid, activation) {
-            return Err(ApiError::new(
-                409,
-                "inactive-session",
-                "This callback requires the active session.",
-            ));
-        }
-        if let Some(tool) = mcp {
-            let owners = bindings.mcp.as_deref().ok_or_else(|| {
-                ApiError::new(403, "mcp/forbidden", "MCP is not bound in the session.")
-            })?;
-            let arguments = tool.arguments(args)?;
-            if tool.kind == McpKind::Prompt {
-                return super::mcp::prompt_call(&gw.services().mcp, owners, tool, arguments).await;
-            }
-            let context = super::mcp::FormContext {
-                gateway: Arc::downgrade(gw),
-                sid,
-                activation,
-                cancel: control.cancel,
-                roots: &bindings.mcp_roots,
-                model: bindings.mcp_sampling.as_deref(),
-            };
-            return super::mcp::tool_call(&gw.services().mcp, owners, tool, arguments, context)
-                .await;
-        }
-        if !client && let Some(extension) = extension {
-            let args = args.into();
-            let own = extension.own_timeout(name, &args);
-            let message = gw.services().turns.wait_for_input(sid, activation);
-            let call = extension.call(name, args);
-            return on_own_time(control.waiting, own, message, call).await;
-        }
-        return super::extensions::call(gw, bindings.client.as_ref(), name, args.into()).await;
-    }
-    ids(name, &args)?;
-    if name == "council.run" && bindings.task_door {
-        bindings.handles.resolve_specs(&mut args)?;
-    }
-    if name == "council.publish" {
-        bindings.handles.resolve_children(&mut args, "ping")?;
-        let inactive = || {
-            ApiError::new(
-                409,
-                "inactive-session",
-                "Council requires an active session block.",
-            )
-        };
-        let (form, tool_call) = bindings
-            .fold
-            .as_ref()
-            .and_then(|binding| binding.active.council_coordinates(sid, activation))
-            .ok_or_else(inactive)?;
-        let mut source = gw
-            .services()
-            .turns
-            .council_source(sid, activation)
-            .ok_or_else(inactive)?;
-        let operation = gw.ports().random.uuid().ok_or_else(|| {
-            ApiError::new(
-                500,
-                "internal-error",
-                "Cannot allocate a Council operation id.",
-            )
-        })?;
-        let mut message = council::Message::read(args, council::Purpose::Talk)?;
-        if let Some(scope) = &mut source.scope {
-            scope.next_form = form;
-        }
-        source.tool_call_id = Some(tool_call);
-        source.operation_id = Some(operation);
-        message.source_ref = Some(source);
-        message.activation_id = Some(activation.to_owned());
-        let mut entry = council::publish(gw, sid, message).await?;
-        if bindings.task_door {
-            for task in entry.tasks.iter_mut().flatten() {
-                *task = owned(gw, bindings, task.id, task.session_id.take())?;
-            }
-        }
-        return Ok(json!(entry));
-    }
-    match agents::host_call(gw, sid, activation, name, args, control.waiting).await? {
-        GuestAnswer::Team(Done::Started(tasks)) => {
-            let tasks = tasks.into_iter();
-            let tasks = tasks.map(|task| owned(gw, bindings, task.id, Some(task.session_id)));
-            tasks
-                .collect::<Result<Vec<_>, _>>()
-                .map(|tasks| json!(tasks))
-        }
-        GuestAnswer::Watch(watch) => {
-            let token = issue(gw, bindings, &watch.id, None)?;
-            Ok(json!(WatchHandle {
-                id: watch.id,
-                token
-            }))
-        }
-        answer => Ok(json!(answer)),
-    }
-}
-
-/// Stop the clock of the block while a tool works on a time limit of its own, as a wait
-/// for a command does. The clock runs again when the tool is past that limit, or when a
-/// message waits for the turn.
-async fn on_own_time<T>(
-    waiting: &(dyn Fn(bool) + Sync),
-    own: Option<Duration>,
-    message: impl Future<Output = ()>,
-    call: impl Future<Output = T>,
-) -> T {
-    let Some(own) = own else { return call.await };
-    let mut call = std::pin::pin!(call);
-    waiting(true);
-    let ended = tokio::select! {
-        biased;
-        reply = &mut call => Some(reply),
-        () = message => None,
-        () = tokio::time::sleep(own) => None,
-    };
-    waiting(false);
-    match ended {
-        Some(reply) => reply,
-        None => call.await,
-    }
+struct Dispatch {
+    gw: Weak<Gateway>,
+    sid: String,
+    activation: String,
+    bindings: Bindings,
+    // Serialize admission and scope checks for fold calls.
+    fold: Mutex<()>,
 }
 
 /// The handle of a watch of the Council.
@@ -799,6 +347,8 @@ fn issue(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use vis_contract::services;
 
     #[test]
     fn fold_conflict_includes_only_an_available_suggestion() {
@@ -935,7 +485,7 @@ mod tests {
             ..Bindings::default()
         };
         assert!(bindings.fixed_exports().is_some());
-        bindings.tools.push(history::binding());
+        bindings.tools.push(calls::TOOLS[0].binding());
         assert!(bindings.fixed_exports().is_none());
         bindings.tools.clear();
         bindings.mcp_tools.push(McpTool {
@@ -979,7 +529,9 @@ mod tests {
     }
 
     fn call(name: &str, args: Value) -> Result<(), ApiError> {
-        ids(name, &foreign::view(args))
+        OwnTool::named(name)
+            .unwrap()
+            .check_ids(&foreign::view(args))
     }
 
     #[test]

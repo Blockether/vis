@@ -4,7 +4,7 @@ pub(super) mod activity;
 mod attachments;
 mod bus;
 pub(in crate::host::extensions::package) mod contracts;
-pub(in crate::host) use contracts::problems as contract_problems;
+pub(in crate::host) use contracts::Definition;
 mod gateway_stream;
 mod host_exec;
 mod input;

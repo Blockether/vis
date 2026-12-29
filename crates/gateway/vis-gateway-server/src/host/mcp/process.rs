@@ -171,10 +171,10 @@ fn command(
     command
         .env_clear()
         .current_dir(cwd)
-        .env("HOME", home)
-        .env("TMPDIR", temp)
+        .env(vis_guest::Var::Home, home)
+        .env(vis_guest::Var::TmpDir, temp)
         .env(
-            "PATH",
+            vis_guest::Var::Path,
             path.unwrap_or_else(|| std::ffi::OsStr::new("/usr/bin:/bin")),
         )
         .args(spec.args.iter().flatten());

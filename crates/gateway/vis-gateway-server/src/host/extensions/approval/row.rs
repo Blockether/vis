@@ -3,7 +3,7 @@
 use super::*;
 use crate::host::extensions::package::session::grants::Grant;
 use serde::Deserialize;
-use vis_contract::{open::or_default, package_tool::PreparedArtifact};
+use vis_contract::package_tool::PreparedArtifact;
 
 /// The package files and the runtime that an approval is for.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -61,11 +61,7 @@ pub(in super::super) struct Approval {
     pub grants: Vec<Grant>,
     pub executables: Vec<Program>,
     /// Only the install message shows it.
-    #[serde(
-        default,
-        deserialize_with = "or_default",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub prepared_artifact: Option<PreparedArtifact>,
 }
 

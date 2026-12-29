@@ -1,8 +1,11 @@
-use super::super::tasks::{Handle, old_handle};
-use super::*;
+use super::super::{
+    calls::OwnCall,
+    tasks::{Handle, old_handle},
+};
+use super::{route::Routed, *};
 use crate::{
     host::{
-        extensions::media,
+        extensions::{self, Definition, media},
         mcp::resources as mcp_resources,
         runtime::bindings::{APP_OPEN, APP_OPERATION, TASK_OPERATION, TASK_WAIT, VIEW_MEDIA},
     },
@@ -196,47 +199,37 @@ impl Services {
             bindings,
             ..
         } = &self.dispatch;
-        let result = match tool {
+        match tool {
             VIEW_MEDIA => Box::pin(self.view_media(&request, args)).await,
             TASK_WAIT => {
-                interruptible(
-                    cancel,
-                    wait_tasks(request, sid, activation, &bindings.handles, args),
-                )
-                .await
+                let handles = &bindings.handles;
+                let work = wait_tasks(request, sid, activation, handles, args);
+                interruptible(cancel, work).await
             }
             TASK_OPERATION => {
-                interruptible(
-                    cancel,
-                    task_operation(request, sid, activation, &bindings.handles, args),
-                )
-                .await
+                let handles = &bindings.handles;
+                let work = task_operation(request, sid, activation, handles, args);
+                interruptible(cancel, work).await
             }
             APP_OPEN | APP_OPERATION => interruptible(cancel, self.app(request, tool, args)).await,
             _ if bindings.tools.iter().any(|row| row.tool == tool) => {
                 if !gw.services().turns.active_activation(sid, activation) {
                     return Err(stale());
                 }
+                let waiting = |waiting| reply.waiting(waiting);
+                let client = bindings.client.as_ref();
+                let args = args.into();
+                let work = extensions::call_observed(gw, client, tool, args, &waiting);
                 // The client registry cancels a dropped call.
-                interruptible(
-                    cancel,
-                    crate::host::extensions::call_observed(
-                        gw,
-                        bindings.client.as_ref(),
-                        tool,
-                        args.into(),
-                        &|waiting| reply.waiting(waiting),
-                    ),
-                )
-                .await
+                interruptible(cancel, async { work.await.map(Output::Value) }).await
             }
-            _ if is_gateway(tool, bindings) => {
-                interruptible(cancel, self.gateway_call(&request, tool, args, fold_span)).await
+            _ => {
+                // The catalog has only tools that a service here answers.
+                let route = bindings.route(tool).ok_or_else(failed)?;
+                let work = self.gateway_call(&request, route, tool, args, fold_span);
+                interruptible(cancel, work).await
             }
-            // The catalog has only tools that a service above answers.
-            _ => return Err(failed()),
-        };
-        result.map(Output::Value)
+        }
     }
 
     /// Answer a call of the session services.
@@ -416,36 +409,35 @@ impl Services {
     async fn gateway_call(
         &self,
         request: &Request<'_>,
+        route: Route<'_>,
         tool: &str,
         args: Object,
         fold_span: Option<std::ops::Range<usize>>,
-    ) -> Answer {
+    ) -> Result<Output, ApiError> {
         let Dispatch {
             sid,
             activation,
             bindings,
             ..
         } = &self.dispatch;
-        let _fold = if tool == PACKAGE_FOLD {
+        let is_fold = matches!(route, Route::Own(own) if own.call == OwnCall::Fold);
+        let _fold = if is_fold {
             Some(self.dispatch.fold.lock().await)
         } else {
             None
         };
         self.scope.recheck(request.scope)?;
-        dispatch(
-            request.gw,
+        let routed = Routed {
+            gw: request.gw,
             sid,
             activation,
-            tool,
-            args,
             bindings,
-            Control {
-                cancel: request.cancel,
-                waiting: &|waiting| request.reply.waiting(waiting),
-                fold_span,
-            },
-        )
-        .await
+            cancel: request.cancel,
+            waiting: &|waiting| request.reply.waiting(waiting),
+            fold_span,
+            frame: Frame::of(request.reply),
+        };
+        routed.answer(route, tool, args).await
     }
 
     async fn native(&self, request: &Request<'_>, call: SessionCall) -> Result<Native, ApiError> {
@@ -578,10 +570,10 @@ impl Services {
         }
     }
 
-    async fn view_media(&self, request: &Request<'_>, args: Object) -> Answer {
+    async fn view_media(&self, request: &Request<'_>, args: Object) -> Result<Output, ApiError> {
         const MAX_BYTES: i64 = 700_000;
         let args = Value::Object(args);
-        require_shape("view_media_request", &args)?;
+        require_shape(Definition::ViewMedia, &args)?;
         let MediaCall {
             operation,
             request: source,
@@ -616,14 +608,19 @@ impl Services {
         };
         let fields = media::fields(&operation, source.request.with_data(data))
             .map_err(|message| ApiError::new(400, "invalid-media", message))?;
-        let reply = MediaReply {
+        Frame::of(request.reply).write(&MediaReply {
             fields,
             attachment_id,
-        };
-        response_shape("view_media_reply", json!(reply))
+        })
     }
 
-    async fn app(&self, request: Request<'_>, tool: &str, args: Object) -> Answer {
+    async fn app(
+        &self,
+        request: Request<'_>,
+        tool: &str,
+        args: Object,
+    ) -> Result<Output, ApiError> {
+        let frame = Frame::of(request.reply);
         let is_read = {
             let AppCall { operation } = foreign::view(&args);
             matches!(operation.as_ref(), "watch" | "events")
@@ -639,10 +636,10 @@ impl Services {
         if tool == APP_OPEN {
             let AppOpen { view } = foreign::view(args);
             let opened = views.guest_app_open(request.gw, sid, &self.view_owner, view);
-            return Ok(ViewAnswer::from(opened.await?).into_json());
+            return frame.write(&ViewAnswer::from(opened.await?));
         }
         let body = Value::Object(args);
-        require_shape("app_operation_request", &body)?;
+        require_shape(Definition::AppOperation, &body)?;
         let result = views
             .guest_app_operation(
                 request.gw,
@@ -658,19 +655,14 @@ impl Services {
                 },
             )
             .await?;
-        let definition = if matches!(result, ViewAnswer::Events(_)) {
-            "app_events_reply"
-        } else {
-            "app_write_reply"
-        };
-        response_shape(definition, result.into_json())
+        frame.write(&result)
     }
 }
 
 fn interruptible<'a>(
     cancel: &'a CallbackCancel,
-    pending: impl Future<Output = Answer> + Send + 'a,
-) -> vis_gateway_core::ports::BoxFuture<'a, Answer> {
+    pending: impl Future<Output = Result<Output, ApiError>> + Send + 'a,
+) -> vis_gateway_core::ports::BoxFuture<'a, Result<Output, ApiError>> {
     Box::pin(async move {
         tokio::select! {
             biased;
@@ -686,19 +678,6 @@ struct Request<'a> {
     id: u64,
     cancel: &'a CallbackCancel,
     reply: &'a dyn Reply,
-}
-
-fn is_gateway(tool: &str, bindings: &Bindings) -> bool {
-    matches!(
-        tool,
-        GOAL | PACKAGE_FOLD | history::TOOL | history::TEXT_TOOL
-    ) || secret_call(tool)
-        || bindings.mcp_tools.iter().any(|row| row.id == tool)
-        || council_call(tool, bindings.council, bindings.subagents)
-        || bindings
-            .installed
-            .as_ref()
-            .is_some_and(|ext| ext.contains(tool))
 }
 
 fn invalid() -> ApiError {
@@ -761,13 +740,13 @@ async fn wait_tasks(
     activation: &str,
     handles: &TaskHandles,
     args: Object,
-) -> Answer {
+) -> Result<Output, ApiError> {
     let args = Value::Object(args);
     let asked: TaskWait<'_> = foreign::view(&args);
     if let Some(fault) = mode_fault(&asked) {
         return Err(fault);
     }
-    require_shape("task_wait_request", &args)?;
+    require_shape(Definition::TaskWait, &args)?;
     let TaskWait {
         handles: owned,
         timeout,
@@ -806,13 +785,12 @@ async fn wait_tasks(
         .await?
         .ok_or_else(stale)
     };
-    if mode != WaitMode::All {
-        return response_shape(
-            "task_wait_reply",
-            json!(wait((0..ids.len()).collect()).await?),
-        );
-    }
-    response_shape("task_wait_reply", json!(wait_all(ids.len(), wait).await?))
+    let waited = if mode == WaitMode::All {
+        wait_all(ids.len(), wait).await?
+    } else {
+        wait((0..ids.len()).collect()).await?
+    };
+    Frame::of(request.reply).write(&waited)
 }
 
 /// Wait until every task ends. An open child question, a timeout or new
@@ -856,25 +834,26 @@ async fn task_operation(
     activation: &str,
     handles: &TaskHandles,
     args: Object,
-) -> Answer {
+) -> Result<Output, ApiError> {
+    let frame = Frame::of(request.reply);
     let body = Value::Object(args);
     let TaskOperation { handle, operation } = foreign::view(&body);
     if let Some(fault) = handle_fault(&handle) {
         return Err(fault);
     }
-    require_shape("task_operation_request", &body)?;
+    require_shape(Definition::TaskOperation, &body)?;
     if !handles.owns(&handle) {
         let turn = ended_turn(request.gw, sid, &handle).await;
         return Err(turn.map_or_else(task_not_found, |turn| task_ended_with(&turn)));
     }
     let (gw, id) = (request.gw, &handle.id);
-    let result = match operation.ok_or_else(invalid)? {
-        Operation::Cancel => Value::Bool(agents::cancel_task(gw, sid, activation, id).await?),
+    match operation.ok_or_else(invalid)? {
+        Operation::Cancel => frame.write(&agents::cancel_task(gw, sid, activation, id).await?),
         Operation::Snapshot => {
-            json!(agents::guest_task(gw, sid, activation, id, agents::GuestTask::Inspect).await?)
+            let look = agents::GuestTask::Inspect;
+            frame.write(&agents::guest_task(gw, sid, activation, id, look).await?)
         }
-    };
-    response_shape("task_operation_reply", result)
+    }
 }
 
 fn task_not_found() -> ApiError {
@@ -911,16 +890,9 @@ fn task_not_owned(index: usize) -> ApiError {
     )
 }
 
-fn shape(def: &str, value: &Value) -> Result<bool, ApiError> {
-    crate::host::extensions::contract_problems("session-services", def, value)
-        .map(|problems| problems.is_empty())
-        .map_err(|_| failed())
-}
-
 /// Refuses `value` with the contract fault lines, so the caller sees which field broke.
-fn require_shape(def: &str, value: &Value) -> Result<(), ApiError> {
-    let problems = crate::host::extensions::contract_problems("session-services", def, value)
-        .map_err(|_| failed())?;
+fn require_shape(definition: Definition, value: &Value) -> Result<(), ApiError> {
+    let problems = definition.problems(value).map_err(|_| failed())?;
     if problems.is_empty() {
         return Ok(());
     }
@@ -931,18 +903,15 @@ fn require_shape(def: &str, value: &Value) -> Result<(), ApiError> {
     ))
 }
 
-fn response_shape(def: &str, value: Value) -> Answer {
-    shape(def, &value)?.then_some(value).ok_or_else(failed)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vis_contract::council::CouncilReadiness;
     use vis_gateway_core::agents::GuestValue;
 
     fn refusal(args: Value) -> String {
-        let error = require_shape("task_wait_request", &args).unwrap_err();
+        let error = require_shape(Definition::TaskWait, &args).unwrap_err();
         error.envelope().to_string()
     }
 
@@ -1061,7 +1030,7 @@ mod tests {
             reply["outcomes"],
             json!([ready("a"), ready("b"), {"state":"cancelled"}])
         );
-        assert!(shape("task_wait_reply", &reply).unwrap());
+        assert!(require_shape(Definition::TaskWaitReply, &reply).is_ok());
     }
 
     #[test]
@@ -1086,9 +1055,9 @@ mod tests {
     fn a_refused_task_wait_names_the_field_and_its_bound() {
         let one = json!({"id": "a18", "token": "t"});
         let ok = json!({"handles": [one], "mode": "one", "timeout": 1_800});
-        assert!(require_shape("task_wait_request", &ok).is_ok());
+        assert!(require_shape(Definition::TaskWait, &ok).is_ok());
         let all = json!({"handles": [one, handle("a19")], "mode": "all", "timeout": 2.5});
-        assert!(require_shape("task_wait_request", &all).is_ok());
+        assert!(require_shape(Definition::TaskWait, &all).is_ok());
         let long = refusal(json!({"handles": [one], "mode": "one", "timeout": 3_600}));
         assert!(long.contains("/timeout") && long.contains("1800"), "{long}");
         let bare = refusal(json!({"handles": ["a18"], "mode": "one"}));

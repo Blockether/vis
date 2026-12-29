@@ -48,8 +48,9 @@ use crate::{
     store::NativeStore,
     turns::{Execution, Factories, NativeTurns},
 };
+use serde::Deserialize;
 use std::{io, path::PathBuf, sync::Arc};
-use vis_contract::{provider::Pricing, turns::TurnFeatures};
+use vis_contract::{foreign, provider::Pricing, turns::TurnFeatures};
 use vis_engine::{
     driver::{Invocation, Tools},
     queue::Turn,
@@ -336,6 +337,16 @@ fn pricing(fleet: Vec<vis_llm_providers::router::Provider>, route: &Route) -> Pr
     fallback.map_or_else(|| Pricing::new(5.0, 15.0), |(_, rate)| rate)
 }
 
+/// The answer limits that a caller puts in the free fields of its request.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CallerLimits {
+    #[serde(deserialize_with = "foreign::count")]
+    max_output_tokens: Option<u64>,
+    #[serde(deserialize_with = "foreign::count")]
+    max_tokens: Option<u64>,
+}
+
 impl Factories for NativeExecution {
     fn attach(&self, gateway: &Arc<vis_gateway_core::Gateway>) {
         self.callbacks.attach(gateway);
@@ -365,14 +376,14 @@ impl Factories for NativeExecution {
         let fleet = self.provider.fleet();
         let provider = fleet.iter().find(|p| p.id == route.provider)?;
         let model = provider.models.iter().find(|m| m.name == route.model)?;
-        let reserve = call
+        let caller: CallerLimits = call
             .extra_body
             .as_ref()
-            .and_then(|body| {
-                ["max_output_tokens", "max_tokens"]
-                    .iter()
-                    .find_map(|key| body.get(*key)?.as_u64())
-            })
+            .map(foreign::view)
+            .unwrap_or_default();
+        let reserve = caller
+            .max_output_tokens
+            .or(caller.max_tokens)
             .or(call.request.max_tokens)
             .unwrap_or_else(|| model.compaction_reserve());
         i64::try_from(model.input_budget(reserve)).ok()

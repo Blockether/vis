@@ -3,11 +3,9 @@
 //! block that asked, and the boundary masks the block's own printed output.
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_contract::{foreign, open::Object, secrets::SecretList};
 use vis_gateway_core::{ApiError, Gateway, secrets::Secrets};
-
-use super::{GET_SECRET, LIST_SECRETS};
 
 /// Start of every marker, as in `vis_secrets_masking::MARKER_PREFIX`. Text without
 /// it names no secret, so a door does no work for it.
@@ -26,46 +24,48 @@ struct Named {
     name: Option<String>,
 }
 
-pub(super) async fn call(
+/// List the secrets of the session. No value comes back.
+pub(super) async fn list(
     gw: &Gateway,
     sid: &str,
     activation: &str,
-    tool: &str,
+) -> Result<SecretList, ApiError> {
+    active(gw, sid, activation)?;
+    let secrets = gw.with_secrets(sid, |secrets| secrets.list(sid)).await?;
+    Ok(SecretList { secrets })
+}
+
+/// Read one value, inside the block that asked.
+pub(super) async fn get(
+    gw: &Gateway,
+    sid: &str,
+    activation: &str,
     args: Object,
-) -> Result<Value, ApiError> {
-    match tool {
-        LIST_SECRETS => {
-            active(gw, sid, activation)?;
-            let secrets = gw.with_secrets(sid, |secrets| secrets.list(sid)).await?;
-            Ok(json!(SecretList { secrets }))
-        }
-        GET_SECRET => {
-            active(gw, sid, activation)?;
-            let Named { name } = foreign::view(args);
-            let name = name.ok_or_else(invalid)?;
-            let read = |secrets: &mut Secrets| {
-                let value = secrets.value(sid, &name).map(str::to_owned);
-                secrets.is_jailed(sid).then_some(value)
-            };
-            let Some(value) = gw.with_secrets(sid, read).await? else {
-                return Err(ApiError::new(
-                    403,
-                    "secret-unjailed",
-                    "A secret goes only into a jailed block, and the jail of this session is off.",
-                ));
-            };
-            // Direct reads have no destination host to check.
-            if gw.services().turns.injection_risk(sid) {
-                return Err(ApiError::new(
-                    403,
-                    "secret-tainted",
-                    "This turn cannot read secrets directly.",
-                ));
-            }
-            Ok(value.map_or(Value::Null, Value::String))
-        }
-        _ => Err(invalid()),
+) -> Result<Option<String>, ApiError> {
+    active(gw, sid, activation)?;
+    let Named { name } = foreign::view(args);
+    let name =
+        name.ok_or_else(|| ApiError::new(400, "invalid-request", "Invalid secret arguments."))?;
+    let read = |secrets: &mut Secrets| {
+        let value = secrets.value(sid, &name).map(str::to_owned);
+        secrets.is_jailed(sid).then_some(value)
+    };
+    let Some(value) = gw.with_secrets(sid, read).await? else {
+        return Err(ApiError::new(
+            403,
+            "secret-unjailed",
+            "A secret goes only into a jailed block, and the jail of this session is off.",
+        ));
+    };
+    // Direct reads have no destination host to check.
+    if gw.services().turns.injection_risk(sid) {
+        return Err(ApiError::new(
+            403,
+            "secret-tainted",
+            "This turn cannot read secrets directly.",
+        ));
     }
+    Ok(value)
 }
 
 /// Refuse a call that is not made by the active block of the session.
@@ -81,10 +81,6 @@ fn active(gw: &Gateway, sid: &str, activation: &str) -> Result<(), ApiError> {
                 "A secret call requires the active session block.",
             )
         })
-}
-
-fn invalid() -> ApiError {
-    ApiError::new(400, "invalid-request", "Invalid secret arguments.")
 }
 
 /// Put the values of the markers in `text` back, for a call through `tool` that reaches
@@ -214,11 +210,10 @@ mod tests {
         });
         let pw = format!("{}PW]", super::MARKER);
         assert!(ready(restore(&gw, SID, &pw, "block", None)).is_err());
-        let direct = ready(super::call(
+        let direct = ready(super::get(
             &gw,
             SID,
             "a",
-            super::GET_SECRET,
             Object::from_iter([("name".into(), json!("PW"))]),
         ));
         assert!(direct.is_err());
@@ -243,14 +238,7 @@ mod tests {
                 turns: Arc::new(Block(is_active)),
                 ..Default::default()
             });
-            ready(super::call(
-                &gw,
-                SID,
-                "a",
-                super::LIST_SECRETS,
-                Object::new(),
-            ))
-            .is_ok()
+            ready(super::list(&gw, SID, "a")).is_ok()
         };
         assert_eq!([true, false].map(is_answered), [true, false]);
     }

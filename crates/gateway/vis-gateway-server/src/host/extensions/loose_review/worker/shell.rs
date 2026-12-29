@@ -40,6 +40,35 @@ pub(in crate::host::extensions) struct Shells {
     writable: Vec<PathBuf>,
 }
 
+/// A shell service of a worker.
+#[derive(Clone, Copy)]
+pub(super) enum Door {
+    Shell,
+    Process,
+    Attach,
+    Wait,
+    List,
+    Output,
+    Send,
+    Cancel,
+}
+
+impl Door {
+    pub(super) fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "shell" => Self::Shell,
+            "process" => Self::Process,
+            "shell-attach" => Self::Attach,
+            "shell-wait" => Self::Wait,
+            "shell-list" => Self::List,
+            "shell-output" => Self::Output,
+            "shell-send" => Self::Send,
+            "shell-cancel" => Self::Cancel,
+            _ => return None,
+        })
+    }
+}
+
 struct ShellJail {
     jail: Jail,
     #[cfg(unix)]
@@ -60,10 +89,10 @@ impl ShellJail {
             .args(["--noprofile", "--norc", "-c", script])
             .current_dir(&self.run)
             .env_clear()
-            .env("HOME", &self.run)
+            .env(vis_guest::Var::Home, &self.run)
             .envs(crate::shell_profile::config_dirs(&self.run))
-            .env("VIS_HOME", &self.run)
-            .env("TMPDIR", &self.run);
+            .env(vis_guest::Var::VisHome, &self.run)
+            .env(vis_guest::Var::TmpDir, &self.run);
         Launch::environment(
             &mut command,
             Some(&self.path),
@@ -88,9 +117,9 @@ impl ShellJail {
             .current_dir(&self.run)
             .env_clear()
             .env("USERPROFILE", &self.run)
-            .env("HOME", &self.run)
+            .env(vis_guest::Var::Home, &self.run)
             .envs(crate::shell_profile::config_dirs(&self.run))
-            .env("VIS_HOME", &self.run)
+            .env(vis_guest::Var::VisHome, &self.run)
             .env("TEMP", &self.run)
             .env("TMP", &self.run);
         Launch::environment(
@@ -431,17 +460,17 @@ impl Shells {
     pub(super) fn service(
         &self,
         access: &Access,
-        service: &str,
+        door: Door,
         payload: Value,
         cancel: &CallbackCancel,
     ) -> Result<Answer, String> {
         const NO_ID: &str = "Use a Shell task ID.";
         let task = |payload| serde_json::from_value::<String>(payload).map_err(|_| NO_ID);
         let resolve = |id| self.read(id, 0, cancel).map(|process| process.result.id);
-        match service {
-            "shell" => self.shell(access, payload, cancel),
-            "process" => self.process(access, payload, cancel),
-            "shell-list" => {
+        match door {
+            Door::Shell => self.shell(access, payload, cancel),
+            Door::Process => self.process(access, payload, cancel),
+            Door::List => {
                 let reply = self
                     .call(ShellCall::List, cancel)
                     .map_err(|error| message(&error))?;
@@ -450,7 +479,7 @@ impl Shells {
                 };
                 Ok(Answer::Shells(shell.into_iter().map(named).collect()))
             }
-            "shell-attach" => {
+            Door::Attach => {
                 let id = task(payload)?;
                 let shell = match self.one(ShellCall::Read { id, wait_ms: 0 }, cancel) {
                     Ok(process) => Some(process).filter(is_running),
@@ -459,13 +488,13 @@ impl Shells {
                 };
                 Ok(Answer::Attached(shell.map(named).map(Box::new)))
             }
-            "shell-wait" => {
+            Door::Wait => {
                 let (id, wait): (String, f64) =
                     serde_json::from_value(payload).map_err(|_| NO_ID)?;
                 let wait = (wait.clamp(0.0, 30.0) * 1000.0) as u64;
                 self.read(id, wait, cancel).map(Answer::shell)
             }
-            "shell-output" => {
+            Door::Output => {
                 let (id, range) = serde_json::from_value(payload)
                     .map_err(|_| "Use a Shell task ID and a stream: stdout or stderr.")?;
                 let id = resolve(id)?;
@@ -473,19 +502,19 @@ impl Shells {
                     .map(Answer::Reply)
                     .map_err(|error| message(&error))
             }
-            "shell-send" => {
-                let (id, input): (_, Value) = serde_json::from_value(payload).map_err(|_| NO_ID)?;
-                let input = ShellCall::input(resolve(id)?, &input);
-                self.call(input.ok_or("Give valid Shell input.")?, cancel)
+            Door::Send => {
+                let (id, input) =
+                    serde_json::from_value(payload).map_err(|_| "Give valid Shell input.")?;
+                let id = resolve(id)?;
+                self.call(ShellCall::Input { id, input }, cancel)
                     .map(Answer::Reply)
                     .map_err(|error| message(&error))
             }
-            "shell-cancel" => {
+            Door::Cancel => {
                 let id = resolve(task(payload)?);
                 let stop = |id| self.call(ShellCall::Stop { id }, cancel).is_ok();
                 Ok(Answer::Cancelled(id.is_ok_and(stop)))
             }
-            _ => Err("This Shell operation is not available.".into()),
         }
     }
 

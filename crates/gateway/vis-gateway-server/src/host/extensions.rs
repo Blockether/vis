@@ -66,7 +66,7 @@ pub(super) use package::session::{
     PackageLayer, layers,
     loose::{clear as clear_loose_discovery, names as loose_names},
     package_skills, run_automation,
-    services::{contract_problems, release_session as release_worker_views, ui_media as media},
+    services::{Definition, release_session as release_worker_views, ui_media as media},
     setting_owner,
 };
 
@@ -203,22 +203,6 @@ pub(super) fn builtin_names() -> Names {
         .into(),
         extensions: vec![],
     }
-}
-
-#[cfg(any(
-    all(
-        any(target_os = "macos", target_os = "linux"),
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
-pub(super) async fn call(
-    gw: &vis_gateway_core::Gateway,
-    binding: Option<&extensions::client::Binding>,
-    name: &str,
-    args: vis_contract::services::Arguments,
-) -> Result<serde_json::Value, vis_gateway_core::ApiError> {
-    call_observed(gw, binding, name, args, &|_| {}).await
 }
 
 #[cfg(any(

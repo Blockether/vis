@@ -7,7 +7,7 @@ use std::sync::{Arc, Weak};
 use vis_codec::lock::Lock;
 use vis_contract::{
     activity::{self, Presentation, Presenter, Projection, Signal, State},
-    open::or_default,
+    foreign,
     worker::CallId,
 };
 use vis_engine::driver::Run;
@@ -109,7 +109,7 @@ impl Row {
             _ => return None,
         };
         let mut label = language.to_owned();
-        let chosen = Selection::deserialize(args).unwrap_or_default();
+        let chosen = foreign::view::<Selection>(args);
         if let Some(target) = [&chosen.package, &chosen.cwd]
             .into_iter()
             .flatten()
@@ -140,8 +140,7 @@ impl Row {
         {
             return None;
         }
-        let value = value.get("__vis_attrs__").unwrap_or(value);
-        let grouped = Grouped::deserialize(value).ok()?;
+        let grouped: Grouped<'_> = fields(value)?;
         let rows = [&grouped.failures, &grouped.diagnostics];
         let mut budget = MAX_PRESENTATION;
         for row in rows.into_iter().flatten().flatten() {
@@ -152,18 +151,12 @@ impl Row {
             .as_ref()
             .map_or(self.operation.as_str(), |card| card.headline.as_str());
         let card = match self.presenter {
-            Presenter::Tests => {
-                view::test_presentation(label, &Deserialize::deserialize(value).ok()?)
-            }
-            Presenter::Format => {
-                view::format_presentation(label, &Deserialize::deserialize(value).ok()?)
-            }
+            Presenter::Tests => view::test_presentation(label, &fields(value)?),
+            Presenter::Format => view::format_presentation(label, &fields(value)?),
             Presenter::Lint if grouped.errors.is_some() => {
-                view::lint_presentation(label, &Deserialize::deserialize(value).ok()?)
+                view::lint_presentation(label, &fields(value)?)
             }
-            Presenter::Lint => {
-                view::syntax_presentation(label, &Deserialize::deserialize(value).ok()?)
-            }
+            Presenter::Lint => view::syntax_presentation(label, &fields(value)?),
             Presenter::Generic
             | Presenter::Shell
             | Presenter::Patch
@@ -176,13 +169,26 @@ impl Row {
     }
 }
 
+/// The fields of a language result: the attributes of a guest object, or a bare record.
+fn fields<'a, T: Deserialize<'a>>(value: &'a Value) -> Option<T> {
+    #[derive(Deserialize)]
+    struct Object<T> {
+        #[serde(rename = "__vis_attrs__")]
+        attrs: T,
+    }
+    Object::deserialize(value)
+        .map(|object| object.attrs)
+        .or_else(|_| T::deserialize(value))
+        .ok()
+}
+
 /// What the arguments of a test run select.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Selection {
-    #[serde(deserialize_with = "or_default")]
+    #[serde(deserialize_with = "foreign::string")]
     package: Option<String>,
-    #[serde(deserialize_with = "or_default")]
+    #[serde(deserialize_with = "foreign::string")]
     cwd: Option<String>,
 }
 

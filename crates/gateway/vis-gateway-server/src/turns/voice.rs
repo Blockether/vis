@@ -1,8 +1,10 @@
 //! A voice reply is a sequence of typed screen and speech records.
 
-use serde_json::Value;
-use std::collections::BTreeMap;
-use vis_contract::content::{Block, BlockConversationPhase, BlockError};
+use serde::{Deserialize, Serialize};
+use vis_contract::{
+    content::{Block, BlockConversationPhase, BlockError, BlockSilenceReason},
+    foreign::given,
+};
 use vis_llm_providers::canonical::{Content, FinalResponse};
 
 pub(super) const PROMPT: &str = "This is a hands-free conversation with a screen. Output JSON lines, not ordinary prose. \
@@ -31,6 +33,69 @@ pub(super) fn records(reply: &FinalResponse) -> Vec<Block> {
     parse(&raw).unwrap_or_else(unavailable)
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Conversation,
+    Silence,
+    Visual,
+}
+
+/// A line of a reply. Its ID is a hash of this JSON, so the keys stay in this order.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    markdown: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    phase: Option<BlockConversationPhase>,
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    reason: Option<BlockSilenceReason>,
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    text: Option<String>,
+    #[serde(rename = "type")]
+    kind: Kind,
+}
+
+impl Record {
+    /// The block with the fields of its kind and no other field.
+    fn block(self, id: String) -> Option<Block> {
+        let Self {
+            markdown,
+            phase,
+            reason,
+            text,
+            kind,
+        } = self;
+        match (kind, markdown, phase, reason, text) {
+            (Kind::Conversation, None, Some(phase), None, Some(text)) => {
+                Some(Block::Conversation { id, phase, text })
+            }
+            (Kind::Visual, Some(markdown), None, None, None) => {
+                Some(Block::Visual { id, markdown })
+            }
+            (Kind::Silence, None, None, Some(reason), None) => Some(Block::Silence { id, reason }),
+            _ => None,
+        }
+    }
+}
+
 fn unavailable() -> Vec<Block> {
     let code = "presentation_unavailable";
     let message = "The spoken reply is unavailable.";
@@ -48,19 +113,16 @@ fn parse(raw: &str) -> Option<Vec<Block>> {
         if index >= 256 {
             return None;
         }
-        let mut record: BTreeMap<String, Value> = serde_json::from_str(line).ok()?;
-        let length = record.len();
-        record.insert("id".into(), block_id(index, &record)?.into());
-        let block = serde_json::from_value(record.into_iter().collect()).ok()?;
-        match (&block, length) {
-            (Block::Conversation { phase, text, .. }, 3)
-                if crate::server::voice::speech_text(text) =>
-            {
+        let record: Record = serde_json::from_str(line).ok()?;
+        let id = block_id(index, &record)?;
+        let block = record.block(id)?;
+        match &block {
+            Block::Conversation { phase, text, .. } if crate::server::voice::speech_text(text) => {
                 answer |= *phase == BlockConversationPhase::Answer;
                 conversation = true;
             }
-            (Block::Visual { markdown, .. }, 2) if !markdown.trim().is_empty() => {}
-            (Block::Silence { .. }, 2) => silence = true,
+            Block::Visual { markdown, .. } if !markdown.trim().is_empty() => {}
+            Block::Silence { .. } => silence = true,
             _ => return None,
         }
         blocks.push(block);
@@ -69,7 +131,7 @@ fn parse(raw: &str) -> Option<Vec<Block>> {
 }
 
 /// The same record at the same place always has the same ID.
-fn block_id(index: usize, record: &BTreeMap<String, Value>) -> Option<String> {
+fn block_id(index: usize, record: &Record) -> Option<String> {
     let canonical = format!("{index}:{}", vis_codec::json::to_string(record).ok()?);
     let mut bytes = md5::compute(canonical).0;
     bytes[6] = (bytes[6] & 15) | 48;

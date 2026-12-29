@@ -23,6 +23,15 @@ pub(super) struct Provider {
     slots: BTreeMap<String, String>,
 }
 
+/// A declared row, whose callbacks replace the ones that its author wrote.
+#[derive(Serialize)]
+struct Narrowed<'a> {
+    #[serde(flatten)]
+    declared: &'a Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    callbacks: Option<&'a BTreeMap<String, String>>,
+}
+
 /// Each provider with an ID and a label, and its known callbacks: the slot and its handler.
 pub(super) fn declared(
     decl: &Manifest,
@@ -56,10 +65,10 @@ impl Extensions {
                     .filter(|(slot, _)| bound.bound.contains(&target(&row.id, slot)))
                     .map(|(slot, handler)| (slot.clone(), handler.clone()))
                     .collect();
-                let mut declaration = row.json.clone();
-                if let Some(callbacks) = declaration.get_mut("callbacks") {
-                    *callbacks = json!(slots);
-                }
+                let declaration = json!(Narrowed {
+                    declared: &row.json,
+                    callbacks: row.callbacks.is_some().then_some(&slots),
+                });
                 Provider {
                     worker,
                     declaration,

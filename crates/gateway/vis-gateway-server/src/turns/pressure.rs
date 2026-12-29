@@ -173,14 +173,19 @@ impl TurnPolicy {
         request: &driver::CallRequest,
         route: Option<&canonical::Route>,
     ) -> Budget {
+        /// The limit that a caller put in the free fields of the request.
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Caller {
+            max_context_tokens: Option<Value>,
+        }
+        let body = request.extra_body.as_ref();
+        let caller = body.and_then(|body| foreign::view::<Caller>(body).max_context_tokens);
         context::context_budget(
             route.map_or(request.request.model.as_str(), |route| route.model.as_str()),
             Limits {
                 routed: route.and_then(|route| self.host.0.factories.input_limit(route, request)),
-                caller: request
-                    .extra_body
-                    .as_ref()
-                    .and_then(|body| body.get("max_context_tokens")),
+                caller: caller.as_ref(),
                 ..Default::default()
             },
         )

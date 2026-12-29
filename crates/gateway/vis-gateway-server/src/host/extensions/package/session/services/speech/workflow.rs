@@ -170,15 +170,15 @@ struct Reply {
 impl Reply {
     fn read<T: DeserializeOwned>(&self) -> Result<T> {
         let wrong = |_| Failure::new("The gateway did not return a valid speech reply.");
-        let data: Value = serde_json::from_slice(&self.bytes).map_err(wrong)?;
         if !(200..300).contains(&self.status) {
+            let data: Value = serde_json::from_slice(&self.bytes).map_err(wrong)?;
             let message = refusal(&data);
             let message = message.unwrap_or_else(|| format!("Vis gateway HTTP {}", self.status));
             let mut error = Failure::new(message);
             error.status = Some(self.status);
             return Err(error);
         }
-        serde_json::from_value(data).map_err(wrong)
+        serde_json::from_slice(&self.bytes).map_err(wrong)
     }
 
     fn audio(self) -> Result<HostValue> {

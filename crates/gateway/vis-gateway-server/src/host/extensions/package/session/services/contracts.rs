@@ -2,7 +2,7 @@
 //! rendered from the message table of `common.json` one line for each message.
 
 use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::{Map, Value};
+use serde_json::{Map, Number, Value};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -22,6 +22,58 @@ struct Head {
 struct Document {
     head: Head,
     schema: Value,
+}
+
+/// A schema document that the host itself uses.
+#[derive(Clone, Copy)]
+pub(in crate::host) enum Schema {
+    Common,
+    Extension,
+    SessionServices,
+    View,
+}
+
+impl Schema {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Common => "common",
+            Self::Extension => "extension",
+            Self::SessionServices => "session-services",
+            Self::View => "view",
+        }
+    }
+}
+
+/// A definition that the host itself checks.
+#[derive(Clone, Copy)]
+pub(in crate::host) enum Definition {
+    AppOperation,
+    CanvasPicture,
+    TaskOperation,
+    TaskWait,
+    #[cfg(test)]
+    TaskWaitReply,
+    ViewMedia,
+}
+
+impl Definition {
+    const fn place(self) -> (Schema, &'static str) {
+        match self {
+            Self::AppOperation => (Schema::SessionServices, "app_operation_request"),
+            Self::CanvasPicture => (Schema::View, "canvas_picture_declaration"),
+            Self::TaskOperation => (Schema::SessionServices, "task_operation_request"),
+            Self::TaskWait => (Schema::SessionServices, "task_wait_request"),
+            #[cfg(test)]
+            Self::TaskWaitReply => (Schema::SessionServices, "task_wait_reply"),
+            Self::ViewMedia => (Schema::SessionServices, "view_media_request"),
+        }
+    }
+
+    /// The sorted fault lines of `value`.
+    pub(in crate::host) fn problems(self, value: &Value) -> Result<Vec<String>, String> {
+        let (schema, definition) = self.place();
+        problems(schema.name(), definition, value)
+    }
 }
 
 /// `x-vis-error-messages` of `common.json`.
@@ -73,24 +125,22 @@ static REGISTRY: LazyLock<Registry<'static>> = LazyLock::new(|| {
     Registry::new(&named).expect("contract schemas of a known depth")
 });
 
-static MESSAGES: LazyLock<Messages> = LazyLock::new(|| document::<Common>("common").messages);
+static MESSAGES: LazyLock<Messages> = LazyLock::new(|| document::<Common>(Schema::Common).messages);
 
 /// The parts of an embedded schema document that `T` reads.
 #[expect(
     clippy::expect_used,
     reason = "the build embeds these schemas and the tests read them"
 )]
-pub(super) fn document<T: DeserializeOwned>(name: &str) -> T {
-    let document = DOCUMENTS.get(name).expect("an embedded contract schema");
+pub(super) fn document<T: DeserializeOwned>(schema: Schema) -> T {
+    let document = DOCUMENTS
+        .get(schema.name())
+        .expect("an embedded contract schema");
     T::deserialize(&document.schema).expect("a contract schema of the known shape")
 }
 
 /// The sorted fault lines of `value`, or the refusal text for an unknown schema.
-pub(in crate::host) fn problems(
-    name: &str,
-    definition: &str,
-    value: &Value,
-) -> Result<Vec<String>, String> {
+pub(super) fn problems(name: &str, definition: &str, value: &Value) -> Result<Vec<String>, String> {
     let unknown = || "Unknown contract schema.".to_owned();
     let mut chars = name.chars();
     if !chars.next().is_some_and(|c| c.is_ascii_lowercase())
@@ -115,7 +165,7 @@ pub(in crate::host) fn problems(
 
 /// The part of an extension declaration that breaks the contract, without its value.
 pub(in crate::host::extensions::package) fn broken_part(declaration: &Value) -> Option<String> {
-    let id = &DOCUMENTS.get("extension")?.head.id;
+    let id = &DOCUMENTS.get(Schema::Extension.name())?.head.id;
     let problems = REGISTRY.validate(id, declaration, true)?.err()?;
     let whole = || Some("The declaration".to_owned());
     // A fault of the whole declaration can name a field that the contract does not know.
@@ -167,13 +217,18 @@ pub(super) fn text(value: &Value, none: &str) -> String {
     match value {
         Value::Null => none.to_owned(),
         Value::String(s) => s.clone(),
-        Value::Number(n) => match n.as_f64() {
-            Some(f) if !n.is_i64() && !n.is_u64() && f == f.trunc() && f.abs() < 1e15 => {
-                format!("{}", f as i64)
-            }
-            _ => n.to_string(),
-        },
+        Value::Number(n) => number(n),
         other => other.to_string(),
+    }
+}
+
+/// A number as a message shows it: `2.0` is `2`.
+pub(super) fn number(number: &Number) -> String {
+    match number.as_f64() {
+        Some(f) if !number.is_i64() && !number.is_u64() && f == f.trunc() && f.abs() < 1e15 => {
+            format!("{}", f as i64)
+        }
+        _ => number.to_string(),
     }
 }
 

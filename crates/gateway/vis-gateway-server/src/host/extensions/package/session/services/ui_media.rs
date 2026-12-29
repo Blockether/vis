@@ -1,13 +1,13 @@
 //! Validate worker media declarations without reading a file or fetching a URL.
 
-use super::contracts::{self, render};
-use crate::host::extensions::package::gateway_call::given;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::LazyLock};
+use super::contracts::{self, Definition, Schema, render};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
+use serde_json::{Number, Value, json};
+use std::{borrow::Cow, collections::BTreeMap, sync::LazyLock};
 use vis_contract::{
     base64::{base64_decode, base64_encode},
-    open::or_default,
+    foreign::{given, present},
+    open::Object,
 };
 
 /// The parts of `view.json` that describe pictures and media.
@@ -92,23 +92,22 @@ struct PictureErrors {
     declared_size: String,
 }
 
-static CONTRACT: LazyLock<Contract> = LazyLock::new(|| contracts::document("view"));
+static CONTRACT: LazyLock<Contract> = LazyLock::new(|| contracts::document(Schema::View));
 
 /// What a worker asks about a picture or a medium.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(in crate::host) struct Request {
     #[serde(deserialize_with = "given")]
-    path: Option<Value>,
-    #[serde(deserialize_with = "or_default")]
+    path: Option<IgnoredAny>,
     data: Option<Tagged>,
-    #[serde(deserialize_with = "or_default")]
     url: Option<String>,
-    kind: Option<Value>,
-    media_type: Option<Value>,
-    type_only: Option<Value>,
-    picture: Option<Value>,
-    canvas: Option<Value>,
+    kind: Option<String>,
+    media_type: Option<String>,
+    type_only: Option<bool>,
+    #[serde(deserialize_with = "present")]
+    picture: Option<Declared>,
+    canvas: Option<Canvas>,
 }
 
 /// Bytes in the JSON of a worker.
@@ -120,25 +119,25 @@ struct Tagged {
 }
 
 /// A picture that a worker declares. The checks tell what is wrong.
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
-struct Declared {
-    #[serde(deserialize_with = "or_default")]
+pub(in crate::host) struct Declared {
     media_type: Option<String>,
-    #[serde(deserialize_with = "or_default")]
     data: Option<String>,
-    width: Option<Value>,
-    height: Option<Value>,
+    width: Option<Number>,
+    height: Option<Number>,
+    #[serde(flatten)]
+    rest: Object,
 }
 
-/// The words of a canvas that go to its picture.
-#[derive(Default, Deserialize)]
+/// The words of a canvas that go to its picture. The contract checks them.
+#[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 struct Canvas {
-    #[serde(deserialize_with = "given")]
-    alt: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    fit: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    alt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fit: Option<String>,
 }
 
 impl Rule {
@@ -180,8 +179,7 @@ impl Rule {
         let Some(given) = &request.media_type else {
             return Ok(None);
         };
-        let found = given.as_str().and_then(|name| self.named(name));
-        found.map(Some).ok_or_else(|| {
+        self.named(given).map(Some).ok_or_else(|| {
             render(
                 &CONTRACT.media_errors.r#type,
                 &[("types", self.types().join(", "))],
@@ -308,12 +306,8 @@ fn canonical_data(encoded: &str, bytes: &[u8]) -> String {
 }
 
 /// A picture object: check its type, data size and declared dimensions.
-fn declared_picture(rule: &Rule, mut value: Value) -> Result<Value, String> {
+fn declared_picture(rule: &Rule, mut declared: Declared) -> Result<Declared, String> {
     let errors = &CONTRACT.picture_errors;
-    let declared = Declared::deserialize(&value).unwrap_or_default();
-    let fields = value
-        .as_object_mut()
-        .ok_or_else(|| "Give a picture object.".to_owned())?;
     let subject = ("subject", "picture ".to_owned());
     let media_type = declared.media_type.as_deref();
     let kind = media_type
@@ -334,15 +328,15 @@ fn declared_picture(rule: &Rule, mut value: Value) -> Result<Value, String> {
     }
     let bytes = base64_decode(encoded).ok_or_else(wrong_data)?;
     let (width, height) = checked_dimensions(rule, &bytes, kind)?;
-    let same = |given: &Option<Value>, size: u32| {
+    let same = |given: &Option<Number>, size: u32| {
         given
             .as_ref()
             .is_none_or(|given| given.as_f64() == Some(f64::from(size)))
     };
     if !same(&declared.width, width) || !same(&declared.height, height) {
-        let shown = |given: &Option<Value>| {
+        let shown = |given: &Option<Number>| {
             let given = given.as_ref();
-            given.map_or_else(|| "None".into(), |given| contracts::text(given, ""))
+            given.map_or_else(|| "None".into(), contracts::number)
         };
         return Err(render(
             &errors.declared_size,
@@ -354,26 +348,41 @@ fn declared_picture(rule: &Rule, mut value: Value) -> Result<Value, String> {
             ],
         ));
     }
-    fields.insert("width".into(), json!(width));
-    fields.insert("height".into(), json!(height));
-    Ok(value)
+    (declared.width, declared.height) = (Some(width.into()), Some(height.into()));
+    Ok(declared)
 }
 
 /// The fields of a View node.
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(in crate::host) enum Fields {
-    /// A picture as the worker declared it, or one for a canvas.
-    Declared(Value),
-    Picture(Picture),
+    Picture(Shown),
+    Canvas(Box<CanvasPicture>),
+    Media(Media),
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(in crate::host) enum Shown {
+    /// A picture as the worker declared it.
+    Declared(Box<Declared>),
     /// The media type of raw bytes, when the caller asks for nothing else.
     Found(Option<Found>),
-    Media(Media),
+    Raw(Picture),
 }
 
 #[derive(Serialize)]
 pub(in crate::host) struct Found {
     media_type: &'static str,
+}
+
+/// The `canvas_picture` of `view.json`.
+#[derive(Serialize)]
+pub(in crate::host) struct CanvasPicture {
+    #[serde(flatten)]
+    picture: Shown,
+    #[serde(flatten)]
+    words: Canvas,
 }
 
 /// The `picture` of `view.json`.
@@ -389,7 +398,7 @@ pub(in crate::host) struct Picture {
 /// contract checks it.
 #[derive(Serialize)]
 pub(in crate::host) struct Media {
-    kind: Value,
+    kind: Cow<'static, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -399,12 +408,12 @@ pub(in crate::host) struct Media {
 }
 
 /// Tagged bytes: find the type from the magic number and read the dimensions.
-fn raw_picture(rule: &'static Rule, request: &Request) -> Result<Fields, String> {
+fn raw_picture(rule: &'static Rule, request: &Request) -> Result<Shown, String> {
     let (encoded, bytes) = rule.raw(request)?;
     let mut types = rule.types().iter().map(String::as_str);
     let found = types.find(|kind| rule.matches(&bytes, kind));
-    if !matches!(request.type_only, None | Some(Value::Bool(false))) {
-        return Ok(Fields::Found(found.map(|media_type| Found { media_type })));
+    if request.type_only == Some(true) {
+        return Ok(Shown::Found(found.map(|media_type| Found { media_type })));
     }
     let requested = rule.requested(request)?;
     let kind = found.ok_or_else(|| rule.unknown())?;
@@ -415,7 +424,7 @@ fn raw_picture(rule: &'static Rule, request: &Request) -> Result<Fields, String>
         ));
     }
     let (width, height) = checked_dimensions(rule, &bytes, kind)?;
-    Ok(Fields::Picture(Picture {
+    Ok(Shown::Raw(Picture {
         media_type: kind,
         width,
         height,
@@ -425,33 +434,24 @@ fn raw_picture(rule: &'static Rule, request: &Request) -> Result<Fields, String>
 
 fn picture(rule: &'static Rule, mut request: Request) -> Result<Fields, String> {
     let found = match request.picture.take() {
-        Some(value) => Fields::Declared(declared_picture(rule, value)?),
+        Some(declared) => Shown::Declared(Box::new(declared_picture(rule, declared)?)),
         None => raw_picture(rule, &request)?,
     };
-    let Some(canvas) = &request.canvas else {
-        return Ok(found);
+    let Some(words) = request.canvas else {
+        return Ok(Fields::Picture(found));
     };
-    let mut result = match found {
-        Fields::Declared(value) => value,
-        found => json!(found),
+    let picture = CanvasPicture {
+        picture: found,
+        words,
     };
-    let fields = result
-        .as_object_mut()
-        .ok_or_else(|| "Give a canvas picture.".to_owned())?;
-    let Canvas { alt, fit } = Canvas::deserialize(canvas).unwrap_or_default();
-    for (key, value) in [("alt", alt), ("fit", fit)] {
-        if let Some(value) = value {
-            fields.insert(key.into(), value);
-        }
-    }
-    let issues = contracts::problems("view", "canvas_picture_declaration", &result)?;
+    let issues = Definition::CanvasPicture.problems(&json!(picture))?;
     if !issues.is_empty() {
         return Err(format!(
             "invalid view.canvas_picture_declaration contract: {}",
             issues.join("; ")
         ));
     }
-    Ok(Fields::Declared(result))
+    Ok(Fields::Canvas(Box::new(picture)))
 }
 
 fn checked_dimensions(rule: &Rule, bytes: &[u8], kind: &str) -> Result<(u32, u32), String> {
@@ -486,15 +486,13 @@ fn kind_of(media_type: &str) -> &str {
 fn media(rule: &'static Rule, request: &Request) -> Result<Fields, String> {
     let errors = &CONTRACT.media_errors;
     let requested = rule.requested(request)?;
-    let kind = match &request.kind {
-        Some(kind) => Some(kind.clone()),
-        None => requested.map(|name| json!(kind_of(name))),
-    };
+    let given = request.kind.as_deref();
+    let kind = given.or_else(|| requested.map(kind_of));
     let url = request.url.as_deref();
     if let Some(url) = url.filter(|url| url.starts_with("https://") || url.starts_with("http://")) {
         let kind = kind.ok_or_else(|| render(&errors.url_kind, &[]))?;
         return Ok(Fields::Media(Media {
-            kind,
+            kind: kind.to_owned().into(),
             url: Some(url.to_owned()),
             media_type: requested,
             data: None,
@@ -508,11 +506,11 @@ fn media(rule: &'static Rule, request: &Request) -> Result<Fields, String> {
         }
         requested
     } else {
-        media_type(rule, request.kind.as_ref(), &bytes)?
+        media_type(rule, given, &bytes)?
     };
     let found_kind = kind_of(found);
-    if let Some(kind) = kind.filter(|kind| kind != found_kind) {
-        let kind = ("kind", contracts::text(&kind, ""));
+    if let Some(kind) = kind.filter(|kind| *kind != found_kind) {
+        let kind = ("kind", kind.into());
         return Err(render(&errors.kind, &[("media_type", found.into()), kind]));
     }
     Ok(Fields::Media(Media {
@@ -524,10 +522,10 @@ fn media(rule: &'static Rule, request: &Request) -> Result<Fields, String> {
 }
 
 /// The media type of the bytes. Sound and video can start with the same bytes.
-fn media_type<'a>(rule: &'a Rule, kind: Option<&Value>, bytes: &[u8]) -> Result<&'a str, String> {
+fn media_type<'a>(rule: &'a Rule, kind: Option<&str>, bytes: &[u8]) -> Result<&'a str, String> {
     let groups = ["audio", "video"].into_iter();
     let matches: Vec<_> = groups
-        .filter(|group| kind.is_none_or(|kind| kind == group))
+        .filter(|group| kind.is_none_or(|kind| kind == *group))
         .filter_map(|group| {
             let mut types = rule.types().iter().map(String::as_str);
             types.find(|name| kind_of(name) == group && rule.matches(bytes, name))

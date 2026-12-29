@@ -296,7 +296,29 @@ pub(super) fn doctor(globals: &Globals, args: &Arguments) -> io::Result<Output> 
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     {
-        use crate::host::runtime::doctor;
+        use crate::host::runtime::doctor::{self, Served};
+        use vis_contract::{provider::RouterFleet, voice::VoiceModel};
+
+        /// The doctor checks run in a runtime. A request makes its own runtime,
+        /// so it runs on a different thread.
+        struct Apart<'a>(&'a Endpoint);
+        impl Apart<'_> {
+            fn get<T: DeserializeOwned + Send>(&self, path: &str) -> io::Result<T> {
+                thread::scope(|scope| {
+                    let read = scope.spawn(|| self.0.get(path));
+                    let failed = |_| Err(io::Error::other("The gateway request failed."));
+                    read.join().unwrap_or_else(failed)
+                })
+            }
+        }
+        impl Served for Apart<'_> {
+            fn fleet(&self, path: &str) -> io::Result<RouterFleet> {
+                self.get(path)
+            }
+            fn model(&self, path: &str) -> io::Result<VoiceModel> {
+                self.get(path)
+            }
+        }
         use std::io::IsTerminal;
         if args.flag(Name::Purge) {
             return Ok(
@@ -317,25 +339,14 @@ pub(super) fn doctor(globals: &Globals, args: &Arguments) -> io::Result<Output> 
                 .and_then(|target| target.discover().ok().flatten())
                 .map(|(endpoint, _)| endpoint),
         };
-        // The doctor checks run in a runtime. A request makes its own runtime,
-        // so it runs on a different thread.
-        let get = |path: &str| match &endpoint {
-            Some(endpoint) => thread::scope(|scope| {
-                scope
-                    .spawn(|| endpoint.get(path))
-                    .join()
-                    .unwrap_or_else(|_| Err(io::Error::other("The gateway request failed.")))
-            }),
-            None => Err(io::Error::other("The gateway is not running.")),
-        };
-        let gateway: Option<&doctor::Get<'_>> = endpoint.is_some().then_some(&get);
+        let gateway = endpoint.as_ref().map(Apart);
         let root = env::current_dir().and_then(fs::canonicalize)?;
         let messages = doctor::run(&doctor::Inputs {
             home: &opt.home,
             db: &opt.db,
             root: &root,
             days,
-            gateway,
+            gateway: gateway.as_ref().map(|gateway| gateway as &dyn Served),
         });
         let ansi = io::stdout().is_terminal();
         let mut output = Output::stdout(format!("{}\n", doctor::format_output(&messages, ansi)));

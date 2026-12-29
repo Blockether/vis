@@ -1,8 +1,11 @@
 //! A gateway request that the SDK of a worker sends through the host, and its answer.
 
 use crate::client::refusal;
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
-use serde_json::{Map, Value, json};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
+use serde_json::{Map, Value};
 use vis_codec::wire::canonical_json_str;
 use vis_contract::base64::{base64_decode, base64_encode};
 use vis_gateway_core::{ApiError, Body, Request, Response, services::ShellCall};
@@ -141,7 +144,11 @@ impl GatewayCall {
             &method,
             &tail,
             |name| ShellCall::query(&query, name),
-            || Ok(self.into_body()?.unwrap_or_else(|| json!({}))),
+            || {
+                Ok(self
+                    .into_body()?
+                    .unwrap_or_else(|| Value::Object(Map::new())))
+            },
         )
     }
 
@@ -166,21 +173,18 @@ impl GatewayCall {
         if self.body.is_some() && self.body_json.is_some() {
             return Err(invalid());
         }
-        let mut body = self.into_body()?.ok_or_else(invalid)?;
-        let fields = body.as_object_mut().ok_or_else(invalid)?;
-        if fields
-            .remove("session")
-            .is_some_and(|sid| session.is_none() || sid.as_str() != session)
+        let body = self.into_body()?.ok_or_else(invalid)?;
+        let own: OwnSignal = shaped(body).ok_or_else(invalid)?;
+        if own
+            .session
+            .is_some_and(|given| session.is_none() || given.as_str() != session)
         {
             return Err(denied());
         }
-        if fields
-            .keys()
-            .any(|key| !matches!(key.as_str(), "topic" | "data" | "scope"))
-        {
+        if Signal::deserialize(&own.signal).is_err() {
             return Err(invalid());
         }
-        Ok(body)
+        Ok(Value::Object(own.signal))
     }
 
     /// An upload to the bound session.
@@ -207,6 +211,25 @@ impl GatewayCall {
         );
         ApiError::new(403, "permission-denied", message.clone()).public(message)
     }
+}
+
+/// A signal of a worker. The host knows the session, so the worker can only repeat it.
+#[derive(Deserialize)]
+struct OwnSignal {
+    #[serde(default, deserialize_with = "given")]
+    session: Option<Value>,
+    #[serde(flatten)]
+    signal: Map<String, Value>,
+}
+
+/// The keys of a signal that a worker can send. The gateway checks their values.
+#[expect(dead_code, reason = "only the names count")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Signal {
+    topic: Option<IgnoredAny>,
+    data: Option<IgnoredAny>,
+    scope: Option<IgnoredAny>,
 }
 
 /// The status and the JSON of an answer of the gateway.
@@ -268,6 +291,7 @@ pub(in crate::host::extensions) fn sdk_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vis_gateway_core::QueryKey;
 
     fn call(frame: Value) -> GatewayCall {

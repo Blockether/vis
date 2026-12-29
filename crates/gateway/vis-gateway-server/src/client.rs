@@ -614,7 +614,7 @@ impl<'a> Target<'a> {
                 "--token-file",
             ])
             .arg(&self.opt.token_file)
-            .env("VIS_HOME", &self.opt.home)
+            .env(vis_guest::Var::VisHome, &self.opt.home)
             .env("VIS_GATEWAY_MANAGED", "1")
             .env_remove("VIS_GATEWAY_URL")
             .env_remove("VIS_GATEWAY_TOKEN")
@@ -762,7 +762,7 @@ fn with_child(
         child.env("VIS_RUNTIME", runtime);
     }
     if let Some(temp) = temp {
-        child.env("TMPDIR", temp);
+        child.env(vis_guest::Var::TmpDir, temp);
     }
     let result = child.status();
     endpoint.release(&client);

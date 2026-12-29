@@ -1,32 +1,46 @@
 //! The files that the installer keeps beside a package.
 
-use super::version_ok;
+use super::{gateway_call::given, version_ok};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
-use serde_json::{Value, json};
+use serde_json::Value;
+use vis_config::document::{self, Key};
 
 /// The packages that a configuration layer declares, by the name that the user gave.
 pub(super) fn declared(layer: &Value) -> impl Iterator<Item = (&String, &Value)> {
-    let rows = layer.get("extensions").and_then(Value::as_object);
+    let rows = document::fields(layer, &[Key::Extensions.into()]);
     rows.into_iter().flatten()
 }
 
 /// One package that the configuration declares, or that the old sync recorded.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Declared {
     pub source: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub subdirectory: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub revision: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub version: Option<String>,
 }
 
 impl Declared {
     /// Read a declaration that has only these keys, each with a text.
     pub(crate) fn read(raw: &Value) -> Option<Self> {
-        let package = Self::deserialize(raw).ok()?;
-        (json!(package) == *raw).then_some(package)
+        // Serde also fills a struct from an array.
+        raw.is_object().then(|| Self::deserialize(raw).ok())?
     }
 }
 
@@ -104,6 +118,7 @@ fn version<'de, D: Deserializer<'de>>(source: D) -> Result<Option<String>, D::Er
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_declaration_has_only_text() {

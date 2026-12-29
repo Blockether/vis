@@ -5,13 +5,13 @@ pub(crate) mod housekeeping;
 
 use super::discover;
 use crate::{config::NativeConfigFiles, host::extensions, store::NativeStore};
-use serde_json::Value;
 use std::{
     io,
     path::{Path, PathBuf},
     sync::{Arc, Weak},
 };
 use vis_config::{Config, ConfigPaths, ConfigSources};
+use vis_contract::{provider::RouterFleet, voice::VoiceModel};
 use vis_guest::native::Package;
 
 /// The level of one doctor message.
@@ -49,8 +49,11 @@ impl Message {
     }
 }
 
-/// A GET on the running gateway.
-pub(crate) type Get<'a> = dyn Fn(&str) -> io::Result<Value> + 'a;
+/// The running gateway, as far as the doctor reads it.
+pub(crate) trait Served {
+    fn fleet(&self, path: &str) -> io::Result<RouterFleet>;
+    fn model(&self, path: &str) -> io::Result<VoiceModel>;
+}
 
 /// What the doctor reads from the command line and the running gateway.
 pub(crate) struct Inputs<'a> {
@@ -58,8 +61,8 @@ pub(crate) struct Inputs<'a> {
     pub db: &'a str,
     pub root: &'a Path,
     pub days: Option<u64>,
-    /// A GET on the running gateway, or `None` when no gateway runs.
-    pub gateway: Option<&'a Get<'a>>,
+    /// `None` when no gateway runs.
+    pub gateway: Option<&'a dyn Served>,
 }
 
 /// Run every host check in the fixed report order.
@@ -150,7 +153,7 @@ pub(crate) fn purge(
     let refused = || {
         format!(
             "vis-agent: cannot open the database {}; nothing was purged.",
-            Value::from(db)
+            crate::json_text(&db)
         )
     };
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -275,7 +278,7 @@ fn interpreter_message(package: &Package, id: &str) -> Option<Message> {
 
 /// The doctor text for each loaded and each failed extension.
 fn messages(loaded: &[String], failed: &[extensions::LoadFailure]) -> Vec<Message> {
-    let quote = |text: &str| Value::from(text).to_string();
+    let quote = |text: &str| crate::json_text(&text);
     loaded
         .iter()
         .map(|name| (Level::Info, format!("Extension {} loaded.", quote(name))))
@@ -372,6 +375,7 @@ pub(crate) fn format_output(messages: &[Message], ansi: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_contract::voice::SpeechModelStatus;
 
     #[test]
     fn a_gateway_read_runs_outside_the_doctor_runtime() {
@@ -380,20 +384,30 @@ mod tests {
         for path in [&home, &root] {
             std::fs::create_dir_all(path).unwrap();
         }
-        // The CLI client drives its own runtime for each request.
-        let get = |_: &str| -> io::Result<Value> {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .build()
-                .unwrap();
-            Ok(rt.block_on(async { serde_json::json!({"status":"ready"}) }))
-        };
+        /// The CLI client drives its own runtime for each request.
+        struct Client;
+        impl Served for Client {
+            fn fleet(&self, _: &str) -> io::Result<RouterFleet> {
+                Err(io::Error::other("no fleet"))
+            }
+            fn model(&self, _: &str) -> io::Result<VoiceModel> {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap();
+                Ok(
+                    rt.block_on(async {
+                        VoiceModel::new(SpeechModelStatus::Ready, "pokka".into())
+                    }),
+                )
+            }
+        }
         let db = home.join("vis.mdb").to_string_lossy().into_owned();
         let rows = run(&Inputs {
             home: &home,
             db: &db,
             root: &root,
             days: None,
-            gateway: Some(&get),
+            gateway: Some(&Client),
         });
         let _ = std::fs::remove_dir_all(&dir);
         assert!(

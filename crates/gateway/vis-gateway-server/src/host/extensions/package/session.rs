@@ -41,7 +41,8 @@ use std::{
 use vis_contract::{
     activity::Projection,
     extensions::ExtensionLayer,
-    open::{Object, fields_of, or_default},
+    foreign,
+    open::{Object, fields_of},
     runtime::{ToolBinding, ToolParameter, ToolParameterKind},
     services::Arguments,
     worker::{
@@ -284,9 +285,9 @@ fn hook_refusal(reply: &Value) -> Option<String> {
     struct Refusal {
         #[serde(rename = "marker")]
         _marker: Marker,
-        #[serde(default, deserialize_with = "or_default")]
+        #[serde(default, deserialize_with = "foreign::string")]
         reason: Option<String>,
-        #[serde(default, deserialize_with = "or_default")]
+        #[serde(default, deserialize_with = "foreign::string")]
         hint: Option<String>,
     }
     let Refusal { reason, hint, .. } = Refusal::deserialize(reply).ok()?;
@@ -387,13 +388,20 @@ impl Export {
     fn shown_parameters(&self) -> String {
         let shown = self.signature().map_or_else(
             || {
-                let parameters = self.declaration.json.get("parameters");
-                vis_codec::json::to_string(&parameters)
+                let written: Written = foreign::view(&self.declaration.json);
+                vis_codec::json::to_string(&written.parameters)
             },
             |signature| vis_codec::json::to_string(&signature.parameters),
         );
         shown.unwrap_or_default()
     }
+}
+
+/// The parameters of a tool with each key that its author wrote.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Written {
+    parameters: Option<Value>,
 }
 
 fn check_bind(decl: &Manifest, bound: &Bound) -> io::Result<()> {

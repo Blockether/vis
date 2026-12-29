@@ -246,16 +246,16 @@ impl Launch {
         proxy: Option<&Proxy>,
     ) {
         if let Some(path) = path {
-            command.env("PATH", path);
+            command.env(vis_guest::Var::Path, path);
         }
         // An extension worker reads the host build.
-        command.env("VIS_HOST_BUILD", crate::host_build());
+        command.env(vis_guest::Var::HostBuild, crate::host_build());
         let programs = access.map_or(programs, |access| &access.programs);
         if let Some(access) = access {
             command.envs(&access.environment);
         }
         if access.is_some() || !programs.is_empty() {
-            command.env("VIS_EXTENSION_EXECUTABLES", crate::json_text(programs));
+            command.env(vis_guest::Var::Executables, crate::json_text(programs));
         }
         if let Some(proxy) = proxy {
             command.envs(proxy.environment());
@@ -284,13 +284,13 @@ impl vis_guest::native::Launcher for Launch {
             self.proxy.as_deref(),
         );
         if let Some(home) = &self.homes.user {
-            command.env("HOME", home);
+            command.env(vis_guest::Var::Home, home);
         }
         if let Some(state) = &self.homes.state {
-            command.env("VIS_HOME", state);
+            command.env(vis_guest::Var::VisHome, state);
         }
         if let Some(real) = &self.homes.real {
-            command.env("VIS_USER_HOME", real);
+            command.env(vis_guest::Var::UserHome, real);
         }
         self.jail.spawn(command, purpose, stdio)
     }
@@ -382,12 +382,14 @@ impl HostCalls for Services {
                 let answer = self.shells.route(&self.access, call, &cancel);
                 answer.map(HostValue::new)
             }
-            service if shell_service(service) => {
+            _ => {
+                let Some(door) = shell::Door::named(tool) else {
+                    return self.inner.call(request, cancel);
+                };
                 let payload = payload.clone();
-                let answer = self.shells.service(&self.access, service, payload, &cancel);
+                let answer = self.shells.service(&self.access, door, payload, &cancel);
                 answer.map(HostValue::new)
             }
-            _ => return self.inner.call(request, cancel),
         };
         Ok(match result {
             Ok(value) => HostResult::Value { value },
@@ -403,21 +405,7 @@ pub(in crate::host::extensions) fn handles_service(name: &str) -> bool {
     matches!(
         name,
         "access-request" | "env" | "host-env" | "tool-call" | "gateway-request"
-    ) || shell_service(name)
-}
-
-fn shell_service(name: &str) -> bool {
-    matches!(
-        name,
-        "shell"
-            | "process"
-            | "shell-attach"
-            | "shell-wait"
-            | "shell-list"
-            | "shell-output"
-            | "shell-send"
-            | "shell-cancel"
-    )
+    ) || shell::Door::named(name).is_some()
 }
 
 /// The payload of `access-request_service` in `extension-host.json`.

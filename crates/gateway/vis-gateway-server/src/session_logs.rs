@@ -3,17 +3,14 @@
 
 use crate::log_retention::{OUTPUT_DIR, now_ms, output_expired};
 use serde::Deserialize;
-use serde_json::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
-use vis_contract::{
-    history::HistoryRouting,
-    open::{Object, or_default},
-};
+use vis_contract::history::HistoryRouting;
 use vis_gateway_core::services::{HistoryLog, HistoryLogKind, ShellEnd};
-use vis_store::logs::{ROUTING, is_date, safe_name};
+use vis_llm_providers::canonical::RoutingKind;
+use vis_store::logs::{ROUTING, RoutingLine, is_date, safe_name};
 
 /// The source of a log file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,34 +187,31 @@ fn block_place(name: &str) -> Option<(&str, i64, i64, &str)> {
     Some((turn, step.parse().ok()?, form.parse().ok()?, rest))
 }
 
-/// A routing event as its log keeps it.
+/// The part of a `RoutingEvent` in the log that a history shows.
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
-struct RoutingEvent {
+struct Switch {
     #[serde(rename = "event/type")]
-    kind: String,
-    #[serde(default, deserialize_with = "or_default")]
-    from_model: Option<String>,
-    #[serde(default, deserialize_with = "or_default")]
-    model: Option<String>,
-    #[serde(default, deserialize_with = "or_default")]
-    to_model: Option<String>,
-    #[serde(default, deserialize_with = "or_default")]
-    reason: Option<String>,
-    #[serde(default, deserialize_with = "or_default")]
+    kind: RoutingKind,
+    from_model: String,
+    to_model: String,
+    reason: String,
     error: Option<String>,
 }
 
-/// One routing failure of an iteration: what failed, where it went and why.
-fn routing_row(event: Object) -> Option<HistoryRouting> {
-    let event = RoutingEvent::deserialize(Value::Object(event)).ok()?;
-    Some(HistoryRouting {
-        kind: event.kind.strip_prefix("llm.routing/")?.to_owned(),
-        from_model: event.from_model.or(event.model),
-        to_model: event.to_model,
-        reason: event.reason,
+/// One switch of an iteration: what failed, where it went and why.
+fn routing_row(event: Switch) -> HistoryRouting {
+    let kind = match event.kind {
+        RoutingKind::ModelFallback => "model-fallback",
+        RoutingKind::ProviderFallback => "provider-fallback",
+    };
+    HistoryRouting {
+        kind: kind.to_owned(),
+        from_model: Some(event.from_model),
+        to_model: Some(event.to_model),
+        reason: Some(event.reason),
         error: event.error,
-    })
+    }
 }
 
 /// The routing failures of the turns `turns`, by iteration id.
@@ -228,13 +222,11 @@ fn routing_rows(root: &Path, sid: &str, turns: &[String]) -> Vec<(String, String
             continue;
         };
         for line in text.lines() {
-            let Ok(row) = serde_json::from_str::<vis_store::logs::RoutingLine>(line) else {
+            let Ok(row) = serde_json::from_str::<RoutingLine<Switch>>(line) else {
                 continue;
             };
-            if turns.contains(&row.turn_id)
-                && let Some(failure) = routing_row(row.event)
-            {
-                found.push((row.turn_id, row.iteration_id, failure));
+            if turns.contains(&row.turn_id) {
+                found.push((row.turn_id, row.iteration_id, routing_row(row.event)));
             }
         }
     }
@@ -339,7 +331,7 @@ pub(crate) fn history_text(root: &Path, sid: &str, name: &str) -> Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn temp() -> PathBuf {
         use vis_gateway_core::ports::Random;
@@ -452,7 +444,7 @@ mod tests {
             event: event.as_object().unwrap().clone(),
         };
         let fallback = json!({"event/type":"llm.routing/provider-fallback","from-model":"glm-5.3",
-            "to-model":"kimi-k2","reason":"rate-limit","error":"429"});
+            "to-model":"kimi-k2","reason":"quota-exhausted","error":"429"});
         vis_store::logs::append_routing(&logs, &[line("t1", fallback), line("t9", json!({}))])
             .unwrap();
         let found = history(&logs, "s1", &["t1".to_owned()]);

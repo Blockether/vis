@@ -254,10 +254,10 @@ impl WorkerLaunch {
     ) -> io::Result<Option<(vis_guest::native::SharedPackage, Capabilities)>> {
         let run = text(&self.run)?.to_owned();
         let mut environment = access.environment().clone();
-        environment.insert("TMPDIR".into(), run.clone());
-        environment.insert("VIS_HOME".into(), run);
+        environment.insert(vis_guest::Var::TmpDir.into(), run.clone());
+        environment.insert(vis_guest::Var::VisHome.into(), run);
         environment.insert(
-            "VIS_EXTENSION_EXECUTABLES".into(),
+            vis_guest::Var::Executables.into(),
             crate::json_text(access.approved_programs()),
         );
         if let Some(proxy) = proxy {

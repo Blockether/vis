@@ -2,6 +2,7 @@
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod native;
+mod route;
 mod services;
 
 use super::*;
@@ -46,7 +47,7 @@ pub(in crate::host) trait Reply: Send + Sync {
 
 /// Writes an answer as the frame of its call, on the thread that has it. Only the local service
 /// may send the bytes, after it checked the scope again.
-struct Frame {
+pub(super) struct Frame {
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     encoder: Option<ReplyEncoder>,
 }
@@ -61,7 +62,7 @@ impl Frame {
         }
     }
 
-    fn write(self, answer: &impl Serialize) -> Result<Output, ApiError> {
+    pub(super) fn write(self, answer: &impl Serialize) -> Result<Output, ApiError> {
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if let Some(encoder) = self.encoder {
             return encoder
