@@ -52,6 +52,9 @@ pub(crate) trait Installation {
     > {
         Err(Invalid)
     }
+    fn seed_owner(&self, _gateway: IdentityId, _main: &Path) -> Result<(), Invalid> {
+        Ok(())
+    }
     fn gateway(&self) -> Result<Genesis, Invalid>;
     fn owner(&self) -> Result<Option<[u8; 32]>, Invalid>;
     /// Only a comparison. It never consumes the invitation.
@@ -391,6 +394,12 @@ impl<I: Installation> Site<I> {
             evidence,
             personal,
         });
+        // The claim is already durable. A failed seed is retried at startup.
+        if let Some(seats) = &self.seats
+            && self.seed_owner(seats).is_err()
+        {
+            eprintln!("Owner Personal setup failed. Check owner_projects before restarting.");
+        }
         Ok(())
     }
 

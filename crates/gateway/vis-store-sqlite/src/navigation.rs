@@ -115,6 +115,30 @@ pub(crate) fn add_to_group(db: &Connection, id: &str, sid: &str) -> Result<bool>
     )? != 0)
 }
 
+#[cfg(feature = "authority")]
+impl SqliteStore {
+    /// Seed only the local owner's navigation. A later rename or deletion is final.
+    pub fn seed_owner_personal(
+        &self,
+        root: &str,
+        prepare: impl FnOnce(&[String]) -> bool,
+    ) -> vis_store::Result<()> {
+        self.write_durable(|db| {
+            let conflict: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM project WHERE owner_id='local' AND (name='Personal' OR root=?1))
+                 OR EXISTS(SELECT 1 FROM space WHERE owner_id='local' AND name='Personal')",
+                [root], |r| r.get(0))?;
+            if conflict { return Err(Error::Invalid("Personal already exists.")); }
+            let roots = db.prepare("SELECT root FROM project WHERE root IS NOT NULL")?
+                .query_map([], |row| row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            if !prepare(&roots) { return Err(Error::Invalid("Unavailable owner project directory.")); }
+            db.execute(sql::CREATE_PROJECT,params![new_id(db)?,"local","Personal",Option::<String>::None,root,now_ms()])?;
+            db.execute("INSERT INTO space(id,owner_id,name,color,created_at) VALUES(?1,'local','Personal',?2,?3)",params![new_id(db)?,SpaceColor::Slate.wire(),now_ms()])?;
+            Ok(())
+        })
+    }
+}
+
 impl NavigationStore for SqliteStore {
     fn project_get(&self, id: &str) -> vis_store::Result<Option<ProjectRecord>> {
         self.read(|db| PROJECT_BY_ID.one(db, [id]))

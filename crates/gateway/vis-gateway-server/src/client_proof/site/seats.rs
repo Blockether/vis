@@ -136,6 +136,9 @@ impl Seats {
     }
 }
 impl<I: super::Installation> super::Site<I> {
+    pub(super) fn seed_owner(&self, seats: &Seats) -> Result<(), Invalid> {
+        self.installation.seed_owner(self.gateway(), &seats.main)
+    }
     pub(crate) fn restore_seats(&self, seats: &Seats) -> Result<(), Invalid> {
         let Some(state) = &self.state else {
             return Ok(());
@@ -148,6 +151,12 @@ impl<I: super::Installation> super::Site<I> {
                 .map(|(human, _)| Ok((human, super::personal::membership(roster, human)?)))
                 .collect::<Result<Vec<_>, Invalid>>()
         })?;
-        seats.restore(&state.personal, self.gateway(), people)
+        seats.restore(&state.personal, self.gateway(), people)?;
+        if self.seed_owner(seats).is_err() {
+            eprintln!(
+                "Owner Personal setup skipped. Check owner_projects and existing projects and Spaces."
+            );
+        }
+        Ok(())
     }
 }

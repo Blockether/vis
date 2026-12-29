@@ -1595,6 +1595,157 @@ async fn seat(login: &str) -> Option<String> {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn owner_personal_retries_after_conflicts_without_blocking_startup() {
+    if !isolated_picker("owner_personal_retries_after_conflicts_without_blocking_startup") {
+        return;
+    }
+    use vis_store::{ArchiveFilter::Include, NavigationStore, NewProject};
+    use vis_store_sqlite::SqliteStore;
+    let _turn = crate::server::identity::alone().await;
+    let (host, secret, gateway) = remote("site-personal-retry");
+    let base = host.dir.join("projects");
+    let main = host.home.join("main");
+    for path in [&base, &main, &host.home.join("council")] {
+        fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+    }
+    let grant = host.root.join("host.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(&grant).unwrap()).unwrap();
+    settings["owner_projects"] = serde_json::json!(base);
+    fs::write(&grant, serde_json::to_vec(&settings).unwrap()).unwrap();
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    claim(
+        &mut Site::open(installed(&host), &host.root).unwrap(),
+        gateway,
+        &secret,
+        (&alice, &phone, &alice),
+    )
+    .unwrap();
+    let root = base.join("Personal");
+    let db = SqliteStore::open(&main).unwrap();
+    let alias = host.dir.join("alias");
+    std::os::unix::fs::symlink(&base, &alias).unwrap();
+    for (name, folder) in [
+        ("Parent", base.clone()),
+        ("Alias", alias),
+        ("Personal", base.join("other")),
+        ("Taken", root.clone()),
+    ] {
+        let conflict = db
+            .project_create(&NewProject {
+                name: name.into(),
+                root: Some(folder.to_str().unwrap().into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let (store, worker) = cold_start(&host, gateway).await;
+        assert!(!root.exists(), "{name}");
+        assert!(db.space_list(None, Include).unwrap().is_empty());
+        crate::server::identity::close();
+        drop(store);
+        worker.join().unwrap();
+        db.project_delete(&conflict.id).unwrap();
+    }
+    let space = db.space_create(None, "Personal", None).unwrap();
+    let (store, worker) = cold_start(&host, gateway).await;
+    assert!(db.project_list(None, Include).unwrap().is_empty());
+    assert!(!root.exists());
+    crate::server::identity::close();
+    drop(store);
+    worker.join().unwrap();
+    db.space_delete(&space.id).unwrap();
+    std::os::unix::fs::symlink(&host.home, &root).unwrap();
+    let (store, worker) = cold_start(&host, gateway).await;
+    assert!(db.project_list(None, Include).unwrap().is_empty());
+    crate::server::identity::close();
+    drop(store);
+    worker.join().unwrap();
+    fs::remove_file(&root).unwrap();
+    db.project_create(&NewProject {
+        name: "Offline".into(),
+        root: Some(base.join("offline").to_str().unwrap().into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let (store, worker) = cold_start(&host, gateway).await;
+    assert!(root.is_dir());
+    assert_eq!(db.space_list(None, Include).unwrap().len(), 1);
+    crate::server::identity::close();
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn owner_personal_starts_once_after_claim() {
+    if !isolated_picker("owner_personal_starts_once_after_claim") {
+        return;
+    }
+    use crate::client_proof::{
+        portal::Portal,
+        site::{council::Places, projects::Projects},
+    };
+    use crate::store::{backend::Backend, project_admin::ProjectAdmin};
+    use vis_store::{ArchiveFilter::Include, NavigationStore};
+    use vis_store_sqlite::SqliteStore;
+    let _turn = crate::server::identity::alone().await;
+    let (host, secret, gateway) = remote("site-owner-personal");
+    let base = host.dir.join("projects");
+    let main = host.home.join("main");
+    let council = host.home.join("council");
+    for path in [&base, &main, &council] {
+        fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+    }
+    let grant = host.root.join("host.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(&grant).unwrap()).unwrap();
+    settings["owner_projects"] = serde_json::json!(base);
+    fs::write(&grant, serde_json::to_vec(&settings).unwrap()).unwrap();
+    let mut original = None;
+    for first in [true, false] {
+        let backend = Backend::Sqlite(main.to_str().unwrap().into());
+        let (store, admin, worker) = ProjectAdmin::fixture(backend, host.home.clone(), gateway)
+            .await
+            .unwrap();
+        let db = SqliteStore::open(&main).unwrap();
+        if first {
+            db.space_create(None, "zbobem", None).unwrap();
+        }
+        let mut site = Site::open(installed(&host), &host.root).unwrap();
+        site.attach(
+            Projects::start(store, admin).await.unwrap(),
+            Places {
+                main: main.clone(),
+                council: council.clone(),
+            },
+        )
+        .unwrap();
+        let root = base.join("Personal");
+        if first {
+            assert!(!root.exists());
+            assert!(db.project_list(None, Include).unwrap().is_empty());
+            assert_eq!(db.space_list(None, Include).unwrap().len(), 1);
+            let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+            claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
+        }
+        assert!(root.is_dir());
+        let projects = db.project_list(None, Include).unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].name, "Personal");
+        assert_eq!(projects[0].root.as_deref(), root.to_str());
+        let spaces = db.space_list(None, Include).unwrap();
+        assert_eq!(spaces.len(), 2);
+        let space = spaces
+            .iter()
+            .find(|space| space.name == "Personal")
+            .unwrap();
+        let ids = (projects[0].id.clone(), space.id.clone());
+        assert_eq!(original.get_or_insert(ids.clone()), &ids);
+        drop((db, site));
+        worker.join().unwrap();
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_member_keeps_one_own_row_in_the_main_store() {
     let _turn = crate::server::identity::alone().await;
     use crate::host::runtime::member;

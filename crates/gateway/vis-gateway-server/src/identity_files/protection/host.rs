@@ -45,6 +45,7 @@ pub(super) struct Grant {
     allow_first_use: bool,
     mode: Mode,
     owner: Option<PathBuf>,
+    owner_projects: Option<PathBuf>,
     #[serde(default)]
     folders: Vec<crate::client_proof::authority::picker::Approval>,
 }
@@ -248,6 +249,49 @@ impl<F: Access> crate::client_proof::site::Installation for Installed<F> {
             },
             lock,
         ))
+    }
+    fn seed_owner(
+        &self,
+        gateway: vis_crypto::IdentityId,
+        main: &Path,
+    ) -> Result<(), vis_crypto::jws::Invalid> {
+        use crate::client_proof::authority::picker::{Access, Directory};
+        use vis_crypto::jws::Invalid;
+        let files = LocalFiles::open(&self.root, Custodian::Gateway).map_err(|_| Invalid)?;
+        let (grant, _lock) = Grant::locked(&files).map_err(|_| Invalid)?;
+        let Some(base) = &grant.owner_projects else {
+            return Ok(());
+        };
+        if !matches!(grant.mode, Mode::Remote)
+            || self
+                .platform
+                .authorized(&self.root, &self.home, &files, &grant, project_identity)
+                .map_err(|_| Invalid)?
+                != gateway
+        {
+            return Err(Invalid);
+        }
+        let done = c"owner-personal.done";
+        match open_at(files.dir.as_raw_fd(), done, READ) {
+            Ok(file) => return private(&file, false).map_err(|_| Invalid),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(_) => return Err(Invalid),
+        }
+        let root = base.join("Personal");
+        let protected = [self.home.clone(), self.root.clone(), main.to_owned()];
+        vis_store_sqlite::SqliteStore::open(main)
+            .map_err(|_| Invalid)?
+            .seed_owner_personal(root.to_str().ok_or(Invalid)?, |roots| {
+                Access::separate(base, &protected).is_ok()
+                    && crate::server::identity::project_allowed(base)
+                    && Directory::prepare_personal(base, roots).is_ok()
+                    && Access::separate(&root, &protected).is_ok()
+                    && crate::server::identity::project_allowed(&root)
+            })
+            .map_err(|_| Invalid)?;
+        files
+            .install(done, &[gateway.as_bytes()])
+            .map_err(|_| Invalid)
     }
     fn gateway(&self) -> Result<vis_crypto::genesis::Genesis, vis_crypto::jws::Invalid> {
         self.with(|host| host.gateway_genesis(&self.home))

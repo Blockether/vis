@@ -157,6 +157,59 @@ impl Directory {
         self.observation().map(drop)
     }
 
+    pub(crate) fn prepare_personal(base: &Path, roots: &[String]) -> Result<(), Invalid> {
+        use std::os::fd::AsRawFd;
+        let private = |dir: &Self| {
+            let meta = dir.file.metadata().map_err(|_| Invalid)?;
+            // SAFETY: geteuid has no preconditions.
+            (meta.mode() & 0o777 == 0o700 && meta.uid() == unsafe { libc::geteuid() })
+                .then_some(())
+                .ok_or(Invalid)
+        };
+        let parent = Self::pin(base)?;
+        private(&parent)?;
+        let mut existing = Vec::new();
+        let mut missing = Vec::new();
+        for path in roots {
+            let path = match Path::new(path).canonicalize() {
+                Ok(path) => path,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    missing.push(Path::new(path));
+                    continue;
+                }
+                Err(_) => return Err(Invalid),
+            };
+            let other = Self::pin(&path)?;
+            if parent.chain.starts_with(&other.chain) {
+                return Err(Invalid);
+            }
+            existing.push(other);
+        }
+        parent.verify()?;
+        // SAFETY: the parent stays pinned and the name is a single component.
+        if unsafe { libc::mkdirat(parent.file.as_raw_fd(), c"Personal".as_ptr(), 0o700) } != 0
+            && std::io::Error::last_os_error().kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return Err(Invalid);
+        }
+        let child = Self::pin(&base.join("Personal"))?;
+        private(&child)?;
+        // Creating Personal may have made an old alias resolve.
+        for path in missing {
+            if path.starts_with(&child.path) || path.try_exists().map_err(|_| Invalid)? {
+                return Err(Invalid);
+            }
+        }
+        for other in existing {
+            other.verify()?;
+            if other.chain.starts_with(&child.chain) || child.chain.starts_with(&other.chain) {
+                return Err(Invalid);
+            }
+        }
+        parent.verify()?;
+        child.verify()
+    }
+
     fn observation(&self) -> Result<Vec<(i64, i64)>, Invalid> {
         let fresh = Self::pin(&self.path)?;
         if fresh.chain != self.chain || Some(&id(&self.file)?) != self.chain.last() {
