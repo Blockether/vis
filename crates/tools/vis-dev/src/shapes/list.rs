@@ -1161,6 +1161,10 @@ pub(super) const SHAPES: &[Shape] = &[
         "ViewReadiness",
     ),
     gateway("view", "/$defs/sdk_view_state", "ViewState"),
+    gateway("view", "/$defs/sdk_view_archived", "ViewArchived"),
+    gateway("view", "/$defs/sdk_view_validated", "ViewValidated"),
+    gateway("view", "/$defs/sdk_view_moved", "ViewMoved"),
+    gateway("view", "/$defs/sdk_view_replied", "ViewReplied"),
     gateway("view", "/$defs/sdk_view_status", "ViewStatus"),
     gateway("view", "/$defs/sdk_view_result", "ViewOpened"),
     // What the host knows about a session.

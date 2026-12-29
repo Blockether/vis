@@ -329,18 +329,6 @@
       "owner": "host",
       "phase": "service"
     },
-    "page-call": {
-      "payload": {"$ref": "#/$defs/page-call_service/properties/payload"},
-      "result": {"$ref": "#/$defs/page-call_service/properties/result"},
-      "owner": "call",
-      "phase": "service"
-    },
-    "session-read": {
-      "payload": {"$ref": "#/$defs/session-read_service/properties/payload"},
-      "result": {"$ref": "#/$defs/session-read_service/properties/result"},
-      "owner": "session",
-      "phase": "service"
-    },
     "bus-publish": {
       "payload": {"$ref": "#/$defs/bus-publish_service/properties/payload"},
       "result": {"$ref": "#/$defs/bus-publish_service/properties/result"},
@@ -1200,21 +1188,56 @@
             {
               "enum": ["voices", "speak", "transcribe", "add-voice", "update-voice", "remove-voice"]
             },
-            {"type": "object"}
+            {"$ref": "#/$defs/speech_options"}
           ],
           "items": false
         },
         "result": {
           "anyOf": [
-            {"type": "object"},
-            {"type": "array", "items": {"type": "object"}},
-            {"type": "null"},
-            {"type": "boolean"}
+            {"$ref": "#/$defs/speech_audio"},
+            {"$ref": "#/$defs/speech_transcript"},
+            {"$ref": "gateway.json#/$defs/capability_speech_voice"},
+            {
+              "description": "The voices of `voices`.",
+              "type": "array", "items": {"$ref": "gateway.json#/$defs/capability_speech_voice"}
+            },
+            {"description": "Whether `remove-voice` removed a voice.", "type": "boolean"}
           ]
         }
       },
       "additionalProperties": false,
       "required": ["payload", "result"]
+    },
+    "speech_options": {
+      "description": "The options of one speech operation. Each operation reads its own. The host ignores the others.",
+      "type": "object",
+      "properties": {
+        "engine": {"type": "string"},
+        "timeout": {"description": "How many seconds the operation can take.", "type": "number", "minimum": 0},
+        "voice": {"description": "The voice that `speak` uses.", "type": "string"},
+        "language": {"type": ["string", "null"]},
+        "text": {"$ref": "gateway.json#/$defs/speech_request/properties/text"},
+        "seed": {"$ref": "gateway.json#/$defs/speech_request/properties/seed"},
+        "base64": {"description": "The audio of `transcribe` and `add-voice`.", "type": "string"},
+        "preserve_audio": {"type": "boolean"},
+        "voice_id": {"description": "The voice of `update-voice` and `remove-voice`.", "type": "string"},
+        "name": {"type": ["string", "null"]},
+        "transcript": {"type": ["string", "null"]}
+      }
+    },
+    "speech_audio": {
+      "type": "object", "additionalProperties": false, "required": ["base64"],
+      "properties": {"base64": {"type": "string"}}
+    },
+    "speech_transcript": {
+      "description": "The answer of `transcribe`.",
+      "type": "object", "additionalProperties": false, "required": ["text", "speech_spans"],
+      "properties": {
+        "text": {"type": ["string", "null"]},
+        "speech_spans": {
+          "anyOf": [{"$ref": "gateway.json#/$defs/voice_job/properties/speech_spans"}, {"type": "null"}]
+        }
+      }
     },
     "activity-publish_service": {
       "type": "object",
@@ -1249,14 +1272,61 @@
       "type": "object", "additionalProperties": false, "required": ["payload", "result"],
       "properties": {
         "payload": {"type": "array", "minItems": 2, "items": false,
-                    "prefixItems": [{"enum": ["picture", "media"]}, {"type": "object"}]},
-        "result": {"type": "object"}
+                    "prefixItems": [{"enum": ["picture", "media"]}, {"$ref": "#/$defs/media_request"}]},
+        "result": {
+          "description": "The fields of the View node. A request with `type_only` gets the media type, or null when the bytes have none.",
+          "anyOf": [
+            {"$ref": "view.json#/$defs/picture"},
+            {"$ref": "view.json#/$defs/canvas_picture"},
+            {"$ref": "#/$defs/media_fields"},
+            {
+              "type": "object", "additionalProperties": false, "required": ["media_type"],
+              "properties": {"media_type": {"$ref": "view.json#/$defs/picture/properties/media_type"}}
+            },
+            {"type": "null"}
+          ]
+        }
+      }
+    },
+    "media_fields": {
+      "description": "A sound or a video of a media node: a web address, or the data with its type.",
+      "type": "object", "additionalProperties": false, "required": ["kind"],
+      "properties": {
+        "kind": {"type": "string"},
+        "url": {"$ref": "view.json#/$defs/media/properties/url"},
+        "media_type": {"$ref": "view.json#/$defs/media/properties/media_type"},
+        "data": {"$ref": "view.json#/$defs/media/properties/data"}
+      }
+    },
+    "media_request": {
+      "description": "What a worker asks about a picture, a sound or a video. The host names what is wrong.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "description": "The bytes as base64 text.",
+          "type": "object", "additionalProperties": false, "required": ["__vis_bytes__"],
+          "properties": {"__vis_bytes__": {"type": "string"}}
+        },
+        "url": {"type": "string"},
+        "kind": {"enum": ["audio", "video"]},
+        "media_type": {"type": "string"},
+        "type_only": {"type": "boolean"},
+        "picture": {"$ref": "view.json#/$defs/picture"},
+        "canvas": {
+          "description": "The words of a canvas picture.",
+          "type": "object",
+          "properties": {
+            "alt": {"$ref": "view.json#/$defs/canvas_picture/properties/alt"},
+            "fit": {"$ref": "view.json#/$defs/canvas_picture/properties/fit"}
+          }
+        }
       }
     },
     "live_service": {
       "type": "object",
       "properties": {
         "payload": {
+          "allOf": [{"$ref": "gateway.json#/$defs/app_envelope"}],
           "type": "object",
           "properties": {"is_worker_listener": {"const": true}},
           "if": {"required": ["is_worker_listener"]},
@@ -1266,7 +1336,7 @@
             "not": {"required": ["on_event"]}
           }
         },
-        "result": {"type": "object"}
+        "result": {"$ref": "gateway.json#/$defs/app_door_answer"}
       },
       "additionalProperties": false,
       "required": ["payload", "result"]
@@ -1299,21 +1369,6 @@
           "items": false
         },
         "result": {"type": "array", "items": {"type": "string"}}
-      },
-      "additionalProperties": false,
-      "required": ["payload", "result"]
-    },
-    "page-call_service": {
-      "type": "object",
-      "properties": {"payload": {"type": "object"}, "result": {"type": "object"}},
-      "additionalProperties": false,
-      "required": ["payload", "result"]
-    },
-    "session-read_service": {
-      "type": "object",
-      "properties": {
-        "payload": {"$ref": "common.json#/$defs/non_blank_string"},
-        "result": {"type": "object"}
       },
       "additionalProperties": false,
       "required": ["payload", "result"]
@@ -1402,9 +1457,21 @@
     },
     "attachment-upload_service": {
       "type": "object",
-      "properties": {"payload": {"type": "object"}, "result": {}},
+      "properties": {
+        "payload": {"$ref": "#/$defs/attachment_upload"},
+        "result": {"$ref": "gateway.json#/$defs/upload"}
+      },
       "additionalProperties": false,
       "required": ["payload", "result"]
+    },
+    "attachment_upload": {
+      "description": "A file for the session of the call.",
+      "type": "object", "additionalProperties": false, "required": ["filename", "media_type", "base64"],
+      "properties": {
+        "filename": {"type": "string"},
+        "media_type": {"type": "string"},
+        "base64": {"type": "string"}
+      }
     },
     "input_validator_field": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 256},
     "input_validation": {
@@ -1414,8 +1481,11 @@
         "id": {"type": "string", "format": "uuid"},
         "field": {"$ref": "#/$defs/input_validator_field"},
         "index": {"type": "integer", "minimum": 0, "maximum": 7},
-        "value": {},
-        "values": {"type": "object"}
+        "value": {"$ref": "view.json#/$defs/input_value"},
+        "values": {
+          "description": "The values of the form by field.",
+          "type": "object", "additionalProperties": {"$ref": "view.json#/$defs/input_value"}
+        }
       },
       "required": ["id", "field", "index", "value", "values"]
     },
@@ -1641,7 +1711,7 @@
         "result": {
           "type": "object",
           "additionalProperties": false,
-          "properties": {"status": {"type": "integer"}, "headers": {"type": "object"}, "content": {"type": "string"}},
+          "properties": {"status": {"type": "integer"}, "headers": {"$ref": "runtime-protocol.json#/$defs/gateway_headers"}, "content": {"type": "string"}},
           "required": ["status", "headers", "content"]
         }
       },

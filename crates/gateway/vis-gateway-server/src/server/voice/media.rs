@@ -1147,7 +1147,7 @@ pub(super) async fn run(
                     match update {
                         Ok(output::Update::Aborted(event)) => {
                             media.record.event(&Entry::AbortAcknowledged(&event));
-                            events.push(event);
+                            events.push(*event);
                             Ok(())
                         }
                         Ok(output::Update::Pcm(pcm)) => {

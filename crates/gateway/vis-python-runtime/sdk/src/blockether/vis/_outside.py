@@ -98,13 +98,6 @@ def call_tool(tool: str, args: Sequence[object], kwargs: Mapping[str, object]) -
     )
 
 
-def read_session(options: Mapping[str, object]) -> Never:
-    """Refuse a session read without a bound Vis session and its database."""
-    raise Refused(
-        "read_session needs a bound Vis session. Outside one, use Session.get(session_id).history()."
-    )
-
-
 def call_env() -> dict[str, str | None]:
     """No op hook runs outside a Vis process, so no call has added variables."""
     return {}
@@ -1338,7 +1331,6 @@ _IMPLEMENTATIONS = {
     "request": request,
     "bound_session": bound_session,
     "call_tool": call_tool,
-    "read_session": read_session,
     "request_input": request_input,
     "live": live,
     "activity": lambda blocks: False,

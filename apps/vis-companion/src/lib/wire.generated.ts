@@ -8,8 +8,8 @@
 //   content.json/$defs/block/oneOf/6/properties/error
 //   content.json/$defs/block/oneOf/6/properties/input
 //   content.json/$defs/block/oneOf/6/properties/output
-//   gateway.json/$defs/app_door_answer
-//   gateway.json/$defs/app_door_request/properties/envelope
+//   gateway.json/$defs/app_envelope/properties/nodes/items
+//   gateway.json/$defs/app_envelope/properties/view
 //   gateway.json/$defs/bus_signal/properties/data
 //   gateway.json/$defs/client_call_result/oneOf/0/properties/result
 //   gateway.json/$defs/client_calls/properties/calls/items/properties/args/items
@@ -864,7 +864,58 @@ export interface TurnQueueEdit {
 
 export interface AppDoorRequest {
   owner?: string;
-  envelope: { [key: string]: JsonValue };
+  envelope: AppEnvelope;
+}
+
+/** One operation of the owner of a view. */
+export interface AppEnvelope {
+  /** The gateway app door opens a view without `op`. */
+  op?:
+    | 'open'
+    | 'state'
+    | 'patch'
+    | 'close'
+    | 'archive'
+    | 'validated'
+    | 'submission'
+    | 'reply'
+    | 'watch'
+    | 'watch_result'
+    | 'unwatch'
+    | 'events';
+  view_id?: string;
+  /** The view that `open` shows, as `view` of view.json. */
+  view?: { [key: string]: JsonValue };
+  validators?: string[];
+  /** The callback of an extension that gets the events of the view. */
+  on_event?: string;
+  /** The callbacks of an extension that Vis calls without an event. */
+  hooks?: {
+    reload: string;
+  };
+  /** The worker of an inline view reads the events itself. */
+  is_worker_listener?: boolean;
+  /** All nodes of the view in a `patch`, instead of `patch`. */
+  nodes?: { [key: string]: JsonValue }[];
+  patch?: SdkViewUpdate;
+  ending?: SdkViewClose;
+  request_id?: string;
+  errors?: { [key: string]: string };
+  submission_id?: string;
+  status?: ViewSubmissionStatus;
+  note?: string;
+  node_id?: string;
+  body?: string;
+  thread_id?: string;
+  item_id?: string;
+  anchor?: ViewAnchor;
+  watch_id?: string;
+  after?: number;
+  after_seq?: number;
+  /** How long `watch_result` and `events` wait. */
+  timeout_ms?: number;
+  /** Leave the questions of the validators out of `events`. */
+  public_only?: boolean;
 }
 
 export type DecisionPrecision = 'int8';
@@ -4409,7 +4460,16 @@ export type McpAppRpcAnswer =
     };
 
 /** Result of the app operation in `envelope`. */
-export type AppDoorAnswer = { [key: string]: JsonValue };
+export type AppDoorAnswer =
+  | SdkViewResult
+  | SdkViewReplied
+  | SdkViewMoved
+  | SdkViewValidated
+  | SdkViewArchived
+  | SdkViewEvents
+  | SdkViewWatchReply
+  | SdkViewState
+  | SdkViewStatus;
 
 /** The payload of extensions.reloaded. */
 export interface ExtensionsReloadedPayload {
@@ -5071,6 +5131,47 @@ export interface SdkViewWatchReply {
   readiness?: 'changed' | 'event' | 'closed' | 'cancelled';
   result?: ViewEnding;
 }
+
+/** An app that its owner archived. */
+export interface SdkViewArchived {
+  view_id: string;
+  is_open: boolean;
+  is_closed: boolean;
+  is_archived: boolean;
+}
+
+/** Whether the app still waits for the answer to its `validate` event. */
+export interface SdkViewValidated {
+  view_id: string;
+  is_open: boolean;
+  is_accepted: boolean;
+}
+
+/** A submission after its step. */
+export interface SdkViewMoved {
+  view_id: string;
+  is_open: boolean;
+  submission: ViewSubmission;
+  /** The number of the change. */
+  seq?: number;
+}
+
+/** A new message of a thread. */
+export interface SdkViewReplied {
+  view_id: string;
+  is_open: boolean;
+  node_id: string;
+  thread_id: string;
+  message_id: string;
+  submission?: ViewSubmission;
+  seq: number;
+}
+
+/** The moved submission, or the status of a view that is closed. */
+export type SdkViewSubmissionAnswer = SdkViewMoved | SdkViewStatus;
+
+/** The new message, or the status of a view that is closed. */
+export type SdkViewReplyAnswer = SdkViewReplied | SdkViewStatus;
 
 export interface SdkViewEvents {
   events: SdkViewEvent[];

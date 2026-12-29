@@ -2,8 +2,8 @@
 
 use serde::{Serialize, Serializer};
 use vis_contract::view::{
-    DraftEntry, LiveView, LiveViewSummary, Submission, ViewEvents, ViewOpened, ViewState,
-    ViewStatus, ViewWatchReply,
+    DraftEntry, LiveView, LiveViewSummary, ViewArchived, ViewEvents, ViewMoved, ViewOpened,
+    ViewReplied, ViewState, ViewStatus, ViewValidated, ViewWatchReply,
 };
 
 /// The answer to the owner of a view.
@@ -13,10 +13,10 @@ pub enum ViewAnswer {
     Opened(Box<ViewOpened>),
     State(Box<ViewState>),
     Status(Box<ViewStatus>),
-    Archived(Archived),
-    Verdict(Verdict),
-    Moved(Box<Moved>),
-    Replied(Box<Replied>),
+    Archived(ViewArchived),
+    Validated(ViewValidated),
+    Moved(Box<ViewMoved>),
+    Replied(Box<ViewReplied>),
     Watch(Box<ViewWatchReply>),
     Events(Box<ViewEvents>),
 }
@@ -31,50 +31,6 @@ impl From<ViewStatus> for ViewAnswer {
     fn from(status: ViewStatus) -> Self {
         Self::Status(status.into())
     }
-}
-
-/// An app that its owner archived.
-#[derive(Debug, Serialize)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is a field of the answer"
-)]
-pub struct Archived {
-    pub(super) view_id: String,
-    pub(super) is_open: bool,
-    pub(super) is_closed: bool,
-    pub(super) is_archived: bool,
-}
-
-/// Whether the app still waits for the answer to its `validate` event.
-#[derive(Debug, Serialize)]
-pub struct Verdict {
-    pub(super) view_id: String,
-    pub(super) is_open: bool,
-    pub(super) is_accepted: bool,
-}
-
-/// A submission after its step.
-#[derive(Debug, Serialize)]
-pub struct Moved {
-    pub(super) view_id: String,
-    pub(super) is_open: bool,
-    pub(super) submission: Submission,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) seq: Option<u64>,
-}
-
-/// A new message of a thread.
-#[derive(Debug, Serialize)]
-pub struct Replied {
-    pub(super) view_id: String,
-    pub(super) is_open: bool,
-    pub(super) node_id: String,
-    pub(super) thread_id: String,
-    pub(super) message_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) submission: Option<Submission>,
-    pub(super) seq: u64,
 }
 
 /// One row of a list of views.

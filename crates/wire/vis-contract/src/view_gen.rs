@@ -6121,6 +6121,18 @@ impl ThreadMessage {
     }
 }
 
+/// An app that its owner archived.
+/// `gateway.json` `/$defs/sdk_view_archived`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[expect(clippy::struct_excessive_bools, reason = "The contract has them")]
+pub struct ViewArchived {
+    /// Bounds: `minLength` 1.
+    pub view_id: String,
+    pub is_open: bool,
+    pub is_closed: bool,
+    pub is_archived: bool,
+}
+
 /// `gateway.json` `/$defs/sdk_view_close`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -6322,6 +6334,32 @@ impl ViewLog {
     }
 }
 
+/// A submission after its step.
+/// `gateway.json` `/$defs/sdk_view_moved`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ViewMoved {
+    /// Bounds: `minLength` 1.
+    pub view_id: String,
+    pub is_open: bool,
+    pub submission: Submission,
+    /// The number of the change. It is absent when the submission already had this status and note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
+}
+
+impl ViewMoved {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(view_id: String, is_open: bool, submission: Submission) -> Self {
+        Self {
+            view_id,
+            is_open,
+            submission,
+            seq: None,
+        }
+    }
+}
+
 /// `gateway.json` `/$defs/sdk_view_result`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewOpened {
@@ -6420,6 +6458,47 @@ impl ViewPicture {
     }
 }
 
+/// A new message of a thread.
+/// `gateway.json` `/$defs/sdk_view_replied`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ViewReplied {
+    /// Bounds: `minLength` 1.
+    pub view_id: String,
+    pub is_open: bool,
+    /// Bounds: `minLength` 1.
+    pub node_id: String,
+    /// Bounds: `minLength` 1.
+    pub thread_id: String,
+    /// Bounds: `minLength` 1.
+    pub message_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submission: Option<Submission>,
+    pub seq: u64,
+}
+
+impl ViewReplied {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        view_id: String,
+        is_open: bool,
+        node_id: String,
+        thread_id: String,
+        message_id: String,
+        seq: u64,
+    ) -> Self {
+        Self {
+            view_id,
+            is_open,
+            node_id,
+            thread_id,
+            message_id,
+            submission: None,
+            seq,
+        }
+    }
+}
+
 /// `gateway.json` `/$defs/sdk_view_reply`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -6506,6 +6585,16 @@ impl ViewStatus {
             result: None,
         }
     }
+}
+
+/// Whether the app still waits for the answer to its `validate` event.
+/// `gateway.json` `/$defs/sdk_view_validated`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ViewValidated {
+    /// Bounds: `minLength` 1.
+    pub view_id: String,
+    pub is_open: bool,
+    pub is_accepted: bool,
 }
 
 /// `gateway.json` `/$defs/sdk_view_validation`.

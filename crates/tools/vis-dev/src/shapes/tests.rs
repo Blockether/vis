@@ -940,7 +940,6 @@ const OPEN: &[(&str, &[&str])] = &[
             "content.json/$defs/block/oneOf/6/properties/input",
             "content.json/$defs/block/oneOf/6/properties/output",
             "extension.json/$defs/parameter/properties/default",
-            "gateway.json/$defs/app_door_answer",
             "gateway.json/$defs/client_call_result/oneOf/0/properties/result",
             "gateway.json/$defs/client_calls/properties/calls/items/properties/args/items",
             "gateway.json/$defs/client_calls/properties/calls/items/properties/kwargs",

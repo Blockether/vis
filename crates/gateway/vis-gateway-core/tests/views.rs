@@ -532,10 +532,9 @@ fn validation_delivers_one_private_answer_to_the_waiting_submit() {
         assert_eq!(event["values"]["port"], value);
         let verdict = json!({"request_id":event["request_id"],"errors":errors});
         call(&g, "POST", &verdict_path, &b, verdict.clone(), 404);
-        assert_eq!(
-            call(&g, "POST", &verdict_path, &a, verdict.clone(), 200)["is_accepted"],
-            true
-        );
+        let taken = call(&g, "POST", &verdict_path, &a, verdict.clone(), 200);
+        assert_schema("gateway", "sdk_view_validated", &taken);
+        assert_eq!(taken["is_accepted"], true);
         assert_eq!(
             call(&g, "POST", &verdict_path, &a, verdict, 200)["is_accepted"],
             false
@@ -562,6 +561,7 @@ fn validation_delivers_one_private_answer_to_the_waiting_submit() {
         json!({"submission_id":receipt["id"],"status":"delivered"}),
         200,
     );
+    assert_schema("gateway", "sdk_view_submission_answer", &delivered);
     assert_eq!(delivered["submission"]["status"], "delivered");
     let replied = call(
         &g,
@@ -571,6 +571,7 @@ fn validation_delivers_one_private_answer_to_the_waiting_submit() {
         json!({"node_id":"general","body":"Accepted.","submission_id":receipt["id"]}),
         200,
     );
+    assert_schema("gateway", "sdk_view_reply_answer", &replied);
     assert!(replied["message_id"].is_string());
     let archived = call(
         &g,
@@ -580,6 +581,7 @@ fn validation_delivers_one_private_answer_to_the_waiting_submit() {
         Value::Null,
         200,
     );
+    assert_schema("gateway", "sdk_view_archived", &archived);
     assert_eq!(archived["is_archived"], true);
     assert_eq!(
         archived,

@@ -598,14 +598,11 @@ mod tests {
             let expected = &case["expect"];
             if let Some(value) = expected.get("value") {
                 assert_eq!(result, Ok(value.clone()), "{name}");
-                // The pinned service schema describes object replies, not the null probe miss.
-                if !value.is_null() {
-                    vis_testkit::assert_schema(
-                        "extension-host",
-                        "ui_media_service",
-                        &json!({"payload":[rule,request],"result":value}),
-                    );
-                }
+                vis_testkit::assert_schema(
+                    "extension-host",
+                    "ui_media_service",
+                    &json!({"payload":[rule,request],"result":value}),
+                );
             } else if let Some(message) = expected.pointer("/error/message").and_then(Value::as_str)
             {
                 assert_eq!(result.unwrap_err(), message, "{name}");

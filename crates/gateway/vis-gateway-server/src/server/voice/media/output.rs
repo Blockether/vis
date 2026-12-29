@@ -59,7 +59,7 @@ pub(super) enum Update {
         samples: u32,
         receipt: Option<VoicePlayback>,
     },
-    Aborted(VoiceEvent),
+    Aborted(Box<VoiceEvent>),
 }
 
 pub(crate) fn speech_text(text: &str) -> bool {
@@ -182,7 +182,10 @@ impl Output {
 
     pub(super) async fn next(&mut self, port: &NativeInference, lease: &Lease) -> Result<Update> {
         if self.aborting {
-            return self.wait_abort().await.map(Update::Aborted);
+            return self
+                .wait_abort()
+                .await
+                .map(|event| Update::Aborted(event.into()));
         }
         let Some(segment) = self
             .segments

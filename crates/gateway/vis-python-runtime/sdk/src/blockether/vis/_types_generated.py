@@ -1533,7 +1533,12 @@ class SdkViewWatchReply(TypedDict):
     result: NotRequired[ViewEnding]
 
 
-AppDoorAnswer: TypeAlias = dict[str, JSONValue]
+class SdkViewValidated(TypedDict):
+    """Whether the app still waits for the answer to its `validate` event."""
+
+    view_id: str
+    is_open: bool
+    is_accepted: bool
 
 
 class SdkViewStatus(TypedDict):
@@ -1693,6 +1698,42 @@ class SdkViewState(TypedDict):
     is_open: bool
     view: NotRequired[ViewLiveView]
     result: NotRequired[ViewEnding]
+
+
+class SdkViewReplied(TypedDict):
+    """A new message of a thread."""
+
+    view_id: str
+    is_open: bool
+    node_id: str
+    thread_id: str
+    message_id: str
+    submission: NotRequired[ViewSubmission]
+    seq: int
+
+
+SdkViewReplyAnswer: TypeAlias = SdkViewReplied | SdkViewStatus
+
+
+class SdkViewMoved(TypedDict):
+    """A submission after its step."""
+
+    view_id: str
+    is_open: bool
+    submission: ViewSubmission
+    seq: NotRequired[int]
+
+
+SdkViewSubmissionAnswer: TypeAlias = SdkViewMoved | SdkViewStatus
+
+
+class SdkViewArchived(TypedDict):
+    """An app that its owner archived."""
+
+    view_id: str
+    is_open: bool
+    is_closed: bool
+    is_archived: bool
 
 
 class SdkShell(TypedDict):
@@ -2009,6 +2050,19 @@ class SdkViewResult(TypedDict):
     is_open: bool
     events_cursor: int
     view: ViewLiveView
+
+
+AppDoorAnswer: TypeAlias = (
+    SdkViewResult
+    | SdkViewReplied
+    | SdkViewMoved
+    | SdkViewValidated
+    | SdkViewArchived
+    | SdkViewEvents
+    | SdkViewWatchReply
+    | SdkViewState
+    | SdkViewStatus
+)
 
 
 class AppViewVariant1(TypedDict):
@@ -8144,11 +8198,11 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/admin/stop": "GatewayStop",
     "POST /v1/apps": "AppDoorAnswer",
     "POST /v1/apps/:view-id/actions": "ViewOutcome",
-    "POST /v1/apps/:view-id/archive": "AppDoorAnswer",
+    "POST /v1/apps/:view-id/archive": "SdkViewArchived",
     "POST /v1/apps/:view-id/close": "SdkViewStatus",
-    "POST /v1/apps/:view-id/reply": "AppDoorAnswer",
-    "POST /v1/apps/:view-id/submission": "AppDoorAnswer",
-    "POST /v1/apps/:view-id/validated": "AppDoorAnswer",
+    "POST /v1/apps/:view-id/reply": "SdkViewReplyAnswer",
+    "POST /v1/apps/:view-id/submission": "SdkViewSubmissionAnswer",
+    "POST /v1/apps/:view-id/validated": "SdkViewValidated",
     "POST /v1/apps/:view-id/watch": "SdkViewWatchReply",
     "POST /v1/attach/:stream_id": "AttachResponse",
     "POST /v1/automations": "AutomationsAutomation",
@@ -8241,11 +8295,11 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/views/:view-id/actions": "ViewOutcome",
     "POST /v1/sessions/:sid/views/input": "SdkInputCreated",
     "POST /v1/sessions/:sid/views/live": "SdkViewResult",
-    "POST /v1/sessions/:sid/views/live/:view-id/archive": "AppDoorAnswer",
+    "POST /v1/sessions/:sid/views/live/:view-id/archive": "SdkViewArchived",
     "POST /v1/sessions/:sid/views/live/:view-id/close": "SdkViewStatus",
-    "POST /v1/sessions/:sid/views/live/:view-id/reply": "AppDoorAnswer",
-    "POST /v1/sessions/:sid/views/live/:view-id/submission": "AppDoorAnswer",
-    "POST /v1/sessions/:sid/views/live/:view-id/validated": "AppDoorAnswer",
+    "POST /v1/sessions/:sid/views/live/:view-id/reply": "SdkViewReplyAnswer",
+    "POST /v1/sessions/:sid/views/live/:view-id/submission": "SdkViewSubmissionAnswer",
+    "POST /v1/sessions/:sid/views/live/:view-id/validated": "SdkViewValidated",
     "POST /v1/sessions/:sid/views/live/:view-id/watch": "SdkViewWatchReply",
     "POST /v1/sessions/:sid/voice": "VoiceJob",
     "POST /v1/sessions/:sid/voice/dictation": "DictationStart",

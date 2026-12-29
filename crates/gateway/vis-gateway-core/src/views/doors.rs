@@ -426,7 +426,9 @@ impl ViewRegistry {
             Command::Patch(patch) => self.patch(gw, &entry, patch).await?.into(),
             Command::Close(ending) => self.close(gw, &entry, ending, false).await?.into(),
             Command::Archive => ViewAnswer::Archived(self.archive(gw, &entry).await?),
-            Command::Validated(verdict) => ViewAnswer::Verdict(self.validate(gw, &entry, verdict)),
+            Command::Validated(verdict) => {
+                ViewAnswer::Validated(self.validate(gw, &entry, verdict))
+            }
             Command::Submission(step) => self.submission(gw, &entry, step).await?,
             Command::Reply(reply) => self.reply(gw, &entry, reply).await?,
             Command::Watch(watch) => ViewAnswer::Watch(self.watch(gw, entry, watch)?.into()),

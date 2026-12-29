@@ -1,19 +1,13 @@
 //! What an app tells a person about a submission: its check, its progress and a reply.
 
 use super::{
-    Entry, Reply, ViewRegistry,
-    answer::{Moved, Replied, Verdict, ViewAnswer},
-    comments::answer,
-    id, invalid_patch,
-    node::find,
-    nonblank,
-    ops::Op,
-    status,
+    Entry, Reply, ViewRegistry, answer::ViewAnswer, comments::answer, id, invalid_patch,
+    node::find, nonblank, ops::Op, status,
 };
 use crate::{ApiError, Gateway};
 use vis_contract::view::{
     LiveView, Submission, SubmissionStatus, SubmissionStep, ThreadAuthor, ThreadAuthorKind,
-    ThreadMessage, ViewValidation,
+    ThreadMessage, ViewMoved, ViewReplied, ViewValidated, ViewValidation,
 };
 
 /// The longest message of a validator.
@@ -21,7 +15,12 @@ const MESSAGE_CHARS: usize = 500;
 
 impl ViewRegistry {
     /// The answer of the app to a `validate` event.
-    pub(super) fn validate(&self, gw: &Gateway, entry: &Entry, verdict: ViewValidation) -> Verdict {
+    pub(super) fn validate(
+        &self,
+        gw: &Gateway,
+        entry: &Entry,
+        verdict: ViewValidation,
+    ) -> ViewValidated {
         let is_open = self.current(entry) && entry.is_open();
         let (is_stale, seq) = (entry.is_stale(), entry.sequence());
         let now = gw.ports().clock.monotonic_ms();
@@ -46,7 +45,7 @@ impl ViewRegistry {
         if is_accepted {
             entry.feed.signal.notify();
         }
-        Verdict {
+        ViewValidated {
             view_id: entry.id.clone(),
             is_open,
             is_accepted,
@@ -74,7 +73,7 @@ impl ViewRegistry {
         let Some(submission) = moved else {
             return Ok(status(entry).into());
         };
-        let moved = Moved {
+        let moved = ViewMoved {
             view_id: entry.id.clone(),
             is_open: true,
             submission,
@@ -114,7 +113,7 @@ impl ViewRegistry {
         let Some(seq) = self.edit(gw, entry, make).await? else {
             return Ok(status(entry).into());
         };
-        let replied = Replied {
+        let replied = ViewReplied {
             view_id: entry.id.clone(),
             is_open: true,
             node_id: reply.node_id,

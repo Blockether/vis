@@ -45,7 +45,6 @@ use crate::{
     ApiError, Gateway, events::ViewReader, ports::Clock, services::ApiFuture, signal::Signal,
     store::Store,
 };
-use answer::Archived;
 pub(crate) use answer::Listed;
 use delivery::{Desk, Reader};
 use ops::Op;
@@ -65,9 +64,9 @@ use vis_contract::{
     event::{self, Payload, ViewClosed, ViewClosedLive, ViewPatched, ViewPatchedKind},
     nullable::Nullable,
     view::{
-        ClientOp, Component, LivePatch, LiveResult, LiveView, Placement, Submission, ViewEnding,
-        ViewEvent, ViewEventKind, ViewEvents, ViewOpened, ViewPicture, ViewReadiness, ViewState,
-        ViewStatus, ViewWatch, ViewWatchReply,
+        ClientOp, Component, LivePatch, LiveResult, LiveView, Placement, Submission, ViewArchived,
+        ViewEnding, ViewEvent, ViewEventKind, ViewEvents, ViewOpened, ViewPicture, ViewReadiness,
+        ViewState, ViewStatus, ViewWatch, ViewWatchReply,
     },
 };
 
@@ -1119,7 +1118,7 @@ impl ViewRegistry {
         })
     }
 
-    fn archive<'a>(&'a self, gw: &'a Gateway, entry: &'a Entry) -> ApiFuture<'a, Archived> {
+    fn archive<'a>(&'a self, gw: &'a Gateway, entry: &'a Entry) -> ApiFuture<'a, ViewArchived> {
         Box::pin(async move {
             if !entry.is_app() {
                 return Err(invalid_patch("archive is only for an app"));
@@ -1132,7 +1131,7 @@ impl ViewRegistry {
                 save(&*gw.services().store, &row)
             };
             saved.await?;
-            Ok(Archived {
+            Ok(ViewArchived {
                 view_id: entry.id.clone(),
                 is_open: false,
                 is_closed: true,

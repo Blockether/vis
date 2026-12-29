@@ -329,6 +329,25 @@
         "stream"
       ]
     },
+    "gateway_headers": {
+      "description": "The headers of a gateway answer that a worker gets.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "content-type": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "cache-control": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "last-event-id": {
+          "type": "string",
+          "maxLength": 512
+        }
+      }
+    },
     "gateway_stream_open_result": {
       "type": "object",
       "additionalProperties": false,
@@ -342,22 +361,7 @@
           "maximum": 599
         },
         "headers": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "content-type": {
-              "type": "string",
-              "maxLength": 512
-            },
-            "cache-control": {
-              "type": "string",
-              "maxLength": 512
-            },
-            "last-event-id": {
-              "type": "string",
-              "maxLength": 512
-            }
-          }
+          "$ref": "#/$defs/gateway_headers"
         }
       },
       "required": [

@@ -169,10 +169,6 @@ class Host(Protocol):
         """Run one active session tool by the name `py3` calls."""
         ...
 
-    def read_session(self, target: Mapping[str, Any]) -> Mapping[str, Any]:
-        """Read one session view as the sandbox `read_session` does."""
-        ...
-
     def attach(self, options: Mapping[str, Any]) -> str:
         """Store one artifact of the running block. Return its descriptor as JSON."""
         ...

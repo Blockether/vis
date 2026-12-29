@@ -226,7 +226,7 @@
           "sdk_owner": true,
           "tag": "mutation",
           "request_schema": "sdk_view_validation",
-          "response_schema": "app_door_answer",
+          "response_schema": "sdk_view_validated",
           "summary": "Answer a live view validation request",
           "description": "Send the owner’s validation result to a waiting submission on a live view. The reply can give an error message for each input in the request, up to 500 characters per message. A late or repeated reply does not change the result.",
           "section": "Views",
@@ -293,7 +293,7 @@
           "extension": "background",
           "sdk_owner": true,
           "tag": "mutation",
-          "response_schema": "app_door_answer",
+          "response_schema": "sdk_view_reply_answer",
           "request_schema": "sdk_view_reply",
           "summary": "Reply in a live view thread",
           "description": "Post a reply in a thread on an open live view. A reply with a diff anchor can start a thread instead. A reply that names a submission can move it to `answered`. The update publishes `view.patch`.",
@@ -316,7 +316,7 @@
           "extension": "background",
           "sdk_owner": true,
           "tag": "mutation",
-          "response_schema": "app_door_answer",
+          "response_schema": "sdk_view_submission_answer",
           "request_schema": "sdk_view_submission",
           "summary": "Update a live view submission",
           "description": "Set the status of a submission on an open live view and give it an optional note. A status change updates the view and publishes `view.patch`.",
@@ -339,7 +339,7 @@
           "extension": "background",
           "sdk_owner": true,
           "tag": "mutation",
-          "response_schema": "app_door_answer",
+          "response_schema": "sdk_view_archived",
           "summary": "Archive a live view",
           "description": "Archive a live view and close it if it is open. Closing it publishes `view.close`; the archive moves the view out of the default list and prevents further operator actions.",
           "section": "Views",
@@ -406,7 +406,7 @@
           "extension": "background",
           "sdk_owner": true,
           "tag": "mutation",
-          "response_schema": "app_door_answer",
+          "response_schema": "sdk_view_reply_answer",
           "request_schema": "sdk_view_reply",
           "summary": "Reply in a global app thread",
           "description": "Post a reply in a thread on an open global app. A reply with a diff anchor can start a thread instead. A reply that names a submission can move it to `answered`. The update publishes `view.patch`.",
@@ -429,7 +429,7 @@
           "extension": "background",
           "sdk_owner": true,
           "tag": "mutation",
-          "response_schema": "app_door_answer",
+          "response_schema": "sdk_view_submission_answer",
           "request_schema": "sdk_view_submission",
           "summary": "Update a global app submission",
           "description": "Set the status of a submission on an open global app and give it an optional note. A status change updates the view and publishes `view.patch`.",
@@ -452,7 +452,7 @@
           "extension": "background",
           "sdk_owner": true,
           "tag": "mutation",
-          "response_schema": "app_door_answer",
+          "response_schema": "sdk_view_archived",
           "summary": "Archive a global app",
           "description": "Archive a global app and close it if it is open. Closing it publishes `view.close`; the archive moves the view out of the default list and prevents further operator actions.",
           "section": "Apps",
@@ -614,7 +614,7 @@
           "sdk_owner": true,
           "tag": "mutation",
           "request_schema": "sdk_view_validation",
-          "response_schema": "app_door_answer",
+          "response_schema": "sdk_view_validated",
           "summary": "Answer a global app validation request",
           "description": "Send the owner’s validation result to a waiting submission on a global app. The reply can give an error message for each input in the request, up to 500 characters per message. A late or repeated reply does not change the result.",
           "section": "Apps",
@@ -11714,12 +11714,142 @@
           "type": "string"
         },
         "envelope": {
-          "type": "object"
+          "$ref": "#/$defs/app_envelope"
         }
       },
       "required": [
         "envelope"
       ]
+    },
+    "app_envelope": {
+      "description": "One operation of the owner of a view. `op` tells which fields it reads. The gateway ignores the others.",
+      "type": "object",
+      "properties": {
+        "op": {
+          "description": "The gateway app door opens a view without `op`.",
+          "enum": [
+            "open",
+            "state",
+            "patch",
+            "close",
+            "archive",
+            "validated",
+            "submission",
+            "reply",
+            "watch",
+            "watch_result",
+            "unwatch",
+            "events"
+          ]
+        },
+        "view_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "view": {
+          "description": "The view that `open` shows, as `view` of view.json. The gateway checks it and names what is wrong.",
+          "type": "object"
+        },
+        "validators": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "on_event": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The callback of an extension that gets the events of the view."
+        },
+        "hooks": {
+          "description": "The callbacks of an extension that Vis calls without an event.",
+          "type": "object",
+          "properties": {
+            "reload": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "reload"
+          ]
+        },
+        "is_worker_listener": {
+          "type": "boolean",
+          "description": "The worker of an inline view reads the events itself."
+        },
+        "nodes": {
+          "description": "All nodes of the view in a `patch`, instead of `patch`. Each one is a node of view.json.",
+          "type": "array",
+          "items": {
+            "description": "A node of view.json. The gateway checks it and names what is wrong.",
+            "type": "object"
+          }
+        },
+        "patch": {
+          "$ref": "#/$defs/sdk_view_update"
+        },
+        "ending": {
+          "$ref": "#/$defs/sdk_view_close"
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "errors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "submission_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "view.json#/$defs/submission_status"
+        },
+        "note": {
+          "type": "string"
+        },
+        "node_id": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "item_id": {
+          "type": "string"
+        },
+        "anchor": {
+          "$ref": "view.json#/$defs/anchor"
+        },
+        "watch_id": {
+          "type": "string"
+        },
+        "after": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "after_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How long `watch_result` and `events` wait."
+        },
+        "public_only": {
+          "type": "boolean",
+          "description": "Leave the questions of the validators out of `events`."
+        }
+      }
     },
     "decision_precision": {
       "type": "string",
@@ -24612,8 +24742,36 @@
       ]
     },
     "app_door_answer": {
-      "description": "Result of the app operation in `envelope`. The operation determines the response fields.",
-      "type": "object"
+      "description": "Result of the app operation in `envelope`. The operation determines which one comes.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/sdk_view_result"
+        },
+        {
+          "$ref": "#/$defs/sdk_view_replied"
+        },
+        {
+          "$ref": "#/$defs/sdk_view_moved"
+        },
+        {
+          "$ref": "#/$defs/sdk_view_validated"
+        },
+        {
+          "$ref": "#/$defs/sdk_view_archived"
+        },
+        {
+          "$ref": "#/$defs/sdk_view_events"
+        },
+        {
+          "$ref": "#/$defs/sdk_view_watch_reply"
+        },
+        {
+          "$ref": "#/$defs/sdk_view_state"
+        },
+        {
+          "$ref": "#/$defs/sdk_view_status"
+        }
+      ]
     },
     "extensions_reloaded_payload": {
       "type": "object",
@@ -26887,6 +27045,144 @@
           "$ref": "#/$defs/view_ending"
         }
       }
+    },
+    "sdk_view_archived": {
+      "description": "An app that its owner archived.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "view_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "is_open": {
+          "type": "boolean"
+        },
+        "is_closed": {
+          "type": "boolean"
+        },
+        "is_archived": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "view_id",
+        "is_open",
+        "is_closed",
+        "is_archived"
+      ]
+    },
+    "sdk_view_validated": {
+      "description": "Whether the app still waits for the answer to its `validate` event.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "view_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "is_open": {
+          "type": "boolean"
+        },
+        "is_accepted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "view_id",
+        "is_open",
+        "is_accepted"
+      ]
+    },
+    "sdk_view_moved": {
+      "description": "A submission after its step.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "view_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "is_open": {
+          "type": "boolean"
+        },
+        "submission": {
+          "$ref": "view.json#/$defs/submission"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of the change. It is absent when the submission already had this status and note."
+        }
+      },
+      "required": [
+        "view_id",
+        "is_open",
+        "submission"
+      ]
+    },
+    "sdk_view_replied": {
+      "description": "A new message of a thread.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "view_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "is_open": {
+          "type": "boolean"
+        },
+        "node_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "thread_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "submission": {
+          "$ref": "view.json#/$defs/submission"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "view_id",
+        "is_open",
+        "node_id",
+        "thread_id",
+        "message_id",
+        "seq"
+      ]
+    },
+    "sdk_view_submission_answer": {
+      "description": "The moved submission, or the status of a view that is closed.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/sdk_view_moved"
+        },
+        {
+          "$ref": "#/$defs/sdk_view_status"
+        }
+      ]
+    },
+    "sdk_view_reply_answer": {
+      "description": "The new message, or the status of a view that is closed.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/sdk_view_replied"
+        },
+        {
+          "$ref": "#/$defs/sdk_view_status"
+        }
+      ]
     },
     "sdk_view_events": {
       "type": "object",
