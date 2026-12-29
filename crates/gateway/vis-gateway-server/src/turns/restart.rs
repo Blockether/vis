@@ -1,7 +1,7 @@
 //! Drain the host and resume its stored model turns after restart.
 
 use super::*;
-use crate::discovery::pid_alive;
+use crate::discovery::has_live_owner;
 use crate::store::{restart::Replay, turns::stored_step};
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
@@ -169,9 +169,7 @@ impl NativeTurns {
     async fn load_saved(&self) -> Result<Vec<PendingTurn>, ApiError> {
         let saved = self.0.store.pending_turns().await?;
         let mut turns = saved.turns;
-        let is_foreign = |row: &PendingTurn| {
-            row.owner != self.0.owner && row.owner.owner_pid.is_some_and(pid_alive)
-        };
+        let is_foreign = |row: &PendingTurn| row.owner != self.0.owner && has_live_owner(row.owner);
         let live_foreign: BTreeSet<_> = turns
             .iter()
             .filter(|row| is_foreign(row))

@@ -11,6 +11,7 @@ use std::{
 };
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
 use vis_gateway_core::ports::Random;
+use vis_store::PendingOwner;
 
 fn parent(path: &Path) -> &Path {
     path.parent()
@@ -275,6 +276,19 @@ pub(crate) fn owner_alive(pid: i64, started_at: Option<i64>) -> bool {
         }
 }
 
+/// Whether another gateway still has the work that `owner` saved. The system can give the ID of
+/// a gateway that ended to a new process, after a boot or in a container also to this one. An
+/// owner saves after its start, so a process that started later is not it.
+pub(crate) fn has_live_owner(owner: PendingOwner) -> bool {
+    // Linux gives the time of the boot in whole seconds.
+    const INEXACT: i64 = 2_000;
+    owner.owner_pid.is_some_and(|pid| {
+        let times = owner.owner_started_at.zip(pid_started_ms(pid));
+        let is_newer = |(saved, started): (i64, i64)| started > saved.saturating_add(INEXACT);
+        pid != i64::from(std::process::id()) && pid_alive(pid) && !times.is_some_and(is_newer)
+    })
+}
+
 #[cfg(not(any(unix, windows)))]
 compile_error!("This platform does not provide native gateway process observation");
 
@@ -419,6 +433,28 @@ fn endpoint_listening(entry: &Entry) -> bool {
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod owner_tests {
     use super::*;
+
+    #[test]
+    fn a_process_that_started_after_the_work_was_saved_has_no_work() {
+        let mut other = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let pid = i64::from(other.id());
+        let started = pid_started_ms(pid).expect("start time of a child");
+        let owner = |pid, saved| PendingOwner {
+            owner_pid: Some(pid),
+            owner_started_at: saved,
+        };
+        let found = [Some(started + 100), None, Some(started - 60_000)]
+            .map(|saved| has_live_owner(owner(pid, saved)));
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(found, [true, true, false]);
+        assert!(!has_live_owner(owner(pid, None)));
+        let own = i64::from(std::process::id());
+        assert!(!has_live_owner(owner(own, Some(i64::MAX))));
+    }
 
     #[test]
     fn a_reused_process_id_is_not_the_owner() {

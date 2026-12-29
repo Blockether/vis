@@ -1,7 +1,7 @@
 //! Durable launch data and settled model input for native turn recovery.
 
 use super::*;
-use crate::discovery::pid_alive;
+use crate::discovery::has_live_owner;
 use serde::{Deserialize, Serialize};
 use vis_engine::{driver::Run, queue::Turn, transcript::Step};
 use vis_gateway_core::turns::Submission;
@@ -250,14 +250,18 @@ impl NativeStore {
     /// Give the pending turns to a process that is gone, as after a real restart.
     #[cfg(test)]
     pub(crate) fn disown_pending_turns(&self) -> StoreFuture<'_, ()> {
-        self.call(|w| {
-            let gone = db::PendingOwner {
-                owner_pid: Some(4_000_000),
-                owner_started_at: None,
-            };
+        self.give_pending_turns(db::PendingOwner {
+            owner_pid: Some(4_000_000),
+            owner_started_at: None,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn give_pending_turns(&self, owner: db::PendingOwner) -> StoreFuture<'_, ()> {
+        self.call(move |w| {
             for row in w.db.list_pending_turns()?.turns {
                 if let Some(state) = w.db.turn_states(&row.turn_id)?.pop() {
-                    w.db.swap_parked_run(&row, &state.state_id, gone, &row.payload)?;
+                    w.db.swap_parked_run(&row, &state.state_id, owner, &row.payload)?;
                 }
             }
             Ok(())
@@ -271,7 +275,7 @@ impl NativeStore {
         cutoff: Option<u64>,
     ) -> StoreFuture<'_, Option<Recovered>> {
         self.call(move |w| {
-            if row.owner.owner_pid.is_some_and(pid_alive) {
+            if has_live_owner(row.owner) {
                 return Ok(None);
             };
             let tid = &row.turn_id;

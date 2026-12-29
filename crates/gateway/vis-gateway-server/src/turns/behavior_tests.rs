@@ -3682,6 +3682,35 @@ fn a_command_waits_behind_the_turn_that_goes_on_after_the_login_shell() {
 }
 
 #[test]
+fn a_cut_turn_goes_on_in_a_gateway_with_the_same_process_id() {
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        script.hold("Never.");
+        script.reply("Done.");
+        let factories = || Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let h = Harness::start(&home, factories(), "{}").await;
+        let sid = h.session(Some("Container")).await;
+        h.submit(&sid, json!({"request":"work"})).await;
+        h.until(async || script.calls.lock().len() == 1).await;
+        h.stop().await;
+        let h = Harness::start(&home, factories(), "{}").await;
+        // In a container each gateway has the same process ID.
+        let owner = vis_store::PendingOwner {
+            owner_pid: Some(i64::from(std::process::id())),
+            owner_started_at: Some(1),
+        };
+        h.store.give_pending_turns(owner).await.unwrap();
+        Turns::restore(&h.turns).await.unwrap();
+        h.until(async || script.calls.lock().len() == 2).await;
+        h.stop().await;
+    });
+}
+
+#[test]
 fn a_queued_turn_keeps_numbers_above_i64() {
     run(async {
         let home = Home::new();
