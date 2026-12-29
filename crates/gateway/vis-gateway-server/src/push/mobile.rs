@@ -63,8 +63,8 @@ pub(super) fn jwt(
 ) -> Option<String> {
     let mut input = format!(
         "{}.{}",
-        url64(&serde_json::to_vec(header).ok()?),
-        url64(&serde_json::to_vec(claims).ok()?)
+        url64(&vis_codec::json::to_vec(header).ok()?),
+        url64(&vis_codec::json::to_vec(claims).ok()?)
     );
     let data = input.as_bytes();
     let encoded = match key {

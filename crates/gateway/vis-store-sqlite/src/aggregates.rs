@@ -40,7 +40,7 @@ pub(crate) fn put(db: &Connection, input: &NewAggregate<'_>) -> Result<()> {
     if owner.trim().is_empty() {
         return Err(Error::Invalid("extension-aggregate/missing-extension-id"));
     }
-    let index = input.index.as_ref().map(serde_json::to_string);
+    let index = input.index.as_ref().map(vis_codec::json::to_string);
     crate::execute_cached(
         db,
         PUT,

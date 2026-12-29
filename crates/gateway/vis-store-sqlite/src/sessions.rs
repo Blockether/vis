@@ -271,7 +271,7 @@ impl SessionStore for SqliteStore {
         let origin = input
             .origin
             .as_ref()
-            .map(serde_json::to_string)
+            .map(vis_codec::json::to_string)
             .transpose()?;
         self.write(|db| {
             let id = input.id.clone().map_or_else(|| new_id(db), Ok)?;
@@ -321,7 +321,7 @@ impl SessionStore for SqliteStore {
     }
 
     fn sessions_known(&self, ids: &[String]) -> vis_store::Result<BTreeSet<String>> {
-        let ids = serde_json::to_string(ids)?;
+        let ids = vis_codec::json::to_string(ids)?;
         self.read(|db| {
             Ok(rows(
                 db,
@@ -415,7 +415,7 @@ impl SessionStore for SqliteStore {
 
     fn session_delete_scope(&self, roots: &[String]) -> vis_store::Result<Vec<String>> {
         self.read(|db| {
-            let roots = serde_json::to_string(roots)?;
+            let roots = vis_codec::json::to_string(roots)?;
             rows(db, sql::SESSION_DELETE_SCOPE, [roots], |r| r.get(0))
         })
     }
@@ -483,8 +483,8 @@ impl SessionStore for SqliteStore {
         goal: &SessionGoal,
         ended: Option<&SessionGoal>,
     ) -> vis_store::Result<bool> {
-        let goal = serde_json::to_string(goal)?;
-        let ended = ended.map(serde_json::to_string).transpose()?;
+        let goal = vis_codec::json::to_string(goal)?;
+        let ended = ended.map(vis_codec::json::to_string).transpose()?;
         self.write_session_metadata(id, |db| {
             let saved = crate::execute_cached(db, "UPDATE session_soul SET goal=?3 WHERE id=?1 AND coalesce(json_extract(goal,'$.revision'),0)=?2", params![id,revision,goal])? > 0;
             if saved && ended.is_some() {

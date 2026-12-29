@@ -198,7 +198,7 @@ fn count(items: usize) -> u64 {
 }
 
 async fn send_text(io: &mut (impl AsyncWrite + Unpin), text: &DictationText) -> io::Result<()> {
-    socket::send(io, 1, &serde_json::to_vec(text)?).await
+    socket::send(io, 1, &vis_codec::json::to_vec(text)?).await
 }
 
 pub(super) async fn run(

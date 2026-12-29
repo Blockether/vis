@@ -313,7 +313,7 @@ impl SqliteStore {
             let mut known = BTreeMap::new();
             let mut found = BTreeMap::new();
             for batch in ids.chunks(500) {
-                let batch = serde_json::to_string(batch)?;
+                let batch = vis_codec::json::to_string(batch)?;
                 BY_ID.each(db, params![options.request_health, batch], |mut step| {
                     add_roots(db, &mut known, &mut step)?;
                     found.insert(step.id.clone(), step);
@@ -364,7 +364,7 @@ pub(crate) fn turns_iterations_on(
         ids.iter().map(|id| (id.clone(), Vec::new())).collect();
     let mut known = BTreeMap::new();
     for batch in ids.chunks(500) {
-        let requested = serde_json::to_string(batch)?;
+        let requested = vis_codec::json::to_string(batch)?;
         let params = params![options.request_health, requested, newest];
         OF_TURNS.each(db, params, |(turn, mut step)| {
             let group = found.entry(turn).or_default();
@@ -406,7 +406,7 @@ pub(crate) fn replay_iterations_on(
 ) -> Result<BTreeMap<String, Vec<ReplayIteration>>> {
     let mut found = crate::steps::unfinished_on(db, ids)?;
     for batch in ids.chunks(500) {
-        let requested = serde_json::to_string(batch)?;
+        let requested = vis_codec::json::to_string(batch)?;
         REPLAY_OF_TURNS.group(db, [requested], &mut found)?;
     }
     Ok(in_order(found))
@@ -444,7 +444,7 @@ pub(crate) fn delivered_input_on(
         step.assistant_prose = None;
     }
     for batch in ids.chunks(500) {
-        let requested = serde_json::to_string(batch)?;
+        let requested = vis_codec::json::to_string(batch)?;
         DELIVERED_OF_TURNS.group(db, [requested], &mut found)?;
     }
     Ok(in_order(found))
@@ -580,7 +580,7 @@ impl IterationStore for SqliteStore {
         if ids.is_empty() {
             return Ok(result);
         }
-        let ids = serde_json::to_string(ids)?;
+        let ids = vis_codec::json::to_string(ids)?;
         self.read(|db| {
             USAGE_OF_TURNS.group(db, [ids], &mut result)?;
             Ok(result)
@@ -617,7 +617,7 @@ impl IterationStore for SqliteStore {
                      FROM session_turn_state s JOIN session_turn_iteration i ON i.session_turn_state_id=s.id
                      WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id)
                      GROUP BY s.session_turn_soul_id",
-                    [serde_json::to_string(batch)?],
+                    [vis_codec::json::to_string(batch)?],
                     |r| Ok((r.get::<_, String>(0)?, BlockCounts { blocks: r.get(1)?, failed: r.get(2)? })),
                 )?;
                 found.extend(counted);
@@ -634,7 +634,7 @@ impl IterationStore for SqliteStore {
             let mut found: BTreeMap<String, Vec<IterationMeta>> =
                 ids.iter().map(|id| (id.clone(), Vec::new())).collect();
             for batch in ids.chunks(500) {
-                META_OF_TURNS.each(db, [serde_json::to_string(batch)?], |(turn, step)| {
+                META_OF_TURNS.each(db, [vis_codec::json::to_string(batch)?], |(turn, step)| {
                     let group = found.entry(turn).or_default();
                     if group
                         .last()

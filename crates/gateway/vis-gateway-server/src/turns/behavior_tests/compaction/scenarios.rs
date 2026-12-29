@@ -42,7 +42,7 @@ pub(super) fn check_pairs(request: &CanonicalRequest) -> usize {
 }
 
 pub(super) fn score(request: &CanonicalRequest, facts: &[&str], mut row: Value) {
-    let text = serde_json::to_string(&request.messages).unwrap();
+    let text = vis_codec::json::to_string(&request.messages).unwrap();
     let missing: Vec<_> = facts.iter().filter(|fact| !text.contains(**fact)).collect();
     row["facts_retained"] = json!(facts.len() - missing.len());
     row["facts_required"] = json!(facts.len());
@@ -226,7 +226,7 @@ fn paired_fold_scenarios() {
                     json!({"case":format!("{case:?}"),"seed":seed,"summaries":expected}),
                 );
                 assert!(estimate_input(request) < LIMIT as u64);
-                let text = serde_json::to_string(&request.messages).unwrap();
+                let text = vis_codec::json::to_string(&request.messages).unwrap();
                 if expected > 0 && !matches!(case, Case::Concise | Case::Micro229) {
                     assert!(!text.contains("Superseded: 5000"));
                 }

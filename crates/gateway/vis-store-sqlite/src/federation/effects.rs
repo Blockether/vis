@@ -72,7 +72,7 @@ impl Spool {
         {
             return Err(invalid());
         }
-        let bytes = serde_json::to_vec(request)?;
+        let bytes = vis_codec::json::to_vec(request)?;
         if bytes.len() > 65536 {
             return Err(invalid());
         }

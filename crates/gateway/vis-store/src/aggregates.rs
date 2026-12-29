@@ -63,7 +63,7 @@ impl AggregateKey {
 /// The JSON text of a key that is a text. JSON lets the two line separators be, but the rows have
 /// an escape for them.
 pub fn stored_key(text: &str) -> Result<String> {
-    let stored = serde_json::to_string(text)?;
+    let stored = vis_codec::json::to_string(text)?;
     if stored.contains(['\u{2028}', '\u{2029}']) {
         let stored = stored.replace('\u{2028}', "\\u2028");
         return Ok(stored.replace('\u{2029}', "\\u2029"));
@@ -111,7 +111,7 @@ impl<'a> NewAggregate<'a> {
             kind: AggregateKind::State(extension),
             key: AggregateKey::Text(key),
             index: None,
-            content: Some(serde_json::to_string(&Ordered(value))?),
+            content: Some(vis_codec::json::to_string(&Ordered(value))?),
             session: None,
             turn_state: None,
         })

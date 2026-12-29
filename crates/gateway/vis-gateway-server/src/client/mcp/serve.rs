@@ -362,7 +362,7 @@ impl Server<'_> {
     }
 
     fn post(&mut self, path: &str, body: &impl Serialize, timeout: Duration) -> io::Result<Reply> {
-        let bytes = Bytes::from(serde_json::to_vec(body)?);
+        let bytes = Bytes::from(vis_codec::json::to_vec(body)?);
         self.endpoint()?.exchange(
             Method::POST,
             path,
@@ -473,7 +473,7 @@ impl Server<'_> {
                 contents: [Content {
                     uri,
                     mime_type: "application/json",
-                    text: serde_json::to_string(&news)?,
+                    text: vis_codec::json::to_string(&news)?,
                 }],
             }));
         }
@@ -650,7 +650,7 @@ pub(in crate::client) fn run(globals: &Globals, args: &Arguments) -> io::Result<
         }
         log(&format!("<- {line}"));
         if let Some(reply) = server.answer(&line) {
-            let text = serde_json::to_string(&reply)?;
+            let text = vis_codec::json::to_string(&reply)?;
             log(&format!("-> {text}"));
             let mut out = io::stdout().lock();
             writeln!(out, "{text}")?;

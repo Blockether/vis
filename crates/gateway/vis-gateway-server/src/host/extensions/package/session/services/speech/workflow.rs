@@ -151,7 +151,7 @@ fn upload(opts: &Options) -> Result<(Vec<u8>, &'static str)> {
 }
 
 fn json_body(value: &impl Serialize) -> Result<(Vec<u8>, &'static str)> {
-    serde_json::to_vec(value)
+    vis_codec::json::to_vec(value)
         .map(|bytes| (bytes, "application/json"))
         .map_err(|_| Failure::new("Cannot write the speech request."))
 }

@@ -327,7 +327,7 @@ pub fn usage_request(provider: &str, site: Site, token: &str) -> Option<HttpRequ
             cornerstone,
         },
     };
-    let params = serde_json::to_string(&params).ok()?;
+    let params = vis_codec::json::to_string(&params).ok()?;
     let mut url = format!(
         "https://{}/cli/api.json?action={}&product=sfm_bailian&api=",
         site.console_gateway(),

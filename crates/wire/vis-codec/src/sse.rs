@@ -1,11 +1,8 @@
 //! Gateway SSE frames and an incremental EventSource parser.
 
+use crate::json;
 use serde::Serialize;
-use std::{
-    fmt,
-    io::{self, Write},
-    sync::Arc,
-};
+use std::{fmt, io::Write as _, sync::Arc};
 
 mod limits_gen;
 
@@ -32,22 +29,6 @@ impl fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
-#[derive(Default)]
-struct Bounded(Vec<u8>);
-
-impl Write for Bounded {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.0.len().saturating_add(bytes.len()) > MAX_FRAME_BYTES {
-            return Err(io::ErrorKind::FileTooLarge.into());
-        }
-        self.0.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 /// Encode one event with `body` as its JSON. The limit includes the id, the name and the final
 /// empty line, before compression.
 pub fn encode_json(
@@ -55,17 +36,20 @@ pub fn encode_json(
     id: Option<u64>,
     body: &(impl Serialize + ?Sized),
 ) -> Result<Vec<u8>, Error> {
-    let write = || -> io::Result<Vec<u8>> {
-        let mut out = Bounded::default();
-        if let Some(id) = id {
-            writeln!(out, "id: {id}")?;
-        }
-        write!(out, "event: {event}\ndata: ")?;
-        serde_json::to_writer(&mut out, body)?;
-        out.write_all(b"\n\n")?;
-        Ok(out.0)
-    };
-    write().map_err(|_| Error::FrameTooLarge)
+    let mut out = Vec::with_capacity(256);
+    if let Some(id) = id {
+        // A vector takes all bytes.
+        drop(writeln!(out, "id: {id}"));
+    }
+    for part in ["event: ", event, "\ndata: "] {
+        out.extend_from_slice(part.as_bytes());
+    }
+    json::append(&mut out, body).map_err(|_| Error::FrameTooLarge)?;
+    out.extend_from_slice(b"\n\n");
+    if out.len() > MAX_FRAME_BYTES {
+        return Err(Error::FrameTooLarge);
+    }
+    Ok(out)
 }
 
 /// Render current job state. If it does not fit, emit its id and repair flag,

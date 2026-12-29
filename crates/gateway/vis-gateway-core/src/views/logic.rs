@@ -38,7 +38,7 @@ pub(super) fn check(state: Option<&Value>, nodes: &[Value]) -> Result<(), String
     let state = match state {
         None | Some(Value::Null) => &empty,
         Some(state @ Value::Object(_)) => {
-            let size = serde_json::to_vec(state).map_or(usize::MAX, |b| b.len());
+            let size = vis_codec::json::to_vec(state).map_or(usize::MAX, |b| b.len());
             if size > limits::STATE_BYTES {
                 return Err(format!(
                     "the view state has {size} bytes; at most {} fit",

@@ -106,7 +106,7 @@ impl SecretStore for SqliteStore {
         let (key_id, sealed) = self.cipher()?.seal(&row.value)?;
         let hosts = match &row.hosts {
             None => None,
-            Some(hosts) => Some(serde_json::to_string(hosts)?),
+            Some(hosts) => Some(vis_codec::json::to_string(hosts)?),
         };
         self.write(|db| {
             execute_cached(

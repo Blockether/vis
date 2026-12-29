@@ -1153,7 +1153,7 @@ ext.expose(greet, name="greet")
         },
     );
     async fn call(g: &Gateway, method: &str, path: &str, lease: &str, body: Value) -> (u16, Value) {
-        let mut req = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
+        let mut req = Request::new(method, path).with_body(vis_codec::json::to_vec(&body).unwrap());
         req.headers
             .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
         req.headers

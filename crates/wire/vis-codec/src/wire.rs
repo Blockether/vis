@@ -1,111 +1,28 @@
 //! Vis wire JSON dialects. Plain JSON objects keep their supplied order.
 
+use crate::json::{self, Style};
 use serde::{Serialize, Serializer};
-use serde_json::{Map, Value, ser::Formatter};
-use std::{
-    borrow::Borrow,
-    cmp::Ordering,
-    fmt::{self, Write},
-    io,
-};
-
-/// Counts the bytes of a text that nobody needs.
-struct Count(usize);
-
-impl io::Write for Count {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 = self.0.saturating_add(bytes.len());
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
+use serde_json::{Map, Value};
+use std::{borrow::Borrow, cmp::Ordering};
 
 /// The bytes of the JSON text of `value`, without the text itself.
 pub fn json_len(value: &(impl Serialize + ?Sized)) -> usize {
-    let mut count = Count(0);
-    serde_json::to_writer(&mut count, value).map_or(usize::MAX, |()| count.0)
+    json::length(value, Style::Plain)
 }
 
 /// The bytes of the canonical JSON text of `value`, without the text itself.
 pub fn canonical_json_len(value: &(impl Serialize + ?Sized)) -> usize {
-    let mut count = Count(0);
-    write_canonical(&mut count, value).map_or(usize::MAX, |()| count.0)
+    json::length(value, Style::Canonical)
 }
 
-/// The canonical JSON text of `value`. The keys keep their names and their order.
+/// The canonical JSON text of `value`: ASCII only, `/` with an escape, and floating values as
+/// `wire_double` has them. The keys keep their names and their order.
 #[expect(
     clippy::expect_used,
-    reason = "as `json!`: only a type that is no JSON fails, and the text is ASCII"
+    reason = "as `json!`: only a type that is no JSON fails"
 )]
 pub fn canonical_json_str(value: &(impl Serialize + ?Sized)) -> String {
-    let mut text = Vec::with_capacity(128);
-    write_canonical(&mut text, value).expect("the value is JSON");
-    String::from_utf8(text).expect("the text is ASCII")
-}
-
-fn write_canonical(
-    out: &mut impl io::Write,
-    value: &(impl Serialize + ?Sized),
-) -> serde_json::Result<()> {
-    value.serialize(&mut serde_json::Serializer::with_formatter(out, Canonical))
-}
-
-/// The wire style: ASCII only, `/` with an escape, and floating values as `wire_double` has them.
-struct Canonical;
-
-impl Formatter for Canonical {
-    fn write_f32<W: io::Write + ?Sized>(&mut self, out: &mut W, value: f32) -> io::Result<()> {
-        // The shortest text of the narrow value, not the digits of its binary64 form.
-        let wide = value.to_string().parse().unwrap_or(f64::from(value));
-        self.write_f64(out, wide)
-    }
-
-    fn write_f64<W: io::Write + ?Sized>(&mut self, out: &mut W, value: f64) -> io::Result<()> {
-        out.write_all(wire_double(value).as_bytes())
-    }
-
-    fn write_number_str<W: io::Write + ?Sized>(
-        &mut self,
-        out: &mut W,
-        text: &str,
-    ) -> io::Result<()> {
-        // Preserve arbitrary precision integers. Format binary64 decimals in the wire style;
-        // an out-of-range JSON decimal retains its exact text.
-        if text.contains(['.', 'e', 'E'])
-            && let Some(value) = text.parse().ok().filter(|value: &f64| value.is_finite())
-        {
-            return self.write_f64(out, value);
-        }
-        out.write_all(text.as_bytes())
-    }
-
-    fn write_string_fragment<W: io::Write + ?Sized>(
-        &mut self,
-        out: &mut W,
-        text: &str,
-    ) -> io::Result<()> {
-        write_escaped(&mut Text(out), text).map_err(io::Error::other)
-    }
-
-    fn write_raw_fragment<W: io::Write + ?Sized>(
-        &mut self,
-        out: &mut W,
-        text: &str,
-    ) -> io::Result<()> {
-        let value: Value = serde_json::from_str(text)?;
-        out.write_all(canonical_json_str(&value).as_bytes())
-    }
-}
-
-/// Takes text for a writer of bytes.
-struct Text<'a, W: ?Sized>(&'a mut W);
-
-impl<W: io::Write + ?Sized> Write for Text<'_, W> {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        self.0.write_all(text.as_bytes()).map_err(|_| fmt::Error)
-    }
+    json::canonical(value).expect("the value is JSON")
 }
 
 /// A plain JSON value that writes the keys of each object in order.
@@ -155,7 +72,7 @@ pub fn utf16_cmp(a: &str, b: &str) -> Ordering {
 
 // Use plain form for exponents -3..=6 and scientific form elsewhere.
 // A floating value always has a decimal point and at least one decimal digit.
-fn wire_double(v: f64) -> String {
+pub(crate) fn wire_double(v: f64) -> String {
     let shortest = format!("{v:e}");
     // LowerExp always has a decimal exponent.
     let Some((mantissa, exponent)) = shortest
@@ -198,77 +115,6 @@ fn wire_double(v: f64) -> String {
         out.push_str(right);
     }
     out
-}
-
-fn write_escaped(out: &mut impl Write, text: &str) -> fmt::Result {
-    // `text` up to `start` is written, and up to `next` it needs no escape.
-    let (mut start, mut next) = (0, 0);
-    while let Some((at, c)) = next_special(text, next) {
-        next = at.saturating_add(c.len_utf8());
-        let escape = match c {
-            '"' => "\\\"",
-            '\\' => "\\\\",
-            '/' => "\\/",
-            '\u{8}' => "\\b",
-            '\u{c}' => "\\f",
-            '\n' => "\\n",
-            '\r' => "\\r",
-            '\t' => "\\t",
-            c if c < ' ' || !c.is_ascii() => {
-                out.write_str(text.get(start..at).unwrap_or_default())?;
-                for unit in c.encode_utf16(&mut [0; 2]) {
-                    write_unit(out, *unit)?;
-                }
-                start = next;
-                continue;
-            }
-            _ => continue,
-        };
-        out.write_str(text.get(start..at).unwrap_or_default())?;
-        out.write_str(escape)?;
-        start = next;
-    }
-    out.write_str(text.get(start..).unwrap_or_default())
-}
-
-/// Write `\uXXXX`.
-fn write_unit(out: &mut impl Write, unit: u16) -> fmt::Result {
-    out.write_str("\\u")?;
-    [12, 8, 4, 0].into_iter().try_for_each(|shift| {
-        out.write_char(char::from_digit(u32::from(unit >> shift & 0xf), 16).unwrap_or('0'))
-    })
-}
-
-/// The first character of `text` from `from` that needs an escape, and its position.
-/// Most text has none for a long way, so this reads eight bytes at a time.
-fn next_special(text: &str, from: usize) -> Option<(usize, char)> {
-    let (words, tail) = text.as_bytes().get(from..)?.as_chunks::<8>();
-    let whole = words
-        .iter()
-        .take_while(|word| !has_special(u64::from_le_bytes(**word)))
-        .count();
-    let rest = words.get(whole).map_or(tail, |word| word.as_slice());
-    let inside = rest
-        .iter()
-        .position(|byte| matches!(byte, b'"' | b'\\' | b'/' | ..b' ' | 0x80..))?;
-    let at = from
-        .saturating_add(whole.saturating_mul(8))
-        .saturating_add(inside);
-    Some((at, text.get(at..)?.chars().next()?))
-}
-
-/// True when one of the eight bytes is a quote, a backslash, a slash, a control byte or not ASCII.
-const fn has_special(word: u64) -> bool {
-    const ONES: u64 = u64::from_le_bytes([1; 8]);
-    const HIGH: u64 = u64::from_le_bytes([0x80; 8]);
-    // The high bit of a byte is set when the byte is below `limit`, which is at most 0x80.
-    const fn below(word: u64, limit: u64) -> u64 {
-        word.wrapping_sub(ONES.wrapping_mul(limit)) & !word
-    }
-    const fn is(word: u64, byte: u64) -> u64 {
-        below(word ^ ONES.wrapping_mul(byte), 1)
-    }
-    (word | below(word, 0x20) | is(word, 0x22) | is(word, 0x5c) | is(word, 0x2f)) & HIGH != 0
 }
 
 #[cfg(test)]

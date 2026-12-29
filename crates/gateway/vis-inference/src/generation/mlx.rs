@@ -162,7 +162,7 @@ impl Worker {
             temperature: input.temperature,
             raw,
         };
-        let mut line = serde_json::to_vec(&job).map_err(|_| FAILED)?;
+        let mut line = vis_codec::json::to_vec(&job).map_err(|_| FAILED)?;
         line.push(b'\n');
         let result = self
             .exchange(&line, cancel, Duration::from_secs(300))

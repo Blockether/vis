@@ -596,7 +596,7 @@ fn validate_omissions(omissions: &[Omission]) -> io::Result<()> {
             return Err(io::Error::other("Invalid checkpoint omission."));
         }
         budget = budget
-            .checked_sub(serde_json::to_vec(omission)?.len().saturating_add(1))
+            .checked_sub(vis_codec::json::to_vec(omission)?.len().saturating_add(1))
             .ok_or_else(|| io::Error::other("Checkpoint omissions exceed their limit."))?;
     }
     Ok(())

@@ -244,7 +244,7 @@ pub(crate) fn turns_steps_on(
     };
     let is_limited = matches!(read, StepRead::Newest(_));
     let positions = match read {
-        StepRead::At(positions) => Some(serde_json::to_string(positions)?),
+        StepRead::At(positions) => Some(vis_codec::json::to_string(positions)?),
         StepRead::All | StepRead::Newest(_) => None,
     };
     let empty = || Newest {
@@ -253,7 +253,7 @@ pub(crate) fn turns_steps_on(
     };
     let mut found: BTreeMap<_, _> = ids.iter().map(|id| (id.clone(), empty())).collect();
     for batch in ids.chunks(500) {
-        let ids = serde_json::to_string(batch)?;
+        let ids = vis_codec::json::to_string(batch)?;
         let stored = most(bytes.saturating_mul(STORED_LONGER));
         let params = params![ids, steps, stored, positions];
         crate::select_rows(db, SHOWN_OF_TURNS, params, &mut |row| {
@@ -311,7 +311,7 @@ pub(crate) fn unfinished_on(
 ) -> Result<BTreeMap<String, Vec<ReplayIteration>>> {
     let mut found = BTreeMap::<String, Vec<ReplayIteration>>::new();
     for batch in ids.chunks(500) {
-        UNFINISHED.each(db, [serde_json::to_string(batch)?], |mut row| {
+        UNFINISHED.each(db, [vis_codec::json::to_string(batch)?], |mut row| {
             let position = i64::try_from(row.head.position).unwrap_or(i64::MAX);
             let step = unfinished(position, row.take_record());
             found.entry(row.head.turn).or_default().push(step);

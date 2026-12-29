@@ -33,7 +33,10 @@ fn prefix_match(text: &str) -> Option<String> {
 }
 
 fn scope(s: &str, ids: Option<&[String]>) -> Result<(Option<String>, String)> {
-    Ok((ids.map(serde_json::to_string).transpose()?, s.trim().into()))
+    Ok((
+        ids.map(vis_codec::json::to_string).transpose()?,
+        s.trim().into(),
+    ))
 }
 
 fn snippet(s: Option<String>) -> Option<String> {
@@ -66,7 +69,7 @@ fn snippets(
         )
     };
     let s1 = if reply { snip(1) } else { "NULL".to_owned() };
-    let rids = serde_json::to_string(&kept.iter().map(|hit| hit.4).collect::<Vec<_>>())?;
+    let rids = vis_codec::json::to_string(&kept.iter().map(|hit| hit.4).collect::<Vec<_>>())?;
     let sql = format!(
         "SELECT rowid,{},{s1} FROM {fts} WHERE {fts} MATCH ?1 AND rowid>=?3",
         snip(0)
@@ -107,7 +110,7 @@ fn hits(
     };
     // Choose the rows first: snippet() reads and scans the text of a row and cost 95% of a
     // broad query.
-    let kept = serde_json::to_string(&matches::newest(db, reply, query, ids, channel)?)?;
+    let kept = vis_codec::json::to_string(&matches::newest(db, reply, query, ids, channel)?)?;
     let sql = format!(
         "SELECT s.session_soul_id,q.id,q.request_kind,{at},f.value,{part} FROM json_each(?1) f {joins}
         JOIN session_state s ON s.id=q.session_state_id ORDER BY f.value DESC"
@@ -288,9 +291,9 @@ impl SqliteStore {
                     for (id,hit) in hits(db,reply,expr,ids.as_deref(),channel)? {groups.entry(id).or_default().1.push(hit);}
                 }
             }
-            let keys=serde_json::to_string(&groups.keys().collect::<Vec<_>>())?;
+            let keys=vis_codec::json::to_string(&groups.keys().collect::<Vec<_>>())?;
             let activity=rows(db,ACTIVITY,[&keys],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.into_iter().collect::<BTreeMap<_,_>>();
-            let found = serde_json::to_string(&groups.values().flat_map(|(_, hits)| hits.iter().map(|hit| &hit.turn_id)).collect::<Vec<_>>())?;
+            let found = vis_codec::json::to_string(&groups.values().flat_map(|(_, hits)| hits.iter().map(|hit| &hit.turn_id)).collect::<Vec<_>>())?;
             let positions = turn_positions(db, &keys, &found)?;
             groups.retain(|_, (is_in_title, hits)| attach_positions(hits, &positions, *is_in_title));
             let mut result=Vec::with_capacity(groups.len());

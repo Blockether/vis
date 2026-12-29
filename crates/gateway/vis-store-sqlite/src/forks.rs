@@ -235,7 +235,7 @@ fn copy_turn(
                 "prior_outcome",
                 PriorOutcome::Cancelled.as_str().to_owned().into(),
             ),
-            ("content_json", serde_json::to_string(&content)?.into()),
+            ("content_json", vis_codec::json::to_string(&content)?.into()),
         ]);
     }
     copy(

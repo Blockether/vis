@@ -386,9 +386,9 @@ impl Export {
         let shown = self.signature().map_or_else(
             || {
                 let parameters = self.declaration.json.get("parameters");
-                serde_json::to_string(&parameters)
+                vis_codec::json::to_string(&parameters)
             },
-            |signature| serde_json::to_string(&signature.parameters),
+            |signature| vis_codec::json::to_string(&signature.parameters),
         );
         shown.unwrap_or_default()
     }

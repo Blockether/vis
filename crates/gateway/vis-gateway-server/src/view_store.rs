@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
-    fs, io,
+    fs,
+    io::{self, Write as _},
     path::{Path, PathBuf},
     sync::{Arc, Weak},
     time::{Duration, Instant},
@@ -258,8 +259,9 @@ impl ViewStore {
         fs::create_dir_all(&dir)?;
         let temporary = dir.join(format!(".page-notes.{}.tmp", std::process::id()));
         let result = (|| {
-            let file = fs::File::create(&temporary)?;
-            serde_json::to_writer(&file, rows.get(first..).unwrap_or_default())?;
+            let mut file = fs::File::create(&temporary)?;
+            let rows = rows.get(first..).unwrap_or_default();
+            file.write_all(&vis_codec::json::to_vec(rows)?)?;
             file.sync_all()?;
             fs::rename(&temporary, target)?;
             Ok(())
@@ -310,7 +312,7 @@ impl ViewStore {
         let temp = dir.join(format!(".{id}.{}.tmp", std::process::id()));
         let mut file = fs::File::create(&temp)?;
         let result = (|| {
-            serde_json::to_writer(&mut file, row)?;
+            file.write_all(&vis_codec::json::to_vec(row)?)?;
             file.sync_all()?;
             drop(file);
             fs::rename(&temp, target)?;

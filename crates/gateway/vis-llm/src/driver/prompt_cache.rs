@@ -187,7 +187,7 @@ pub(super) fn namespace(
     facts: &ProviderFacts,
     style: ApiStyle,
 ) -> Namespace {
-    let fixed = serde_json::to_string(&(
+    let fixed = vis_codec::json::to_string(&(
         &request.tools,
         &request.tool_choice,
         &facts.anthropic_identity,

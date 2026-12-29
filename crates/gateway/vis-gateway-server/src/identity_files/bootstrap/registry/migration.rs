@@ -126,7 +126,7 @@ impl Migration<'_> {
                 roots.insert(path, self.root(Path::new(path))?);
             }
         }
-        let bytes = serde_json::to_vec(&(
+        let bytes = vis_codec::json::to_vec(&(
             "vis:local-ownership",
             pair.gateway.as_bytes(),
             owner.as_bytes(),

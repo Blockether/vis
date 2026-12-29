@@ -204,7 +204,7 @@ impl Spaces {
         if let Content::Text(body, mentions) = post.content {
             tx.execute(
                 "INSERT INTO space_chat_text(space,message,body,mentions) VALUES (?1,?2,?3,?4)",
-                params![space, id, body, serde_json::to_string(mentions)?],
+                params![space, id, body, vis_codec::json::to_string(mentions)?],
             )?;
         }
         {

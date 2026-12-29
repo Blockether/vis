@@ -290,7 +290,7 @@ impl Startup<'_> {
             gateway: &'a [u8; 32],
         }
         let challenge = hmac::sign(&verifier(secret, gateway), b"vis:owner:proof");
-        serde_json::to_vec(&Challenge {
+        vis_codec::json::to_vec(&Challenge {
             challenge: challenge.as_ref(),
             gateway: gateway.as_bytes(),
         })

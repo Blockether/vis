@@ -18,6 +18,7 @@ pub mod compression;
 pub mod etag;
 pub mod future;
 pub mod id;
+pub mod json;
 pub mod lock;
 pub mod signal;
 pub mod sse;

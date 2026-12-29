@@ -18,7 +18,7 @@ fn parts(request: &str) -> Vec<String> {
 
 /// The request of this call. A request is one word that starts with `ask-`.
 fn asked(call: &CallRequest) -> String {
-    let text = serde_json::to_string(&call.request.messages).unwrap();
+    let text = vis_codec::json::to_string(&call.request.messages).unwrap();
     let start = text.rfind("ask-").expect("a scripted request");
     text[start..]
         .chars()

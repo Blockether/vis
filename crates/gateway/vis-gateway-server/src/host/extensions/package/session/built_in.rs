@@ -271,7 +271,7 @@ fn snapshot(
     let installed = frozen.join("vis-extension.json");
     fs::write(
         &installed,
-        serde_json::to_vec(&declaration).map_err(io::Error::other)?,
+        vis_codec::json::to_vec(&declaration).map_err(io::Error::other)?,
     )?;
     let declaration = manifest::Declaration::read(declaration)?;
     let policy = grants::policy_with(

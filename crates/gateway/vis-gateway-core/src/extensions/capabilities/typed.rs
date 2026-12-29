@@ -69,7 +69,7 @@ pub fn output(
             .find(|approved| *approved == value)?
             .clone()
     };
-    (serde_json::to_vec(&approved).ok()?.len() as u64 <= limits.output_bytes.get())
+    (vis_codec::json::to_vec(&approved).ok()?.len() as u64 <= limits.output_bytes.get())
         .then_some(approved)
 }
 

@@ -38,7 +38,7 @@ pub(super) fn count_language(store: &dyn db::Store, language: String) -> db::Res
         kind: db::AggregateKind::DictationCounts,
         key: db::AggregateKey::Text(LANGUAGES.into()),
         index: None,
-        content: Some(serde_json::to_string(&counts)?),
+        content: Some(vis_codec::json::to_string(&counts)?),
         session: None,
         turn_state: None,
     })
@@ -59,7 +59,7 @@ impl NativeStore {
                     voice_session_id: Some(voice.into()),
                     ..Default::default()
                 }),
-                content: Some(serde_json::to_string(&receipt)?),
+                content: Some(vis_codec::json::to_string(&receipt)?),
                 session: Some(sid),
                 turn_state: None,
             })

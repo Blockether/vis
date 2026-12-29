@@ -138,7 +138,7 @@ fn transcription_value(
         #[serde(skip_serializing_if = "Option::is_none")]
         status: Option<&'a str>,
     }
-    Ok(serde_json::to_string(&Transcription {
+    Ok(vis_codec::json::to_string(&Transcription {
         text,
         segments,
         status,
@@ -159,7 +159,7 @@ pub(crate) fn insert_metadata(db: &Connection, id: &str, input: &NewAttachment) 
         crate::execute_cached(
             db,
             "INSERT INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,'origin',?2)",
-            params![id, serde_json::to_string(origin)?],
+            params![id, vis_codec::json::to_string(origin)?],
         )?;
     }
     if input.view_id.is_some() || input.owner.is_some() {
@@ -459,7 +459,7 @@ fn grouped_user_attachments(
     if ids.is_empty() {
         return Ok(result);
     }
-    let ids = serde_json::to_string(ids)?;
+    let ids = vis_codec::json::to_string(ids)?;
     let files = if session.is_some() {
         &FILES_OF_MESSAGES
     } else {
@@ -500,7 +500,7 @@ fn iteration_group<T>(
     files: &Select<(String, T)>,
 ) -> Result<BTreeMap<String, Vec<T>>> {
     let mut result = BTreeMap::<String, Vec<T>>::new();
-    files.group(db, [serde_json::to_string(ids)?], &mut result)?;
+    files.group(db, [vis_codec::json::to_string(ids)?], &mut result)?;
     Ok(result)
 }
 
@@ -707,7 +707,7 @@ impl AttachmentStore for SqliteStore {
             return Ok(Vec::new());
         }
         self.read(|db| {
-            let requests = serde_json::to_string(requests)?;
+            let requests = vis_codec::json::to_string(requests)?;
             REINSPECTED_IMAGES.all(db, params![session, current, requests])
         })
     }

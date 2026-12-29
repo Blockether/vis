@@ -477,21 +477,14 @@ mod receipt_rows {
     }
 }
 
-#[derive(Default)]
-struct Snapshot(Vec<u8>);
-
-impl io::Write for Snapshot {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        if data.len() > MAX_SNAPSHOT - self.0.len() {
-            return Err(io::Error::other("Steering snapshot limit exceeded"));
-        }
-        self.0.extend_from_slice(data);
-        Ok(data.len())
+/// The bytes that the table keeps.
+fn snapshot_of(state: &State) -> Result<Vec<u8>> {
+    let bytes = vis_codec::json::to_vec(state)?;
+    if bytes.len() > MAX_SNAPSHOT {
+        let text = "Steering snapshot limit exceeded";
+        return Err(Error::Io(io::Error::other(text)));
     }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
+    Ok(bytes)
 }
 
 fn denied() -> Error {
@@ -677,9 +670,8 @@ impl Ledger {
         // vault or other pin. Check the leased VFS handle last.
         let live = || self.anchor.current(prior) && current() && attached(&tx).is_ok();
         let output = change(&mut state, &live).ok_or_else(denied)?;
-        let mut after = Snapshot::default();
-        serde_json::to_writer(&mut after, &state)?;
-        if before == after.0 {
+        let after = snapshot_of(&state)?;
+        if before == after {
             if !live() || expired().is_some() {
                 return Err(denied());
             }
@@ -698,7 +690,7 @@ impl Ledger {
             }
             Ok(next)
         };
-        let mut next = stage(&after.0)?;
+        let mut next = stage(&after)?;
         let late = expired();
         if let Some(offer) = late {
             // Discard the proposed grant and all its side effects. Consume only
@@ -712,9 +704,7 @@ impl Ledger {
                 .ok_or_else(denied)?;
             original.invitations.swap_remove(pos);
             original.revision = original.revision.checked_add(1).ok_or_else(denied)?;
-            after.0.clear();
-            serde_json::to_writer(&mut after, &original)?;
-            next = stage(&after.0)?;
+            next = stage(&snapshot_of(&original)?)?;
         }
         attached(&tx)?;
         if !self.anchor.advance(prior, next) || !current() {

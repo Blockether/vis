@@ -203,7 +203,7 @@ pub(crate) fn add_agents(db: &Connection, pages: &mut [SessionPageFacts]) -> Res
     let mut by_id: Vec<_> = pages.iter_mut().collect();
     by_id.sort_unstable_by(|a, b| a.session.id.cmp(&b.session.id));
     let ids: Vec<_> = by_id.iter().map(|page| &page.session.id).collect();
-    let ids = serde_json::to_string(&ids)?;
+    let ids = vis_codec::json::to_string(&ids)?;
     AGENTS_OF.each(db, [&ids], |agent| {
         if let Some(page) = page_of(&mut by_id, &agent.session_id) {
             page.agent = Some(agent);
@@ -247,7 +247,7 @@ impl SqliteStore {
 
 fn as_nonempty_json<T: Serialize>(v: &[T]) -> Result<Option<String>> {
     Ok((!v.is_empty())
-        .then(|| serde_json::to_string(v))
+        .then(|| vis_codec::json::to_string(v))
         .transpose()?)
 }
 
@@ -353,7 +353,7 @@ impl AgentStore for SqliteStore {
     }
 
     fn agents_of(&self, sessions: &[String]) -> vis_store::Result<Vec<AgentRow>> {
-        let ids = serde_json::to_string(sessions)?;
+        let ids = vis_codec::json::to_string(sessions)?;
         self.read(|db| AGENTS_OF.all(db, [ids]))
     }
 
@@ -364,7 +364,7 @@ impl AgentStore for SqliteStore {
         if children.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let ids = serde_json::to_string(children)?;
+        let ids = vis_codec::json::to_string(children)?;
         self.read(|db| {
             let notes = rows(db, "SELECT a.session_id, (
                     SELECT substr(trim(i.llm_assistant_prose,char(9,10,11,12,13,32)),1,300)
@@ -474,7 +474,7 @@ impl AgentStore for SqliteStore {
                 if starts.len()>1 {for time in starts {if let Some(id)=after(time) && !ids.contains(&id) { ids.push(id);}}}
             }
             if let Some(id)=after(now) && !ids.contains(&id) {ids.push(id);}
-            let ids=if ids==[a.team_id.clone()] {None} else {Some(serde_json::to_string(&ids)?)};
+            let ids=if ids==[a.team_id.clone()] {None} else {Some(vis_codec::json::to_string(&ids)?)};
             crate::execute_cached(db, "UPDATE session_agent SET runs=CASE WHEN ?5 THEN json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,finished_at,resumed_at,created_at),'end',coalesce(finished_at,started_at,resumed_at,created_at),'status',status,'outcome',outcome)) ELSE runs END, status=?6,resumed_turns=?2,resumed_at=?3,started_at=NULL,claimed_at=NULL,result=NULL,outcome=NULL,finished_at=NULL,turn_ids=?4 WHERE session_id=?1",params![sid,turns,now,ids,AgentRunStatus::of(a.status).is_some(),AgentStatus::Queued.wire()])?;
             refresh_teams(db,&a.leader_id)?;
             agent_info(db,sid)

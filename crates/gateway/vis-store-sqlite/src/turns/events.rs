@@ -88,8 +88,8 @@ pub(super) fn record(
             "INSERT INTO session_fold_event(state_id,removed,added,result_count) VALUES(?1,?2,?3,?4)",
             params![
                 state.as_str(),
-                serde_json::to_string(removed)?,
-                serde_json::to_string(added)?,
+                vis_codec::json::to_string(removed)?,
+                vis_codec::json::to_string(added)?,
                 result_count
             ],
         )?;

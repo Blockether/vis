@@ -49,7 +49,7 @@ fn message_hash(
 
 fn hash(value: &impl serde::Serialize) -> Result<String> {
     Ok(vis_codec::etag::sha256_hex(
-        &serde_json::to_vec(value).map_err(|_| denied())?,
+        &vis_codec::json::to_vec(value).map_err(|_| denied())?,
     ))
 }
 

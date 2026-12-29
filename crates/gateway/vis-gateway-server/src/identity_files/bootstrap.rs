@@ -127,7 +127,7 @@ fn generate(kind: Kind, commitment: &[u8]) -> Result<Vec<u8>, StoreError> {
             &doc,
         )
         .map_err(|_| Corrupt)?;
-    let public = serde_json::to_vec(&(doc, proof)).map_err(|_| Corrupt)?;
+    let public = vis_codec::json::to_vec(&(doc, proof)).map_err(|_| Corrupt)?;
     let mut plain = Vec::with_capacity(public.len().checked_add(96).ok_or(Corrupt)?);
     plain.extend_from_slice(commitment);
     plain.extend_from_slice(normal);

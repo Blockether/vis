@@ -57,7 +57,7 @@ fn read(store: &Path, id: &str) -> io::Result<Option<State>> {
 }
 
 fn write(store: &Path, id: &str, state: &State) -> io::Result<()> {
-    crate::discovery::write_atomic(&path(store, id), &serde_json::to_vec(state)?)?;
+    crate::discovery::write_atomic(&path(store, id), &vis_codec::json::to_vec(state)?)?;
     #[cfg(unix)]
     fs::File::open(store)?.sync_all()?;
     Ok(())

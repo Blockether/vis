@@ -123,7 +123,7 @@ impl Drop for Run {
             };
             glog!(
                 "Store jobs {}",
-                serde_json::to_string(&line).unwrap_or_default()
+                vis_codec::json::to_string(&line).unwrap_or_default()
             );
         }
     }
@@ -137,7 +137,7 @@ fn a_line_has_the_sum_and_the_longest_wait() {
     kind.add(ms(4), ms(1));
     kind.add(ms(2), ms(3));
     assert_eq!(
-        serde_json::to_string(&kind.line()).unwrap(),
+        vis_codec::json::to_string(&kind.line()).unwrap(),
         r#"{"jobs":2,"wait_ms":6.0,"wait_max_ms":4.0,"run_ms":4.0,"run_max_ms":3.0}"#
     );
 }

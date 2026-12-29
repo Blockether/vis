@@ -140,7 +140,7 @@ impl Launcher {
                 .push(Rule::literal(path.to_owned()).map_err(io::Error::other)?);
         }
         tool.environment.apply(&mut command);
-        let mut input = serde_json::to_vec(tool.request).map_err(io::Error::other)?;
+        let mut input = vis_codec::json::to_vec(tool.request).map_err(io::Error::other)?;
         input.push(b'\n');
         let mode = if self.confined {
             "confined worker"

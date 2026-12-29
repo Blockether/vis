@@ -1124,8 +1124,8 @@ fn write_fold_events(db: &Connection) -> Result<()> {
                 let (removed, added) = crate::turns::fold_diff(&old, &new);
                 insert.execute((
                     state,
-                    serde_json::to_string(&removed)?,
-                    serde_json::to_string(&added)?,
+                    vis_codec::json::to_string(&removed)?,
+                    vis_codec::json::to_string(&added)?,
                     new.len(),
                 ))?;
             }

@@ -21,7 +21,7 @@ pub enum PackedJson {
 
 impl PackedJson {
     pub fn new(value: &(impl Serialize + ?Sized)) -> Result<Self> {
-        Ok(Self::from_text(serde_json::to_string(value)?))
+        Ok(Self::from_text(vis_codec::json::to_string(value)?))
     }
 
     pub fn from_text(text: String) -> Self {
@@ -57,7 +57,7 @@ impl PackedStep {
             let count = i64::try_from(count).ok().filter(|count| *count >= 1);
             count.ok_or(Error::Invalid("The step is not valid."))
         };
-        let text = serde_json::to_string(record)?;
+        let text = vis_codec::json::to_string(record)?;
         Ok(Self {
             position: number(position)?,
             revision: number(revision)?,

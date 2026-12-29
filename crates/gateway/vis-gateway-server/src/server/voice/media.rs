@@ -1237,7 +1237,7 @@ async fn drain_events(
 }
 
 async fn send(write: &mut (impl AsyncWrite + Unpin), event: &VoiceEvent) -> io::Result<()> {
-    socket::send(write, 1, &serde_json::to_vec(event)?).await
+    socket::send(write, 1, &vis_codec::json::to_vec(event)?).await
 }
 
 #[cfg(test)]

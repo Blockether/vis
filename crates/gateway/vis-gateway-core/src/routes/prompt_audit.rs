@@ -180,7 +180,7 @@ fn decide<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
 }
 
 fn line(row: &impl Serialize) -> Result<String, ApiError> {
-    serde_json::to_string(row).map_err(unwritten)
+    vis_codec::json::to_string(row).map_err(unwritten)
 }
 
 fn resolve<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {

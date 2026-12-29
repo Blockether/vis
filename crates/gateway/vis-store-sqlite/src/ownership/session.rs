@@ -375,7 +375,7 @@ impl Binding {
                      ) ORDER BY created_at DESC,id",
                     Self::PROJECT
                 ),
-                params![self.row, project, root,serde_json::to_string(linked)?],
+                params![self.row, project, root,vis_codec::json::to_string(linked)?],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
         })

@@ -434,7 +434,7 @@ impl Input {
             value: values.get(field).cloned().unwrap_or_default(),
             values: values.clone(),
         };
-        if serde_json::to_vec(&question).map_or(true, |v| v.len() > REQUEST_BYTES) {
+        if vis_codec::json::to_vec(&question).map_or(true, |v| v.len() > REQUEST_BYTES) {
             return Ok(Some("The values exceed the validation size limit.".into()));
         }
         {

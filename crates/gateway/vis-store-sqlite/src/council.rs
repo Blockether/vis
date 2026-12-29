@@ -293,7 +293,7 @@ impl SqliteStore {
         let source_ref = e
             .source_ref
             .as_ref()
-            .map(serde_json::to_string)
+            .map(vis_codec::json::to_string)
             .transpose()?;
         self.write(|db| {
             if let Some(hit) = replay(db, &e.author_session_id, &e.idempotency_key)? {

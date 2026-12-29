@@ -151,7 +151,7 @@ impl GatewayCall {
             request.raw_query = Some(query);
         }
         let request = match self.into_body()? {
-            Some(body) => request.with_body(serde_json::to_vec(&body).map_err(|_| invalid())?),
+            Some(body) => request.with_body(vis_codec::json::to_vec(&body).map_err(|_| invalid())?),
             None => request.owned_stdio(),
         };
         Ok(request.with_agent_session(sid))

@@ -21,7 +21,7 @@ fn learned_key(greeting: &Hello, bind: &Bind, name: &str) -> Option<String> {
     let mut bind = bind.clone();
     bind.package_dir.clear();
     bind.source_dir = None;
-    let bytes = serde_json::to_vec(&(greeting, bind, name)).ok()?;
+    let bytes = vis_codec::json::to_vec(&(greeting, bind, name)).ok()?;
     Some(vis_codec::etag::sha256_hex(&bytes))
 }
 

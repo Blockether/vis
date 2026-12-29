@@ -1,5 +1,6 @@
 //! HTTP validators and storage digests.
 
+use crate::json;
 use ring::digest::{Context, SHA256};
 use serde::Serialize;
 use std::io::Write;
@@ -92,7 +93,9 @@ pub fn json_into<W: Write>(value: &(impl Serialize + ?Sized), out: W) -> W {
         len: 0,
         out,
     };
-    drop(serde_json::to_writer(&mut pieces, value));
+    drop(json::in_pieces(value, &mut |bytes| {
+        drop(pieces.write_all(bytes));
+    }));
     drop(pieces.flush());
     pieces.out
 }

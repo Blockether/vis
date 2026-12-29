@@ -142,7 +142,7 @@ struct ManifestDigest {
 
 /// Encode the VISSNAP v4 manifest and its zstd JSON payload.
 pub fn encode(tree: &Value, version: &str, now: u64, limit: usize) -> Result<Vec<u8>, ApiError> {
-    let doc = serde_json::to_vec(tree).map_err(|_| unreadable())?;
+    let doc = vis_codec::json::to_vec(tree).map_err(|_| unreadable())?;
     if doc.len() > limit {
         return Err(too_large("The expanded snapshot exceeds the size limit"));
     }
@@ -162,7 +162,7 @@ pub fn encode(tree: &Value, version: &str, now: u64, limit: usize) -> Result<Vec
         title: session.state.title.as_deref(),
         runtime_id: session.soul.runtime_id.as_deref(),
     });
-    let head = serde_json::to_vec(&Manifest {
+    let head = vis_codec::json::to_vec(&Manifest {
         format_version: VERSION,
         vis_version: version,
         created_at: now,
@@ -314,7 +314,7 @@ impl Redact {
     pub fn forms(found: Vec<String>) -> Self {
         let mut terms = Vec::new();
         for secret in found.into_iter().filter(|s| s.chars().count() >= 8) {
-            if let Ok(escaped) = serde_json::to_string(&secret)
+            if let Ok(escaped) = vis_codec::json::to_string(&secret)
                 && let Some(inner) = escaped.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
             {
                 terms.push(inner.into());

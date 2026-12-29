@@ -152,7 +152,7 @@ impl Record {
         {
             return Err(invalid());
         }
-        let bytes = serde_json::to_vec(&self.intent)?;
+        let bytes = vis_codec::json::to_vec(&self.intent)?;
         if bytes.len() > 65536 {
             return Err(invalid());
         }

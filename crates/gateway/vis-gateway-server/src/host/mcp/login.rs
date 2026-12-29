@@ -358,7 +358,7 @@ pub(super) async fn read_vault<T: DeserializeOwned + Send + 'static>(
 }
 
 pub(super) async fn save_vault(path: PathBuf, row: &impl Serialize) -> io::Result<()> {
-    let bytes = serde_json::to_vec(row)?;
+    let bytes = vis_codec::json::to_vec(row)?;
     blocking(move || {
         let mut dir = std::fs::DirBuilder::new();
         dir.recursive(true);

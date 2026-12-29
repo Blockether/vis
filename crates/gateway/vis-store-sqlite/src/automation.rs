@@ -154,7 +154,7 @@ impl AutomationStore for SqliteStore {
     }
 
     fn automation_put(&self, row: &AutomationRecord) -> vis_store::Result<()> {
-        let definition = serde_json::to_string(&row.definition)?;
+        let definition = vis_codec::json::to_string(&row.definition)?;
         self.write(|db| {
             db.execute(
                 crate::sql::AUTO_PUT,
@@ -193,7 +193,7 @@ impl AutomationStore for SqliteStore {
                 if new != old.definition {
                     db.execute(
                         "UPDATE automation SET name=?2,definition=?3,updated_at=max(?4,updated_at+1) WHERE id=?1",
-                        params![old.id, new.name, serde_json::to_string(&new)?, now],
+                        params![old.id, new.name, vis_codec::json::to_string(&new)?, now],
                     )?;
                 }
             } else {
@@ -203,7 +203,7 @@ impl AutomationStore for SqliteStore {
                         id,
                         definition.name,
                         definition.enabled,
-                        serde_json::to_string(definition)?,
+                        vis_codec::json::to_string(definition)?,
                         now,
                         owner.extension,
                         owner.key,

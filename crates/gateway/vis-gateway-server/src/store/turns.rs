@@ -138,7 +138,7 @@ fn receipt(turn: &Turn, kind: db::AggregateKind<'static>) -> db::Result<db::NewA
             idempotency_key: Some(key),
             ..Default::default()
         }),
-        content: Some(serde_json::to_string(&turn.wire())?),
+        content: Some(vis_codec::json::to_string(&turn.wire())?),
         session: Some(turn.session_id.clone()),
         turn_state: None,
     })
@@ -751,7 +751,7 @@ impl NativeStore {
                 .map(|t| {
                     Ok(db::PendingTurnInput {
                         turn_id: t.turn_id.clone(),
-                        payload: serde_json::to_string(&QueuedTurn {
+                        payload: vis_codec::json::to_string(&QueuedTurn {
                             turn: &t,
                             input: &t.input,
                         })?,

@@ -737,7 +737,10 @@ fn journal(container: &Path, row: &Journal) -> io::Result<PathBuf> {
 }
 
 fn write(path: &Path, data: &impl Serialize) -> io::Result<()> {
-    discovery::write_atomic(path, &serde_json::to_vec(data).map_err(io::Error::other)?)
+    discovery::write_atomic(
+        path,
+        &vis_codec::json::to_vec(data).map_err(io::Error::other)?,
+    )
 }
 
 fn finish(
@@ -1117,7 +1120,7 @@ fn dropped_files(
     let unique: std::collections::BTreeSet<_> = names.iter().collect();
     if unique.len() != names.len()
         || names.iter().any(|name| name.is_empty())
-        || serde_json::to_vec(&names)?.len() > 64 * 1024
+        || vis_codec::json::to_vec(&names)?.len() > 64 * 1024
     {
         return Err(bad("Use a bounded list of distinct dropped-file names."));
     }
@@ -1599,7 +1602,7 @@ impl InstallHost<'_> {
                     .map(|p| confined(&out, p, PRIVATE))
                     .collect::<io::Result<Vec<_>>>()?;
                 let prepared = Value::Object(reply.prepared);
-                if serde_json::to_vec(&prepared)?.len() > 64 * 1024 {
+                if vis_codec::json::to_vec(&prepared)?.len() > 64 * 1024 {
                     return Err(bad("The prepared package data exceeds 64 KiB."));
                 }
                 let artifact = dropped_files(

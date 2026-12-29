@@ -91,7 +91,7 @@ impl Pins {
                 return Err(denied());
             }
         }
-        let bytes = serde_json::to_vec(self).map_err(|_| denied())?;
+        let bytes = vis_codec::json::to_vec(self).map_err(|_| denied())?;
         if tx.execute(
             "INSERT INTO registration VALUES(?,?)",
             params![d.invitation, bytes],

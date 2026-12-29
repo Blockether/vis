@@ -3241,7 +3241,7 @@ impl driver::Policy for TurnPolicy {
 
     async fn save_sent(&self, sent: &vis_engine::cache::Checkpoint) {
         if let Some(state) = &self.cache_state
-            && let Ok(row) = serde_json::to_string(sent)
+            && let Ok(row) = vis_codec::json::to_string(sent)
             && let Err(error) = self
                 .host
                 .0
@@ -3365,7 +3365,7 @@ impl driver::Policy for TurnPolicy {
             });
             let messages = request.request.messages.clone();
             value.parent.checkpoint = Some(ParentCheckpoint::defer(move || {
-                serde_json::to_string(&DelegationCheckpoint::from_messages(&messages)).ok()
+                vis_codec::json::to_string(&DelegationCheckpoint::from_messages(&messages)).ok()
             }));
         }
     }

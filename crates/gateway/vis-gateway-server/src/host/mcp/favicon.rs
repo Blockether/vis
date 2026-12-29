@@ -90,7 +90,7 @@ impl Cache {
                 let _ =
                     tokio::time::timeout(Duration::from_secs(6), entry.refresh(&http, &host, now))
                         .await;
-                let bytes = serde_json::to_vec(&entry);
+                let bytes = vis_codec::json::to_vec(&entry);
                 let _ = tokio::task::spawn_blocking(move || {
                     if let (Ok(bytes), Some(parent)) = (bytes, path.parent()) {
                         std::fs::create_dir_all(parent)?;

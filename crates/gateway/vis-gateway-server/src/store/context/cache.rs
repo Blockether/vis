@@ -5,19 +5,6 @@ use super::{BTreeMap, Duration, Instant};
 use vis_store::CONTEXT_CACHE_SESSIONS;
 const TTL: Duration = Duration::from_secs(600);
 
-struct ByteCount(usize);
-
-impl std::io::Write for ByteCount {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0 = self.0.saturating_add(buf.len());
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 struct Entry<R, V> {
     revision: R,
     value: V,
@@ -170,12 +157,9 @@ impl<R: Copy + Eq, V: Clone + PartialEq + serde::Serialize> Cache<R, V> {
         {
             self.encodes += 1;
         }
-        let mut size = ByteCount(0);
-        if serde_json::to_writer(&mut size, &value).is_err() {
-            self.remove(sid);
-            return;
-        }
-        self.put_sized(sid, revision, value, size.0, now);
+        // A value that is no JSON has the largest size, so the cache drops it.
+        let size = vis_codec::wire::json_len(&value);
+        self.put_sized(sid, revision, value, size, now);
     }
 }
 

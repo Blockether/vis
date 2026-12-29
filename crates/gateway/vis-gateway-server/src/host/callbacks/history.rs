@@ -152,7 +152,7 @@ struct KeptText {
 
 /// A reply too large for one tool result becomes a handle that `read_text` reads.
 fn keep(gw: &Gateway, actor: &str, reply: &History, bytes: usize) -> Result<Value, ApiError> {
-    let json = serde_json::to_string(reply)
+    let json = vis_codec::json::to_string(reply)
         .map_err(|e| ApiError::new(500, "internal-error", e.to_string()))?;
     if json.len() <= bytes {
         return Ok(json!(reply));

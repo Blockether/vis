@@ -478,7 +478,7 @@ pub fn events_since<'a>(
             gw.events().raw_since(&sid, cursor, ts)
         };
         drop(loaded);
-        let bytes = serde_json::to_vec(&page)
+        let bytes = vis_codec::json::to_vec(&page)
             .map_err(|_| ApiError::new(500, "internal-error", "Cannot write the events."))?;
         Ok(Response::bytes(200, "application/json", bytes))
     })

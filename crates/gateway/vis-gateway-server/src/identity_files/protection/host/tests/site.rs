@@ -40,7 +40,7 @@ impl Key {
         .unwrap();
         let id = IdentityId::from_genesis(&doc).unwrap();
         let sign = |seed, purpose| Self::proof(id, seed, purpose, &doc);
-        let raw = serde_json::to_vec(
+        let raw = vis_codec::json::to_vec(
             &[
                 doc.clone(),
                 sign(seed, Purpose::Genesis),
@@ -1013,7 +1013,7 @@ async fn host_folders_http_rechecks_roles_and_protects_external_workspaces() {
         let mut data: serde_json::Value = serde_json::from_slice(&original).unwrap();
         let meta = fs::metadata(root).unwrap();
         data["folders"] = json!([{"gateway":hex(gateway.as_bytes()),"human":hex(owner.id.as_bytes()),"client":hex(device.id.as_bytes()),"scope":scope,"root":root,"device":meta.dev(),"inode":meta.ino()}]);
-        write_grant(&serde_json::to_vec(&data).unwrap());
+        write_grant(&vis_codec::json::to_vec(&data).unwrap());
     };
 
     assert_eq!(list(&public).await.0, 403, "no grant");
@@ -1307,7 +1307,7 @@ async fn the_owner_adds_a_phone_that_never_holds_the_key_of_the_person() {
         let meta = fs::metadata(root).unwrap();
         use std::os::unix::fs::MetadataExt;
         data["folders"] = json!([{"gateway":hex(gateway.as_bytes()), "human":hex(alice.id.as_bytes()), "client":hex(phone.id.as_bytes()),"scope":scope,"root":root,"device":meta.dev(),"inode":meta.ino()}]);
-        fs::write(&grant, serde_json::to_vec(&data).unwrap()).unwrap();
+        fs::write(&grant, vis_codec::json::to_vec(&data).unwrap()).unwrap();
     };
     approve("scoped", &work);
     let listing = device

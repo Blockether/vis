@@ -44,7 +44,7 @@ impl Checkpoint {
     }
 
     fn encode(&self) -> db::Result<String> {
-        Ok(serde_json::to_string(&Saved {
+        Ok(vis_codec::json::to_string(&Saved {
             format: FORMAT,
             turn: &self.turn,
             input: &self.input,

@@ -388,8 +388,9 @@ impl Record {
     pub(super) fn event(&mut self, entry: &Entry<'_>) {
         self.with(|inner| {
             let t_ms = ms(inner.start, Instant::now());
-            serde_json::to_writer(&mut inner.events, &Line { entry, t_ms })?;
-            inner.events.write_all(b"\n")?;
+            let mut line = vis_codec::json::to_vec(&Line { entry, t_ms })?;
+            line.push(b'\n');
+            inner.events.write_all(&line)?;
             inner.events.flush()
         });
     }

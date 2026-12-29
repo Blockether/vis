@@ -31,7 +31,7 @@ async fn resume(h: &Harness, sid: &str, at: u64) {
 }
 
 fn sent(script: &Script, index: usize) -> String {
-    serde_json::to_string(&script.calls.lock()[index].request.messages).unwrap()
+    vis_codec::json::to_string(&script.calls.lock()[index].request.messages).unwrap()
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
         ];
         history.extend((0..8).map(|_| parent_hint(9100, true)));
         history.push(parent_hint(9100, false));
-        let checkpoint = serde_json::to_string(&DelegationCheckpoint::from(history)).unwrap();
+        let checkpoint = vis_codec::json::to_string(&DelegationCheckpoint::from(history)).unwrap();
         let child = child_of(&h, &parent, checkpoint).await;
 
         script.measured.set(Some(675));

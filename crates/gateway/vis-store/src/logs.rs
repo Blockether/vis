@@ -97,7 +97,7 @@ pub fn append_routing(root: &Path, lines: &[RoutingLine]) -> io::Result<()> {
             ));
         };
         let text = files.entry(path).or_default();
-        serde_json::to_writer(&mut *text, line)?;
+        vis_codec::json::append(text, line)?;
         text.push(b'\n');
     }
     for (path, text) in files {

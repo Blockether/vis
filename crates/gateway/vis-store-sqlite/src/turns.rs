@@ -107,7 +107,7 @@ const METAS_OF_SESSIONS: Select<(String, TurnMeta)> = select!(
 );
 
 fn turns_meta_on(db: &Connection, ids: &[String]) -> Result<BTreeMap<String, Vec<TurnMeta>>> {
-    let wanted = serde_json::to_string(ids)?;
+    let wanted = vis_codec::json::to_string(ids)?;
     let mut found = BTreeMap::<String, Vec<TurnMeta>>::new();
     METAS_OF_SESSIONS.group(db, [wanted], &mut found)?;
     Ok(found)
@@ -136,7 +136,7 @@ pub(crate) const SUMMARIES: Select<(String, TurnSummary)> = select!(
 );
 
 fn turn_summaries_on(db: &Connection, ids: &[String]) -> Result<BTreeMap<String, TurnSummary>> {
-    let wanted = serde_json::to_string(ids)?;
+    let wanted = vis_codec::json::to_string(ids)?;
     let known = SUMMARIES.all(db, [wanted])?;
     let mut found: BTreeMap<_, _> = known.into_iter().collect();
     let rest: Vec<String> = ids
@@ -615,7 +615,7 @@ impl TurnStore for SqliteStore {
                 JOIN chain c ON c.id=q.session_state_id JOIN session_message m ON m.turn_id=q.id"
             );
             let mut query = db.prepare_cached(SENDERS)?;
-            let mut rows = query.query(params![session, serde_json::to_string(turns)?])?;
+            let mut rows = query.query(params![session, vis_codec::json::to_string(turns)?])?;
             let mut result = BTreeMap::<String, MessageAuthors>::new();
             while let Some(row) = rows.next()? {
                 add_author(row, session, result.entry(row.get(0)?).or_default())?;
@@ -763,7 +763,7 @@ impl TurnStore for SqliteStore {
         self.read(|db| {
             let mut result = BTreeMap::new();
             for chunk in turns.chunks(500) {
-                let ids = serde_json::to_string(chunk)?;
+                let ids = vis_codec::json::to_string(chunk)?;
                 for turn in full_turns(db, &TURNS_BY_ID, params![id, ids])? {
                     result.insert(turn.meta.id.clone(), turn);
                 }

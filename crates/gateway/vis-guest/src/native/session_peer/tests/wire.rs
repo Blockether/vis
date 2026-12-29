@@ -304,7 +304,7 @@ mod configure {
 fn configure_byte_budget_includes_the_request_envelope() {
     use super::super::wire::{encode, encode_configure};
     let frame = serde_json::json!({"op":"configure","id":9,"revision":2,"tools":[],"context":{"value":"é"}});
-    let size = serde_json::to_vec(&frame).unwrap().len();
+    let size = vis_codec::json::to_vec(&frame).unwrap().len();
     let mut limits = Limits {
         configure_bytes: size,
         ..Limits::default()

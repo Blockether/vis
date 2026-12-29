@@ -17,7 +17,7 @@ pub(crate) fn write(db: &Connection, id: &str, key: &str, value: Option<&Value>)
         crate::execute_cached(
             db,
             sql::SCOPED_UPSERT,
-            params![id, key, serde_json::to_string(value)?],
+            params![id, key, vis_codec::json::to_string(value)?],
         )?;
     } else {
         crate::execute_cached(db, sql::SCOPED_REMOVE, params![id, key])?;

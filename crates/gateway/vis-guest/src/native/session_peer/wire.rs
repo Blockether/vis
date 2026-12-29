@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 use std::{
     collections::{HashMap, HashSet},
     fmt,
-    io::{self, BufRead, Write},
+    io::{self, BufRead},
     sync::LazyLock,
 };
 
@@ -262,26 +262,6 @@ impl<'de> Visitor<'de> for Strict<'_> {
     }
 }
 
-struct Budget {
-    left: usize,
-    out: Option<Vec<u8>>,
-}
-impl Write for Budget {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.left = self
-            .left
-            .checked_sub(bytes.len())
-            .ok_or_else(|| invalid("session byte limit exceeded"))?;
-        if let Some(out) = &mut self.out {
-            out.extend_from_slice(bytes);
-        }
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 pub(super) fn depth_ok(value: &Value, depth: usize) -> bool {
     match value {
         Value::Array(values) => depth > 0 && values.iter().all(|v| depth_ok(v, depth - 1)),
@@ -291,27 +271,18 @@ pub(super) fn depth_ok(value: &Value, depth: usize) -> bool {
 }
 
 pub(crate) fn fits(value: &Value, cap: usize, depth: usize) -> bool {
-    depth_ok(value, depth)
-        && serde_json::to_writer(
-            Budget {
-                left: cap,
-                out: None,
-            },
-            value,
-        )
-        .is_ok()
+    depth_ok(value, depth) && vis_codec::wire::json_len(value) <= cap
 }
 
 pub(super) fn encode_payload(value: &Value, cap: usize, depth: usize) -> io::Result<Vec<u8>> {
     if !depth_ok(value, depth) {
         return Err(invalid("session depth exceeded"));
     }
-    let mut budget = Budget {
-        left: cap,
-        out: Some(Vec::new()),
-    };
-    serde_json::to_writer(&mut budget, value)?;
-    Ok(budget.out.expect("encoding buffer"))
+    let bytes = vis_codec::json::to_vec(value)?;
+    if bytes.len() > cap {
+        return Err(invalid("session byte limit exceeded"));
+    }
+    Ok(bytes)
 }
 
 pub(crate) fn encode(value: &Value, limits: Limits) -> io::Result<Vec<u8>> {

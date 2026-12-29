@@ -53,7 +53,7 @@ pub(super) fn bind_raw(
     check_fields(fields, schema, false)?;
     let mut args = input::object(raw)?;
     merge(fields, &mut args)?;
-    (serde_json::to_vec(&args).ok()?.len() as u64 <= limit).then_some(args)
+    (vis_codec::json::to_vec(&args).ok()?.len() as u64 <= limit).then_some(args)
 }
 
 fn check_fields(fields: &Fields, schema: &Map<String, Value>, repeated: bool) -> Option<()> {

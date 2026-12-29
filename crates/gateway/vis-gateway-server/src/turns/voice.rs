@@ -70,7 +70,7 @@ fn parse(raw: &str) -> Option<Vec<Block>> {
 
 /// The same record at the same place always has the same ID.
 fn block_id(index: usize, record: &BTreeMap<String, Value>) -> Option<String> {
-    let canonical = format!("{index}:{}", serde_json::to_string(record).ok()?);
+    let canonical = format!("{index}:{}", vis_codec::json::to_string(record).ok()?);
     let mut bytes = md5::compute(canonical).0;
     bytes[6] = (bytes[6] & 15) | 48;
     bytes[8] = (bytes[8] & 63) | 128;

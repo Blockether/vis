@@ -123,7 +123,7 @@ impl Case {
 }
 
 fn text(call: &CallRequest) -> String {
-    serde_json::to_string(&call.request.messages).unwrap()
+    vis_codec::json::to_string(&call.request.messages).unwrap()
 }
 
 #[test]

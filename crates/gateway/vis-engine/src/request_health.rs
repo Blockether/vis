@@ -177,25 +177,9 @@ pub fn observe_cache(
     )
 }
 
-/// Counts the bytes of a JSON text without keeping it.
-#[derive(Default)]
-struct Length(usize);
-
-impl std::io::Write for Length {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0 = self.0.saturating_add(bytes.len());
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
+/// The maps of a request have only string keys, so each value is JSON.
 fn json_tokens(value: &impl Serialize) -> u64 {
-    let mut length = Length::default();
-    // The maps of a request have only string keys, so this always serializes.
-    serde_json::to_writer(&mut length, value).map_or(0, |()| estimate(length.0))
+    estimate(json_len(value))
 }
 
 /// Providers price a recording by its length: Gemini 32 tokens a second, OpenAI 10. Speech

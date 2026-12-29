@@ -751,7 +751,7 @@ pub struct ResourceReport {
 
 impl ResourceReport {
     pub fn new(processes: &RunningProcesses) -> Self {
-        let json = serde_json::to_vec(processes).unwrap_or_default();
+        let json = vis_codec::json::to_vec(processes).unwrap_or_default();
         let gzip =
             (json.len() >= crate::coding::MIN_COMPRESS).then(|| crate::coding::gzip(&json).into());
         Self {

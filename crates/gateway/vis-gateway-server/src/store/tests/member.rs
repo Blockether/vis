@@ -742,7 +742,7 @@ async fn the_owner_gets_no_project_or_session_in_the_folder_of_a_member() {
             root: Some(root.clone()),
             ..Default::default()
         };
-        store.import(serde_json::to_vec(&file).unwrap(), 1 << 20, options)
+        store.import(vis_codec::json::to_vec(&file).unwrap(), 1 << 20, options)
     };
     assert!(import(&own).await.is_ok());
     let child = vis_contract::agents::AgentCreate {

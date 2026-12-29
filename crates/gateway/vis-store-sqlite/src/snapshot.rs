@@ -249,7 +249,7 @@ impl SqliteStore {
             let now = now_ms();
             let (sid, state_id) = (new_id(db)?,new_id(db)?);
             let digest = Some(input.sha256.as_str());
-            let imported = serde_json::to_string(&Imported {
+            let imported = vis_codec::json::to_string(&Imported {
                 session_id: &plan.original,
                 atif_sha256: digest.filter(|_| input.is_atif),
                 atif_model_name: plan.atif_model_name().filter(|_| input.is_atif),

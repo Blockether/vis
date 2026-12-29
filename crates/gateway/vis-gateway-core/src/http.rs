@@ -621,7 +621,7 @@ impl Response {
 
 /// The JSON text of an answer.
 pub(crate) fn to_json(value: &(impl Serialize + ?Sized)) -> Result<Vec<u8>, ApiError> {
-    serde_json::to_vec(value).map_err(unwritten)
+    vis_codec::json::to_vec(value).map_err(unwritten)
 }
 
 pub(crate) fn unwritten(_: serde_json::Error) -> ApiError {

@@ -82,7 +82,7 @@ pub async fn terminal(g: &Gateway, row: &AutomationRecord, run: &Run) -> Result<
             id: id(g)?,
             run_id: run.id.clone(),
             event,
-            payload: serde_json::to_string(&body).map_err(unwritten)?,
+            payload: vis_codec::json::to_string(&body).map_err(unwritten)?,
             status: CallbackStatus::Pending,
             attempts: 0,
             next_attempt_at: at,

@@ -796,7 +796,8 @@ impl World {
         self.sid = session["id"].as_str().unwrap().into();
         if self.place.kind == Kind::Subagent {
             let leader = self.sid.clone();
-            let parent = serde_json::to_string(&DelegationCheckpoint::from_messages(&[])).unwrap();
+            let parent =
+                vis_codec::json::to_string(&DelegationCheckpoint::from_messages(&[])).unwrap();
             self.sid = child_of(self.h(), &leader, parent).await;
             self.lead(leader).await;
         }

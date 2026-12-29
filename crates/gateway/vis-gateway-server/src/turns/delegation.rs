@@ -123,7 +123,7 @@ pub(crate) fn is_history(text: &str) -> bool {
 /// The context of a child from the whole history of its parent. Both are JSON text.
 pub(crate) fn project_agent_checkpoint(history: &str) -> Option<String> {
     let messages: Vec<Message> = serde_json::from_str(history).ok()?;
-    serde_json::to_string(&DelegationCheckpoint::from(messages)).ok()
+    vis_codec::json::to_string(&DelegationCheckpoint::from(messages)).ok()
 }
 
 fn project_rule(mut message: Message) -> Message {

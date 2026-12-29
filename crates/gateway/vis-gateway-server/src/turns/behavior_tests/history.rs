@@ -81,7 +81,7 @@ fn verified_sender_matches_live_and_replayed_initial_and_steered_input() {
         async fn send(h: &Harness, sid: &str, request: &str) -> String {
             let mut req = Request::new("POST", &format!("/v1/sessions/{sid}/turns"))
                 .with_owner_login()
-                .with_body(serde_json::to_vec(&json!({"request":request})).unwrap());
+                .with_body(vis_codec::json::to_vec(&json!({"request":request})).unwrap());
             req.headers
                 .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
             let response = h.gateway.handle(req).await;

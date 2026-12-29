@@ -903,7 +903,7 @@ fn first_model(endpoint: &Endpoint, provider: &str) -> io::Result<String> {
 
 fn pin(endpoint: &Endpoint, route: &str, choice: &ModelWrite) -> io::Result<Reply> {
     let path = format!("{route}/model");
-    let body = Bytes::from(serde_json::to_vec(choice)?);
+    let body = Bytes::from(vis_codec::json::to_vec(choice)?);
     let body = Some(("application/json", body));
     let media = "application/json";
     endpoint.exchange(Method::PATCH, &path, body, SLOW, ANSWER_LIMIT, media)

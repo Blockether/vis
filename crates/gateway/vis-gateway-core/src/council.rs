@@ -634,7 +634,7 @@ fn bounded<T: Serialize>(
     let total = rows.len();
     for row in rows.into_iter().take(limit) {
         let next = cursor(&row);
-        let text = serde_json::to_string(&row).map_or(MAX_BYTES, |text| text.len());
+        let text = vis_codec::json::to_string(&row).map_or(MAX_BYTES, |text| text.len());
         let size = used
             .saturating_add(usize::from(!entries.is_empty()))
             .saturating_add(text);

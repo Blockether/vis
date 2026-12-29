@@ -23,7 +23,7 @@ pub fn encode(frame: &impl Serialize, framing: Framing) -> Result<Vec<u8>, Error
     if matches!(framing, Framing::Length) {
         bytes.extend([0; 4]);
     }
-    serde_json::to_writer(&mut bytes, frame).map_err(Error::Json)?;
+    vis_codec::json::append(&mut bytes, frame).map_err(Error::Json)?;
     match framing {
         Framing::Lines => bytes.push(b'\n'),
         Framing::Length => {

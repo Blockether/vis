@@ -118,7 +118,7 @@ async fn check_compaction(input: u64) {
     assert_eq!(calls.len(), 3 + summaries);
     assert_eq!(saved.intents().len(), summaries);
     if compact {
-        let evidence = serde_json::to_string(&calls[1].request.messages).unwrap();
+        let evidence = vis_codec::json::to_string(&calls[1].request.messages).unwrap();
         assert!(evidence.contains(FAILURE));
         assert!(!evidence.contains(RECENT));
         assert!(!evidence.contains(REQUEST));
@@ -128,7 +128,7 @@ async fn check_compaction(input: u64) {
     }
     for call in &calls[1 + summaries..] {
         assert!(!call.request.background);
-        let prompt = serde_json::to_string(&call.request.messages).unwrap();
+        let prompt = vis_codec::json::to_string(&call.request.messages).unwrap();
         assert!(prompt.contains(REQUEST));
         assert!(prompt.contains(RECENT));
         assert_eq!(prompt.matches(FAILURE).count(), 1 - summaries);
@@ -144,7 +144,7 @@ async fn check_compaction(input: u64) {
                 vis_llm_providers::canonical::Role::User
             );
             assert!(
-                serde_json::to_string(&messages[index])
+                vis_codec::json::to_string(&messages[index])
                     .unwrap()
                     .contains("[Working memory: t1/i1]")
             );
@@ -152,7 +152,7 @@ async fn check_compaction(input: u64) {
                 messages[index + 1..]
                     .iter()
                     .any(|m| m.parts.kind() == Some(MessageKind::UserRequest)
-                        && serde_json::to_string(m).unwrap().contains(REQUEST))
+                        && vis_codec::json::to_string(m).unwrap().contains(REQUEST))
             );
         }
 
@@ -211,7 +211,7 @@ fn a_manual_fold_can_follow_emergency_compaction_without_losing_either_gist() {
         h.until(async || script.calls.lock().len() == 2).await;
         let retry = script.calls.lock()[1].clone();
         assert_eq!(retry.attempt, 1);
-        let before = serde_json::to_string(&retry.request.messages).unwrap();
+        let before = vis_codec::json::to_string(&retry.request.messages).unwrap();
         assert!(before.contains(SUMMARY));
         assert!(before.contains(RECENT));
         assert!(!before.contains(FAILURE));
@@ -263,7 +263,7 @@ fn a_manual_fold_can_follow_emergency_compaction_without_losing_either_gist() {
                 1
             );
         }
-        let prompt = serde_json::to_string(messages).unwrap();
+        let prompt = vis_codec::json::to_string(messages).unwrap();
         for kept in [
             SUMMARY,
             "No pending changes",
@@ -358,7 +358,7 @@ fn one_summary_takes_in_many_manual_gists_and_literal_user_markers_stay() {
         assert!(summaries.len() > 1);
         let evidence: String = summaries
             .iter()
-            .map(|call| serde_json::to_string(&call.request.messages).unwrap())
+            .map(|call| vis_codec::json::to_string(&call.request.messages).unwrap())
             .collect();
         let parts = summaries.len() - 1;
         assert_eq!(evidence.matches("[Earlier summary]").count(), COUNT + parts);
@@ -373,9 +373,9 @@ fn one_summary_takes_in_many_manual_gists_and_literal_user_markers_stay() {
             assert_eq!(count(call, MessageKind::PressureHint), 0);
             assert!(call.request.messages.iter().any(|m| {
                 m.parts.kind() == Some(MessageKind::UserRequest)
-                    && serde_json::to_string(m).unwrap().contains(CURRENT)
+                    && vis_codec::json::to_string(m).unwrap().contains(CURRENT)
             }));
-            let text = serde_json::to_string(&call.request.messages).unwrap();
+            let text = vis_codec::json::to_string(&call.request.messages).unwrap();
             // The window of 1000 tokens keeps the last step, not the long log before it.
             assert!(text.contains(BOTH) && text.contains(RECENT) && !text.contains(FAILURE));
             assert!(!text.contains("old raw log") && !text.contains("Old plan"));

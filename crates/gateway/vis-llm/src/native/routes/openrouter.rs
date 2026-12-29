@@ -130,7 +130,7 @@ impl Cache {
 
     fn save(&self, models: &[Model]) {
         let rows: BTreeMap<_, _> = models.iter().map(|m| (&m.name, Row::of(m))).collect();
-        if let Ok(bytes) = serde_json::to_vec(&rows)
+        if let Ok(bytes) = vis_codec::json::to_vec(&rows)
             && bytes.len() <= 1 << 20
         {
             let _ = write_at(&self.path, &bytes);

@@ -281,23 +281,6 @@ struct Settled {
 const SETTLED_COUNT: usize = 16;
 const SETTLED_BYTES: usize = 1024 * 1024;
 
-// Count the wire size without making another copy of the receipt.
-fn receipt_size(turn: &Turn) -> usize {
-    #[derive(Default)]
-    struct Size(usize);
-    impl std::io::Write for Size {
-        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-            self.0 = self.0.saturating_add(data.len());
-            Ok(data.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut size = Size::default();
-    serde_json::to_writer(&mut size, turn).map_or(usize::MAX, |()| size.0)
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionQueue {
     settled: Arc<Settled>,
@@ -561,7 +544,7 @@ impl SessionQueue {
                 self.keys.remove(key);
             }
             turn.input = Submission::default();
-            let bytes = receipt_size(&turn);
+            let bytes = vis_codec::wire::json_len(&turn);
             if bytes > SETTLED_BYTES {
                 continue;
             }

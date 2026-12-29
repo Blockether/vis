@@ -395,7 +395,7 @@ pub(super) async fn pick(
                     continue;
                 }
             };
-            let size = serde_json::to_vec(&value.json)?.len();
+            let size = vis_codec::json::to_vec(&value.json)?.len();
             remember(epoch, key.clone(), value.clone(), size);
             value
         };

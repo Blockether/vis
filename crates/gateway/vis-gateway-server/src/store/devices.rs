@@ -60,7 +60,7 @@ fn save(p: &Path, document: &impl Serialize) -> db::Result<()> {
     if let Some(dir) = p.parent() {
         fs::create_dir_all(dir)?;
     }
-    write_atomic(p, &serde_json::to_vec(document)?)?;
+    write_atomic(p, &vis_codec::json::to_vec(document)?)?;
     Ok(())
 }
 

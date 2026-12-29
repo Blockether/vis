@@ -455,7 +455,7 @@ pub fn json_bytes(body: &impl Serialize) -> Vec<u8> {
     reason = "a body has only text keys and no failing serializer"
 )]
 fn write_json(out: &mut Vec<u8>, value: &(impl Serialize + ?Sized)) {
-    serde_json::to_writer(out, value).expect("a JSON request body");
+    vis_codec::json::append(out, value).expect("a JSON request body");
 }
 
 /// Texts with a gap between them. A single text is not copied.
