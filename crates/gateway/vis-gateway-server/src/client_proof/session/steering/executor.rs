@@ -1,23 +1,24 @@
-//! Private, single-call executor. The host chooses the bare provider and model
-//! for this exact scope. No session driver, command parsing, tools or transcript.
+//! Private native turns. No command parsing, session history or ambient tools.
 pub(crate) mod actions;
+mod native;
 use super::{
     Admissions, Client, Desk, Invalid, Phase, Run, Stop,
     delivery::{Delivery, Destination, Permit},
 };
 use std::{future::poll_fn, sync::Arc, task::Poll};
 use vis_engine::{
-    driver::{self, CallRequest, Provider, ProviderFrame},
+    driver::{self, CallRequest, Provider},
     transcript::text_message,
 };
 use vis_gateway_core::Gateway;
-use vis_llm_providers::canonical::{CanonicalRequest, Content, FinishReason, Role, ToolChoice};
+use vis_llm_providers::canonical::{CanonicalRequest, Content, Role, ToolChoice};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Model<'a> {
     pub gateway: &'a Arc<Gateway>,
     pub provider: &'a dyn Provider,
     pub runtime: &'a str,
+    pub create_note: bool,
     pub provider_id: &'a str,
     pub account: Option<&'a str>,
     pub name: &'a str,
@@ -337,82 +338,61 @@ impl<R: Admissions> Desk<'_, R> {
             gateway: model.gateway.clone(),
             revision,
         };
-        // Only a bare transport. Never re-enter gateway locks from a poll.
-        let mut pending = self.step(client, permit, &vault, deadline, || {
-            model.provider.request(call)
-        })?;
+        // Poll native work only under the current grant and session pins.
+        let boundary = Arc::new(native::Boundary::default());
+        let mut pending = Box::pin(native::execute(model, boundary.clone(), call, space));
         let period = std::time::Duration::from_secs(1);
         let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut stream = poll_fn(|cx| {
+        let (reply, note) = poll_fn(|cx| {
             while tick.poll_tick(cx).is_ready() {}
             self.step(client, permit, &vault, deadline, || {
-                pending
-                    .as_mut()
-                    .poll(cx)
-                    .map(|result| result.map_err(|_| Invalid))
+                boundary.poll(|| pending.as_mut().poll(cx))
             })
             .unwrap_or(Poll::Ready(Err(Invalid)))
         })
         .await?;
-        for _ in 0..4096 {
-            let frame = poll_fn(|cx| {
-                while tick.poll_tick(cx).is_ready() {}
-                self.step(client, permit, &vault, deadline, || {
-                    stream.as_mut().poll_frame(cx)
-                })
-                .unwrap_or(Poll::Ready(None))
-            })
-            .await
-            .ok_or(Invalid)?;
-            match frame {
-                ProviderFrame::Event(_) | ProviderFrame::Cache(_) => tokio::task::yield_now().await,
-                ProviderFrame::Reply(reply) if reply.finish == Some(FinishReason::Stop) => {
-                    let (answer, generated) = output::split(*reply, space)?;
-                    if answer.trim().is_empty() {
-                        return Err(Invalid);
-                    }
-                    if check(model.gateway, sid, &answer).await? != revision {
-                        return Err(Invalid);
-                    }
-                    let output = if space {
-                        let choice = output::choose(&answer, &permit.outputs, &generated)?;
-                        // Check decoded text too, including JSON escapes.
-                        if let Some(selected) = &choice
-                            && check(model.gateway, sid, &selected.text).await? != revision
-                        {
-                            return Err(Invalid);
-                        }
-                        if let Some(selected) = &choice {
-                            for file in &selected.files {
-                                if !(model.permits_generated)(request.operation, file)
-                                    || check(model.gateway, sid, &file.name).await? != revision
-                                    || check(
-                                        model.gateway,
-                                        sid,
-                                        &String::from_utf8_lossy(&file.bytes),
-                                    )
-                                    .await?
-                                        != revision
-                                {
-                                    return Err(Invalid);
-                                }
-                            }
-                        }
-                        choice
-                    } else {
-                        Some(output::Output {
-                            text: answer,
-                            files: Vec::new(),
-                        })
-                    };
-                    self.step(client, permit, &vault, deadline, || ())?;
-                    return Ok(output.map(|output| (output, vault)));
-                }
-                _ => return Err(Invalid),
+        let (answer, mut generated) = output::split(reply, space)?;
+        if let Some(file) = note {
+            if !generated.is_empty() {
+                return Err(Invalid);
             }
+            generated.push(file);
         }
-        Err(Invalid)
+        if answer.trim().is_empty() {
+            return Err(Invalid);
+        }
+        if check(model.gateway, sid, &answer).await? != revision {
+            return Err(Invalid);
+        }
+        let output = if space {
+            let choice = output::choose(&answer, &permit.outputs, &generated)?;
+            // Check decoded text too, including JSON escapes.
+            if let Some(selected) = &choice
+                && check(model.gateway, sid, &selected.text).await? != revision
+            {
+                return Err(Invalid);
+            }
+            if let Some(selected) = &choice {
+                for file in &selected.files {
+                    if !(model.permits_generated)(request.operation, file)
+                        || check(model.gateway, sid, &file.name).await? != revision
+                        || check(model.gateway, sid, &String::from_utf8_lossy(&file.bytes)).await?
+                            != revision
+                    {
+                        return Err(Invalid);
+                    }
+                }
+            }
+            choice
+        } else {
+            Some(output::Output {
+                text: answer,
+                files: Vec::new(),
+            })
+        };
+        self.step(client, permit, &vault, deadline, || ())?;
+        Ok(output.map(|output| (output, vault)))
     }
 }
 

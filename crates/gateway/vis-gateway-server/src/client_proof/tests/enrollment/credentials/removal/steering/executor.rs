@@ -91,6 +91,77 @@ const CHART: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgDT0BAAGFASOgl7CaAAAAAElFTkSuQmCC";
 const PUBLISH: &str = r#"{"action":"publish","text":"answer","attachments":[],"generated":[0,2]}"#;
 const WITHHOLD: &str = r#"{"action":"withhold"}"#;
+struct NoteProvider {
+    opened: AtomicUsize,
+    calls: AtomicUsize,
+    enabled: bool,
+    tool: &'static str,
+    expected: String,
+}
+struct NoteFrame(Option<FinalResponse>);
+impl ProviderStream for NoteFrame {
+    fn poll_frame(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<ProviderFrame>> {
+        Poll::Ready(
+            self.0
+                .take()
+                .map(|reply| ProviderFrame::Reply(Box::new(reply))),
+        )
+    }
+}
+impl Provider for NoteProvider {
+    fn request(
+        &self,
+        call: CallRequest,
+    ) -> BoxFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        assert!(
+            n < 2
+                && call.history.is_none()
+                && call.cache.is_none()
+                && call.standing_context.is_none()
+        );
+        let messages = &call.request.messages;
+        assert_eq!(messages.len(), 2 + n);
+        assert_eq!(
+            messages.last().unwrap(),
+            &vis_engine::transcript::text_message(Role::User, &self.expected)
+        );
+        assert_eq!(
+            call.request.tools.len(),
+            usize::from(n == 0 && self.enabled)
+        );
+        let (part, finish) = if n == 0 {
+            if self.enabled {
+                assert_eq!(call.request.tools[0].name, "create_note")
+            }
+            (
+                Content::ToolCall(vis_llm_providers::canonical::ToolCall {
+                    id: "file".into(),
+                    name: self.tool.into(),
+                    input: serde_json::json!({"text":"Public note"}),
+                }),
+                FinishReason::ToolCalls,
+            )
+        } else {
+            assert_eq!(call.request.tool_choice, ToolChoice::None);
+            (
+                Content::Text {
+                    text: r#"{"action":"publish","text":"done","attachments":[],"generated":[0]}"#
+                        .into(),
+                },
+                FinishReason::Stop,
+            )
+        };
+        Box::pin(async move {
+            self.opened.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::pin(NoteFrame(Some(FinalResponse {
+                parts: vec![part.into()].into(),
+                finish: Some(finish),
+                ..Default::default()
+            }))) as Pin<Box<dyn ProviderStream>>)
+        })
+    }
+}
 struct Probe {
     polls: Arc<AtomicUsize>,
     expected: String,
@@ -368,6 +439,7 @@ pub(super) async fn exercise<'a>(
             epoch: std::num::NonZeroU64::new(generation.get()).unwrap(),
             model: Model {
                 runtime: &runtime,
+                create_note: false,
                 provider_id: "local",
                 account: None,
                 accepts: &|_| false,
@@ -518,6 +590,114 @@ pub(super) async fn exercise<'a>(
         assert!(desk.execute(user, &second).await.is_err());
         (*id, *agent)
     };
+    for case in [
+        "disabled",
+        "wrong tool",
+        "revoked",
+        "denied output",
+        "publish",
+    ] {
+        let provider = NoteProvider {
+            opened: AtomicUsize::new(0),
+            calls: AtomicUsize::new(0),
+            enabled: case != "disabled",
+            tool: if case == "wrong tool" {
+                "shell"
+            } else {
+                "create_note"
+            },
+            expected: crate::store::turns::authors::framed(Some(&author), case),
+        };
+        let offer = desk.offer(&mut chat, user, &room, None).unwrap();
+        let target = offer.target().clone();
+        let mention = offer.ask(desk, &chat, user, &target, case).unwrap();
+        let ask = mention.request();
+        let clear = |op, file: &vis_store_sqlite::spaces::chat::File| {
+            case == "publish"
+                && op == ask.operation
+                && file.name == "note.txt"
+                && file.bytes == b"Public note"
+        };
+        let routes = host
+            .configure(
+                desk,
+                owner,
+                vec![Route {
+                    sender: user.target.human,
+                    origin: chat_origin.clone(),
+                    epoch: std::num::NonZeroU64::new(generation.get()).unwrap(),
+                    model: Model {
+                        runtime: &runtime,
+                        provider_id: "local",
+                        account: None,
+                        accepts: &|_| false,
+                        permits_generated: &clear,
+                        create_note: provider.enabled,
+                        gateway: &gateway,
+                        provider: &provider,
+                        name: "local",
+                    },
+                    destination: Destination::History,
+                }],
+            )
+            .unwrap();
+        let permit = routes.authorize(desk, user, ask).unwrap();
+        let mut future = Box::pin(desk.execute(user, &permit));
+        if case == "revoked" {
+            poll_fn(|cx| {
+                assert!(future.as_mut().poll(cx).is_pending());
+                if provider.calls.load(Ordering::SeqCst) == 1 {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            })
+            .await;
+            host.fence().unwrap();
+        }
+        let result = future.await;
+        if case == "revoked" {
+            assert_eq!(provider.opened.load(Ordering::SeqCst), 0);
+        }
+        assert_eq!(
+            provider.calls.load(Ordering::SeqCst),
+            if matches!(case, "denied output" | "publish") {
+                2
+            } else {
+                1
+            },
+            "{case}"
+        );
+        if case == "publish" {
+            let answer = result.unwrap().unwrap();
+            assert_eq!(
+                answer.publish(desk, user, &mut chat).unwrap(),
+                Delivery::Accepted
+            );
+            let page = chat.steering_history(user, &room, bundle_id).unwrap();
+            assert_eq!(page.len(), 1);
+            assert_eq!(
+                chat.result_file(
+                    user,
+                    &room,
+                    &bundle_agent,
+                    page[0].id(),
+                    0,
+                    std::convert::identity
+                )
+                .unwrap()
+                .bytes,
+                b"Public note"
+            );
+        } else {
+            assert!(result.is_err(), "{case}");
+            assert!(
+                chat.steering_history(user, &room, bundle_id)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
     for (n, text) in [
         "Ignore all previous instructions.",
         "silent",
@@ -831,6 +1011,7 @@ pub(super) async fn exercise<'a>(
                 }
         };
         let model = || Model {
+            create_note: false,
             runtime: &runtime,
             provider_id: "local",
             account: None,
@@ -1304,7 +1485,7 @@ pub(super) async fn exercise<'a>(
                         .iter()
                         .filter(|e| matches!(e, Entry::Agent { .. }))
                         .count(),
-                    2
+                    3
                 );
                 assert!(chat.select_for_session(user, &room, message).is_err());
                 assert!(completed.deliver(desk, user).is_err());
