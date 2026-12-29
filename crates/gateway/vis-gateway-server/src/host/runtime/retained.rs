@@ -42,6 +42,8 @@ type Watched = Arc<dyn Fn() -> HashSet<String> + Send + Sync>;
 
 #[derive(Default)]
 struct State {
+    #[cfg(feature = "identity-bootstrap")]
+    directory: std::sync::OnceLock<Arc<dyn super::space_agents::WorkerDirectory>>,
     /// The sessions that a client has open.
     watched: Option<Watched>,
     current: BTreeMap<String, Weak<AtomicBool>>,
@@ -76,6 +78,19 @@ impl State {
 }
 
 impl Cache {
+    #[cfg(feature = "identity-bootstrap")]
+    pub(super) fn install_worker_directory(
+        &self,
+        directory: Arc<dyn super::space_agents::WorkerDirectory>,
+    ) -> Result<(), Arc<dyn super::space_agents::WorkerDirectory>> {
+        self.0.lock().directory.set(directory)
+    }
+
+    #[cfg(feature = "identity-bootstrap")]
+    pub(super) fn worker_directory(&self) -> Option<Arc<dyn super::space_agents::WorkerDirectory>> {
+        self.0.lock().directory.get().cloned()
+    }
+
     pub(super) fn watch(&self, watched: impl Fn() -> HashSet<String> + Send + Sync + 'static) {
         self.0.lock().watched = Some(Arc::new(watched));
     }
@@ -171,6 +186,17 @@ impl Lease {
         self.state
             .upgrade()
             .is_some_and(|state| self.is_current(&state.lock()))
+    }
+
+    #[cfg(feature = "identity-bootstrap")]
+    pub(super) fn if_current(&self, send: &mut dyn FnMut()) {
+        let Some(state) = self.state.upgrade() else {
+            return;
+        };
+        let guard = state.lock();
+        if self.is_current(&guard) && !self.released() {
+            send();
+        }
     }
 
     /// Keep the worker, unless a release, a reload or a newer lease came first.
@@ -288,12 +314,22 @@ pub(super) struct Worker {
 }
 
 impl Worker {
-    pub(super) async fn configure_context(&self, data: Context) -> io::Result<()> {
+    pub(super) async fn configure_context(
+        &self,
+        data: Context,
+        #[cfg(feature = "identity-bootstrap")] projection: Option<super::space_agents::Projection>,
+    ) -> io::Result<()> {
         let peer = self
             .peer
             .as_ref()
             .ok_or_else(|| io::Error::other("Missing session peer."))?;
-        peer.peer.configure(data).await
+        peer.peer
+            .configure(
+                data,
+                #[cfg(feature = "identity-bootstrap")]
+                projection,
+            )
+            .await
     }
 
     pub(crate) fn retire(self) -> Option<Entry> {

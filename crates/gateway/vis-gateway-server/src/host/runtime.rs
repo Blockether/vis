@@ -29,6 +29,8 @@ mod session_peer;
 mod session_prompt;
 pub(super) mod setting_owner;
 mod skills;
+#[cfg(feature = "identity-bootstrap")]
+pub(crate) mod space_agents;
 pub(crate) mod store_cleanup;
 
 #[cfg(windows)]
@@ -730,6 +732,14 @@ impl Installed {
         let (lease, prior) = project_work::hand_over(|| {
             check_project_generation(facts).map(|()| self.retained.checkout(&facts.session.id))
         })?;
+        #[cfg(feature = "identity-bootstrap")]
+        let worker_query = if turn.is_some_and(|t| t.input.automation)
+            || !vis_gateway_core::store::context::interactive(&facts.session.channel, false)
+        {
+            None
+        } else {
+            self.worker_query(facts, &lease).await
+        };
         // A block run without a turn uses the kept worker too. Each run saves the state.
         let sources = base.sources;
         let extends = package.descriptor().roles.contains(&Role::Extension);
@@ -777,6 +787,8 @@ impl Installed {
             resources: resources.clone(),
             tool_name,
             worker: Mutex::new(None),
+            #[cfg(feature = "identity-bootstrap")]
+            worker_query,
             lease,
             prior: Lock::new(prior),
             gateway,
@@ -1292,6 +1304,8 @@ pub(super) struct LazyWorker {
     resources: PathBuf,
     tool_name: String,
     worker: Mutex<Option<retained::Worker>>,
+    #[cfg(feature = "identity-bootstrap")]
+    worker_query: Option<space_agents::WorkerQuery>,
     lease: retained::Lease,
     prior: Lock<Option<retained::Entry>>,
     gateway: Weak<vis_gateway_core::Gateway>,
@@ -2378,6 +2392,8 @@ impl LazyWorker {
                 ),
             child,
         );
+        #[cfg(feature = "identity-bootstrap")]
+        let interactive = child.is_none() && council.as_ref().is_ok_and(|c| !c.is_child);
         if let Ok(council) = council {
             let pending = self
                 .store
@@ -2394,11 +2410,27 @@ impl LazyWorker {
             },
             session_facts::clock(ToolClock(Instant::now()).wall_ms()),
         );
-        if !self.live_turn {
-            return worker.configure_context(data.runtime()).await;
-        }
+        // Shared origins belong only to this private call, never to public facts.
         let facts = data.public_facts();
-        let configure = worker.configure_context(data.runtime());
+        let context = data.runtime();
+        #[cfg(feature = "identity-bootstrap")]
+        let projection = if interactive
+            && let Some(query) = &self.worker_query
+            && let Some(host) = self.host.upgrade()
+            && let Some(directory) = host.retained.worker_directory()
+        {
+            Some(space_agents::Projection(query.clone(), directory))
+        } else {
+            None
+        };
+        let configure = worker.configure_context(
+            context,
+            #[cfg(feature = "identity-bootstrap")]
+            projection,
+        );
+        if !self.live_turn {
+            return configure.await;
+        }
         configure_public(&self.lease, gw.events(), sid, configure, || {
             self.store.set_session_public(sid, facts);
         })
@@ -2838,7 +2870,12 @@ impl LazyWorker {
             .ok_or_else(|| io::Error::other("Session peer did not start."))?;
         peer.bind(self, bindings, declarations, has_shell)?;
         let context = self.session_context.lock().clone();
-        peer.configure(context.runtime()).await?;
+        peer.configure(
+            context.runtime(),
+            #[cfg(feature = "identity-bootstrap")]
+            None,
+        )
+        .await?;
         let live = session_peer::live::Live::start(peer, self).await?;
         if let Some(saved) = &mut continuity {
             saved.context.clone_from(&self.session_context.lock());

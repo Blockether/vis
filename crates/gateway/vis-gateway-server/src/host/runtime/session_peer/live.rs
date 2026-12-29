@@ -334,7 +334,13 @@ impl Peer {
         self.relay.set(None);
     }
 
-    pub(in super::super) async fn configure(&self, context: Context) -> io::Result<()> {
+    pub(in super::super) async fn configure(
+        &self,
+        context: Context,
+        #[cfg(feature = "identity-bootstrap")] projection: Option<
+            super::super::space_agents::Projection,
+        >,
+    ) -> io::Result<()> {
         let revision = self
             .revision
             .load(Ordering::SeqCst)
@@ -356,6 +362,14 @@ impl Peer {
         let session = self.session.clone();
         blocking(move || {
             let deadline = deadline(CONTROL_LIMIT);
+            #[cfg(feature = "identity-bootstrap")]
+            if let Some(super::super::space_agents::Projection(query, directory)) = projection {
+                return session.configure_via(revision, deadline, |permit| {
+                    query.project(directory.as_ref(), context, move |private| {
+                        permit.enqueue(&private, tools.as_deref());
+                    });
+                });
+            }
             session.configure(revision, &context, tools.as_deref(), deadline)
         })
         .await?;

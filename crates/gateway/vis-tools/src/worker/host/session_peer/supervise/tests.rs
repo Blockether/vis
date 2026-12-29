@@ -188,6 +188,32 @@ fn a_hello_must_fit_the_offer() {
 }
 
 #[test]
+fn expired_configuration_cannot_enqueue_after_another_attempt() {
+    let (tx, _) = mpsc::channel();
+    let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
+        peer.hello(|_| {});
+        peer.configure();
+        let next = peer.recv("configure");
+        assert_eq!(next["revision"], 2);
+        peer.send(json!({"id":next["id"],"value":{}}));
+        let done = peer.recv("shutdown");
+        peer.send(json!({"id":done["id"],"value":{}}));
+    });
+    let mut late = None;
+    assert!(
+        session
+            .configure_via(2, Instant::now(), |send| late = Some(send))
+            .is_err()
+    );
+    session
+        .configure_via(2, deadline(), |send| send.enqueue(&context(), Some(&[])))
+        .unwrap();
+    late.unwrap().enqueue(&context(), Some(&[]));
+    session.shutdown(deadline()).unwrap();
+    fake.join().unwrap();
+}
+
+#[test]
 fn configure_omits_tools_only_after_negotiation_and_ack() {
     for reuse in [true, false] {
         let (tx, _) = mpsc::channel();

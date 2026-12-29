@@ -146,6 +146,52 @@ impl Drop for Permit {
     }
 }
 
+/// A single opportunity to queue a context inside the caller's authority fence.
+/// The configuring thread waits for the peer after the handoff, outside that fence.
+#[derive(Debug)]
+pub struct Configuration {
+    core: Weak<Core>,
+    revision: u64,
+    needs_tools: bool,
+    deadline: Instant,
+    open: Arc<Mutex<bool>>,
+    queued: mpsc::Sender<Result<u64>>,
+}
+
+impl Configuration {
+    pub fn enqueue(self, context: &Context, tools: Option<&[SessionTool]>) {
+        let open = lock(&self.open);
+        if !*open || Instant::now() >= self.deadline {
+            return;
+        }
+        let Some(core) = self.core.upgrade() else {
+            return;
+        };
+        let result = if tools.is_none() && self.needs_tools {
+            Err(wire::invalid("missing tool declarations").into())
+        } else {
+            core.enqueue_with(
+                &Request::Configure {
+                    revision: self.revision,
+                    context,
+                    tools,
+                },
+                |_, _| {
+                    if Instant::now() >= self.deadline {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "Session configuration expired.",
+                        )
+                        .into());
+                    }
+                    Ok(())
+                },
+            )
+        };
+        let _ = self.queued.send(result);
+    }
+}
+
 pub struct Session {
     core: Arc<Core>,
     reuse_tools: bool,
@@ -361,13 +407,13 @@ impl Core {
     }
 
     fn enqueue(&self, request: &Request<'_>) -> Result<u64> {
-        self.enqueue_with(request, |_, _| {})
+        self.enqueue_with(request, |_, _| Ok(()))
     }
 
     fn enqueue_with(
         &self,
         request: &Request<'_>,
-        admit: impl FnOnce(&mut State, u64),
+        admit: impl FnOnce(&mut State, u64) -> Result<()>,
     ) -> Result<u64> {
         let mut state = self.state();
         state.check_open()?;
@@ -377,7 +423,7 @@ impl Core {
         let bytes = wire::encode_request(id, request, limits)?;
         let mut state = self.state();
         state.check_open()?;
-        admit(&mut state, id);
+        admit(&mut state, id)?;
         state.register(id, request.answer(), bytes);
         self.changed.notify_all();
         Ok(id)
@@ -557,19 +603,37 @@ impl Session {
         tools: Option<&[SessionTool]>,
         deadline: Instant,
     ) -> Result<()> {
+        self.configure_via(revision, deadline, |permit| permit.enqueue(context, tools))
+    }
+
+    pub fn configure_via(
+        &self,
+        revision: u64,
+        deadline: Instant,
+        dispatch: impl FnOnce(Configuration),
+    ) -> Result<()> {
         let _op = self.operation()?;
         let previous = self.core.state().revision;
         if revision <= previous {
             return Err(wire::invalid("invalid configure revision").into());
         }
-        if tools.is_none() && (previous == 0 || !self.reuse_tools) {
-            return Err(wire::invalid("missing tool declarations").into());
-        }
-        let id = self.core.enqueue(&Request::Configure {
+        let (queued, receiver) = mpsc::channel();
+        let open = Arc::new(Mutex::new(true));
+        dispatch(Configuration {
+            core: Arc::downgrade(&self.core),
             revision,
-            context,
-            tools,
-        })?;
+            deadline,
+            needs_tools: previous == 0 || !self.reuse_tools,
+            open: open.clone(),
+            queued,
+        });
+        let result = receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+        *lock(&open) = false;
+        // The sender may have queued the frame while the waiter timed out.
+        // Never abandon that request or let a second configure reuse its revision.
+        let id = result
+            .or_else(|_| receiver.try_recv())
+            .map_err(|_| io::Error::other("Session configuration was not confirmed."))??;
         self.core.wait_reply(id, deadline)?;
         let mut state = self.core.state();
         state.revision = revision;
@@ -597,6 +661,7 @@ impl Session {
                     ended: false,
                     chunks: VecDeque::new(),
                 });
+                Ok(())
             },
         )?;
         let result = self.read_capture(id, &mut sink, deadline);
