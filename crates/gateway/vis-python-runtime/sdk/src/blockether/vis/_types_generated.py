@@ -7209,7 +7209,6 @@ class ExtensionSetting(TypedDict):
     is_persist: NotRequired[bool]
     is_experimental: NotRequired[bool]
     is_settings: NotRequired[bool]
-    group: NotRequired[CommonNonBlankString]
     parent: NotRequired[CommonNonBlankString]
     type: NotRequired[Literal["boolean", "enum", "string", "object"]]
     is_secret: NotRequired[bool]

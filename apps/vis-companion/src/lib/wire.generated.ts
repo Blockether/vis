@@ -7623,7 +7623,6 @@ export interface ToggleContribution {
   /** Marks an opt-in experimental feature in settings. */
   is_experimental?: boolean;
   is_settings?: boolean;
-  group?: CommonNonBlankString;
   /** Id of the setting that this setting belongs under in settings. */
   parent?: CommonNonBlankString;
   type?: 'boolean' | 'enum' | 'string' | 'object';
@@ -7634,7 +7633,7 @@ export interface ToggleContribution {
   visible_fn?: JsonValue;
   /** Local callback that receives the id, old value, new value and scope once after a write changes the effective value. */
   on_change_fn?: JsonValue;
-  /** Scopes where this setting may be overridden; unrelated to its presentation group. */
+  /** Scopes where this setting may be overridden. */
   scopes?: ToggleScope[];
   /** A restricted setting keeps any explicit ancestor denial: false for a boolean, the first choice for an enum with at least two choices. */
   inheritance?: 'override' | 'restrict';
