@@ -10,24 +10,14 @@ use vis_contract::{
     sessions::{SlashCatalog, SlashCommand},
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Command {
-    Cd,
-    Rename,
-    Reload,
-    Slashes,
-    Usage,
-}
-
-impl Command {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Cd => "/cd",
-            Self::Rename => "/rename",
-            Self::Reload => "/reload",
-            Self::Slashes => "/slashes",
-            Self::Usage => "/usage",
-        }
+vis_contract::vocabulary! {
+    /// The commands that the gateway answers without a model.
+    Command {
+        Cd => "/cd",
+        Rename => "/rename",
+        Reload => "/reload",
+        Slashes => "/slashes",
+        Usage => "/usage",
     }
 }
 
@@ -50,15 +40,7 @@ pub fn reserved(name: &str) -> bool {
 
 pub fn parse(input: &str) -> Option<(Command, &str)> {
     let (head, args) = split(input);
-    let cmd = match head {
-        "/cd" => Command::Cd,
-        "/rename" => Command::Rename,
-        "/reload" => Command::Reload,
-        "/slashes" => Command::Slashes,
-        "/usage" => Command::Usage,
-        _ => return None,
-    };
-    Some((cmd, args))
+    Some((Command::from_wire(head)?, args))
 }
 
 pub async fn catalog(
@@ -107,7 +89,7 @@ pub async fn read(
     args: &str,
 ) -> Result<String, ApiError> {
     if !args.is_empty() {
-        return Ok(format!("**Usage: {}**", command.name()));
+        return Ok(format!("**Usage: {}**", command.wire()));
     }
     let reply = match command {
         Command::Slashes => serde_json::to_string_pretty(&catalog(g, facts, Channel::Web).await?),

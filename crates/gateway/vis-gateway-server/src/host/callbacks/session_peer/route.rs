@@ -1,6 +1,7 @@
 //! The calls that go to the gateway, to an MCP server or to an installed extension.
 
 use super::{super::calls::OwnCall, *};
+use vis_contract::sessions::GoalEnd;
 use vis_gateway_core::{
     agents::{Done, GuestAnswer},
     council,
@@ -102,9 +103,13 @@ impl Routed<'_> {
                 let status = status.ok_or_else(|| {
                     ApiError::new(400, "invalid-request", "update_goal requires a status.")
                 })?;
+                let status = GoalEnd::from_wire(&status).ok_or_else(|| {
+                    let text = "Only complete or blocked may be declared by the model.";
+                    ApiError::new(400, "invalid-request", text)
+                })?;
                 let turns = &gw.services().turns;
                 let changed = turns.update_goal(sid.into(), activation.into(), status);
-                changed.await.map(Output::Value)
+                self.frame.write(&changed.await?)
             }
             OwnCall::ListSecrets => {
                 let list = secrets::list(gw, sid, activation).await?;
@@ -114,23 +119,13 @@ impl Routed<'_> {
                 let value = secrets::get(gw, sid, activation, args).await?;
                 self.frame.write(&value)
             }
-            OwnCall::Publish => {
+            OwnCall::Council(CouncilCall::Publish) => {
                 tool.check_ids(&args)?;
                 self.publish(args).await
             }
-            OwnCall::Run
-            | OwnCall::Cancel
-            | OwnCall::Changed
-            | OwnCall::Ask
-            | OwnCall::Answer
-            | OwnCall::Report
-            | OwnCall::Record
-            | OwnCall::Read
-            | OwnCall::Threads
-            | OwnCall::Get
-            | OwnCall::Members => {
+            OwnCall::Council(call) => {
                 tool.check_ids(&args)?;
-                self.council(tool, args).await
+                self.council(call, args).await
             }
         }
     }
@@ -221,12 +216,12 @@ impl Routed<'_> {
         self.frame.write(&entry)
     }
 
-    async fn council(self, tool: &OwnTool, mut args: Object) -> Answered {
+    async fn council(self, call: CouncilCall, mut args: Object) -> Answered {
         let (gw, sid, bindings) = (self.gw, self.sid, self.bindings);
-        if tool.call == OwnCall::Run && bindings.task_door {
+        if call == CouncilCall::Run && bindings.task_door {
             bindings.handles.resolve_specs(&mut args)?;
         }
-        let answer = agents::host_call(gw, sid, self.activation, tool.name, &args, self.waiting);
+        let answer = agents::host_call(gw, sid, self.activation, call, &args, self.waiting);
         match answer.await? {
             GuestAnswer::Team(Done::Started(tasks)) => {
                 let tasks = tasks.into_iter();

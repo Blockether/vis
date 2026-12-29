@@ -82,6 +82,8 @@ impl Handles {
             .filter(|_| issued.token == handle.token)
     }
 
+    /// Puts the session of each handle in the list `field`. The code of a model writes the
+    /// arguments; their shape is checked after this, when each handle is an ID.
     pub(super) fn resolve_children(&self, row: &mut Object, field: &str) -> Result<(), ApiError> {
         let Some(Value::Array(values)) = row.get_mut(field) else {
             return Ok(());
@@ -89,9 +91,6 @@ impl Handles {
         for value in values {
             if value.is_object() {
                 let handle: Handle<'_> = foreign::view(&*value);
-                if let Some(fault) = old_handle(&handle.id) {
-                    return Err(fault);
-                }
                 let child = self.child(&handle).ok_or_else(missing)?;
                 *value = child.to_string().into();
             } else if self.0.lock().values().any(|issued| *value == issued.token) {
@@ -114,22 +113,6 @@ impl Handles {
             None => Ok(()),
         }
     }
-}
-
-/// A handle saved before tasks had ids like `a2`, such as `{"id": "council:t2"}`.
-pub(super) fn old_handle(id: &str) -> Option<ApiError> {
-    let is_old = !id.is_empty() && super::task(id).is_none();
-    is_old.then(|| {
-        ApiError::new(
-            404,
-            "task-not-found",
-            format!(
-                "Handle id {id} has an old form. Subagent tasks now have ids like a2 and \
-                 watches ids like w1. Use the handle that council.run or council.changed \
-                 returns now."
-            ),
-        )
-    })
 }
 
 fn missing() -> ApiError {
@@ -177,17 +160,6 @@ mod tests {
                     .is_err()
             );
         }
-    }
-
-    #[test]
-    fn a_saved_council_prefixed_handle_names_the_new_id_form() {
-        let handles = Handles::default();
-        let mut args = object(json!({"ping":[{"id":"council:t2", "token":"saved"}]}));
-        let error = handles.resolve_children(&mut args, "ping").unwrap_err();
-        let text = error.envelope()["error"]["message"].to_string();
-        assert!(text.contains("council:t2") && text.contains("a2"), "{text}");
-        assert!(old_handle("a2").is_none());
-        assert!(old_handle("w1").is_none());
     }
 
     #[test]

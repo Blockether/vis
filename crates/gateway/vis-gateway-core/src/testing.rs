@@ -18,6 +18,7 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_contract::{
+    council::CouncilCall,
     nullable::Nullable,
     provider::{
         AuthState, AuthStatus, Billing, CatalogModel, LimitsReport, Modalities, Quota, RateLimits,
@@ -35,6 +36,7 @@ pub fn object(value: Value) -> Map<String, Value> {
 }
 
 /// A Council call of the guest of `sid`, with its arguments and its answer as JSON.
+#[expect(clippy::expect_used, reason = "a test names a call that exists")]
 pub async fn host_call(
     gw: &Gateway,
     sid: &str,
@@ -42,7 +44,8 @@ pub async fn host_call(
     name: &str,
     args: Value,
 ) -> Result<Value, ApiError> {
-    let answer = agents::host_call(gw, sid, activation, name, &object(args), &|_| {}).await?;
+    let call = CouncilCall::from_wire(name).expect("a test names a Council call");
+    let answer = agents::host_call(gw, sid, activation, call, &object(args), &|_| {}).await?;
     Ok(json!(answer))
 }
 

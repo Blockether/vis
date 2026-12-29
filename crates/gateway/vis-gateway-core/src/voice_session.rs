@@ -99,20 +99,11 @@ pub enum Control {
     EndSession {},
 }
 
-/// Why a client stops the output.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Stop {
-    StopSpeech,
-    DeviceChange,
-}
-
-impl Stop {
-    pub const fn wire(self) -> &'static str {
-        match self {
-            Self::StopSpeech => "stop_speech",
-            Self::DeviceChange => "device_change",
-        }
+vis_contract::vocabulary! {
+    /// Why a client stops the output.
+    Stop {
+        StopSpeech => "stop_speech",
+        DeviceChange => "device_change",
     }
 }
 

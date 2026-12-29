@@ -3,7 +3,25 @@
 
 include!("council_gen.rs");
 
-use crate::agents::SubagentTask;
+use crate::{agents::SubagentTask, vocab::vocabulary};
+
+vocabulary! {
+    /// The Council calls of a block: `council.run(...)` in the code of the model.
+    CouncilCall {
+        Run => "council.run",
+        Cancel => "council.cancel",
+        Changed => "council.changed",
+        Ask => "council.ask",
+        Answer => "council.answer",
+        Report => "council.result",
+        Record => "council.record",
+        Publish => "council.publish",
+        Read => "council.read",
+        Threads => "council.threads",
+        Get => "council.get",
+        Members => "council.members",
+    }
+}
 
 /// The host publishes. Only an HTTP client is another source.
 impl Default for CouncilSource {

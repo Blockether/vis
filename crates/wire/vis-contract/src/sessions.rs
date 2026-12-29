@@ -2,6 +2,7 @@
 
 include!("sessions_gen.rs");
 
+use crate::vocab::vocabulary;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -55,6 +56,20 @@ pub struct TurnRoute {
     /// `None` is the primary account of `provider`.
     pub account: Option<String>,
     pub model: String,
+}
+
+vocabulary! {
+    /// The states that the model can give to the goal, with `update_goal`.
+    GoalEnd {
+        Complete => "complete",
+        Blocked => "blocked",
+    }
+}
+
+/// What the model reads after `update_goal`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct GoalChanged {
+    pub goal_status: Option<GoalStatus>,
 }
 
 impl GoalStatus {

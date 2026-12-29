@@ -9,7 +9,10 @@ use vis_contract::{
     automations::RunStatus,
     ids::SessionId,
     open::or_default,
-    push::{ApnsStatus, DeviceView, FcmStatus, PushStatus, RelayStatus, WebPushStatus},
+    push::{
+        ApnsEnvironment, ApnsStatus, DevicePlatform, DeviceView, FcmStatus, PushStatus,
+        RelayStatus, WebPushStatus,
+    },
 };
 
 #[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -18,9 +21,11 @@ pub struct Device {
     pub token: Option<String>,
     pub grant: Option<String>,
     pub relay_url: Option<String>,
+    /// The word of the client. [`Self::system`] reads it.
     #[serde(default, deserialize_with = "or_default")]
     pub platform: String,
-    pub environment: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub environment: ApnsEnvironment,
     #[serde(default, deserialize_with = "or_default")]
     pub client: String,
     #[serde(default, deserialize_with = "or_default")]
@@ -53,10 +58,15 @@ pub fn mask(text: &str) -> String {
 }
 
 impl Device {
+    /// The system of the device, or `None` for one that no push service reaches.
+    pub fn system(&self) -> Option<DevicePlatform> {
+        DevicePlatform::from_wire(&self.platform)
+    }
+
     pub fn unavailable(&self) -> Verdict {
         let reason = if self.token.is_none() {
             "relay-not-configured"
-        } else if !matches!(self.platform.as_str(), "ios" | "ipados" | "android" | "web") {
+        } else if self.system().is_none() {
             "unsupported-platform"
         } else {
             "not-configured"
@@ -75,7 +85,7 @@ impl Device {
             is_relayed: self.grant.is_some(),
             relay_url: self.relay_url.clone(),
             platform: self.platform.clone(),
-            environment: self.environment.clone(),
+            environment: self.environment.wire().to_owned(),
             client: self.client.clone(),
             client_version: self.client_version.clone(),
             label: self.label.clone(),
@@ -150,9 +160,11 @@ impl Alert {
 #[derive(Clone, Debug, Default)]
 pub struct Verdict {
     pub status: u16,
+    /// The word of the push service, or a word of Vis when no service answered.
     pub reason: String,
     pub evict: bool,
-    pub environment: Option<String>,
+    /// The service that took the token, when it was not the saved one.
+    pub environment: Option<ApnsEnvironment>,
 }
 
 pub trait PushSender: Send + Sync {
@@ -222,7 +234,7 @@ pub fn unavailable() -> PushStatus {
     let names = |missing: &[&str]| missing.iter().map(|&name| name.to_owned()).collect();
     let apns = ApnsStatus {
         is_available: false,
-        environment: "production".into(),
+        environment: ApnsEnvironment::Production.wire().to_owned(),
         topic: None,
         missing: names(&["key", "key_id", "team_id", "topic"]),
         key_source: "file".into(),

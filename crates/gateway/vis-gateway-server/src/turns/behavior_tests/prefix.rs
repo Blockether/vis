@@ -468,14 +468,14 @@ impl Tools for Work {
                 }
                 "goal" => {
                     let (sid, turn) = (call.run.session_id.clone(), call.run.turn_id.clone());
-                    goals::update(&self.turns, sid, turn, "complete".into())
+                    goals::update(&self.turns, sid, turn, GoalEnd::Complete)
                         .await
                         .unwrap();
                     self.vendor.aim.take();
                 }
                 "blocked" => {
                     let (sid, turn) = (call.run.session_id.clone(), call.run.turn_id.clone());
-                    goals::update(&self.turns, sid, turn, "blocked".into())
+                    goals::update(&self.turns, sid, turn, GoalEnd::Blocked)
                         .await
                         .unwrap();
                 }

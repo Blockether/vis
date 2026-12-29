@@ -7,8 +7,8 @@ use crate::{
 };
 use vis_contract::{
     push::{
-        DeviceDelivery, DeviceList, DeviceRegistered, DeviceRegistration, DeviceTest, MachineOrder,
-        PushStatus,
+        ApnsEnvironment, DeviceDelivery, DeviceList, DevicePlatform, DeviceRegistered,
+        DeviceRegistration, DeviceTest, MachineOrder, PushStatus,
     },
     sessions::Removed,
     web::MachineOrderRequest,
@@ -133,10 +133,6 @@ fn register<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a
             .clone()
             .or_else(|| grant.clone())
             .ok_or_else(|| ApiError::new(400, "bad-request", "token or grant is required"))?;
-        let environment = match body.environment.as_deref() {
-            Some("sandbox") => "sandbox",
-            Some(_) | None => "production",
-        };
         let relay = body.relay_url.as_deref();
         let now = g.ports().clock.wall_ms();
         let device = Device {
@@ -144,8 +140,10 @@ fn register<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a
             token,
             grant,
             relay_url: relay.and_then(devices::usable_relay).map(str::to_owned),
-            platform: body.platform.unwrap_or_else(|| "ios".into()),
-            environment: environment.into(),
+            platform: body
+                .platform
+                .unwrap_or_else(|| DevicePlatform::Ios.wire().to_owned()),
+            environment: ApnsEnvironment::read(body.environment.as_deref()),
             client: body.client.unwrap_or_else(|| "vis-companion".into()),
             client_version: body.client_version,
             label: body.label,

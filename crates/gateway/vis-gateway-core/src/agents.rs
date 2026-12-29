@@ -25,6 +25,7 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
+use vis_config::BuiltIn;
 use vis_contract::{
     MAX_ACTIVE_CHILDREN,
     activity::State,
@@ -37,8 +38,8 @@ use vis_contract::{
     },
     content::Block,
     council::{
-        CouncilEntry, CouncilPing, CouncilPublish, CouncilReadiness, CouncilRequest, CouncilWatch,
-        CouncilWatchTask, CouncilWatchTaskKind, PingTarget,
+        CouncilCall, CouncilEntry, CouncilPing, CouncilPublish, CouncilReadiness, CouncilRequest,
+        CouncilWatch, CouncilWatchTask, CouncilWatchTaskKind, PingTarget,
     },
     event::{Payload, StepTextField, TaskChanged},
     foreign,
@@ -463,7 +464,7 @@ async fn spawn_route(
     context: &ParentContext,
 ) -> Result<ModelPin, ApiError> {
     let sid = &parent.session.id;
-    let configured = configured_routes(gw, sid, "subagent_models").await?;
+    let configured = configured_routes(gw, sid, BuiltIn::SubagentModels).await?;
     if let Some(first) = configured.and_then(|routes| routes.into_iter().next()) {
         return Ok(ModelPin {
             provider: first.provider,
@@ -1052,12 +1053,9 @@ fn ordered_routes(
 async fn configured_routes(
     gw: &Gateway,
     sid: &str,
-    key: &str,
+    setting: BuiltIn,
 ) -> Result<Option<Vec<ModelPref>>, ApiError> {
-    let Some(setting) = crate::routes::settings::effective_setting(gw, Some(sid), key).await?
-    else {
-        return Ok(None);
-    };
+    let setting = crate::routes::settings::effective_setting(gw, Some(sid), setting).await?;
     let wanted = Priority::of(&setting);
     if wanted.is_empty {
         return Ok(None);
@@ -1116,7 +1114,7 @@ impl Sticky {
 }
 
 pub async fn session_routes(gw: &Gateway, sid: &str) -> Result<Option<Sticky>, ApiError> {
-    sticky_routes(gw, sid, "model_routing", None).await
+    sticky_routes(gw, sid, BuiltIn::ModelRouting, None).await
 }
 
 /// A session stays on the route and account it last ran on while they work. Only a pin
@@ -1125,10 +1123,10 @@ pub async fn session_routes(gw: &Gateway, sid: &str) -> Result<Option<Sticky>, A
 async fn sticky_routes(
     gw: &Gateway,
     sid: &str,
-    key: &str,
+    setting: BuiltIn,
     leader: Option<&str>,
 ) -> Result<Option<Sticky>, ApiError> {
-    let Some(mut routes) = configured_routes(gw, sid, key).await? else {
+    let Some(mut routes) = configured_routes(gw, sid, setting).await? else {
         return Ok(None);
     };
     let store = &gw.services().store;
@@ -1179,7 +1177,7 @@ fn keep_first(
 pub async fn subagent_routes(gw: &Gateway, sid: &str) -> Result<Option<Sticky>, ApiError> {
     let child = gw.services().store.agent_get(sid.into()).await?;
     let leader = child.as_ref().map(|row| row.leader_id.as_str());
-    sticky_routes(gw, sid, "subagent_models", leader).await
+    sticky_routes(gw, sid, BuiltIn::SubagentModels, leader).await
 }
 
 /// Why a child failed. `content` is the reply of its last turn, `None` without a turn.
@@ -1779,35 +1777,34 @@ enum GuestCall {
 }
 
 impl GuestCall {
-    fn read(name: &str, args: &Object) -> Result<Self, ApiError> {
+    fn read(call: CouncilCall, args: &Object) -> Result<Self, ApiError> {
         let read = |request| Ok(Self::Read(request));
-        match name {
-            "council.run" => Command::run(args).map(Self::Team),
-            "council.answer" => Command::answer(args).map(Self::Team),
-            "council.record" => arguments(args, Shape::AgentRecordRequest)
+        match call {
+            CouncilCall::Run => Command::run(args).map(Self::Team),
+            CouncilCall::Answer => Command::answer(args).map(Self::Team),
+            CouncilCall::Record => arguments(args, Shape::AgentRecordRequest)
                 .map(|row| Self::Team(Command::Record(row))),
-            "council.read" => read(ReadRequest::Entries(arguments(
+            CouncilCall::Read => read(ReadRequest::Entries(arguments(
                 args,
                 Shape::CouncilPageRequest,
             )?)),
-            "council.get" => read(ReadRequest::Entry(arguments(
+            CouncilCall::Get => read(ReadRequest::Entry(arguments(
                 args,
                 Shape::CouncilGetRequest,
             )?)),
-            "council.members" => read(ReadRequest::Members(arguments(
+            CouncilCall::Members => read(ReadRequest::Members(arguments(
                 args,
                 Shape::CouncilSpaceRequest,
             )?)),
-            "council.threads" => read(ReadRequest::Threads(arguments(
+            CouncilCall::Threads => read(ReadRequest::Threads(arguments(
                 args,
                 Shape::CouncilThreadsRequest,
             )?)),
-            "council.publish" => arguments(args, Shape::CouncilPublish).map(Self::Publish),
-            "council.cancel" => arguments(args, Shape::AgentCancel).map(Self::Cancel),
-            "council.changed" => arguments(args, Shape::CouncilWatch).map(Self::Changed),
-            "council.ask" => arguments(args, Shape::AgentQuestion).map(Self::Ask),
-            "council.result" => arguments(args, Shape::AgentReport).map(Self::Result),
-            _ => Err(invalid("Unknown Council host call")),
+            CouncilCall::Publish => arguments(args, Shape::CouncilPublish).map(Self::Publish),
+            CouncilCall::Cancel => arguments(args, Shape::AgentCancel).map(Self::Cancel),
+            CouncilCall::Changed => arguments(args, Shape::CouncilWatch).map(Self::Changed),
+            CouncilCall::Ask => arguments(args, Shape::AgentQuestion).map(Self::Ask),
+            CouncilCall::Report => arguments(args, Shape::AgentReport).map(Self::Result),
         }
     }
 }
@@ -1833,12 +1830,12 @@ pub async fn host_call(
     gw: &Gateway,
     sid: &str,
     activation: &str,
-    name: &str,
+    call: CouncilCall,
     args: &Object,
     waiting: &(dyn Fn(bool) + Sync),
 ) -> Result<GuestAnswer, ApiError> {
     require_activation(gw, sid, activation)?;
-    Ok(match GuestCall::read(name, args)? {
+    Ok(match GuestCall::read(call, args)? {
         GuestCall::Team(command) => GuestAnswer::Team(operation(gw, sid, command).await?),
         GuestCall::Read(request) => GuestAnswer::Read(council::read(gw, sid, request).await?),
         GuestCall::Publish(sent) => {

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 use vis_codec::lock::Lock;
-use vis_contract::{foreign, relay::Push};
+use vis_contract::{foreign, push::DevicePlatform, relay::Push};
 use vis_gateway_core::{
     Gateway,
     automation::AutomationSignal,
@@ -160,7 +160,8 @@ impl PushSender for NativePush {
             if let (Some(grant), Some(url)) = (device.grant.as_deref(), relay) {
                 return Ok(self.relay(url, grant, &alert).await);
             }
-            if device.platform == "web"
+            let system = device.system();
+            if system == Some(DevicePlatform::Web)
                 && let (Some(http), Some(state)) = (&self.direct, &self.state)
             {
                 return Ok(web::send(
@@ -171,12 +172,12 @@ impl PushSender for NativePush {
                 )
                 .await);
             }
-            if device.platform == "android"
+            if system == Some(DevicePlatform::Android)
                 && let (Some(state), Some(token)) = (&self.state, device.token.as_deref())
             {
                 return Ok(fcm::send(&*self.http, state, &self.fcm, token, &alert).await);
             }
-            if matches!(device.platform.as_str(), "ios" | "ipados")
+            if matches!(system, Some(DevicePlatform::Ios | DevicePlatform::Ipados))
                 && device.token.is_some()
                 && let (Some(http), Some(state)) = (&self.direct, &self.state)
             {

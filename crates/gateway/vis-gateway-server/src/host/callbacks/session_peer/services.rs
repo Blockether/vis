@@ -1,7 +1,4 @@
-use super::super::{
-    calls::OwnCall,
-    tasks::{Handle, old_handle},
-};
+use super::super::{calls::OwnCall, tasks::Handle};
 use super::{route::Routed, *};
 use crate::{
     host::{
@@ -700,7 +697,7 @@ fn refuse(field: &str, problem: impl std::fmt::Display, fix: &str) -> ApiError {
 /// A half-filled handle, or none. The shape only sees a type, so name the fix here.
 fn handle_fault(handle: &Handle<'_>) -> Option<ApiError> {
     let missing = match (handle.id.is_empty(), handle.token.is_empty()) {
-        (false, false) => return old_handle(&handle.id),
+        (false, false) => return None,
         (true, true) => {
             return Some(refuse(
                 "handle",
@@ -755,9 +752,6 @@ async fn wait_tasks(
     else {
         return Err(invalid());
     };
-    if let Some(fault) = owned.iter().find_map(|handle| old_handle(&handle.id)) {
-        return Err(fault);
-    }
     let timeout = timeout.map_or(Ok(WAIT_MAX), |seconds| {
         Duration::try_from_secs_f64(seconds).map_err(|_| invalid())
     })?;

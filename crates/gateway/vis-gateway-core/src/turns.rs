@@ -6,7 +6,7 @@ use vis_contract::{
     council::{CouncilEntry, CouncilOrigin},
     extensions::{StateEntry, StateValue},
     nullable::Nullable,
-    sessions::{GoalAction, SessionGoal},
+    sessions::{GoalAction, GoalChanged, GoalEnd, SessionGoal},
     turns::{Turn, TurnStatus},
 };
 
@@ -233,8 +233,8 @@ pub trait Turns: Send + Sync {
         &self,
         _session: String,
         _activation: String,
-        _status: String,
-    ) -> ApiFuture<'_, Value> {
+        _status: GoalEnd,
+    ) -> ApiFuture<'_, GoalChanged> {
         Box::pin(async {
             Err(ApiError::new(
                 503,

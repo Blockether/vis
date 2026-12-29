@@ -20,7 +20,7 @@ use tokio::{
     task::JoinSet,
 };
 use vis_contract::{
-    council::CouncilTask,
+    council::{CouncilCall, CouncilTask},
     foreign,
     ids::{AgentRef, SessionId},
     open::Object,
@@ -51,7 +51,7 @@ static OWN: LazyLock<Vec<String>> = LazyLock::new(|| {
     let services = services
         .into_iter()
         .chain(super::runtime::bindings::session_services(true));
-    let calls = calls::TOOLS.iter().map(|tool| tool.name.to_owned());
+    let calls = calls::TOOLS.iter().map(|tool| tool.call.name().to_owned());
     calls.chain(services.map(|binding| binding.tool)).collect()
 });
 

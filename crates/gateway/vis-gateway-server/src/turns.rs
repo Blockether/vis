@@ -11,7 +11,7 @@ use vis_contract::{
     foreign,
     nullable::Nullable,
     provider::Pricing,
-    sessions::{GoalAction, SessionGoal, SessionRole},
+    sessions::{GoalAction, GoalChanged, GoalEnd, SessionGoal, SessionRole},
     steps::{IterationAttachment, StepRead, StepUserInput},
     turns::{
         QueueSendNow, RequestFile, ThinkingDisplay, TurnCancel, TurnCancelStatus, TurnCost,
@@ -48,7 +48,9 @@ mod title;
 pub(crate) mod usage;
 mod voice;
 use crate::{events::NativeEvents, server::NativeRandom, store::NativeStore};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 #[cfg(test)]
 use std::collections::HashSet;
 use std::{
@@ -1664,7 +1666,12 @@ impl Turns for NativeTurns {
         Box::pin(async move { Ok(self.0.store.session_goals(sid).await?) })
     }
 
-    fn update_goal(&self, sid: String, activation: String, status: String) -> ApiFuture<'_, Value> {
+    fn update_goal(
+        &self,
+        sid: String,
+        activation: String,
+        status: GoalEnd,
+    ) -> ApiFuture<'_, GoalChanged> {
         Box::pin(goals::update(self, sid, activation, status))
     }
 

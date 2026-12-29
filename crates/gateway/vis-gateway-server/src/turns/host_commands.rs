@@ -105,7 +105,7 @@ pub(super) async fn run(
         .await
         .map_err(|e| RunError::Store(format!("{e:?}")))?
         .ok_or(RunError::StaleRun)?;
-    progress(host, run, turn, command.name()).await?;
+    progress(host, run, turn, command.wire()).await?;
     let api = |e: vis_gateway_core::ApiError| RunError::Store(format!("{e:?}"));
     let markdown = match command {
         Command::Rename => slashes::rename(&gateway, &run.session_id, args)

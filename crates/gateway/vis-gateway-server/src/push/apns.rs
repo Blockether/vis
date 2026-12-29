@@ -7,7 +7,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use vis_contract::{foreign, push::ApnsStatus};
+use vis_contract::{
+    foreign,
+    push::{ApnsEnvironment, ApnsStatus},
+};
 use vis_gateway_core::devices::{Alert, AlertData, Device, Verdict, usable_relay};
 use vis_llm::native::NativeHttp;
 use vis_llm_providers::ports::{BoxFuture, Header, Headers, HttpRequest, Method};
@@ -84,7 +87,7 @@ struct Config {
     kid: Option<String>,
     team: Option<String>,
     topic: Option<String>,
-    environment: &'static str,
+    environment: ApnsEnvironment,
 }
 
 impl Config {
@@ -106,12 +109,9 @@ impl Config {
             kid,
             team: setting("VIS_APNS_TEAM_ID", side.team_id),
             topic: setting("VIS_APNS_TOPIC", side.topic),
-            environment: if setting("VIS_APNS_ENV", side.environment).as_deref() == Some("sandbox")
-            {
-                "sandbox"
-            } else {
-                "production"
-            },
+            environment: ApnsEnvironment::read(
+                setting("VIS_APNS_ENV", side.environment).as_deref(),
+            ),
         }
     }
 
@@ -134,7 +134,7 @@ pub(crate) fn status(home: &Path) -> ApnsStatus {
     let missing = config.missing();
     ApnsStatus {
         is_available: missing.is_empty(),
-        environment: config.environment.into(),
+        environment: config.environment.wire().to_owned(),
         topic: config.topic,
         missing,
         key_source: "file".into(),
@@ -242,20 +242,14 @@ pub(super) fn send<'a>(
             headers.insert(Header::ApnsCollapseId, collapse.to_owned());
         }
         let body = crate::json_text(&Push::new(alert)).into_bytes();
-        let mut environment = if device.environment.is_empty() {
-            config.environment
-        } else {
-            &device.environment
-        };
-        let first_environment = environment;
+        let mut environment = device.environment;
         loop {
-            let (env, host) = if environment == "sandbox" {
-                (
+            let (env, host) = match environment {
+                ApnsEnvironment::Sandbox => (
                     "VIS_APNS_SANDBOX_ENDPOINT",
                     "https://api.sandbox.push.apple.com",
-                )
-            } else {
-                ("VIS_APNS_ENDPOINT", "https://api.push.apple.com")
+                ),
+                ApnsEnvironment::Production => ("VIS_APNS_ENDPOINT", "https://api.push.apple.com"),
             };
             let base = crate::nonblank(env);
             let url = base.as_deref().and_then(usable_relay).unwrap_or(host);
@@ -272,16 +266,12 @@ pub(super) fn send<'a>(
             if matches!(
                 result.reason.as_str(),
                 "BadDeviceToken" | "BadEnvironmentKeyInToken"
-            ) && environment == first_environment
+            ) && environment == device.environment
             {
-                environment = if environment == "sandbox" {
-                    "production"
-                } else {
-                    "sandbox"
-                };
+                environment = environment.other();
             } else {
-                if status == 200 && environment != first_environment {
-                    result.environment = Some(environment.into());
+                if status == 200 && environment != device.environment {
+                    result.environment = Some(environment);
                 }
                 return result;
             }

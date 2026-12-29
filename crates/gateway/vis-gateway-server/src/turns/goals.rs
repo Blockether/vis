@@ -19,12 +19,6 @@ pub(super) struct Active {
 
 type State = Arc<Lock<Active>>;
 
-/// What the model reads when it changed the goal.
-#[derive(Serialize)]
-struct GoalAnswer {
-    goal_status: Option<vis_contract::sessions::GoalStatus>,
-}
-
 fn command(turn: &Turn) -> Option<Result<Command<'_>, GoalError>> {
     (turn.council_entry_id.is_none())
         .then(|| goal::parse(&turn.presentation.request))
@@ -288,8 +282,8 @@ pub(super) async fn update(
     host: &NativeTurns,
     sid: String,
     activation: String,
-    status: String,
-) -> Result<Value, ApiError> {
+    status: GoalEnd,
+) -> Result<GoalChanged, ApiError> {
     let state = host.session(&sid);
     let slot = state.lock().await;
     let inactive = || {
@@ -318,12 +312,12 @@ pub(super) async fn update(
     let changed = change(host, &sid, Some(&activation), |old, now| {
         let is_owned = |goal: &&Goal| goal.id == owner.id && goal.version == owner.version;
         let goal = old.filter(is_owned).ok_or_else(no_goal)?;
-        let next = goal.update_goal(&status, now);
+        let next = goal.update_goal(status.wire(), now);
         next.map(Some)
             .map_err(|GoalError(message)| ApiError::new(400, "invalid-request", message))
     });
     let next = changed.await.map_err(run_error)??;
     let goal_status = next.as_ref().map(|goal| goal.status);
     live.lock().current = next;
-    Ok(json!(GoalAnswer { goal_status }))
+    Ok(GoalChanged { goal_status })
 }
