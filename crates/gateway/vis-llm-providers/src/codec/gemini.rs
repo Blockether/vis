@@ -1,5 +1,7 @@
 //! Gemini generateContent and its streaming form.
+mod inline;
 use super::{replay::Thought, *};
+pub use inline::inline_response;
 
 /// One part of a request. The field order is the order on the wire.
 #[derive(Default, Serialize)]

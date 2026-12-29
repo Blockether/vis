@@ -18,6 +18,10 @@ pub(crate) struct Model<'a> {
     pub gateway: &'a Arc<Gateway>,
     pub provider: &'a dyn Provider,
     pub name: &'a str,
+    /// The host must clear the exact bytes for this operation. Secret masking
+    /// alone cannot authorize opaque or compressed files. No default allow.
+    pub permits_generated:
+        &'a (dyn Fn([u8; 32], &vis_store_sqlite::spaces::chat::File) -> bool + Sync),
     pub accepts: &'a (dyn Fn(&str) -> bool + Sync),
 }
 
@@ -353,20 +357,8 @@ impl<R: Admissions> Desk<'_, R> {
             .ok_or(Invalid)?;
             match frame {
                 ProviderFrame::Event(_) | ProviderFrame::Cache(_) => tokio::task::yield_now().await,
-                ProviderFrame::Reply(reply)
-                    if reply.finish == Some(FinishReason::Stop)
-                        && reply.generated_images.is_empty() =>
-                {
-                    let mut answer = String::new();
-                    for part in reply.parts {
-                        let Content::Text { text } = part.content else {
-                            return Err(Invalid);
-                        };
-                        if answer.len().saturating_add(text.len()) > 256 * 1024 {
-                            return Err(Invalid);
-                        }
-                        answer.push_str(&text);
-                    }
+                ProviderFrame::Reply(reply) if reply.finish == Some(FinishReason::Stop) => {
+                    let (answer, generated) = output::split(*reply, space)?;
                     if answer.trim().is_empty() {
                         return Err(Invalid);
                     }
@@ -374,12 +366,31 @@ impl<R: Admissions> Desk<'_, R> {
                         return Err(Invalid);
                     }
                     let output = if space {
-                        let choice = output::choose(&answer, &permit.outputs)?;
+                        let choice = output::choose(&answer, &permit.outputs, &generated)?;
                         // Check decoded text too, including JSON escapes.
                         if let Some(selected) = &choice
                             && check(model.gateway, sid, &selected.text).await? != revision
                         {
                             return Err(Invalid);
+                        }
+                        if let Some(selected) = &choice {
+                            for file in &selected.files {
+                                if !generated.contains(file) {
+                                    continue;
+                                }
+                                if !(model.permits_generated)(request.operation, file)
+                                    || check(model.gateway, sid, &file.name).await? != revision
+                                    || check(
+                                        model.gateway,
+                                        sid,
+                                        &String::from_utf8_lossy(&file.bytes),
+                                    )
+                                    .await?
+                                        != revision
+                                {
+                                    return Err(Invalid);
+                                }
+                            }
                         }
                         choice
                     } else {

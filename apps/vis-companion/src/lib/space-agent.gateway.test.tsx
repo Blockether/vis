@@ -64,7 +64,11 @@ function panel(io: ReturnType<typeof gateway>, initial: SpaceAgentSnapshot, mess
       const file = await io.send({ message, index }, 'file');
       signal.throwIfAborted();
       if (!Array.isArray(file) || typeof file[0] !== 'string' || !Array.isArray(file[1])) throw new Error('Invalid copy');
-      expect(file[1]).toEqual(index === 0 ? Array.from(new TextEncoder().encode('%PDF-1.7\n')) : [137, 80, 78, 71, 13, 10, 26, 10]);
+      if (index === 0) {
+        expect(new TextDecoder().decode(Uint8Array.from(file[1]))).toMatch(/^%PDF-1\.7[\s\S]+%%EOF\n$/);
+      } else {
+        expect(file[1]).toEqual(Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgDT0BAAGFASOgl7CaAAAAAElFTkSuQmCC'), char => char.charCodeAt(0)));
+      }
       return new Blob([Uint8Array.from(file[1])], { type: file[0] });
     },
     async ask(request, pin) {
@@ -97,9 +101,9 @@ function panel(io: ReturnType<typeof gateway>, initial: SpaceAgentSnapshot, mess
       const files = within(ui.getByRole('list', { name: 'Reply attachments' }));
       const rows = files.getAllByRole('listitem');
       expect(rows).toHaveLength(2);
-      expect(rows[0]).toHaveTextContent('report.pdf');
-      expect(rows[1]).toHaveTextContent('chart.png');
-      expect(ui.queryByText('unused.wav')).toBeNull();
+      expect(rows[0]).toHaveTextContent('document-1.pdf');
+      expect(rows[1]).toHaveTextContent('image-1.png');
+      expect(ui.queryByText('audio-2.bin')).toBeNull();
       const user = userEvent.setup();
       const downloads: string[] = [];
       const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
@@ -107,11 +111,11 @@ function panel(io: ReturnType<typeof gateway>, initial: SpaceAgentSnapshot, mess
       });
       vi.stubGlobal('URL', class extends URL { static createObjectURL = () => 'blob:result'; static revokeObjectURL = vi.fn(); });
       try {
-        await user.click(files.getByRole('button', { name: 'Preview chart.png' }));
-        expect(await ui.findByRole('img', { name: 'chart.png' })).toBeVisible();
-        await user.click(files.getByRole('button', { name: 'Hide preview of chart.png' }));
-        await user.click(files.getByRole('button', { name: 'Download report.pdf' }));
-        await vi.waitFor(() => expect(downloads).toEqual(['report.pdf']));
+        await user.click(files.getByRole('button', { name: 'Preview image-1.png' }));
+        expect(await ui.findByRole('img', { name: 'image-1.png' })).toBeVisible();
+        await user.click(files.getByRole('button', { name: 'Hide preview of image-1.png' }));
+        await user.click(files.getByRole('button', { name: 'Download document-1.pdf' }));
+        await vi.waitFor(() => expect(downloads).toEqual(['document-1.pdf']));
         await vi.waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2), { timeout: 2000 });
       } finally {
         click.mockRestore();
