@@ -748,16 +748,24 @@ fn serve(
     if store != KeyStore::Passphrase {
         login_env::begin();
     }
-    startup(&options.home)?;
+    startup(&options.home).inspect_err(|_| end_shells())?;
     #[cfg(unix)]
     login_env::begin();
-    let rt = gateway_runtime()?;
+    let rt = gateway_runtime().inspect_err(|_| end_shells())?;
     #[cfg(windows)]
     shell_profile::begin(&rt);
     let result = rt.block_on(server::serve(options));
     // Also after an error: `rt` waits for each thread that waits for the shell.
-    vis_contract::env::login::give_up();
+    end_shells();
     result
+}
+
+/// Nobody waits for the login shell any more, and it does not outlive the gateway.
+pub(crate) fn end_shells() {
+    #[cfg(unix)]
+    login_env::end();
+    #[cfg(windows)]
+    vis_contract::env::login::give_up();
 }
 
 /// One runtime with a worker thread per processor. A connection, a turn or a background

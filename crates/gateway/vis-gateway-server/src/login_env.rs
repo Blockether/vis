@@ -7,13 +7,13 @@
 //! reader that needs a value of the shell waits: see [`vis_contract::env::login`].
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     ffi::{CStr, CString, c_char},
     io::{self, Read},
     os::{fd::AsRawFd, unix::process::CommandExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     ptr,
     sync::{
         Once,
@@ -23,6 +23,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vis_codec::lock::Lock;
 use vis_contract::env::{Var, login};
 use vis_tools::worker::host::exit;
 
@@ -34,6 +35,9 @@ const LIMIT: Duration = Duration::from_secs(10);
 const INTERACTIVE: Duration = Duration::from_secs(8);
 /// For the same shell without `-i`, when the first gave no answer.
 const PLAIN: Duration = Duration::from_secs(2);
+
+/// The process groups of the shells that run. `None` when the gateway ends: it starts no more.
+static RUNNING: Lock<Option<BTreeSet<libc::pid_t>>> = Lock::new(Some(BTreeSet::new()));
 
 /// Which shell answered.
 enum Shell {
@@ -58,6 +62,15 @@ pub(crate) fn begin() {
         });
     if let Err(error) = started {
         glog!("Cannot read the login environment: {error}");
+    }
+}
+
+/// Wait no more, and kill the shells that did not answer yet: the gateway ends.
+pub(crate) fn end() {
+    login::give_up();
+    let running = RUNNING.lock().take();
+    for group in running.into_iter().flatten() {
+        kill(group);
     }
 }
 
@@ -111,6 +124,7 @@ fn login_shell(shell: &Path) -> Option<Values> {
     for (interactive, limit) in [(true, INTERACTIVE), (false, PLAIN)] {
         match read(shell, interactive, None, limit) {
             Ok(values) => return Some(values),
+            Err(_) if RUNNING.lock().is_none() => return None,
             Err(error) => glog!(
                 "Cannot read the login environment of {} ({}): {error}",
                 shell.display(),
@@ -274,33 +288,44 @@ fn capture(mut command: Command, home: Option<&Path>, limit: Duration) -> io::Re
         .env(Var::LoginEnv, "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .process_group(0);
+        .stderr(Stdio::null());
     if !Var::Term.is_set() {
         command.env(Var::Term, "dumb");
     }
     if let Some(home) = home {
         command.env(Var::Home, home);
     }
-    let mut child = command.spawn()?;
+    let (mut child, group) = start(&mut command)?;
     let out = collect(&mut child, limit);
     if out.is_err() {
-        stop(&mut child);
+        kill(group);
+        let _reaped = child.wait();
+    }
+    if let Some(running) = &mut *RUNNING.lock() {
+        running.remove(&group);
     }
     parse(&out?, &mark).ok_or_else(|| io::Error::other("the shell printed no environment"))
 }
 
-/// Kill the shell and its process group, then reap it.
-fn stop(child: &mut std::process::Child) {
-    if let Ok(group) = libc::pid_t::try_from(child.id()) {
-        // SAFETY: the child leads its own process group.
-        unsafe { libc::killpg(group, libc::SIGKILL) };
-    }
-    let _reaped = child.wait();
+/// Start a shell as the leader of a process group. `end` sees each one that starts here.
+fn start(command: &mut Command) -> io::Result<(Child, libc::pid_t)> {
+    let mut running = RUNNING.lock();
+    let running = running
+        .as_mut()
+        .ok_or_else(|| io::Error::other("the gateway ends"))?;
+    let child = command.process_group(0).spawn()?;
+    let group = libc::pid_t::try_from(child.id()).map_err(io::Error::other)?;
+    running.insert(group);
+    Ok((child, group))
+}
+
+fn kill(group: libc::pid_t) {
+    // SAFETY: the call takes no pointer. A shell of `start` leads this group.
+    unsafe { libc::killpg(group, libc::SIGKILL) };
 }
 
 /// Read stdout until it closes and the shell exits, or fail after `limit`.
-fn collect(child: &mut std::process::Child, limit: Duration) -> io::Result<Vec<u8>> {
+fn collect(child: &mut Child, limit: Duration) -> io::Result<Vec<u8>> {
     let started = Instant::now();
     let late = || {
         let text = format!("no answer in {} s", limit.as_secs());

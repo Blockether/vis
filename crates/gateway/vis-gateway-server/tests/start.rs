@@ -613,7 +613,7 @@ fn the_port_opens_before_the_login_shell_answers() {
 
     // The shell of a gateway answers when the test writes to the pipe of that gateway.
     let shell = test.root.join("shell");
-    let script = "#!/bin/sh\nread -r _ < \"$PIPE\"\nexport PATH=/usr/bin:/bin KEY_OF_THE_SHELL=from-the-shell\nfor last; do :; done\neval \"$last\"\n";
+    let script = "#!/bin/sh\necho $$ > \"$PIPE.pid\"\nread -r _ < \"$PIPE\"\nexport PATH=/usr/bin:/bin KEY_OF_THE_SHELL=from-the-shell\nfor last; do :; done\neval \"$last\"\n";
     vis_testkit::write_program(&shell, script).unwrap();
     let pipes = ["first", "second", "third", "fourth"].map(|name| test.root.join(name));
     let made = Command::new("mkfifo").args(&pipes).status().unwrap();
@@ -684,6 +684,11 @@ fn the_port_opens_before_the_login_shell_answers() {
     let both = ["the first message", "the second message"];
     read(port, &both, Value::Null);
 
+    let shell_id = wait_for("the login shell", || {
+        let id = fs::read_to_string(test.root.join("first.pid")).ok()?;
+        id.trim().parse().ok()
+    });
+
     // The list of the programs waits for the shell. The end of the gateway does not, and it
     // starts no message: both still wait after the next start.
     let mut programs = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -704,8 +709,9 @@ fn the_port_opens_before_the_login_shell_answers() {
     let mut openers = String::new();
     programs.read_to_string(&mut openers).unwrap();
     assert!(openers.contains("HTTP/1.1 200 "), "{openers}");
-    // The shell of a gateway that ended goes on alone. Let it end too.
-    answer(&pipes[0]);
+    // SAFETY: signal 0 only asks whether the process is there.
+    let is_there = || unsafe { libc::kill(shell_id, 0) } == 0;
+    wait_for("the end of the login shell", || (!is_there()).then_some(()));
 
     let port = start(&mut test, &pipes[1]);
     read(port, &both, Value::Null);
@@ -772,7 +778,8 @@ fn the_port_opens_before_the_login_shell_answers() {
     let port = start(&mut test, &pipes[3]);
     let held = ["the second message", "the third message"];
     read(port, &held, json!("turn_failed"));
-    answer(&pipes[3]);
+    signal(test.daemon.as_ref().unwrap(), "-TERM");
+    test.wait_end();
 }
 
 #[test]
