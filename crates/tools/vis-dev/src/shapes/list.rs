@@ -226,6 +226,7 @@ pub(super) const SHAPES: &[Shape] = &[
         derives: &["Copy", "Default"],
         ..shape("activity", "/$defs/counts", "Counts")
     },
+    shape("activity", "/$defs/block", "Content"),
     shape("activity", "/$defs/declaration", "Declaration"),
     shape("council", "/$defs/entry", "CouncilEntry"),
     shape("council", "/$defs/get_request", "CouncilGetRequest"),
@@ -1659,8 +1660,8 @@ pub(super) const SAME: &[(&str, &str, &str)] = &[
         "/$defs/component/oneOf/42/properties/size",
         "/$defs/canvas_size",
     ),
-    ("activity", "/$defs/row1", "/$defs/row"),
-    ("activity", "/$defs/row2", "/$defs/row"),
+    ("activity", "/$defs/child_row", "/$defs/row"),
+    ("activity", "/$defs/leaf_row", "/$defs/row"),
 ];
 
 /// The places that Rust keeps as they came, so that no key, no digit and no order gets lost.

@@ -103,7 +103,7 @@ def mkdir(path: str | PathLike[str], *, session: Session | None = None) -> bool:
 @operation("fs.stat")
 def stat(
     path: str | PathLike[str], *, session: Session | None = None
-) -> _types.SdkFsMetadataValue1 | None:
+) -> _types.SdkFsMetadataValue | None:
     """Return the kind, size and modification time of a path."""
     ...
 

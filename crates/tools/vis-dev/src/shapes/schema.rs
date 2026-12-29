@@ -38,6 +38,8 @@ pub(super) struct Schema<'a> {
     /// What `propertyNames` says.
     pub names: Option<Shared<'a>>,
     pub doc: Option<&'a str>,
+    /// The name of a branch in its union.
+    pub title: Option<&'a str>,
     /// The keys of the schema that has the rules between the fields.
     rules: Option<&'a Map<String, Value>>,
     least: Option<u64>,
@@ -74,6 +76,7 @@ impl<'a> Schema<'a> {
             extra: Extra::Open,
             names: None,
             doc: None,
+            title: None,
             rules: None,
             least: None,
             most: None,
@@ -99,6 +102,7 @@ impl<'a> Schema<'a> {
     fn beside_union(&self) -> Self {
         Self {
             union: None,
+            title: None,
             ..self.clone()
         }
     }
@@ -151,6 +155,7 @@ impl<'a> Schema<'a> {
             extra,
             names: inner("propertyNames").transpose()?,
             doc: source.get("description").and_then(Value::as_str),
+            title: source.get("title").and_then(Value::as_str),
             rules: Some(source),
             least: number("minProperties"),
             most: number("maxProperties"),
@@ -347,6 +352,9 @@ impl<'a> Reader<'a> {
         if whole.target.is_none() && node.doc.is_some() {
             Rc::make_mut(&mut whole).doc = node.doc;
         }
+        if whole.target.is_none() && node.title.is_some() {
+            Rc::make_mut(&mut whole).title = node.title;
+        }
         self.spread(whole)
     }
 
@@ -366,6 +374,9 @@ impl<'a> Reader<'a> {
             };
             if union.key == "oneOf" {
                 both = self.without_others(both, union)?;
+            }
+            if branch.title.is_some() {
+                Rc::make_mut(&mut both).title = branch.title;
             }
             branches.push(both);
         }
@@ -490,7 +501,13 @@ impl<'a> Reader<'a> {
     ) -> Result<Option<Shared<'a>>> {
         let mut kept = Vec::new();
         for branch in &union.branches {
-            kept.extend(self.both(branch, right)?);
+            let Some(mut both) = self.both(branch, right)? else {
+                continue;
+            };
+            if both.target.is_none() && branch.title.is_some() {
+                Rc::make_mut(&mut both).title = branch.title;
+            }
+            kept.push(both);
         }
         Ok((!kept.is_empty()).then(|| one_of(at, union.key, kept)))
     }

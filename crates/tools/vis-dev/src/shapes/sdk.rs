@@ -111,6 +111,9 @@ const VIEW_FIELDS: &[&str] = &["kind", "view_id", "view", "patch", "result", "fi
 /// The one event with a cursor and without `seq`, `schema` and `ts`.
 const READY: &str = "subscription.ready";
 
+/// The word of a branch that no rule names. No type name can have it.
+const UNNAMED: &str = "?";
+
 const KINDS: &[&str] = &[
     "string", "integer", "number", "boolean", "null", "array", "object",
 ];
@@ -258,7 +261,7 @@ impl<'a> Printer<'a> {
         let mut name = written(&title);
         self.names.insert(at.clone(), name.clone());
         let node = self.reader.schema(at)?;
-        let whole = self.reader.whole(&node)?;
+        let whole = self.settled(&node)?;
         if whole.is_record() {
             name = self.record(&title, &whole)?;
             self.names.insert(at.clone(), name.clone());
@@ -266,11 +269,22 @@ impl<'a> Printer<'a> {
             if self.types.insert(title.clone(), None).is_some() {
                 return at.refuse(format_args!("two schemas have the name {title}"));
             }
-            let kind = self.value(&whole, &format!("{title}Variant"))?;
+            let kind = self.value(&whole, &title)?;
             self.blocks.push(alias_text(&name, &kind));
             self.members.insert(name.clone(), kind);
         }
         Ok(name)
+    }
+
+    /// `node` as one plain schema. The one branch that is left of a union is that schema.
+    fn settled(&mut self, node: &Rc<Schema<'a>>) -> Result<Rc<Schema<'a>>> {
+        let whole = self.reader.whole(node)?;
+        Ok(
+            match whole.union.as_ref().map(|union| &union.branches[..]) {
+                Some([branch]) if branch.is_record() => Rc::clone(branch),
+                _ => whole,
+            },
+        )
     }
 
     /// The type of `node`. An object without a definition gets the name `hint`.
@@ -306,17 +320,51 @@ impl<'a> Printer<'a> {
     }
 
     fn union(&mut self, union: &Union<'a>, hint: &str) -> Result<Type> {
-        let is_one = union.branches.len() == 1;
+        let words = self.words(&union.branches)?;
         let mut kinds = Vec::with_capacity(union.branches.len());
-        for (index, branch) in (1..).zip(&union.branches) {
-            let number = if is_one {
-                String::new()
-            } else {
-                index.to_string()
-            };
-            kinds.push(self.value(branch, &format!("{hint}{number}"))?);
+        for (word, branch) in words.iter().zip(&union.branches) {
+            kinds.push(self.value(branch, &format!("{hint}{word}"))?);
         }
         Ok(one_of(kinds))
+    }
+
+    /// The word that names each branch in a type name: its `title`, or the word of its tag, or the
+    /// key that only it requires. The one branch with a shape of its own needs no word.
+    fn words(&mut self, branches: &[Rc<Schema<'a>>]) -> Result<Vec<String>> {
+        let mut rows = Vec::with_capacity(branches.len());
+        for branch in branches {
+            let whole = self.reader.whole(branch)?;
+            let is_own = whole.target.is_none()
+                && (whole.union.is_some()
+                    || whole
+                        .types
+                        .iter()
+                        .any(|kind| matches!(*kind, "array" | "object")));
+            let row = match &whole.target {
+                Some(target) => self.reader.schema(target)?,
+                None => whole,
+            };
+            rows.push((self.settled(&row)?, is_own));
+        }
+        let is_one = rows.iter().filter(|(_, is_own)| *is_own).count() < 2;
+        let word = |(index, (row, is_own)): (usize, &(Rc<Schema<'a>>, bool))| {
+            if !is_own {
+                return String::new();
+            }
+            let others = rows.iter().enumerate();
+            let others = others.filter(|(other, _)| *other != index);
+            let others: Vec<&Schema<'a>> = others.map(|(_, (row, _))| &**row).collect();
+            let word = row
+                .title
+                .or_else(|| tag(row, &others))
+                .or_else(|| own_key(row, &others).filter(|_| !is_one));
+            match word {
+                Some(word) => title(word),
+                None if is_one => String::new(),
+                None => UNNAMED.to_owned(),
+            }
+        };
+        Ok(rows.iter().enumerate().map(word).collect())
     }
 
     /// A place where the schema allows any JSON.
@@ -415,10 +463,6 @@ impl<'a> Printer<'a> {
         if let ["$defs", definition, ..] = keys.as_slice() {
             here = here.child("$defs").child(definition);
             name = type_name(&here);
-            let node = self.reader.schema(&here)?;
-            if !self.reader.whole(&node)?.is_record() {
-                name.push_str("Variant");
-            }
             keys.drain(..2);
         }
         let mut rest = keys.as_slice();
@@ -428,9 +472,7 @@ impl<'a> Printer<'a> {
                 ["items", ..] => ("Item".to_owned(), 1),
                 ["additionalProperties", ..] => ("Value".to_owned(), 1),
                 ["properties", field, ..] => (title(field), 2),
-                [union @ ("anyOf" | "oneOf"), index, ..] => {
-                    (self.number(&here.child(union), index)?, 2)
-                }
+                [union @ ("anyOf" | "oneOf"), index, ..] => (self.word(&here, union, index)?, 2),
                 [key, ..] => {
                     return here.refuse(format_args!("a reference through {key:?} has no name"));
                 }
@@ -442,22 +484,29 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// The place of one branch in its union, from 1. A union of one branch needs no number.
-    fn number(&self, union: &At, index: &str) -> Result<String> {
-        let rows = self.reader.documents.value(union)?.as_array();
-        let count = rows.map_or(0, Vec::len);
-        let number = index
-            .parse()
-            .ok()
-            .and_then(|index: usize| index.checked_add(1));
-        Ok(match number {
-            Some(number) if count > 1 => number.to_string(),
-            _ => String::new(),
-        })
+    /// The word that names the branch `index` of the union at `here`.
+    fn word(&mut self, here: &At, union: &str, index: &str) -> Result<String> {
+        let node = self.reader.schema(here)?;
+        let node = self.reader.whole(&node)?;
+        let branches = node.union.as_ref().map(|union| union.branches.as_slice());
+        let count = self.reader.documents.value(&here.child(union))?.as_array();
+        let words = match branches {
+            Some(branches) if count.map(Vec::len) == Some(branches.len()) => {
+                self.words(branches)?
+            }
+            _ => return here.refuse("no value matches one of these branches"),
+        };
+        let word = index.parse().ok().and_then(|index: usize| words.get(index));
+        Ok(word.cloned().unwrap_or_default())
     }
 
     /// The name of the class for the object `node`. The first use writes the class.
     fn record(&mut self, title: &str, node: &Rc<Schema<'a>>) -> Result<String> {
+        if title.contains(UNNAMED) {
+            return node
+                .at
+                .refuse("no tag and no key names this branch. Give it a `title`");
+        }
         if self.has_typed_extra(node, &format!("{title}Value"))? {
             return node.at.refuse("extra keys with a type beside fields");
         }
@@ -642,6 +691,29 @@ impl<'a> Printer<'a> {
         }
         Ok(branches)
     }
+}
+
+/// The word of a required field of `row` that no other branch has there.
+fn tag<'a>(row: &Schema<'a>, others: &[&Schema<'a>]) -> Option<&'a str> {
+    let words = |row: &Schema<'a>, name: &str| {
+        let field = row.field(name).filter(|_| row.required.contains(name));
+        field.and_then(|field| field.values.clone())
+    };
+    row.fields().iter().find_map(|(name, _)| {
+        let [word] = words(row, name)?[..] else {
+            return None;
+        };
+        let has_word =
+            |other: &&Schema<'a>| words(other, name).is_some_and(|words| words.contains(&word));
+        word.as_str().filter(|_| !others.iter().any(has_word))
+    })
+}
+
+/// The one key that `row` requires and no other branch requires.
+fn own_key<'a>(row: &Schema<'a>, others: &[&Schema<'a>]) -> Option<&'a str> {
+    let is_shared = |key: &str| others.iter().any(|other| other.required.contains(key));
+    let mut keys = row.required.iter().filter(|key| !is_shared(key));
+    keys.next().filter(|_| keys.next().is_none()).copied()
 }
 
 /// Put the fields of `branch` that `Event.data` holds into `data`.

@@ -11346,12 +11346,14 @@
             },
             "oneOf": [
               {
+                "title": "variant",
                 "required": [
                   "variant"
                 ],
                 "maxProperties": 1
               },
               {
+                "title": "comment",
                 "required": [
                   "variant",
                   "path",
@@ -11361,6 +11363,7 @@
                 "maxProperties": 4
               },
               {
+                "title": "grouped_comment",
                 "required": [
                   "variant",
                   "path",
@@ -11371,6 +11374,7 @@
                 "maxProperties": 5
               },
               {
+                "title": "value",
                 "required": [
                   "group",
                   "field",
@@ -12041,6 +12045,121 @@
       ],
       "additionalProperties": false
     },
+    "decision_question": {
+      "description": "One question about the state.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "choice"
+            },
+            "instructions": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "criteria": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "minProperties": 1,
+                  "maxProperties": 64,
+                  "propertyNames": {
+                    "$ref": "common.json#/$defs/non_blank_string"
+                  },
+                  "additionalProperties": {
+                    "$ref": "common.json#/$defs/non_blank_string"
+                  }
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "common.json#/$defs/non_blank_string"
+                  },
+                  "minItems": 1,
+                  "maxItems": 64
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "instructions",
+            "criteria"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "score"
+            },
+            "instructions": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "criteria": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 10,
+              "items": {
+                "$ref": "common.json#/$defs/non_blank_string"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "instructions",
+            "criteria"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "noul"
+            },
+            "instructions": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "criteria": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "true",
+                    "false"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "true": {
+                      "$ref": "common.json#/$defs/non_blank_string"
+                    },
+                    "false": {
+                      "$ref": "common.json#/$defs/non_blank_string"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "instructions"
+          ]
+        }
+      ]
+    },
     "decision_request": {
       "type": "object",
       "properties": {
@@ -12069,118 +12188,7 @@
           "type": "object",
           "maxProperties": 16,
           "additionalProperties": {
-            "oneOf": [
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "type": {
-                    "const": "choice"
-                  },
-                  "instructions": {
-                    "not": {
-                      "type": "null"
-                    }
-                  },
-                  "criteria": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "minProperties": 1,
-                        "maxProperties": 64,
-                        "propertyNames": {
-                          "$ref": "common.json#/$defs/non_blank_string"
-                        },
-                        "additionalProperties": {
-                          "$ref": "common.json#/$defs/non_blank_string"
-                        }
-                      },
-                      {
-                        "type": "array",
-                        "items": {
-                          "$ref": "common.json#/$defs/non_blank_string"
-                        },
-                        "minItems": 1,
-                        "maxItems": 64
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "type",
-                  "instructions",
-                  "criteria"
-                ]
-              },
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "type": {
-                    "const": "score"
-                  },
-                  "instructions": {
-                    "not": {
-                      "type": "null"
-                    }
-                  },
-                  "criteria": {
-                    "type": "array",
-                    "minItems": 2,
-                    "maxItems": 10,
-                    "items": {
-                      "$ref": "common.json#/$defs/non_blank_string"
-                    }
-                  }
-                },
-                "required": [
-                  "type",
-                  "instructions",
-                  "criteria"
-                ]
-              },
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "type": {
-                    "const": "noul"
-                  },
-                  "instructions": {
-                    "not": {
-                      "type": "null"
-                    }
-                  },
-                  "criteria": {
-                    "oneOf": [
-                      {
-                        "type": "null"
-                      },
-                      {
-                        "type": "object",
-                        "required": [
-                          "true",
-                          "false"
-                        ],
-                        "additionalProperties": false,
-                        "properties": {
-                          "true": {
-                            "$ref": "common.json#/$defs/non_blank_string"
-                          },
-                          "false": {
-                            "$ref": "common.json#/$defs/non_blank_string"
-                          }
-                        }
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "type",
-                  "instructions"
-                ]
-              }
-            ]
+            "$ref": "#/$defs/decision_question"
           }
         },
         "task": {
@@ -12243,6 +12251,7 @@
           }
         },
         {
+          "title": "choice",
           "required": [
             "task",
             "criteria"
@@ -12262,6 +12271,7 @@
           }
         },
         {
+          "title": "check",
           "required": [
             "task"
           ],
@@ -14665,6 +14675,7 @@
               "$ref": "#/$defs/decision_input_limit_error"
             },
             {
+              "title": "other",
               "not": {
                 "properties": {
                   "type": {
@@ -18536,6 +18547,7 @@
               "additionalProperties": false
             },
             {
+              "title": "unavailable",
               "type": "object",
               "properties": {
                 "status": {
@@ -21747,7 +21759,7 @@
       "oneOf": [
         {
           "type": "object",
-          "title": "provider_auth_flow",
+          "title": "flow",
           "description": "The flow that `auth/start` starts. `kind` is pkce, device or api-key.",
           "properties": {
             "flow_id": {
@@ -21843,7 +21855,7 @@
         },
         {
           "type": "object",
-          "title": "provider_auth_status",
+          "title": "status",
           "description": "The status of a sign-in step, with the poll message and the sign-in lines. `confirm-account` means the sign-in has only a workspace or organization id, and another account already has it: `account` and `label` name that account. The person answers with `confirm` on `auth/complete`; nothing is saved before.",
           "properties": {
             "status": {
@@ -28237,6 +28249,40 @@
         }
       ]
     },
+    "settings_item": {
+      "description": "One setting, or why the gateway cannot give it.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "setting"
+          ],
+          "properties": {
+            "setting": {
+              "$ref": "#/$defs/setting"
+            }
+          }
+        },
+        {
+          "title": "error",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "error"
+          ],
+          "properties": {
+            "status": {
+              "type": "integer"
+            },
+            "error": {
+              "$ref": "#/$defs/error_response/properties/error"
+            }
+          }
+        }
+      ]
+    },
     "settings_items": {
       "type": "object",
       "additionalProperties": false,
@@ -28247,36 +28293,7 @@
         "items": {
           "type": "object",
           "additionalProperties": {
-            "oneOf": [
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "setting"
-                ],
-                "properties": {
-                  "setting": {
-                    "$ref": "#/$defs/setting"
-                  }
-                }
-              },
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "status",
-                  "error"
-                ],
-                "properties": {
-                  "status": {
-                    "type": "integer"
-                  },
-                  "error": {
-                    "$ref": "#/$defs/error_response/properties/error"
-                  }
-                }
-              }
-            ]
+            "$ref": "#/$defs/settings_item"
           }
         }
       }

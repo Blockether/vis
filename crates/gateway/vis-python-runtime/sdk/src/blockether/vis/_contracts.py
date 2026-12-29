@@ -212,7 +212,7 @@ def activity_block(kind: str) -> dict[str, SchemaNode]:
     """The rule of each field of one Activity content block, by block type."""
     return next(
         branch["properties"]
-        for branch in rule("activity", "content", "items")["oneOf"]
+        for branch in rule("activity", "block")["oneOf"]
         if branch["properties"]["type"]["const"] == kind
     )
 

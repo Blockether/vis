@@ -132,7 +132,7 @@ ViewHint: TypeAlias = str
 ViewTone: TypeAlias = Literal["error", "idle", "ok", "running", "warn"]
 
 
-class ViewComponentVariant1(TypedDict):
+class ViewComponentStatus(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["status"]
@@ -145,7 +145,7 @@ class ViewComponentVariant1(TypedDict):
     detail: NotRequired[CommonNonBlankString]
 
 
-class ViewComponentVariant2(TypedDict):
+class ViewComponentProgress(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["progress"]
@@ -166,7 +166,7 @@ class ViewStep(TypedDict):
     value: NotRequired[None | float]
 
 
-class ViewComponentVariant3(TypedDict):
+class ViewComponentSteps(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["steps"]
@@ -190,7 +190,7 @@ class ViewLane(TypedDict):
     end: NotRequired[int]
 
 
-class ViewComponentVariant4(TypedDict):
+class ViewComponentTimeline(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["timeline"]
@@ -209,7 +209,7 @@ class ViewBadgeItem(TypedDict):
     tone: NotRequired[ViewTone]
 
 
-class ViewComponentVariant5(TypedDict):
+class ViewComponentBadge(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["badge"]
@@ -229,7 +229,7 @@ class ViewListItem(TypedDict):
     tone: NotRequired[ViewTone]
 
 
-class ViewComponentVariant6(TypedDict):
+class ViewComponentList(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["list"]
@@ -255,7 +255,7 @@ class ViewChartSeries(TypedDict):
     values: list[float]
 
 
-class ViewComponentVariant7(TypedDict):
+class ViewComponentChart(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["chart"]
@@ -268,7 +268,7 @@ class ViewComponentVariant7(TypedDict):
     series: list[ViewChartSeries]
 
 
-class ViewComponentVariant8(TypedDict):
+class ViewComponentLog(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["log"]
@@ -317,12 +317,12 @@ ViewTableOrder: TypeAlias = Literal["insertion", "newest-first"]
 ViewSortDirection: TypeAlias = Literal["asc", "desc"]
 
 
-class ViewComponentVariant9Order2(TypedDict):
+class ViewComponentTableOrder(TypedDict):
     by: CommonNonBlankString
     dir: NotRequired[ViewSortDirection]
 
 
-class ViewComponentVariant9(TypedDict):
+class ViewComponentTable(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["table"]
@@ -334,7 +334,7 @@ class ViewComponentVariant9(TypedDict):
     rows: list[ViewRow]
     groups: NotRequired[list[ViewTableGroup]]
     max_rows: int
-    order: ViewTableOrder | ViewComponentVariant9Order2
+    order: ViewTableOrder | ViewComponentTableOrder
     is_selectable: NotRequired[bool]
     selected_ids: NotRequired[list[CommonNonBlankString]]
     is_sortable: NotRequired[bool]
@@ -352,7 +352,7 @@ class ViewLink(TypedDict):
     tone: NotRequired[ViewTone]
 
 
-class ViewComponentVariant10(TypedDict):
+class ViewComponentLink(TypedDict):
     id: CommonNonBlankString
     label: NotRequired[CommonNonBlankString]
     type: Literal["link"]
@@ -366,7 +366,7 @@ class ViewComponentVariant10(TypedDict):
 ViewReveals: TypeAlias = CommonNonBlankString
 
 
-class ViewComponentVariant11(TypedDict):
+class ViewComponentCard(TypedDict):
     id: CommonNonBlankString
     type: Literal["card"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -395,7 +395,7 @@ ViewFlexAlign: TypeAlias = Literal["start", "center", "end", "stretch", "baselin
 ViewFlexJustify: TypeAlias = Literal["start", "center", "end", "between"]
 
 
-class ViewComponentVariant12(TypedDict):
+class ViewComponentFlex(TypedDict):
     """Lays its children out on one line, like a CSS flex box. A surface rounds `gap`
     to whole cells in a terminal.
     """
@@ -417,7 +417,7 @@ class ViewComponentVariant12(TypedDict):
 ViewSize: TypeAlias = Literal["xs", "sm", "md", "lg"]
 
 
-class ViewComponentVariant13(TypedDict):
+class ViewComponentGrid(TypedDict):
     """Lays its children out in equal columns that continue in aligned rows. A surface
     shows as many columns of at least `min_width`, with `gap` between them, as fit,
     and at most `columns`. The narrowest surface shows one column.
@@ -456,7 +456,7 @@ ViewCommandIcon: TypeAlias = Literal[
 ]
 
 
-class ViewComponentVariant14(TypedDict):
+class ViewComponentSection(TypedDict):
     """A framed part of the view, like a card. Its head shows the label, the icon and
     the description.
     """
@@ -473,7 +473,7 @@ class ViewComponentVariant14(TypedDict):
     children: list[ViewComponent]
 
 
-class ViewComponentVariant15(TypedDict):
+class ViewComponentCollapsible(TypedDict):
     """A part of the view that a person opens and closes with its label. Local choices
     stay through updates.
     """
@@ -491,7 +491,7 @@ class ViewComponentVariant15(TypedDict):
     children: list[ViewComponent]
 
 
-class ViewComponentVariant16(TypedDict):
+class ViewComponentDialog(TypedDict):
     """A window over the view, with its label as the title. It shows only while
     `is_open` is true. A person closes it with `activate` on the dialog: the host
     sets `is_open` to false and then sends the owner the `activate` event.
@@ -510,8 +510,8 @@ class ViewComponentVariant16(TypedDict):
     children: list[ViewComponent]
 
 
-ViewActionVariant1 = TypedDict(
-    "ViewActionVariant1",
+ViewActionSet = TypedDict(
+    "ViewActionSet",
     {
         "$set": "list[JSONValue]",
     },
@@ -521,29 +521,29 @@ ViewActionVariant1 = TypedDict(
 ViewStatePath: TypeAlias = str
 
 
-ViewActionVariant2 = TypedDict(
-    "ViewActionVariant2",
+ViewActionToggle = TypedDict(
+    "ViewActionToggle",
     {
         "$toggle": "ViewStatePath",
     },
 )
 
 
-ViewActionVariant3 = TypedDict(
-    "ViewActionVariant3",
+ViewActionSort = TypedDict(
+    "ViewActionSort",
     {
         "$sort": "list[JSONValue]",
     },
 )
 
 
-ViewAction: TypeAlias = ViewActionVariant1 | ViewActionVariant2 | ViewActionVariant3
+ViewAction: TypeAlias = ViewActionSet | ViewActionToggle | ViewActionSort
 
 
 ViewActions: TypeAlias = list[ViewAction]
 
 
-class ViewComponentVariant25(TypedDict):
+class ViewComponentButton(TypedDict):
     id: CommonNonBlankString
     type: Literal["button"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -562,7 +562,7 @@ class ViewComponentVariant25(TypedDict):
     clicks: NotRequired[int]
 
 
-class ViewComponentVariant26(TypedDict):
+class ViewComponentDivider(TypedDict):
     id: CommonNonBlankString
     type: Literal["divider"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -571,7 +571,7 @@ class ViewComponentVariant26(TypedDict):
     hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant17(TypedDict):
+class ViewComponentMenu(TypedDict):
     """A button that opens a list of commands. Each button child is one command and
     sends its own `activate` event. A button with `is_selected` is the current
     choice, a menu child opens a submenu and a divider separates commands. The label
@@ -587,18 +587,16 @@ class ViewComponentVariant17(TypedDict):
     hint: NotRequired[ViewHint]
     label: CommonNonBlankString
     icon: NotRequired[ViewCommandIcon]
-    children: list[
-        ViewComponentVariant17 | ViewComponentVariant25 | ViewComponentVariant26
-    ]
+    children: list[ViewComponentMenu | ViewComponentButton | ViewComponentDivider]
 
 
-class ViewComponentVariant18OptionsItem(TypedDict):
+class ViewComponentToggleOptionsItem(TypedDict):
     value: CommonNonBlankString
     label: CommonNonBlankString
     icon: NotRequired[ViewCommandIcon]
 
 
-class ViewComponentVariant18(TypedDict):
+class ViewComponentToggle(TypedDict):
     """A row of joined choices, like a segmented control. With `is_multiple`, a person
     can choose more than one, and the answer is a list. An option with an icon shows
     only the icon, and its label stays the accessible name.
@@ -612,7 +610,7 @@ class ViewComponentVariant18(TypedDict):
     is_secret: NotRequired[Literal[False]]
     default: NotRequired[JSONValue]
     validate: NotRequired[list[JSONValue]]
-    options: list[ViewComponentVariant18OptionsItem]
+    options: list[ViewComponentToggleOptionsItem]
     value: NotRequired[ViewInputValue]
     type: Literal["toggle"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -622,7 +620,7 @@ class ViewComponentVariant18(TypedDict):
     is_multiple: NotRequired[bool]
 
 
-class ViewComponentVariant19(TypedDict):
+class ViewComponentParagraph(TypedDict):
     id: CommonNonBlankString
     type: Literal["paragraph"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -633,7 +631,7 @@ class ViewComponentVariant19(TypedDict):
     text: CommonNonBlankString
 
 
-class ViewComponentVariant20(TypedDict):
+class ViewComponentHeading(TypedDict):
     id: CommonNonBlankString
     type: Literal["heading"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -651,7 +649,7 @@ ViewCodeStartLine: TypeAlias = int
 ViewCodeMarks: TypeAlias = list[int]
 
 
-class ViewComponentVariant21(TypedDict):
+class ViewComponentCode(TypedDict):
     id: CommonNonBlankString
     type: Literal["code"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -681,7 +679,7 @@ ViewTallySegments: TypeAlias = list[ViewTallySegment]
 ViewTallyTotal: TypeAlias = int
 
 
-class ViewComponentVariant22(TypedDict):
+class ViewComponentTally(TypedDict):
     """Counts as one bar of coloured shares with a labelled count under it, such as
     passed, failed and skipped tests.
     """
@@ -711,7 +709,7 @@ class ViewCompareRow(TypedDict):
 ViewCompareRows: TypeAlias = list[ViewCompareRow]
 
 
-class ViewComponentVariant23(TypedDict):
+class ViewComponentCompare(TypedDict):
     """Labelled values one under the other, each on its tone, such as the expected and
     the actual value of a failed check.
     """
@@ -729,7 +727,7 @@ class ViewComponentVariant23(TypedDict):
 ViewSpinnerVariant: TypeAlias = Literal["braille", "dots", "line", "pulse"]
 
 
-class ViewComponentVariant24(TypedDict):
+class ViewComponentSpinner(TypedDict):
     id: CommonNonBlankString
     type: Literal["spinner"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -790,7 +788,7 @@ class ViewPicture(TypedDict):
     height: NotRequired[int]
 
 
-class ViewComponentVariant28(TypedDict):
+class ViewComponentImage(TypedDict):
     """A picture. With `before`, the surface compares the old picture with the new one."""
 
     id: CommonNonBlankString
@@ -836,7 +834,7 @@ class ViewMedia(TypedDict):
     url: NotRequired[str]
 
 
-class ViewComponentVariant29(TypedDict):
+class ViewComponentMedia(TypedDict):
     """A sound or a video that the person plays: base64 `data` with its `media_type`,
     or a web `url`. With `before`, the surface also plays the old version. A surface
     plays nothing until the person starts it. The media type starts with the kind.
@@ -877,10 +875,10 @@ class ViewDiffPreview(TypedDict):
     """
 
     path: CommonNonBlankString
-    node: ViewComponentVariant28 | ViewComponentVariant29
+    node: ViewComponentImage | ViewComponentMedia
 
 
-class ViewComponentVariant27(TypedDict):
+class ViewComponentDiff(TypedDict):
     id: CommonNonBlankString
     type: Literal["diff"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -894,7 +892,7 @@ class ViewComponentVariant27(TypedDict):
     threads: NotRequired[list[ViewThread]]
     previews: NotRequired[list[ViewDiffPreview]]
     children: NotRequired[
-        list[ViewComponentVariant17 | ViewComponentVariant18 | ViewComponentVariant25]
+        list[ViewComponentMenu | ViewComponentToggle | ViewComponentButton]
     ]
 
 
@@ -927,7 +925,7 @@ class ViewSceneObject(TypedDict):
     is_emissive: bool
 
 
-class ViewComponentVariant30(TypedDict):
+class ViewComponentScene(TypedDict):
     """A 3D picture that the owner describes and every surface draws. x points right, y
     up and z to the viewer; the camera fits the rectangle from (0, 0) to (width,
     height) at z = 0.
@@ -1125,7 +1123,7 @@ class ViewCanvasCard(TypedDict):
     edges: NotRequired[list[ViewCanvasEdge]]
 
 
-class ViewComponentVariant31ThreadsItem(TypedDict):
+class ViewComponentCanvasThreadsItem(TypedDict):
     """A discussion with stable message ids. `draft` is the saved, unsent text of the
     human. The next message of the session takes each draft and its thread messages,
     and then the draft is removed. An empty draft adds the messages without a note.
@@ -1139,7 +1137,7 @@ class ViewComponentVariant31ThreadsItem(TypedDict):
     is_resolved: NotRequired[bool]
 
 
-class ViewComponentVariant31(TypedDict):
+class ViewComponentCanvas(TypedDict):
     """A board of items with arrows between them, which a person can pan and zoom. An
     item is a card, a shape, a sticky note, a comment, a frame or a text. A surface
     puts the items in steps: an item goes one step after the last item that it comes
@@ -1161,10 +1159,10 @@ class ViewComponentVariant31(TypedDict):
     is_selectable: NotRequired[bool]
     selected_ids: NotRequired[list[CommonNonBlankString]]
     cards: list[ViewCanvasCard]
-    threads: NotRequired[list[ViewComponentVariant31ThreadsItem]]
+    threads: NotRequired[list[ViewComponentCanvasThreadsItem]]
 
 
-class ViewComponentVariant32(TypedDict):
+class ViewComponentThread(TypedDict):
     id: CommonNonBlankString
     type: Literal["thread"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -1178,7 +1176,7 @@ class ViewComponentVariant32(TypedDict):
     is_resolved: NotRequired[bool]
 
 
-class ViewComponentVariant33(TypedDict):
+class ViewComponentCheckbox(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1202,7 +1200,7 @@ ViewDatetimeText: TypeAlias = str
 ViewDatetimeMode: TypeAlias = Literal["date", "time", "datetime"]
 
 
-class ViewComponentVariant34(TypedDict):
+class ViewComponentDatetime(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1223,7 +1221,7 @@ class ViewComponentVariant34(TypedDict):
     hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant35(TypedDict):
+class ViewComponentMultiline(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1243,7 +1241,7 @@ class ViewComponentVariant35(TypedDict):
     hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant36(TypedDict):
+class ViewComponentOtp(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1263,7 +1261,7 @@ class ViewComponentVariant36(TypedDict):
     hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant37(TypedDict):
+class ViewComponentPassword(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1283,7 +1281,7 @@ class ViewComponentVariant37(TypedDict):
     hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant38(TypedDict):
+class ViewComponentPlaintext(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1304,7 +1302,7 @@ class ViewComponentVariant38(TypedDict):
     hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant39(TypedDict):
+class ViewComponentRange(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1325,12 +1323,12 @@ class ViewComponentVariant39(TypedDict):
     hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant40OptionsItem(TypedDict):
+class ViewComponentSelectOptionsItem(TypedDict):
     value: CommonNonBlankString
     label: CommonNonBlankString
 
 
-class ViewComponentVariant40(TypedDict):
+class ViewComponentSelect(TypedDict):
     """With `is_multiple`, a person can choose more than one option, and the answer is
     a list in option order. Without it, the answer is one value or null. For a
     single select, from `x-vis-fold-at` options on, a client shows the field as one
@@ -1346,7 +1344,7 @@ class ViewComponentVariant40(TypedDict):
     is_secret: NotRequired[Literal[False]]
     default: NotRequired[JSONValue]
     validate: NotRequired[list[JSONValue]]
-    options: list[ViewComponentVariant40OptionsItem]
+    options: list[ViewComponentSelectOptionsItem]
     value: NotRequired[ViewInputValue]
     type: Literal["select"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -1374,7 +1372,7 @@ class ViewEachSort(TypedDict):
     keys: dict[str, ViewEachSortKeysValue]
 
 
-class ViewComponentVariant41(TypedDict):
+class ViewComponentEach(TypedDict):
     """Repeats its children for each item of the `items` list. The client builds one
     copy per item, keyed by the `key` path of the item; a child's id becomes `<each
     id>/<key>/<child id>`. A press in a copy sends the template id and `copy`: the
@@ -1397,7 +1395,7 @@ class ViewComponentVariant41(TypedDict):
     hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant42(TypedDict):
+class ViewComponentTabs(TypedDict):
     """Shows one child at a time. Each child is a tab, named by its label. Switching
     tabs is local: it sends nothing to the owner.
     """
@@ -1414,7 +1412,7 @@ class ViewComponentVariant42(TypedDict):
     hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant43(TypedDict):
+class ViewComponentAvatar(TypedDict):
     """A round mark with the initials of `text`, the name of a person or an agent."""
 
     id: CommonNonBlankString
@@ -1428,7 +1426,7 @@ class ViewComponentVariant43(TypedDict):
     hint: NotRequired[ViewHint]
 
 
-class ViewComponentVariant44(TypedDict):
+class ViewComponentSkeleton(TypedDict):
     """A placeholder for content that is loading."""
 
     id: CommonNonBlankString
@@ -1442,50 +1440,50 @@ class ViewComponentVariant44(TypedDict):
 
 
 ViewComponent: TypeAlias = (
-    ViewComponentVariant1
-    | ViewComponentVariant2
-    | ViewComponentVariant3
-    | ViewComponentVariant4
-    | ViewComponentVariant5
-    | ViewComponentVariant6
-    | ViewComponentVariant7
-    | ViewComponentVariant8
-    | ViewComponentVariant9
-    | ViewComponentVariant10
-    | ViewComponentVariant11
-    | ViewComponentVariant12
-    | ViewComponentVariant13
-    | ViewComponentVariant14
-    | ViewComponentVariant15
-    | ViewComponentVariant16
-    | ViewComponentVariant17
-    | ViewComponentVariant18
-    | ViewComponentVariant19
-    | ViewComponentVariant20
-    | ViewComponentVariant21
-    | ViewComponentVariant22
-    | ViewComponentVariant23
-    | ViewComponentVariant24
-    | ViewComponentVariant25
-    | ViewComponentVariant26
-    | ViewComponentVariant27
-    | ViewComponentVariant28
-    | ViewComponentVariant29
-    | ViewComponentVariant30
-    | ViewComponentVariant31
-    | ViewComponentVariant32
-    | ViewComponentVariant33
-    | ViewComponentVariant34
-    | ViewComponentVariant35
-    | ViewComponentVariant36
-    | ViewComponentVariant37
-    | ViewComponentVariant38
-    | ViewComponentVariant39
-    | ViewComponentVariant40
-    | ViewComponentVariant41
-    | ViewComponentVariant42
-    | ViewComponentVariant43
-    | ViewComponentVariant44
+    ViewComponentStatus
+    | ViewComponentProgress
+    | ViewComponentSteps
+    | ViewComponentTimeline
+    | ViewComponentBadge
+    | ViewComponentList
+    | ViewComponentChart
+    | ViewComponentLog
+    | ViewComponentTable
+    | ViewComponentLink
+    | ViewComponentCard
+    | ViewComponentFlex
+    | ViewComponentGrid
+    | ViewComponentSection
+    | ViewComponentCollapsible
+    | ViewComponentDialog
+    | ViewComponentMenu
+    | ViewComponentToggle
+    | ViewComponentParagraph
+    | ViewComponentHeading
+    | ViewComponentCode
+    | ViewComponentTally
+    | ViewComponentCompare
+    | ViewComponentSpinner
+    | ViewComponentButton
+    | ViewComponentDivider
+    | ViewComponentDiff
+    | ViewComponentImage
+    | ViewComponentMedia
+    | ViewComponentScene
+    | ViewComponentCanvas
+    | ViewComponentThread
+    | ViewComponentCheckbox
+    | ViewComponentDatetime
+    | ViewComponentMultiline
+    | ViewComponentOtp
+    | ViewComponentPassword
+    | ViewComponentPlaintext
+    | ViewComponentRange
+    | ViewComponentSelect
+    | ViewComponentEach
+    | ViewComponentTabs
+    | ViewComponentAvatar
+    | ViewComponentSkeleton
 )
 
 
@@ -1584,7 +1582,7 @@ ViewShortcutKey: TypeAlias = (
 )
 
 
-class ViewShortcutVariant1(TypedDict):
+class ViewShortcutAction(TypedDict):
     """One app shortcut. It sends the `action` id to the owner code, or presses the
     button or selectable card `node_id` like a click.
     """
@@ -1594,7 +1592,7 @@ class ViewShortcutVariant1(TypedDict):
     action: str
 
 
-class ViewShortcutVariant2(TypedDict):
+class ViewShortcutNodeId(TypedDict):
     """One app shortcut. It sends the `action` id to the owner code, or presses the
     button or selectable card `node_id` like a click.
     """
@@ -1604,7 +1602,7 @@ class ViewShortcutVariant2(TypedDict):
     node_id: CommonNonBlankString
 
 
-ViewShortcut: TypeAlias = ViewShortcutVariant1 | ViewShortcutVariant2
+ViewShortcut: TypeAlias = ViewShortcutAction | ViewShortcutNodeId
 
 
 ViewIdempotencyKey: TypeAlias = str
@@ -1798,14 +1796,14 @@ class SdkFsBoolean(TypedDict):
     value: bool
 
 
-class SdkFsMetadataValue1(TypedDict):
+class SdkFsMetadataValue(TypedDict):
     kind: Literal["file", "directory", "other"]
     size: int
     mtime: float
 
 
 class SdkFsMetadata(TypedDict):
-    value: SdkFsMetadataValue1 | None
+    value: SdkFsMetadataValue | None
 
 
 class SdkStateEntries(TypedDict):
@@ -2065,11 +2063,11 @@ AppDoorAnswer: TypeAlias = (
 )
 
 
-class AppViewVariant1(TypedDict):
+class AppViewView(TypedDict):
     view: ViewLiveView
 
 
-class ViewLiveOpVariant1(TypedDict):
+class ViewLiveOpSet(TypedDict):
     op: Literal["set"]
     node_id: CommonNonBlankString
     segments: NotRequired[ViewTallySegments]
@@ -2137,7 +2135,7 @@ class ViewSceneObjectChange(TypedDict):
     is_emissive: NotRequired[bool]
 
 
-class ViewLiveOpVariant2(TypedDict):
+class ViewLiveOpAppend(TypedDict):
     op: Literal["append"]
     node_id: CommonNonBlankString
     tone: NotRequired[Literal["idle", "running", "ok", "warn", "error"]]
@@ -2155,18 +2153,18 @@ class ViewLiveOpVariant2(TypedDict):
     cards: NotRequired[list[ViewCanvasCard]]
 
 
-class ViewLiveOpVariant3(TypedDict):
+class ViewLiveOpRemove(TypedDict):
     op: Literal["remove"]
     node_id: CommonNonBlankString
     item_ids: list[CommonNonBlankString]
 
 
-class ViewLiveOpVariant4(TypedDict):
+class ViewLiveOpClear(TypedDict):
     op: Literal["clear"]
     node_id: CommonNonBlankString
 
 
-class ViewLiveOpVariant5(TypedDict):
+class ViewLiveOpReplace(TypedDict):
     """Replace every row of a table at once. Selected ids whose rows are gone are
     dropped.
     """
@@ -2176,19 +2174,19 @@ class ViewLiveOpVariant5(TypedDict):
     rows: list[ViewRow]
 
 
-class ViewLiveOpVariant6(TypedDict):
+class ViewLiveOpSetValue(TypedDict):
     op: Literal["set-value"]
     node_id: CommonNonBlankString
     value: ViewInputValue
 
 
-class ViewLiveOpVariant7(TypedDict):
+class ViewLiveOpAddNode(TypedDict):
     op: Literal["add-node"]
     node_spec: ViewComponent
     after: NotRequired[None | CommonNonBlankString]
 
 
-class ViewLiveOpVariant8(TypedDict):
+class ViewLiveOpRemoveNode(TypedDict):
     op: Literal["remove-node"]
     node_id: CommonNonBlankString
 
@@ -2206,28 +2204,28 @@ class ViewThreadChange(TypedDict):
     is_resolved: NotRequired[bool]
 
 
-class ViewLiveOpVariant9(TypedDict):
+class ViewLiveOpThread(TypedDict):
     op: Literal["thread"]
     node_id: CommonNonBlankString
     thread: ViewThreadChange
 
 
-class ViewLiveOpVariant10(TypedDict):
+class ViewLiveOpSubmission(TypedDict):
     op: Literal["submission"]
     submission: ViewSubmission
 
 
-class ViewLiveOpVariant11(TypedDict):
+class ViewLiveOpShortcuts(TypedDict):
     op: Literal["shortcuts"]
     shortcuts: list[ViewShortcut]
 
 
-class ViewLiveOpVariant12(TypedDict):
+class ViewLiveOpAgentNote(TypedDict):
     op: Literal["agent-note"]
     text: str
 
 
-class ViewLiveOpVariant13(TypedDict):
+class ViewLiveOpLog(TypedDict):
     op: Literal["log"]
     level: ViewLogLevel
     message: str
@@ -2237,19 +2235,19 @@ class ViewLiveOpVariant13(TypedDict):
 
 
 ViewLiveOp: TypeAlias = (
-    ViewLiveOpVariant1
-    | ViewLiveOpVariant2
-    | ViewLiveOpVariant3
-    | ViewLiveOpVariant4
-    | ViewLiveOpVariant5
-    | ViewLiveOpVariant6
-    | ViewLiveOpVariant7
-    | ViewLiveOpVariant8
-    | ViewLiveOpVariant9
-    | ViewLiveOpVariant10
-    | ViewLiveOpVariant11
-    | ViewLiveOpVariant12
-    | ViewLiveOpVariant13
+    ViewLiveOpSet
+    | ViewLiveOpAppend
+    | ViewLiveOpRemove
+    | ViewLiveOpClear
+    | ViewLiveOpReplace
+    | ViewLiveOpSetValue
+    | ViewLiveOpAddNode
+    | ViewLiveOpRemoveNode
+    | ViewLiveOpThread
+    | ViewLiveOpSubmission
+    | ViewLiveOpShortcuts
+    | ViewLiveOpAgentNote
+    | ViewLiveOpLog
 )
 
 
@@ -2284,11 +2282,11 @@ class ViewViewDelta(TypedDict):
     patch: ViewLivePatch
 
 
-class AppViewVariant2(TypedDict):
+class AppViewPatches(TypedDict):
     patches: list[ViewViewDelta]
 
 
-AppView: TypeAlias = AppViewVariant1 | AppViewVariant2
+AppView: TypeAlias = AppViewView | AppViewPatches
 
 
 class ViewOutcome(TypedDict):
@@ -3003,7 +3001,7 @@ class SessionGoal(TypedDict):
     iterations_used: int
 
 
-class SessionOriginVariant2(TypedDict):
+class SessionOriginExtension(TypedDict):
     """The program that created the session. session_id is the session bound to the
     extension, absent for a global extension.
     """
@@ -3013,7 +3011,7 @@ class SessionOriginVariant2(TypedDict):
     session_id: NotRequired[str]
 
 
-SessionOrigin: TypeAlias = None | SessionOriginVariant2
+SessionOrigin: TypeAlias = None | SessionOriginExtension
 
 
 class SessionTeam(TypedDict):
@@ -3068,22 +3066,22 @@ class ModelPref(TypedDict):
 RequestKind: TypeAlias = Literal["user", "council"]
 
 
-class MessageAuthorVariant1(TypedDict):
+class MessageAuthorMember(TypedDict):
     kind: Literal["member"]
     label: str
 
 
-class MessageAuthorVariant2(TypedDict):
+class MessageAuthorAgent(TypedDict):
     kind: Literal["agent"]
     label: str
 
 
-class MessageAuthorVariant3(TypedDict):
+class MessageAuthorUnknown(TypedDict):
     kind: Literal["unknown"]
 
 
 MessageAuthor: TypeAlias = (
-    MessageAuthorVariant1 | MessageAuthorVariant2 | MessageAuthorVariant3
+    MessageAuthorMember | MessageAuthorAgent | MessageAuthorUnknown
 )
 
 
@@ -3141,45 +3139,45 @@ TurnStatus: TypeAlias = TurnOpenStatus | TurnSettledStatus
 VoiceSpeechText: TypeAlias = str
 
 
-class ContentBlockVariant1(TypedDict):
+class ContentBlockConversation(TypedDict):
     id: CommonNonBlankString
     type: Literal["conversation"]
     phase: Literal["progress", "answer"]
     text: VoiceSpeechText
 
 
-class ContentBlockVariant2(TypedDict):
+class ContentBlockVisual(TypedDict):
     id: CommonNonBlankString
     type: Literal["visual"]
     markdown: str
 
 
-class ContentBlockVariant3(TypedDict):
+class ContentBlockSilence(TypedDict):
     id: CommonNonBlankString
     type: Literal["silence"]
     reason: Literal["user_requested"]
 
 
-class ContentBlockVariant4(TypedDict):
+class ContentBlockProse(TypedDict):
     id: CommonNonBlankString
     type: Literal["prose"]
     markdown: str
 
 
-class ContentBlockVariant5(TypedDict):
+class ContentBlockSpeech(TypedDict):
     id: CommonNonBlankString
     type: Literal["speech"]
     text: CommonNonBlankString
 
 
-class ContentBlockVariant6(TypedDict):
+class ContentBlockCode(TypedDict):
     id: CommonNonBlankString
     type: Literal["code"]
     text: str
     language: NotRequired[CommonNonBlankString]
 
 
-class ContentBlockVariant7(TypedDict):
+class ContentBlockTool(TypedDict):
     id: CommonNonBlankString
     type: Literal["tool"]
     tool: CommonNonBlankString
@@ -3189,7 +3187,7 @@ class ContentBlockVariant7(TypedDict):
     error: NotRequired[JSONValue]
 
 
-class ContentBlockVariant8(TypedDict):
+class ContentBlockReasoning(TypedDict):
     id: CommonNonBlankString
     type: Literal["reasoning"]
     text: str
@@ -3199,7 +3197,7 @@ class ContentBlockVariant8(TypedDict):
 CommonSnakeCaseId: TypeAlias = str
 
 
-class ContentBlockVariant9(TypedDict):
+class ContentBlockError(TypedDict):
     id: CommonNonBlankString
     type: Literal["error"]
     code: CommonSnakeCaseId
@@ -3214,7 +3212,7 @@ class ContentBlockVariant9(TypedDict):
     request_id: NotRequired[str]
 
 
-class ContentBlockVariant10(TypedDict):
+class ContentBlockAttachment(TypedDict):
     id: CommonNonBlankString
     type: Literal["attachment"]
     attachment_id: CommonNonBlankString
@@ -3222,7 +3220,7 @@ class ContentBlockVariant10(TypedDict):
     media_type: CommonNonBlankString
 
 
-class ContentBlockVariant11(TypedDict):
+class ContentBlockNotice(TypedDict):
     id: CommonNonBlankString
     type: Literal["notice"]
     code: CommonSnakeCaseId
@@ -3230,17 +3228,17 @@ class ContentBlockVariant11(TypedDict):
 
 
 ContentBlock: TypeAlias = (
-    ContentBlockVariant1
-    | ContentBlockVariant2
-    | ContentBlockVariant3
-    | ContentBlockVariant4
-    | ContentBlockVariant5
-    | ContentBlockVariant6
-    | ContentBlockVariant7
-    | ContentBlockVariant8
-    | ContentBlockVariant9
-    | ContentBlockVariant10
-    | ContentBlockVariant11
+    ContentBlockConversation
+    | ContentBlockVisual
+    | ContentBlockSilence
+    | ContentBlockProse
+    | ContentBlockSpeech
+    | ContentBlockCode
+    | ContentBlockTool
+    | ContentBlockReasoning
+    | ContentBlockError
+    | ContentBlockAttachment
+    | ContentBlockNotice
 )
 
 
@@ -3737,7 +3735,7 @@ class ActivityResource(TypedDict):
     id: str
 
 
-class ActivityEvidenceVariant1(TypedDict):
+class ActivityEvidenceText(TypedDict):
     kind: Literal["arguments", "result", "error"]
     text: str
 
@@ -3748,7 +3746,7 @@ class ActivityDiffLine(TypedDict):
     is_redacted: NotRequired[Literal[True]]
 
 
-class ActivityEvidenceVariant2(TypedDict):
+class ActivityEvidenceDiff(TypedDict):
     kind: Literal["diff"]
     text: str
     lines: list[ActivityDiffLine]
@@ -3759,7 +3757,7 @@ class ActivityEvidenceVariant2(TypedDict):
     is_redacted: bool
 
 
-ActivityEvidence: TypeAlias = ActivityEvidenceVariant1 | ActivityEvidenceVariant2
+ActivityEvidence: TypeAlias = ActivityEvidenceText | ActivityEvidenceDiff
 
 
 ActivityTextFormat: TypeAlias = Literal["inline", "markdown"]
@@ -3772,22 +3770,22 @@ class ActivityFallback(TypedDict):
     object: NotRequired[str]
 
 
-class ActivityContentVariantItem1(TypedDict):
+class ActivityBlockHeading(TypedDict):
     type: Literal["heading"]
     text: str
 
 
-class ActivityContentVariantItem2(TypedDict):
+class ActivityBlockText(TypedDict):
     type: Literal["text"]
     text: str
 
 
-class ActivityContentVariantItem3(TypedDict):
+class ActivityBlockMarkdown(TypedDict):
     type: Literal["markdown"]
     text: str
 
 
-class ActivityContentVariantItem4(TypedDict):
+class ActivityBlockCode(TypedDict):
     type: Literal["code"]
     text: str
     language: NotRequired[str]
@@ -3795,102 +3793,105 @@ class ActivityContentVariantItem4(TypedDict):
     marks: NotRequired[ViewCodeMarks]
 
 
-class ActivityContentVariantItem5(TypedDict):
+class ActivityBlockTally(TypedDict):
     type: Literal["tally"]
     segments: ViewTallySegments
     total: NotRequired[ViewTallyTotal]
 
 
-class ActivityContentVariantItem6(TypedDict):
+class ActivityBlockCompare(TypedDict):
     type: Literal["compare"]
     rows: ViewCompareRows
 
 
-class ActivityContentVariantItem7(TypedDict):
+class ActivityBlockSteps(TypedDict):
     type: Literal["steps"]
     steps: list[ViewStep]
 
 
-class ActivityContentVariantItem8(TypedDict):
+class ActivityBlockBadge(TypedDict):
     type: Literal["badge"]
     badges: list[ViewBadgeItem]
 
 
-class ActivityContentVariantItem9(TypedDict):
+class ActivityBlockDiff(TypedDict):
     type: Literal["diff"]
     text: str
     language: NotRequired[str]
 
 
-class ActivityContentVariantItem10(TypedDict):
+class ActivityBlockTable(TypedDict):
     type: Literal["table"]
     columns: list[str]
     rows: list[list[str]]
     paths: NotRequired[list[str]]
 
 
-class ActivityContentVariantItem11(TypedDict):
+class ActivityBlockImage(TypedDict):
     type: Literal["image"]
     attachment_id: str
     label: str
 
 
-class ActivityContentVariantItem12(TypedDict):
+class ActivityBlockVideo(TypedDict):
     type: Literal["video"]
     attachment_id: str
     label: str
 
 
-class ActivityContentVariantItem13(TypedDict):
+class ActivityBlockAudio(TypedDict):
     type: Literal["audio"]
     attachment_id: str
     label: str
 
 
-class ActivityContentVariantItem14(TypedDict):
+class ActivityBlockFile(TypedDict):
     type: Literal["file"]
     attachment_id: str
     label: str
 
 
-class ActivityContentVariantItem15(TypedDict):
+class ActivityBlockProgress(TypedDict):
     type: Literal["progress"]
     label: str
     value: NotRequired[float]
     total: NotRequired[float]
 
 
-class ActivityContentVariantItem16OutputItem(TypedDict):
+class ActivityBlockShellOutputItem(TypedDict):
     stream: Literal["stdout", "stderr"]
     text: str
 
 
-class ActivityContentVariantItem16(TypedDict):
+class ActivityBlockShell(TypedDict):
     type: Literal["shell"]
     command: list[str]
-    output: list[ActivityContentVariantItem16OutputItem]
+    output: list[ActivityBlockShellOutputItem]
     omitted_lines: NotRequired[int]
     exit: NotRequired[int]
 
 
-ActivityContent: TypeAlias = list[
-    ActivityContentVariantItem1
-    | ActivityContentVariantItem2
-    | ActivityContentVariantItem3
-    | ActivityContentVariantItem4
-    | ActivityContentVariantItem5
-    | ActivityContentVariantItem6
-    | ActivityContentVariantItem7
-    | ActivityContentVariantItem8
-    | ActivityContentVariantItem9
-    | ActivityContentVariantItem10
-    | ActivityContentVariantItem11
-    | ActivityContentVariantItem12
-    | ActivityContentVariantItem13
-    | ActivityContentVariantItem14
-    | ActivityContentVariantItem15
-    | ActivityContentVariantItem16
-]
+ActivityBlock: TypeAlias = (
+    ActivityBlockHeading
+    | ActivityBlockText
+    | ActivityBlockMarkdown
+    | ActivityBlockCode
+    | ActivityBlockTally
+    | ActivityBlockCompare
+    | ActivityBlockSteps
+    | ActivityBlockBadge
+    | ActivityBlockDiff
+    | ActivityBlockTable
+    | ActivityBlockImage
+    | ActivityBlockVideo
+    | ActivityBlockAudio
+    | ActivityBlockFile
+    | ActivityBlockProgress
+    | ActivityBlockShell
+)
+
+
+ActivityContent: TypeAlias = list[ActivityBlock]
 
 
 class ActivitySection(TypedDict):
@@ -3920,7 +3921,7 @@ class ActivityPresentation(TypedDict):
     verdict: NotRequired[ActivityVerdict]
 
 
-class ActivityRow2(TypedDict):
+class ActivityLeafRow(TypedDict):
     id: str
     sequence: int
     operation: str
@@ -3944,7 +3945,7 @@ class ActivityRow2(TypedDict):
     handle_id: NotRequired[ActivityHandleId]
 
 
-class ActivityRow1(TypedDict):
+class ActivityChildRow(TypedDict):
     id: str
     sequence: int
     operation: str
@@ -3963,7 +3964,7 @@ class ActivityRow1(TypedDict):
     summary_format: NotRequired[ActivityTextFormat]
     result_format: NotRequired[ActivityTextFormat]
     is_truncated: NotRequired[Literal[True]]
-    children: NotRequired[list[ActivityRow2]]
+    children: NotRequired[list[ActivityLeafRow]]
     fallback: NotRequired[ActivityFallback]
     presentation: NotRequired[ActivityPresentation]
     handle_id: NotRequired[ActivityHandleId]
@@ -3988,7 +3989,7 @@ class ActivityRow(TypedDict):
     summary_format: NotRequired[ActivityTextFormat]
     result_format: NotRequired[ActivityTextFormat]
     is_truncated: NotRequired[Literal[True]]
-    children: NotRequired[list[ActivityRow1]]
+    children: NotRequired[list[ActivityChildRow]]
     fallback: NotRequired[ActivityFallback]
     presentation: NotRequired[ActivityPresentation]
     handle_id: NotRequired[ActivityHandleId]
@@ -4269,7 +4270,7 @@ class SessionSlashes(TypedDict):
     commands: list[SessionSlashesCommandsItem]
 
 
-class KeybindingVariant1(TypedDict):
+class KeybindingCommand(TypedDict):
     """One TUI key binding that an extension declares: the key after C-x runs a slash
     command, a built-in TUI verb or an extension function.
     """
@@ -4281,7 +4282,7 @@ class KeybindingVariant1(TypedDict):
     extension: NotRequired[str]
 
 
-class KeybindingVariant2(TypedDict):
+class KeybindingAction(TypedDict):
     """One TUI key binding that an extension declares: the key after C-x runs a slash
     command, a built-in TUI verb or an extension function.
     """
@@ -4293,7 +4294,7 @@ class KeybindingVariant2(TypedDict):
     extension: NotRequired[str]
 
 
-class KeybindingVariant3(TypedDict):
+class KeybindingRun(TypedDict):
     """One TUI key binding that an extension declares: the key after C-x runs a slash
     command, a built-in TUI verb or an extension function.
     """
@@ -4305,7 +4306,7 @@ class KeybindingVariant3(TypedDict):
     extension: NotRequired[str]
 
 
-Keybinding: TypeAlias = KeybindingVariant1 | KeybindingVariant2 | KeybindingVariant3
+Keybinding: TypeAlias = KeybindingCommand | KeybindingAction | KeybindingRun
 
 
 class KeybindingList(TypedDict):
@@ -4482,14 +4483,14 @@ class RouterFleet(TypedDict):
 SignInPurpose: TypeAlias = Literal["console"]
 
 
-class ProviderAuthVariant1FieldsItem(TypedDict):
+class ProviderAuthFlowFieldsItem(TypedDict):
     id: str
     label: str
     secret: bool
     optional: bool
 
 
-class ProviderAuthVariant1(TypedDict):
+class ProviderAuthFlow(TypedDict):
     """The flow that `auth/start` starts. `kind` is pkce, device or api-key."""
 
     flow_id: str
@@ -4504,10 +4505,10 @@ class ProviderAuthVariant1(TypedDict):
     verification_uri: NotRequired[str]
     interval_ms: NotRequired[int]
     instructions: NotRequired[list[str] | None]
-    fields: NotRequired[list[ProviderAuthVariant1FieldsItem]]
+    fields: NotRequired[list[ProviderAuthFlowFieldsItem]]
 
 
-class ProviderAuthVariant2(TypedDict):
+class ProviderAuthStatus(TypedDict):
     """The status of a sign-in step, with the poll message and the sign-in lines.
     `confirm-account` means the sign-in has only a workspace or organization id, and
     another account already has it: `account` and `label` name that account. The
@@ -4529,7 +4530,7 @@ class ProviderAuthVariant2(TypedDict):
     instructions: NotRequired[list[str] | None]
 
 
-ProviderAuth: TypeAlias = ProviderAuthVariant1 | ProviderAuthVariant2
+ProviderAuth: TypeAlias = ProviderAuthFlow | ProviderAuthStatus
 
 
 class ProviderLimits(TypedDict):
@@ -5277,7 +5278,7 @@ class CouncilReplyState(TypedDict):
     delivered_at: NotRequired[int]
 
 
-class CouncilEntryTaskVariant1(TypedDict):
+class CouncilEntryTaskSessionId(TypedDict):
     """A task of a publish result. A client gets the session of the child. A session
     block gets the token of a Task handle.
     """
@@ -5286,7 +5287,7 @@ class CouncilEntryTaskVariant1(TypedDict):
     session_id: str
 
 
-class CouncilEntryTaskVariant2(TypedDict):
+class CouncilEntryTaskToken(TypedDict):
     """A task of a publish result. A client gets the session of the child. A session
     block gets the token of a Task handle.
     """
@@ -5295,7 +5296,7 @@ class CouncilEntryTaskVariant2(TypedDict):
     token: str
 
 
-CouncilEntryTask: TypeAlias = CouncilEntryTaskVariant1 | CouncilEntryTaskVariant2
+CouncilEntryTask: TypeAlias = CouncilEntryTaskSessionId | CouncilEntryTaskToken
 
 
 class CouncilEntryRecord(TypedDict):
@@ -5482,7 +5483,7 @@ class FileOpeners(TypedDict):
     openers: list[FileOpener]
 
 
-class FilePreviewVariant1(TypedDict):
+class FilePreviewText(TypedDict):
     """One window of clipped lines around the line that the client named."""
 
     path: str
@@ -5497,7 +5498,7 @@ class FilePreviewVariant1(TypedDict):
 PreviewImageBytes: TypeAlias = int
 
 
-class FilePreviewVariant2(TypedDict):
+class FilePreviewImage(TypedDict):
     """A picture that a browser draws, typed by its first bytes, not by its file name."""
 
     path: str
@@ -5513,7 +5514,7 @@ class FilePreviewVariant2(TypedDict):
     data: str
 
 
-class FilePreviewVariant3(TypedDict):
+class FilePreviewBinary(TypedDict):
     """Another file with a NUL byte. The gateway does not read it."""
 
     path: str
@@ -5521,7 +5522,7 @@ class FilePreviewVariant3(TypedDict):
     size_bytes: int
 
 
-class FilePreviewVariant4(TypedDict):
+class FilePreviewMedia(TypedDict):
     """A recording or a clip that a browser plays, typed by its first bytes. A player
     reads it from content_url, which streams the file and answers Range requests.
     """
@@ -5535,10 +5536,7 @@ class FilePreviewVariant4(TypedDict):
 
 
 FilePreview: TypeAlias = (
-    FilePreviewVariant1
-    | FilePreviewVariant2
-    | FilePreviewVariant3
-    | FilePreviewVariant4
+    FilePreviewText | FilePreviewImage | FilePreviewBinary | FilePreviewMedia
 )
 
 
@@ -5562,18 +5560,18 @@ class AgentNote(TypedDict):
     agent_note: str | None
 
 
-class VisualizationStateEditsItem1(TypedDict):
+class VisualizationStateEditsItemVariant(TypedDict):
     variant: int
 
 
-class VisualizationStateEditsItem2(TypedDict):
+class VisualizationStateEditsItemComment(TypedDict):
     variant: int
     path: str
     label: str
     comment: str
 
 
-class VisualizationStateEditsItem3(TypedDict):
+class VisualizationStateEditsItemGroupedComment(TypedDict):
     variant: int
     path: str
     label: str
@@ -5581,7 +5579,7 @@ class VisualizationStateEditsItem3(TypedDict):
     comment: str
 
 
-class VisualizationStateEditsItem4(TypedDict):
+class VisualizationStateEditsItemValue(TypedDict):
     group: int
     field: int
     value: bool | float | str
@@ -5590,10 +5588,10 @@ class VisualizationStateEditsItem4(TypedDict):
 class VisualizationState(TypedDict):
     edits: NotRequired[
         list[
-            VisualizationStateEditsItem1
-            | VisualizationStateEditsItem2
-            | VisualizationStateEditsItem3
-            | VisualizationStateEditsItem4
+            VisualizationStateEditsItemVariant
+            | VisualizationStateEditsItemComment
+            | VisualizationStateEditsItemGroupedComment
+            | VisualizationStateEditsItemValue
         ]
     ]
 
@@ -5901,13 +5899,13 @@ class HealthPart(TypedDict):
     path: NotRequired[str]
 
 
-class HealthRootGuidance1(TypedDict):
+class HealthRootGuidanceAvailable(TypedDict):
     status: Literal["available"]
     path: str
     tokens: int
 
 
-class HealthRootGuidance2(TypedDict):
+class HealthRootGuidanceUnavailable(TypedDict):
     status: Literal["missing", "error"]
 
 
@@ -5915,7 +5913,7 @@ class HealthRoot(TypedDict):
     """A filesystem root beside the project folder."""
 
     path: str
-    guidance: NotRequired[HealthRootGuidance1 | HealthRootGuidance2]
+    guidance: NotRequired[HealthRootGuidanceAvailable | HealthRootGuidanceUnavailable]
 
 
 class SideCallTokens(TypedDict):
@@ -6073,7 +6071,7 @@ ViewLog = TypedDict(
 )
 
 
-class McpAppRpcAnswerVariant1(TypedDict):
+class McpAppRpcAnswerResult(TypedDict):
     """The answer to one MCP request of a hosted MCP App view: the raw MCP result, or a
     JSON-RPC error that the host gives to the view.
     """
@@ -6081,20 +6079,20 @@ class McpAppRpcAnswerVariant1(TypedDict):
     result: dict[str, JSONValue]
 
 
-class McpAppRpcAnswerVariant2Error(TypedDict):
+class McpAppRpcAnswerErrorError(TypedDict):
     code: int
     message: str
 
 
-class McpAppRpcAnswerVariant2(TypedDict):
+class McpAppRpcAnswerError(TypedDict):
     """The answer to one MCP request of a hosted MCP App view: the raw MCP result, or a
     JSON-RPC error that the host gives to the view.
     """
 
-    error: McpAppRpcAnswerVariant2Error
+    error: McpAppRpcAnswerErrorError
 
 
-McpAppRpcAnswer: TypeAlias = McpAppRpcAnswerVariant1 | McpAppRpcAnswerVariant2
+McpAppRpcAnswer: TypeAlias = McpAppRpcAnswerResult | McpAppRpcAnswerError
 
 
 class DictationStart(TypedDict):
@@ -6309,11 +6307,11 @@ class Settings(TypedDict):
     groups: list[SettingsGroupsItem]
 
 
-class SettingsItemsItemsValue1(TypedDict):
+class SettingsItemSetting(TypedDict):
     setting: Setting
 
 
-class ErrorResponseError1(TypedDict):
+class ErrorResponseErrorInputTooLong(TypedDict):
     type: Literal["input-too-long"]
     message: str
     input_tokens: int
@@ -6362,7 +6360,7 @@ class ErrorResponseError1(TypedDict):
     upload_ids: NotRequired[list[str]]
 
 
-class ErrorResponseError2(TypedDict):
+class ErrorResponseErrorOther(TypedDict):
     type: str
     message: str
     is_public: NotRequired[Literal[True]]
@@ -6409,13 +6407,16 @@ class ErrorResponseError2(TypedDict):
     upload_ids: NotRequired[list[str]]
 
 
-class SettingsItemsItemsValue2(TypedDict):
+class SettingsItemError(TypedDict):
     status: int
-    error: ErrorResponseError1 | ErrorResponseError2
+    error: ErrorResponseErrorInputTooLong | ErrorResponseErrorOther
+
+
+SettingsItem: TypeAlias = SettingsItemSetting | SettingsItemError
 
 
 class SettingsItems(TypedDict):
-    items: dict[str, SettingsItemsItemsValue1 | SettingsItemsItemsValue2]
+    items: dict[str, SettingsItem]
 
 
 SettingsRead: TypeAlias = Settings | SettingsItems
@@ -6541,7 +6542,7 @@ class DecisionRouting(TypedDict):
     precision: DecisionPrecision
 
 
-class DecisionResultVariant1(TypedDict):
+class DecisionResultNoul(TypedDict):
     """Yes or no."""
 
     type: Literal["noul"]
@@ -6549,7 +6550,7 @@ class DecisionResultVariant1(TypedDict):
     confidence: float
 
 
-class DecisionResultVariant2(TypedDict):
+class DecisionResultChoice(TypedDict):
     """One label of the criteria."""
 
     type: Literal["choice"]
@@ -6558,7 +6559,7 @@ class DecisionResultVariant2(TypedDict):
     confidence: float
 
 
-class DecisionResultVariant3(TypedDict):
+class DecisionResultScore(TypedDict):
     """A place on the scale of the criteria."""
 
     type: Literal["score"]
@@ -6569,7 +6570,7 @@ class DecisionResultVariant3(TypedDict):
 
 
 DecisionResult: TypeAlias = (
-    DecisionResultVariant1 | DecisionResultVariant2 | DecisionResultVariant3
+    DecisionResultNoul | DecisionResultChoice | DecisionResultScore
 )
 
 
@@ -6905,46 +6906,44 @@ class AutomationsWebhookResult(TypedDict):
     reason: Literal["disabled", "event", "filter", "delivery"] | None
 
 
-class DecisionRequestVariant1QuestionsValue1(TypedDict):
+class DecisionQuestionChoice(TypedDict):
     type: Literal["choice"]
     instructions: str | int | float | bool | list[JSONValue] | dict[str, JSONValue]
     criteria: dict[str, CommonNonBlankString] | list[CommonNonBlankString]
 
 
-class DecisionRequestVariant1QuestionsValue2(TypedDict):
+class DecisionQuestionScore(TypedDict):
     type: Literal["score"]
     instructions: str | int | float | bool | list[JSONValue] | dict[str, JSONValue]
     criteria: list[CommonNonBlankString]
 
 
-class DecisionRequestVariant1QuestionsValue3Criteria2(TypedDict):
+class DecisionQuestionNoulCriteria(TypedDict):
     true: CommonNonBlankString
     false: CommonNonBlankString
 
 
-class DecisionRequestVariant1QuestionsValue3(TypedDict):
+class DecisionQuestionNoul(TypedDict):
     type: Literal["noul"]
     instructions: str | int | float | bool | list[JSONValue] | dict[str, JSONValue]
-    criteria: NotRequired[None | DecisionRequestVariant1QuestionsValue3Criteria2]
+    criteria: NotRequired[None | DecisionQuestionNoulCriteria]
 
 
-class DecisionRequestVariant1(TypedDict):
+DecisionQuestion: TypeAlias = (
+    DecisionQuestionChoice | DecisionQuestionScore | DecisionQuestionNoul
+)
+
+
+class DecisionRequestQuestions(TypedDict):
     precision: NotRequired[DecisionPrecision]
     model: NotRequired[Literal["d3-edge", "d1-omni-600M", "d1-3B"]]
     state: str | dict[str, JSONValue] | list[JSONValue] | None
-    questions: dict[
-        str,
-        (
-            DecisionRequestVariant1QuestionsValue1
-            | DecisionRequestVariant1QuestionsValue2
-            | DecisionRequestVariant1QuestionsValue3
-        ),
-    ]
+    questions: dict[str, DecisionQuestion]
     images: NotRequired[list[str]]
     files: NotRequired[list[str]]
 
 
-class DecisionRequestVariant2(TypedDict):
+class DecisionRequestChoice(TypedDict):
     precision: NotRequired[DecisionPrecision]
     model: NotRequired[Literal["d3-edge", "d1-omni-600M", "d1-3B"]]
     state: str | dict[str, JSONValue] | list[JSONValue] | None
@@ -6954,7 +6953,7 @@ class DecisionRequestVariant2(TypedDict):
     files: NotRequired[list[str]]
 
 
-class DecisionRequestVariant3(TypedDict):
+class DecisionRequestCheck(TypedDict):
     precision: NotRequired[DecisionPrecision]
     model: NotRequired[Literal["d3-edge", "d1-omni-600M", "d1-3B"]]
     state: str | dict[str, JSONValue] | list[JSONValue] | None
@@ -6964,31 +6963,31 @@ class DecisionRequestVariant3(TypedDict):
 
 
 DecisionRequest: TypeAlias = (
-    DecisionRequestVariant1 | DecisionRequestVariant2 | DecisionRequestVariant3
+    DecisionRequestQuestions | DecisionRequestChoice | DecisionRequestCheck
 )
 
 
 ClientCallAttachments: TypeAlias = list[str]
 
 
-class ClientCallResultVariant1(TypedDict):
+class ClientCallResultSuccess(TypedDict):
     attachments: NotRequired[ClientCallAttachments]
     status: Literal["success"]
     result: JSONValue
 
 
-class ClientCallResultVariant2Error(TypedDict):
+class ClientCallResultFailureError(TypedDict):
     type: str
     message: str
 
 
-class ClientCallResultVariant2(TypedDict):
+class ClientCallResultFailure(TypedDict):
     attachments: NotRequired[ClientCallAttachments]
     status: Literal["failure"]
-    error: ClientCallResultVariant2Error
+    error: ClientCallResultFailureError
 
 
-ClientCallResult: TypeAlias = ClientCallResultVariant1 | ClientCallResultVariant2
+ClientCallResult: TypeAlias = ClientCallResultSuccess | ClientCallResultFailure
 
 
 class SubscriptionReady(TypedDict):
@@ -7058,7 +7057,7 @@ class ExtensionHook(TypedDict):
     is_async: NotRequired[bool]
 
 
-class ExtensionCommandKeybindingVariant(TypedDict):
+class ExtensionCommandKeybinding(TypedDict):
     """One TUI key binding that an extension declares: the key after C-x runs a slash
     command, a built-in TUI verb or an extension function.
     """
@@ -7069,10 +7068,7 @@ class ExtensionCommandKeybindingVariant(TypedDict):
     group: NotRequired[str]
 
 
-ExtensionCommandKeybinding: TypeAlias = ExtensionCommandKeybindingVariant
-
-
-class ExtensionKeybindingVariant2(TypedDict):
+class ExtensionKeybindingAction(TypedDict):
     """One TUI key binding that an extension declares: the key after C-x runs a slash
     command, a built-in TUI verb or an extension function.
     """
@@ -7083,7 +7079,7 @@ class ExtensionKeybindingVariant2(TypedDict):
     group: NotRequired[str]
 
 
-class ExtensionKeybindingVariant3(TypedDict):
+class ExtensionKeybindingHandler(TypedDict):
     key: str
     label: str
     group: NotRequired[str]
@@ -7091,9 +7087,7 @@ class ExtensionKeybindingVariant3(TypedDict):
 
 
 ExtensionKeybinding: TypeAlias = (
-    ExtensionCommandKeybinding
-    | ExtensionKeybindingVariant2
-    | ExtensionKeybindingVariant3
+    ExtensionCommandKeybinding | ExtensionKeybindingAction | ExtensionKeybindingHandler
 )
 
 
@@ -7406,13 +7400,13 @@ class ViewNode(TypedDict):
     items: ViewExpr | list[ViewListItem]
     justify: ViewFlexJustify
     key: ViewStatePath
-    kind: Literal["video", "audio"] | ViewChartKind
+    kind: ViewChartKind | Literal["video", "audio"]
     label: CommonNonBlankString
     lanes: list[ViewLane]
     language: CommonNonBlankString
     level: int
     line_tones: list[Literal["idle", "running", "ok", "warn", "error"] | None]
-    lines: int | list[str]
+    lines: list[str] | int
     links: list[ViewLink]
     marks: ViewCodeMarks
     max: ViewDatetimeText | float
@@ -7446,11 +7440,8 @@ class ViewNode(TypedDict):
     objects: list[ViewSceneObject]
     old_revision: CommonNonBlankString
     on: ViewActions
-    options: (
-        list[ViewComponentVariant18OptionsItem]
-        | list[ViewComponentVariant40OptionsItem]
-    )
-    order: ViewTableOrder | ViewComponentVariant9Order2
+    options: list[ViewComponentSelectOptionsItem] | list[ViewComponentToggleOptionsItem]
+    order: ViewTableOrder | ViewComponentTableOrder
     patch: str
     pattern: ViewCanvasPattern
     placeholder: CommonNonBlankString
@@ -7468,57 +7459,57 @@ class ViewNode(TypedDict):
     step: float
     steps: list[ViewStep]
     text: CommonNonBlankString | str
-    threads: list[ViewThread] | list[ViewComponentVariant31ThreadsItem]
+    threads: list[ViewComponentCanvasThreadsItem] | list[ViewThread]
     tick_ms: int
     title: CommonNonBlankString
     tone: ViewTone
     total: int | ViewTallyTotal
     total_lines: int
     type: Literal[
-        "status",
-        "link",
+        "avatar",
+        "badge",
+        "button",
+        "canvas",
         "card",
+        "chart",
+        "checkbox",
+        "code",
+        "collapsible",
+        "compare",
+        "datetime",
+        "dialog",
+        "diff",
+        "divider",
+        "each",
         "flex",
         "grid",
-        "section",
-        "collapsible",
-        "dialog",
-        "menu",
-        "toggle",
-        "paragraph",
-        "progress",
         "heading",
-        "code",
-        "tally",
-        "compare",
-        "spinner",
-        "button",
-        "divider",
-        "diff",
         "image",
+        "link",
+        "list",
+        "log",
         "media",
-        "steps",
-        "scene",
-        "canvas",
-        "thread",
-        "checkbox",
-        "datetime",
+        "menu",
         "multiline",
         "otp",
+        "paragraph",
         "password",
         "plaintext",
+        "progress",
         "range",
-        "timeline",
+        "scene",
+        "section",
         "select",
-        "each",
-        "tabs",
-        "avatar",
         "skeleton",
-        "badge",
-        "list",
-        "chart",
-        "log",
+        "spinner",
+        "status",
+        "steps",
         "table",
+        "tabs",
+        "tally",
+        "thread",
+        "timeline",
+        "toggle",
     ]
     url: str
     validate: list[JSONValue]

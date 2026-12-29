@@ -417,10 +417,10 @@ fn the_same_words_twice_are_refused() {
 #[test]
 fn a_copy_of_a_recursive_shape_must_be_equal() {
     let error = refusal("activity", |activity| {
-        activity["$defs"]["row2"]["properties"]["summary"] = json!({"type": "integer"});
+        activity["$defs"]["leaf_row"]["properties"]["summary"] = json!({"type": "integer"});
     });
     assert!(
-        error.starts_with("activity.json/$defs/row2: \"summary\""),
+        error.starts_with("activity.json/$defs/leaf_row: \"summary\""),
         "{error}"
     );
 }
@@ -757,7 +757,7 @@ fn sdk_types_follow_the_schema() {
         ),
         (
             json!({"allOf": [{"$ref": "#/$defs/part"}, {"properties": {"type": {"enum": ["image"]}}}]}),
-            "CasePartVariant1",
+            "CasePartImage",
         ),
         (
             json!({"type": "object", "additionalProperties": text}),
@@ -788,6 +788,47 @@ fn sdk_types_follow_the_schema() {
     }
 }
 
+/// The place of a branch says nothing to a reader, and a new branch moves it.
+#[test]
+fn sdk_types_name_each_branch_of_a_union() {
+    let text = json!({"type": "string"});
+    let row = |keys: &[&str]| {
+        let fields = keys.iter().map(|key| ((*key).to_owned(), text.clone()));
+        let fields: serde_json::Map<String, Value> = fields.collect();
+        json!({"type": "object", "required": keys, "properties": fields})
+    };
+    let tagged = |word: &str| json!({"type": "object", "required": ["kind"], "properties": {"kind": {"const": word}}});
+    let titled = json!({"title": "all others", "type": "object", "required": ["kind"], "properties": {"kind": text}});
+    for (shape, names) in [
+        (
+            json!({"oneOf": [tagged("set-value"), tagged("clear"), titled]}),
+            &["CaseShapeSetValue", "CaseShapeClear", "CaseShapeAllOthers"][..],
+        ),
+        (
+            json!({"oneOf": [row(&["id", "view"]), row(&["id", "patches"])]}),
+            &["CaseShapeView", "CaseShapePatches"],
+        ),
+        (
+            record(&json!({"anyOf": [row(&["id"]), {"type": "null"}]})),
+            &["CaseShapeValue"],
+        ),
+        (
+            json!({"type": "array", "items": {"oneOf": [tagged("a"), tagged("b")]}}),
+            &["CaseShapeItemA", "CaseShapeItemB"],
+        ),
+    ] {
+        let source = sdk_probe(&shape).unwrap();
+        for name in names {
+            assert!(
+                source.contains(&format!("class {name}(TypedDict)")),
+                "{source}"
+            );
+        }
+    }
+    let error = sdk_probe(&json!({"oneOf": [row(&["id"]), row(&["id"])]})).unwrap_err();
+    assert!(error.contains("Give it a `title`"), "{error}");
+}
+
 #[test]
 fn sdk_objects_have_the_fields_of_each_part() {
     let text = json!({"type": "string"});
@@ -797,9 +838,9 @@ fn sdk_objects_have_the_fields_of_each_part() {
             json!({"type": "object", "required": ["key"],
                 "properties": {"key": text, "run": text, "command": text},
                 "oneOf": [{"required": ["run"]}, {"required": ["command"]}]}),
-            "class CaseShapeVariant1(TypedDict):\n    key: str\n    run: str\n\n\
-             class CaseShapeVariant2(TypedDict):\n    key: str\n    command: str\n\n\
-             CaseShape: TypeAlias = CaseShapeVariant1 | CaseShapeVariant2\n",
+            "class CaseShapeRun(TypedDict):\n    key: str\n    run: str\n\n\
+             class CaseShapeCommand(TypedDict):\n    key: str\n    command: str\n\n\
+             CaseShape: TypeAlias = CaseShapeRun | CaseShapeCommand\n",
         ),
         (
             json!({"type": "object", "properties": {"value": text}, "allOf": [
@@ -943,9 +984,9 @@ const OPEN: &[(&str, &[&str])] = &[
             "gateway.json/$defs/client_call_result/oneOf/0/properties/result",
             "gateway.json/$defs/client_calls/properties/calls/items/properties/args/items",
             "gateway.json/$defs/client_calls/properties/calls/items/properties/kwargs",
-            "gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/0/properties/instructions",
-            "gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/1/properties/instructions",
-            "gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/2/properties/instructions",
+            "gateway.json/$defs/decision_question/oneOf/0/properties/instructions",
+            "gateway.json/$defs/decision_question/oneOf/1/properties/instructions",
+            "gateway.json/$defs/decision_question/oneOf/2/properties/instructions",
             "gateway.json/$defs/decision_request/properties/state",
             "gateway.json/$defs/sdk_state_entries/properties/value",
             "gateway.json/$defs/sdk_state_entry/properties/value",
@@ -1015,10 +1056,7 @@ fn each_open_place_in_the_sdk_types_has_a_reason() {
 /// Rules between the fields of one object. The type has the true fields, but it also takes a value
 /// that breaks the rule. A new rule fails the test below.
 const LOOSE: &[(&str, &[&str])] = &[
-    (
-        "activity.json/$defs/content/items/oneOf/14",
-        &["dependentRequired"],
-    ),
+    ("activity.json/$defs/block/oneOf/14", &["dependentRequired"]),
     (
         "automations.json/$defs/webhook_filter",
         &["minProperties", "maxProperties"],

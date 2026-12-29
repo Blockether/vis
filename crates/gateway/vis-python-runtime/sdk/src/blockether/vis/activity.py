@@ -153,7 +153,8 @@ class ActivityRow:
 
     @classmethod
     def _from_validated(
-        cls, value: _types.ActivityRow | _types.ActivityRow1 | _types.ActivityRow2
+        cls,
+        value: _types.ActivityRow | _types.ActivityChildRow | _types.ActivityLeafRow,
     ) -> Self:
         evidence = tuple(
             apply(
@@ -316,7 +317,7 @@ class ActivityProjection:
 
         def visit(
             rows: Iterable[
-                _types.ActivityRow | _types.ActivityRow1 | _types.ActivityRow2
+                _types.ActivityRow | _types.ActivityChildRow | _types.ActivityLeafRow
             ],
         ) -> None:
             for row in rows:

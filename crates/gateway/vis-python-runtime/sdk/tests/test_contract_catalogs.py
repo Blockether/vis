@@ -123,7 +123,7 @@ def test_each_schema_component_has_a_live_handle():
 def _content_line_stream():
     output = next(
         branch["properties"]["output"]
-        for branch in _contracts.definition("activity", "content")["items"]["oneOf"]
+        for branch in _contracts.definition("activity", "block")["oneOf"]
         if "output" in branch["properties"]
     )
     return output["items"]["properties"]["stream"]
@@ -247,7 +247,7 @@ def test_a_provider_value_takes_each_name_of_the_schemas(monkeypatch):
 def _block(kind, *path):
     rule = next(
         branch["properties"]
-        for branch in _contracts.definition("activity", "content")["items"]["oneOf"]
+        for branch in _contracts.definition("activity", "block")["oneOf"]
         if branch["properties"]["type"]["const"] == kind
     )
     for key in path:
