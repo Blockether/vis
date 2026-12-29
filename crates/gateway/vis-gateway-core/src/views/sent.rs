@@ -38,7 +38,7 @@ impl<T> Sent<T> {
     }
 
     /// A field that its sender may leave out, but not send in another shape.
-    pub(super) fn fitting(self) -> Result<Option<T>, Misfit> {
+    pub(crate) fn fitting(self) -> Result<Option<T>, Misfit> {
         match self {
             Self::Absent => Ok(None),
             Self::Value(value) => Ok(Some(value)),
@@ -47,7 +47,7 @@ impl<T> Sent<T> {
     }
 }
 
-pub(super) struct Misfit;
+pub(crate) struct Misfit;
 
 impl Sent<String> {
     /// The text without the spaces around it, if there is more.

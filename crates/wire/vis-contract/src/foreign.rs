@@ -39,6 +39,11 @@ pub fn word<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Cow<'de, str>>,
     from.deserialize_any(Word)
 }
 
+/// A text that the value keeps.
+pub fn string<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    word(from).map(|text| text.map(Cow::into_owned))
+}
+
 /// A text, empty when it is absent.
 pub fn text<'de, D: Deserializer<'de>>(from: D) -> Result<Cow<'de, str>, D::Error> {
     word(from).map(Option::unwrap_or_default)

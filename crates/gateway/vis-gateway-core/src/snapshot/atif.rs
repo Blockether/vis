@@ -434,6 +434,14 @@ fn stored_calls(calls: Rows<Call>, observation: Observation) -> Result<Vec<Store
     calls.into_iter().map(read).collect()
 }
 
+/// The arguments of a tool that runs code.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Code {
+    #[serde(deserialize_with = "foreign::string")]
+    code: Option<String>,
+}
+
 fn stored_call(call: Call, observed: &[Observed]) -> Result<StoredCall, ApiError> {
     let (Some(id), Some(name), Some(arguments)) =
         (call.tool_call_id, call.function_name, call.arguments)
@@ -446,8 +454,7 @@ fn stored_call(call: Call, observed: &[Observed]) -> Result<StoredCall, ApiError
     let is_timeout = is_true(&extra.is_timeout);
     let output = observed.iter().filter_map(|row| row.content.as_ref());
     let output = output.map(text).collect::<Vec<_>>().join("\n");
-    let code = arguments.get("code").and_then(Value::as_str);
-    let code = code.map(str::to_owned);
+    let Code { code } = foreign::view(&arguments);
     let mut errors = observed.iter().filter_map(|row| row.extra.error.as_ref());
     let error = extra.error.as_ref().or_else(|| errors.next());
     let error = error.map(error_text);

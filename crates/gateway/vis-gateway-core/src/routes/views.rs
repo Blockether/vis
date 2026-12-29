@@ -14,9 +14,13 @@ use crate::{
         invalid_patch, invalid_view, log_page_size,
     },
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{
+    Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use vis_contract::foreign;
 use vis_contract::view::{
     AppScope, InputCreated, Placement, SubmissionStep, ViewClose, ViewOpened, ViewReply,
     ViewValidation, ViewWatch,
@@ -571,6 +575,13 @@ pub(super) fn app_door<'a>(
         owner: Sent<String>,
         envelope: Sent<Value>,
     }
+    /// A body with an envelope is for the door. Another one opens an app of the SDK.
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default)]
+    struct Kind {
+        #[serde(deserialize_with = "foreign::present")]
+        envelope: Option<IgnoredAny>,
+    }
     Box::pin(async move {
         let body = req.body_json().await?;
         let sid = scope(p)?;
@@ -579,8 +590,8 @@ pub(super) fn app_door<'a>(
         {
             return Err(not_found("session", id));
         }
-        let has_envelope = body.get("envelope").is_some();
-        if sid.is_none() && !has_envelope {
+        let Kind { envelope } = foreign::view(&body);
+        if sid.is_none() && envelope.is_none() {
             return open_sdk(gw, caller(gw, req)?, p, body).await;
         }
         if sid.is_none() && req.is_owned_stdio() {

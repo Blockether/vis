@@ -412,6 +412,23 @@ pub(super) const SHAPES: &[Shape] = &[
     gateway("usage", "/$defs/context_pressure", "ContextPressure"),
     gateway("usage", "/$defs/prompt_cache_reading", "PromptCacheReading"),
     gateway("sessions", "/$defs/session_goal", "SessionGoal"),
+    gateway("sessions", "/$defs/review_thread", "ReviewThread"),
+    gateway("sessions", "/$defs/review_snapshot", "ReviewSnapshot"),
+    gateway(
+        "sessions",
+        "/$defs/review_snapshot/properties/files/items",
+        "ReviewFile",
+    ),
+    gateway(
+        "sessions",
+        "/$defs/review_snapshot/properties/checkpoints/items",
+        "ReviewCheckpoint",
+    ),
+    gateway(
+        "sessions",
+        "/$defs/review_snapshot/properties/git",
+        "ReviewGit",
+    ),
     gateway("sessions", "/$defs/session_origin/anyOf/1", "SessionOrigin"),
     gateway("sessions", "/$defs/model_pref", "ModelPref"),
     gateway(
@@ -675,6 +692,9 @@ pub(super) const SHAPES: &[Shape] = &[
     ),
     gateway("web", "/$defs/web_launch", "WebLaunch"),
     gateway("web", "/$defs/web_launch_grant", "WebLaunchGrant"),
+    gateway("web", "/$defs/web_brand", "WebBrand"),
+    gateway("web", "/$defs/web_brand_link", "WebBrandLink"),
+    gateway("web", "/$defs/web_brand_theme", "WebBrandTheme"),
     gateway("voice", "/$defs/dictation_cut", "DictationCut"),
     gateway("voice", "/$defs/dictation_start", "DictationStart"),
     gateway("voice", "/$defs/dictation_text", "DictationText"),

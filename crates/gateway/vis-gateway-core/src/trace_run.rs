@@ -10,10 +10,9 @@
 //! - A step opens a run when it has a note (`assistant_prose`), a visible presentation, or
 //!   a message that the human sent into the turn (`user_input`).
 //! - A step that has only an error is an isolated error. It is a run of kind `error`.
-//!   Adjacent isolated errors with the same type, message and raw data are one run.
+//!   Adjacent isolated errors with the same type and message are one run.
 //! - The step after an isolated error opens a run. Other steps join the open run.
 
-use serde_json::Value;
 use vis_contract::{
     content::Block,
     steps::{Step, StepError, StepStatus, TraceRun, TraceRunKind},
@@ -62,16 +61,13 @@ pub fn isolated_error(step: &Step) -> Option<StepError> {
 struct Signature {
     kind: Option<String>,
     message: Option<String>,
-    raw: Option<Value>,
 }
 
 impl Signature {
     fn of(error: &StepError) -> Self {
-        let raw = error.data.as_ref().and_then(|data| data.get("raw_data"));
         Self {
             kind: error.r#type.clone(),
             message: error.message.clone(),
-            raw: raw.cloned(),
         }
     }
 }

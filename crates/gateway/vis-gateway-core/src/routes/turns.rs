@@ -5,6 +5,7 @@ use crate::{
     services::ApiFuture,
     store::SessionFacts,
     turns::{Call, Operation, Query, QueueEdit, Submission},
+    views::Sent,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -122,7 +123,7 @@ struct MemberMessage<'a> {
     #[serde(borrow, default, deserialize_with = "foreign::word")]
     idempotency_key: Option<Cow<'a, str>>,
     #[serde(default)]
-    attachments: Vec<MemberUpload>,
+    attachments: Sent<Vec<MemberUpload>>,
 }
 
 #[derive(Deserialize)]
@@ -139,12 +140,10 @@ fn check_member_message(body: &Value) -> Result<(), ApiError> {
         return Ok(());
     }
     let message = MemberMessage::deserialize(body).map_err(|_| crate::member_closed())?;
-    if (body.get("attachments").is_some() && message.attachments.is_empty())
-        || message
-            .attachments
-            .iter()
-            .any(|f| f.upload_id.is_empty() || f.upload_id.len() > 128)
-    {
+    let is_id = |file: &MemberUpload| (1..=128).contains(&file.upload_id.len());
+    let files = message.attachments.value();
+    let has_ids = files.is_some_and(|files| !files.is_empty() && files.iter().all(is_id));
+    if !message.attachments.is_absent() && !has_ids {
         return Err(crate::member_closed());
     }
     // Each parser of commands skips other leading characters.
@@ -186,10 +185,16 @@ async fn session(
 
 // Queued commands do not carry the device's live folder approval.
 fn check_cd(r: &Request, body: &Value) -> Result<(), ApiError> {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Asked<'a> {
+        #[serde(borrow, deserialize_with = "foreign::text")]
+        request: Cow<'a, str>,
+    }
     if r.is_remote_host()
-        && let Some(request) = body.get("request").and_then(Value::as_str)
+        && let Asked { request } = foreign::view(body)
         && let Some((crate::turns::slashes::Command::Cd, path)) =
-            crate::turns::slashes::parse(request)
+            crate::turns::slashes::parse(&request)
         && !path.is_empty()
     {
         return Err(ApiError::new(

@@ -7,7 +7,7 @@ use crate::{
     store::{ModelPin, NewSession, SessionFacts, Store, UnavailableStore},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -33,13 +33,14 @@ use vis_contract::{
     open::or_default,
     provider::{RouterFleet, RouterProvider},
     runtime::{RunningProcesses, RuntimeDescriptor},
-    sessions::{ModelPref, SessionRole},
+    sessions::{ModelPref, ReviewSnapshot, SessionRole},
     settings::{SettingScope, SettingsExtension},
     task::{
         SessionResource, SessionResourceEnd, SessionResourceStop, SessionResources, Task,
         TaskAcknowledgement, TaskCancel, TaskList, TaskLog, TaskStatus,
     },
     turns::{QueuePaused, Turn},
+    web::WebBrand,
 };
 
 pub type ApiFuture<'a, T> = BoxFuture<'a, Result<T, ApiError>>;
@@ -1275,7 +1276,7 @@ pub trait ReviewHost: Send + Sync {
         gateway: &'a crate::Gateway,
         facts: SessionFacts,
         request: Value,
-    ) -> ApiFuture<'a, Value>;
+    ) -> ApiFuture<'a, ReviewSnapshot>;
 }
 
 impl Default for Services {
@@ -1361,8 +1362,13 @@ pub trait SiteHost: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
-    fn brand(&self, _replace: Option<Option<Value>>) -> ApiFuture<'_, Value> {
-        Box::pin(async { Ok(json!({})) })
+    fn brand(&self) -> ApiFuture<'_, WebBrand> {
+        Box::pin(async { Ok(WebBrand::default()) })
+    }
+
+    /// Keep `brand`, or drop the kept one.
+    fn save_brand(&self, _brand: Option<WebBrand>) -> ApiFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
     }
 }
 

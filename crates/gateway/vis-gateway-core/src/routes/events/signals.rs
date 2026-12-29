@@ -26,6 +26,7 @@ use vis_codec::{lock::Lock, signal::WeakSignal};
 use vis_contract::{
     event::{NoticeLevel, Notification, Payload},
     extensions::{BusSignal, EventReceipt},
+    foreign,
     sessions::Reach,
 };
 
@@ -192,22 +193,14 @@ fn lease<'a>(g: &Gateway, r: &'a Request) -> Result<&'a str, ApiError> {
         .filter(|_| g.has_named_lease(r))
         .ok_or_else(no_caller)
 }
-fn object<'a>(v: &'a Value, keys: &[&str]) -> Result<&'a serde_json::Map<String, Value>, ApiError> {
-    v.as_object()
-        .filter(|row| row.keys().all(|k| keys.contains(&k.as_str())))
-        .ok_or_else(invalid)
-}
-fn length(s: &str, max: usize) -> bool {
-    !s.is_empty() && s.chars().count() <= max
-}
-fn optional<'a>(
-    obj: &'a serde_json::Map<String, Value>,
-    key: &str,
-    max: usize,
-) -> Result<Option<&'a str>, ApiError> {
-    obj.get(key)
-        .map(|v| v.as_str().filter(|s| length(s, max)).ok_or_else(invalid))
-        .transpose()
+/// A text that its sender may leave out, but not send empty or longer than `max`.
+fn bounded(text: Sent<String>, max: usize) -> Result<Option<String>, ApiError> {
+    let text = text.fitting().map_err(|_| invalid())?;
+    let is_valid = |text: &String| !text.is_empty() && text.chars().count() <= max;
+    if text.as_ref().is_some_and(|text| !is_valid(text)) {
+        return Err(invalid());
+    }
+    Ok(text)
 }
 
 fn word(s: &str) -> bool {
@@ -385,29 +378,36 @@ pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, Api
     answer(200, EventReceipt { delivered })
 }
 
+/// A notice of an SDK program.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoticeBody {
+    text: Sent<String>,
+    level: NoticeLevel,
+    #[serde(default)]
+    scope: Sent<Reach>,
+    #[serde(default)]
+    session: Sent<String>,
+    #[serde(default)]
+    notice_id: Sent<String>,
+    #[serde(default)]
+    title: Sent<String>,
+    #[serde(default)]
+    duration_ms: Sent<u64>,
+}
+
 pub(super) fn notify<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = lease(g, r)?;
         let body = r.body_json().await?;
-        let obj = object(
-            &body,
-            &[
-                "text",
-                "level",
-                "scope",
-                "session",
-                "notice_id",
-                "title",
-                "duration_ms",
-            ],
-        )?;
-        let text = optional(obj, "text", usize::MAX)?.ok_or_else(invalid)?;
-        let level = optional(obj, "level", usize::MAX)?;
-        let level = level.and_then(NoticeLevel::from_wire).ok_or_else(invalid)?;
-        let scope = optional(obj, "scope", usize::MAX)?;
-        let notice = Notice::read(obj, text, level, scope)?;
-        let raw = optional(obj, "session", usize::MAX)?;
-        let session = session(g, raw).await?;
+        let body: NoticeBody = strict(body).map_err(|_| invalid())?;
+        let text = body.text.fitting().map_err(|_| invalid())?;
+        let text = text.filter(|text| !text.is_empty()).ok_or_else(invalid)?;
+        let mut notice = Notice::new(text, body.level);
+        notice.scope = body.scope.fitting().map_err(|_| invalid())?;
+        let notice = notice.with(body.title, body.notice_id, body.duration_ms)?;
+        let named = bounded(body.session, usize::MAX)?;
+        let session = session(g, named.as_deref()).await?;
         let owner = g
             .leases
             .lock()
@@ -456,36 +456,44 @@ impl Notice {
 
     /// The notice of an extension. An unknown level is `info`.
     pub fn of_extension(body: &Value) -> Result<Self, ApiError> {
-        let obj = body.as_object().ok_or_else(invalid)?;
-        let word = |key| obj.get(key).and_then(Value::as_str);
-        let text = word("text").ok_or_else(invalid)?;
-        let level = word("level").and_then(NoticeLevel::from_wire);
-        let scope = word("scope").filter(|scope| !scope.is_empty());
-        Self::read(obj, text, level.unwrap_or(NoticeLevel::Info), scope)
+        let body: ExtensionNotice = foreign::view(body);
+        let level = body.level.into_value().unwrap_or(NoticeLevel::Info);
+        let scope = body.scope.filter(|scope| !scope.is_empty());
+        let mut notice = Self::new(body.text.ok_or_else(invalid)?, level);
+        notice.scope = scope.as_deref().map(reach).transpose()?;
+        notice.with(body.title, body.notice_id, body.duration_ms)
     }
 
-    fn read(
-        obj: &serde_json::Map<String, Value>,
-        text: &str,
-        level: NoticeLevel,
-        scope: Option<&str>,
+    fn with(
+        mut self,
+        title: Sent<String>,
+        notice_id: Sent<String>,
+        duration_ms: Sent<u64>,
     ) -> Result<Self, ApiError> {
-        let title = optional(obj, "title", 120)?.map(str::trim);
-        let title = title.filter(|title| !title.is_empty());
-        let duration = |value: &Value| {
-            let value = value.as_u64();
-            value
-                .filter(|ms| (1000..=60_000).contains(ms))
-                .ok_or_else(invalid)
-        };
-        Ok(Self {
-            scope: scope.map(reach).transpose()?,
-            title: title.map(str::to_owned),
-            notice_id: optional(obj, "notice_id", 128)?.map(str::to_owned),
-            duration_ms: obj.get("duration_ms").map(duration).transpose()?,
-            ..Self::new(text.to_owned(), level)
-        })
+        let title = bounded(title, 120)?.map(|title| title.trim().to_owned());
+        self.title = title.filter(|title| !title.is_empty());
+        self.notice_id = bounded(notice_id, 128)?;
+        self.duration_ms = duration_ms.fitting().map_err(|_| invalid())?;
+        let is_long = |ms| (1000..=60_000).contains(&ms);
+        if self.duration_ms.is_some_and(|ms| !is_long(ms)) {
+            return Err(invalid());
+        }
+        Ok(self)
     }
+}
+
+/// A notice as an extension sent it. Other keys mean nothing.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ExtensionNotice {
+    #[serde(deserialize_with = "foreign::string")]
+    text: Option<String>,
+    level: Sent<NoticeLevel>,
+    #[serde(deserialize_with = "foreign::string")]
+    scope: Option<String>,
+    title: Sent<String>,
+    notice_id: Sent<String>,
+    duration_ms: Sent<u64>,
 }
 
 fn reach(word: &str) -> Result<Reach, ApiError> {

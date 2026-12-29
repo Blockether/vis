@@ -94,7 +94,7 @@ pub struct Decision {
     #[serde(deserialize_with = "text")]
     pub note: String,
     /// The note that closed the decision. A later `resolve` row has it.
-    #[serde(skip_serializing, deserialize_with = "word")]
+    #[serde(skip_serializing, deserialize_with = "foreign::string")]
     pub resolved: Option<String>,
     #[serde(rename = "type", skip_serializing, deserialize_with = "text")]
     pub(crate) kind: String,
@@ -107,10 +107,6 @@ pub struct Resolve<'a> {
     pub id: &'a str,
     pub note: &'a str,
     pub at: i64,
-}
-
-fn word<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
-    Ok(foreign::word(from)?.map(Cow::into_owned))
 }
 
 /// A text, empty when it is absent.

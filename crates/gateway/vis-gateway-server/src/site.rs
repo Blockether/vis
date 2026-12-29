@@ -1,9 +1,9 @@
-use serde_json::{Value, json};
 use std::{
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
+use vis_contract::web::WebBrand;
 use vis_gateway_core::{
     ApiError,
     services::{ApiFuture, SiteHost},
@@ -41,31 +41,29 @@ fn optional_read(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
-fn brand(path: &Path, change: Option<Option<Value>>) -> io::Result<Value> {
-    let Some(change) = change else {
-        let bytes = optional_read(path, 2 * 1024 * 1024)?;
-        let mut value = bytes
-            .and_then(|data| serde_json::from_slice(&data).ok())
-            .unwrap_or_else(|| json!({}));
-        if rename_colors(&mut value) {
-            write_brand(path, &value)?;
-        }
-        return Ok(value);
-    };
-    let Some(value) = change else {
-        match fs::remove_file(path) {
-            Ok(()) => (),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-            Err(error) => return Err(error),
-        }
-        return Ok(json!({}));
-    };
-    write_brand(path, &value)?;
-    Ok(value)
+/// The kept brand. A file that is no brand gives the default.
+fn brand(path: &Path) -> io::Result<WebBrand> {
+    let bytes = optional_read(path, 2 * 1024 * 1024)?;
+    let brand = bytes.and_then(|data| serde_json::from_slice(&data).ok());
+    let mut brand: WebBrand = brand.unwrap_or_default();
+    if rename_colors(&mut brand) {
+        write_brand(path, &brand)?;
+    }
+    Ok(brand)
+}
+
+fn save_brand(path: &Path, brand: Option<&WebBrand>) -> io::Result<()> {
+    if let Some(brand) = brand {
+        return write_brand(path, brand);
+    }
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        Ok(()) | Err(_) => Ok(()),
+    }
 }
 
 /// Moves the colors of an older brand to their public names. True when a name changed.
-fn rename_colors(brand: &mut Value) -> bool {
+fn rename_colors(brand: &mut WebBrand) -> bool {
     /// Older names that painted nothing.
     const DROPPED: &[&str] = &[
         "--answer-sep-bg",
@@ -80,10 +78,7 @@ fn rename_colors(brand: &mut Value) -> bool {
         "--result-highlight-fg",
         "--secondary",
     ];
-    let Some(colors) = brand
-        .pointer_mut("/theme/colors")
-        .and_then(Value::as_object_mut)
-    else {
+    let Some(colors) = brand.theme.as_mut().and_then(|theme| theme.colors.as_mut()) else {
         return false;
     };
     if colors.keys().all(|name| name.starts_with("--vis-color-")) {
@@ -100,7 +95,7 @@ fn rename_colors(brand: &mut Value) -> bool {
     true
 }
 
-fn write_brand(path: &Path, value: &Value) -> io::Result<()> {
+fn write_brand(path: &Path, brand: &WebBrand) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -117,7 +112,7 @@ fn write_brand(path: &Path, value: &Value) -> io::Result<()> {
     }
     let result = (|| {
         let mut file = opts.open(&temp)?;
-        file.write_all(vis_codec::wire::canonical_json_str(value).as_bytes())?;
+        file.write_all(&vis_codec::json::to_vec(brand)?)?;
         drop(file);
         fs::rename(&temp, path)
     })();
@@ -130,6 +125,8 @@ fn write_brand(path: &Path, value: &Value) -> io::Result<()> {
 #[cfg(test)]
 #[test]
 fn a_saved_brand_moves_to_the_public_color_names_once() {
+    use serde_json::{Value, json};
+
     let dir = std::env::temp_dir().join(format!("vis-brand-{}", std::process::id()));
     let path = dir.join("web-brand.json");
     fs::create_dir_all(&dir).unwrap();
@@ -138,10 +135,14 @@ fn a_saved_brand_moves_to_the_public_color_names_once() {
     fs::write(&path, old.to_string()).unwrap();
     let new = json!({"name": "Acme", "theme": {"base": "vis-dark", "colors": {
         "--vis-color-bg": "#101010", "--vis-color-link-fg": "#202020"}}});
-    assert_eq!(brand(&path, None).unwrap(), new);
+    assert_eq!(json!(brand(&path).unwrap()), new);
     let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(saved, new);
-    assert!(!rename_colors(&mut saved.clone()));
+    let mut kept = brand(&path).unwrap();
+    assert!(!rename_colors(&mut kept));
+    save_brand(&path, None).unwrap();
+    save_brand(&path, None).unwrap();
+    assert_eq!(brand(&path).unwrap(), WebBrand::default());
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -164,18 +165,25 @@ impl SiteHost for NativeSite {
         })
     }
 
-    fn brand(&self, replace: Option<Option<Value>>) -> ApiFuture<'_, Value> {
+    fn brand(&self) -> ApiFuture<'_, WebBrand> {
         let path = self.brand.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || brand(&path, replace))
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .ok_or_else(|| {
-                    ApiError::new(500, "internal-error", "Cannot read or write the web brand.")
-                })
-        })
+        Box::pin(stored(move || brand(&path)))
     }
+
+    fn save_brand(&self, brand: Option<WebBrand>) -> ApiFuture<'_, ()> {
+        let path = self.brand.clone();
+        Box::pin(stored(move || save_brand(&path, brand.as_ref())))
+    }
+}
+
+/// Run `work` on the file of the brand, away from the async threads.
+async fn stored<T: Send + 'static>(
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> Result<T, ApiError> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot read or write the web brand."))
 }
 
 pub(crate) fn web_root() -> Option<PathBuf> {

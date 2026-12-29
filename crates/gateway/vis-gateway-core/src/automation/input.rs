@@ -1,7 +1,7 @@
 //! Reads the body of a request into a definition. An error names the place of the wrong value.
 
 use super::{invalid, schedule};
-use crate::ApiError;
+use crate::{ApiError, views::Sent};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fmt::Display;
@@ -11,6 +11,7 @@ use vis_contract::{
         TargetPersistent, TargetTemporary, Trigger, TriggerCron, TriggerWebhook, WebhookFilter,
         WebhookTriggerSignature,
     },
+    foreign,
     nullable::Nullable,
 };
 
@@ -356,10 +357,14 @@ const fn yes() -> bool {
 /// The automations of a reviewed extension declaration.
 #[must_use]
 pub fn declared(extension: &Value) -> Vec<Declared> {
-    let rows = extension.get("automations").and_then(Value::as_array);
-    let rows = rows.into_iter().flatten();
-    rows.filter_map(|row| Declared::deserialize(row).ok())
-        .collect()
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Extension {
+        automations: Sent<Vec<Sent<Declared>>>,
+    }
+    let Extension { automations } = foreign::view(extension);
+    let rows = automations.into_value().into_iter().flatten();
+    rows.filter_map(Sent::into_value).collect()
 }
 
 /// The definition of an automation that an extension of the project `root` declares.

@@ -2,12 +2,12 @@ use super::common::answer;
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::ApiFuture,
-    views::{Sent, fields, strict},
+    views::{Exact, Sent, fields},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
-use vis_contract::web::{WebLaunch, WebLaunchGrant};
+use vis_contract::web::{WebBrand, WebBrandLink, WebBrandTheme, WebLaunch, WebLaunchGrant};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/web/launches", mint),
@@ -121,28 +121,24 @@ fn brand<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
         let host = g.services().site.as_ref();
         match req.method.as_str() {
             "GET" => {
-                let mut value = if let Some(site) = host {
-                    site.brand(None).await?
-                } else {
-                    json!({})
+                let brand = match host {
+                    Some(site) => site.brand().await?,
+                    None => WebBrand::default(),
                 };
-                if brand_fault(&value).is_some() {
-                    value = json!({});
-                }
-                let mut response = Response::json(200, &value);
+                let is_valid = brand_fault(&brand).is_none();
+                let mut response = answer(200, is_valid.then_some(brand).unwrap_or_default())?;
                 response.headers.insert("cache-control", "no-cache");
                 Ok(response)
             }
             "PUT" => {
-                let value = req.body_json().await?;
-                if let Some(message) = brand_fault(&value) {
-                    return Err(ApiError::new(400, "invalid-brand", message));
-                }
+                let brand = sent_brand(req.body_json().await?)
+                    .map_err(|message| ApiError::new(400, "invalid-brand", message))?;
                 let host = host.ok_or_else(no_site)?;
-                Ok(Response::json(200, &host.brand(Some(Some(value))).await?))
+                host.save_brand(Some(brand.clone())).await?;
+                answer(200, brand)
             }
             _ => {
-                host.ok_or_else(no_site)?.brand(Some(None)).await?;
+                host.ok_or_else(no_site)?.save_brand(None).await?;
                 Ok(Response::empty(204))
             }
         }
@@ -157,32 +153,25 @@ fn no_site() -> ApiError {
     )
 }
 
-fn string(value: &Value, min: usize, max: usize) -> Option<&str> {
-    value
-        .as_str()
-        .filter(|s| (min..=max).contains(&s.chars().count()))
-}
-
-fn href(value: &Value) -> bool {
-    value.as_str().is_some_and(is_href)
+fn is_long(text: &str, max: usize) -> bool {
+    (1..=max).contains(&text.chars().count())
 }
 
 fn is_href(text: &str) -> bool {
     text.chars().count() <= 2048 && (text.starts_with("https://") || text.starts_with("http://"))
 }
 
-fn logo(value: &Value) -> bool {
-    string(value, 1, 262144).is_some_and(|s| {
-        s.starts_with("https://")
-            || s.strip_prefix('/')
-                .is_some_and(|rest| !rest.is_empty() && !rest.starts_with(['/', '\\']))
-            || s.strip_prefix("data:image/").is_some_and(|rest| {
-                ["png", "jpeg", "webp", "svg+xml"].iter().any(|kind| {
-                    rest.strip_prefix(kind)
-                        .is_some_and(|tail| tail.starts_with(";base64,"))
-                })
-            })
-    })
+fn is_logo(text: &str) -> bool {
+    let is_picture = |rest: &str| {
+        let kinds = ["png", "jpeg", "webp", "svg+xml"];
+        let mut tails = kinds.iter().filter_map(|kind| rest.strip_prefix(kind));
+        tails.any(|tail| tail.starts_with(";base64,"))
+    };
+    let is_path = |rest: &str| !rest.is_empty() && !rest.starts_with(['/', '\\']);
+    is_long(text, 262_144)
+        && (text.starts_with("https://")
+            || text.strip_prefix('/').is_some_and(is_path)
+            || text.strip_prefix("data:image/").is_some_and(is_picture))
 }
 
 const THEMES: &[&str] = &[
@@ -211,124 +200,67 @@ fn theme_slug(text: &str) -> bool {
         })
 }
 
-fn theme_fault(value: &Value) -> Option<String> {
-    let Some(theme) = value.as_object() else {
-        return Some("theme - expected an object".into());
-    };
-    if theme
-        .keys()
-        .any(|k| !matches!(k.as_str(), "label" | "base" | "colors"))
-    {
-        return Some("theme - unknown property".into());
-    }
-    if theme
-        .get("label")
-        .is_some_and(|v| string(v, 1, 40).is_none())
-    {
+fn theme_fault(theme: &WebBrandTheme) -> Option<String> {
+    if theme.label.as_ref().is_some_and(|text| !is_long(text, 40)) {
         return Some("theme.label - expected a string with 1 to 40 characters".into());
     }
-    let Some(base) = theme
-        .get("base")
-        .and_then(Value::as_str)
-        .filter(|base| theme_slug(base))
-    else {
+    let base = theme.base.as_str();
+    if !theme_slug(base) {
         return Some("theme.base - expected a theme ID".into());
-    };
+    }
     if !THEMES.contains(&base) {
         return Some(format!(
             "theme.base - the web app ships no theme {base}; it ships {}",
             THEMES.join(", ")
         ));
     }
-    if let Some(colors) = theme.get("colors") {
-        let Some(colors) = colors.as_object().filter(|colors| colors.len() <= 128) else {
-            return Some("theme.colors - expected an object with at most 128 properties".into());
-        };
-        let mut unknown = Vec::new();
-        for (k, v) in colors {
-            if !k.starts_with("--")
-                || !v.as_str().is_some_and(|s| {
-                    s.strip_prefix('#').is_some_and(|hex| {
-                        hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit())
-                    })
-                })
-            {
-                return Some(
-                    "theme.colors - expected CSS variable names and six-digit hex colors".into(),
-                );
-            }
-            if !k
-                .strip_prefix("--vis-color-")
-                .is_some_and(|name| COLORS.split_ascii_whitespace().any(|color| color == name))
-            {
-                unknown.push(k.as_str());
-            }
-        }
-        if !unknown.is_empty() {
-            return Some(format!(
-                "theme.colors - the web app has no color variable {}",
-                unknown.join(", ")
-            ));
-        }
+    let colors = theme.colors.as_ref()?;
+    if colors.len() > 128 {
+        return Some("theme.colors - expected an object with at most 128 properties".into());
     }
-    None
-}
-
-fn link(value: &Value) -> bool {
-    const ICONS: &str = "app review code terminal files search git branch checklist chart dashboard activity calendar clock mail chat users globe database cloud server shield lock key settings tools rocket flask music image book lightning board";
-    strict(value).is_ok_and(|Link { label, href, icon }| {
-        (1..=40).contains(&label.chars().count())
-            && is_href(&href)
-            && ICONS.split_ascii_whitespace().any(|name| name == icon)
+    let is_color = |text: &str| {
+        let hex = text.strip_prefix('#');
+        hex.is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    };
+    let is_pair = |(name, color): (&String, &String)| name.starts_with("--") && is_color(color);
+    if !colors.iter().all(is_pair) {
+        return Some("theme.colors - expected CSS variable names and six-digit hex colors".into());
+    }
+    let is_known = |name: &str| COLORS.split_ascii_whitespace().any(|color| color == name);
+    let is_public = |name: &str| name.strip_prefix("--vis-color-").is_some_and(is_known);
+    let unknown = colors.keys().map(String::as_str);
+    let unknown: Vec<_> = unknown.filter(|name| !is_public(name)).collect();
+    (!unknown.is_empty()).then(|| {
+        format!(
+            "theme.colors - the web app has no color variable {}",
+            unknown.join(", ")
+        )
     })
 }
 
-/// A link of the web brand.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Link {
-    label: String,
-    href: String,
-    icon: String,
+/// The brand in `body`, or what is wrong with it.
+fn sent_brand(body: Value) -> Result<WebBrand, String> {
+    let brand = serde_json::from_value(body);
+    let Exact::<WebBrand>(brand) =
+        brand.map_err(|error| format!("Expected a web brand object: {error}"))?;
+    brand_fault(&brand).map_or(Ok(brand), Err)
 }
 
-fn brand_fault(value: &Value) -> Option<String> {
-    let Some(brand) = value.as_object() else {
-        return Some("Expected a web brand object".into());
-    };
-    for (key, value) in brand {
-        if matches!(key.as_str(), "name" | "logo" | "href") && !value.is_string() {
-            let kind = match value {
-                Value::Null => "null",
-                Value::Bool(_) => "boolean",
-                Value::Number(n) if !n.is_f64() => "integer",
-                Value::Number(_) => "number",
-                Value::Array(_) => "array",
-                Value::Object(_) => "object",
-                Value::String(_) => "string",
-            };
-            return Some(format!("/{key} - expected string, got {kind} (type)"));
-        }
-        let valid = match key.as_str() {
-            "name" => string(value, 1, 24).is_some(),
-            "logo" => logo(value),
-            "href" => href(value),
-            "links" => value
-                .as_array()
-                .is_some_and(|links| links.len() <= 6 && links.iter().all(link)),
-            "theme" => {
-                if let fault @ Some(_) = theme_fault(value) {
-                    return fault;
-                }
-                true
-            }
-            _ => false,
-        };
-        if !valid {
-            return Some(format!("{key} - invalid web brand property"));
-        }
-    }
-    None
+fn brand_fault(brand: &WebBrand) -> Option<String> {
+    let is_link = |link: &WebBrandLink| is_long(&link.label, 40) && is_href(&link.href);
+    let is_list = |links: &Vec<WebBrandLink>| links.len() <= 6 && links.iter().all(is_link);
+    let fields = [
+        (
+            "name",
+            brand.name.as_deref().is_none_or(|text| is_long(text, 24)),
+        ),
+        ("logo", brand.logo.as_deref().is_none_or(is_logo)),
+        ("href", brand.href.as_deref().is_none_or(is_href)),
+        ("links", brand.links.as_ref().is_none_or(is_list)),
+    ];
+    let wrong = fields.iter().find(|(_, is_valid)| !is_valid);
+    let wrong = wrong.map(|(name, _)| format!("{name} - invalid web brand property"));
+    wrong.or_else(|| theme_fault(brand.theme.as_ref()?))
 }
 
 /// The public colors of `themes.generated.css`, without the `--vis-color-` prefix.
@@ -342,6 +274,7 @@ mod tests {
         ports::Readiness,
         testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
     };
+    use serde_json::json;
     use std::sync::Arc;
     use vis_codec::lock::Lock;
 
@@ -415,17 +348,37 @@ mod tests {
 
     #[test]
     fn brand_refuses_dangerous_links_and_unknown_theme_colors() {
-        assert!(brand_fault(&json!({"logo":"//outside"})).is_some());
-        assert!(brand_fault(&json!({"href":"javascript:bad"})).is_some());
-        assert!(
-            brand_fault(&json!({"theme":{"base":"vis-dark","colors":{"--made-up":"#000000"}}}))
-                .is_some()
-        );
-        assert_eq!(
-            brand_fault(
-                &json!({"theme":{"base":"vis-dark","colors":{"--vis-color-bg":"#112233"}}})
+        let fault = |body| sent_brand(body).unwrap_err();
+        let themed = |theme| json!({"theme":theme});
+        for (body, message) in [
+            (json!([]), "Expected a web brand object: "),
+            (json!({"name":null}), "Expected a web brand object: "),
+            (json!({"title":"Acme"}), "Expected a web brand object: "),
+            (json!({"name":""}), "name - "),
+            (json!({"logo":"//outside"}), "logo - "),
+            (json!({"href":"javascript:bad"}), "href - "),
+            (
+                json!({"links":[{"icon":"app","label":"","href":"https://a"}]}),
+                "links - ",
             ),
-            None
-        );
+            (themed(json!({"base":"none"})), "theme.base - "),
+            (
+                themed(json!({"base":"vis-dark","colors":{"--made-up":"#000000"}})),
+                "theme.colors - the web app has no color variable --made-up",
+            ),
+            (
+                themed(json!({"base":"vis-dark","colors":{"--vis-color-bg":"red"}})),
+                "theme.colors - ",
+            ),
+        ] {
+            let fault = fault(body);
+            assert!(fault.starts_with(message), "{fault}");
+        }
+        let brand = json!({
+            "name":"Acme", "logo":"/logo.png", "href":"https://acme.test",
+            "links":[{"icon":"app","label":"Home","href":"https://acme.test"}],
+            "theme":{"base":"vis-dark","colors":{"--vis-color-bg":"#112233"}}
+        });
+        assert_eq!(json!(sent_brand(brand.clone()).unwrap()), brand);
     }
 }

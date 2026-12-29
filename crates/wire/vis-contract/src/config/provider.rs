@@ -4,12 +4,12 @@
 //! not hide a provider.
 
 use crate::{
-    foreign::{count, fields, flag, number, object, rows, trimmed, word},
+    foreign::{count, fields, flag, number, object, rows, string, trimmed},
     provider::{Pricing, PricingTier},
 };
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::{Map, Value};
-use std::{borrow::Cow, fmt};
+use std::fmt;
 
 /// One entry of `providers`. A key, a header or a command can be in it. So it has no `Serialize`,
 /// and its `Debug` shows only the names.
@@ -145,10 +145,6 @@ pub struct DefaultModels {
     /// The name of a model, or `provider/model`.
     #[serde(deserialize_with = "string")]
     pub fallback_model: Option<String>,
-}
-
-fn string<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
-    Ok(word(from)?.map(Cow::into_owned))
 }
 
 /// The timeouts of a `network` map. An absent one keeps its value.

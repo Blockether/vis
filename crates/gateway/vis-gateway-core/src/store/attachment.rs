@@ -1,6 +1,7 @@
 //! Validate an inline attachment supplied by a runtime.
 
-use serde::Serialize;
+use crate::views::{Sent, strict};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const INLINE_LIMIT: usize = 128 * 1024;
@@ -9,6 +10,35 @@ pub struct Inline {
     pub media_type: String,
     pub filename: Option<String>,
     pub bytes: Vec<u8>,
+}
+
+/// An attachment as a runtime sent it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Row {
+    media_type: String,
+    #[serde(default)]
+    filename: Sent<String>,
+    base64: String,
+}
+
+/// Media that a client shows without running anything in it.
+const PASSIVE: [&str; 9] = [
+    "text/plain",
+    "application/octet-stream",
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "audio/wav",
+    "audio/mpeg",
+    "audio/ogg",
+];
+
+/// A name that is no path.
+fn is_plain(name: &str) -> bool {
+    let is_part = |c: char| c.is_control() || matches!(c, '/' | '\\' | ':');
+    (1..=128).contains(&name.len()) && !matches!(name, "." | "..") && !name.contains(is_part)
 }
 
 impl std::fmt::Debug for Inline {
@@ -24,53 +54,23 @@ impl Inline {
     /// Accept only passive media with bounded bytes and an optional plain name.
     /// The caller sets the audience, identity and storage location.
     pub fn parse(payload: Value) -> Option<Self> {
-        let fields = payload.as_object()?;
-        if fields
-            .keys()
-            .any(|key| !matches!(key.as_str(), "media_type" | "filename" | "base64"))
-        {
+        let row: Row = strict(payload).ok()?;
+        if !PASSIVE.contains(&row.media_type.as_str()) {
             return None;
         }
-        let media_type = fields.get("media_type")?.as_str()?;
-        if !matches!(
-            media_type,
-            "text/plain"
-                | "application/octet-stream"
-                | "image/png"
-                | "image/jpeg"
-                | "image/gif"
-                | "image/webp"
-                | "audio/wav"
-                | "audio/mpeg"
-                | "audio/ogg"
-        ) {
+        let filename = row.filename.fitting().ok()?;
+        if filename.as_deref().is_some_and(|name| !is_plain(name)) {
             return None;
         }
-        let filename = if let Some(value) = fields.get("filename") {
-            let name = value.as_str()?;
-            if name.is_empty()
-                || name.len() > 128
-                || matches!(name, "." | "..")
-                || name
-                    .chars()
-                    .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':'))
-            {
-                return None;
-            }
-            Some(name.to_owned())
-        } else {
-            None
-        };
-        let encoded = fields.get("base64")?.as_str()?;
-        if encoded.len() > INLINE_LIMIT.div_ceil(3) * 4 {
+        if row.base64.len() > INLINE_LIMIT.div_ceil(3) * 4 {
             return None;
         }
-        let bytes = vis_codec::base64::base64_decode(encoded)?;
+        let bytes = vis_codec::base64::base64_decode(&row.base64)?;
         if bytes.is_empty() || bytes.len() > INLINE_LIMIT {
             return None;
         }
         Some(Self {
-            media_type: media_type.into(),
+            media_type: row.media_type,
             filename,
             bytes,
         })

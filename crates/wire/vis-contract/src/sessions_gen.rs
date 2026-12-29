@@ -252,6 +252,99 @@ pub struct ResponseControls {
     pub detail: Option<crate::provider::RouterModel>,
 }
 
+/// `gateway.json` `/$defs/review_snapshot/properties/checkpoints/items`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReviewCheckpoint {
+    pub id: String,
+    pub label: String,
+}
+
+/// `gateway.json` `/$defs/review_snapshot/properties/files/items`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReviewFile {
+    pub path: String,
+    pub added: i64,
+    pub removed: i64,
+    pub diff: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_note: Option<String>,
+}
+
+impl ReviewFile {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(path: String, added: i64, removed: i64, diff: String) -> Self {
+        Self {
+            path,
+            added,
+            removed,
+            diff,
+            before_url: None,
+            after_url: None,
+            preview_note: None,
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/review_snapshot/properties/git`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReviewGit {
+    pub branch: String,
+    pub ahead: i64,
+    pub behind: i64,
+}
+
+/// `gateway.json` `/$defs/review_snapshot`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReviewSnapshot {
+    pub revision: String,
+    pub files: Vec<ReviewFile>,
+    pub checkpoints: Vec<ReviewCheckpoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git: Option<ReviewGit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub findings: Option<Vec<ReviewThread>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl ReviewSnapshot {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        revision: String,
+        files: Vec<ReviewFile>,
+        checkpoints: Vec<ReviewCheckpoint>,
+    ) -> Self {
+        Self {
+            revision,
+            files,
+            checkpoints,
+            git: None,
+            findings: None,
+            summary: None,
+            log: None,
+            message: None,
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/review_thread`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReviewThread {
+    pub path: String,
+    pub line: i64,
+    pub body: String,
+}
+
 /// The agent context of the session: a leader, or a subagent with its task.
 /// `gateway.json` `/$defs/session_agent`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
