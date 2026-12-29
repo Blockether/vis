@@ -241,6 +241,7 @@ impl Desk {
         audience: Vec<Stamp>,
         author: Stamp,
         key: u8,
+        contents: &str,
     ) -> i64 {
         self.spaces
             .chat_post(
@@ -254,7 +255,7 @@ impl Desk {
                     file: File {
                         name: "notes.txt".into(),
                         media_type: "text/plain".into(),
-                        bytes: b"Four items".to_vec(),
+                        bytes: contents.as_bytes().to_vec(),
                     },
                 },
             )
