@@ -12,13 +12,20 @@ impl NativeTurns {
     async fn wait_until_idle(&self, duration: u64) -> usize {
         let clock = &self.0.clock;
         let deadline = clock.monotonic_ms().saturating_add(duration);
+        let idle = self.0.runs.lock().idle.clone();
         loop {
+            // Listen before the count: the last run can end between the two.
+            let mut told = std::pin::pin!(idle.notified());
+            told.as_mut().enable();
             let running = self.running_count();
             let left = deadline.saturating_sub(clock.monotonic_ms());
             if running == 0 || left == 0 {
                 return running;
             }
-            clock.sleep(left.min(100)).await;
+            tokio::select! {
+                () = told => (),
+                () = clock.sleep(left) => (),
+            }
         }
     }
 

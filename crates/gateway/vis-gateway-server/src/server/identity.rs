@@ -199,7 +199,7 @@ pub(crate) fn accepts(path: &str) -> bool {
 }
 
 fn denied() -> HttpResponse<WireBody> {
-    let mut response = HttpResponse::new(WireBody(Body::Empty));
+    let mut response = HttpResponse::new(WireBody::from(Body::Empty));
     *response.status_mut() = hyper::StatusCode::FORBIDDEN;
     response.headers_mut().insert(
         Header::CacheControl.name(),
@@ -216,7 +216,7 @@ fn signer() -> HttpResponse<WireBody> {
         .header(Header::CacheControl.name(), "no-store")
         .header(Header::ContentType.name(), "application/wasm")
         .header(Header::ContentTypeOptions.name(), "nosniff")
-        .body(WireBody(Body::Bytes(code.to_vec())))
+        .body(WireBody::from(Body::Bytes(code.to_vec())))
         .unwrap_or_else(|_| denied())
 }
 
@@ -630,7 +630,7 @@ where
         .header(Header::ContentType.name(), "application/json")
         .header(Header::WorkMs.name(), work_ms.to_string())
         .header(Header::TimeMs.name(), super::wall_ms())
-        .body(WireBody(body))
+        .body(WireBody::from(body))
         .unwrap_or_else(|_| denied())
 }
 

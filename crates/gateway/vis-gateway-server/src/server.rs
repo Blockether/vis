@@ -1225,6 +1225,7 @@ async fn connection(
         loopback: peer.ip().is_loopback(),
         jailed: false,
     };
+    let stopping = stop.clone();
     let server = hyper::server::conn::http1::Builder::new().serve_connection(
         TokioIo::new(socket),
         service_fn(move |request| {
@@ -1236,7 +1237,9 @@ async fn connection(
                 requested.clone(),
                 voice.clone(),
                 has_identity,
-            )
+            );
+            let stop = stopping.clone();
+            async move { answer.await.map(|response| end_with(response, stop)) }
         }),
     );
     let server = server.with_upgrades();
@@ -1478,7 +1481,7 @@ async fn answer(
 }
 
 fn into_http(response: Response) -> HttpResponse<WireBody> {
-    let mut out = HttpResponse::new(WireBody(response.body));
+    let mut out = HttpResponse::new(WireBody::from(response.body));
     *out.status_mut() = hyper::StatusCode::from_u16(response.status)
         .unwrap_or(hyper::StatusCode::INTERNAL_SERVER_ERROR);
     for (name, value) in response.headers {
@@ -1506,7 +1509,36 @@ fn into_http(response: Response) -> HttpResponse<WireBody> {
     out
 }
 
-struct WireBody(Body);
+/// End an event stream when the gateway stops. It has no end of its own, so the
+/// exit would wait for each open client.
+fn end_with(
+    mut response: HttpResponse<WireBody>,
+    mut stop: watch::Receiver<bool>,
+) -> HttpResponse<WireBody> {
+    let is_events = response
+        .headers()
+        .get(hyper::header::CONTENT_TYPE)
+        .is_some_and(|media| media == "text/event-stream");
+    if is_events {
+        response.body_mut().end = Some(Box::pin(async move {
+            drop(stop.wait_for(|&stop| stop).await);
+        }));
+    }
+    response
+}
+
+struct WireBody {
+    body: Body,
+    /// Ready when the body must end early.
+    end: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
+}
+
+impl From<Body> for WireBody {
+    fn from(body: Body) -> Self {
+        Self { body, end: None }
+    }
+}
+
 impl HttpBody for WireBody {
     type Data = Bytes;
     type Error = Infallible;
@@ -1515,11 +1547,17 @@ impl HttpBody for WireBody {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        match &mut self.0 {
+        if let Some(end) = &mut self.end
+            && end.as_mut().poll(cx).is_ready()
+        {
+            self.body = Body::Empty;
+            self.end = None;
+        }
+        match &mut self.body {
             Body::Empty => Poll::Ready(None),
             Body::Bytes(bytes) => {
                 let bytes = std::mem::take(bytes);
-                self.0 = Body::Empty;
+                self.body = Body::Empty;
                 Poll::Ready(Some(Ok(Frame::data(bytes.into()))))
             }
             Body::Stream(stream) => stream
@@ -1530,10 +1568,10 @@ impl HttpBody for WireBody {
     }
 
     fn is_end_stream(&self) -> bool {
-        matches!(self.0, Body::Empty)
+        matches!(self.body, Body::Empty)
     }
     fn size_hint(&self) -> SizeHint {
-        match &self.0 {
+        match &self.body {
             Body::Empty => SizeHint::with_exact(0),
             Body::Bytes(bytes) => SizeHint::with_exact(bytes.len() as u64),
             Body::Stream(_) => SizeHint::default(),

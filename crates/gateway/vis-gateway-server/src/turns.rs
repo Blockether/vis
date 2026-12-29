@@ -355,9 +355,21 @@ struct Runs {
     draining: bool,
     force_park: bool,
     parked: usize,
+    /// Told when the last run or claim ends.
+    idle: Arc<Notify>,
 }
 
 impl Runs {
+    fn running(&self) -> usize {
+        self.active.len().saturating_add(self.claims)
+    }
+
+    fn tell_idle(&self) {
+        if self.running() == 0 {
+            self.idle.notify_waiters();
+        }
+    }
+
     fn council(&self, sid: &str) -> Option<&CouncilRun> {
         self.active.get(sid)?.council.as_ref()
     }
@@ -366,6 +378,7 @@ impl Runs {
     fn remove(&mut self, sid: &str, run_id: &str) {
         if self.active.get(sid).is_some_and(|run| run.run_id == run_id) {
             self.active.remove(sid);
+            self.tell_idle();
         }
     }
 }
@@ -376,6 +389,7 @@ impl Drop for Claim<'_> {
     fn drop(&mut self) {
         let mut runs = self.0.lock();
         runs.claims = runs.claims.saturating_sub(1);
+        runs.tell_idle();
     }
 }
 
@@ -1774,8 +1788,7 @@ impl Turns for NativeTurns {
     }
 
     fn running_count(&self) -> usize {
-        let runs = self.0.runs.lock();
-        runs.active.len().saturating_add(runs.claims)
+        self.0.runs.lock().running()
     }
 
     fn status_running_count(&self) -> usize {

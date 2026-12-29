@@ -561,6 +561,35 @@ fn gateway_discovers_declared_runtime_before_ready() {
 }
 
 #[test]
+fn an_open_event_stream_does_not_hold_the_exit() {
+    let mut test = TestHome::new("gateway-events");
+    let folder = test.root.join("run");
+    fs::create_dir(&folder).unwrap();
+    let runtime = test.install_ended_runtime();
+    let port = test.start(&folder);
+    let body = serde_json::json!({ "root": folder, "runtime_id": runtime });
+    let session = send_json(port, "POST", "/v1/sessions", body, 201);
+    let sid = session["id"].as_str().unwrap();
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let request = format!(
+        "GET /v1/events?sids={sid}:0 HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 26\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = BufReader::new(stream);
+    let mut line = String::new();
+    answer.read_line(&mut line).unwrap();
+    assert!(line.starts_with("HTTP/1.1 200 "), "{line}");
+    let asked = Instant::now();
+    signal(test.daemon.as_ref().unwrap(), "-TERM");
+    test.wait_end();
+    let took = asked.elapsed();
+    assert!(took < Duration::from_millis(1500), "the exit took {took:?}");
+    let mut rest = String::new();
+    answer.read_to_string(&mut rest).unwrap();
+    assert!(rest.ends_with("0\r\n\r\n"), "the stream has no end: {rest}");
+}
+
+#[test]
 fn gateway_keeps_serving_after_the_launcher_closes_its_output() {
     let mut test = TestHome::new("gateway-pipe");
     let port = std::net::TcpListener::bind(("127.0.0.1", 0))
