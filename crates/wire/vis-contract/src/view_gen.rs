@@ -1994,7 +1994,7 @@ pub struct ComponentToggle {
     /// Bounds: `minItems` 2, `maxItems` 8.
     pub options: Vec<ComponentToggleOptions>,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub value: crate::nullable::Nullable<crate::open::Any>,
+    pub value: crate::nullable::Nullable<InputValue>,
     /// True when the node takes the free width of its parent row. Other parents ignore it.
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2947,7 +2947,7 @@ pub struct ComponentCheckbox {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub validate: Option<Vec<crate::open::Any>>,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub value: crate::nullable::Nullable<crate::open::Any>,
+    pub value: crate::nullable::Nullable<InputValue>,
     /// True when the node takes the free width of its parent row. Other parents ignore it.
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3035,7 +3035,7 @@ pub struct ComponentDatetime {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max: Option<String>,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub value: crate::nullable::Nullable<crate::open::Any>,
+    pub value: crate::nullable::Nullable<InputValue>,
     /// True when the node takes the free width of its parent row. Other parents ignore it.
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3123,7 +3123,7 @@ pub struct ComponentMultiline {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_length: Option<u64>,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub value: crate::nullable::Nullable<crate::open::Any>,
+    pub value: crate::nullable::Nullable<InputValue>,
     /// True when the node takes the free width of its parent row. Other parents ignore it.
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3202,7 +3202,7 @@ pub struct ComponentOtp {
     /// Bounds: `minimum` 1, `default` 6, `maximum` 12.
     pub max_length: u64,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub value: crate::nullable::Nullable<crate::open::Any>,
+    pub value: crate::nullable::Nullable<InputValue>,
     /// True when the node takes the free width of its parent row. Other parents ignore it.
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3290,7 +3290,7 @@ pub struct ComponentPassword {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_length: Option<u64>,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub value: crate::nullable::Nullable<crate::open::Any>,
+    pub value: crate::nullable::Nullable<InputValue>,
     /// True when the node takes the free width of its parent row. Other parents ignore it.
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3371,7 +3371,7 @@ pub struct ComponentPlaintext {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_length: Option<u64>,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub value: crate::nullable::Nullable<crate::open::Any>,
+    pub value: crate::nullable::Nullable<InputValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<CommandIcon>,
     /// True when the node takes the free width of its parent row. Other parents ignore it.
@@ -3455,7 +3455,7 @@ pub struct ComponentRange {
     /// Bounds: `default` 1.
     pub step: crate::open::Number,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub value: crate::nullable::Nullable<crate::open::Any>,
+    pub value: crate::nullable::Nullable<InputValue>,
     /// True when the node takes the free width of its parent row. Other parents ignore it.
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3541,7 +3541,7 @@ pub struct ComponentSelect {
     /// Bounds: `minItems` 1.
     pub options: Vec<ComponentSelectOptions>,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub value: crate::nullable::Nullable<crate::open::Any>,
+    pub value: crate::nullable::Nullable<InputValue>,
     /// True when the node takes the free width of its parent row. Other parents ignore it.
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4176,14 +4176,15 @@ pub struct Elided {
 }
 
 /// `view.json` `/$defs/answer`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct InputAnswer {
     pub is_submitted: bool,
     pub reason: InputReason,
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub request_id: String,
+    /// Bounds: each key `minLength` 1.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub values: Option<crate::open::Object>,
+    pub values: Option<crate::open::Named<Option<InputValue>>>,
 }
 
 impl InputAnswer {
@@ -4243,6 +4244,32 @@ impl InputOrigin {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct InputResult {
     pub reason: InputReason,
+}
+
+/// `view.json` `/$defs/input_value`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged, try_from = "crate::open::Any")]
+pub enum InputValue {
+    Text(String),
+    Flag(bool),
+    Number(crate::open::Number),
+    List(Vec<String>),
+}
+
+impl TryFrom<crate::open::Any> for InputValue {
+    type Error = String;
+
+    fn try_from(value: crate::open::Any) -> Result<Self, String> {
+        match value {
+            crate::open::Any::String(_) => crate::open::exact(value).map(Self::Text),
+            crate::open::Any::Bool(_) => crate::open::exact(value).map(Self::Flag),
+            crate::open::Any::Number(_) => crate::open::exact(value).map(Self::Number),
+            crate::open::Any::Array(_) => crate::open::exact(value).map(Self::List),
+            crate::open::Any::Null | crate::open::Any::Object(_) => {
+                Err("The value is not one of: text, flag, number, list.".to_owned())
+            }
+        }
+    }
 }
 
 /// Public input View projection. Routing, validation rules and secret-storage flags stay at the
@@ -4728,7 +4755,7 @@ pub struct LiveOpReplace {
 pub struct LiveOpSetValue {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub node_id: String,
-    pub value: Option<crate::open::Any>,
+    pub value: Option<InputValue>,
 }
 
 /// The fields of `LiveOp::AddNode`.
@@ -5198,7 +5225,7 @@ pub struct Media {
 }
 
 /// `view.json` `/$defs/operator_action`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "action", try_from = "OperatorActionFields")]
 pub enum OperatorAction {
     #[serde(rename = "submit")]
@@ -5240,13 +5267,13 @@ pub enum OperatorAction {
 }
 
 /// The fields of `OperatorAction::Submit`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct OperatorActionSubmit {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node_id: Option<String>,
     /// Bounds: each key `minLength` 1.
-    pub values: std::collections::BTreeMap<String, crate::open::Any>,
+    pub values: std::collections::BTreeMap<String, Option<InputValue>>,
     /// A client key that makes a retried Send return the first submission.
     /// Bounds: `minLength` 8, `maxLength` 128, `pattern` `^[A-Za-z0-9._:-]+$`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -5264,7 +5291,7 @@ pub struct OperatorActionSubmit {
 impl OperatorActionSubmit {
     /// The required fields. Each other field is absent.
     #[must_use]
-    pub const fn new(values: std::collections::BTreeMap<String, crate::open::Any>) -> Self {
+    pub const fn new(values: std::collections::BTreeMap<String, Option<InputValue>>) -> Self {
         Self {
             node_id: None,
             values,
@@ -5282,7 +5309,7 @@ impl From<OperatorActionSubmit> for OperatorAction {
 }
 
 /// The fields of `OperatorAction::Interrupt`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct OperatorActionInterrupt {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -5295,7 +5322,7 @@ impl From<OperatorActionInterrupt> for OperatorAction {
 }
 
 /// The fields of `OperatorAction::Activate`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct OperatorActionActivate {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub node_id: String,
@@ -5321,11 +5348,11 @@ impl From<OperatorActionActivate> for OperatorAction {
 }
 
 /// The fields of `OperatorAction::Change`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct OperatorActionChange {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub node_id: String,
-    pub value: Option<crate::open::Any>,
+    pub value: Option<InputValue>,
     /// The state version the client edited. A newer write to the same node refuses with `conflict`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_seq: Option<u64>,
@@ -5334,7 +5361,7 @@ pub struct OperatorActionChange {
 impl OperatorActionChange {
     /// The required fields. Each other field is absent.
     #[must_use]
-    pub const fn new(node_id: String, value: Option<crate::open::Any>) -> Self {
+    pub const fn new(node_id: String, value: Option<InputValue>) -> Self {
         Self {
             node_id,
             value,
@@ -5350,7 +5377,7 @@ impl From<OperatorActionChange> for OperatorAction {
 }
 
 /// The fields of `OperatorAction::Draft`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct OperatorActionDraft {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub node_id: String,
@@ -5430,7 +5457,7 @@ enum OperatorActionWord {
 struct OperatorActionFields {
     action: OperatorActionWord,
     node_id: Option<String>,
-    values: Option<std::collections::BTreeMap<String, crate::open::Any>>,
+    values: Option<std::collections::BTreeMap<String, Option<InputValue>>>,
     idempotency_key: Option<String>,
     base_seq: Option<u64>,
     revision: Option<String>,
@@ -5441,7 +5468,7 @@ struct OperatorActionFields {
     #[serde(default)]
     before_id: crate::nullable::Nullable<String>,
     #[serde(default)]
-    value: crate::nullable::Nullable<crate::open::Any>,
+    value: crate::nullable::Nullable<InputValue>,
     thread_id: Option<String>,
     anchor: Option<Anchor>,
     #[serde(default)]
@@ -5780,7 +5807,7 @@ impl Step {
 /// The host receipt of one Send. The id stays the same for every retry with the same idempotency
 /// key.
 /// `view.json` `/$defs/submission`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Submission {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub id: String,
@@ -5892,11 +5919,11 @@ impl SubmissionStep {
 }
 
 /// `view.json` `/$defs/submission/properties/values/items`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SubmissionValue {
     /// Bounds: `minLength` 1, `pattern` `\S`.
     pub node_id: String,
-    pub value: Option<crate::open::Any>,
+    pub value: Option<InputValue>,
 }
 
 /// `view.json` `/$defs/table_column`.
@@ -6139,7 +6166,7 @@ impl TryFrom<crate::open::Any> for ViewEnding {
 }
 
 /// `gateway.json` `/$defs/sdk_view_event`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewEvent {
     pub r#type: ViewEventKind,
     pub seq: u64,
@@ -6167,9 +6194,9 @@ pub struct ViewEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_ids: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub value: crate::nullable::Nullable<crate::open::Any>,
+    pub value: crate::nullable::Nullable<InputValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub values: Option<crate::open::Object>,
+    pub values: Option<crate::open::Named<Option<InputValue>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comments: Option<Vec<SubmissionComment>>,
     /// Bounds: `minLength` 1.
@@ -6308,7 +6335,7 @@ pub struct ViewOpened {
 /// Bounds: a rule in `if`.
 /// `gateway.json` `/$defs/view_outcome`.
 /// Other keys are allowed. This type drops them.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewOutcome {
     pub is_accepted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

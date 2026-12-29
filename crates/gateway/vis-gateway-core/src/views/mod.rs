@@ -32,9 +32,10 @@ pub use crate::rules::json_type;
 pub use answer::ViewAnswer;
 pub use delivery::Delivery;
 pub use extension::{ExtensionViewBinding, ViewReload};
+pub use form::FormOpening;
 
 pub(crate) use doors::{Command, Ending, Envelope, Opening, Reply};
-pub(crate) use form::{Form, FormOpening};
+pub(crate) use form::Form;
 pub(crate) use logs::empty_page;
 pub(crate) use materialize::{invalid, invalid_patch, invalid_view, log_page_size, nonblank};
 pub(crate) use ops::{Patch, PatchBody};

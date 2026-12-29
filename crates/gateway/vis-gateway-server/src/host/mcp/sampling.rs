@@ -3,19 +3,16 @@
 //! first and allows or refuses it; nothing goes to a model without that. Vis
 //! sends text only: it declares no tools and no context for sampling.
 
-use super::{
-    blocks::Message as Asking,
-    form::{Asked, Paragraph},
-};
+use super::{blocks::Message as Asking, form::Paragraph};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{borrow::Cow, future::poll_fn, sync::Arc};
 use vis_contract::{
     foreign::{self, rows, text},
     turns::TurnFeatures,
 };
 use vis_engine::driver::{CallRequest, Provider, ProviderFrame, Run};
-use vis_gateway_core::mcp::Sampled;
+use vis_gateway_core::{mcp::Sampled, views::FormOpening};
 use vis_llm_providers::canonical::{CanonicalRequest, Content, FinishReason, Message, Role, Route};
 
 /// How much of one message the person sees.
@@ -68,8 +65,8 @@ impl Request {
         self.turns.is_empty()
     }
 
-    /// The View that asks the person to allow the request.
-    pub(super) fn view(&self, server: &str) -> Value {
+    /// The form that asks the person to allow the request.
+    pub(super) fn form(&self, server: &str) -> FormOpening {
         let system = (!self.system.is_empty())
             .then(|| Paragraph::new("system", format!("System: {}", shown(&self.system))));
         let turns = self.turns.iter().enumerate();
@@ -77,13 +74,8 @@ impl Request {
             let text = format!("{speaker}: {}", shown(text));
             Paragraph::new(format!("message-{index}"), text)
         });
-        json!(Asked {
-            title: format!("MCP server {server} asks the model for an answer"),
-            submit_label: "Allow",
-            cancel_label: "Decline",
-            nodes: system.into_iter().chain(turns).collect(),
-            description: None,
-        })
+        let title = format!("MCP server {server} asks the model for an answer");
+        FormOpening::new(title, system.into_iter().chain(turns)).labels("Allow", "Decline")
     }
 
     /// The one prompt: the text of a single message, else the labelled conversation.
@@ -181,6 +173,7 @@ fn text_message(role: Role, text: String) -> Message {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::{
         pin::Pin,
         task::{Context, Poll},
@@ -235,19 +228,18 @@ mod tests {
             {"role":"assistant","content":[{"type":"text","text":"Yes?"},{"type":"image","data":"x"}]}
         ]});
         let request = Request::of(&params);
-        let view = request.view("files");
         assert_eq!(
-            view["title"],
-            "MCP server files asks the model for an answer"
-        );
-        assert_eq!(view["submit_label"], "Allow");
-        assert_eq!(
-            view["nodes"][0],
-            json!({"id":"system","type":"paragraph","text":"System: Be short."})
-        );
-        assert_eq!(
-            view["nodes"][2]["text"],
-            "Assistant: Yes?\n[image content left out]"
+            request.form("files"),
+            FormOpening::read(json!({
+                "title": "MCP server files asks the model for an answer",
+                "submit_label": "Allow", "cancel_label": "Decline",
+                "nodes": [
+                    {"id":"system","type":"paragraph","text":"System: Be short."},
+                    {"id":"message-0","type":"paragraph","text":"User: Hi"},
+                    {"id":"message-1","type":"paragraph",
+                     "text":"Assistant: Yes?\n[image content left out]"},
+                ],
+            }))
         );
         let provider = Arc::new(Fake::default());
         let model = |provider: &Arc<Fake>| Model {

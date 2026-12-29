@@ -8,13 +8,13 @@ use super::{
     ops::Op,
 };
 use crate::{ApiError, Gateway, prompt::blank};
-use serde_json::{Value, json};
+use serde_json::json;
 use vis_contract::{
     turns::TurnComment,
     view::{
-        Anchor, Component, ComponentCanvas, ComponentWord, DraftEntry, LiveView, Submission,
-        SubmissionComment, Thread, ThreadAuthor, ThreadAuthorKind, ThreadMessage, ViewEvent,
-        ViewEventKind,
+        Anchor, Component, ComponentCanvas, ComponentWord, DraftEntry, InputValue, LiveView,
+        Submission, SubmissionComment, Thread, ThreadAuthor, ThreadAuthorKind, ThreadMessage,
+        ViewEvent, ViewEventKind,
     },
 };
 
@@ -356,7 +356,7 @@ pub(super) fn send_text(view: &LiveView, send: &Submission) -> String {
     lines.extend(send.values.iter().flatten().map(|row| {
         let label = find(&view.nodes, &row.node_id).and_then(Component::label);
         let value = match &row.value {
-            Some(Value::String(text)) => text.trim().replace('\n', "\n  "),
+            Some(InputValue::Text(text)) => text.trim().replace('\n', "\n  "),
             value => json!(value).to_string(),
         };
         format!("- {}: {value}", label.unwrap_or(&row.node_id))

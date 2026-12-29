@@ -2,7 +2,7 @@
 
 use super::Relay;
 use crate::host::extensions::package::gateway_call::{given, shaped};
-use serde::{Deserialize, Serialize, de::IgnoredAny};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -12,7 +12,7 @@ use vis_codec::lock::Lock;
 use vis_contract::worker::CallId;
 use vis_gateway_core::{
     ApiError, Gateway,
-    views::{InputDelivery, InputNews, Owner, WorkerReceipt},
+    views::{FormOpening, InputDelivery, InputNews, Owner, WorkerReceipt},
 };
 use vis_tools::worker::host::CallbackCancel;
 
@@ -79,24 +79,6 @@ pub(super) fn is_verdict(payload: &Value) -> bool {
         InputCall::deserialize(payload),
         Ok(InputCall::Validate { .. })
     )
-}
-
-/// Whether a request of a worker has only keys of `sdk_input_request` in `gateway.json`. The
-/// View registry checks their values.
-pub(super) fn is_form(request: &Map<String, Value>) -> bool {
-    #[expect(dead_code, reason = "only the names count")]
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Form {
-        title: Option<IgnoredAny>,
-        description: Option<IgnoredAny>,
-        nodes: Option<IgnoredAny>,
-        submit_label: Option<IgnoredAny>,
-        cancel_label: Option<IgnoredAny>,
-        is_cancellable: Option<IgnoredAny>,
-        timeout_ms: Option<IgnoredAny>,
-    }
-    Form::deserialize(request).is_ok()
 }
 
 fn invalid() -> ApiError {
@@ -238,16 +220,16 @@ impl Inputs {
             validators,
         } = opening;
         if self.receipts.lock().rows.len() >= MAX_INPUTS
-            || !is_form(&request)
             || (validators.is_some() && !relay.can_validate())
         {
             return Err(invalid());
         }
+        let request = FormOpening::exact(request).ok_or_else(invalid)?;
         let is_owned = validators.is_some() || relay.call_owned_input();
         let owner = Owner::Extension(owner.into());
         let receipt = gw
             .views()
-            .open_worker_input(gw, sid, owner, request.into(), validators.as_ref())
+            .open_worker_input(gw, sid, owner, request, validators.as_ref())
             .await?;
         match self.register(is_owned.then(|| call.clone()), receipt, cancel) {
             Ok(id) => Ok(InputReply::Opened { id }),

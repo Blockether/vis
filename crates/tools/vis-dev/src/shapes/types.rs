@@ -181,6 +181,8 @@ pub(super) enum Kind {
     Map {
         value: Box<Self>,
         is_nullable: bool,
+        /// Its rows keep the order in which they came.
+        is_ordered: bool,
     },
     Named(At),
 }
@@ -195,6 +197,13 @@ impl Kind {
         found
     }
 }
+
+/// The maps that keep their order: an extension and a model read the values of a form as the person
+/// saw its fields.
+const ORDERED: &[(&str, &str)] = &[
+    ("view", "/$defs/answer/properties/values"),
+    ("gateway", "/$defs/sdk_view_event/properties/values"),
+];
 
 /// The files whose numbers Vis passes on. A whole number has to stay one there.
 const EXACT: &[&str] = &["view"];
@@ -425,9 +434,11 @@ impl<'a> Types<'a> {
             None | Some(Value::Bool(true)) => Ok(Kind::Object),
             Some(Value::Object(_)) => {
                 let value = self.value(&at.child("additionalProperties"), seen)?;
+                let place = (at.file.as_str(), at.pointer.as_str());
                 Ok(Kind::Map {
                     value: Box::new(value.kind),
                     is_nullable: value.is_nullable,
+                    is_ordered: ORDERED.contains(&place),
                 })
             }
             Some(_) => at.refuse("this object has no fields"),

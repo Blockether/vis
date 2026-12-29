@@ -11,9 +11,8 @@ use crate::{
     turns::{Call, Operation, Query, Submission as Message},
 };
 use std::sync::Arc;
-use vis_contract::{
-    open::Object,
-    view::{LiveView, Submission, SubmissionStatus, ViewEvent, ViewEventKind, ViewEvents},
+use vis_contract::view::{
+    LiveView, Submission, SubmissionStatus, ViewEvent, ViewEventKind, ViewEvents,
 };
 
 /// Where a change of a view goes. A reader and a callback outlive their request, so they keep a
@@ -108,8 +107,8 @@ fn accepted(view: &LiveView) -> impl Iterator<Item = &Submission> {
 fn event_of(send: Submission) -> ViewEvent {
     let mut event = ViewEvent::of(ViewEventKind::Submit);
     let values = send.values.into_iter().flatten();
-    let values = values.map(|row| (row.node_id, row.value.unwrap_or_default()));
-    event.values = Some(values.collect::<Object>());
+    let values = values.map(|row| (row.node_id, row.value));
+    event.values = Some(values.collect());
     event.comments = Some(send.comments.unwrap_or_default());
     event.submission_id = Some(send.id);
     event.node_id = send.node_id;

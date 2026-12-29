@@ -326,21 +326,8 @@ fn log<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
 fn open_input<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let owner = caller(gw, req)?;
-        let body = req.body_json().await?;
-        let is_known = keys(
-            &body,
-            &[
-                "title",
-                "description",
-                "nodes",
-                "submit_label",
-                "cancel_label",
-                "is_cancellable",
-                "timeout_ms",
-            ],
-        );
-        let opening: FormOpening = fields(body);
-        if !is_known || !opening.is_strict() {
+        let opening: FormOpening = fields(req.body_json().await?);
+        if !opening.is_strict() {
             return Err(bad(ARGUMENTS));
         }
         let sid = sdk_scope(gw, p).await?.ok_or_else(sdk_session_not_found)?;
@@ -390,11 +377,6 @@ fn wait_ms(req: &Request) -> Result<u64, ApiError> {
 
 const ARGUMENTS: &str = "Check the SDK request arguments.";
 
-fn keys(b: &Value, allowed: &[&str]) -> bool {
-    b.as_object()
-        .is_some_and(|b| b.keys().all(|k| allowed.contains(&k.as_str())))
-}
-
 /// The body of an SDK request. It has only the keys of its type.
 fn exact<T: Serialize + DeserializeOwned>(body: Value) -> Result<T, ApiError> {
     let body = body.is_object().then(|| serde_json::from_value(body));
@@ -427,10 +409,8 @@ impl Op {
         Ok(Some(match self {
             Self::Open => return Ok(None),
             Self::Patch => {
-                let body = body.await?;
-                let is_known = keys(&body, &["nodes", "ops", "validators"]);
-                let body: PatchBody = fields(body);
-                if !is_known || !body.is_strict() {
+                let body: PatchBody = fields(body.await?);
+                if !body.is_strict() {
                     return Err(bad(ARGUMENTS));
                 }
                 Command::Patch(Patch::read(body).map_err(|_| bad(ARGUMENTS))?)

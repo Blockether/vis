@@ -1,17 +1,19 @@
 //! Convert an operator value to the type of its input field.
 
-use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use vis_contract::{
     open::Number,
-    view::{Component, ComponentRange, ComponentWord, DatetimeMode},
+    view::{Component, ComponentRange, ComponentWord, DatetimeMode, InputValue},
 };
+
+/// The value in the type of its field, or what is wrong with it. An empty field has none.
+type Coerced = Result<Option<InputValue>, String>;
 
 /// One input of a form.
 pub(super) struct Field {
     pub(super) id: String,
     pub(super) is_secret: bool,
-    pub(super) default: Option<Value>,
+    pub(super) default: Option<InputValue>,
     is_required: bool,
     form: Form,
 }
@@ -108,14 +110,14 @@ impl Field {
         Some(Self {
             id: node.id().to_owned(),
             is_secret: node.is_private(),
-            default: node.default_value().given().map(Option::unwrap_or_default),
+            default: node.default_value().into_value(),
             is_required: node.is_required(),
             form: Form::read(node)?,
         })
     }
 
     /// `raw` in the type of the field, or what is wrong with it.
-    pub(super) fn coerce(&self, raw: &Value) -> Result<Value, String> {
+    pub(super) fn coerce(&self, raw: Option<&InputValue>) -> Coerced {
         let required = self.is_required;
         match &self.form {
             Form::Checkbox => checkbox(raw, required),
@@ -132,50 +134,62 @@ impl Field {
                 let value = if *is_multiline { &text } else { text.trim() };
                 if value.trim().is_empty() {
                     return if *is_multiline && !value.is_empty() && !required {
-                        Ok(value.into())
+                        Ok(Some(filled(value)))
                     } else {
                         blank(required)
                     };
                 }
                 length.check(value.encode_utf16().count() as u64, "characters")?;
-                Ok(value.into())
+                Ok(Some(filled(value)))
             }
         }
     }
 }
 
-fn checkbox(raw: &Value, required: bool) -> Result<Value, String> {
-    let is_word = |s: &str, word: &str, digit: &str| s.eq_ignore_ascii_case(word) || s == digit;
+fn filled(text: impl Into<String>) -> InputValue {
+    InputValue::Text(text.into())
+}
+
+fn flag(text: &str) -> Option<bool> {
+    let is_word = |word: &str, digit: &str| text.eq_ignore_ascii_case(word) || text == digit;
+    if is_word("true", "1") {
+        Some(true)
+    } else {
+        is_word("false", "0").then_some(false)
+    }
+}
+
+fn checkbox(raw: Option<&InputValue>, required: bool) -> Coerced {
     let value = match raw {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::Number(number) if number.as_u64() == Some(1) => true,
-        Value::Number(number) if number.as_u64() == Some(0) => false,
-        Value::String(s) if is_word(s, "true", "1") => true,
-        Value::String(s) if is_word(s, "false", "0") => false,
-        _ => return Err("must be true or false".into()),
+        None | Some(InputValue::Number(Number::Whole(0))) => Some(false),
+        Some(InputValue::Number(Number::Whole(1))) => Some(true),
+        Some(InputValue::Flag(value)) => Some(*value),
+        Some(InputValue::Text(text)) => flag(text),
+        Some(InputValue::Number(_) | InputValue::List(_)) => None,
     };
+    let value = value.ok_or("must be true or false")?;
     if required && !value {
         Err("must be checked".into())
     } else {
-        Ok(value.into())
+        Ok(Some(InputValue::Flag(value)))
     }
 }
 
-fn blank(required: bool) -> Result<Value, String> {
+fn blank(required: bool) -> Coerced {
     if required {
         Err("is required".into())
     } else {
-        Ok(Value::Null)
+        Ok(None)
     }
 }
 
-fn text(raw: &Value) -> Option<String> {
+fn text(raw: Option<&InputValue>) -> Option<String> {
     match raw {
-        Value::Null => Some(String::new()),
-        Value::String(s) => Some(s.clone()),
-        Value::Number(_) | Value::Bool(_) => Some(raw.to_string()),
-        Value::Array(_) | Value::Object(_) => None,
+        None => Some(String::new()),
+        Some(InputValue::Text(text)) => Some(text.clone()),
+        Some(InputValue::Flag(value)) => Some(value.to_string()),
+        Some(InputValue::Number(number)) => vis_codec::json::to_string(number).ok(),
+        Some(InputValue::List(_)) => None,
     }
 }
 
@@ -191,7 +205,7 @@ impl Length {
     }
 }
 
-fn otp(length: Length, raw: &Value, required: bool) -> Result<Value, String> {
+fn otp(length: Length, raw: Option<&InputValue>, required: bool) -> Coerced {
     let text = text(raw).ok_or("must be a one-time code")?;
     let digits: String = text
         .chars()
@@ -213,35 +227,38 @@ fn otp(length: Length, raw: &Value, required: bool) -> Result<Value, String> {
         max: Some(max),
     };
     length.check(size, "digits")?;
-    Ok(digits.into())
+    Ok(Some(filled(digits)))
 }
 
 impl Choice {
-    fn one(&self, raw: &Value, required: bool) -> Result<Value, String> {
+    fn one(&self, raw: Option<&InputValue>, required: bool) -> Coerced {
         let value = match raw {
-            Value::Null => "",
-            Value::String(s) => s.trim(),
-            _ => return Err("must be an option value".into()),
+            None => "",
+            Some(InputValue::Text(text)) => text.trim(),
+            Some(InputValue::Flag(_) | InputValue::Number(_) | InputValue::List(_)) => {
+                return Err("must be an option value".into());
+            }
         };
         if value.is_empty() {
             return blank(required);
         }
         if self.allowed.iter().any(|allowed| allowed == value) {
-            return Ok(value.into());
+            return Ok(Some(filled(value)));
         }
         let mut allowed = self.allowed.clone();
         allowed.sort_unstable();
         Err(format!("must be one of {}", allowed.join(", ")))
     }
 
-    fn many(&self, raw: &Value, required: bool) -> Result<Value, String> {
-        const LIST: &str = "must be a list of option values";
+    fn many(&self, raw: Option<&InputValue>, required: bool) -> Coerced {
         let values = match raw {
-            Value::Null => &[][..],
-            _ => raw.as_array().ok_or(LIST)?,
+            None => &[][..],
+            Some(InputValue::List(values)) => values,
+            Some(InputValue::Flag(_) | InputValue::Number(_) | InputValue::Text(_)) => {
+                return Err("must be a list of option values".into());
+            }
         };
-        let picked: Option<BTreeSet<&str>> = values.iter().map(Value::as_str).collect();
-        let picked = picked.ok_or(LIST)?;
+        let picked: BTreeSet<&str> = values.iter().map(String::as_str).collect();
         let is_known = |value: &str| self.allowed.iter().any(|allowed| allowed == value);
         let unknown = picked.iter().filter(|value| !is_known(value));
         let unknown: Vec<_> = unknown.copied().collect();
@@ -256,31 +273,34 @@ impl Choice {
         }
         let mut chosen = self.allowed.clone();
         chosen.retain(|value| picked.contains(value.as_str()));
-        Ok(json!(chosen))
+        Ok(Some(InputValue::List(chosen)))
     }
 }
 
 impl Range {
-    fn coerce(&self, raw: &Value) -> Result<Value, String> {
+    fn coerce(&self, raw: Option<&InputValue>) -> Coerced {
         let (min, max) = (self.min, self.max);
-        let n = if raw.is_null() {
-            Some(min)
-        } else {
-            raw.as_f64().or_else(|| raw.as_str()?.trim().parse().ok())
+        let n = match raw {
+            None => Some(min),
+            Some(InputValue::Number(number)) => Some(number.as_f64()),
+            Some(InputValue::Text(text)) => text.trim().parse().ok(),
+            Some(InputValue::Flag(_) | InputValue::List(_)) => None,
         };
         let n = n.filter(|n| n.is_finite()).ok_or("must be a number")?;
         if !(min..=max).contains(&n) {
             return Err(format!("must be between {min} and {max}"));
         }
-        if self.is_whole {
-            return Ok(json!((n + 0.5).floor() as i64));
-        }
-        Ok(json!(n))
+        let number = if self.is_whole {
+            Number::Whole((n + 0.5).floor() as i64)
+        } else {
+            Number::Real(n)
+        };
+        Ok(Some(InputValue::Number(number)))
     }
 }
 
 impl Datetime {
-    fn coerce(&self, raw: &Value, required: bool) -> Result<Value, String> {
+    fn coerce(&self, raw: Option<&InputValue>, required: bool) -> Coerced {
         let text = text(raw).ok_or("must be a date or a time")?;
         let value = text.trim();
         if value.is_empty() {
@@ -304,7 +324,7 @@ impl Datetime {
         if let Some(max) = self.max.as_deref().filter(|max| value > *max) {
             return Err(format!("must not be after {max}"));
         }
-        Ok(value.into())
+        Ok(Some(filled(value)))
     }
 }
 

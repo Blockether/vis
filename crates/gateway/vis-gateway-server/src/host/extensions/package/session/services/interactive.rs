@@ -3,18 +3,18 @@
 use super::{
     Relay,
     activity::Activity,
-    input::{Inputs, Secrets, is_form},
+    input::{Inputs, Secrets},
     refusal,
 };
 use crate::host::extensions::package::gateway_call::shaped;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::sync::{Arc, Weak};
 use tokio::sync::{mpsc, oneshot};
-use vis_contract::{foreign, worker::CallId};
+use vis_contract::{foreign, view::InputValue, worker::CallId};
 use vis_gateway_core::{
     ApiError, Gateway,
-    views::{ExtensionViewBinding, Owner},
+    views::{ExtensionViewBinding, FormOpening, Owner},
 };
 use vis_tools::worker::HostResult;
 use vis_tools::worker::HostValue;
@@ -24,7 +24,7 @@ use vis_tools::worker::host::{CallbackCancel, HostFailure};
 #[derive(Serialize)]
 struct Asked {
     status: AskStatus,
-    value: Option<Value>,
+    value: Option<InputValue>,
 }
 
 #[derive(Serialize)]
@@ -35,7 +35,7 @@ enum AskStatus {
 }
 
 impl Asked {
-    const fn new(status: AskStatus, value: Option<Value>) -> Self {
+    const fn new(status: AskStatus, value: Option<InputValue>) -> Self {
         Self { status, value }
     }
 }
@@ -212,7 +212,7 @@ impl Question {
     }
 
     /// The same question as a form with one field.
-    fn form(&self) -> Value {
+    fn form(&self) -> FormOpening {
         let kind = if self.confirms() {
             "checkbox"
         } else if self.is_masked == Some(true) {
@@ -220,29 +220,24 @@ impl Question {
         } else {
             "plaintext"
         };
-        json!(Form {
-            title: self.title.as_deref().unwrap_or("Input needed"),
-            nodes: [Field {
-                kind,
-                id: ANSWER,
-                label: &self.prompt,
-            }],
-            timeout_ms: self.timeout_ms,
-        })
+        let title = self.title.as_deref().unwrap_or("Input needed").to_owned();
+        let field = Field {
+            kind,
+            id: ANSWER,
+            label: &self.prompt,
+        };
+        let form = FormOpening::new(title, [field]);
+        match self.timeout_ms {
+            Some(timeout) => form.timeout_ms(timeout),
+            None => form,
+        }
     }
 }
 
 /// The id of the one field of a question.
 const ANSWER: &str = "value";
 
-/// The View of a question.
-#[derive(Serialize)]
-struct Form<'a> {
-    title: &'a str,
-    nodes: [Field<'a>; 1],
-    timeout_ms: Option<u64>,
-}
-
+/// The one field of a question.
 #[derive(Serialize)]
 struct Field<'a> {
     #[serde(rename = "type")]
@@ -309,14 +304,14 @@ async fn run(
     let question = matches!(door, Door::Ask)
         .then(|| Question::read(payload.take()))
         .transpose()?;
-    let body = if let Some(question) = &question {
+    let form = if let Some(question) = &question {
         question.form()
     } else {
         let OwnForm { session_id, form } = shaped(payload).ok_or_else(invalid)?;
-        if session_id.is_some_and(|given| given != sid) || !is_form(&form) {
+        if session_id.is_some_and(|given| given != sid) {
             return Err(invalid());
         }
-        Value::Object(form)
+        FormOpening::exact(form).ok_or_else(invalid)?
     };
     let views = gateway.views().clone();
     drop(gateway);
@@ -325,7 +320,7 @@ async fn run(
             gw.clone(),
             sid,
             Owner::Extension(owner.into()),
-            body,
+            form,
             Box::pin(async {
                 cancel.cancelled().await;
                 if let Some(gw) = gw.upgrade() {
@@ -340,9 +335,9 @@ async fn run(
     if !answer.is_submitted {
         return Ok(HostValue::new(Asked::new(AskStatus::Cancelled, None)));
     }
-    let mut value = answer.values.and_then(|mut values| values.remove(ANSWER));
+    let mut value = answer.values.and_then(|mut values| values.remove(ANSWER)?);
     if question.confirms() {
-        value = Some(Value::Bool(value == Some(Value::Bool(true))));
+        value = Some(InputValue::Flag(value == Some(InputValue::Flag(true))));
     }
     Ok(HostValue::new(Asked::new(AskStatus::Answered, value)))
 }

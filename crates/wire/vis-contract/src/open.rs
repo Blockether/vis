@@ -62,6 +62,88 @@ impl<'de> Deserialize<'de> for Number {
     }
 }
 
+/// Values by name, in the order in which they came. A form has few of them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named<T>(Vec<(String, T)>);
+
+impl<T> Named<T> {
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&T> {
+        let row = self.0.iter().find(|(known, _)| known == name);
+        row.map(|(_, value)| value)
+    }
+
+    #[must_use]
+    pub fn get_mut(&mut self, name: &str) -> Option<&mut T> {
+        let row = self.0.iter_mut().find(|(known, _)| known == name);
+        row.map(|(_, value)| value)
+    }
+
+    /// Put `value` in the place of the one with its name, or at the end.
+    pub fn insert(&mut self, name: String, value: T) {
+        match self.get_mut(&name) {
+            Some(old) => *old = value,
+            None => self.0.push((name, value)),
+        }
+    }
+
+    /// Take the value out. The others keep their order.
+    pub fn remove(&mut self, name: &str) -> Option<T> {
+        let place = self.0.iter().position(|(known, _)| known == name)?;
+        Some(self.0.remove(place).1)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &T)> {
+        self.0.iter().map(|(name, value)| (name.as_str(), value))
+    }
+}
+
+impl<T> Default for Named<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T> FromIterator<(String, T)> for Named<T> {
+    fn from_iter<I: IntoIterator<Item = (String, T)>>(rows: I) -> Self {
+        let mut named = Self::default();
+        for (name, value) in rows {
+            named.insert(name, value);
+        }
+        named
+    }
+}
+
+impl<T: Serialize> Serialize for Named<T> {
+    fn serialize<S: Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.collect_map(self.iter())
+    }
+}
+
+struct NamedRows<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for NamedRows<T> {
+    type Value = Named<T>;
+
+    fn expecting(&self, out: &mut Formatter<'_>) -> fmt::Result {
+        out.write_str("an object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut rows: A) -> Result<Named<T>, A::Error> {
+        let mut named = Named::default();
+        while let Some((name, value)) = rows.next_entry()? {
+            named.insert(name, value);
+        }
+        Ok(named)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Named<T> {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        from.deserialize_map(NamedRows(PhantomData))
+    }
+}
+
 /// The fields of a typed row, for a place that the contract leaves open.
 pub fn fields_of(row: impl Serialize) -> Object {
     match serde_json::to_value(row) {

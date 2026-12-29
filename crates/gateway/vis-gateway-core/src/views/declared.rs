@@ -73,11 +73,8 @@ pub(super) fn distinct<'a>(
 /// What no rule of the contract says about a node and its children.
 pub(super) fn shape<'a>(node: &'a Component, ids: &mut HashSet<&'a str>) -> Result<(), String> {
     let id = take_id(node, ids)?;
-    if node.is_private() {
-        let shown = [node.shown_value(), node.default_value()];
-        if shown.iter().any(|value| value.value().is_some()) {
-            return Err(secret_shown(id));
-        }
+    if node.is_private() && node.is_filled() {
+        return Err(secret_shown(id));
     }
     node.children()
         .iter()

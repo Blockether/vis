@@ -94,7 +94,9 @@ use vis_gateway_core::{
     store::{SessionFacts, SessionRecord, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
     turns::{Call, Operation, Submission, Turns},
-    views::{Delivery, ExtensionViewBinding, Owner, ViewRecord, WorkerListener, WorkerViews},
+    views::{
+        Delivery, ExtensionViewBinding, FormOpening, Owner, ViewRecord, WorkerListener, WorkerViews,
+    },
 };
 use vis_testkit::{assert_schema, heap, load_fixture};
 
@@ -888,10 +890,13 @@ fn a_worker_input_delivers_each_verdict_once_and_leaves_no_public_secret() {
         {"id":"check","type":"checkbox","label":"Check"}
     ]});
     let open = |spec: Value| {
-        ready(
-            g.views()
-                .open_worker_input(&g, sid, owner.clone(), form.clone(), spec.as_object()),
-        )
+        ready(g.views().open_worker_input(
+            &g,
+            sid,
+            owner.clone(),
+            FormOpening::read(form.clone()),
+            spec.as_object(),
+        ))
     };
     for spec in [
         json!({}),
@@ -1206,6 +1211,33 @@ fn an_sdk_patch_refusal_names_the_node_fault_as_an_invalid_request() {
     call(&g, "PATCH", &route, &a, toggle, 200);
 }
 
+#[test]
+fn an_sdk_patch_has_only_the_keys_of_its_type() {
+    let g = setup();
+    let a = lease(&g);
+    let (_, route) = open(&g, &a, &load_fixture("view")["live"]["nodes"], &[]);
+    let ops = json!([{"op": "log", "level": "info", "message": "One"}]);
+    for body in [json!({"ops": ops, "extra": 1}), json!([ops]), json!({})] {
+        let error = call(&g, "PATCH", &route, &a, body, 400);
+        let why = "Check the SDK request arguments.";
+        assert_eq!(error["error"]["message"], why);
+    }
+    call(&g, "PATCH", &route, &a, json!({"ops": ops}), 200);
+}
+
+/// The contract leaves a default open, so also an object is one.
+#[test]
+fn a_private_input_has_no_default_of_any_kind() {
+    let g = setup();
+    let a = lease(&g);
+    for default in [json!("one"), json!({"text": "one"}), json!([[1]])] {
+        let nodes = json!([{"type": "password", "id": "p", "label": "P", "default": default}]);
+        let app = json!({"title": "App", "nodes": nodes});
+        let error = call(&g, "POST", "/v1/apps", &a, app, 400).to_string();
+        assert!(!error.contains("one"), "{error}");
+    }
+}
+
 struct Shared {
     gw: Gateway,
     lease: String,
@@ -1311,7 +1343,12 @@ fn an_input_takes_one_of_two_answers() {
         || {
             let gw = setup_store(Arc::new(ManualClock::new(10_000)), Arc::new(ViewSession));
             let body = json!({"title":"Name","timeout_ms":0,"nodes":[{"id":"name","type":"plaintext","label":"Name"}]});
-            let opened = ready(gw.views().open_input(&gw, SID, Owner::Guest, body)).unwrap();
+            let opened =
+                ready(
+                    gw.views()
+                        .open_input(&gw, SID, Owner::Guest, FormOpening::read(body)),
+                )
+                .unwrap();
             (gw, opened.request_id, AtomicU64::new(0))
         },
         submit,

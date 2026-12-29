@@ -9,13 +9,14 @@ use std::{fmt::Write as _, path::Path, sync::Weak};
 use tokio::sync::oneshot;
 use vis_contract::{
     foreign::{self, count, filled, number, object, rows, string, trimmed, values, word, words},
-    view::{InputAnswer, InputReason},
+    open::Named,
+    view::{InputAnswer, InputReason, InputValue},
 };
 use vis_gateway_core::{
     Gateway,
     mcp::{CallInput, FormAnswer, Root, Sampled},
     services::ApiFuture,
-    views::Owner,
+    views::{FormOpening, Owner},
 };
 use vis_tools::worker::host::CallbackCancel;
 
@@ -42,9 +43,9 @@ impl<'a> Form<'a> {
 }
 
 impl Form<'_> {
-    /// Show the View `body` to the person of the calling turn. `None` when the
+    /// Show `form` to the person of the calling turn. `None` when the
     /// turn ends or the View closes without an answer.
-    async fn ask(&self, body: Value) -> Option<InputAnswer> {
+    async fn ask(&self, form: FormOpening) -> Option<InputAnswer> {
         let gateway = self.context.gateway.clone();
         let sid = self.context.sid.to_owned();
         let activation = self.context.activation.to_owned();
@@ -52,21 +53,21 @@ impl Form<'_> {
         let (send, answer) = oneshot::channel();
         // A dropped request closes this View even if the caller is no
         // longer polling the MCP future.
-        crate::server::spawn(Box::pin(show(gateway, sid, activation, cancel, body, send)));
+        crate::server::spawn(Box::pin(show(gateway, sid, activation, cancel, form, send)));
         answer.await.ok()?.ok()
     }
 }
 
 type Answer = Result<InputAnswer, vis_gateway_core::ApiError>;
 
-/// Show `body` while the turn `activation` of `sid` is active and send the
+/// Show `form` while the turn `activation` of `sid` is active and send the
 /// answer. A closed `send` closes the View.
 async fn show(
     gateway: Weak<Gateway>,
     sid: String,
     activation: String,
     cancel: CallbackCancel,
-    body: Value,
+    form: FormOpening,
     mut send: oneshot::Sender<Answer>,
 ) {
     let views = gateway
@@ -79,7 +80,7 @@ async fn show(
                 gateway.clone(),
                 &sid,
                 Owner::Guest,
-                body,
+                form,
                 Box::pin(async {
                     tokio::select! {
                         () = send.closed() => (),
@@ -105,10 +106,10 @@ impl CallInput for Form<'_> {
 
     fn form(&self, params: Value) -> ApiFuture<'_, FormAnswer> {
         Box::pin(async move {
-            let Some((body, fields)) = request(self.server, &params) else {
+            let Some((form, fields)) = request(self.server, &params) else {
                 return Ok(FormAnswer::Cancel);
             };
-            Ok(match self.ask(body).await {
+            Ok(match self.ask(form).await {
                 Some(answer) if answer.is_submitted => {
                     content(&fields, &answer.values.unwrap_or_default())
                         .map_or(FormAnswer::Cancel, |content| FormAnswer::Accept { content })
@@ -127,7 +128,7 @@ impl CallInput for Form<'_> {
             };
             let request = super::sampling::Request::of(&params);
             let allowed = self
-                .ask(request.view(self.server))
+                .ask(request.form(self.server))
                 .await
                 .is_some_and(|answer| answer.is_submitted);
             if !allowed || request.is_empty() {
@@ -378,20 +379,21 @@ impl Field {
     }
 
     /// Add the value for the server. An empty input adds nothing, and `None` is a bad one.
-    fn answer(&self, value: Option<&Value>, content: &mut Map<String, Value>) -> Option<()> {
-        let text = value.and_then(Value::as_str).map(str::trim);
+    fn answer(&self, value: Option<&InputValue>, content: &mut Map<String, Value>) -> Option<()> {
+        let value_text = value.and_then(InputValue::as_text);
+        let text = value_text.map(str::trim);
         let text = text.filter(|text| !text.is_empty());
         let answer = match self.property.kind {
-            Some(Kind::Boolean) => Some((value == Some(&Value::Bool(true))).into()),
+            Some(Kind::Boolean) => Some((value == Some(&InputValue::Flag(true))).into()),
             Some(Kind::Array) => {
-                let list = value.filter(|value| value.is_array()).cloned();
-                Some(list.unwrap_or_else(|| Value::Array(Vec::new())))
+                let list = value.and_then(InputValue::as_list).unwrap_or_default();
+                Some(json!(list))
             }
             Some(kind @ (Kind::Integer | Kind::Number)) => match text {
                 Some(text) => Some(self.number(kind, text)?),
                 None => None,
             },
-            Some(Kind::String) | None => text.and(value).cloned(),
+            Some(Kind::String) | None => text.and(value_text).map(Value::from),
         };
         content.extend(answer.map(|value| (self.name.clone(), value)));
         Some(())
@@ -415,8 +417,8 @@ impl Field {
     }
 }
 
-/// The View and the fields of a request. `None` when a form cannot show it.
-fn request(server: &str, params: &Value) -> Option<(Value, Vec<Field>)> {
+/// The form and the fields of a request. `None` when a form cannot show it.
+fn request(server: &str, params: &Value) -> Option<(FormOpening, Vec<Field>)> {
     let params: Elicitation = foreign::view(params);
     let Schema {
         properties,
@@ -433,37 +435,17 @@ fn request(server: &str, params: &Value) -> Option<(Value, Vec<Field>)> {
     let nodes = fields.iter().map(Field::node).collect::<Option<Vec<_>>>()?;
     let message = params.message.as_deref();
     let title = format!("MCP server {server} asks for input");
-    let (submit_label, cancel_label) = ("Send", "Decline");
-    let body = if nodes.is_empty() {
+    let form = if nodes.is_empty() {
         let text = message.unwrap_or("Continue?").to_owned();
-        json!(Asked {
-            title,
-            submit_label,
-            cancel_label,
-            nodes: vec![Paragraph::new("question", text)],
-            description: None,
-        })
+        FormOpening::new(title, [Paragraph::new("question", text)])
     } else {
-        json!(Asked {
-            title,
-            submit_label,
-            cancel_label,
-            nodes,
-            description: message,
-        })
+        let form = FormOpening::new(title, nodes);
+        match message {
+            Some(message) => form.description(message),
+            None => form,
+        }
     };
-    Some((body, fields))
-}
-
-/// The View that asks the person for the input or the permission.
-#[derive(Serialize)]
-pub(super) struct Asked<'a, Node> {
-    pub title: String,
-    pub submit_label: &'static str,
-    pub cancel_label: &'static str,
-    pub nodes: Vec<Node>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<&'a str>,
+    Some((form.labels("Send", "Decline"), fields))
 }
 
 /// A text of the View.
@@ -485,10 +467,11 @@ impl Paragraph {
     }
 }
 
-fn content(fields: &[Field], values: &Map<String, Value>) -> Option<Map<String, Value>> {
+fn content(fields: &[Field], values: &Named<Option<InputValue>>) -> Option<Map<String, Value>> {
     let mut content = Map::new();
     for field in fields {
-        field.answer(values.get(&field.name), &mut content)?;
+        let value = values.get(&field.name).and_then(Option::as_ref);
+        field.answer(value, &mut content)?;
     }
     Some(content)
 }
@@ -591,19 +574,24 @@ mod tests {
             "color":{"type":"string","oneOf":[{"const":"r","title":"Red"},{"const":"g"}],"default":"g"},
             "tags":{"type":"array","items":{"enum":["x","y"],"enumNames":["Ex"]},"default":["y","z"]}
         }}});
-        let (body, fields) = request("docs", &params).unwrap();
+        let (form, fields) = request("docs", &params).unwrap();
         assert_eq!(
-            body,
-            json!({"title":"MCP server docs asks for input","submit_label":"Send","cancel_label":"Decline","description":"Fill in","nodes":[
-                {"id":"name","type":"plaintext","label":"Name","is_required":true,"description":"Full name","min_length":2,"placeholder":"name@example.com","default":"a@b.c"},
-                {"id":"size","type":"plaintext","label":"size","is_required":true,"default":"3"},
-                {"id":"rate","type":"plaintext","label":"rate","is_required":false},
-                {"id":"ok","type":"checkbox","label":"ok","is_required":false,"default":true},
-                {"id":"color","type":"select","label":"color","is_required":false,"default":"g","options":[{"value":"r","label":"Red"},{"value":"g","label":"g"}]},
-                {"id":"tags","type":"select","label":"tags","is_required":false,"is_multiple":true,"default":["y"],"options":[{"value":"x","label":"Ex"},{"value":"y","label":"y"}]}
-            ]})
+            form,
+            FormOpening::read(
+                json!({"title":"MCP server docs asks for input","submit_label":"Send","cancel_label":"Decline","description":"Fill in","nodes":[
+                    {"id":"name","type":"plaintext","label":"Name","is_required":true,"description":"Full name","min_length":2,"placeholder":"name@example.com","default":"a@b.c"},
+                    {"id":"size","type":"plaintext","label":"size","is_required":true,"default":"3"},
+                    {"id":"rate","type":"plaintext","label":"rate","is_required":false},
+                    {"id":"ok","type":"checkbox","label":"ok","is_required":false,"default":true},
+                    {"id":"color","type":"select","label":"color","is_required":false,"default":"g","options":[{"value":"r","label":"Red"},{"value":"g","label":"g"}]},
+                    {"id":"tags","type":"select","label":"tags","is_required":false,"is_multiple":true,"default":["y"],"options":[{"value":"x","label":"Ex"},{"value":"y","label":"y"}]}
+                ]})
+            )
         );
-        let send = |values: Value| content(&fields, values.as_object().unwrap()).map(Value::from);
+        let send = |values: Value| {
+            let values = serde_json::from_value(values).unwrap();
+            content(&fields, &values).map(Value::from)
+        };
         assert_eq!(
             send(json!({"name":"Ann","size":" 4 ","rate":"1.5","color":"r","tags":["x"]})),
             Some(json!({"name":"Ann","size":4,"rate":1.5,"ok":false,"color":"r","tags":["x"]}))
@@ -615,11 +603,14 @@ mod tests {
 
     #[test]
     fn a_form_without_inputs_asks_a_question_and_an_unknown_input_is_refused() {
-        let (body, fields) = request("docs", &json!({"message":"  "})).unwrap();
+        let (form, fields) = request("docs", &json!({"message":"  "})).unwrap();
         assert!(fields.is_empty());
         assert_eq!(
-            body["nodes"],
-            json!([{"id":"question","type":"paragraph","text":"Continue?"}])
+            form,
+            FormOpening::read(json!({
+                "title":"MCP server docs asks for input","submit_label":"Send","cancel_label":"Decline",
+                "nodes":[{"id":"question","type":"paragraph","text":"Continue?"}]
+            }))
         );
         let nested = json!({"requestedSchema":{"properties":{"a":{"type":"object"}}}});
         assert!(request("docs", &nested).is_none());

@@ -1,13 +1,14 @@
 //! What Vis asks a node of a view, whatever its type is.
 
 use super::{
-    Component, ComponentButtonAction, ComponentThread, ComponentWord, DraftEntry, SceneObject,
-    SceneObjectChange, TableGroup, Thread, ThreadChange,
+    Component, ComponentButtonAction, ComponentThread, ComponentWord, DraftEntry, InputValue,
+    SceneObject, SceneObjectChange, TableGroup, Thread, ThreadChange,
 };
 use crate::{
     nullable::Nullable,
     open::{Any, put, put_some},
 };
+use serde::Deserialize as _;
 use std::borrow::Cow;
 
 /// The saved drafts of the people in `nodes`, in reading order.
@@ -150,20 +151,56 @@ impl ComponentWord {
     }
 }
 
-/// The default of a field. That of a date is a text.
-trait Open {
-    fn open(&self) -> Nullable<Any>;
-}
+impl InputValue {
+    #[must_use]
+    pub fn as_text(&self) -> Option<&str> {
+        if let Self::Text(text) = self {
+            Some(text)
+        } else {
+            None
+        }
+    }
 
-impl Open for Nullable<Any> {
-    fn open(&self) -> Self {
-        self.clone()
+    #[must_use]
+    pub fn as_list(&self) -> Option<&[String]> {
+        if let Self::List(values) = self {
+            Some(values)
+        } else {
+            None
+        }
     }
 }
 
-impl Open for Option<String> {
-    fn open(&self) -> Nullable<Any> {
-        let text = self.clone().map(Any::String);
+/// The default of a field. The contract leaves it open, but only a value of an input can be one.
+trait FieldDefault {
+    fn is_set(&self) -> bool;
+    fn read(&self) -> Nullable<InputValue>;
+}
+
+impl FieldDefault for Nullable<Any> {
+    fn is_set(&self) -> bool {
+        self.value().is_some()
+    }
+
+    fn read(&self) -> Nullable<InputValue> {
+        match self {
+            Self::Absent => Nullable::Absent,
+            Self::Null => Nullable::Null,
+            Self::Value(value) => {
+                let value = InputValue::deserialize(value).ok();
+                value.map_or(Nullable::Absent, Nullable::Value)
+            }
+        }
+    }
+}
+
+impl FieldDefault for Option<String> {
+    fn is_set(&self) -> bool {
+        self.is_some()
+    }
+
+    fn read(&self) -> Nullable<InputValue> {
+        let text = self.clone().map(InputValue::Text);
         text.map_or(Nullable::Absent, Nullable::Value)
     }
 }
@@ -259,7 +296,7 @@ impl Component {
 
     /// The own value of a field, else its default.
     #[must_use]
-    pub fn shown_value(&self) -> Nullable<Any> {
+    pub fn shown_value(&self) -> Nullable<InputValue> {
         let own = of_field!(self, field => &field.value, else return Nullable::Absent);
         if own.is_absent() {
             self.default_value()
@@ -270,12 +307,22 @@ impl Component {
 
     /// The default of a field.
     #[must_use]
-    pub fn default_value(&self) -> Nullable<Any> {
-        of_field!(self, field => field.default.open(), else Nullable::Absent)
+    pub fn default_value(&self) -> Nullable<InputValue> {
+        of_field!(self, field => field.default.read(), else Nullable::Absent)
+    }
+
+    /// True when a field has a value or a default, whatever that is.
+    #[must_use]
+    pub fn is_filled(&self) -> bool {
+        of_field!(
+            self,
+            field => field.value.value().is_some() || field.default.is_set(),
+            else false
+        )
     }
 
     /// Give a field another value. Without one, the field shows its default again.
-    pub fn set_value(&mut self, value: Option<Any>) {
+    pub fn set_value(&mut self, value: Option<InputValue>) {
         let value = value.map_or(Nullable::Absent, Nullable::Value);
         of_field!(self, field => field.value = value, else {});
     }

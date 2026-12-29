@@ -16,9 +16,9 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_contract::{
     nullable::Nullable,
-    open::Object,
+    open::{Named, Object},
     view::{
-        Component, ComponentWord, EachCopy, LiveOpSet, LiveView, OperatorAction,
+        Component, ComponentWord, EachCopy, InputValue, LiveOpSet, LiveView, OperatorAction,
         OperatorActionActivate, OperatorActionChange, OperatorActionDraft, OperatorActionSubmit,
         SettlementReason, Submission, SubmissionComment, SubmissionStatus, SubmissionValue,
         ViewEvent, ViewEventKind, ViewOutcome, ViewRefusal,
@@ -146,13 +146,19 @@ pub(super) fn submit_key<'a>(
     }
 }
 
+/// The values of a form or of an app, in the order of its inputs.
+pub(super) type Values = Named<Option<InputValue>>;
+
 /// The sent value of each input, else the one that its node has.
-pub(super) fn given_values(inputs: &[&Component], sent: &BTreeMap<String, Value>) -> Object {
+pub(super) fn given_values(
+    inputs: &[&Component],
+    sent: &BTreeMap<String, Option<InputValue>>,
+) -> Values {
     let values = inputs.iter().filter_map(|node| {
         let id = node.id();
         let value = match sent.get(id) {
             Some(value) => value.clone(),
-            None => node.shown_value().given()?.unwrap_or_default(),
+            None => node.shown_value().given()?,
         };
         Some((id.to_owned(), value))
     });
@@ -160,8 +166,11 @@ pub(super) fn given_values(inputs: &[&Component], sent: &BTreeMap<String, Value>
 }
 
 /// True when a required input is empty.
-pub(super) fn is_missing(inputs: &[&Component], values: &Object) -> bool {
-    let is_empty = |value: Option<&Value>| value.is_none_or(|v| v.is_null() || *v == "");
+pub(super) fn is_missing(inputs: &[&Component], values: &Values) -> bool {
+    let is_empty = |value: Option<&Option<InputValue>>| {
+        let value = value.and_then(Option::as_ref);
+        value.is_none_or(|value| value.as_text() == Some(""))
+    };
     let mut required = inputs.iter().filter(|node| node.is_required());
     required.any(|node| is_empty(values.get(node.id())))
 }
@@ -493,7 +502,7 @@ impl<'a> Act<'a> {
         if is_missing(&inputs, &values) {
             return Err(ViewRefusal::MissingValues.into());
         }
-        let is_sent = |node: &Component| values.contains_key(node.id());
+        let is_sent = |node: &Component| values.get(node.id()).is_some();
         if inputs.iter().any(|node| node.is_private() && is_sent(node)) {
             // A secret handle needs the host. Never copy a secret into a View event or row.
             return Err(ViewRefusal::Unsupported.into());
@@ -544,7 +553,7 @@ impl<'a> Act<'a> {
         request: &OperatorActionSubmit,
         key: Option<&str>,
         checked: Vec<String>,
-        values: &Object,
+        values: &Values,
     ) -> Step<Option<Submission>> {
         let entry = self.entry;
         let clock = &*self.gw.ports().clock;
@@ -603,7 +612,7 @@ impl<'a> Act<'a> {
     async fn record(
         mut self,
         request: OperatorActionSubmit,
-        values: Object,
+        values: Values,
         mut ops: Vec<Op>,
         sent: Option<(Submission, Vec<SubmissionComment>)>,
     ) -> Step<ViewOutcome> {
@@ -653,7 +662,7 @@ impl<'a> Act<'a> {
         &self,
         request: &OperatorActionSubmit,
         id: String,
-        values: &Object,
+        values: &Values,
         comments: &[SubmissionComment],
     ) -> Submission {
         let key = request.idempotency_key.as_deref().and_then(nonblank);
@@ -661,8 +670,8 @@ impl<'a> Act<'a> {
         let now = self.now();
         let mut receipt = Submission::new(id, key, SubmissionStatus::Accepted, now, now);
         let values = values.iter().map(|(id, value)| SubmissionValue {
-            node_id: id.clone(),
-            value: Some(value.clone()).filter(|value| !value.is_null()),
+            node_id: id.to_owned(),
+            value: value.clone(),
         });
         receipt.values = Some(values.collect());
         receipt.comments = Some(comments.iter().take(COMMENTS).cloned().collect());
@@ -730,12 +739,12 @@ fn check_picture(
 }
 
 /// The click on the button and the values of the inputs.
-fn sent_ops(button: Option<&Component>, inputs: &[&Component], values: &Object) -> Vec<Op> {
+fn sent_ops(button: Option<&Component>, inputs: &[&Component], values: &Values) -> Vec<Op> {
     let clicked = button.map(click);
     let shown = inputs.iter().filter(|node| !node.is_private());
     let values = shown.map(|node| {
-        let value = values.get(node.id()).filter(|value| !value.is_null());
-        Op::value(node.id(), value.cloned())
+        let value = values.get(node.id()).cloned();
+        Op::value(node.id(), value.flatten())
     });
     clicked.into_iter().chain(values).collect()
 }

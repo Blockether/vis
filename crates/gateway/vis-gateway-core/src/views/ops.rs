@@ -6,13 +6,13 @@ use super::{
     sent::Sent,
 };
 use crate::{ApiError, rules::Shape};
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 use vis_contract::{
     nullable::Nullable,
-    open::Any,
     view::{
-        ClientOp, LiveOp, LiveOpRemove, LiveOpRemoveNode, LiveOpSet, LiveOpSetValue,
+        ClientOp, InputValue, LiveOp, LiveOpRemove, LiveOpRemoveNode, LiveOpSet, LiveOpSetValue,
         LiveOpSubmission, LiveOpWord, LiveView, Submission, Thread,
     },
 };
@@ -40,7 +40,7 @@ impl Op {
     }
 
     /// A new value of an input. `null` gives its default back.
-    pub(super) fn value(node_id: &str, value: Option<Any>) -> Self {
+    pub(super) fn value(node_id: &str, value: Option<InputValue>) -> Self {
         let node_id = node_id.to_owned();
         Self::Live(LiveOp::SetValue(LiveOpSetValue { node_id, value }.into()))
     }
@@ -126,6 +126,9 @@ pub(crate) struct PatchBody {
     pub(crate) nodes: Sent<Vec<Value>>,
     pub(crate) ops: Sent<Vec<Value>>,
     pub(crate) validators: Sent<Vec<String>>,
+    /// The keys that a patch does not have.
+    #[serde(flatten)]
+    others: BTreeMap<String, IgnoredAny>,
 }
 
 impl PatchBody {
@@ -139,7 +142,8 @@ impl PatchBody {
     /// The bounds of an SDK request: nodes or operations, and not both.
     pub(crate) fn is_strict(&self) -> bool {
         let has_ops = self.ops.value().is_some_and(|ops| !ops.is_empty());
-        are_ids(&self.validators)
+        self.others.is_empty()
+            && are_ids(&self.validators)
             && (self.ops.is_absent() && are_objects(&self.nodes)
                 || self.nodes.is_absent() && has_ops)
     }

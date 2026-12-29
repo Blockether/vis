@@ -5,7 +5,7 @@ use super::{
     doors::are_objects,
     id, invalid_patch, logic, materialize,
     node::{find, flatten, submit_scope},
-    operator::{Asked, Step, given_values, is_missing, read_action, submit_key},
+    operator::{Asked, Step, Values, given_values, is_missing, read_action, submit_key},
     sent::{Sent, fields},
     worker_input::Input,
 };
@@ -16,16 +16,19 @@ use crate::{
     services::ApiFuture,
     signal::Signal,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
-use std::sync::{Arc, Weak};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Weak},
+};
 use vis_codec::lock::Lock;
 use vis_contract::{
     event::{Payload, ViewClosed, ViewOpened},
     open::Object,
     view::{
-        Component, InputAnswer, InputCreated, InputOrigin, InputReason, InputResult, InputView,
-        OperatorAction, OperatorActionSubmit, ViewOutcome, ViewRefusal,
+        Component, InputAnswer, InputCreated, InputOrigin, InputReason, InputResult, InputValue,
+        InputView, OperatorAction, OperatorActionSubmit, ViewOutcome, ViewRefusal,
     },
 };
 
@@ -44,9 +47,9 @@ pub(crate) struct Form {
 }
 
 /// What an owner sends to ask a person.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
-pub(crate) struct FormOpening {
+pub struct FormOpening {
     pub(crate) title: Sent<String>,
     pub(crate) description: Sent<String>,
     pub(crate) nodes: Sent<Vec<Value>>,
@@ -54,14 +57,60 @@ pub(crate) struct FormOpening {
     pub(crate) cancel_label: Sent<String>,
     pub(crate) is_cancellable: Sent<bool>,
     pub(crate) timeout_ms: Sent<u64>,
+    /// The keys that a form does not have.
+    #[serde(flatten)]
+    others: BTreeMap<String, IgnoredAny>,
 }
 
 impl FormOpening {
+    /// A form that Vis makes itself. Its nodes get their defaults later.
+    pub fn new(title: String, nodes: impl IntoIterator<Item: Serialize>) -> Self {
+        let nodes: Vec<_> = nodes.into_iter().map(|node| json!(node)).collect();
+        Self {
+            title: title.into(),
+            nodes: nodes.into(),
+            ..Self::default()
+        }
+    }
+
+    /// The form of a program. A field of another shape counts as one without a value.
+    #[must_use]
+    pub fn read(body: Value) -> Self {
+        fields(body)
+    }
+
+    /// The form of a program that may send only the fields of a form.
+    #[must_use]
+    pub fn exact(body: Object) -> Option<Self> {
+        let opening = Self::read(body.into());
+        opening.others.is_empty().then_some(opening)
+    }
+
+    #[must_use]
+    pub fn labels(mut self, submit: &str, cancel: &str) -> Self {
+        self.submit_label = submit.to_owned().into();
+        self.cancel_label = cancel.to_owned().into();
+        self
+    }
+
+    #[must_use]
+    pub fn description(mut self, text: &str) -> Self {
+        self.description = text.to_owned().into();
+        self
+    }
+
+    #[must_use]
+    pub fn timeout_ms(mut self, timeout: u64) -> Self {
+        self.timeout_ms = timeout.into();
+        self
+    }
+
     /// The bounds of an SDK request.
     pub(crate) fn is_strict(&self) -> bool {
         let labels = [&self.description, &self.submit_label, &self.cancel_label];
         let timeout = self.timeout_ms.value();
-        self.title.value().is_some_and(|title| !title.is_empty())
+        self.others.is_empty()
+            && self.title.value().is_some_and(|title| !title.is_empty())
             && are_objects(&self.nodes)
             && labels
                 .iter()
@@ -89,7 +138,7 @@ impl Form {
     }
 
     /// Close the form with its only answer. The value is false when it has one.
-    fn finish(&self, reason: InputReason, values: Object) -> bool {
+    fn finish(&self, reason: InputReason, values: Values) -> bool {
         let is_submitted = reason == InputReason::Submitted;
         let mut answer = InputAnswer::new(is_submitted, reason, self.view.id.clone());
         answer.values = Some(values);
@@ -171,10 +220,10 @@ impl ViewRegistry {
         gw: &'a Gateway,
         sid: &'a str,
         owner: Owner,
-        body: Value,
+        opening: FormOpening,
     ) -> ApiFuture<'a, InputCreated> {
         Box::pin(async move {
-            let form = self.open_form(gw, sid, owner, fields(body), None).await?;
+            let form = self.open_form(gw, sid, owner, opening, None).await?;
             Ok(InputCreated {
                 request_id: form.id().to_owned(),
             })
@@ -278,10 +327,10 @@ impl ViewRegistry {
         gw: Weak<Gateway>,
         sid: &'a str,
         owner: Owner,
-        body: Value,
+        opening: FormOpening,
         interrupted: BoxFuture<'a, ()>,
     ) -> ApiFuture<'a, InputAnswer> {
-        self.ask_input_observed(gw, sid, owner, body, interrupted, Box::new(|_| {}))
+        self.ask_input_observed(gw, sid, owner, opening, interrupted, Box::new(|_| {}))
     }
 
     /// Report a wait only when the owned input receipt is live and not settled.
@@ -290,14 +339,14 @@ impl ViewRegistry {
         gw: Weak<Gateway>,
         sid: &'a str,
         owner: Owner,
-        body: Value,
+        opening: FormOpening,
         interrupted: BoxFuture<'a, ()>,
         waiting: Box<dyn Fn(bool) + Send + Sync + 'a>,
     ) -> ApiFuture<'a, InputAnswer> {
         Box::pin(async move {
             let (form, clock) = {
                 let gateway = gw.upgrade().ok_or_else(gateway_stopped)?;
-                let form = self.open_form(&gateway, sid, owner, fields(body), None);
+                let form = self.open_form(&gateway, sid, owner, opening, None);
                 (form.await?, gateway.ports().clock.clone())
             };
             if let Some(answer) = form.wait(&*clock, interrupted, &*waiting).await {
@@ -306,7 +355,7 @@ impl ViewRegistry {
             if let Some(gw) = gw.upgrade() {
                 self.interrupt_form(&gw, &form).await?;
             } else {
-                form.finish(InputReason::Interrupted, Object::new());
+                form.finish(InputReason::Interrupted, Values::default());
             }
             form.answer().ok_or_else(|| {
                 ApiError::new(500, "internal-error", "The input View has no result.")
@@ -320,7 +369,7 @@ impl ViewRegistry {
         gw: &Gateway,
         form: &Form,
         reason: InputReason,
-        values: Object,
+        values: Values,
     ) -> Result<bool, ApiError> {
         let is_first = form.finish(reason, values);
         if is_first {
@@ -333,7 +382,8 @@ impl ViewRegistry {
 
     pub(crate) async fn interrupt_form(&self, gw: &Gateway, form: &Form) -> Result<(), ApiError> {
         let reason = InputReason::Interrupted;
-        self.settle_form(gw, form, reason, Object::new()).await?;
+        self.settle_form(gw, form, reason, Values::default())
+            .await?;
         Ok(())
     }
 
@@ -424,7 +474,10 @@ impl ViewRegistry {
                     return Err(ViewRefusal::NotCancellable.into());
                 }
                 let reason = InputReason::Cancelled;
-                if !self.settle_form(gw, form, reason, Object::new()).await? {
+                if !self
+                    .settle_form(gw, form, reason, Values::default())
+                    .await?
+                {
                     return Err(ViewRefusal::Closed.into());
                 }
             }
@@ -467,18 +520,16 @@ impl ViewRegistry {
         let mut secrets = Vec::new();
         for node in inputs.iter().filter(|node| node.is_private()) {
             let value = values.get_mut(node.id());
-            let Some(value) = value.filter(|value| !value.is_null()) else {
+            let Some(given) = value.filter(|value| value.is_some()) else {
                 continue;
             };
-            let Value::String(plaintext) = value else {
+            let Some(InputValue::Text(plaintext)) = given.take() else {
                 return Err(ViewRefusal::InvalidValues.into());
             };
-            if plaintext.trim().is_empty() {
-                *value = Value::Null;
-            } else {
+            if !plaintext.trim().is_empty() {
                 let handle = secret_handle(gw)?;
-                secrets.push((handle.clone(), std::mem::take(plaintext)));
-                *value = handle.into();
+                *given = Some(InputValue::Text(handle.clone()));
+                secrets.push((handle, plaintext));
             }
         }
         self.stash_secrets(secrets);
@@ -507,7 +558,7 @@ fn end_in_time(gw: &Gateway, form: &Arc<Form>) {
         clock.sleep(left).await;
         let reason = InputReason::Timeout;
         if let Some(form) = target.upgrade()
-            && form.finish(reason, Object::new())
+            && form.finish(reason, Values::default())
             && let Some(events) = events.upgrade()
         {
             let now = clock.wall_ms();

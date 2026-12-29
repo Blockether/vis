@@ -345,7 +345,7 @@ mod tests {
         open::Object,
         turns::TurnSettledStatus,
     };
-    use vis_gateway_core::views::Owner;
+    use vis_gateway_core::views::{FormOpening, Owner};
     use vis_gateway_core::{
         Config, Ports,
         ports::Readiness,
@@ -450,7 +450,7 @@ mod tests {
             gw,
             sid,
             Owner::Extension("test".into()),
-            json!({"title":"Input", "timeout_ms":0, "nodes":[{"id":"value","type":"plaintext","label":"Value"}]}),
+            FormOpening::read(json!({"title":"Input", "timeout_ms":0, "nodes":[{"id":"value","type":"plaintext","label":"Value"}]})),
             None,
         ))
         .unwrap()

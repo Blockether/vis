@@ -3,11 +3,11 @@
 mod coerce;
 
 use super::{
-    FormOpening, Owner, ViewRegistry, fields,
+    FormOpening, Owner, ViewRegistry,
     form::{Form, secret_handle},
     id, invalid_patch,
     node::flatten,
-    operator::{Step, Stop},
+    operator::{Step, Stop, Values},
 };
 use crate::{ApiError, Gateway, ports::Clock};
 use coerce::Field;
@@ -17,7 +17,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use vis_codec::lock::Lock;
 use vis_contract::{
     open::Object,
-    view::{Component, InputAnswer, InputReason, ViewRefusal},
+    view::{Component, InputAnswer, InputReason, InputValue, ViewRefusal},
 };
 
 const VALIDATE_MS: u64 = 10_000;
@@ -30,8 +30,8 @@ struct Question {
     id: String,
     field: String,
     index: u8,
-    value: Value,
-    values: Object,
+    value: Option<InputValue>,
+    values: Values,
 }
 
 /// What a poll of the worker finds.
@@ -122,14 +122,13 @@ impl ViewRegistry {
         gw: &Gateway,
         sid: &str,
         owner: Owner,
-        body: Value,
+        opening: FormOpening,
         validators: Option<&Object>,
     ) -> Result<WorkerReceipt, ApiError> {
         if validators.is_some_and(Object::is_empty) {
             return Err(invalid_validators());
         }
         let none = Object::new();
-        let opening: FormOpening = fields(body);
         let form = self.open_form(gw, sid, owner, opening, Some(validators.unwrap_or(&none)));
         form.await.map(WorkerReceipt)
     }
@@ -222,7 +221,9 @@ impl WorkerReceipt {
             return Ok(false);
         };
         let views = gw.views();
-        views.settle_form(gw, &self.0, reason, Object::new()).await
+        views
+            .settle_form(gw, &self.0, reason, Values::default())
+            .await
     }
 }
 
@@ -293,9 +294,9 @@ impl Input {
     }
 
     /// The secret texts in `values`.
-    fn masked(&self, values: &Object) -> Vec<String> {
+    fn masked(&self, values: &Values) -> Vec<String> {
         let secrets = self.fields.iter().filter(|field| field.is_secret);
-        let texts = secrets.filter_map(|field| values.get(&field.id)?.as_str());
+        let texts = secrets.filter_map(|field| values.get(&field.id)?.as_ref()?.as_text());
         let texts = texts.filter(|text| !text.is_empty());
         texts.map(str::to_owned).collect()
     }
@@ -320,7 +321,7 @@ impl Input {
         gw: &Gateway,
         views: &ViewRegistry,
         form: &Form,
-        sent: &BTreeMap<String, Value>,
+        sent: &BTreeMap<String, Option<InputValue>>,
     ) -> Step<()> {
         let deadline = gw.ports().clock.monotonic_ms().saturating_add(VALIDATE_MS);
         self.begin(deadline)?;
@@ -345,11 +346,9 @@ impl Input {
         submission.is_live()?;
         let mut handles = Vec::new();
         for field in self.fields.iter().filter(|field| field.is_secret) {
-            if let Some(value) = values.get_mut(&field.id)
-                && let Some(text) = value.as_str().map(str::to_owned)
-            {
+            if let Some(Some(InputValue::Text(text))) = values.get_mut(&field.id) {
                 let handle = secret_handle(gw)?;
-                *value = handle.clone().into();
+                let text = std::mem::replace(text, handle.clone());
                 handles.push((handle, text));
             }
         }
@@ -379,18 +378,22 @@ impl Input {
     }
 
     /// The values in the type of their field, and what is wrong with the others.
-    fn coerced(&self, sent: &BTreeMap<String, Value>) -> (Object, BTreeMap<String, String>) {
-        let mut values = Object::new();
+    fn coerced(
+        &self,
+        sent: &BTreeMap<String, Option<InputValue>>,
+    ) -> (Values, BTreeMap<String, String>) {
+        let mut values = Values::default();
         let mut errors = BTreeMap::new();
         for field in &self.fields {
-            let raw = sent.get(&field.id).or(field.default.as_ref());
-            let raw = raw.unwrap_or(&Value::Null);
+            let raw = sent.get(&field.id).unwrap_or(&field.default).as_ref();
             match field.coerce(raw) {
                 Ok(value) => {
                     values.insert(field.id.clone(), value);
                 }
                 Err(message) => {
-                    let secret = raw.as_str().filter(|s| field.is_secret && !s.is_empty());
+                    let secret = raw
+                        .and_then(InputValue::as_text)
+                        .filter(|s| field.is_secret && !s.is_empty());
                     let is_shown = secret.is_none_or(|secret| !message.contains(secret));
                     let message = if is_shown { message } else { NOT_VALID.into() };
                     errors.insert(field.id.clone(), message);
@@ -405,7 +408,7 @@ impl Input {
         &self,
         submission: &Submission<'_>,
         id: &str,
-        values: &Object,
+        values: &Values,
     ) -> Step<Option<String>> {
         for index in 0..self.counts.get(id).copied().unwrap_or_default() {
             submission.is_live()?;
@@ -423,7 +426,7 @@ impl Input {
         submission: &Submission<'_>,
         field: &str,
         index: u8,
-        values: &Object,
+        values: &Values,
     ) -> Result<Option<String>, ApiError> {
         let Submission {
             gw, form, deadline, ..
@@ -432,7 +435,7 @@ impl Input {
             id: id(gw)?,
             field: field.to_owned(),
             index,
-            value: values.get(field).cloned().unwrap_or_default(),
+            value: values.get(field).cloned().flatten(),
             values: values.clone(),
         };
         if vis_codec::json::to_vec(&question).map_or(true, |v| v.len() > REQUEST_BYTES) {

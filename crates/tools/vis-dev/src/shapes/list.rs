@@ -1605,15 +1605,7 @@ pub(super) const SAME: &[(&str, &str, &str)] = &[
 pub(super) const PLAIN: &[(&str, &str, Kind)] = &[
     // `vis-expr` compiles the actions of a node, as it compiles each expression.
     ("view", "/$defs/actions", Kind::Any),
-    // The gateway reads the values of its views by key.
-    ("view", "/$defs/input_value", Kind::Any),
-    ("view", "/$defs/answer/properties/values", Kind::Object),
     ("view", "/$defs/shortcut_key", Kind::Text),
-    (
-        "gateway",
-        "/$defs/sdk_view_event/properties/values",
-        Kind::Object,
-    ),
     // The type of a parameter in its language goes to the runtime as it came.
     ("symbol", "/$defs/type", Kind::Object),
     // The config code reads a server and names each wrong key.

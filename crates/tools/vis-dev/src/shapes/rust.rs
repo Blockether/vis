@@ -636,11 +636,17 @@ impl Printer {
             Kind::Any => "crate::open::Any".to_owned(),
             Kind::Object => "crate::open::Object".to_owned(),
             Kind::List { item, is_nullable } => format!("Vec<{}>", inner(item, *is_nullable)),
-            Kind::Map { value, is_nullable } => {
-                format!(
-                    "std::collections::BTreeMap<String, {}>",
-                    inner(value, *is_nullable)
-                )
+            Kind::Map {
+                value,
+                is_nullable,
+                is_ordered,
+            } => {
+                let value = inner(value, *is_nullable);
+                if *is_ordered {
+                    format!("crate::open::Named<{value}>")
+                } else {
+                    format!("std::collections::BTreeMap<String, {value}>")
+                }
             }
             Kind::Named(at) => match self.names.get(at) {
                 Some((other, name)) if other == module => name.clone(),
