@@ -10,7 +10,10 @@ pub use vis_contract::sessions::{
     GoalAction as Control, GoalStatus as Status, GoalTransition as Transition,
     GoalTransitionActor as Actor, GoalTransitionReason as Reason,
 };
-use vis_contract::{sessions::SessionGoal, turns::TurnSettledStatus as TurnStatus};
+use vis_contract::{
+    sessions::{GoalEnd, SessionGoal},
+    turns::TurnSettledStatus as TurnStatus,
+};
 use vis_llm_providers::canonical::{Content, Message, MessageKind, Role, Usage};
 
 pub const RULES: &str = include_str!("../../../../contract/engine/prompts/goal-rules.txt");
@@ -312,16 +315,8 @@ impl Goal {
         .flatten()
     }
 
-    pub fn update_goal(&self, status: &str, now: u64) -> Result<Self, GoalError> {
-        let status = match status {
-            "complete" => Status::Complete,
-            "blocked" => Status::Blocked,
-            _ => {
-                return Err(GoalError(
-                    "Only complete or blocked may be declared by the model.".into(),
-                ));
-            }
-        };
+    /// The model gives the goal its last status.
+    pub fn update_goal(&self, end: GoalEnd, now: u64) -> Result<Self, GoalError> {
         let inactive = || {
             GoalError(
                 "No goal is active. Check goal_status in the session context; do not update stale work."
@@ -332,10 +327,9 @@ impl Goal {
             return Err(inactive());
         }
         // The new status is never Active, so it always changes.
-        let reason = if status == Status::Blocked {
-            Reason::ModelBlocked
-        } else {
-            Reason::ModelComplete
+        let (status, reason) = match end {
+            GoalEnd::Complete => (Status::Complete, Reason::ModelComplete),
+            GoalEnd::Blocked => (Status::Blocked, Reason::ModelBlocked),
         };
         self.set_status(status, now, reason).ok_or_else(inactive)
     }

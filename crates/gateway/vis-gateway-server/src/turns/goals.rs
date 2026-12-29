@@ -312,7 +312,7 @@ pub(super) async fn update(
     let changed = change(host, &sid, Some(&activation), |old, now| {
         let is_owned = |goal: &&Goal| goal.id == owner.id && goal.version == owner.version;
         let goal = old.filter(is_owned).ok_or_else(no_goal)?;
-        let next = goal.update_goal(status.wire(), now);
+        let next = goal.update_goal(status, now);
         next.map(Some)
             .map_err(|GoalError(message)| ApiError::new(400, "invalid-request", message))
     });

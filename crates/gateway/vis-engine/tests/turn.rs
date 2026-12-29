@@ -17,6 +17,7 @@ use vis_contract::{
     content::{Block, BlockConversationPhase},
     event::{Payload, TurnFile},
     runtime::OutsideCode,
+    sessions::GoalEnd,
     steps::{FaultDetail, StepRevision},
     turns::{TurnRequest, TurnSettledStatus as Status},
 };
@@ -1923,10 +1924,10 @@ fn a_store_error_at_the_child_claim_stops_the_run() {
 struct GoalFixture {
     started: vis_engine::goal::Goal,
     current: Lock<vis_engine::goal::Goal>,
-    declare: Option<&'static str>,
+    declare: Option<GoalEnd>,
 }
 impl GoalFixture {
-    fn new(budget: Option<u64>, declare: Option<&'static str>) -> Self {
+    fn new(budget: Option<u64>, declare: Option<GoalEnd>) -> Self {
         let goal = vis_engine::goal::Goal::replace(None, "g".into(), "Finish the task", budget, 1)
             .unwrap();
         Self {
@@ -1987,11 +1988,11 @@ impl Policy for GoalFixture {
 
 #[test]
 fn goal_progress_adds_continuation_and_completion_and_blocking_get_a_final_reply() {
-    for (name, status) in [
-        ("complete", vis_engine::goal::Status::Complete),
-        ("blocked", vis_engine::goal::Status::Blocked),
+    for (end, status) in [
+        (GoalEnd::Complete, vis_engine::goal::Status::Complete),
+        (GoalEnd::Blocked, vis_engine::goal::Status::Blocked),
     ] {
-        let goals = GoalFixture::new(None, Some(name));
+        let goals = GoalFixture::new(None, Some(end));
         let host = Scripted::new(vec![reply("One progress report"), reply("Final evidence")]);
         let result =
             terminal(run_ready(run_turn(host.ports(&goals), plan(), &Cancel::default())).unwrap());

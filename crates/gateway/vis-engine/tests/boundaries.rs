@@ -1,6 +1,7 @@
 use serde_json::json;
 use vis_contract::{
     nullable::Nullable,
+    sessions::GoalEnd,
     turns::{TurnRequest, TurnSettledStatus},
 };
 use vis_engine::{
@@ -46,7 +47,7 @@ fn goal_limit_applies_before_next_request_but_completion_allows_final_reply() {
         goal::halt(&started, Some(&limited)).unwrap().status,
         TurnSettledStatus::Completed
     );
-    let completed = accounted.update_goal("complete", 150).unwrap();
+    let completed = accounted.update_goal(GoalEnd::Complete, 150).unwrap();
     assert!(completed.check_budget(&started, 151).is_none());
     assert!(goal::halt(&started, Some(&completed)).is_none());
     assert!(completed.account_reply(&started, None, 152).is_none());
@@ -477,7 +478,7 @@ fn goal_history_tracks_transitions_across_reload_without_meter_ticks() {
     let paused = counted.control(goal::Control::Pause, 150).unwrap().unwrap();
     let loaded: Goal = serde_json::from_value(json!(paused)).unwrap();
     let active = loaded.resume_user(&loaded, 200).unwrap();
-    let blocked = active.update_goal("blocked", 300).unwrap();
+    let blocked = active.update_goal(GoalEnd::Blocked, 300).unwrap();
     let wire = json!(blocked);
     assert_eq!(wire["history"].as_array().map(Vec::len), Some(4));
     assert_eq!(wire["history"][1]["reason"], "pause_command");
@@ -494,7 +495,7 @@ fn goal_history_tracks_transitions_across_reload_without_meter_ticks() {
         Some((Status::Cleared, goal::Reason::GoalReplaced))
     );
     assert_schema("gateway", "session_goal", &json!(retired));
-    let done = active.update_goal("complete", 300).unwrap();
+    let done = active.update_goal(GoalEnd::Complete, 300).unwrap();
     assert_eq!(done.retire(400), done, "an ended goal keeps its end");
 }
 

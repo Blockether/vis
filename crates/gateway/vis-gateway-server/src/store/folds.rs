@@ -696,7 +696,7 @@ fn commit(
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
-    use vis_contract::context::Utilization;
+    use vis_contract::{context::Utilization, sessions::GoalEnd};
     use vis_engine::{driver::Run, transcript::text_message};
     use vis_llm_providers::canonical::Role;
     use vis_store::{IterationStore, SessionStore, TurnStore};
@@ -1080,7 +1080,7 @@ mod tests {
             for is_summary in [true, false] {
                 let (db, run, goal) = goal_session();
                 if !is_open {
-                    let done = goal.update_goal("complete", 2).unwrap();
+                    let done = goal.update_goal(GoalEnd::Complete, 2).unwrap();
                     let saved = db.session_compare_goal(&run.session_id, 1, &done.0, None);
                     assert!(saved.unwrap());
                 }
