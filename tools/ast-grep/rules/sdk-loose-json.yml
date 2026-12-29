@@ -1,5 +1,5 @@
 id: sdk-loose-json
-language: Python
+language: py
 severity: error
 message: This hides the type of the data. Name its type.
 note: |
@@ -15,7 +15,7 @@ rule:
     - kind: string_content
       regex: ^\w+\[.*\bAny\b.*\]
 files:
-  - crates/gateway/vis-python-runtime/sdk/src/**/*.py
-  - crates/gateway/vis-python-runtime/sdk/src/**/*.pyi
+  - crates/gateway/*/sdk/src/**/*.py
+  - crates/gateway/*/sdk/src/**/*.pyi
 ignores:
-  - crates/gateway/vis-python-runtime/sdk/src/blockether/vis/_wire.py
+  - crates/gateway/*/sdk/src/blockether/vis/_wire.py
