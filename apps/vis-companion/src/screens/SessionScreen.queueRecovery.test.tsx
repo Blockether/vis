@@ -180,7 +180,7 @@ describe('a queued turn after a failed request', () => {
       await act(async () => events.emit(attached('s1')));
       expect(readSession).toHaveBeenCalledTimes(2);
     }
-    // The Steer control, which shows the delivery mode, needs a running turn.
+    // The steer line, which shows the delivery mode, needs a running turn.
     act(() => events.emit({ type: 'turn.started', seq: 1, turn_id: 'live', request: 'Work' } as unknown as SseEvent));
     act(() =>
       events.emit({
@@ -192,12 +192,12 @@ describe('a queued turn after a failed request', () => {
       } as unknown as SseEvent),
     );
     await advance(150);
-    expect(screen.queryByRole('button', { name: 'Undo steering, queued message 1', hidden: true }) !== null).toBe(marks);
+    expect(screen.getByRole('slider', { hidden: true }).getAttribute('aria-valuenow')).toBe(marks ? '1' : '0');
 
     await act(async () => {
       staleRead.resolve();
     });
-    expect(screen.queryByRole('button', { name: 'Undo steering, queued message 1', hidden: true }) !== null).toBe(marks);
+    expect(screen.getByRole('slider', { hidden: true }).getAttribute('aria-valuenow')).toBe(marks ? '1' : '0');
     expect(screen.getByText('Next request')).toBeInTheDocument();
   });
 
@@ -217,7 +217,7 @@ describe('a queued turn after a failed request', () => {
     const lines = document.querySelectorAll('[data-paste-body] > :not(:has([data-slot]))');
     expect(Array.from(lines, (line) => line.textContent)).toEqual(['first', 'second']);
     act(() => events.emit({ ...row, type: 'turn.queued.updated', seq: 3, deliver: 'next_iteration' } as unknown as SseEvent));
-    expect(await screen.findByRole('button', { name: 'Undo steering, queued message 1' })).toBeVisible();
+    await waitFor(() => expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '1'));
     expect(screen.getByRole('button', chip)).toBeVisible();
   });
 
@@ -381,7 +381,8 @@ const other = { ...waiting, turnId: 'other', request: 'Other request', preview: 
 const last = { ...waiting, turnId: 'last', request: 'Last request', preview: 'Last request' };
 const queuedRow = (position: number) => {
   openQueue();
-  return screen.getAllByRole('listitem')[position - 1];
+  // The steer line stands between the messages of a running turn.
+  return screen.getAllByRole('listitem').filter((row) => !within(row).queryByRole('slider'))[position - 1];
 };
 
 describe('queue order', () => {
@@ -402,16 +403,47 @@ describe('queue order', () => {
     expect(moveQueuedTurn).not.toHaveBeenCalled();
 
     fireEvent.keyDown(text(2), { key: 'ArrowUp' });
-    expect(moveQueuedTurn).toHaveBeenLastCalledWith('s1', 'other', 1);
+    expect(moveQueuedTurn).toHaveBeenLastCalledWith('s1', 'other', 1, undefined);
     expect(queuedRow(1)).toHaveTextContent('Other request');
     await act(async () => firstMove.resolve());
     expect(queuedRow(1)).toHaveTextContent('Other request');
 
     fireEvent.keyDown(text(1), { key: 'ArrowDown' });
-    expect(moveQueuedTurn).toHaveBeenLastCalledWith('s1', 'other', 2);
+    expect(moveQueuedTurn).toHaveBeenLastCalledWith('s1', 'other', 2, undefined);
     expect(queuedRow(2)).toHaveTextContent('Other request');
     expect(await screen.findByText('The turn is no longer queued.')).toBeVisible();
     expect(queuedRow(1)).toHaveTextContent('Other request');
+  });
+
+  // User request: the messages above the pulled line go into the running turn together.
+  it('steers the messages above the line, all of them in one request, and takes a refusal back', async () => {
+    const events = subscriptionHub();
+    const markQueuedTurn = vi.fn().mockResolvedValue(undefined);
+    const sendQueueNow = vi.fn().mockRejectedValueOnce(new Error('The turn has ended.')).mockResolvedValue(undefined);
+    await act(async () => {
+      renderSessionScreen({
+        client: { cachedQueuedTurns: () => [waiting, other], markQueuedTurn, sendQueueNow },
+        subscriptions: events,
+      });
+    });
+    act(() => events.emit(attached('s1', { seq: 1, turn: attachedTurn('live', [], { request: 'Work' }) })));
+    await showQueue();
+    await screen.findByRole('slider');
+    const line = () => screen.getByRole('slider');
+    const pull = (key: string) => act(async () => { fireEvent.keyDown(line(), { key }); });
+    await pull('ArrowDown');
+    expect(markQueuedTurn.mock.calls).toEqual([['s1', waiting.turnId, 'next_iteration']]);
+    expect(line()).toHaveAttribute('aria-valuenow', '1');
+    await pull('ArrowDown');
+    expect(sendQueueNow).toHaveBeenCalledOnce();
+    expect(await screen.findByText('The turn has ended.')).toBeVisible();
+    expect(line()).toHaveAttribute('aria-valuenow', '1');
+    await pull('ArrowDown');
+    expect(line()).toHaveAttribute('aria-valuenow', '2');
+    expect(markQueuedTurn).toHaveBeenCalledOnce();
+    await pull('ArrowUp');
+    expect(markQueuedTurn).toHaveBeenLastCalledWith('s1', other.turnId, 'turn_end');
+    expect(line()).toHaveAttribute('aria-valuenow', '1');
   });
 
   it('explains a rejected edit hold beside the queue and lets the user retry', async () => {
@@ -578,7 +610,7 @@ describe('queue order', () => {
       });
     });
     fireEvent.keyDown(text(3), { key: 'ArrowUp' });
-    expect(moveQueuedTurn).toHaveBeenCalledWith('s1', 'last', 2);
+    expect(moveQueuedTurn).toHaveBeenCalledWith('s1', 'last', 2, undefined);
     expect(queuedRow(2)).toHaveTextContent('Last request');
     // A second tap waits for the first reply.
     fireEvent.keyDown(text(2), { key: 'ArrowUp' });
@@ -627,10 +659,10 @@ describe('queue order', () => {
     act(() =>
       events.emit({ type: 'turn.started', seq: 1, turn_id: 'waiting', request: 'Next request', is_queued: true } as unknown as SseEvent),
     );
-    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /Edit queued message/ })).toHaveLength(2));
     expect(queuedRow(1)).toHaveTextContent('Last request');
     await act(async () => reply.resolve());
-    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /Edit queued message/ })).toHaveLength(2);
     expect(queuedRow(1)).toHaveTextContent('Last request');
     expect(queuedRow(2)).toHaveTextContent('Other request');
   });

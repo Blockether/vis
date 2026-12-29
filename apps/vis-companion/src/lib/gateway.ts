@@ -7321,12 +7321,12 @@ export class GatewayClient {
     return queuedTurnFromWire(result);
   }
 
-  /** Move a queued turn to a 1-based place in the session queue. */
-  moveQueuedTurn(sid: string, tid: string, queuePosition: number): Promise<unknown> {
+  /** Move a queued turn to a 1-based place in the session queue, with its new delivery mode if that changes too. */
+  moveQueuedTurn(sid: string, tid: string, queuePosition: number, deliver?: TurnQueuedPayload['deliver']): Promise<unknown> {
     return this.request(
       'PATCH',
       `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}`,
-      { queue_position: queuePosition },
+      { queue_position: queuePosition, deliver },
     );
   }
 

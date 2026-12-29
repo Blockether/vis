@@ -26,13 +26,15 @@ function swallowClick() {
   window.addEventListener('pointerdown', () => controller.abort(), options);
 }
 
-function startDrag({ event, list, from, count, held, onStop, onDrop }: {
+function startDrag({ event, list, from, count, held, isLine, onStop, onDrop }: {
   event: PointerEvent<HTMLElement>;
   list: HTMLElement;
   from: number;
   count: number;
   /** A touch must rest before it lifts the row. A quick swipe stays with the scroller. */
   held: boolean;
+  /** A line between the rows follows the pointer, and the rows it passes make place for it. */
+  isLine: boolean;
   onStop: () => void;
   onDrop: (to: number) => void;
 }): (() => void) | null {
@@ -57,11 +59,21 @@ function startDrag({ event, list, from, count, held, onStop, onDrop }: {
     to = gap > from ? gap - 1 : gap;
     clearLine();
     if (to === from) return;
+    if (isLine) {
+      const passed = to > from ? [from + 1, to + 1] : [to, from];
+      const way = boxes.slice(...passed).reduce((sum, box) => sum + box.height, 0);
+      rows.slice(...passed).forEach(row => { row.style.translate = `0 ${to > from ? -boxes[from].height : boxes[from].height}px`; });
+      rows[from].style.translate = `0 ${to > from ? way : -way}px`;
+      return;
+    }
     if (gap < rows.length) rows[gap].dataset.drop = 'before';
     else rows[gap - 1].dataset.drop = 'after';
   }
   function clearLine() {
-    rows.forEach(row => { delete row.dataset.drop; });
+    rows.forEach(row => {
+      delete row.dataset.drop;
+      row.style.translate = '';
+    });
   }
   function tick() {
     frame = 0;
@@ -134,7 +146,7 @@ export function useListReorder(
   move: (from: number, to: number) => void,
   disabled = false,
 ) {
-  useListMotion(container, keys);
+  const skipMotion = useListMotion(container, keys);
   const cancel = useRef<(() => void) | null>(null);
   const order = JSON.stringify(keys);
   // A remote reorder or removal invalidates both the geometry and the target.
@@ -151,20 +163,23 @@ export function useListReorder(
   }, [container, order, disabled]);
 
   return {
-    /** Pointer props of the whole row. */
-    row: (from: number) => ({
+    /** Pointer props of the whole row. A line between the rows needs no held touch. */
+    row: (from: number, isLine = false) => ({
       onPointerDown(event: PointerEvent<HTMLElement>) {
         const list = container.current;
         const target = event.target as Element;
         if (!list || disabled || keys.length < 2 || event.button !== 0 || cancel.current) return;
         // React also sends events from a popover that a chip in the row opened.
         if (!event.currentTarget.contains(target) || target.closest('[data-reorder-ignore]')) return;
-        const held = event.pointerType !== 'mouse';
+        const held = !isLine && event.pointerType !== 'mouse';
         if (held) holdPageSelection(event);
         cancel.current = startDrag({
-          event, list, from, held, count: keys.length,
+          event, list, from, held, isLine, count: keys.length,
           onStop: () => { cancel.current = null; },
-          onDrop: to => move(from, to),
+          onDrop: to => {
+            if (isLine) skipMotion();
+            move(from, to);
+          },
         });
       },
     }),

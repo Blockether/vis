@@ -46,7 +46,8 @@ function mountFooter(state: string) {
       },
       markQueuedTurn: async (_sid: string, id: string, deliver: TurnQueuedPayload['deliver']) => mark(id, deliver),
       sendQueueNow: async () => turns.forEach(row => mark(row.turnId, 'next_iteration')),
-      moveQueuedTurn: async (_sid: string, id: string, position: number) => {
+      moveQueuedTurn: async (_sid: string, id: string, position: number, deliver?: TurnQueuedPayload['deliver']) => {
+        if (deliver) mark(id, deliver);
         const row = turns.find(item => item.turnId === id);
         if (!row) return;
         turns = turns.filter(item => item !== row);

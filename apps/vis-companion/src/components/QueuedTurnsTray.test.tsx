@@ -10,9 +10,9 @@ import { QueuedTurnsTray } from './QueuedTurnsTray';
 afterEach(cleanup);
 
 /** The footer owns the fold. */
-function Tray(props: Omit<ComponentProps<typeof QueuedTurnsTray>, 'open' | 'onOpenChange' | 'listId'>) {
+function Tray(props: Omit<ComponentProps<typeof QueuedTurnsTray>, 'open' | 'onOpenChange' | 'listId' | 'onSteer'> & Partial<Pick<ComponentProps<typeof QueuedTurnsTray>, 'onSteer'>>) {
   const [open, setOpen] = useState(false);
-  return <QueuedTurnsTray {...props} open={open} onOpenChange={setOpen} listId="queue" />;
+  return <QueuedTurnsTray onSteer={vi.fn()} {...props} open={open} onOpenChange={setOpen} listId="queue" />;
 }
 
 /** The tray starts folded, so a test of its rows opens it first. */
@@ -86,7 +86,7 @@ describe('queued turns tray', () => {
   // User decision: the running line has the toggle, so the folded queue adds no row.
   it('draws only its open list when the running line holds the toggle', () => {
     const tray = (open: boolean, rows: QueuedTurn[]) => <QueuedTurnsTray client={gateway()} sid="s" queued={rows}
-      open={open} onOpenChange={vi.fn()} listId="queue" inPhaseLine
+      open={open} onOpenChange={vi.fn()} onSteer={vi.fn()} listId="queue" inPhaseLine
       running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />;
     const view = mount(tray(false, queued));
     expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
@@ -96,8 +96,6 @@ describe('queued turns tray', () => {
     expect(screen.getByRole('region', { name: 'Queued messages' })).toBeVisible();
     expect(screen.queryByText('Queued')).toBeNull();
     view.rerender(tray(true, [queued[0], second]));
-    // User decision: the running line holds Steer all, so the list has no row for it.
-    expect(screen.queryByRole('button', { name: 'Steer all' })).toBeNull();
     // User decision: a row shows the message only, with no number.
     expect(screen.getAllByRole('listitem').map(item => item.textContent)).not.toContainEqual(expect.stringMatching(/^\d/));
   });
@@ -111,7 +109,7 @@ describe('queued turns tray', () => {
       .mockReturnValue(new DOMRect(0, window.innerHeight - 100, 320, 200));
     try {
       const tray = (open: boolean) => <QueuedTurnsTray client={gateway()} sid="s" queued={queued}
-        open={open} onOpenChange={vi.fn()} listId="queue" inPhaseLine
+        open={open} onOpenChange={vi.fn()} onSteer={vi.fn()} listId="queue" inPhaseLine
         running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />;
       const view = mount(tray(false));
       view.rerender(tray(true));
@@ -128,7 +126,7 @@ describe('queued turns tray', () => {
   it('shows no grip and reorders with the arrow keys', () => {
     const onMove = vi.fn();
     render(<Tray client={gateway()} sid="s" queued={[queued[0], second]}
-      running paused={null} onMove={onMove} onEdit={noEdit} onError={vi.fn()} />);
+      running={false} paused={null} onMove={onMove} onEdit={noEdit} onError={vi.fn()} />);
     expect(screen.queryByRole('button', { name: /Reorder/ })).toBeNull();
     const text = screen.getByRole('button', { name: 'Edit queued message 1' });
     fireEvent.keyDown(text, { key: 'ArrowUp' });
@@ -140,7 +138,7 @@ describe('queued turns tray', () => {
   it('keeps the focus on the message that an arrow key moved', () => {
     const tray = (rows: QueuedTurn[], moving: boolean) => (
       <Tray client={gateway()} sid="s" queued={rows} moving={moving}
-        running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />
+        running={false} paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />
     );
     const { rerender } = render(tray([queued[0], second], false));
     const text = screen.getByRole('button', { name: 'Edit queued message 1' });
@@ -156,7 +154,7 @@ describe('queued turns tray', () => {
   it.each(['pointerCancel', 'pointerUp'] as const)('commits a drag only on release: %s', end => {
     const onMove = vi.fn();
     render(<Tray client={gateway()} sid="s" queued={[queued[0], second]}
-      running paused={null} onMove={onMove} onEdit={noEdit} onError={vi.fn()} />);
+      running={false} paused={null} onMove={onMove} onEdit={noEdit} onError={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'Queued' }).querySelector('svg')).toHaveClass('lucide-list-plus');
     const rows = screen.getAllByRole('listitem');
     rows.forEach((row, i) => {
@@ -175,7 +173,7 @@ describe('queued turns tray', () => {
       const onMove = vi.fn();
       const onEdit = vi.fn(noEdit);
       render(<Tray client={gateway()} sid="s" queued={[queued[0], second]}
-        running paused={null} onMove={onMove} onEdit={onEdit} onError={vi.fn()} />);
+        running={false} paused={null} onMove={onMove} onEdit={onEdit} onError={vi.fn()} />);
       const rows = screen.getAllByRole('listitem');
       rows.forEach((row, i) => {
         vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, i * 36, 320, 36));
@@ -414,40 +412,25 @@ describe('queued turns tray', () => {
   });
 });
 
-describe('steer now', () => {
-  it('marks one row through the gateway and keeps the row until the mirror arrives', async () => {
-    const client = gateway();
-    render(
-      <Tray
-        client={client}
-        sid="session-1"
-        onMove={() => {}}
-        onEdit={noEdit}
-        queued={[queued[0], second]}
-        paused={null}
-        running
-        onError={() => {}}
-      />,
-    );
-
-    const send = screen.getByRole('button', { name: 'Steer, queued message 2' });
-    // The label names the press, so the button is no aria-pressed toggle.
-    expect(send).not.toHaveAttribute('aria-pressed');
-    // User decision: icons only, in the columns of Stop and Send, so the message gets the width.
-    expect(send).toHaveTextContent('');
-    expect(send).toHaveAttribute('title', expect.stringContaining('Steer'));
-    expect(send).toHaveClass('text-accent-ink');
-    expect(send.querySelector('svg')).toHaveClass('lucide-corner-down-right');
-    fireEvent.click(send);
-    expect(client.markQueuedTurn).toHaveBeenCalledTimes(1);
-    expect(client.markQueuedTurn).toHaveBeenCalledWith('session-1', 'turn-3', 'next_iteration');
-    // Busy, not rewritten: the gateway's `turn.queued.updated` paints the mark.
-    expect(screen.getByText('Summarize the failed checks')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Steer, queued message 1' })).toBeEnabled();
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Steer, queued message 2' })).toBeEnabled(),
-    );
-  });
+// User decision: one line to pull in place of an arrow on each message.
+describe('the steer line', () => {
+  const third: QueuedTurn = { ...second, turnId: 'turn-4', request: 'Update the docs', preview: 'Update the docs' };
+  const setup = (rows: QueuedTurn[], running = true) => {
+    const onMove = vi.fn();
+    const onSteer = vi.fn();
+    render(<Tray client={gateway()} sid="s" queued={rows} running={running} paused={null}
+      onMove={onMove} onSteer={onSteer} onEdit={noEdit} onError={vi.fn()} />);
+    const items = screen.getAllByRole('listitem');
+    items.forEach((item, i) => vi.spyOn(item, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, i * 30, 320, 30)));
+    const drag = (from: number, clientY: number, pointerType = 'mouse') => {
+      const pointer = { pointerType, pointerId: 7, button: 0, clientX: 40 };
+      fireEvent.pointerDown(items[from], { ...pointer, clientY: from * 30 + 15 });
+      fireEvent.pointerMove(items[from], { ...pointer, clientY });
+      fireEvent.pointerUp(items[from], { ...pointer, clientY });
+    };
+    return { onMove, onSteer, items, drag };
+  };
+  const marked = (row: QueuedTurn): QueuedTurn => ({ ...row, deliver: 'next_iteration' });
 
   // User report: the messages were smaller than the Team and Queued labels.
   it('sets the message at the size of the footer labels', () => {
@@ -456,150 +439,70 @@ describe('steer now', () => {
     expect(screen.getByRole('button', { name: 'Edit queued message 1' }).parentElement).toHaveClass('type-trace-copy');
   });
 
-  it('shows a marked row and unmarks it on the second press', () => {
-    const client = gateway();
-    render(
-      <Tray
-        client={client}
-        sid="session-1"
-        onMove={() => {}}
-        onEdit={noEdit}
-        queued={[queued[0], { ...second, deliver: 'next_iteration' }]}
-        paused={null}
-        running
-        onError={() => {}}
-      />,
-    );
-
-    // User decision: the green check alone marks the row.
-    expect(screen.queryByText('Next step')).toBeNull();
-    // User report: a marked row still said Send it now. Its button now names the undo.
-    const unsend = screen.getByRole('button', { name: 'Undo steering, queued message 2' });
-    expect(unsend).toHaveClass('text-ok-ink');
-    expect(unsend.querySelector('svg')).toHaveClass('lucide-check');
-    fireEvent.click(unsend);
-    expect(client.markQueuedTurn).toHaveBeenCalledWith('session-1', 'turn-3', 'turn_end');
+  it.each(['mouse', 'touch'])('steers the messages above it in one call: %s', (pointerType) => {
+    const { onSteer, onMove, items, drag } = setup([queued[0], second, third]);
+    expect(items[0]).toHaveTextContent('Pull down to steer');
+    expect(screen.queryByRole('button', { name: /steer/i })).toBeNull();
+    drag(0, 80, pointerType);
+    expect(onSteer).toHaveBeenCalledExactlyOnceWith(['turn-2', 'turn-3']);
+    expect(onMove).not.toHaveBeenCalled();
+    items.forEach(item => expect(item.style.translate).toBe(''));
   });
 
-  it('marks the whole queue from the header and disables it once all rows are marked', async () => {
-    const client = gateway({ sendQueueNow: vi.fn().mockRejectedValue(new Error('gateway away')) });
-    const onError = vi.fn();
-    const { rerender } = render(
-      <Tray
-        client={client}
-        sid="session-1"
-        onMove={() => {}}
-        onEdit={noEdit}
-        queued={[queued[0], second]}
-        paused={null}
-        running
-        onError={onError}
-      />,
-    );
-
-    const all = screen.getByRole('button', { name: 'Steer all' });
-    // User decision: an icon, as on the rows.
-    expect(all).toHaveTextContent('');
-    expect(all.querySelector('svg')).toHaveClass('lucide-corner-down-right');
-    fireEvent.click(all);
-    expect(client.sendQueueNow).toHaveBeenCalledWith('session-1');
-    await waitFor(() => expect(onError).toHaveBeenCalledWith('gateway away'));
-
-    rerender(
-      <Tray
-        client={client}
-        sid="session-1"
-        onMove={() => {}}
-        onEdit={noEdit}
-        queued={[
-          { ...queued[0], deliver: 'next_iteration' },
-          { ...second, deliver: 'next_iteration' },
-        ]}
-        paused={null}
-        running
-        onError={onError}
-      />,
-    );
-    expect(screen.getByRole('button', { name: 'Steer all' })).toBeDisabled();
+  it('follows the pointer while it is pulled', async () => {
+    const { items } = setup([queued[0], second]);
+    const pointer = { pointerType: 'mouse', pointerId: 7, button: 0, clientX: 40 };
+    fireEvent.pointerDown(items[0], { ...pointer, clientY: 15 });
+    fireEvent.pointerMove(items[0], { ...pointer, clientY: 50 });
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    expect(items.map(item => item.style.translate)).toEqual(['0px 30px', '0px -30px', '']);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(items.map(item => item.style.translate)).toEqual(['', '', '']);
   });
 
-  it('offers no controls without a running turn and none on command rows', () => {
-    const client = gateway();
-    const { rerender } = render(
-      <Tray
-        client={client}
-        sid="session-1"
-        onMove={() => {}}
-        onEdit={noEdit}
-        queued={[queued[0], second]}
-        paused={null}
-        running={false}
-        onError={() => {}}
-      />,
-    );
-
-    expect(screen.queryByRole('button', { name: /Steer/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('separator')).toBeNull();
-
-    rerender(
-      <Tray
-        client={client}
-        sid="session-1"
-        onMove={() => {}}
-        onEdit={noEdit}
-        queued={[
-          { ...second, turnId: 'cmd-1', request: '/compact', preview: '/compact' },
-          { ...second, turnId: 'cmd-2', request: '!git status', preview: '!git status' },
-        ]}
-        paused={null}
-        running
-        onError={() => {}}
-      />,
-    );
-    expect(screen.queryByRole('button', { name: /^Send/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /Delete queued message/ })).toHaveLength(2);
-
-    rerender(
-      <Tray
-        client={client}
-        sid="session-1"
-        onMove={() => {}}
-        onEdit={noEdit}
-        queued={[{ ...second, turnId: 'cmd-1', request: '/compact', preview: '/compact' }, second]}
-        paused={null}
-        running
-        onError={() => {}}
-      />,
-    );
-    expect(
-      screen.queryByRole('button', { name: 'Steer, queued message 1' }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Steer, queued message 2' })).toBeEnabled();
-    // One markable row: its own button is enough, the header offers no Send all.
-    expect(
-      screen.queryByRole('button', { name: 'Steer all' }),
-    ).not.toBeInTheDocument();
+  it('moves with the arrow keys', () => {
+    const { onSteer } = setup([marked(queued[0]), second]);
+    const line = screen.getByRole('slider');
+    expect(line).toHaveAttribute('aria-valuenow', '1');
+    fireEvent.keyDown(line, { key: 'ArrowDown' });
+    fireEvent.keyDown(line, { key: 'ArrowUp' });
+    expect(onSteer.mock.calls).toEqual([[['turn-2', 'turn-3']], [[]]]);
   });
 
-  // Regression, user report: one queued message showed "Steer all" next to its own
-  // row button. The header button starts at two markable rows.
-  it('offers no header button for a single queued message', () => {
-    render(
-      <Tray
-        client={gateway()}
-        sid="session-1"
-        onMove={() => {}}
-        onEdit={noEdit}
-        queued={[queued[0]]}
-        paused={null}
-        running
-        onError={() => {}}
-      />,
-    );
+  it('puts the steered messages first, also when they stand later in the shared queue', () => {
+    const { items } = setup([queued[0], second, marked(third)]);
+    expect(items.map(item => item.textContent)).toEqual([third.preview, 'Steer above, after the turn below', queued[0].preview, second.preview]);
+  });
 
-    expect(screen.getByRole('button', { name: 'Steer, queued message 1' })).toBeEnabled();
-    expect(
-      screen.queryByRole('button', { name: 'Steer all' }),
-    ).not.toBeInTheDocument();
+  it('changes the order below the line without steering', () => {
+    const { onMove, onSteer, drag } = setup([queued[0], second, third]);
+    drag(3, 35);
+    expect(onMove).toHaveBeenCalledExactlyOnceWith(third, 1);
+    expect(onSteer).not.toHaveBeenCalled();
+  });
+
+  it('steers a message dragged over the line, and takes it back', () => {
+    const first = setup([marked(queued[0]), second, third]);
+    first.drag(3, 2);
+    expect(first.onMove).toHaveBeenCalledExactlyOnceWith(third, 1, 'next_iteration');
+    cleanup();
+    const back = setup([marked(queued[0]), marked(second), third]);
+    back.drag(0, 118);
+    expect(back.onMove).toHaveBeenCalledExactlyOnceWith(marked(queued[0]), 3, 'turn_end');
+  });
+
+  it('keeps commands under the line and needs a running turn', () => {
+    const command = { ...second, turnId: 'cmd', request: '/compact', preview: '/compact' };
+    const { onMove, onSteer, drag } = setup([command, third]);
+    drag(0, 85);
+    expect(onSteer).toHaveBeenCalledExactlyOnceWith(['turn-4']);
+    drag(1, 2);
+    expect(onMove).not.toHaveBeenCalled();
+    cleanup();
+    setup([command]);
+    expect(screen.queryByRole('slider')).toBeNull();
+    cleanup();
+    setup([queued[0], second], false);
+    expect(screen.queryByRole('slider')).toBeNull();
   });
 });

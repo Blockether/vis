@@ -191,25 +191,22 @@ To turn a heading, list item or quote back into plain text, press **Backspace** 
 
 Press **Enter** to start a turn or add the message to the bottom of the queue under progress. The oldest runs next. Resume the queue after a failed turn. Edits keep their place, and the order is shared across clients and saved across gateway restarts.
 
-While a turn runs, the queue icon and the count in the running line open the queue.
+While a turn runs, **Queued** in the running line opens the queue.
 
 | Action | Desktop or phone |
 |---|---|
-| Select a row | Use the row controls. |
-| Move it | **Move up** or **Move down** |
-| Edit it in the composer | Pencil |
+| Move it | Drag the row. On a phone, hold it first. On a keyboard, select its text and press **↑** or **↓**. |
+| Edit it | Select its text. |
 | Remove it | Bin |
 
 ### Send a queued message now
 
-| Where | Whole queue | One row |
-|---|---|---|
-| Desktop or phone | **Steer all** arrow beside the count, while the queue is open | **Steer** arrow |
+Open the queue and pull the line **Pull down to steer**. The messages above the line go into the running turn at its next step. The messages below it wait for the end of the turn. You can also drag one message over the line. On a keyboard, select the line and press **↑** or **↓**, or press **C-x q s** for the whole queue.
 
 To skip the queue with a new message, hold the send button on a phone or press **Ctrl+Enter** or
 **⌘Enter** on a keyboard.
 
-A green check marks a sent row. Choose it to make the message wait for the next turn. The running turn reads marked messages and images in queue order at its next step. Vis shows them under **You**, with **(from queue)** and the time that they reached the turn at the right. The message has a light tint. Images survive app reloads.
+To make a message wait again, move the line up before the next step. The running turn reads the messages and images above the line in queue order at its next step. Vis shows them under **You**, with **(from queue)** and the time that they reached the turn at the right. The message has a light tint. Images survive app reloads.
 
 If the running turn ends first, sent messages start their own turns before the remaining queue. Commands starting with `/` or `!` stay queued for separate turns.
 

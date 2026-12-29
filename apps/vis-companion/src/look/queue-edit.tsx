@@ -35,7 +35,7 @@ export function QueueEditScene({ ready, state }: { ready: () => void; state: str
       <div className="mb-(--layout-touch) text-dialog-hint">∴　Vis is working...　 I13 | 1m 51s</div>
       <QueuedTurnsTray client={client} sid="s" queued={[item]} running paused={null}
         open onOpenChange={noop} listId="queue"
-        onEdit={async () => {}} onMove={noop} onError={noop} />
+        onEdit={async () => {}} onMove={noop} onSteer={() => {}} onError={noop} />
       <div className="flex items-center icon-row border border-field-edge bg-input p-(--layout-xs)">
         <Button variant="ghost" size="icon" aria-label="Add attachment"><PlusIcon className="size-4" /></Button>
         <Button variant="ghost" size="icon" aria-label="Record audio"><MicIcon className="size-4" /></Button>

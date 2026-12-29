@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils';
 import { AgentDock, TeamPhase } from '../../components/AgentDock';
 import { TurnPhaseLine } from '../../components/ChatContent';
 import { QueueEditDialog } from '../../components/QueueEditDialog';
-import { QueuedTurnsTray, QueueToggle, SteerAll } from '../../components/QueuedTurnsTray';
+import { QueuedTurnsTray, QueueToggle } from '../../components/QueuedTurnsTray';
 import { SessionArchivedBar } from '../../components/SessionArchived';
 import { ArrowDownIcon } from '../../components/icons';
 import { keepKeyboardInside } from '../../lib/keyboard';
@@ -55,7 +55,7 @@ function PhaseAndQueue({ model, joined }: { model: SessionViewModel; joined: boo
   const { setError } = model.sessionNotices;
   const { running, runningTurn } = model.turnState;
   const { queueMove, visibleQueue, queuePaused } = model.turnQueue;
-  const { editQueued, moveQueued } = model.queuedDrafts;
+  const { editQueued, moveQueued, steerQueued } = model.queuedDrafts;
   // The fold belongs to one session: another session starts folded.
   const [openQueue, setOpenQueue] = useState<string | null>(null);
   const fold = {
@@ -74,12 +74,7 @@ function PhaseAndQueue({ model, joined }: { model: SessionViewModel; joined: boo
   return (
     // The draft keeps the keyboard until the editor of a queued message takes it over.
     <div ref={root} className="contents" onMouseDown={keepKeyboardInside}>
-      <PhaseStatus model={model} joined={joined} queue={inPhaseLine && (
-        <>
-          <SteerAll {...rows} isShown={fold.open} className="mr-(--layout-xs)" />
-          <QueueToggle count={queued.length} {...fold} />
-        </>
-      )} />
+      <PhaseStatus model={model} joined={joined} queue={inPhaseLine && <QueueToggle count={queued.length} {...fold} />} />
       <QueuedTurnsTray
         key={sid}
         {...rows}
@@ -87,6 +82,7 @@ function PhaseAndQueue({ model, joined }: { model: SessionViewModel; joined: boo
         paused={queuePaused}
         moving={queueMove !== null}
         onMove={moveQueued}
+        onSteer={steerQueued}
         onEdit={editQueued}
         inPhaseLine={inPhaseLine}
       />

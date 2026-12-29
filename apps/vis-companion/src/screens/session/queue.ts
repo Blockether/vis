@@ -4,7 +4,7 @@ import { hasAttachmentBytes, pendingFromGateway, type PendingAttachment } from '
 import { restoreImageReferences } from '../../lib/composer-images';
 import { draftHoldsSend } from '../../lib/draft-messages';
 import {
-  mergeQueueBacklog, reorderQueuedTurns, type QueueDelta, type QueueOrderDelta,
+  isCommandRequest, mergeQueueBacklog, reorderQueuedTurns, type QueueDelta, type QueueOrderDelta,
 } from '../../lib/gateway';
 import type { ComposerPaste } from '../../lib/paste';
 import type { PromptRecall } from '../../lib/prompt-history';
@@ -13,6 +13,15 @@ import type { GatewayAttachment, QueuedTurn, HeldAttachment } from '../../lib/ty
 import { randomUuid } from '../../lib/uuid';
 import type { SessionParts } from './model';
 import { turnHasStarted } from './turn-data';
+
+type Delivery = NonNullable<QueuedTurn['deliver']>;
+
+/** A change of the queue that the gateway did not confirm yet: the order, and the new delivery of some rows. */
+type QueueMove = { order: string[]; preview: boolean; deliver?: Readonly<Record<string, Delivery>> };
+
+function deliverQueued(rows: QueuedTurn[], deliver: QueueMove['deliver']): QueuedTurn[] {
+  return deliver ? rows.map((row) => (deliver[row.turnId] ? { ...row, deliver: deliver[row.turnId] } : row)) : rows;
+}
 
 /** Decide queue ownership from the returned turn status, never lagging local state. */
 /** The stand-ins that no row of the queue answers yet; the same array when none ended. */
@@ -41,12 +50,12 @@ export function useTurnQueue({
   const queueDeltasRef = useRef(new Map<string, QueueDelta>());
   const queueOrderRef = useRef<QueueOrderDelta | null>(null);
   // Preview a move without changing the order used to recover from a refusal.
-  const [queueMove, setQueueMove] = useState<{ order: string[]; preview: boolean } | null>(null);
+  const [queueMove, setQueueMove] = useState<QueueMove | null>(null);
   // A queued send clears the composer at once, but the gateway names the row later. Its
   // stand-in keeps the tray in place meanwhile, so the transcript does not slide down and back.
   const [sendingQueued, setSendingQueued] = useState<QueuedTurn[]>([]);
   const sendingQueuedCountRef = useRef(0);
-  const orderedQueue = queueMove?.preview ? reorderQueuedTurns(queued, queueMove.order) : queued;
+  const orderedQueue = deliverQueued(queueMove?.preview ? reorderQueuedTurns(queued, queueMove.order) : queued, queueMove?.deliver);
   const visibleQueue = sendingQueued.length ? [...orderedQueue, ...sendingQueued] : orderedQueue;
   // A row the gateway shows, by a frame or a read, ends its stand-in for good: by id once
   // the reply named it, else the first unnamed stand-in with the same text.
@@ -126,7 +135,7 @@ export function useQueuedDrafts({
   draft: { composerRef, attachmentsRef, imageCounterRef, setPrompt },
   sessionNotices: { setError },
   turnState: { turnsRef },
-  turnQueue: { queued, queueOrderRef, queueMove, setQueueMove, noteQueueOrder },
+  turnQueue: { queued, setQueued, queueOrderRef, queueMove, setQueueMove, noteQueueOrder },
   completionState: { recallHistory, promptRecallRef, recallDraftRef },
   draftAttachments: { intakeGenerationRef, setAttachments, setPastes },
 }: Pick<SessionParts,
@@ -311,18 +320,17 @@ export function useQueuedDrafts({
       if (visit === intakeGenerationRef.current) editing.current = false;
     });
   };
-  const moveQueued = (item: QueuedTurn, position: number) => {
+  // Show the new order and delivery at once. A refusal takes them back.
+  const arrangeQueued = (order: string[], deliver: QueueMove['deliver'], send: () => Promise<unknown>) => {
     if (queueMove) return;
     const visit = intakeGenerationRef.current;
     const previous = queueOrderRef.current;
-    const order = queued.filter((row) => row.turnId !== item.turnId).map((row) => row.turnId);
-    order.splice(position - 1, 0, item.turnId);
-    setQueueMove({ order, preview: true });
-    void client.moveQueuedTurn(sid, item.turnId, position)
+    setQueueMove({ order, preview: true, deliver });
+    void send()
       .then(() => {
-        if (visit === intakeGenerationRef.current && queueOrderRef.current === previous) {
-          noteQueueOrder(order);
-        }
+        if (visit !== intakeGenerationRef.current) return;
+        if (queueOrderRef.current === previous) noteQueueOrder(order);
+        setQueued((rows) => deliverQueued(rows, deliver));
       })
       .catch((cause: unknown) => {
         if (visit === intakeGenerationRef.current) setError((cause as Error).message);
@@ -330,6 +338,27 @@ export function useQueuedDrafts({
       .finally(() => {
         if (visit === intakeGenerationRef.current) setQueueMove(null);
       });
+  };
+  const moveQueued = (item: QueuedTurn, position: number, deliver?: Delivery) => {
+    const order = queued.filter((row) => row.turnId !== item.turnId).map((row) => row.turnId);
+    order.splice(position - 1, 0, item.turnId);
+    arrangeQueued(order, deliver && { [item.turnId]: deliver },
+      () => client.moveQueuedTurn(sid, item.turnId, position, deliver));
+  };
+  /** Send exactly these messages into the running turn at its next step. The others wait for its end. */
+  const steerQueued = (ids: readonly string[]) => {
+    const plain = queued.filter((row) => !isCommandRequest(row.request));
+    const deliver: Record<string, Delivery> = {};
+    for (const row of plain) {
+      const next = ids.includes(row.turnId) ? 'next_iteration' : 'turn_end';
+      if (next !== (row.deliver ?? 'turn_end')) deliver[row.turnId] = next;
+    }
+    const changes = Object.entries(deliver);
+    if (!changes.length) return;
+    // The gateway marks the whole queue in one step, so no message can miss the others.
+    arrangeQueued(queued.map((row) => row.turnId), deliver, () => plain.every((row) => ids.includes(row.turnId))
+      ? client.sendQueueNow(sid)
+      : Promise.all(changes.map(([id, next]) => client.markQueuedTurn(sid, id, next))));
   };
   // The bytes are kept on the CLIENT, not in this screen: leaving the session
   // unmounts `SessionScreen`, and a running turn whose images lived only in screen
@@ -340,6 +369,6 @@ export function useQueuedDrafts({
 
   return {
     authoredQueueRef, rememberQueued, restoreComposerImages, recallAttachments, restoreCancelledQueued,
-    landedRef, noteLanded, queueEdit, setQueueEdit, editQueued, moveQueued, rememberSent,
+    landedRef, noteLanded, queueEdit, setQueueEdit, editQueued, moveQueued, steerQueued, rememberSent,
   };
 }

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { type ComponentProps, useRef, useState } from 'react';
 
 import type { GatewayClient } from '../lib/gateway';
 import { GatewayError, isCommandRequest } from '../lib/gateway';
@@ -7,11 +7,11 @@ import { hasPasteFence } from '../lib/paste';
 import { useCommands } from '../lib/command-registry';
 import type { QueuePausedMarker } from '../lib/wire.generated';
 import type { QueuedTurn } from '../lib/types';
-import { CornerDownRight, ListPlus } from 'lucide-react';
+import { ListPlus } from 'lucide-react';
 import { reorderRowClass, useListReorder } from '../lib/use-list-reorder';
 import { MOTION_KEY } from '../lib/list-motion';
 import { CollapsibleContent, CollapsibleTrigger } from './ui/collapsible';
-import { CheckIcon, ChevronIcon, TrashIcon } from './icons';
+import { ChevronIcon, TrashIcon } from './icons';
 import { QueuedPreview } from './ChatContent';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -25,11 +25,14 @@ type QueuedTurnsTrayProps = {
   paused: QueuePausedMarker | null;
   /**
    * A turn is running, so a queued message has a next step to go into. Without one
-   * the Steer buttons stay hidden: an unmarked row waits for the turn end as before.
+   * the steer line stays hidden: each row waits for the turn end.
    */
   running: boolean;
   moving?: boolean;
-  onMove: (item: QueuedTurn, position: number) => void;
+  /** Move this row, with its new delivery mode when it crossed the steer line. */
+  onMove: (item: QueuedTurn, position: number, deliver?: QueuedTurn['deliver']) => void;
+  /** Send exactly these rows into the running turn at its next step. */
+  onSteer: (ids: readonly string[]) => void;
   /** Edit this row without changing its position. */
   onEdit: (item: QueuedTurn) => Promise<void>;
   onError: (message: string) => void;
@@ -49,40 +52,41 @@ const ROW_ICON_CLASS = 'relative shrink-0 focus-visible:outline-2 focus-visible:
   + `after:absolute after:-inset-2 after:content-[""] ${PRESS_THROUGH}`;
 
 /** Steer applies to plain messages only; a slash or bang command runs as its own turn. */
-function canSendNow(item: QueuedTurn): boolean {
+function canSteer(item: QueuedTurn): boolean {
   return !isCommandRequest(item.request);
 }
 
+/** The key of the steer line among the rows. */
+const STEER_LINE = 'steer-line';
+
+/** The 1-based place of `item` in the shared queue, next to its new neighbour `before` or `after` in the list. */
+function queuePlace(queued: readonly QueuedTurn[], item: QueuedTurn, before?: QueuedTurn, after?: QueuedTurn): number {
+  const rest = queued.filter((row) => row !== item);
+  if (before) return rest.indexOf(before) + 2;
+  return after ? rest.indexOf(after) + 1 : queued.indexOf(item) + 1;
+}
+
 /**
- * Send the whole queue into the running turn. User decision: one message has its own button, so this
- * one starts at two. The key C-x q s works while the control is out of view.
+ * The line between the messages that go into the running turn at its next step and the ones that
+ * wait for its end. User decision: one line to pull, not a button on each message.
  */
-export function SteerAll({ client, sid, queued, running, onError, isShown = true, className }:
-  Pick<QueuedTurnsTrayProps, 'client' | 'sid' | 'queued' | 'running' | 'onError'> & { isShown?: boolean; className?: string }) {
-  const [isSending, setSending] = useState(false);
-  const markable = running && !client.isMember ? queued.filter((item) => !item.sending && canSendNow(item)) : [];
-  const canSend = !isSending && markable.some((item) => item.deliver !== 'next_iteration');
-  const send = () => {
-    setSending(true);
-    void client
-      .sendQueueNow(sid)
-      .catch((cause: unknown) => onError((cause as Error).message))
-      .finally(() => setSending(false));
-  };
-  useCommands({ 'queue-send-all-now': canSend && send });
-  if (!isShown || markable.length < 2) return null;
+function SteerLine({ count, total, ...keys }: { count: number; total: number } & ComponentProps<'div'>) {
+  const text = count ? 'Steer above, after the turn below' : 'Pull down to steer';
   return (
-    <Button
-      variant="plain"
-      aria-label="Steer all"
-      title="Steer all: add all eligible messages to the running turn at its next step"
-      disabled={!canSend}
-      // The reach ends where the reach of the queue control starts.
-      className={cn('relative shrink-0 text-accent-ink enabled:hover:text-white focus-visible:outline-2 focus-visible:outline-accent-edge disabled:opacity-50 after:absolute after:-left-4 after:right-0 after:-inset-y-3 after:content-[""] mouse:after:-inset-y-1.5', PRESS_THROUGH, className)}
-      onClick={send}
+    <div
+      {...keys}
+      role="slider"
+      tabIndex={0}
+      aria-label="Messages to steer into the running turn"
+      aria-orientation="vertical"
+      aria-valuemin={0}
+      aria-valuemax={total}
+      aria-valuenow={count}
+      aria-valuetext={count ? `${count} of ${total} at the next step` : 'None'}
+      className="flex min-w-0 flex-1 items-center gap-(--layout-gap) face-app type-trace-copy text-accent-ink before:h-0.5 before:w-(--layout-gutter) before:shrink-0 before:bg-accent-ink before:content-[''] after:h-0.5 after:min-w-0 after:flex-1 after:bg-accent-ink after:content-[''] focus-visible:outline-2 focus-visible:outline-accent-edge"
     >
-      <CornerDownRight aria-hidden="true" className="size-(--vis-icon-row)" />
-    </Button>
+      <span className="truncate">{text}</span>
+    </div>
   );
 }
 
@@ -105,8 +109,8 @@ export function QueueToggle({ count, open, onOpenChange, listId }: {
 }
 
 /**
- * Gateway-owned queued turns, including in-place edit, remove, Steer (send into
- * the running turn at its next step) and paused-queue recovery.
+ * Gateway-owned queued turns, including in-place edit, remove, order, the steer line and
+ * paused-queue recovery.
  */
 export function QueuedTurnsTray({
   client,
@@ -116,6 +120,7 @@ export function QueuedTurnsTray({
   running,
   moving = false,
   onMove,
+  onSteer,
   onEdit,
   onError,
   open,
@@ -129,15 +134,45 @@ export function QueuedTurnsTray({
   const [editError, setEditError] = useState<{ turnId: string; message: string } | null>(null);
   // A guest sees the queue but cannot change it.
   const isReadOnly = client.isMember;
-  const canMove = !isReadOnly && queued.length > 1;
+  const steerable = running && !isReadOnly ? queued.filter((item) => !item.sending && canSteer(item)) : [];
+  const isSteering = steerable.length > 0;
+  // The steered rows stand above the line. Both sides keep the order of the shared queue.
+  const steered = isSteering ? queued.filter((item) => item.deliver === 'next_iteration') : [];
+  const rows = [...steered, ...queued.filter((item) => !steered.includes(item))];
+  const entries: (QueuedTurn | null)[] = isSteering ? [...steered, null, ...rows.slice(steered.length)] : rows;
+  const canMove = !isReadOnly && entries.length > 1;
   const list = useRef<HTMLDivElement>(null);
-  const { row, rowKeys } = useListReorder(list, queued.map(item => item.turnId),
-    (from, to) => onMove(queued[from], to + 1), !canMove || !open || moving || busyIds.size > 0 || queued.some(item => !!item.sending));
+  const reorder = (from: number, to: number) => {
+    const next = entries.filter((_, index) => index !== from);
+    const item = entries[from];
+    next.splice(to, 0, item);
+    const line = next.indexOf(null);
+    const above = next.slice(0, Math.max(line, 0)).filter((row) => row !== null);
+    if (!item) {
+      onSteer(above.filter(canSteer).map((row) => row.turnId));
+      return;
+    }
+    const below = next.slice(line + 1).filter((row) => row !== null);
+    // A command cannot join the running turn, so it stops right under the line.
+    const isAbove = above.includes(item) && canSteer(item);
+    const side = isAbove ? above : below.includes(item) ? below : [item, ...below];
+    const at = side.indexOf(item);
+    const deliver = isAbove ? 'next_iteration' : 'turn_end';
+    const isCrossing = isSteering && deliver !== (item.deliver ?? 'turn_end');
+    const place = queuePlace(queued, item, side[at - 1], side[at + 1]);
+    if (isCrossing) onMove(item, place, deliver);
+    else if (place !== queued.indexOf(item) + 1) onMove(item, place);
+  };
+  const isLocked = moving || busyIds.size > 0 || queued.some((item) => !!item.sending);
+  const { row, rowKeys } = useListReorder(list, entries.map((item) => item?.turnId ?? STEER_LINE), reorder,
+    !canMove || !open || isLocked);
   useCommands({
     'queue-edit': !isReadOnly && queued.length > 0 && (() => {
       setOpen(true);
       requestAnimationFrame(() => list.current?.focus());
     }),
+    'queue-send-all-now': !isLocked && steered.length < steerable.length
+      && (() => onSteer(steerable.map((item) => item.turnId))),
   });
 
   const markBusy = (turnId: string, busy: boolean) => {
@@ -183,9 +218,8 @@ export function QueuedTurnsTray({
                 <ChevronIcon className="size-(--vis-icon-action)" />
               </Button>
             )}
-            <SteerAll client={client} sid={sid} queued={queued} running={running} onError={onError} className="ml-auto" />
           </div>}
-          {/* Limit the tray to four rows and keep it from scrolling sideways. */}
+          {/* Limit the tray to four messages and the steer line, and keep it from scrolling sideways. */}
           <CollapsibleContent open={open || inPhaseLine} isKept growsUp hidden={false}>
           <div
             ref={list}
@@ -193,14 +227,23 @@ export function QueuedTurnsTray({
             role="region"
             aria-label="Queued messages"
             tabIndex={0}
-            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[calc(4*var(--layout-footer-height))]"
+            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[calc(5*var(--layout-footer-height))]"
           >
             <ul role="list" className="m-0 list-none divide-y divide-edge">
-              {queued.map((item, index) => {
+              {entries.map((item, place) => {
+                if (!item) {
+                  return (
+                    <li key={STEER_LINE} {...{ [MOTION_KEY]: STEER_LINE }} {...row(place, true)}
+                      title="Pull the line: the messages above it go into the running turn at its next step"
+                      className="relative z-10 flex min-h-[calc(var(--layout-footer-height)-var(--layout-pixel))] cursor-ns-resize touch-none items-center bg-panel edge-inner">
+                      <SteerLine {...rowKeys(place)} count={steered.length} total={steerable.length} />
+                    </li>
+                  );
+                }
+                const index = rows.indexOf(item);
                 const isBusy = busyIds.has(item.turnId);
                 const actionsDisabled = isBusy || moving || !!item.sending;
-                const isMarked = item.deliver === 'next_iteration';
-                const sendNow = running && canSendNow(item);
+                const ink = steered.includes(item) ? 'text-accent-ink' : 'text-white';
                 const rich = hasPasteFence(item.preview) || (item.preview.includes('[IMAGE #') && item.attachments.length > 0);
                 const editId = `${listId}-edit-${index}`;
                 const label = plainMarkdown(item.preview) || item.attachments.map(file => file.filename).join(', ') || '(empty)';
@@ -208,17 +251,17 @@ export function QueuedTurnsTray({
                   <li
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
-                    {...row(index)}
+                    {...row(place)}
                     className={`${reorderRowClass} flex min-h-[calc(var(--layout-footer-height)-var(--layout-pixel))] items-center gap-(--layout-gap) edge-inner hover:bg-hover/60 transition-[opacity,background-color] duration-150 motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${isBusy ? ' opacity-50' : ''}`}
                   >
                     <div className="min-w-0 flex-1 face-app type-trace-copy has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-edge">
-                      {isReadOnly ? !rich && <span className="block truncate text-white">{label}</span> : <Button
-                        {...(canMove && rowKeys(index))}
+                      {isReadOnly ? !rich && <span className={cn('block truncate', ink)}>{label}</span> : <Button
+                        {...(canMove && rowKeys(place))}
                         id={editId}
                         aria-label={`Edit queued message ${index + 1}`}
                         title={canMove ? 'Edit queued message. Drag, or use the up and down arrow keys, to reorder' : 'Edit queued message'}
                         variant="plain"
-                        className={cn(PRESS_THROUGH, rich ? 'sr-only' : 'block w-full truncate text-left text-white enabled:hover:underline focus-visible:outline-none')}
+                        className={cn(PRESS_THROUGH, rich ? 'sr-only' : cn('block w-full truncate text-left enabled:hover:underline focus-visible:outline-none', ink))}
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);
@@ -247,29 +290,6 @@ export function QueuedTurnsTray({
                     </div>
                     {/* User decision: rows as low as the running line, with its icon size. */}
                     {!isReadOnly && <div data-reorder-ignore className="flex shrink-0 items-center gap-(--layout-lg)">
-                      {sendNow ? (
-                        <Button
-                          variant="plain"
-                          aria-label={
-                            isMarked
-                              ? `Undo steering, queued message ${index + 1}`
-                              : `Steer, queued message ${index + 1}`
-                          }
-                          title={isMarked ? 'Keep for the turn end' : 'Steer: add this message to the running turn at its next step'}
-                          className={cn(ROW_ICON_CLASS, isMarked ? 'text-ok-ink' : 'text-accent-ink')}
-                          disabled={actionsDisabled}
-                          onClick={() => {
-                            const deliver = isMarked ? 'turn_end' : 'next_iteration';
-                            markBusy(item.turnId, true);
-                            void client
-                              .markQueuedTurn(sid, item.turnId, deliver)
-                              .catch(report)
-                              .finally(() => markBusy(item.turnId, false));
-                          }}
-                        >
-                          {isMarked ? <CheckIcon className="size-(--vis-icon-row)" /> : <CornerDownRight aria-hidden="true" className="size-(--vis-icon-row)" />}
-                        </Button>
-                      ) : null}
                       <Button
                         aria-label={`Delete queued message ${index + 1}`}
                         title="Delete queued message"
