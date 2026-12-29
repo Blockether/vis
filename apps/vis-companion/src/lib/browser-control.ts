@@ -48,7 +48,7 @@ const operations = [
     'List Browser tabs in this session. Each record has id, address, focused and loading. Reuse an existing tab by id.'),
   action('tabs.open', ['url'], 'external',
     'Open an HTTP or HTTPS URL in a new tab in the right Browser panel. Pass the returned record’s id string as tab.\n' +
-    'Batch dependent actions in one Python block. Await each in order.\n' +
+    'Batch dependent actions in one code block. Await each in order.\n' +
     'tab = (await browser.tabs.open(url))["id"]\nprint(await browser.snapshot(tab))\n' +
     'If navigation fails, check browser.tabs.list() before opening another tab.'),
   action('tabs.focus', ['tab'], 'mutation',

@@ -186,7 +186,7 @@ The agent can read error counts and locations. Browser tools cannot run arbitrar
 
 ### Browser tools
 
-In Python, use `await apropos("^browser")` to list the tools and `await doc("browser.tabs.open")` for an example.
+In a session, use `await apropos("^browser")` to list the tools and `await doc("browser.tabs.open")` for an example.
 
 - `browser.tabs.open(url)` returns a tab with an `id`. Use that ID as `tab`. Use `browser.tabs.list()`,
   `browser.tabs.focus(tab)` and `browser.tabs.close(tab)` to manage tabs.
