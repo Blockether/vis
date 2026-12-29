@@ -426,8 +426,6 @@
     "resources/vis-docs/speech-api.md": 10,
     "resources/vis-docs/white-label-api.md": 5,
     "ruff.toml": 3,
-    "scripts/build_preview.py": 1,
-    "scripts/build_space.py": 1,
     "tests/sdk/extension-services.json": 1,
     "tests/sdk_smoke.py": 2,
     "tests/test_release_notices.py": 1,
