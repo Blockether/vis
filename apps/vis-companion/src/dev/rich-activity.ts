@@ -1,12 +1,12 @@
 import copyCases from '../../../../contract/fixtures/activity-copy.json';
-import { activityProjectionFromWire } from '../lib/activity';
+import { activityFrom } from '../test-wire';
 import { liveViewFromWire } from '../lib/live-view';
 
 const sample = copyCases.find(({ name }) => name === 'shared components in a test presentation')!;
-const receipt = activityProjectionFromWire(sample.projection)!.rows[0].presentation!;
+const receipt = activityFrom(sample.projection).rows[0].presentation!;
 const testEvidence = receipt.sections![0];
 const lintSample = copyCases.find(({ name }) => name === 'shared code marks in a lint finding')!;
-const lintEvidence = activityProjectionFromWire(lintSample.projection)!.rows[0].presentation!.sections![0];
+const lintEvidence = activityFrom(lintSample.projection).rows[0].presentation!.sections![0];
 
 export const SHARED_DETAIL_PROJECTION = sample.projection;
 export const SHARED_CODE_PROJECTION = lintSample.projection;

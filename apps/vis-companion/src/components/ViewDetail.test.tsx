@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import { SHARED_CODE_PROJECTION, SHARED_DETAIL_PROJECTION, SHARED_DETAIL_VIEW } from '../dev/rich-activity';
-import { activityProjectionFromWire } from '../lib/activity';
+import { activityFrom } from '../test-wire';
 import { applyLivePatch, liveViewFromWire } from '../lib/live-view';
 import { ActivityPanel } from './ActivityPanel';
 import { LiveViewPanel } from './LiveView';
@@ -47,7 +47,7 @@ it('counts and marks source lines without putting the gutter in the code', () =>
 });
 
 it('puts a quiet trail before a regular-weight headline on a section and a presentation', () => {
-  const activity = activityProjectionFromWire(structuredClone(SHARED_DETAIL_PROJECTION))!;
+  const activity = activityFrom(SHARED_DETAIL_PROJECTION);
   activity.rows[0].presentation!.trail = ['runtime'];
   const { container } = render(<ActivityPanel activity={activity} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
@@ -63,8 +63,8 @@ it('puts a quiet trail before a regular-weight headline on a section and a prese
 });
 
 it('uses identical component DOM in Activity and Live View for the same wire blocks', () => {
-  const activity = activityProjectionFromWire(structuredClone(SHARED_DETAIL_PROJECTION))!;
-  const lint = activityProjectionFromWire(structuredClone(SHARED_CODE_PROJECTION))!;
+  const activity = activityFrom(SHARED_DETAIL_PROJECTION);
+  const lint = activityFrom(SHARED_CODE_PROJECTION);
   activity.rows.push({ ...lint.rows[0], sequence: 2 });
   const { container } = render(<>
     <ActivityPanel activity={activity} />
@@ -115,7 +115,7 @@ it.each([
 });
 
 it('shows the first tally before disclosure and retains only later tallies inside it', () => {
-  const activity = activityProjectionFromWire(structuredClone(SHARED_DETAIL_PROJECTION))!;
+  const activity = activityFrom(SHARED_DETAIL_PROJECTION);
   activity.rows[0].presentation!.content.push({
     type: 'tally', segments: [{ label: 'retried', count: 1, tone: 'warn' }],
   });
@@ -131,7 +131,7 @@ it('shows the first tally before disclosure and retains only later tallies insid
 });
 
 it('lets long rich titles wrap and says the counts once, in the tally', () => {
-  const activity = activityProjectionFromWire(structuredClone(SHARED_DETAIL_PROJECTION))!;
+  const activity = activityFrom(SHARED_DETAIL_PROJECTION);
   const row = activity.rows[0];
   row.duration_ms = 14825;
   row.presentation!.aside = 'cargo test';
@@ -148,7 +148,7 @@ it('lets long rich titles wrap and says the counts once, in the tally', () => {
 });
 
 it('does not add a disclosure when the tally is the only content', () => {
-  const activity = activityProjectionFromWire(structuredClone(SHARED_DETAIL_PROJECTION))!;
+  const activity = activityFrom(SHARED_DETAIL_PROJECTION);
   const presentation = activity.rows[0].presentation!;
   presentation.content = presentation.content.filter((block) => block.type === 'tally');
   presentation.sections = [];

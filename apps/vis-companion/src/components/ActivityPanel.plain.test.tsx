@@ -2,10 +2,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ActivityPanel } from './ActivityPanel';
-import { activityProjectionFromWire } from '../lib/activity';
+import { activityFrom } from '../test-wire';
 
 // A quiet row: counted in the digest, drawn as one line of verb and object.
-const quiet = activityProjectionFromWire({
+const quiet = activityFrom({
   state: 'succeeded',
   counts: { running: 0, succeeded: 1, failed: 0, cancelled: 0 },
   rows: [

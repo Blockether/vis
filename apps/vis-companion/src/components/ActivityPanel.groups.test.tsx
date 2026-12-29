@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import groupingCases from '../../../../contract/fixtures/activity-groups.json';
-import { activityProjectionFromWire } from '../lib/activity';
+import { activityFrom } from '../test-wire';
 import { ActivityPanel } from './ActivityPanel';
 
 afterEach(cleanup);
@@ -16,7 +16,7 @@ it('labels extension groups and preserves disclosures, arguments and live failur
   const sample = groupingCases.find(
     (sample) => sample.name === 'extension presentations label exact-operation groups',
   )!;
-  const interleaved = activityProjectionFromWire(sample.projection)!;
+  const interleaved = activityFrom(sample.projection);
   const { rerender } = render(<ActivityPanel activity={interleaved} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
   expect([...document.querySelectorAll('[data-activity-row]')].map(row =>
@@ -87,7 +87,7 @@ it('keeps an extension disclosure open when its fallback gains a headline', () =
       sample.name ===
       'first nonblank extension headline wins in entry order with operation fallback',
   )!;
-  const presented = activityProjectionFromWire(sample.projection)!;
+  const presented = activityFrom(sample.projection);
   const missing = structuredClone(presented);
   missing.rows.forEach((row) => {
     delete row.presentation;

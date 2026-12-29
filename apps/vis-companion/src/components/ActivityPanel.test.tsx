@@ -13,7 +13,7 @@ import { ACTIVITY_LONG_RUNNING, ACTIVITY_TREE_CHANGES } from '../dev/story-data'
 import * as storyData from '../dev/story-data';
 import { SessionRootsContext } from '../lib/session-roots';
 import type { ActivityProjection } from '../lib/wire.generated';
-import { activityProjectionFromWire } from '../lib/activity';
+import { activityFrom } from '../test-wire';
 
 afterEach(cleanup);
 
@@ -284,11 +284,7 @@ it('keeps table schemas and intervening content separate, including empty groups
  * projection on the form that produced it, not as a classified view, so the
  * axis takes the snapshot itself.
  */
-function activityProjection(): ActivityProjection {
-  const projection = activityProjectionFromWire(activityFixture);
-  if (!projection) throw new Error('the engine Activity fixture must be paintable');
-  return projection;
-}
+const activityProjection = () => activityFrom(activityFixture);
 
 function paintActivity(props: Partial<Parameters<typeof ActivityPanel>[0]> = {}) {
   const { activity = activityProjection(), ...rest } = props;
@@ -340,7 +336,7 @@ describe('joined Activity operation groups', () => {
   }
 
   it('collapses adjacent identical arguments, preserves different/unknown calls and every outcome', () => {
-    const activity = activityProjectionFromWire(argumentCases[0].projection)!;
+    const activity = activityFrom(argumentCases[0].projection);
     const { rerender } = render(<ActivityPanel activity={activity} />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
     fireEvent.click(screen.getAllByRole('button', { name: /^Search/ }).find(

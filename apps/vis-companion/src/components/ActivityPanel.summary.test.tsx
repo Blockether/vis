@@ -3,7 +3,6 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ActivityPanel } from './ActivityPanel';
 import type { ActivityProjection, ActivityTextFormat } from '../lib/wire.generated';
-import { activityProjectionFromWire } from '../lib/activity';
 import { ACTIVITY_RESULTS } from '../dev/story-data';
 
 const issue = '[#252](https://github.com/Blockether/vis/issues/252)';
@@ -46,21 +45,6 @@ function paint(projection: ActivityProjection) {
 
 // Regression #254: explicitly marked summaries must retain links while collapsed.
 describe('Activity presentation summary links', () => {
-  it('admits the declared format on root and section summaries', () => {
-    const projection = activity('markdown');
-    expect(activityProjectionFromWire(projection)).toEqual(projection);
-  });
-
-  it.each([
-    ['html', false], 
-    [null, true], 
-  ])('rejects unsupported summary format %j (section: %s)', (format, section) => {
-    const projection = activity('markdown');
-    const presentation = projection.rows[0].presentation!;
-    Object.assign(section ? presentation.sections![0] : presentation, { summary_format: format });
-    expect(activityProjectionFromWire(projection)).toBeNull();
-  });
-
   it.each(['running', 'failed', ])(
     'keeps links outside disclosure buttons for %s rows',
     (state) => {

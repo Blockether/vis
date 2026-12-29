@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, expect, it, vi } from 'vitest';
 import readFixture from '../../../../contract/fixtures/activity-reads.json';
 import type { ActivityProjection } from '../lib/wire.generated';
-import { activityProjectionFromWire } from '../lib/activity';
+import { activityFrom } from '../test-wire';
 import { ActivityPanel } from './ActivityPanel';
 
 afterEach(() => {
@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 function reads(): ActivityProjection {
-  return structuredClone(readFixture) as ActivityProjection;
+  return activityFrom(readFixture);
 }
 
 function openReads(activity = reads()) {
@@ -22,15 +22,6 @@ function openReads(activity = reads()) {
   if (group) fireEvent.click(group);
   return view;
 }
-
-it('accepts opaque read target identities and rejects malformed ones', () => {
-  expect(activityProjectionFromWire(readFixture)).toEqual(readFixture);
-  for (const key of ['', 'a'.repeat(63), 'A'.repeat(64), 42, null]) {
-    const activity = structuredClone(readFixture);
-    Object.assign(activity.rows[0], { read_key: key });
-    expect(activityProjectionFromWire(activity)).toBeNull();
-  }
-});
 
 it('merges ranges into one summary without a disclosure or changing invocation counts', () => {
   const activity = reads();

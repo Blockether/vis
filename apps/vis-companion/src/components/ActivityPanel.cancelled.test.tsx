@@ -2,10 +2,10 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ActivityPanel } from './ActivityPanel';
-import { activityProjectionFromWire } from '../lib/activity';
+import { activityFrom } from '../test-wire';
 import cancelledGallery from '../../../../contract/fixtures/activity-cancelled.json';
 
-const projections = cancelledGallery.map(({ projection }) => activityProjectionFromWire(projection)!);
+const projections = cancelledGallery.map(({ projection }) => activityFrom(projection));
 
 function rows() {
   render(<ActivityPanel activity={projections} />);

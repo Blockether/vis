@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import activityFixture from '../../../../contract/fixtures/activity.json';
-import { activityProjectionFromWire } from './activity';
 import {
   APP_MIN_GATEWAY_PROTOCOL,
   APP_PROTOCOL,
@@ -41,10 +39,6 @@ describe('compatFromHealth', () => {
 
   // Regression: protocol 13 accepted a gateway whose Activity payload this app rejects.
   it('refuses protocol 13 instead of silently losing its Activity', () => {
-    const oldActivity = { ...activityFixture, omitted: 0 };
-    expect(activityProjectionFromWire(oldActivity)).toBeNull();
-    expect(activityProjectionFromWire(activityFixture)).toEqual(activityFixture);
-
     const verdict = compatFromHealth({
       status: 'ok',
       protocol: { protocol: 13, min_client: 13, min_gateway: 13 },

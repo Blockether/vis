@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import readSessionFixture from '../../../../contract/fixtures/activity-read-session.json';
-import { activityProjectionFromWire } from '../lib/activity';
+import { activityFrom } from '../test-wire';
 import { ActivityPanel } from './ActivityPanel';
 
 afterEach(cleanup);
@@ -10,7 +10,7 @@ afterEach(cleanup);
 // Regression #230: the engine-generated multi-turn result stays compact until
 // the reader chooses the relevant evidence; rendering never repeats a failure.
 it('shows session usage and turn boundaries before independently revealing full evidence', () => {
-  const activity = activityProjectionFromWire(readSessionFixture)!;
+  const activity = activityFrom(readSessionFixture);
   render(<ActivityPanel activity={activity} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
   fireEvent.click(screen.getByRole('button', { name: /Read session/ }));

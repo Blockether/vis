@@ -1,4 +1,5 @@
 import type {
+  ActivityProjection,
   AttachmentPreview,
   CapabilityPush,
   Device,
@@ -235,3 +236,6 @@ export function gatewayStatus(fields: Partial<GatewayStatus> = {}): GatewayStatu
     ...fields,
   };
 }
+
+/** An Activity from a JSON fixture of the contract, whose words TypeScript reads as plain strings. */
+export const activityFrom = (json: unknown) => structuredClone(json) as ActivityProjection;

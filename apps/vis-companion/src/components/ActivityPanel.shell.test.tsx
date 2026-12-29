@@ -2,10 +2,10 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ActivityPanel } from './ActivityPanel';
-import { activityProjectionFromWire } from '../lib/activity';
+import { activityFrom } from '../test-wire';
 import shellGallery from '../../../../contract/fixtures/activity-shell.json';
 
-const projections = shellGallery.map(({ projection }) => activityProjectionFromWire(projection)!);
+const projections = shellGallery.map(({ projection }) => activityFrom(projection));
 
 function rows() {
   render(<ActivityPanel activity={projections} />);
@@ -35,7 +35,7 @@ describe('Bash rows of the engine fixture', () => {
     const row = projection.rows[0] as { presentation: Record<string, unknown> };
     delete row.presentation.verdict;
     delete row.presentation.outcome;
-    render(<ActivityPanel activity={[activityProjectionFromWire(projection)!]} />);
+    render(<ActivityPanel activity={[activityFrom(projection)]} />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
     expect(document.querySelector('svg.text-err, svg.text-dialog-hint')).toBeNull();
   });
