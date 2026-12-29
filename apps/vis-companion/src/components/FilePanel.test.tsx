@@ -317,7 +317,8 @@ describe("FilePanel", () => {
     // Keep the full touch target and match the composer chip width with a mouse.
     for (const name of ["Close app.ts", "Close NOTES.md"]) {
       const close = screen.getByRole("button", { name });
-      expect(close).toHaveClass("w-9", "mouse:w-6");
+      expect(close).toHaveClass("w-9", "mouse:w-(--layout-lg)");
+      expect(close.previousElementSibling).toHaveClass("h-(--layout-sm)");
       expect(close).not.toHaveClass("mouse:opacity-0");
       expect(close.previousElementSibling).not.toHaveClass("mouse:opacity-0");
     }

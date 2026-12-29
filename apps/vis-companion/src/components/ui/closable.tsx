@@ -33,19 +33,19 @@ const name = cva('items-center gap-(--layout-xs)', {
   compoundVariants: [{ face: 'tab', selected: false, className: 'hover:text-white' }],
 });
 
-const rule = cva('w-px shrink-0 self-center', {
+const rule = cva('h-(--layout-sm) w-px shrink-0 self-center', {
   variants: {
-    face: { tab: 'h-3', chip: 'h-(--layout-sm) bg-code-duration/40' },
+    face: { tab: '', chip: 'bg-code-duration/40' },
     selected: { true: 'bg-accent-foreground/40', false: '' },
   },
   compoundVariants: [{ face: 'tab', selected: false, className: 'bg-dialog-hint/40' }],
 });
 
-const cross = cva('items-center justify-center hover:opacity-80', {
+const cross = cva('shrink-0 mouse:w-(--layout-lg) items-center justify-center hover:opacity-80', {
   variants: {
     face: {
-      tab: 'flex w-9 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge mouse:w-6',
-      chip: 'inline-flex h-4 w-6 shrink-0 mouse:w-(--layout-lg)',
+      tab: 'flex w-9 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge',
+      chip: 'inline-flex h-4 w-6',
     },
   },
 });
