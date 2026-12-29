@@ -367,7 +367,10 @@ const TICK: Duration = Duration::from_millis(250);
 #[derive(Default)]
 struct Prose {
     step: String,
+    /// The text of the step.
     held: String,
+    /// Its length in UTF-16 units. The offsets of the events count these.
+    units: usize,
     /// Text went to stdout, so the final answer is not printed again.
     is_shown: bool,
 }
@@ -393,22 +396,47 @@ impl Prose {
         if self.step != step {
             self.step = step.to_owned();
             self.held.clear();
+            self.units = 0;
             if self.is_shown {
                 added.push_str("\n\n");
             }
         }
         let offset = usize::try_from(event.offset).ok()?;
-        let units: Vec<u16> = self.held.encode_utf16().take(offset).collect();
-        let now = String::from_utf16_lossy(&units) + text;
+        // Read back from the end: a piece keeps almost all of the text before it.
+        let mut kept = self.held.len();
+        for (index, old) in self.held.char_indices().rev() {
+            if self.units <= offset {
+                break;
+            }
+            self.units = self.units.saturating_sub(old.len_utf16());
+            kept = index;
+        }
+        // An offset inside a pair of units keeps half of a character.
+        let half = if self.units < offset && kept < self.held.len() {
+            "\u{fffd}"
+        } else {
+            ""
+        };
+        let old = self.held.get(kept..)?;
         // Printed text cannot change: print only what follows it.
-        let common = self
-            .held
+        let common = old
             .char_indices()
-            .zip(now.chars())
+            .zip(half.chars().chain(text.chars()))
             .find(|((_, old), new)| old != new)
-            .map_or(self.held.len().min(now.len()), |((index, _), _)| index);
-        added.push_str(now.get(common..)?);
-        self.held = now;
+            .map_or(old.len(), |((index, _), _)| index);
+        self.held.truncate(kept);
+        self.held.extend([half, text]);
+        self.units = [half, text]
+            .into_iter()
+            .flat_map(str::chars)
+            .fold(self.units, |units, new| {
+                units.saturating_add(new.len_utf16())
+            });
+        added.push_str(
+            self.held
+                .get(kept.saturating_add(common)..)
+                .unwrap_or_default(),
+        );
         self.is_shown |= !added.is_empty();
         Some(added).filter(|text| !text.is_empty())
     }
@@ -1037,6 +1065,59 @@ mod tests {
         out += &text(&mut prose, "t:2", answer, 0, "Done.");
         assert_eq!(out, "I 🙂 read. \n\nLost\n\nDone.");
         assert!(prose.is_shown);
+    }
+
+    #[test]
+    fn a_piece_that_corrects_the_text_prints_what_follows_the_printed_part() {
+        let mut prose = Prose::default();
+        for (offset, text, printed) in [
+            (0, "a\u{1f642}b", "a\u{1f642}b"),
+            (3, "c", "c"),
+            (1, "\u{1f642}cd", "d"),
+            // Between the two units of a pair.
+            (2, "x", "\u{fffd}x"),
+            // After the end.
+            (99, "!", "!"),
+            (0, "a", ""),
+            (1, "bc", "bc"),
+        ] {
+            let field = StepTextField::AssistantProse;
+            let text = text.to_owned();
+            let event = StepText::new("t".into(), "t:1".into(), 1, 2, field, offset, text);
+            assert_eq!(prose.next(&event).unwrap_or_default(), printed, "{event:?}");
+        }
+    }
+
+    /// A long answer comes in thousands of pieces. A piece reads no earlier text again.
+    #[test]
+    fn a_long_answer_takes_the_memory_of_its_text() {
+        const PIECES: usize = 20_000;
+        let piece = "word \u{1f642} ";
+        let units = u64::try_from(piece.encode_utf16().count()).unwrap();
+        let mut events: Vec<StepText> = (0..)
+            .step_by(units.try_into().unwrap())
+            .take(PIECES)
+            .map(|offset| {
+                let field = StepTextField::AssistantProse;
+                StepText::new("t".into(), "t:1".into(), 1, 2, field, offset, piece.into())
+            })
+            .collect();
+        // The settled text has no blank end.
+        let last = events.last().unwrap();
+        events.push(StepText {
+            offset: last.offset + units - 1,
+            text: "\n".into(),
+            ..last.clone()
+        });
+        let mut prose = Prose::default();
+        let mut shown = String::with_capacity(PIECES * piece.len() + 1);
+        let (_, used) = vis_testkit::heap::used(|| {
+            for event in &events {
+                shown.extend(prose.next(event));
+            }
+        });
+        assert_eq!(shown, piece.repeat(PIECES) + "\n");
+        assert!(used.bytes < 6 * shown.len(), "{used:?}");
     }
 
     fn turn(record: &Value) -> Turn {
