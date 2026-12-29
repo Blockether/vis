@@ -51,7 +51,7 @@ import { LiveVoiceDock } from './components/LiveVoiceDock';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from './lib/live-voice-owner';
 import { canOpenApp } from './lib/app-view';
 import type { LiveView } from './lib/live-view';
-import { SpaceConversation } from './components/SharedSpaceChat';
+import { OpenSharedSpace } from './components/pending-space-share';
 import { SessionsScreen } from './screens/SessionsScreen';
 import { IncompatibleScreen } from './screens/IncompatibleScreen';
 import { useVisualViewportShell } from './lib/viewport';
@@ -212,6 +212,11 @@ function SessionPane({ className, isHeld, isBackground = false, children }: Sess
     </div>
   );
 }
+
+const SpaceConversation = splitScreen(
+  async () => (await import('./components/SharedSpaceChat')).SpaceConversation,
+  <p role="status">Loading chat…</p>,
+).Screen;
 
 const IdentityHome = splitScreen(
   async () => (await import('./components/IdentityHome')).IdentityHome,
@@ -541,7 +546,7 @@ function SessionRail({
         // WHICH ROW THE TRANSCRIPT BELONGS TO. On a desk the list stands beside
         // the session it opened, so that row wears the open session's mark.
         openSession={openTarget}
-        sharedSpaces={Array.isArray(sessions.sharedSpaces) ? sessions.sharedSpaces : undefined}
+        sharedSpaces={!sessions.checkingSpace && Array.isArray(sessions.sharedSpaces) ? sessions.sharedSpaces : undefined}
         spaceId={sessions.spaceId}
         onOpenSpace={sessions.openSpace}
         // A parked share turns this list into the chooser it already is:
@@ -618,8 +623,9 @@ function SpacePane({ sessions, navigation }: { sessions: AppNavigation; navigati
   const space = Array.isArray(sharedSpaces) && sharedSpaces.find(item => item.id === spaceId);
   return <div className="flex h-full min-w-0 flex-1 flex-col">
     <div data-window-band className="flex h-[var(--rail-band)] shrink-0 items-center">{navigation}</div>
-    <div className="min-h-0 flex-1 overflow-y-auto edge-start edge-end pb-(--layout-safe-bottom-plus-md)">
-      {space ? <SpaceConversation key={space.id} space={space} /> : sharedSpaces === 'failed' ? (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto edge-start edge-end pb-(--layout-safe-bottom-plus-md)">
+      {sessions.through !== undefined && <p role="status">File shared.</p>}
+      {space ? <SpaceConversation key={space.id} space={space} through={sessions.through} checking={sessions.checkingSpace} retryAccess={refreshSpaces} generation={sessions.spaceGeneration} /> : sharedSpaces === 'failed' ? (
         <Button variant="outline" onClick={refreshSpaces}>Retry loading Shared Spaces</Button>
       ) : <p role="status">{sharedSpaces ? 'This Space is no longer available.' : 'Loading chat…'}</p>}
     </div>
@@ -649,7 +655,12 @@ function SessionWorkspace({ state, layout, stack }: { state: ShellState; layout:
         <EmptyPane navigation={navigation} />
       )}
       {layout.spaceOpen && shellView === 'session' && <SpacePane sessions={sessions} navigation={navigation} />}
-      <SessionStack {...{ state, layout, stack, navigation }} />
+      <OpenSharedSpace.Provider value={(space, through) => {
+        sessions.openSpace(space.id, through);
+        void sessions.refreshSpaces();
+      }}>
+        <SessionStack {...{ state, layout, stack, navigation }} />
+      </OpenSharedSpace.Provider>
     </main>
   );
 }

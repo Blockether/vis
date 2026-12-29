@@ -1,5 +1,8 @@
+import { createContext } from 'react';
 import type { SharedSpace, ShareSource } from '../lib/identity-chat';
 import { readerAt } from '../lib/identity-transport';
+
+export const OpenSharedSpace = createContext<((space: SharedSpace, through: number) => void) | null>(null);
 
 export type PendingShare = { space: SharedSpace; ticket: string };
 

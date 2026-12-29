@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
-  openSharedFile, SpaceChatRefused, spaceHistory, withdrawSharedFile, writeSpaceMessage,
+  openSharedFile, SpaceChatRefused, SpaceChatUnavailable, spaceHistory, withdrawSharedFile, writeSpaceMessage,
   type SharedFile, type SharedSpace, type SpaceAudience, type SpaceMessage, type SpaceWrite,
 } from '../lib/identity-chat';
 import { randomUuid } from '../lib/uuid';
@@ -8,34 +8,31 @@ import { useSharedSpaces } from '../lib/use-shared-spaces';
 import { AttachmentFileActions } from './AttachmentFileActions';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
-import { Dialog, DialogContent } from './ui/dialog';
+import { SharedTranscriptMessage } from './ChatContent';
+import { transcriptColumnClass } from './transcript-column';
+import { TRANSCRIPT_SCROLLER_CLASS } from './transcript-layout';
 import { Textarea } from './ui/textarea';
 
 const CHAT_REFRESH_MS = 10_000;
 const MESSAGE_LIMIT = 4_096;
 const MENTION_LIMIT = 32;
-export function SharedSpaceChatButton() {
-  const [open, setOpen] = useState(false);
-  const close = () => setOpen(false);
-  return <>
-    <Button variant="outline" onClick={() => setOpen(true)}>Shared Space chat</Button>
-    {open && <Dialog onOpenChange={close}>
-      <DialogContent title="Shared Space chat" onClose={close} manageFocus>
-        <div className="px-(--layout-gutter) py-(--layout-sm)"><SpacePicker /></div>
-      </DialogContent>
-    </Dialog>}
-  </>;
+export function SharedSpaceChat({ onBack }: { onBack: () => void }) {
+  return <section aria-label="Shared Space chat" className="mx-auto flex h-[85dvh] min-w-0 max-w-6xl flex-col gap-(--layout-sm)">
+    <Button className="self-start" variant="ghost" onClick={onBack}>Back to workspace</Button>
+    <SpacePicker />
+  </section>;
 }
 
 function SpacePicker() {
-  const { spaces, refresh } = useSharedSpaces();
-  const [selected, setSelected] = useState<SharedSpace>();
-  if (selected && Array.isArray(spaces) && !spaces.some(space => space.id === selected.id)) {
+  const [id, setSelected] = useState<string>();
+  const { spaces, refresh, checking, generation } = useSharedSpaces(true, Boolean(id));
+  const selected = Array.isArray(spaces) ? spaces.find(space => space.id === id) : undefined;
+  if (id && !selected) {
     setSelected(undefined);
   }
   if (selected) return <>
-    <Button variant="ghost" onClick={() => { setSelected(undefined); refresh(); }}>Back to Shared Spaces</Button>
-    <SpaceConversation key={selected.id} space={selected} />
+    <Button variant="ghost" onClick={() => setSelected(undefined)}>Back to Shared Spaces</Button>
+    <SpaceConversation key={selected.id} space={selected} checking={checking} retryAccess={refresh} generation={generation} />
   </>;
   if (!spaces) return <p role="status">Loading Shared Spaces…</p>;
   if (spaces === 'failed') return <>
@@ -45,33 +42,81 @@ function SpacePicker() {
   if (!spaces.length) return <p>No Shared Spaces.</p>;
   return <nav aria-label="Shared Spaces"><ul className="divide-y divide-edge">
     {spaces.map(space => <li key={space.id}>
-      <Button variant="ghost" onClick={() => setSelected(space)}><bdi>{space.name}</bdi></Button>
+      <Button variant="ghost" onClick={() => setSelected(space.id)}><bdi>{space.name}</bdi></Button>
     </li>)}
   </ul></nav>;
 }
 
-type History = SpaceAudience & { messages: SpaceMessage[]; more: boolean };
+type History = SpaceAudience & { generation: number; messages: SpaceMessage[]; more: boolean };
 
-export function SpaceConversation({ space, through }: { space: SharedSpace; through?: number }) {
-  const [history, setHistory] = useState<History>();
+export function SpaceConversation({ space, through, checking = false, retryAccess, generation = 0 }: {
+  space: SharedSpace;
+  through?: number;
+  checking?: boolean;
+  retryAccess?: () => void;
+  generation?: number;
+}) {
+  const [pageSet, setHistory] = useState<History>();
+  // Even a fast renewal may batch the refusal and the new list into one render.
+  // Keep the draft, never the history that predates that refusal.
+  const history = pageSet?.generation === generation ? pageSet : undefined;
+  if (pageSet && !history) setHistory(undefined);
+  const [stale, setStale] = useState(false);
+  const scroll = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  useEffect(() => {
+    const view = scroll.current;
+    if (view && follow.current) view.scrollTop = view.scrollHeight;
+  }, [history]);
   const heading = useRef<HTMLHeadingElement>(null);
   const [loading, setLoading] = useState(true);
+  // Completions can outlive a login renewal. Let the current view reload.
+  const [revision, setRevision] = useState(0);
   const read = useRef<AbortController | null>(null);
   const pages = useRef(1);
   const target = useRef(through);
   const reload = useCallback(async (nextPage = false) => {
+    if (checking) return;
     read.current?.abort();
     const abort = new AbortController();
     read.current = abort;
     setLoading(true);
     try {
       const messages: SpaceMessage[] = [];
+      let restarted = false;
       let more = true;
       let count = 0;
       let members: SpaceAudience | undefined;
+      const throughMessage = target.current;
       const wanted = pages.current + (nextPage ? 1 : 0);
-      while (more && (count < wanted || target.current !== undefined)) {
-        const page = await spaceHistory(space.id, messages.at(-1)?.id, abort.signal);
+      while (more && (count < wanted || (messages.at(-1)?.id ?? -1) < (throughMessage ?? -1))) {
+        let renewed = false;
+        const page = await spaceHistory(space.id, messages.at(-1)?.id, abort.signal, () => {
+          renewed = true;
+          if (!abort.signal.aborted) {
+            setHistory(undefined);
+            setLoading(false);
+          }
+        });
+        abort.signal.throwIfAborted();
+        if (renewed && count > 0) {
+          // Earlier pages could still name a file withdrawn before renewal.
+          members = undefined;
+          if (restarted) break;
+          restarted = true;
+          messages.length = 0;
+          count = 0;
+          continue;
+        }
+        // Apply withdrawals now, even when the next page never arrives.
+        const withdrawn = new Set(page.messages.filter(message => !message.file && message.text === undefined)
+          .map(message => message.id));
+        setHistory(previous => {
+          if (!previous || previous.audience !== page.audience) return undefined;
+          if (!previous.messages.some(message => message.file && withdrawn.has(message.id))) return previous;
+          return { ...previous, messages: previous.messages.map(message =>
+            withdrawn.has(message.id) ? { ...message, file: undefined } : message) };
+        });
         if (members && members.audience !== page.audience) {
           members = undefined;
           break;
@@ -80,23 +125,30 @@ export function SpaceConversation({ space, through }: { space: SharedSpace; thro
         messages.push(...page.messages);
         more = page.more;
         count += 1;
-        if ((messages.at(-1)?.id ?? -1) >= (target.current ?? Infinity)) target.current = undefined;
       }
       if (!abort.signal.aborted) {
+        setStale(false);
         if (members) {
           pages.current = count;
           target.current = undefined;
-          setHistory({ messages, more, ...members });
+          setHistory({ generation, messages, more, ...members });
         } else setHistory(undefined);
       }
-    } catch {
-      if (!abort.signal.aborted) setHistory(undefined);
+    } catch (error) {
+      if (!abort.signal.aborted) {
+        const unavailable = error instanceof SpaceChatUnavailable;
+        setStale(unavailable);
+        if (!unavailable) setHistory(undefined);
+      }
     }
     if (!abort.signal.aborted) { read.current = null; setLoading(false); }
-  }, [space.id]);
+  }, [space.id, generation, checking]);
 
   useEffect(() => {
     heading.current?.focus();
+  }, [space.id]);
+
+  useEffect(() => {
     const refresh = () => { if (!read.current) void reload(); };
     let disposed = false;
     queueMicrotask(() => { if (!disposed) void reload(); });
@@ -106,39 +158,86 @@ export function SpaceConversation({ space, through }: { space: SharedSpace; thro
     return () => {
       disposed = true;
       read.current?.abort();
+      read.current = null;
       window.removeEventListener('focus', refresh);
       window.removeEventListener('online', refresh);
       window.clearInterval(timer);
     };
-  }, [reload]);
+  }, [reload, revision]);
 
   function requestHistory(nextPage = false) {
+    if (nextPage) follow.current = false;
     void reload(nextPage);
   }
 
-  function withdrawn(id: number) {
+  const deny = useCallback(() => {
+    read.current?.abort();
+    read.current = null;
+    setHistory(undefined);
+    setLoading(false);
+  }, []);
+
+  // A refusal removes the preview immediately. Only leaving the conversation
+  // cancels an already confirmed withdrawal during login renewal.
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const withdrawals = useRef(new Set<AbortController>());
+  useEffect(() => {
+    const active = withdrawals.current;
+    return () => { for (const request of active) request.abort(); };
+  }, []);
+
+  async function withdraw(id: number) {
+    const request = new AbortController();
+    withdrawals.current.add(request);
+    const confirmed = await withdrawSharedFile(space.id, id, request.signal, deny)
+      .then(() => true, () => false);
+    withdrawals.current.delete(request);
+    if (!confirmed && !request.signal.aborted) {
+      setUnconfirmed(true);
+      return;
+    }
+    if (request.signal.aborted) return;
+    read.current?.abort();
+    read.current = null;
     setHistory(held => held && { ...held, messages: held.messages.map(message => {
       if (message.id !== id) return message;
       return { ...message, file: undefined };
     }) });
-    requestHistory();
+    setRevision(value => value + 1);
   }
 
-  return <section aria-label={`Chat in ${space.name}`} className="flex min-w-0 flex-col gap-(--layout-sm) wrap-anywhere">
+  return <section aria-label={checking ? 'Chat' : `Chat in ${space.name}`} className="flex min-h-0 min-w-0 flex-1 flex-col gap-(--layout-sm) wrap-anywhere">
     <div className="flex flex-wrap items-center justify-between gap-(--layout-sm)">
-      <h3 ref={heading} tabIndex={-1} className="type-navigation-title"><bdi>{space.name}</bdi></h3>
-      <Button variant="ghost" disabled={loading} onClick={() => requestHistory()}>Refresh chat</Button>
+      <h3 ref={heading} tabIndex={-1} className="type-navigation-title"><bdi>{checking ? 'Chat' : space.name}</bdi></h3>
+      <Button variant="ghost" disabled={!checking && loading} onClick={checking ? retryAccess : () => requestHistory()}>Refresh chat</Button>
     </div>
-    {!history ? <p role={loading ? 'status' : 'alert'}>{loading ? 'Loading chat…' : 'Could not load this chat.'}</p> :
-      !history.messages.length ? <p>No messages in this chat.</p> :
-      <ol className="divide-y divide-edge">{history.messages.map(message =>
-        <MessageRow key={message.id} space={space.id} message={message} onWithdrawn={withdrawn} />)}</ol>}
-    {history?.more && <Button className="self-start" variant="outline" disabled={loading} onClick={() => requestHistory(true)}>Load more messages</Button>}
-    {space.publish && <MessageComposer key={space.id} space={space.id} members={history} loading={loading} refresh={id => { target.current = id; requestHistory(); }} />}
+    {unconfirmed && <div role="alert">
+      Could not confirm withdrawal. The file may still be shared. Refresh chat to check.
+      <Button variant="ghost" onClick={() => setUnconfirmed(false)}>Dismiss</Button>
+    </div>}
+    {stale && history && <p role="status">Could not refresh chat.</p>}
+    <div ref={scroll} role="region" aria-label="Transcript" className={TRANSCRIPT_SCROLLER_CLASS}
+      onScroll={({ currentTarget: view }) => {
+        follow.current = view.scrollHeight - view.scrollTop - view.clientHeight < 2;
+      }}>
+      {checking ? <p role="status">Checking access…</p> : !history ? <p role={loading ? 'status' : 'alert'}>{loading ? 'Loading chat…' : 'Could not load this chat.'}</p> :
+        !history.messages.length ? <p>No messages in this chat.</p> :
+        <ol className={transcriptColumnClass({ empty: false })}>{history.messages.map(message =>
+          <MessageRow onRefusal={deny} stale={stale} key={message.id} space={space.id} message={message} onWithdraw={withdraw} />)}</ol>}
+      {!checking && history?.more && <Button variant="outline" disabled={loading} onClick={() => requestHistory(true)}>Load more messages</Button>}
+    </div>
+    {space.publish && <MessageComposer key={space.id} space={space.id} members={stale || checking ? undefined : history}
+      loading={loading} onRefusal={deny} refresh={id => {
+        if (id !== undefined) follow.current = true;
+        else setHistory(undefined);
+        target.current = id;
+        setRevision(value => value + 1);
+      }} />}
   </section>;
 }
 
-function MessageComposer({ space, members, loading, refresh }: {
+function MessageComposer({ space, members, loading, refresh, onRefusal }: {
+  onRefusal: () => void;
   space: string;
   members?: SpaceAudience;
   loading: boolean;
@@ -178,7 +277,7 @@ function MessageComposer({ space, members, loading, refresh }: {
     active.current = abort;
     setSending(true);
     try {
-      const id = await writeSpaceMessage(body, abort.signal);
+      const id = await writeSpaceMessage(body, abort.signal, onRefusal);
       if (abort.signal.aborted) return;
       clearDraft();
       refresh(id);
@@ -243,51 +342,40 @@ function MessageComposer({ space, members, loading, refresh }: {
   </form>;
 }
 
-function MessageRow({ space, message, onWithdrawn }: {
+function MessageRow({ space, message, onWithdraw, stale, onRefusal }: {
+  onRefusal: () => void;
+  stale: boolean;
   space: string;
   message: SpaceMessage;
-  onWithdrawn: (id: number) => void;
+  onWithdraw: (id: number) => Promise<void>;
 }) {
-  return <li className="flex flex-col gap-(--layout-xs) py-(--layout-sm)">
-    <div className="flex flex-wrap items-baseline gap-(--layout-sm) text-dialog-hint">
-      <bdi className="type-control-detail emphasis-strong text-dialog-foreground">{message.sender}</bdi>
-      {message.mine && <span>You</span>}
-      <time dateTime={new Date(message.sent_at).toISOString()}>{new Date(message.sent_at).toLocaleString()}</time>
-    </div>
+  const author = <><bdi>{message.sender}</bdi>{message.mine && <span> You</span>}</>;
+  return <li><SharedTranscriptMessage author={author} createdAt={message.sent_at} text={message.text}>
     {Boolean(message.mentions?.length) && <p className="flex flex-wrap gap-x-(--layout-sm) text-dialog-hint">
       <span className="sr-only">Mentions: </span>
       {message.mentions?.map(name => <bdi key={name}>@{name}</bdi>)}
     </p>}
-    {message.text !== undefined && <p dir="auto" className="type-transcript whitespace-pre-wrap text-dialog-foreground">{message.text}</p>}
-    {message.file ? <ChatFile {...{ space, onWithdrawn }} id={message.id} file={message.file} mine={message.mine} /> :
+    {message.file ? !stale && <ChatFile {...{ space, onWithdraw, onRefusal }} id={message.id} file={message.file} mine={message.mine} /> :
       message.text === undefined && <p>File withdrawn</p>}
-  </li>;
+  </SharedTranscriptMessage></li>;
 }
 
-function ChatFile({ space, id, file, mine, onWithdrawn }: {
+function ChatFile({ space, id, file, mine, onWithdraw, onRefusal }: {
+  onRefusal: () => void;
   space: string;
   id: number;
   file: SharedFile;
   mine: boolean;
-  onWithdrawn: (id: number) => void;
+  onWithdraw: (id: number) => Promise<void>;
 }) {
-  const [withdrawal, setWithdrawal] = useState<'confirm' | 'pending' | 'failed'>();
-  const active = useRef<AbortController | null>(null);
-  const read = useCallback((signal: AbortSignal) => openSharedFile(space, id, file.size, signal), [space, id, file.size]);
-  useEffect(() => () => active.current?.abort(), []);
+  const [withdrawal, setWithdrawal] = useState<'confirm' | 'pending'>();
+  const read = useCallback((signal: AbortSignal) => openSharedFile(space, id, file.size, signal, onRefusal), [space, id, file.size, onRefusal]);
 
   async function withdraw() {
-    if (active.current) return;
-    const abort = new AbortController();
-    active.current = abort;
+    if (withdrawal === 'pending') return;
     setWithdrawal('pending');
-    try {
-      await withdrawSharedFile(space, id, abort.signal);
-      if (!abort.signal.aborted) onWithdrawn(id);
-    } catch {
-      if (!abort.signal.aborted) setWithdrawal('failed');
-    }
-    active.current = null;
+    await onWithdraw(id);
+    setWithdrawal(undefined);
   }
 
   return <>
@@ -296,8 +384,7 @@ function ChatFile({ space, id, file, mine, onWithdrawn }: {
     </AttachmentFileActions>
     <p>{file.size.toLocaleString()} bytes · <bdi>{file.media_type}</bdi></p>
     {mine && withdrawal && <div className="py-(--layout-sm)">
-      {withdrawal === 'failed' ? <p role="alert">Could not withdraw the file. Try again or refresh the chat.</p> :
-        <p>Withdraw this file for everyone? Previously downloaded copies remain.</p>}
+      <p>Withdraw this file for everyone? Previously downloaded copies remain.</p>
       <Button disabled={withdrawal === 'pending'} onClick={() => void withdraw()}>
         {withdrawal === 'pending' ? 'Withdrawing…' : 'Withdraw for everyone'}
       </Button>

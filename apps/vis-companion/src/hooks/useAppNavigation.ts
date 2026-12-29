@@ -188,6 +188,7 @@ function useHashRoute(
   openGatewaySession: OpenSessionOnGateway,
   spaceId: string | null,
   openSpace: (id: string) => void,
+  fromShare: boolean,
 ) {
   const [routeApplied, setRouteApplied] = useState(false);
   // Hash routing: a session is a shareable URL (#/s/<sid>?gw=<gateway-url>).
@@ -246,9 +247,8 @@ function useHashRoute(
         pending = false;
         setRouteApplied(true);
       }
-      // Any arrival at a non-session URL (our own pop, browser back, a pasted
-      // link) means our pushed entry is gone from the top.
-      if (parseRoute(window.location.hash).name === 'sessions') pushedSessionRef.current = false;
+      // Back from a shared file may land on a session we pushed over the list.
+      pushedSessionRef.current = history.state?.visSession === true;
       applyRoute(window.location.hash);
     };
     window.addEventListener('hashchange', onHash);
@@ -275,16 +275,18 @@ function useHashRoute(
     // session instead of returning to the list. Everything else — tab switches,
     // the gateway id backfilled into an already-open session — still rewrites
     // the current entry, so back never walks through cosmetic URL repairs.
-    const isOpening = !!(openTarget || spaceId) && parseRoute(current).name === 'sessions';
+    // A sent attachment opens its destination over the source session.
+    const source = parseRoute(current).name;
+    const isOpening = (!!(openTarget || spaceId) && source === 'sessions') || (fromShare && source === 'session');
     try {
-      if (isOpening) history.pushState(null, '', desired);
-      else history.replaceState(null, '', desired);
+      if (isOpening) history.pushState({ visSession: true }, '', desired);
+      else history.replaceState(pushedSessionRef.current ? { visSession: true } : null, '', desired);
     } catch {
       // WebKit throws after 100 changes in 10 s. The session opens without its address.
       return;
     }
     if (isOpening) pushedSessionRef.current = true;
-  }, [openTarget, spaceId, ready, routeApplied, conns]);
+  }, [openTarget, spaceId, ready, routeApplied, conns, fromShare]);
 
   // Leaving a session is a history STEP, not a state reset: entering pushed an
   // entry, so popping it is what keeps the address bar, the back gesture and the
@@ -334,9 +336,10 @@ function useSessionKeys(openTarget: OpenTarget | null, dictation: Dictation | nu
 export function useAppNavigation(launch: WebLaunch | null, dictation: Dictation | null) {
   const gateways = useAppGateways(launch);
   const [openTarget, setSession] = useState<OpenTarget | null>(null);
-  const [spaceId, setSpaceId] = useState<string | null>(null);
+  const [space, setSpace] = useState<{ id: string; through?: number } | null>(null);
+  const spaceId = space?.id ?? null;
   const setOpenTarget = useCallback<SetTarget>(target => {
-    setSpaceId(null);
+    setSpace(null);
     setSession(target);
   }, []);
   const gateway = useSessionGateway(gateways.active, openTarget);
@@ -427,13 +430,13 @@ export function useAppNavigation(launch: WebLaunch | null, dictation: Dictation 
     return onAway(() => void rememberOpenSession(conn.url, sid).catch(() => undefined));
   }, [openTarget]);
 
-  const openSpace = useCallback((id: string) => {
+  const openSpace = useCallback((id: string, through?: number) => {
     closeOverlays();
     setSession(null);
-    setSpaceId(id);
+    setSpace({ id, through });
   }, [closeOverlays]);
   const { routeApplied, leaveSession } = useHashRoute(
-    gateways, openTarget, setOpenTarget, openGatewaySession, spaceId, openSpace,
+    gateways, openTarget, setOpenTarget, openGatewaySession, spaceId, openSpace, space?.through !== undefined,
   );
   const { active, primary, conns, setOffline, setActive, addConnection } = gateways;
   // The share still owed a session. The SHELL holds it because the list is the
@@ -617,9 +620,9 @@ export function useAppNavigation(launch: WebLaunch | null, dictation: Dictation 
   }
   useSystemBack(settingsDestination, setSettingsDestination, !!(openTarget || spaceId), goBack);
   const signedIn = useMemo(() => gateways.conns.some(conn => new GatewayClient(conn).isSignedIn), [gateways.conns]);
-  const { spaces: sharedSpaces, refresh: refreshSpaces } = useSharedSpaces(signedIn);
+  const { spaces: sharedSpaces, refresh: refreshSpaces, checking: checkingSpace, generation: spaceGeneration } = useSharedSpaces(signedIn, Boolean(spaceId));
   const sessions = {
-    sharedSpaces, refreshSpaces, signedIn,
+    sharedSpaces, refreshSpaces, checkingSpace, spaceGeneration, signedIn, through: space?.through,
     ...history, ...keys, routeApplied, leaveSession, spaceId, openSpace, openTarget, setOpenTarget,
     pendingShare, discardShare, searchLanding, openSharedTarget, reportParent, parentSid,
     closeSearch, openSearch, query, setQuery, searching, isSidebarShown, toggleSidebar,

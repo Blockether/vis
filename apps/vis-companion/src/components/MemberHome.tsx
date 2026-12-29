@@ -3,7 +3,7 @@ import { Activity, useEffect, useRef, useState } from 'react';
 import { sessionTitle } from '../lib/draft-messages';
 import type { Call } from '../lib/identity-client';
 import { openSessions } from '../lib/identity-attach';
-import { SharedSpaceChatButton } from './SharedSpaceChat';
+import { SharedSpaceChat } from './SharedSpaceChat';
 import { memberCouncil, type LinkState } from '../lib/identity-council';
 import {
   createPersonalSession, personal, personalHistory, projectHistory, projects, projectSessions, workspaceRole,
@@ -134,6 +134,7 @@ export function MemberHome({ call, guest = false }: { call: Call; guest?: boolea
   const [groups, setGroups] = useState<Group[] | null>();
   // Without a session, the files of the project are open.
   const [open, setOpen] = useState<{ project: string; session?: string }>();
+  const [chat, setChat] = useState(false);
   const [round, setRound] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -192,13 +193,16 @@ export function MemberHome({ call, guest = false }: { call: Call; guest?: boolea
   const hasPersonal = groups.some(row => row.personal);
   const group = groups.find(({ id }) => id === open?.project);
   const session = group?.sessions.find(({ id }) => id === open?.session);
-  return <div className="grid gap-(--layout-md) md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+  return <>
+    {chat && <SharedSpaceChat onBack={() => setChat(false)} />}
+    <Activity mode={chat ? 'hidden' : 'visible'}>
+    <div className="grid gap-(--layout-md) md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
     <nav aria-label="Sessions" className="grid content-start gap-(--layout-md)">
       {refresh}
       {access === 'failed' && <output>Shared projects unavailable. Refresh to try again.</output>}
       {hasPersonal && access !== 'checking' && <>
         <Button nativeClick variant="outline" onClick={openOwn}>Open sessions</Button>
-        <SharedSpaceChatButton />
+        <Button variant="outline" onClick={() => setChat(true)}>Shared Space chat</Button>
       </>}
       {access !== 'checking' && groups.map(({ id, name, personal: own, files, sessions }) => (
         <section key={id} aria-label={name} ref={own ? personalGroup : undefined} tabIndex={own ? -1 : undefined}>
@@ -240,5 +244,7 @@ export function MemberHome({ call, guest = false }: { call: Call; guest?: boolea
         {hasPersonal && <Button variant="link" onClick={returnToPersonal}>Return to Personal</Button>}
       </div>
       : <p>{open ? 'Session unavailable' : groups.length ? 'Choose a session' : 'No shared projects'}</p>}
-  </div>;
+    </div>
+    </Activity>
+  </>;
 }

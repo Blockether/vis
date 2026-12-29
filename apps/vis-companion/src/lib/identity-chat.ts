@@ -1,4 +1,4 @@
-import { readerAt, signedFetch } from './identity-transport';
+import { LoginUnavailable, readerAt, signedFetch } from './identity-transport';
 import { list, record, text } from './identity-people';
 
 const IDENTITY_CHAT_PATH = '/v1/identity/chat';
@@ -19,20 +19,38 @@ type Action = 'list' | 'access' | 'share' | 'unshare' | 'review' | 'send' | 'his
 
 /** A refusal invalidates a review. A missing reply allows retry with the same ticket or request. */
 export class SpaceChatRefused extends Error {}
+export class SpaceChatUnavailable extends Error {}
 
-async function call(action: Action, body: object, signal: AbortSignal) {
-  if (!readerAt(location.origin)) throw new SpaceChatRefused();
+async function call(action: Action, body: object, signal: AbortSignal, onRefusal?: () => void) {
+  signal.throwIfAborted();
+  if (!readerAt(location.origin)) {
+    onRefusal?.();
+    throw new SpaceChatRefused();
+  }
+  const reading = action === 'history' || action === 'list';
+  function failed(error: unknown): never {
+    if (reading && (error instanceof TypeError || error instanceof LoginUnavailable ||
+      (error instanceof DOMException && error.name === 'TimeoutError'))) throw new SpaceChatUnavailable();
+    throw error;
+  }
   const response = await signedFetch(`${location.origin}${IDENTITY_CHAT_PATH}/${action}`, {
     method: 'POST', body: JSON.stringify(body), signal,
     credentials: 'omit', redirect: 'error', mode: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-  }, 'private');
+  }, 'private', onRefusal).catch(failed);
   // No login is not a decision on the ticket. Keep it when the send outcome is unknown.
+  if (reading && (response.status === 408 || response.status >= 500)) throw new SpaceChatUnavailable();
   if (response.status === 401) throw new Error('Shared Space login unavailable');
   if (response.status >= 400 && response.status < 500 && !(action === 'write' && response.status === 408)) throw new SpaceChatRefused();
   if (!response.ok) throw new Error('Shared Space request failed');
-  const value: unknown = await response.json();
+  const raw = await response.text().catch(failed);
   signal.throwIfAborted();
+  // Withdrawal at delivery yields an empty 200, not a second HTTP status.
+  if (!raw) {
+    onRefusal?.();
+    throw new Error('Empty Space reply');
+  }
+  const value: unknown = JSON.parse(raw);
   return record(value);
 }
 
@@ -55,8 +73,8 @@ function file(value: Record<string, unknown>): SharedFile {
   return { name: text(value.name), size: integer(value.size), media_type: text(value.media_type) };
 }
 
-export async function listSharedSpaces(signal: AbortSignal): Promise<SharedSpace[]> {
-  const { spaces } = await call('list', {}, signal);
+export async function listSharedSpaces(signal: AbortSignal, onRefusal?: () => void): Promise<SharedSpace[]> {
+  const { spaces } = await call('list', {}, signal, onRefusal);
   return list(spaces).map(({ id, name, publish }) => ({ id: text(id), name: text(name), publish: flag(publish) }));
 }
 
@@ -90,12 +108,12 @@ export async function sendShare(ticket: string, signal: AbortSignal): Promise<nu
   return integer((await call('send', { ticket }, signal)).id);
 }
 
-export async function writeSpaceMessage(body: SpaceWrite, signal: AbortSignal): Promise<number> {
-  return integer((await call('write', body, signal)).id);
+export async function writeSpaceMessage(body: SpaceWrite, signal: AbortSignal, onRefusal?: () => void): Promise<number> {
+  return integer((await call('write', body, signal, onRefusal)).id);
 }
 
-export async function spaceHistory(space: string, after: number | undefined, signal: AbortSignal) {
-  const reply = await call('history', { space, after }, signal);
+export async function spaceHistory(space: string, after: number | undefined, signal: AbortSignal, onRefusal?: () => void) {
+  const reply = await call('history', { space, after }, signal, onRefusal);
   const audience = text(reply.audience);
   const people = list(reply.people).map(({ id, name, mine }): ChatParticipant => ({ id: text(id), name: text(name), mine: flag(mine) }));
   if (new Set(people.map(person => person.id)).size !== people.length || people.filter(person => person.mine).length !== 1) {
@@ -118,8 +136,8 @@ export async function spaceHistory(space: string, after: number | undefined, sig
   return { messages, more, people, audience };
 }
 
-export async function openSharedFile(space: string, id: number, size: number, signal: AbortSignal): Promise<Blob> {
-  const { data } = await call('open', { space, id }, signal);
+export async function openSharedFile(space: string, id: number, size: number, signal: AbortSignal, onRefusal: () => void): Promise<Blob> {
+  const { data } = await call('open', { space, id }, signal, onRefusal);
   // Refuse malformed data and verify the length against the reviewed metadata.
   if (typeof data !== 'string' || data.length !== 4 * Math.ceil(size / 3)) throw new Error('Invalid file');
   const bytes = atob(data);
@@ -127,6 +145,6 @@ export async function openSharedFile(space: string, id: number, size: number, si
   return new Blob([Uint8Array.from(bytes, c => c.charCodeAt(0))], { type: 'application/octet-stream' });
 }
 
-export async function withdrawSharedFile(space: string, id: number, signal: AbortSignal): Promise<void> {
-  if ((await call('withdraw', { space, id }, signal)).withdrawn !== true) throw new Error('Invalid reply');
+export async function withdrawSharedFile(space: string, id: number, signal: AbortSignal, onRefusal: () => void): Promise<void> {
+  if ((await call('withdraw', { space, id }, signal, onRefusal)).withdrawn !== true) throw new Error('Invalid reply');
 }

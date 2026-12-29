@@ -1,6 +1,6 @@
 import { type ComponentProps, useEffect, useState } from 'react';
 import { openSessions } from '../lib/identity-attach';
-import { SharedSpaceChatButton } from './SharedSpaceChat';
+import { SharedSpaceChat } from './SharedSpaceChat';
 import type { Call } from '../lib/identity-client';
 import { councilAccess, councilLinks, type Attach } from '../lib/identity-council';
 import { ownerDevices } from '../lib/identity-devices';
@@ -53,6 +53,7 @@ export function OwnerHome(props: Props) {
   const { call, machine, attach, signer } = props;
   const [invite, setInvite] = useState<ComponentProps<typeof InvitePerson>['access'] | null>(null);
   const [devices, setDevices] = useState<ComponentProps<typeof OwnerDevices>['access'] | null>(null);
+  const [chat, setChat] = useState(false);
   const [round, setRound] = useState(0);
   const [unopened, setUnopened] = useState<'sessions' | 'devices' | null>(null);
   const [members, setMembers] = useState<Member[] | 'failed'>();
@@ -68,6 +69,7 @@ export function OwnerHome(props: Props) {
     setMembers(undefined);
     setRound(round + 1);
   }
+  if (chat) return <SharedSpaceChat onBack={() => setChat(false)} />;
   if (invite) return <InvitePerson access={invite} onBack={() => { setInvite(null); refresh(); }} />;
   if (devices) return <OwnerDevices access={devices} onBack={() => setDevices(null)} />;
   return <main className="mx-auto flex min-w-0 max-w-2xl flex-col gap-(--layout-lg) [overflow-wrap:anywhere]">
@@ -77,7 +79,7 @@ export function OwnerHome(props: Props) {
         setUnopened(null);
         openSessions().catch(() => setUnopened('sessions'));
       }}>Open sessions</Button>
-      <SharedSpaceChatButton />
+      <Button variant="outline" onClick={() => setChat(true)}>Shared Space chat</Button>
       <Button nativeClick onClick={() => setInvite(invitations(call, machine))}>Invite person</Button>
       <Button nativeClick variant="outline" onClick={() => {
         setUnopened(null);

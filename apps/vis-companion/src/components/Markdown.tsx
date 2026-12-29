@@ -532,6 +532,9 @@ const MarkdownPiece = memo(function MarkdownPiece({
     pre: ({ children: codeNode, node }) => {
       const raw = extractText(codeNode).replace(/\n$/, '');
       const language = codeLanguage(codeNode);
+      if (inlinePreview && language.startsWith('vis-')) {
+        return <SyntaxCodeBlock value={raw} language="text" compact={compact} frameless={nested} padded={!nested} />;
+      }
       if (language === 'diff' || language === 'patch' || language === 'udiff') {
         return <DiffBlock value={stripMarks(raw)} compact={compact} frameless={nested} />;
       }

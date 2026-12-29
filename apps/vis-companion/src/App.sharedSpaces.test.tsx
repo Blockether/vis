@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { reply } from './test-gateway';
 import { renderApp } from './app-harness';
 import { PIN, READER, ROLE } from './lib/identity-transport';
 
@@ -15,9 +16,11 @@ it.each(['member', 'owner'])('opens a shared chat as a main pane for a signed-in
       if ('dead' in data) queueMicrotask(() => this.onmessage?.({ data: { bearer, since: Date.now() } }));
     }
   });
+  // Production navigation and transcript. Please keep this outage regression.
+  let outage = false;
   const view = renderApp({ machines: [{ url: location.origin, requireFirstToken: true, routes: {
     identitySigner: new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])),
-    identityChat: ({ params }) => params.action === 'list'
+    identityChat: ({ params }) => outage ? reply(503) : params.action === 'list'
       ? { spaces: [{ id: 'shared-one', name: 'Design', publish: true }] }
       : { messages: [], more: false, audience: 'team', people: [{ id: 'me', name: 'Me', mine: true }] },
   } }] });
@@ -27,6 +30,9 @@ it.each(['member', 'owner'])('opens a shared chat as a main pane for a signed-in
     const chat = await screen.findByRole('region', { name: 'Chat in Design' });
     expect(chat.closest('[role="dialog"]')).toBeNull();
     expect(await within(chat).findByText('No messages in this chat.')).toBeVisible();
+    outage = true;
+    fireEvent(window, new Event('online'));
+    expect(await within(chat).findByText('Could not refresh chat.')).toBeVisible();
     expect(location.hash).toBe('#/space/shared-one');
     expect(view.requests.some(call => call.params.sid === 'shared-one')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Back to sessions' }));

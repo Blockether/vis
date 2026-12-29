@@ -8,7 +8,9 @@ import { mockGateway, reply, type GatewayCall } from '../test-gateway';
 let GatewayClient: typeof import('../lib/gateway').GatewayClient;
 let listSharedSpaces: typeof import('../lib/identity-chat').listSharedSpaces;
 let SessionAttachments: typeof import('./SessionAttachments').SessionAttachments;
-let SharedSpaceChatButton: typeof import('./SharedSpaceChat').SharedSpaceChatButton;
+let OpenSharedSpace: typeof import('./pending-space-share').OpenSharedSpace;
+let SpaceConversation: typeof import('./SharedSpaceChat').SpaceConversation;
+let SharedSpaceChat: typeof import('./SharedSpaceChat').SharedSpaceChat;
 let MemberHome: typeof import('./MemberHome').MemberHome;
 let offered: string;
 
@@ -26,8 +28,8 @@ const click = (name: string) => fireEvent.click(button(name));
 beforeEach(async () => {
   // A new tab has no cached login or channel from the previous test.
   vi.resetModules();
-  [{ GatewayClient }, { listSharedSpaces }, { SessionAttachments }, { SharedSpaceChatButton }, { MemberHome }] = await Promise.all([
-    import('../lib/gateway'), import('../lib/identity-chat'), import('./SessionAttachments'), import('./SharedSpaceChat'), import('./MemberHome'),
+  [{ GatewayClient }, { listSharedSpaces }, { SessionAttachments }, { SharedSpaceChat, SpaceConversation }, { OpenSharedSpace }, { MemberHome }] = await Promise.all([
+    import('../lib/gateway'), import('../lib/identity-chat'), import('./SessionAttachments'), import('./SharedSpaceChat'), import('./pending-space-share'), import('./MemberHome'),
   ]);
   offered = credential;
   // The other signed-in browser tab hands over its current login. No keys or own modules are mocked.
@@ -59,7 +61,11 @@ function gateway(chat: (call: GatewayCall) => unknown) {
 }
 
 async function openShare(sid = session) {
-  const panel = render(<SessionAttachments client={new GatewayClient({ url: location.origin })} sid={sid} onClose={() => {}} />);
+  const panel = render(<OpenSharedSpace.Provider value={(space, through) => {
+    panel.rerender(<SpaceConversation space={space} through={through} />);
+  }}>
+    <SessionAttachments client={new GatewayClient({ url: location.origin })} sid={sid} onClose={() => {}} />
+  </OpenSharedSpace.Provider>);
   fireEvent.click(await screen.findByRole('button', { name: 'Share memo.txt to Space' }));
   return panel;
 }
@@ -108,6 +114,7 @@ it('takes a stored file from a failed turn, reconfirms the changed audience, the
   expect(server.to('identityChat').filter(call => call.params.action === 'send')).toHaveLength(1);
   click('Confirm and share file');
   const chat = within(await screen.findByRole('region', { name: 'Chat in Team room' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
   expect(await chat.findByRole('button', { name: 'Download memo.txt' })).toBeVisible();
   expect(chat.getAllByRole('listitem').map(node => node.querySelector('bdi')?.textContent)).toEqual(['Alice', 'Bob']);
   expect(server.to('identityChat').slice(-4).map(({ params, body }) => [params.action, body])).toEqual([
@@ -188,6 +195,8 @@ it('resumes the same ticket after closing in flight and reloading, without sendi
   expect(attempted?.aborted).toBe(true);
   vi.resetModules();
   ({ SessionAttachments } = await import('./SessionAttachments'));
+  ({ SpaceConversation } = await import('./SharedSpaceChat'));
+  ({ OpenSharedSpace } = await import('./pending-space-share'));
 
   const otherSource = await openShare('different-session');
   expect(await screen.findByRole('button', { name: 'Review for Team room' })).toBeVisible();
@@ -269,13 +278,13 @@ it('does not send if the retry ticket cannot be saved', async () => {
   expect(server.to('identityChat').map(call => call.params.action)).toEqual(['list', 'review']);
 });
 
-it('opens existing chat as a read-only recipient, safely renders bytes, and refreshes on reconnect', async () => {
+it.each([403, 200])('clears the read-only preview on withdrawal (%i) and refreshes on reconnect', async status => {
   let withdrawn = false;
   const server = gateway(({ params }) => {
     switch (params.action) {
       case 'list': return { spaces: [reader] };
       case 'history': return chatPage([{ ...sender, mine: false, file: withdrawn ? undefined : file }]);
-      case 'open': return withdrawn ? reply(403) : { data: btoa('<b>hi</b') };
+      case 'open': return withdrawn ? new Response(null, { status }) : { data: btoa('<b>hi</b') };
       default: throw new Error('Unexpected request');
     }
   });
@@ -293,10 +302,11 @@ it('opens existing chat as a read-only recipient, safely renders bytes, and refr
   expect(screen.queryByRole('button', { name: 'Withdraw…' })).toBeNull();
   withdrawn = true;
   click('Download memo.txt');
-  expect(await screen.findByRole('alert')).toHaveTextContent('Could not download');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load this chat.');
+  expect(screen.queryByText('<b>hi</b')).toBeNull();
   expect(server.to('identityChat').filter(call => call.params.action === 'open').map(call => call.body))
     .toEqual([{ space: 'office', id: 2 }, { space: 'office', id: 2 }]);
-  expect(server.to('identitySession').map(call => call.headers.get('authorization'))).toEqual([credential]);
+  expect(server.to('identitySession').map(call => call.headers.get('authorization'))).toEqual(status === 403 ? [credential] : []);
   fireEvent(window, new Event('online'));
   expect(await screen.findByText('File withdrawn')).toBeVisible();
   expect(screen.queryByText('<b>hi</b')).toBeNull();
@@ -321,8 +331,7 @@ it('confirms withdrawal, keeps the trace, and discards a late open response', as
       default: throw new Error('Unexpected request');
     }
   });
-  render(<SharedSpaceChatButton />);
-  click('Shared Space chat');
+  render(<SharedSpaceChat onBack={() => {}} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Team room' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Download memo.txt' }));
   click('Withdraw…');
@@ -343,8 +352,7 @@ it('shows a direct Space invitation in open chat and file pickers when Bob retur
     if (params.action === 'list') return { spaces: shared ? [scope] : [] };
     throw new Error('Unexpected request');
   });
-  render(<SharedSpaceChatButton />);
-  click('Shared Space chat');
+  render(<SharedSpaceChat onBack={() => {}} />);
   await screen.findByText('No Shared Spaces.');
   await openShare();
   await screen.findByText('No Shared Spaces where you can share a file.');
@@ -366,11 +374,257 @@ const people = [
 const chatPage = (messages: object[], more = false) => ({ messages, more, people, audience: 'reviewed' });
 
 async function openTeamChat() {
-  render(<SharedSpaceChatButton />);
-  click('Shared Space chat');
+  render(<SharedSpaceChat onBack={() => {}} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Team room' }));
   return screen.findByRole('textbox', { name: 'Message' });
 }
+
+// Production transcript and signed transport. Please keep these regression tests.
+it('shows a Space as a transcript without loading pictures from another person', async () => {
+  gateway(({ params }) => params.action === 'list' ? { spaces: [scope] }
+    : chatPage([{ ...older, text: '**Hello** ![tracker](https://example.invalid/pixel)' }]));
+  await openTeamChat();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  const feed = screen.getByRole('region', { name: 'Transcript' });
+  const row = feed.querySelector('[data-transcript-message]');
+  expect(row?.querySelector('[data-message-author]')).toHaveTextContent('Alice');
+  expect(row?.querySelector('strong')).toHaveTextContent('Hello');
+  expect(feed.querySelector('img')).toBeNull();
+});
+
+it('keeps text through an outage but clears it on a refusal', async () => {
+  let status = 200;
+  const server = gateway(({ params }) => params.action === 'list' ? (status === 503 ? reply(503) : { spaces: [scope] })
+    : status === 200 ? chatPage([{ ...older, text: 'Private note' }]) : reply(status));
+  server.answer({ identitySession: () => new Promise<Response>(() => {}) });
+  const box = await openTeamChat();
+  fireEvent.change(box, { target: { value: 'Draft' } });
+  status = 503;
+  fireEvent(window, new Event('online'));
+  expect(await screen.findByText('Could not refresh chat.')).toBeVisible();
+  expect(screen.getByText('Private note')).toBeVisible();
+  expect(button('Send message')).toBeDisabled();
+  status = 408;
+  click('Refresh chat');
+  await vi.waitFor(() => expect(button('Refresh chat')).toBeEnabled());
+  expect(screen.getByText('Private note')).toBeVisible();
+  status = 403;
+  click('Refresh chat');
+  expect(await screen.findByText('Could not load this chat.')).toBeVisible();
+  expect(screen.queryByText('Private note')).toBeNull();
+});
+
+// Production paginated refresh. Please keep this re-admission regression.
+it('drops the old audience before the second page can fail', async () => {
+  let changed = false;
+  gateway(({ params, body }) => {
+    if (params.action === 'list') return { spaces: [scope] };
+    if ((body as { after?: number }).after) return changed ? reply(503) : chatPage([{ ...sender, text: 'Old note' }]);
+    return { ...chatPage([{ ...older, text: 'First' }], true), audience: changed ? 'new' : 'reviewed' };
+  });
+  await openTeamChat();
+  click('Load more messages');
+  await screen.findByText('Old note');
+  changed = true;
+  click('Refresh chat');
+  expect(await screen.findByText('Could not load this chat.')).toBeVisible();
+  expect(screen.queryByText('Old note')).toBeNull();
+});
+
+// Production renewal. Keep the draft while the browser replaces a dead login.
+it('keeps the active room and draft after a successful list renewal', async () => {
+  const server = gateway(({ params }) => params.action === 'list' ? { spaces: [scope] } : chatPage([{ ...older, text: 'Old private text' }]));
+  const box = await openTeamChat();
+  fireEvent.change(box, { target: { value: 'Unsent' } });
+  offered = `Vis-Identity ${'ab'.repeat(32)}.${'12'.repeat(64)}`;
+  let renewed = false;
+  server.answer({
+    identitySession: () => reply(403),
+    identityChat: ({ params, headers }) => {
+      if (params.action !== 'list') return reply(503);
+      if (headers.get('authorization') !== offered) return reply(403);
+      renewed = true;
+      return { spaces: [scope] };
+    },
+  });
+  fireEvent(window, new Event('online'));
+  await vi.waitFor(() => expect(renewed).toBe(true));
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Unsent');
+  expect(screen.queryByText('Old private text')).toBeNull();
+});
+
+// Production paginated transport. Do not mix pages across login renewal.
+it('reads the first page again after a later page needs a new login', async () => {
+  const server = gateway(({ params }) => params.action === 'list' ? { spaces: [scope] }
+    : chatPage([{ ...older, file }], true));
+  await openTeamChat();
+  offered = `Vis-Identity ${'ab'.repeat(32)}.${'12'.repeat(64)}`;
+  server.answer({
+    identitySession: () => reply(403),
+    identityChat: ({ body, headers }) => {
+      const fresh = headers.get('authorization') === offered;
+      if (!(body as { after?: number }).after) return chatPage([fresh ? older : { ...older, file }], true);
+      return fresh ? chatPage([{ ...sender, text: 'Latest' }]) : reply(403);
+    },
+  });
+  click('Load more messages');
+  await screen.findByText('Latest');
+  expect(screen.queryByRole('button', { name: 'Download memo.txt' })).toBeNull();
+  expect(screen.getByText('File withdrawn')).toBeVisible();
+});
+
+// Production write refusal. Keep the draft, never the old transcript.
+it('clears history if a refused write is followed by an outage', async () => {
+  let refused = false;
+  const server = gateway(({ params }) => {
+    if (params.action === 'list') return { spaces: [scope] };
+    if (params.action === 'write') { refused = true; return reply(403); }
+    return refused ? reply(503) : chatPage([{ ...older, text: 'Old message' }]);
+  });
+  server.answer({ identitySession: { human: [] } });
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: 'Draft' } });
+  click('Send message');
+  await screen.findByText(/The message was refused/);
+  expect(screen.queryByText('Old message')).toBeNull();
+  expect(input).toHaveValue('Draft');
+});
+
+// Production shared Markdown. Keep session-only fences readable as code.
+it('shows a document fence as text when there is no session attachment', async () => {
+  gateway(({ params }) => params.action === 'list' ? { spaces: [scope] }
+    : chatPage([{ ...older, text: '```vis-doc\nShared words\n```' }]));
+  await openTeamChat();
+  expect(screen.getByRole('region', { name: 'Transcript' })).toHaveTextContent('Shared words');
+});
+
+// Production file withdrawal must survive the removal of its preview during renewal.
+it('finishes a confirmed withdrawal after replacing an expired login', async () => {
+  const server = gateway(({ params }) => params.action === 'list' ? { spaces: [scope] } : chatPage([{ ...sender, file }]));
+  await openTeamChat();
+  click('Withdraw…');
+  offered = `Vis-Identity ${'ab'.repeat(32)}.${'12'.repeat(64)}`;
+  server.answer({
+    identitySession: () => reply(403),
+    identityChat: ({ params, headers }) => {
+      if (headers.get('authorization') !== offered) return reply(403);
+      if (params.action === 'withdraw') return { withdrawn: true };
+      return chatPage([deleted]);
+    },
+  });
+  click('Withdraw for everyone');
+  expect(await screen.findByText('File withdrawn')).toBeVisible();
+  expect(server.to('identityChat').filter(call => call.params.action === 'withdraw')).toHaveLength(2);
+});
+
+// Production paginated refresh. Withdrawal must not wait for the next page.
+it('removes a preview before a later history page finishes', async () => {
+  let removed = false;
+  gateway(({ params, body }) => {
+    if (params.action === 'list') return { spaces: [scope] };
+    if (params.action === 'open') return { data: btoa('Contents') };
+    if ((body as { after?: number }).after) return removed ? new Promise<Response>(() => {}) : chatPage([sender]);
+    return chatPage([removed ? older : { ...older, file }], true);
+  });
+  await openTeamChat();
+  click('Load more messages');
+  await screen.findByText('Bob');
+  click('Preview memo.txt');
+  await screen.findByText('Contents');
+  removed = true;
+  click('Refresh chat');
+  await vi.waitFor(() => expect(screen.queryByText('Contents')).toBeNull());
+});
+
+// Production refusal can unmount the file row. Keep its failure visible.
+it('reports an unconfirmed withdrawal outside the removed preview', async () => {
+  const server = gateway(({ params }) => {
+    if (params.action === 'list') return { spaces: [scope] };
+    if (params.action === 'withdraw') return reply(403);
+    return chatPage([{ ...sender, file }]);
+  });
+  server.answer({ identitySession: { human: [] } });
+  await openTeamChat();
+  click('Withdraw…');
+  click('Withdraw for everyone');
+  expect(await screen.findByText(/The file may still be shared/)).toBeVisible();
+  expect(screen.queryByText(file.name)).toBeNull();
+});
+
+// Production history. Please keep this race with a confirmed withdrawal.
+it('aborts the older history before rendering the confirmed withdrawal', async () => {
+  let reading: AbortSignal | null | undefined;
+  let reads = 0;
+  gateway(({ params, init }) => {
+    if (params.action === 'list') return { spaces: [scope] };
+    if (params.action === 'withdraw') return { withdrawn: true };
+    if (++reads === 1) return chatPage([{ ...sender, file }]);
+    if (reads === 2) reading = init.signal;
+    return new Promise<Response>(() => {});
+  });
+  await openTeamChat();
+  click('Refresh chat');
+  await vi.waitFor(() => expect(reading?.aborted).toBe(false));
+  click('Withdraw…');
+  let atRemoval: boolean | undefined;
+  const observer = new MutationObserver(() => {
+    if (screen.queryByText('File withdrawn')) atRemoval ??= reading?.aborted;
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  try {
+    click('Withdraw for everyone');
+    await screen.findByText('File withdrawn');
+    expect(atRemoval).toBe(true);
+  } finally { observer.disconnect(); }
+});
+
+// Production room list. Please keep names private during renewal.
+it('hides room names while renewing a refused list', async () => {
+  const server = gateway(() => ({ spaces: [scope] }));
+  render(<SharedSpaceChat onBack={() => {}} />);
+  await screen.findByRole('button', { name: 'Team room' });
+  server.answer({ identitySession: () => new Promise<Response>(() => {}), identityChat: () => reply(403) });
+  fireEvent(window, new Event('online'));
+  await act(async () => {});
+  expect(screen.queryByText('Team room')).toBeNull();
+});
+
+// Production file access. Please keep this local logout check.
+it('clears the transcript when local login disappears before download', async () => {
+  gateway(({ params }) => params.action === 'list' ? { spaces: [scope] } : chatPage([{ ...sender, file }]));
+  await openTeamChat();
+  localStorage.clear();
+  click('Download memo.txt');
+  await act(async () => {});
+  expect(screen.queryByRole('button', { name: 'Download memo.txt' })).toBeNull();
+});
+
+// Production transcript. Please keep manual pagination at the reading position.
+it('does not jump over the next page when loading it manually', async () => {
+  gateway(({ params, body }) => params.action === 'list' ? { spaces: [scope] }
+    : (body as { after?: number }).after ? chatPage([sender]) : chatPage([older], true));
+  await openTeamChat();
+  const view = screen.getByRole('region', { name: 'Transcript' });
+  Object.defineProperty(view, 'scrollHeight', { value: 1000 });
+  view.scrollTop = 300;
+  click('Load more messages');
+  await screen.findByText('Bob');
+  expect(view.scrollTop).toBe(300);
+});
+
+// Production reconnect. Please keep this hung renewal case.
+it('replaces a stalled list probe on reconnect without losing the draft', async () => {
+  const server = gateway(({ params }) => params.action === 'list' ? { spaces: [scope] } : chatPage([]));
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: 'Draft' } });
+  server.answer({ identitySession: () => new Promise<Response>(() => {}), identityChat: () => reply(403) });
+  fireEvent(window, new Event('online'));
+  await screen.findByText('Checking access…');
+  server.answer({ identityChat: ({ params }) => params.action === 'list' ? { spaces: [scope] } : chatPage([]) });
+  fireEvent(window, new Event('online'));
+  await screen.findByText('Team room');
+  expect(input).toHaveValue('Draft');
+});
 
 it('writes plain text with selected participants and reuses the request on an unknown outcome', async () => {
   let writes = 0;
@@ -391,7 +645,8 @@ it('writes plain text with selected participants and reuses the request on an un
   expect(await screen.findByRole('alert')).toHaveTextContent('delivery is unknown');
   expect(input).toBeDisabled();
   click('Retry message');
-  expect(await screen.findByText(/<b>Hi<\/b>/, { selector: 'p' })).toHaveTextContent('Bye');
+  const line = await screen.findByText(/<b>Hi<\/b>/, { selector: 'p' });
+  expect(line.closest('[data-transcript-message]')).toHaveTextContent('Bye');
   expect(screen.getByText('@Alice (at send time)')).toBeVisible();
   expect(screen.getByText('Bob')).toBeVisible();
   expect(screen.getByText('You')).toBeVisible();

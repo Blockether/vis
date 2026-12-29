@@ -54,6 +54,13 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
+// Production login. Please keep this distinction between outage and denial.
+it.each([408, 503])('reports login outage %i separately from a refusal', async status => {
+  pinGateway(new Uint8Array(32).fill(0xab), 'owner');
+  request.mockResolvedValueOnce(new Response(null, { status }));
+  await expect(signIn(module, signal())).rejects.toThrow('Login unavailable');
+});
+
 it('claims with the host link and pins that gateway', async () => {
   await claimGateway(module, `vis://owner/${gateway}#${secret}`, signal());
   expect(body(1)).toEqual({ secret: Array(32).fill(0xcd), human: 'human', client: 'client', nonce: id });

@@ -5734,8 +5734,28 @@ function UserMediaAttachments({
   );
 }
 
+/** Shared messages use the same heading and text as requests, but never parse
+ * session file markers or resolve links in the reader's workspace. */
+export function SharedTranscriptMessage({ author, createdAt, text, children }: {
+  author: ReactNode;
+  createdAt: number;
+  text?: string;
+  children: ReactNode;
+}) {
+  const parts: UserMessagePart[] = text ? [{ type: 'text', text, key: 'body' }] : [];
+  return (
+    <article className={requestArticle} data-transcript-message>
+      <UserMessageHeading author={author} createdAt={createdAt} parts={parts} />
+      {text && <RequestText parts={parts}>
+        <LocalAttachmentPreview><Markdown authored>{text}</Markdown></LocalAttachmentPreview>
+      </RequestText>}
+      {children}
+    </article>
+  );
+}
+
 function UserMessageHeading({ position, createdAt, parts, author }: {
-  author: string;
+  author: ReactNode;
   position?: number;
   createdAt?: number;
   parts: UserMessagePart[];
@@ -5743,7 +5763,7 @@ function UserMessageHeading({ position, createdAt, parts, author }: {
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
     <div className={requestHeader}>
-      <span data-message-author>{author}</span>
+      <span className="truncate" data-message-author>{author}</span>
       <MessageActions text={userCopyText(parts)} />
       <div className="ml-auto">
         <TurnStamp compact={compact} position={position} createdAt={createdAt} />

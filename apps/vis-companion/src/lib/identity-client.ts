@@ -2,7 +2,7 @@
 // The ticket stays in memory. A new login needs the local keys.
 import { connectBrowser } from './browser-channel';
 import { captureGatewayTime, IDENTITY_TTL_MS, type GatewayTime } from './identity-client-clock';
-import { PIN, READER, ROLE, within } from './identity-transport';
+import { LoginUnavailable, PIN, READER, ROLE, within } from './identity-transport';
 import { browserLogin, enrollDevice, enrollOwner, forgetDevice, localClientId, signOwnerClaim } from './browser-join';
 
 /** The person of a device that has no key of the person. */
@@ -37,6 +37,9 @@ async function send(operation: string, body: object, signal: AbortSignal | undef
     headers: { 'Content-Type': 'application/json', ...bearer && { Authorization: bearer } },
   });
   if (response.status === 403) throw new Refused('Request refused');
+  if ((response.status === 408 || response.status >= 500) && (operation === 'login/begin' || operation === 'login/finish')) {
+    throw new LoginUnavailable('Login unavailable');
+  }
   if (!response.ok) throw new Error('Request failed');
   const reply: unknown = await response.json();
   signal?.throwIfAborted();

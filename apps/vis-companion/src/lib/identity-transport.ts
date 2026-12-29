@@ -47,25 +47,32 @@ export function within<T>(work: Promise<T>, signal?: AbortSignal | null): Promis
   });
 }
 
+export class LoginUnavailable extends Error {}
+
 /** The credential of this browser, or null when the gateway does not accept it. */
 export async function identityLogin(refused: string | null = null, confirmedEnded = false): Promise<string | null> {
   if (performance.now() - refusedAt < REFUSED_MS) return null;
   // The signer loads only in a browser that joined a gateway.
   const [{ sharedLogin }, { loadSigner }] = await Promise.all([import('./identity-client'), import('./identity-attach')]);
   try {
-    signer ??= within(loadSigner(), AbortSignal.timeout(SIGNER_MS));
+    // Only a failed load invalidates the module. Renewal uses the same signer.
+    signer ??= within(loadSigner(), AbortSignal.timeout(SIGNER_MS)).catch((error: unknown) => {
+      signer = null;
+      throw error;
+    });
     return await sharedLogin(await signer, refused, confirmedEnded);
   } catch (error) {
-    signer = null;
     // A lost connection says nothing about the login.
-    if (error instanceof TypeError || error instanceof DOMException) throw error;
+    if (error instanceof TypeError || error instanceof DOMException || error instanceof LoginUnavailable) throw error;
     refusedAt = performance.now();
     return null;
   }
 }
 
 /** `fetch` with the login. Private routes need a probe to distinguish an ended login from a denial. */
-export async function signedFetch(url: string, init: RequestInit, access: 'ordinary' | 'private' = 'ordinary'): Promise<Response> {
+export async function signedFetch(
+  url: string, init: RequestInit, access: 'ordinary' | 'private' = 'ordinary', onRefusal?: () => void,
+): Promise<Response> {
   const send = (login: string | null) => {
     init.signal?.throwIfAborted();
     const headers = new Headers(init.headers);
@@ -74,8 +81,13 @@ export async function signedFetch(url: string, init: RequestInit, access: 'ordin
     return fetch(url, { ...init, headers, cache: 'no-store', ...login && { redirect: 'error' as const } });
   };
   const login = await within(identityLogin(), init.signal);
-  if (access === 'private' && !login?.startsWith('Vis-Identity ')) return new Response(null, { status: 401 });
+  if (access === 'private' && !login?.startsWith('Vis-Identity ')) {
+    onRefusal?.();
+    return new Response(null, { status: 401 });
+  }
   const response = await send(login);
+  // A later probe or renewal may fail offline. Do not lose the original refusal.
+  if (response.status === 401 || response.status === 403) onRefusal?.();
   if (!login) return response;
   if (access === 'private' && response.status === 403) {
     const { isIdentityLoginLive } = await import('./identity-client');

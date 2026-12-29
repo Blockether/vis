@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import type { GatewayClient } from '../lib/gateway';
 import type { HeldAttachment } from '../lib/types';
-import type { SharedSpace } from '../lib/identity-chat';
 import { AttachmentFileActions } from './AttachmentFileActions';
 import { ShareToSpace } from './ShareToSpace';
-import { SpaceConversation } from './SharedSpaceChat';
+import { OpenSharedSpace } from './pending-space-share';
 
 type SentFile = HeldAttachment & { id: string; turnId: string };
 type ListState = { files: SentFile[] } | { error: string };
@@ -38,7 +37,7 @@ export function SessionAttachments({ client, sid, onClose }: {
   const [result, setResult] = useState<ListState>();
   const [selected, setSelected] = useState<string>();
   const [sharing, setSharing] = useState<SentFile>();
-  const [sent, setSent] = useState<{ space: SharedSpace; id: number }>();
+  const openSpace = useContext(OpenSharedSpace);
   useEffect(() => {
     const abort = new AbortController();
     void sentFiles(client, sid, abort.signal).then(
@@ -50,16 +49,12 @@ export function SessionAttachments({ client, sid, onClose }: {
 
   return (
     <Dialog onOpenChange={onClose}>
-      <DialogContent title={sent ? 'Shared Space chat' : sharing ? 'Share to Space' : 'Attachments'} onClose={onClose} manageFocus>
+      <DialogContent title={sharing ? 'Share to Space' : 'Attachments'} onClose={onClose} manageFocus>
         <div className="px-(--layout-gutter) py-(--layout-sm) face-app type-control-detail text-dialog-hint">
-          {sent ? <>
-            <p role="status">File shared to <bdi>{sent.space.name}</bdi>.</p>
-            <Button variant="ghost" onClick={() => { setSent(undefined); setSharing(undefined); }}>Back to attachments</Button>
-            <SpaceConversation space={sent.space} through={sent.id} />
-          </> : sharing ? (
+          {sharing && openSpace ? (
             <ShareToSpace source={{ session: sid, turn: sharing.turnId, attachment: sharing.id }}
               name={sharing.filename || 'Attachment'} onBack={() => setSharing(undefined)}
-              onSent={(space, id) => setSent({ space, id })} />
+              onSent={(space, id) => { onClose(); openSpace(space, id); }} />
           ) : !result ? <p role="status">Reading sent attachments…</p> : 'error' in result ? (
             <p role="alert">{result.error}</p>
           ) : result.files.length === 0 ? <p>No sent attachments.</p> : (
@@ -68,7 +63,7 @@ export function SessionAttachments({ client, sid, onClose }: {
                 const key = JSON.stringify([file.turnId, file.id]);
                 return <AttachmentRow key={key} {...{ client, sid, file }}
                   preview={{ open: selected === key, toggle: () => setSelected(selected === key ? undefined : key) }}
-                  onShare={client.isSignedIn ? () => { setSelected(undefined); setSharing(file); } : undefined} />;
+                  onShare={client.isSignedIn && openSpace ? () => { setSelected(undefined); setSharing(file); } : undefined} />;
               })}
             </ul>
           )}

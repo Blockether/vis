@@ -401,6 +401,16 @@ it('keeps verified Personal data but no shared names if refreshing shares fails'
   expect(screen.getByText('Exact copy')).toBeVisible();
 });
 
+// Production MemberHome. Please keep this regression for switching views.
+it('preserves the Council review across a visit to Shared Spaces', async () => {
+  await review(gateway(linked));
+  press('Shared Space chat');
+  press('Back to workspace');
+  expect(await screen.findByText('Exact copy')).toBeVisible();
+  press('Cancel');
+  expect(await screen.findByLabelText('File for the owner')).toHaveValue('Account activations: 42');
+});
+
 it('preserves an unsent Personal draft when refreshing shared access', async () => {
   await review(gateway(linked));
   press('Refresh');
