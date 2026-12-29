@@ -118,20 +118,12 @@ fn next(
     }
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GoalControl {
-    action: Control,
-}
-
 /// Pause or clear the goal at once. A running turn stops before its next model call.
 pub(super) async fn control(
     host: &NativeTurns,
     sid: String,
-    body: Value,
+    control: Control,
 ) -> Result<Option<SessionGoal>, ApiError> {
-    let invalid = |_| ApiError::new(400, "invalid-request", "action must be pause or clear");
-    let GoalControl { action: control } = serde_json::from_value(body).map_err(invalid)?;
     let changed = change(host, &sid, None, |old, now| {
         next(Ok(Command::Control(control)), old, now)
     });

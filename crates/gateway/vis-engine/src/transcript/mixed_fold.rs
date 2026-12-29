@@ -1,5 +1,5 @@
 //! Hide a committed fold call only while its gist is in working memory.
-use super::{Content, Message, Scope, Visibility, fold_cut::cut};
+use super::{Content, Message, Scope, Visibility, fold_cut::cut, fold_keys};
 use serde_json::Value;
 
 // A session tool declares one source parameter.
@@ -56,7 +56,7 @@ pub fn project_mixed_folds(messages: &mut [Message], visible: &Visibility<'_>, s
             if let Some(Content::ToolResult { text, .. }) =
                 result.first_mut().map(|part| &mut part.content)
             {
-                tell(text, &owner.keys());
+                tell(text, &fold_keys(owner));
             }
         }
     }

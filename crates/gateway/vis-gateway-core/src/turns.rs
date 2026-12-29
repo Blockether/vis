@@ -6,7 +6,7 @@ use vis_contract::{
     council::{CouncilEntry, CouncilOrigin},
     extensions::{StateEntry, StateValue},
     nullable::Nullable,
-    sessions::SessionGoal,
+    sessions::{GoalAction, SessionGoal},
     turns::{Turn, TurnStatus},
 };
 
@@ -209,7 +209,11 @@ pub trait Turns: Send + Sync {
     }
 
     /// Pause or clear the goal of a session at once, also while a turn runs.
-    fn control_goal(&self, _session: String, _body: Value) -> ApiFuture<'_, Option<SessionGoal>> {
+    fn control_goal(
+        &self,
+        _session: String,
+        _action: GoalAction,
+    ) -> ApiFuture<'_, Option<SessionGoal>> {
         Box::pin(async {
             Err(ApiError::new(
                 503,

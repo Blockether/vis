@@ -841,6 +841,22 @@ impl World {
         self.h().call("POST", &path, json!({"action":action})).await
     }
 
+    /// A wrong body changes no goal and names the two actions.
+    async fn refuses_other_controls(&self) {
+        let path = format!("/v1/sessions/{}/goal", self.sid);
+        for body in [
+            json!({"action":"resume"}),
+            json!({"action":"pause","reason":"x"}),
+            json!(["pause"]),
+            json!({}),
+        ] {
+            let (code, refusal) = self.h().call("POST", &path, body.clone()).await;
+            assert_eq!(code, 400, "{body}");
+            let message = &refusal["error"]["message"];
+            assert_eq!(message, "action must be pause or clear", "{body}");
+        }
+    }
+
     async fn goals(&self) -> Vec<Value> {
         let path = format!("/v1/sessions/{}/goals", self.sid);
         let (code, body) = self.h().call("GET", &path, Value::Null).await;
@@ -1732,6 +1748,7 @@ async fn goal_commands_work_at_once_and_the_old_goals_stay() {
         .h()
         .until(async || gate.started.swap(false, Ordering::SeqCst))
         .await;
+    world.refuses_other_controls().await;
     let (code, goal) = world.control("pause").await;
     assert_eq!((code, &goal["status"]), (200, &json!("paused")));
     gate.is_open.notify_one();

@@ -539,6 +539,7 @@ mod revision_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_contract::folds::Intent;
 
     #[tokio::test]
     async fn projected_input_only_lives_in_the_active_runs_cached_view() {
@@ -557,7 +558,9 @@ mod tests {
                     ..Default::default()
                 })?;
                 let run_id = w.db.turn_states(&turn_id)?[0].state_id.clone();
-                assert!(w.db.save_folds(&turn_id, &run_id, 0, &json!([]))?);
+                let fold = Intent::default();
+                let saved = w.db.append_fold(&turn_id, &run_id, (0, 0), &[], &fold)?;
+                assert!(saved.is_some());
                 Ok(vis_engine::driver::Run {
                     session_id,
                     turn_id,
@@ -637,7 +640,9 @@ mod tests {
                     ..Utilization::default()
                 };
                 assert!(w.db.save_pressure(&turn, &state, &measurement)?);
-                assert!(w.db.save_folds(&turn, &state, 0, &json!([]))?);
+                let fold = Intent::default();
+                let saved = w.db.append_fold(&turn, &state, (0, 0), &[], &fold)?;
+                assert!(saved.is_some());
                 Ok(sid)
             })
             .await

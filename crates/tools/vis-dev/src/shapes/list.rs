@@ -456,6 +456,12 @@ pub(super) const SHAPES: &[Shape] = &[
     gateway("usage", "/$defs/context_pressure", "ContextPressure"),
     gateway("usage", "/$defs/prompt_cache_reading", "PromptCacheReading"),
     gateway("sessions", "/$defs/session_goal", "SessionGoal"),
+    gateway("sessions", "/$defs/goal_control", "GoalControl"),
+    gateway(
+        "sessions",
+        "/$defs/goal_control/properties/action",
+        "GoalAction",
+    ),
     gateway("sessions", "/$defs/review_thread", "ReviewThread"),
     gateway("sessions", "/$defs/review_snapshot", "ReviewSnapshot"),
     gateway(

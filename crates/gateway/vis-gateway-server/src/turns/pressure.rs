@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use vis_contract::context::Utilization;
 use vis_engine::{
     context::{self, Budget, Limits},
-    fold::{Intent, Scope},
+    fold::{Intent, Scope, receipt_scope},
 };
 
 /// A count belongs to the fold revision sent, never to the next projection.
@@ -303,7 +303,7 @@ fn fold_key(
     for intent in ledger {
         whole.extend(intent.turns.iter().copied());
         blocked_steps.extend(intent.scopes.iter().filter_map(|s| Scope::parse(s)));
-        blocked_steps.extend(intent.receipt_scope());
+        blocked_steps.extend(receipt_scope(intent));
     }
     blocked_turns.extend(whole.iter().copied());
     blocked_turns.extend(blocked_steps.iter().map(|scope| scope.turn));

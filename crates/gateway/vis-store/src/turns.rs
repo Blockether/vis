@@ -2,6 +2,7 @@ use crate::prelude::*;
 use vis_contract::{
     content::Block,
     context::Utilization,
+    folds::Intent,
     steps::StepError,
     turns::{RequestKind, TurnCouncil},
 };
@@ -139,19 +140,11 @@ pub struct FinishTurn {
     pub prior_outcome: Option<PriorOutcome>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FoldFacts {
     pub revision: u64,
-    pub intents: Value,
-}
-
-impl Default for FoldFacts {
-    fn default() -> Self {
-        Self {
-            revision: 0,
-            intents: Value::Array(Vec::new()),
-        }
-    }
+    /// `None` is an old record in a form that no gateway reads now.
+    pub intents: Vec<Option<Intent>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -11,7 +11,7 @@ use vis_contract::{
     foreign,
     nullable::Nullable,
     provider::Pricing,
-    sessions::{SessionGoal, SessionRole},
+    sessions::{GoalAction, SessionGoal, SessionRole},
     steps::{IterationAttachment, StepRead, StepUserInput},
     turns::{
         QueueSendNow, RequestFile, ThinkingDisplay, TurnCancel, TurnCancelStatus, TurnCost,
@@ -1657,8 +1657,8 @@ impl Turns for NativeTurns {
             .is_some_and(|run| run.inspection.restricted())
     }
 
-    fn control_goal(&self, sid: String, body: Value) -> ApiFuture<'_, Option<SessionGoal>> {
-        Box::pin(goals::control(self, sid, body))
+    fn control_goal(&self, sid: String, action: GoalAction) -> ApiFuture<'_, Option<SessionGoal>> {
+        Box::pin(goals::control(self, sid, action))
     }
 
     fn goals(&self, sid: String) -> ApiFuture<'_, Vec<SessionGoal>> {

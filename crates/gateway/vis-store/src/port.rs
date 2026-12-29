@@ -11,6 +11,7 @@ use vis_contract::{
     content::Block,
     context::Utilization,
     council::{CouncilEntry, CouncilOrigin, CouncilThread},
+    folds::Intent,
     sessions::SessionGoal,
     snapshot::Tree,
     steps::StepRead,
@@ -232,7 +233,8 @@ pub trait TurnStore {
     /// Read the head and its materialized intents in one transaction.
     fn fold_snapshot(&self, sid: &str) -> Result<(FoldHead, FoldFacts)>;
     fn fold_head(&self, sid: &str) -> Result<FoldHead>;
-    /// Remove increasing indices and append one intent. Return the committed
+    /// Remove increasing indices and append one intent. Advance the revision of the branch and
+    /// mark the last measurement stale in the same transaction. Return the committed
     /// head, or None if the active owner or expected head changed.
     fn append_fold(
         &self,
@@ -240,16 +242,8 @@ pub trait TurnStore {
         state: &TurnStateId,
         expected: FoldHead,
         removed: &[usize],
-        intent: &Value,
+        intent: &Intent,
     ) -> Result<Option<FoldHead>>;
-    /// Advance the branch revision and mark the last measurement stale atomically.
-    fn save_folds(
-        &self,
-        turn: &str,
-        state: &TurnStateId,
-        prior_revision: u64,
-        intents: &Value,
-    ) -> Result<bool>;
     fn session_pressure(&self, sid: &str) -> Result<PressureFacts>;
     fn save_pressure(
         &self,

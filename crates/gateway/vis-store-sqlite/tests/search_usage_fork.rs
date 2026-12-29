@@ -3,6 +3,7 @@ use vis_contract::{
     calls::{CacheWarm, StoredCall},
     content::Block,
     context::Utilization,
+    folds::Intent,
     nullable::Nullable,
     steps::StepError,
     usage::{HealthRoot, StoredHealth},
@@ -368,6 +369,13 @@ fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
     }
 }
 
+fn intent(gist: &str) -> Intent {
+    Intent {
+        gist: Some(gist.into()),
+        ..Intent::default()
+    }
+}
+
 #[test]
 fn fork_collapses_sparse_retries_at_each_prefix() {
     let db = SqliteStore::memory().unwrap();
@@ -376,9 +384,7 @@ fn fork_collapses_sparse_retries_at_each_prefix() {
     let state = db.turn_states(&first).unwrap()[0].state_id.clone();
     let measurement = measured(42);
     assert!(db.save_pressure(&first, &state, &measurement).unwrap());
-    let early = json!({"summary":"early"});
-    let kept = json!({"summary":"kept"});
-    let replacement = json!({"summary":"replacement"});
+    let [early, kept, replacement] = ["early", "kept", "replacement"].map(intent);
     let head = db
         .append_fold(&first, &state, (0, 0), &[], &early)
         .unwrap()
@@ -408,7 +414,10 @@ fn fork_collapses_sparse_retries_at_each_prefix() {
     assert!(db.save_pressure(&second, &state, &measured(9)).unwrap());
     let later = turn(&db, &sid, "later fold");
     let state = db.turn_states(&later).unwrap()[0].state_id.clone();
-    assert!(db.save_folds(&later, &state, 3, &json!([])).unwrap());
+    let head = db.fold_head(&sid).unwrap();
+    assert_eq!(head.0, 3);
+    let saved = db.append_fold(&later, &state, head, &[], &early);
+    assert!(saved.unwrap().is_some());
 
     let fork = |source: &str, through: &str| {
         db.session_fork_with_state(source, through, "/fork", &mut |_, _| Ok(()))
@@ -420,7 +429,7 @@ fn fork_collapses_sparse_retries_at_each_prefix() {
     db.session_delete_tree(&sid).unwrap();
     let folds = FoldFacts {
         revision: 3,
-        intents: json!([kept, replacement]),
+        intents: vec![Some(kept), Some(replacement)],
     };
     assert_eq!(db.session_folds(&child).unwrap(), folds);
     assert_eq!(
@@ -964,7 +973,8 @@ fn a_fold_invalidates_the_measured_call_even_before_the_next_iteration() {
     };
     measure(1200);
     assert!(!health().stale);
-    assert!(db.save_folds(&tid, &state, 0, &json!([])).unwrap());
+    let saved = db.append_fold(&tid, &state, (0, 0), &[], &intent("fold"));
+    assert!(saved.unwrap().is_some());
     assert!(health().stale);
     assert!(
         db.save_pressure(

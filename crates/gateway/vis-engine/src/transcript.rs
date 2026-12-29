@@ -8,7 +8,7 @@ pub use mixed_fold::project_mixed_folds;
 
 use crate::stdout::{preview, without_tables};
 use crate::{
-    fold::{Intent, Scope, TransportReason, Visibility},
+    fold::{Intent, Scope, TransportReason, Visibility, fold_keys},
     queue::{Status, Turn, blank, whitespace},
 };
 use serde::{Deserialize, Serialize};
@@ -653,7 +653,7 @@ pub fn fold_message(owner: &Intent) -> Option<Message> {
     Some(
         text_message(
             Role::User,
-            format!("[Working memory: {}]\n{gist}", owner.keys()),
+            format!("[Working memory: {}]\n{gist}", fold_keys(owner)),
         )
         .with_kind(kind),
     )

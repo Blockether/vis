@@ -7,8 +7,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::ops::{Deref, DerefMut};
 pub use vis_contract::sessions::{
-    GoalStatus as Status, GoalTransition as Transition, GoalTransitionActor as Actor,
-    GoalTransitionReason as Reason,
+    GoalAction as Control, GoalStatus as Status, GoalTransition as Transition,
+    GoalTransitionActor as Actor, GoalTransitionReason as Reason,
 };
 use vis_contract::{sessions::SessionGoal, turns::TurnSettledStatus as TurnStatus};
 use vis_llm_providers::canonical::{Content, Message, MessageKind, Role, Usage};
@@ -73,14 +73,6 @@ impl GoalError {
     pub fn none() -> Self {
         Self("This session has no goal. Use /goal <objective>.".into())
     }
-}
-
-/// A change that needs no turn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Control {
-    Pause,
-    Clear,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -119,25 +119,43 @@ fn load<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
     })
 }
 
-fn preset(task: &Value, options: Option<&Value>) -> Result<DecisionQuestion, Refusal> {
-    let id = task.as_str().ok_or(Refusal::InvalidRequest)?;
-    let (kind, instructions, criteria) = match id {
-        "intent" => (
+/// A question that a request names in place of its own ones.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Preset {
+    Intent,
+    Routing,
+    ToolSelection,
+    Relevance,
+    Interruption,
+    Completion,
+}
+
+fn preset(task: Preset, options: Option<&Value>) -> Result<DecisionQuestion, Refusal> {
+    if options.is_some() && !matches!(task, Preset::Routing | Preset::ToolSelection) {
+        return Err(Refusal::InvalidRequest);
+    }
+    let (id, kind, instructions, criteria) = match task {
+        Preset::Intent => (
+            "intent",
             QuestionKind::Choice,
             "Classify the primary intent of the user's message.",
             json!(["question", "action request", "feedback", "other"]),
         ),
-        "routing" => (
+        Preset::Routing => (
+            "routing",
             QuestionKind::Choice,
             "Choose the best destination for the request from the listed destinations.",
             choice_options(options)?,
         ),
-        "tool_selection" => (
+        Preset::ToolSelection => (
+            "tool_selection",
             QuestionKind::Choice,
             "Choose the best tool for the request from the listed tools.",
             choice_options(options)?,
         ),
-        "relevance" => (
+        Preset::Relevance => (
+            "relevance",
             QuestionKind::Score,
             "Rate how well the supplied content addresses the query in the state.",
             json!([
@@ -148,21 +166,19 @@ fn preset(task: &Value, options: Option<&Value>) -> Result<DecisionQuestion, Ref
                 "directly relevant"
             ]),
         ),
-        "interruption" => (
+        Preset::Interruption => (
+            "interruption",
             QuestionKind::Noul,
             "Does the new input warrant interrupting the current work?",
             Value::Null,
         ),
-        "completion" => (
+        Preset::Completion => (
+            "completion",
             QuestionKind::Noul,
             "Does the result satisfy the task requirements stated in the input?",
             Value::Null,
         ),
-        _ => return Err(Refusal::InvalidRequest),
     };
-    if options.is_some() && !matches!(id, "routing" | "tool_selection") {
-        return Err(Refusal::InvalidRequest);
-    }
     Ok(DecisionQuestion {
         id: id.into(),
         kind,
@@ -206,7 +222,7 @@ struct Body {
     #[serde(default, deserialize_with = "foreign::given")]
     questions: Option<Value>,
     #[serde(default, deserialize_with = "foreign::given")]
-    task: Option<Value>,
+    task: Option<Preset>,
     #[serde(default, deserialize_with = "foreign::given")]
     criteria: Option<Value>,
     #[serde(default, deserialize_with = "foreign::given")]
@@ -233,7 +249,7 @@ fn input(request: Body) -> Result<DecisionInput, Refusal> {
     if state_text.encode_utf16().count() > 65536 {
         return Err(Refusal::InvalidRequest);
     }
-    let questions = match (&request.task, &request.questions, &request.criteria) {
+    let questions = match (request.task, &request.questions, &request.criteria) {
         (Some(task), None, criteria) => vec![preset(task, criteria.as_ref())?],
         (None, Some(questions), None) => custom_questions(questions)?,
         _ => return Err(Refusal::InvalidRequest),

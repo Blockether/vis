@@ -1,7 +1,7 @@
 //! Semantic fold selections. These change model replay, not saved transcript rows.
 
 use crate::{queue::blank, transcript::trim_nonblank};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -9,6 +9,7 @@ use std::{
     sync::Arc,
 };
 use vis_codec::lock::Lock;
+pub use vis_contract::folds::{Intent, TransportReason};
 use vis_contract::foreign::{given, view};
 
 #[derive(Debug, Default)]
@@ -231,21 +232,6 @@ impl Range {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Intent {
-    /// Manual folds and older records carry no compaction reason.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compaction: Option<TransportReason>,
-    pub issued_turn: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub issued_iteration: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gist: Option<String>,
-    pub scopes: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub turns: BTreeSet<u64>,
-}
-
 /// Name each run of numbers once: `t1-t4`.
 fn runs(numbers: impl Iterator<Item = u64>, mark: &str) -> Vec<String> {
     let mut runs: Vec<(u64, u64)> = Vec::new();
@@ -266,43 +252,41 @@ fn runs(numbers: impl Iterator<Item = u64>, mark: &str) -> Vec<String> {
         .collect()
 }
 
-impl Intent {
-    /// The keys that a summary names. Automatic compaction covers whole ranges, so it names
-    /// them: a long session would need hundreds of single keys.
-    pub(crate) fn keys(&self) -> String {
-        let steps = self
-            .scopes
-            .iter()
-            .filter(|key| Scope::parse(key).is_none_or(|s| !self.turns.contains(&s.turn)));
-        if self.compaction.is_none() {
-            let turns = self.turns.iter().map(|turn| format!("t{turn}/*"));
-            return turns.chain(steps.cloned()).collect::<Vec<_>>().join(",");
-        }
-        let mut keys = runs(self.turns.iter().copied(), "t");
-        let mut by_turn = BTreeMap::<u64, BTreeSet<u64>>::new();
-        for scope in steps.filter_map(|key| Scope::parse(key)) {
-            by_turn
-                .entry(scope.turn)
-                .or_default()
-                .insert(scope.iteration);
-        }
-        for (turn, steps) in by_turn {
-            let steps = runs(steps.into_iter(), "i");
-            keys.extend(steps.into_iter().map(|run| format!("t{turn}/{run}")));
-        }
-        keys.join(",")
+/// The keys that a summary names. Automatic compaction covers whole ranges, so it names
+/// them: a long session would need hundreds of single keys.
+pub(crate) fn fold_keys(intent: &Intent) -> String {
+    let steps = intent
+        .scopes
+        .iter()
+        .filter(|key| Scope::parse(key).is_none_or(|s| !intent.turns.contains(&s.turn)));
+    if intent.compaction.is_none() {
+        let turns = intent.turns.iter().map(|turn| format!("t{turn}/*"));
+        return turns.chain(steps.cloned()).collect::<Vec<_>>().join(",");
     }
+    let mut keys = runs(intent.turns.iter().copied(), "t");
+    let mut by_turn = BTreeMap::<u64, BTreeSet<u64>>::new();
+    for scope in steps.filter_map(|key| Scope::parse(key)) {
+        by_turn
+            .entry(scope.turn)
+            .or_default()
+            .insert(scope.iteration);
+    }
+    for (turn, steps) in by_turn {
+        let steps = runs(steps.into_iter(), "i");
+        keys.extend(steps.into_iter().map(|run| format!("t{turn}/{run}")));
+    }
+    keys.join(",")
+}
 
-    /// Automatic compaction happens before a send and issues no tool receipt.
-    pub fn receipt_scope(&self) -> Option<Scope> {
-        if self.compaction.is_some() {
-            return None;
-        }
-        Some(Scope {
-            turn: self.issued_turn,
-            iteration: self.issued_iteration?,
-        })
+/// Automatic compaction happens before a send and issues no tool receipt.
+pub fn receipt_scope(intent: &Intent) -> Option<Scope> {
+    if intent.compaction.is_some() {
+        return None;
     }
+    Some(Scope {
+        turn: intent.issued_turn,
+        iteration: intent.issued_iteration?,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -630,7 +614,7 @@ impl Index {
     fn new(ledger: &[Intent]) -> Self {
         let mut visible = Self::default();
         for (index, intent) in ledger.iter().enumerate() {
-            if let Some(scope) = intent.receipt_scope() {
+            if let Some(scope) = receipt_scope(intent) {
                 visible
                     .receipts
                     .entry(scope)
@@ -737,15 +721,6 @@ pub fn folded_turn_prefix(ledger: &[Intent]) -> u64 {
         .map_or(0, |(n, _)| n)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TransportReason {
-    /// The input reached the compaction threshold.
-    OperatingBudget,
-    /// The provider refused the input as too long.
-    Overflow,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -762,10 +737,10 @@ mod tests {
                 .into(),
             turns: [1, 2, 3, 5].into(),
         };
-        assert_eq!(intent.keys(), "t1-t3,t5,t7/i1-i2,t7/i10,t8/i3");
+        assert_eq!(fold_keys(&intent), "t1-t3,t5,t7/i1-i2,t7/i10,t8/i3");
         intent.compaction = None;
         assert_eq!(
-            intent.keys(),
+            fold_keys(&intent),
             "t1/*,t2/*,t3/*,t5/*,t7/i1,t7/i10,t7/i2,t8/i3"
         );
     }

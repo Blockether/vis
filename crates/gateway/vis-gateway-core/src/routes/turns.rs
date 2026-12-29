@@ -5,12 +5,15 @@ use crate::{
     services::ApiFuture,
     store::SessionFacts,
     turns::{Call, Operation, Query, QueueEdit, Submission},
-    views::Sent,
+    views::{Exact, Sent},
 };
 use serde::Deserialize;
 use serde_json::Value;
 use std::borrow::Cow;
-use vis_contract::{foreign, sessions::SessionGoals};
+use vis_contract::{
+    foreign,
+    sessions::{GoalControl, SessionGoals},
+};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/sessions/:sid/turns", list),
@@ -47,7 +50,9 @@ fn goals<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
 fn control_goal<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let (sid, body) = (session_id(g, p).await?, r.body_json().await?);
-        let goal = g.services().turns.control_goal(sid, body).await?;
+        let invalid = |_| ApiError::new(400, "invalid-request", "action must be pause or clear");
+        let Exact(GoalControl { action }) = serde_json::from_value(body).map_err(invalid)?;
+        let goal = g.services().turns.control_goal(sid, action).await?;
         answer(200, goal)
     })
 }

@@ -1,6 +1,5 @@
-use serde_json::{Value, json};
 use std::path::PathBuf;
-use vis_contract::context::Utilization;
+use vis_contract::{context::Utilization, folds::Intent};
 use vis_store::{
     FinishTurn, NewSession, NewTurn, SessionStore, TurnStateId, TurnStatus, TurnStore,
 };
@@ -63,15 +62,15 @@ fn finish(db: &SqliteStore, id: &str, state: &TurnStateId) {
 #[derive(Clone, Default)]
 struct Oracle {
     revision: u64,
-    live: Vec<(u64, Value)>,
+    live: Vec<(u64, Intent)>,
 }
 
 impl Oracle {
     fn check(&self, db: &SqliteStore, sid: &str) {
         let facts = db.session_folds(sid).unwrap();
         assert_eq!(facts.revision, self.revision);
-        let intents = self.live.iter().map(|(_, intent)| intent.clone()).collect();
-        assert_eq!(facts.intents, Value::Array(intents));
+        let intents = self.live.iter().map(|(_, intent)| Some(intent.clone()));
+        assert_eq!(facts.intents, intents.collect::<Vec<_>>());
         assert_eq!(db.fold_head(sid).unwrap().0, self.revision);
     }
 
@@ -82,7 +81,7 @@ impl Oracle {
             if step == 12 || step == 24 {
                 let retry = db.turn_retry(&id, None, None, None).unwrap().unwrap();
                 assert!(
-                    db.append_fold(&id, &state, head, &[], &json!({}))
+                    db.append_fold(&id, &state, head, &[], &Intent::default())
                         .unwrap()
                         .is_none()
                 );
@@ -91,7 +90,10 @@ impl Oracle {
             }
             *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             let mask = (1_u64 << (*seed >> 58)) | (1_u64 << ((*seed >> 32) & 63));
-            let intent = json!({"summary":format!("{sid}-{}", self.revision)});
+            let intent = Intent {
+                gist: Some(format!("{sid}-{}", self.revision)),
+                ..Intent::default()
+            };
             let removed: Vec<_> = self
                 .live
                 .iter()

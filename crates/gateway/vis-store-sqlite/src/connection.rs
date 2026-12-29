@@ -1083,6 +1083,18 @@ fn fold_snapshot(cells: &mut Cells<'_>) -> Result<Vec<serde_json::Value>> {
     }
 }
 
+/// Keep the longest prefix of new that occurs in order in old.
+fn fold_diff<'a, T: PartialEq>(old: &[T], new: &'a [T]) -> (Vec<usize>, Vec<&'a T>) {
+    let mut removed = Vec::new();
+    let mut added = new.iter().peekable();
+    for (index, value) in old.iter().enumerate() {
+        if added.next_if_eq(&value).is_none() {
+            removed.push(index);
+        }
+    }
+    (removed, added.collect())
+}
+
 fn write_fold_events(db: &Connection) -> Result<()> {
     // Carry only the nearest snapshot rowid through branches without folds.
     let mut branches = db.prepare(
@@ -1121,7 +1133,7 @@ fn write_fold_events(db: &Connection) -> Result<()> {
             let state = cells.text()?;
             let new = fold_snapshot(&mut cells)?;
             if old != new {
-                let (removed, added) = crate::turns::fold_diff(&old, &new);
+                let (removed, added) = fold_diff(&old, &new);
                 insert.execute((
                     state,
                     vis_codec::json::to_string(&removed)?,

@@ -1,6 +1,5 @@
-use serde_json::json;
 use std::{collections::BTreeMap, path::PathBuf};
-use vis_contract::context::Utilization;
+use vis_contract::{context::Utilization, folds::Intent};
 use vis_store::{
     FinishTurn, FoldFacts, ForkSession, IterationStore, NewIteration, NewSession, NewTurn,
     PressureFacts, Reinspection, SessionStore, TurnStateId, TurnStatus, TurnStore,
@@ -11,6 +10,13 @@ fn measured(tokens: u64) -> Utilization {
     Utilization {
         latest_measured_input_tokens: Some(tokens),
         ..Utilization::default()
+    }
+}
+
+fn intent(gist: &str) -> Intent {
+    Intent {
+        gist: Some(gist.into()),
+        ..Intent::default()
     }
 }
 
@@ -71,10 +77,7 @@ struct Facts {
 impl Facts {
     fn empty() -> Self {
         Self {
-            folds: FoldFacts {
-                revision: 0,
-                intents: json!([]),
-            },
+            folds: FoldFacts::default(),
             pressure: PressureFacts {
                 measurement: None,
                 stale: false,
@@ -107,11 +110,14 @@ impl Facts {
                     self.pressure.stale = false;
                 }
                 Fold(summary) => {
-                    let intents = json!([{"summary":summary}]);
-                    let prior = self.folds.revision;
-                    assert!(db.save_folds(&id, &state, prior, &intents).unwrap());
+                    let head = db.fold_head(sid).unwrap();
+                    assert_eq!(head.0, self.folds.revision);
+                    let removed: Vec<_> = (0..self.folds.intents.len()).collect();
+                    let intent = intent(summary);
+                    let saved = db.append_fold(&id, &state, head, &removed, &intent);
+                    assert!(saved.unwrap().is_some());
                     self.folds.revision += 1;
-                    self.folds.intents = intents;
+                    self.folds.intents = vec![Some(intent)];
                     self.pressure.stale = true;
                 }
                 Show(key, iteration) => {
@@ -172,8 +178,8 @@ fn finished_and_superseded_runs_and_lost_fold_cas_change_nothing() {
     expected.append(&db, &sid, &[Measure(50)]);
     let (id, old) = turn(&db, &sid);
     let reject = |state: &TurnStateId| {
-        let intents = json!([{"summary":"old"}]);
-        assert!(!db.save_folds(&id, state, 0, &intents).unwrap());
+        let saved = db.append_fold(&id, state, (0, 0), &[], &intent("old"));
+        assert_eq!(saved.unwrap(), None);
         assert!(!db.save_pressure(&id, state, &measured(99)).unwrap());
         assert!(!db.save_reinspection(&id, state, "late", 9).unwrap());
         assert_eq!(Facts::read(&db, &sid), expected);
@@ -183,8 +189,8 @@ fn finished_and_superseded_runs_and_lost_fold_cas_change_nothing() {
     let superseded = db.turn_retry(&id, None, None, None).unwrap().unwrap();
     let retry = db.turn_retry(&id, None, None, None).unwrap().unwrap();
     reject(&superseded);
-    let intents = json!([{"summary":"retry"}]);
-    assert!(db.save_folds(&id, &retry, 0, &intents).unwrap());
+    let saved = db.append_fold(&id, &retry, (0, 0), &[], &intent("retry"));
+    let head = saved.unwrap().unwrap();
     assert!(db.save_pressure(&id, &retry, &measured(12)).unwrap());
     assert!(db.save_reinspection(&id, &retry, "a", 1).unwrap());
     db.iteration_append(&NewIteration {
@@ -194,18 +200,20 @@ fn finished_and_superseded_runs_and_lost_fold_cas_change_nothing() {
     .unwrap();
     expected.folds = FoldFacts {
         revision: 1,
-        intents,
+        intents: vec![Some(intent("retry"))],
     };
     expected.pressure.measurement = Some(measured(12));
     expected
         .shown
         .insert("a".into(), Reinspection::new(id.as_str(), 1));
     assert_eq!(Facts::read(&db, &sid), expected);
-    assert!(!db.save_folds(&id, &retry, 0, &json!([])).unwrap());
+    let late = db.append_fold(&id, &retry, (0, 0), &[0], &intent("late"));
+    assert_eq!(late.unwrap(), None);
     assert_eq!(Facts::read(&db, &sid), expected);
-    assert!(db.save_folds(&id, &retry, 1, &json!([])).unwrap());
+    let next = db.append_fold(&id, &retry, head, &[0], &intent("next"));
+    assert!(next.unwrap().is_some());
     expected.folds.revision = 2;
-    expected.folds.intents = json!([]);
+    expected.folds.intents = vec![Some(intent("next"))];
     expected.pressure.stale = true;
     finish(&db, &id, &retry);
     assert_eq!(Facts::read(&db, &sid), expected);

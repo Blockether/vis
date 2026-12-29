@@ -3,7 +3,7 @@ use super::{DelegationCheckpoint, MessageKind, Role, pressure_message, text_mess
 use crate::turns::behavior_tests::{Harness, Home, Script, Scripted, TOOL, child_of, run, status};
 use serde_json::json;
 use std::sync::Arc;
-use vis_contract::{agents::AgentStatus, calls::StoredCall};
+use vis_contract::{agents::AgentStatus, calls::StoredCall, folds::Intent};
 use vis_engine::context::{Budget, pressure_hint};
 use vis_gateway_core::store::Store;
 use vis_llm_providers::canonical::Content;
@@ -180,7 +180,13 @@ fn resumed_child_rescues_its_own_history_without_writing_parent_folds() {
             })
             .unwrap();
         let parent_state = &db.turn_states(&parent_turn).unwrap()[0].state_id;
-        let parent_intent = json!({"issued_turn":1, "issued_iteration":2, "scopes":["t1/i1"], "gist":"PARENT_ONLY_FOLD"});
+        let parent_intent = Intent {
+            issued_turn: 1,
+            issued_iteration: Some(2),
+            scopes: ["t1/i1".into()].into(),
+            gist: Some("PARENT_ONLY_FOLD".into()),
+            ..Intent::default()
+        };
         assert!(
             db.append_fold(
                 &parent_turn,
@@ -212,8 +218,9 @@ fn resumed_child_rescues_its_own_history_without_writing_parent_folds() {
         assert_eq!(db.fold_snapshot(&parent).unwrap(), parent_folds);
         let (after, facts) = db.fold_snapshot(&child).unwrap();
         assert_ne!(before, after);
-        assert_eq!(facts.intents[0]["scopes"], json!(["t1/i1"]));
-        assert_eq!(facts.intents[0]["gist"], "CHILD_RESCUE_GIST");
+        let intent = facts.intents[0].as_ref().unwrap();
+        assert_eq!(intent.scopes, ["t1/i1".to_owned()].into());
+        assert_eq!(intent.gist.as_deref(), Some("CHILD_RESCUE_GIST"));
 
         resume(&h, &child, 2001).await;
         script.reply("Next done");

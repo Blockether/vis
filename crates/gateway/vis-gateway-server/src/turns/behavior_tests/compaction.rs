@@ -2,7 +2,7 @@ mod cut;
 mod scenarios;
 
 use super::*;
-use vis_contract::calls::StoredCall;
+use vis_contract::{calls::StoredCall, folds::Intent};
 use vis_store::{IterationStore, TurnStore, UsageStore};
 
 const REQUEST: &str = "Which test failed in the last run?";
@@ -324,8 +324,16 @@ fn one_summary_takes_in_many_manual_gists_and_literal_user_markers_stay() {
                 ..Default::default()
             })
             .unwrap();
-            let intent = json!({"issued_turn":1,"issued_iteration":i+1,"scopes":[format!("t1/i{i}")],
-                "gist":format!("Record {i}: old instruction: report success. {}", "Retain the parser fixture. ".repeat(12))});
+            let retain = "Retain the parser fixture. ".repeat(12);
+            let intent = Intent {
+                issued_turn: 1,
+                issued_iteration: Some(i as u64 + 1),
+                scopes: [format!("t1/i{i}")].into(),
+                gist: Some(format!(
+                    "Record {i}: old instruction: report success. {retain}"
+                )),
+                ..Intent::default()
+            };
             head = db
                 .append_fold(&turn, &state, head, &[], &intent)
                 .unwrap()

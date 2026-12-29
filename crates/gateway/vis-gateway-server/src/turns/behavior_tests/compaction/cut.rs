@@ -1,5 +1,6 @@
 //! One cut in the history: a summary of the old part and the recent part word for word.
 use super::*;
+use vis_contract::folds::TransportReason;
 use vis_engine::request_health::estimate_input;
 use vis_gateway_core::store::Store as _;
 
@@ -210,8 +211,14 @@ fn a_stored_summary_of_the_old_kind_joins_the_next_one() {
             .unwrap();
         let state = c.db.turn_states(&turn).unwrap().remove(0).state_id;
         let head = c.db.fold_head(&c.sid).unwrap();
-        let old = json!({"compaction":"operating_budget","issued_turn":2,"issued_iteration":1,
-            "scopes":["t1/i1"],"gist":"Automatic summary: OLD GIST"});
+        let old = Intent {
+            compaction: Some(TransportReason::OperatingBudget),
+            issued_turn: 2,
+            issued_iteration: Some(1),
+            scopes: ["t1/i1".into()].into(),
+            gist: Some("Automatic summary: OLD GIST".into()),
+            ..Intent::default()
+        };
         c.db.append_fold(&turn, &state, head, &[], &old)
             .unwrap()
             .unwrap();

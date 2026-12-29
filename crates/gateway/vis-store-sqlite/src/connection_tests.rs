@@ -1,6 +1,7 @@
 use super::*;
 use vis_contract::{
     calls::StoredCall,
+    folds::Intent,
     steps::{Step, StepRead, StepStatus},
 };
 use vis_store::{
@@ -2713,13 +2714,13 @@ fn fold_snapshot_store(temp: &Temp) -> Connection {
            CREATE INDEX idx_turn_fact_fold_intents
              ON session_turn_state(fact_branch,fact_position,version)
              WHERE fact_branch IS NOT NULL AND fold_intents IS NOT NULL;
-           UPDATE session_turn_state SET fold_intents='[{"gist":"a"}]',fold_revision=1
+           UPDATE session_turn_state SET fold_intents='[{"issued_turn":1,"gist":"a","scopes":[]}]',fold_revision=1
            WHERE id='parent';
-           UPDATE session_turn_state SET fold_intents='[{"gist":"a"}]',fold_revision=2
+           UPDATE session_turn_state SET fold_intents='[{"issued_turn":1,"gist":"a","scopes":[]}]',fold_revision=2
            WHERE id='child';
            INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at,
                                           fact_branch,fact_position,fold_revision,fold_intents)
-           VALUES('retry','c',1,'done',3,'right',1,3,'[{"gist":"a"},{"gist":"b"}]');"#,
+           VALUES('retry','c',1,'done',3,'right',1,3,'[{"issued_turn":1,"gist":"a","scopes":[]},{"issued_turn":1,"gist":"b","scopes":[]}]');"#,
     )
     .unwrap();
     db
@@ -2739,7 +2740,12 @@ fn fold_events_reject_updates_and_cascade_on_state_delete() -> Result<()> {
             ..Default::default()
         })?;
         let state = &store.turn_states(&turn)?[0].state_id;
-        assert!(store.save_folds(&turn, state, 0, &serde_json::json!([1]))?);
+        let intent = Intent::default();
+        assert!(
+            store
+                .append_fold(&turn, state, (0, 0), &[], &intent)?
+                .is_some()
+        );
         store.write(|db| {
             let err = db
                 .execute(
@@ -2768,13 +2774,28 @@ fn fold_events_reject_updates_and_cascade_on_state_delete() -> Result<()> {
     Ok(())
 }
 
+fn intent(gist: &str) -> Intent {
+    Intent {
+        issued_turn: 1,
+        gist: Some(gist.into()),
+        ..Intent::default()
+    }
+}
+
+#[test]
+fn a_fold_diff_keeps_the_longest_prefix_in_order() {
+    let (removed, added) = fold_diff(&[1, 2, 1, 3], &[2, 3, 1]);
+    assert_eq!(removed, [0, 2]);
+    assert_eq!(added, [&1]);
+}
+
 #[test]
 fn fold_upgrade_diffs_each_retry_against_its_own_chain() {
     let temp = Temp::new();
     let db = fold_snapshot_store(&temp);
-    let extra = serde_json::json!({"gist":"long ".repeat(100_000)});
-    let intents = serde_json::json!([{"gist":"a"},extra]);
-    let packed = PackedJson::frame(intents.to_string().as_bytes());
+    let extra = intent(&"long ".repeat(100_000));
+    let intents = [intent("a"), extra.clone()];
+    let packed = PackedJson::frame(serde_json::json!(intents).to_string().as_bytes());
     assert!(packed.is_some());
     db.execute(
         "UPDATE session_turn_state SET fold_intents=?1 WHERE id='retry'",
@@ -2784,7 +2805,7 @@ fn fold_upgrade_diffs_each_retry_against_its_own_chain() {
     drop(db);
     let store = SqliteStore::open(&temp.0).unwrap();
     let folds = store.session_folds("session").unwrap();
-    assert_eq!(folds.intents, intents);
+    assert_eq!(folds.intents, intents.map(Some));
     assert_eq!(folds.revision, 3);
     store
         .read(|db| {
@@ -2817,10 +2838,7 @@ fn legacy_snapshot_without_revision_keeps_the_inherited_revision() {
         .session_folds("session")
         .unwrap();
     assert_eq!(folds.revision, 2);
-    assert_eq!(
-        folds.intents,
-        serde_json::json!([{"gist":"a"},{"gist":"b"}])
-    );
+    assert_eq!(folds.intents, [Some(intent("a")), Some(intent("b"))]);
 }
 
 #[test]
@@ -2946,15 +2964,13 @@ fn upgraded_sparse_facts_follow_turn_position_and_skip_empty_runs() {
 
     let store = SqliteStore::open(&temp.0).unwrap();
     assert_eq!(store.session_folds("session").unwrap().revision, 2);
-    let intents = serde_json::json!([{"gist":"new"}]);
-    assert!(
-        store
-            .save_folds("e", &vis_store::TurnStateId::new("empty"), 2, &intents)
-            .unwrap()
-    );
+    let state = vis_store::TurnStateId::new("empty");
+    let head = store.fold_head("session").unwrap();
+    let saved = store.append_fold("e", &state, head, &[], &intent("new"));
+    assert!(saved.unwrap().is_some());
     let folds = store.session_folds("session").unwrap();
     assert_eq!(folds.revision, 3);
-    assert_eq!(folds.intents, intents);
+    assert_eq!(folds.intents, [Some(intent("new"))]);
     assert!(store.session_pressure("session").unwrap().stale);
 
     store
@@ -3001,7 +3017,7 @@ fn upgrade_keeps_turn_facts_on_their_branches_across_reopen() {
 
     let temp = Temp::new();
     let db = legacy_turn_store(&temp);
-    let intents = json!([{"gist":"long summary ".repeat(100_000)}]);
+    let intents = [intent(&"long summary ".repeat(100_000))];
     let measurement = json!({
         "latest_measured_input_tokens":42000, "model_input_limit":50000, "auto_compress_above":45000
     });
@@ -3037,7 +3053,7 @@ fn upgrade_keeps_turn_facts_on_their_branches_across_reopen() {
         let store = SqliteStore::open(&temp.0).unwrap();
         let folds = store.session_folds("session").unwrap();
         assert_eq!(folds.revision, 3);
-        assert_eq!(folds.intents, intents);
+        assert_eq!(folds.intents, intents.clone().map(Some));
         let pressure = store.session_pressure("session").unwrap();
         assert_eq!(
             serde_json::to_value(pressure.measurement).unwrap(),

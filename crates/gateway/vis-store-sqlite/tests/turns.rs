@@ -5,6 +5,7 @@ use vis_contract::{
     content::Block,
     context::Utilization,
     council::{CouncilOrigin, CouncilPublication, CouncilScope},
+    folds::Intent,
     steps::{StepLimit, StepRead, StepRecord, StepRevision, StepStatus},
     turns::RequestKind,
     usage::StoredHealth,
@@ -16,6 +17,13 @@ fn measured(tokens: u64) -> Utilization {
     Utilization {
         latest_measured_input_tokens: Some(tokens),
         ..Utilization::default()
+    }
+}
+
+fn intent(gist: &str) -> Intent {
+    Intent {
+        gist: Some(gist.into()),
+        ..Intent::default()
     }
 }
 
@@ -89,7 +97,7 @@ fn exact_turn_read_and_cas() {
 fn sparse_facts_follow_turn_order_across_retries_and_forks() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db);
-    assert_eq!(db.session_folds(&sid).unwrap().intents, json!([]));
+    assert!(db.session_folds(&sid).unwrap().intents.is_empty());
     assert_eq!(db.session_pressure(&sid).unwrap(), PressureFacts::default());
     assert!(db.session_reinspections(&sid).unwrap().is_empty());
 
@@ -110,16 +118,20 @@ fn sparse_facts_follow_turn_order_across_retries_and_forks() {
     let retry = db.turn_retry(&first, None, None, None).unwrap().unwrap();
     db.iteration_append(&step).unwrap();
     assert!(db.session_reinspections(&sid).unwrap().is_empty());
-    let intents = json!([{"summary":"first"}]);
     assert!(
         !db.save_pressure(&first, &state, &Utilization::default())
             .unwrap()
     );
     assert!(!db.save_reinspection(&first, &state, "b", 2).unwrap());
-    assert!(!db.save_folds(&first, &state, 0, &intents).unwrap());
-    assert!(db.save_folds(&first, &retry, 0, &intents).unwrap());
+    let fold = |state| {
+        db.append_fold(&first, state, (0, 0), &[], &intent("first"))
+            .unwrap()
+    };
+    assert_eq!(fold(&state), None);
+    let head = fold(&retry).unwrap();
     assert!(db.turn_finish(&first, &FinishTurn::default()).unwrap());
-    assert!(!db.save_folds(&first, &retry, 1, &json!([])).unwrap());
+    let late = db.append_fold(&first, &retry, head, &[], &intent("late"));
+    assert_eq!(late.unwrap(), None);
     assert_eq!(
         db.session_pressure(&sid).unwrap(),
         PressureFacts {
@@ -145,17 +157,20 @@ fn sparse_facts_follow_turn_order_across_retries_and_forks() {
     db.iteration_append(&step).unwrap();
     assert!(db.save_reinspection(&next, &run, "b", 2).unwrap());
     db.iteration_append(&step).unwrap();
-    assert!(!db.save_folds(&next, &run, 0, &json!([])).unwrap());
+    let stale = db.append_fold(&next, &run, (0, 0), &[], &intent("stale"));
+    assert_eq!(stale.unwrap(), None);
+    let head = db.fold_head(&sid).unwrap();
     assert_eq!(
         db.session_folds(&sid).unwrap(),
         FoldFacts {
             revision: 1,
-            intents
+            intents: vec![Some(intent("first"))]
         }
     );
     assert!(db.save_pressure(&next, &run, &measurement).unwrap());
     assert!(!db.session_pressure(&sid).unwrap().stale);
-    assert!(db.save_folds(&next, &run, 1, &json!([])).unwrap());
+    let saved = db.append_fold(&next, &run, head, &[0], &intent("next"));
+    assert!(saved.unwrap().is_some());
     let pressure = db.session_pressure(&sid).unwrap();
     assert_eq!(pressure.measurement, Some(measurement));
     assert!(pressure.stale);
@@ -178,7 +193,8 @@ fn fold_cas_uses_the_current_branch_and_rejects_running_siblings() {
     let sid = session(&db);
     let base = turn(&db, &sid, "Base");
     let state = db.turn_states(&base).unwrap()[0].state_id.clone();
-    assert!(db.save_folds(&base, &state, 0, &json!(["base"])).unwrap());
+    let saved = db.append_fold(&base, &state, (0, 0), &[], &intent("base"));
+    let head = saved.unwrap().unwrap();
     assert!(db.turn_finish(&base, &FinishTurn::default()).unwrap());
     let fork = || {
         db.session_fork(
@@ -194,7 +210,8 @@ fn fold_cas_uses_the_current_branch_and_rejects_running_siblings() {
     fork();
     let left = turn(&db, &sid, "Left");
     let run = db.turn_states(&left).unwrap()[0].state_id.clone();
-    assert!(db.save_folds(&left, &run, 1, &json!(["left"])).unwrap());
+    let saved = db.append_fold(&left, &run, head, &[0], &intent("left"));
+    let left_head = saved.unwrap().unwrap();
     let right_branch = fork();
     let root = db.session_states(&sid).unwrap()[0].state_id.clone();
     let external = rusqlite::Connection::open(db.path().unwrap()).unwrap();
@@ -204,12 +221,15 @@ fn fold_cas_uses_the_current_branch_and_rejects_running_siblings() {
             [right_branch.as_str(), root.as_str()],
         )
         .unwrap();
-    assert!(!db.save_folds(&left, &run, 2, &json!([])).unwrap());
+    let late = db.append_fold(&left, &run, left_head, &[], &intent("late"));
+    assert_eq!(late.unwrap(), None);
     let right = turn(&db, &sid, "Right");
     let run = db.turn_states(&right).unwrap()[0].state_id.clone();
-    assert_eq!(db.session_folds(&sid).unwrap().intents, json!(["base"]));
-    assert!(db.save_folds(&right, &run, 1, &json!(["right"])).unwrap());
-    assert_eq!(db.session_folds(&sid).unwrap().intents, json!(["right"]));
+    let intents = || db.session_folds(&sid).unwrap().intents;
+    assert_eq!(intents(), [Some(intent("base"))]);
+    let saved = db.append_fold(&right, &run, head, &[0], &intent("right"));
+    assert!(saved.unwrap().is_some());
+    assert_eq!(intents(), [Some(intent("right"))]);
     drop(external);
     drop(db);
     std::fs::remove_dir_all(dir).unwrap();
@@ -234,11 +254,15 @@ fn turn_and_fact_commits_only_change_the_owning_revision() {
     let state = db.turn_states(&id).unwrap()[0].state_id.clone();
     assert!(db.save_pressure(&id, &state, &measured(1)).unwrap());
     check();
-    assert!(db.save_folds(&id, &state, 0, &json!([])).unwrap());
+    let fold = || {
+        db.append_fold(&id, &state, (0, 0), &[], &intent("fold"))
+            .unwrap()
+    };
+    assert!(fold().is_some());
     check();
     assert!(db.save_reinspection(&id, &state, "image", 1).unwrap());
     check();
-    assert!(!db.save_folds(&id, &state, 0, &json!([])).unwrap());
+    assert_eq!(fold(), None);
     assert_eq!(revision(&b), previous);
     assert_eq!(revision(&a), warm);
 }

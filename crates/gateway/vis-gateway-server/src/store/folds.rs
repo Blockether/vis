@@ -256,8 +256,9 @@ fn validate_intent(intent: &Intent) -> Result<(), FoldError> {
     Ok(())
 }
 
-fn ledger(raw: Value) -> Result<Vec<Intent>, FoldError> {
-    let intents: Vec<Intent> = serde_json::from_value(raw).map_err(|_| {
+fn ledger(saved: Vec<Option<Intent>>) -> Result<Vec<Intent>, FoldError> {
+    let intents: Option<Vec<Intent>> = saved.into_iter().collect();
+    let intents = intents.ok_or_else(|| {
         refusal(
             "vis/fold-legacy-ledger",
             "The saved fold selections use a format this gateway cannot project.",
@@ -688,13 +689,7 @@ fn commit(
             intents.push(prior.clone());
         }
     }
-    let Some(head) = db.append_fold(
-        &run.turn_id,
-        &run_state(run),
-        expected,
-        &removed,
-        &serde_json::to_value(&intent)?,
-    )?
+    let Some(head) = db.append_fold(&run.turn_id, &run_state(run), expected, &removed, &intent)?
     else {
         return Ok(Err(stale()));
     };
@@ -732,10 +727,17 @@ mod tests {
 
     #[test]
     fn saved_fold_scope_must_name_a_canonical_completed_step() {
-        assert!(ledger(json!([])).unwrap().is_empty());
+        assert!(ledger(Vec::new()).unwrap().is_empty());
+        let old_form = ledger(vec![Some(Intent::default()), None]).unwrap_err();
+        assert_eq!(old_form.code, "vis/fold-legacy-ledger");
         for scope in ["oops", "t0/i1", "t1/i0", "t01/i1", "t2/i3", "t3/i1"] {
-            let intents = json!([{"issued_turn":2,"issued_iteration":3,"scopes":[scope]}]);
-            assert!(ledger(intents).is_err(), "{scope}");
+            let intent = Intent {
+                issued_turn: 2,
+                issued_iteration: Some(3),
+                scopes: [scope.into()].into(),
+                ..Intent::default()
+            };
+            assert!(ledger(vec![Some(intent)]).is_err(), "{scope}");
         }
     }
 
@@ -794,7 +796,8 @@ mod tests {
                 "vis/fold-checkpoint-rejected"
             );
             assert_eq!(db.fold_head(&sid).unwrap(), head);
-            assert_eq!(db.session_folds(&sid).unwrap().intents[0]["gist"], "manual");
+            let saved = ledger(db.session_folds(&sid).unwrap().intents).unwrap();
+            assert_eq!(saved[0].gist.as_deref(), Some("manual"));
         }
         let (_, updated) = compact(head).unwrap();
         let next = db.fold_head(&sid).unwrap();
@@ -1011,8 +1014,9 @@ mod tests {
         .unwrap();
         let saved = db.session_folds(&sid).unwrap();
         assert_eq!(saved.revision, 2);
-        assert!(saved.intents[1].get("turns").is_none());
-        assert_eq!(ledger(saved.intents).unwrap(), selected.intents());
+        let saved = ledger(saved.intents).unwrap();
+        assert!(json!(saved[1]).get("turns").is_none());
+        assert_eq!(saved, selected.intents());
         let third = db
             .turn_create(&db::NewTurn {
                 session_id: sid.clone(),
@@ -1174,12 +1178,13 @@ mod tests {
                 .unwrap();
         assert_eq!(reply, "folded t1");
         let saved = db.session_folds(&sid).unwrap();
-        assert_eq!(saved.intents[0]["gist"], "Settled summary");
+        let intent = saved.intents[0].as_ref().unwrap();
+        assert_eq!(intent.gist.as_deref(), Some("Settled summary"));
+        assert_eq!(intent.issued_iteration, Some(1));
         let pressure = db.session_pressure(&sid).unwrap();
         assert_eq!(pressure.measurement.as_ref(), Some(&measurement));
         assert!(pressure.stale);
         assert_eq!(saved.revision, 1);
-        assert_eq!(saved.intents[0]["issued_iteration"], 1);
         // A no-op or a lost revision race must leave fresh pressure usable.
         assert!(
             db.save_pressure(&second, &run_state(&run), &measurement)
@@ -1195,10 +1200,8 @@ mod tests {
         assert!(updates.is_empty());
         assert_eq!(db.session_pressure(&sid).unwrap(), fresh);
         assert_eq!(db.session_folds(&sid).unwrap(), saved);
-        assert!(
-            !db.save_folds(&second, &run_state(&run), 0, &json!([]))
-                .unwrap()
-        );
+        let late = db.append_fold(&second, &run_state(&run), (0, 0), &[], &Intent::default());
+        assert_eq!(late.unwrap(), None);
         assert_eq!(db.session_pressure(&sid).unwrap(), fresh);
         assert_eq!(db.session_folds(&sid).unwrap(), saved);
         assert_eq!(selected.intents()[0].turns, BTreeSet::from([1]));

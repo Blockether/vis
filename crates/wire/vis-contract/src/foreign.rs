@@ -82,9 +82,11 @@ pub fn flag<'de, D: Deserializer<'de>>(from: D) -> Result<Option<bool>, D::Error
     Ok(Value::deserialize(from)?.as_bool())
 }
 
-/// Any JSON that is there, also null.
-pub fn given<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(from).map(Some)
+/// A field that is there. So null is no absent field: only a type that reads null takes it.
+pub fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    from: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
 }
 
 /// The known keys of an object.

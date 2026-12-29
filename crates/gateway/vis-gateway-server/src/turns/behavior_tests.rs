@@ -3681,10 +3681,12 @@ fn a_broken_fold_ledger_stops_before_the_provider() {
         {
             use vis_store::TurnStore;
             let db = home.db();
-            assert!(
-                db.save_folds(&turn_id, &run_id, 0, &json!(["bad"]))
-                    .unwrap()
-            );
+            let bad = vis_contract::folds::Intent {
+                scopes: ["bad".into()].into(),
+                ..vis_contract::folds::Intent::default()
+            };
+            let saved = db.append_fold(&turn_id, &run_id, (0, 0), &[], &bad);
+            assert!(saved.unwrap().is_some());
         }
         let path = format!("/v1/sessions/{sid}/turns/{turn_id}/cancel");
         assert_eq!(h.call("POST", &path, Value::Null).await.0, 200);

@@ -3,14 +3,14 @@ use super::*;
 const INVALID_INDEX: Error = Error::Invalid("Inconsistent fold index.");
 
 #[derive(Default)]
-pub(super) struct Replay {
-    slots: Vec<Option<Value>>,
+pub(super) struct Replay<T> {
+    slots: Vec<Option<T>>,
     counts: Vec<usize>,
     live: usize,
 }
 
-impl Replay {
-    pub(super) fn apply(&mut self, removed: &[usize], added: Vec<Value>) -> Result<()> {
+impl<T> Replay<T> {
+    pub(super) fn apply(&mut self, removed: &[usize], added: Vec<T>) -> Result<()> {
         validate(removed, self.live)?;
         let live = self
             .live
@@ -70,7 +70,7 @@ impl Replay {
         Ok(())
     }
 
-    pub(super) fn finish(self) -> Vec<Value> {
+    pub(super) fn finish(self) -> Vec<T> {
         self.slots.into_iter().flatten().collect()
     }
 }
@@ -78,10 +78,11 @@ impl Replay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     #[test]
     fn missing_slot_returns_an_error() {
-        let mut replay = Replay {
+        let mut replay = Replay::<Value> {
             live: 1,
             ..Replay::default()
         };

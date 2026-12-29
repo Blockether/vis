@@ -39,14 +39,23 @@ fn validate(removed: &[usize], count: usize) -> Result<()> {
     Ok(())
 }
 
-fn result_count(count: usize, removed: &[usize], added: &[Value]) -> Result<usize> {
+fn result_count(count: usize, removed: &[usize], added: usize) -> Result<usize> {
     count
         .checked_sub(removed.len())
-        .and_then(|n| n.checked_add(added.len()))
+        .and_then(|n| n.checked_add(added))
         .ok_or(Error::Invalid("Fold count overflow."))
 }
 
-pub(super) fn replay(db: &Connection, sid: &str) -> Result<Vec<Value>> {
+/// The added intents of an event. Each one in another form is `None`: a later event can remove it.
+fn added(cells: &mut Cells<'_>) -> rusqlite::Result<Vec<Option<Intent>>> {
+    let added = cells.json_or(|rows| {
+        let rows = rows.as_array()?.iter();
+        Some(rows.map(|row| Intent::deserialize(row).ok()).collect())
+    });
+    Ok(added?.unwrap_or_default())
+}
+
+pub(super) fn replay(db: &Connection, sid: &str) -> Result<Vec<Option<Intent>>> {
     let mut statement = db.prepare_cached(EVENTS)?;
     let mut rows = statement.query([sid])?;
     let mut intents = replay::Replay::default();
@@ -54,8 +63,8 @@ pub(super) fn replay(db: &Connection, sid: &str) -> Result<Vec<Value>> {
     while let Some(row) = rows.next()? {
         let mut cells = Cells::new(row);
         let removed: Vec<usize> = cells.list()?;
-        let added: Vec<Value> = cells.list()?;
-        count = result_count(count, &removed, &added)?;
+        let added = added(&mut cells)?;
+        count = result_count(count, &removed, added.len())?;
         intents.apply(&removed, added)?;
         if count != cells.get::<usize>()? {
             return Err(Error::Invalid("Inconsistent fold count."));
@@ -70,10 +79,10 @@ pub(super) fn record(
     prior: u64,
     count: usize,
     removed: &[usize],
-    added: &[Value],
-) -> Result<bool> {
+    intent: &Intent,
+) -> Result<u64> {
     validate(removed, count)?;
-    let result_count = result_count(count, removed, added)?;
+    let result_count = result_count(count, removed, 1)?;
     let revision = prior
         .checked_add(1)
         .ok_or(Error::Invalid("Fold revision overflow."))?;
@@ -82,26 +91,48 @@ pub(super) fn record(
         "UPDATE session_turn_state SET fold_revision=?2,pressure_stale=1 WHERE id=?1",
         params![state.as_str(), revision],
     )?;
-    if !removed.is_empty() || !added.is_empty() {
-        crate::execute_cached(
-            db,
-            "INSERT INTO session_fold_event(state_id,removed,added,result_count) VALUES(?1,?2,?3,?4)",
-            params![
-                state.as_str(),
-                vis_codec::json::to_string(removed)?,
-                vis_codec::json::to_string(added)?,
-                result_count
-            ],
-        )?;
-    }
-    Ok(true)
+    crate::execute_cached(
+        db,
+        "INSERT INTO session_fold_event(state_id,removed,added,result_count) VALUES(?1,?2,?3,?4)",
+        params![
+            state.as_str(),
+            vis_codec::json::to_string(removed)?,
+            vis_codec::json::to_string(&[intent])?,
+            result_count
+        ],
+    )?;
+    Ok(revision)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::turns::prompt_queries::measured;
-    use serde_json::json;
+
+    fn intent(gist: &str) -> Intent {
+        Intent {
+            gist: Some(gist.into()),
+            ..Intent::default()
+        }
+    }
+
+    /// Fold on the newest head.
+    fn fold(
+        db: &SqliteStore,
+        sid: &str,
+        (turn, state): (&str, &TurnStateId),
+        removed: &[usize],
+        gist: &str,
+    ) -> FoldHead {
+        let head = db.fold_head(sid).unwrap();
+        let saved = db.append_fold(turn, state, head, removed, &intent(gist));
+        saved.unwrap().unwrap()
+    }
+
+    fn gists(db: &SqliteStore, sid: &str) -> Vec<Option<String>> {
+        let saved = db.session_folds(sid).unwrap().intents;
+        saved.into_iter().map(|fold| fold?.gist).collect()
+    }
 
     fn running() -> (SqliteStore, String, String, TurnStateId) {
         let store = SqliteStore::memory().unwrap();
@@ -124,20 +155,16 @@ mod tests {
     #[test]
     fn same_revision_with_another_event_cannot_replace_the_snapshot() {
         let (db, sid, turn, state) = running();
-        let intent = json!({"gist":"first"});
-        let head = db
-            .append_fold(&turn, &state, (0, 0), &[], &intent)
-            .unwrap()
-            .unwrap();
+        let head = fold(&db, &sid, (&turn, &state), &[], "first");
         let (read_head, saved) = db.fold_snapshot(&sid).unwrap();
         assert_eq!(read_head, head);
         assert_eq!(saved.revision, head.0);
-        assert_eq!(saved.intents, json!([intent]));
+        assert_eq!(saved.intents, [Some(intent("first"))]);
         assert_ne!(head.1, 0);
         assert!(db.save_pressure(&turn, &state, &measured(1)).unwrap());
         let stale = (head.0, 0);
         assert_eq!(
-            db.append_fold(&turn, &state, stale, &[0], &json!({}))
+            db.append_fold(&turn, &state, stale, &[0], &intent("second"))
                 .unwrap(),
             None
         );
@@ -147,10 +174,10 @@ mod tests {
 
     #[test]
     fn replay_rejects_corrupt_intermediate_and_final_counts() -> Result<()> {
-        for (first, last) in [(3, 1), (2, 0)] {
+        for (first, last) in [(3, 1), (1, 0)] {
             let (db, sid, turn, state) = running();
-            assert!(db.save_folds(&turn, &state, 0, &json!([1, 2]))?);
-            assert!(db.save_folds(&turn, &state, 1, &json!([2]))?);
+            fold(&db, &sid, (&turn, &state), &[], "a");
+            fold(&db, &sid, (&turn, &state), &[0], "b");
             db.write(|conn| {
                 conn.execute("DROP TRIGGER trg_fold_event_immutable", [])?;
                 conn.execute(
@@ -168,12 +195,9 @@ mod tests {
     #[test]
     fn replay_rejects_invalid_stored_removals() -> Result<()> {
         let (db, sid, turn, state) = running();
-        assert!(db.save_folds(&turn, &state, 0, &json!([1, 2]))?);
-        let head = db.fold_head(&sid)?;
-        assert!(
-            db.append_fold(&turn, &state, head, &[0], &json!({"gist":"new"}))?
-                .is_some()
-        );
+        fold(&db, &sid, (&turn, &state), &[], "a");
+        fold(&db, &sid, (&turn, &state), &[], "b");
+        fold(&db, &sid, (&turn, &state), &[0], "new");
         db.write(|conn| {
             conn.execute("DROP TRIGGER trg_fold_event_immutable", [])?;
             Ok(())
@@ -192,23 +216,17 @@ mod tests {
     }
 
     #[test]
-    fn replay_keeps_retry_order_and_skips_unchanged_snapshots() {
+    fn replay_keeps_retry_order() {
         let (db, sid, turn, state) = running();
         assert_eq!(db.fold_head(&sid).unwrap(), (0, 0));
-        let initial = json!([1, 2, 1, 3]);
-        assert!(db.save_folds(&turn, &state, 0, &initial).unwrap());
-        let next = json!([2, 3, 1]);
-        let (removed, added) = fold_diff(initial.as_array().unwrap(), next.as_array().unwrap());
-        assert_eq!(removed, [0, 2]);
-        assert_eq!(added, [json!(1)]);
-        assert!(db.save_folds(&turn, &state, 1, &next).unwrap());
+        for gist in ["a", "b", "c"] {
+            fold(&db, &sid, (&turn, &state), &[], gist);
+        }
         let (revision, head) = db.fold_head(&sid).unwrap();
-        assert_eq!(revision, 2);
+        assert_eq!(revision, 3);
         assert!(head > 0);
         let retry = db.turn_retry(&turn, None, None, None).unwrap().unwrap();
-        assert!(db.save_folds(&turn, &retry, 2, &next).unwrap());
-        assert_eq!(db.fold_head(&sid).unwrap(), (3, head));
-        let intent = json!({"gist":"new"});
+        let intent = intent("new");
         assert!(
             db.append_fold(&turn, &state, (3, head), &[], &intent)
                 .unwrap()
@@ -229,20 +247,20 @@ mod tests {
                 .is_some()
         );
         assert!(db.fold_head(&sid).unwrap().1 > head);
-        let folds = db.session_folds(&sid).unwrap();
-        assert_eq!(folds.revision, 4);
-        assert_eq!(folds.intents, json!([3, intent]));
+        assert_eq!(db.session_folds(&sid).unwrap().revision, 4);
+        assert_eq!(gists(&db, &sid), [Some("b".into()), Some("new".into())]);
     }
 
     #[test]
     fn out_of_range_removal_preserves_head_and_pressure() {
         let (db, sid, turn, state) = running();
-        let intent = json!({"gist":"new"});
+        let intent = intent("new");
         assert!(
             db.append_fold(&turn, &state, (0, 0), &[0], &intent)
                 .is_err()
         );
-        assert!(db.save_folds(&turn, &state, 0, &json!([1, 2])).unwrap());
+        fold(&db, &sid, (&turn, &state), &[], "a");
+        fold(&db, &sid, (&turn, &state), &[], "b");
         let retry = db.turn_retry(&turn, None, None, None).unwrap().unwrap();
         assert!(db.save_pressure(&turn, &retry, &measured(1)).unwrap());
         let head = db.fold_head(&sid).unwrap();
@@ -262,9 +280,29 @@ mod tests {
     }
 
     #[test]
+    fn a_fold_in_an_old_form_stays_until_a_later_fold_removes_it() {
+        let (db, sid, turn, state) = running();
+        fold(&db, &sid, (&turn, &state), &[], "a");
+        fold(&db, &sid, (&turn, &state), &[], "b");
+        db.write(|conn| {
+            conn.execute("DROP TRIGGER trg_fold_event_immutable", [])?;
+            conn.execute(
+                "UPDATE session_fold_event SET added='[\"old\"]'
+                 WHERE id=(SELECT min(id) FROM session_fold_event)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(gists(&db, &sid), [None, Some("b".into())]);
+        fold(&db, &sid, (&turn, &state), &[0], "c");
+        assert_eq!(gists(&db, &sid), [Some("b".into()), Some("c".into())]);
+    }
+
+    #[test]
     fn failed_event_insert_rolls_back_revision_and_pressure() {
         let (db, sid, turn, state) = running();
-        let intent = json!({"gist":"new"});
+        let intent = intent("new");
         assert!(db.save_pressure(&turn, &state, &measured(1)).unwrap());
         db.write(|conn| {
             conn.execute_batch(

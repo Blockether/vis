@@ -129,7 +129,8 @@ struct GrantRequest {
 
 /// The platform that the app names. Another type gives an empty name, which the relay refuses.
 fn platform<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
-    let given = foreign::given(from)?.filter(|given| !given.is_null() && given != "");
+    let given = Value::deserialize(from)?;
+    let given = (!given.is_null() && given != "").then_some(given);
     Ok(given.map(|given| given.as_str().unwrap_or_default().trim().to_owned()))
 }
 
