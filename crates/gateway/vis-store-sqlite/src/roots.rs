@@ -28,6 +28,15 @@ impl SqliteStore {
 
     /// Update the latest state and its project in the same transaction.
     pub(crate) fn session_change_root(&self, session: &str, root: &str) -> vis_store::Result<()> {
+        #[cfg(feature = "authority")]
+        let _tree = self
+            .session_tree()?
+            .read()
+            .map_err(|_| crate::Error::Closed)?;
+        #[cfg(feature = "authority")]
+        let gate = self.session_gate(session)?;
+        #[cfg(feature = "authority")]
+        let _change = crate::steering::changing(&gate)?;
         self.write_session_metadata(session, |db| {
             let Some(state) = one(db, crate::sql::LATEST_STATE, [session], |r| r.get::<_, String>(0))? else {
                 return Ok(());

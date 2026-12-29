@@ -302,6 +302,15 @@ impl SqliteStore {
         root: &str,
         before_commit: &mut vis_store::BeforeCommit<'_>,
     ) -> vis_store::Result<Option<String>> {
+        #[cfg(feature = "authority")]
+        let _tree = self
+            .session_tree()?
+            .read()
+            .map_err(|_| crate::Error::Closed)?;
+        #[cfg(feature = "authority")]
+        let gate = self.session_gate(sid)?;
+        #[cfg(feature = "authority")]
+        let _change = crate::steering::changing(&gate)?;
         if through.is_empty() {
             return Err(vis_store::Error::Invalid(
                 "persistance/missing-through-turn-id",

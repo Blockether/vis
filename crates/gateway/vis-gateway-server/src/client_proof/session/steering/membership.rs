@@ -104,6 +104,7 @@ impl Root {
 pub(super) struct Live<'s, 'a, R> {
     access: &'s Access<'a, R>,
     registry: &'s R,
+    pub(super) pin: vis_store_sqlite::steering::SessionPin<'s>,
     leader: Seat,
     actor: IdentityId,
     participant: Option<Seat>,
@@ -199,6 +200,10 @@ impl<'s, 'a, R: Admissions> Live<'s, 'a, R> {
         {
             return Err(Invalid);
         }
+        let pin = access
+            .gate
+            .pin(access.sessions.store)
+            .map_err(|_| Invalid)?;
         let leader = access.leader(registry)?;
         let actor = target.human;
         let participant = (actor != access.owner.human)
@@ -207,10 +212,14 @@ impl<'s, 'a, R: Admissions> Live<'s, 'a, R> {
         Ok(Self {
             access,
             registry,
+            pin,
             leader,
             actor,
             participant,
         })
+    }
+    pub(super) fn owner_binding(&self) -> &Binding {
+        &self.leader.binding
     }
     pub(super) fn pin_chat<'p>(
         &self,

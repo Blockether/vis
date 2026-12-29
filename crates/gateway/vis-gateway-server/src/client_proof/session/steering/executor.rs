@@ -17,6 +17,9 @@ use vis_llm_providers::canonical::{CanonicalRequest, Content, FinishReason, Role
 pub(crate) struct Model<'a> {
     pub gateway: &'a Arc<Gateway>,
     pub provider: &'a dyn Provider,
+    pub runtime: &'a str,
+    pub provider_id: &'a str,
+    pub account: Option<&'a str>,
     pub name: &'a str,
     /// The host must clear the exact bytes for this operation. Secret masking
     /// alone cannot authorize opaque or compressed files. No default allow.
@@ -108,7 +111,10 @@ impl Completed<'_> {
         desk.release_checked(
             sender,
             request,
-            || self.vault.pin(request.session),
+            |live| {
+                self.permit.validate(live)?;
+                self.vault.pin(request.session)
+            },
             |current| {
                 let Ok(sent_at) = i64::try_from(crate::server::wall_ms()) else {
                     return Delivery::Unconfirmed;
@@ -147,7 +153,10 @@ impl Completed<'_> {
         desk.release_checked(
             sender,
             request,
-            || self.vault.pin(request.session),
+            |live| {
+                self.permit.validate(live)?;
+                self.vault.pin(request.session)
+            },
             |_| receiver.accept(self.permit.reply(owner, &self.text)),
         )
     }
@@ -174,7 +183,7 @@ impl<R: Admissions> Desk<'_, R> {
     ) -> Result<Option<Completed<'s>>, Invalid> {
         let run = {
             let _host = permit.pin(self, client)?;
-            self.start(client, permit.request)?
+            self.claim(client, permit.request, |live| permit.validate(live))?
         };
         let mut flight = Flight {
             desk: self,
@@ -221,6 +230,7 @@ impl<R: Admissions> Desk<'_, R> {
             client,
             || None,
             |desk, state, person, current| {
+                permit.validate(desk)?;
                 desk.receipt(state, person, request, Phase::Started)?;
                 handoff(
                     || {
@@ -375,9 +385,6 @@ impl<R: Admissions> Desk<'_, R> {
                         }
                         if let Some(selected) = &choice {
                             for file in &selected.files {
-                                if !generated.contains(file) {
-                                    continue;
-                                }
                                 if !(model.permits_generated)(request.operation, file)
                                     || check(model.gateway, sid, &file.name).await? != revision
                                     || check(

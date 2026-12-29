@@ -155,6 +155,10 @@ struct Pool {
     revisions: Mutex<Revisions>,
     #[cfg(feature = "authority")]
     spaces: Mutex<BTreeMap<String, Weak<Mutex<u64>>>>,
+    #[cfg(feature = "authority")]
+    session_gates: Mutex<BTreeMap<String, Weak<Mutex<u64>>>>,
+    #[cfg(feature = "authority")]
+    session_tree: std::sync::RwLock<()>,
     compaction: Mutex<crate::attachments::Compaction>,
     readers: Vec<Mutex<Connection>>,
 }
@@ -228,6 +232,10 @@ impl SqliteStore {
             compaction: Mutex::default(),
             #[cfg(feature = "authority")]
             spaces: Mutex::default(),
+            #[cfg(feature = "authority")]
+            session_gates: Mutex::default(),
+            #[cfg(feature = "authority")]
+            session_tree: Default::default(),
             readers,
         });
         pools.insert(file, Arc::downgrade(&pool));
@@ -248,6 +256,10 @@ impl SqliteStore {
             compaction: Mutex::default(),
             #[cfg(feature = "authority")]
             spaces: Mutex::default(),
+            #[cfg(feature = "authority")]
+            session_gates: Mutex::default(),
+            #[cfg(feature = "authority")]
+            session_tree: Default::default(),
             readers: Vec::new(),
         })
         .into())
@@ -338,6 +350,25 @@ impl SqliteStore {
         let gate = Arc::new(Mutex::new(0));
         spaces.insert(id.to_owned(), Arc::downgrade(&gate));
         Ok(gate)
+    }
+    #[cfg(feature = "authority")]
+    pub(crate) fn session_gate(&self, id: &str) -> Result<Arc<Mutex<u64>>> {
+        let mut gates = self
+            .pool()?
+            .session_gates
+            .lock()
+            .map_err(|_| Error::Closed)?;
+        if let Some(gate) = gates.get(id).and_then(Weak::upgrade) {
+            return Ok(gate);
+        }
+        gates.retain(|_, g| g.strong_count() > 0);
+        let gate = Arc::new(Mutex::new(0));
+        gates.insert(id.to_owned(), Arc::downgrade(&gate));
+        Ok(gate)
+    }
+    #[cfg(feature = "authority")]
+    pub(crate) fn session_tree(&self) -> Result<&std::sync::RwLock<()>> {
+        Ok(&self.pool()?.session_tree)
     }
     fn pool(&self) -> Result<&Pool> {
         let pool = self.pool.as_deref().ok_or(Error::Closed)?;

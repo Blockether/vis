@@ -234,10 +234,14 @@ pub(super) async fn exercise<'a>(
     reopen: impl Fn(bool) -> Desk<'a, Host>,
     [owner, user, phone]: [&Client<'_, Host>; 3],
     base: Send<'_>,
-    (host, generation): (&Issuer<'_>, &Cell<u64>),
+    (host, generation, store): (&Issuer<'_>, &Cell<u64>, &vis_store_sqlite::SqliteStore),
     row: &str,
     fail: &std::path::Path,
 ) {
+    use vis_store::SessionStore;
+    store
+        .session_set_model_pref(base.session, Some("local"), Some("local"), None)
+        .unwrap();
     let gateway = Arc::new(Gateway::with_services(
         vis_gateway_core::Config::default(),
         vis_gateway_core::Ports {
@@ -352,13 +356,21 @@ pub(super) async fn exercise<'a>(
             "shared question",
             r#"{"action":"publish","text":"answer","attachments":[1]}"#,
         );
+        let permits = |operation, file: &vis_store_sqlite::spaces::chat::File| {
+            operation != request.operation
+                && file.name == "report.pdf"
+                && file.bytes == [0, 255, 1, 2]
+        };
         let route = |origin, provider, destination| Route {
             sender: user.target.human,
             origin,
             epoch: std::num::NonZeroU64::new(generation.get()).unwrap(),
             model: Model {
+                runtime: "python",
+                provider_id: "local",
+                account: None,
                 accepts: &|_| false,
-                permits_generated: &|_, _| false,
+                permits_generated: &permits,
                 gateway: &gateway,
                 provider,
                 name: "local",
@@ -400,21 +412,63 @@ pub(super) async fn exercise<'a>(
             media_type: "image/png".into(),
             bytes: vec![0, 255, 42],
         };
+        use vis_store::{AttachmentAudience, NewAttachment, NewIteration, NewTurn, TurnStore};
+        let session = base.session;
+        let turn = store
+            .turn_create(&NewTurn {
+                session_id: session.into(),
+                user_request: Some("private task".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let state = store.turn_states(&turn).unwrap().pop().unwrap().state_id;
+        let iteration = "private-step";
+        let inputs = [("Draft", &unused), ("Report", &copy)];
+        let attachments = inputs
+            .iter()
+            .map(|(label, file)| NewAttachment {
+                id: Some(format!("output-{label}")),
+                filename: Some(file.name.clone()),
+                media_type: file.media_type.clone(),
+                audience: Some(AttachmentAudience::User),
+                base64: Some(vis_contract::base64::base64_encode(&file.bytes)),
+                ..Default::default()
+            })
+            .collect();
+        let step = NewIteration {
+            id: Some(iteration.into()),
+            turn_id: turn.clone(),
+            attachments,
+            ..Default::default()
+        };
+        let receipts = vis_store_sqlite::steering::outputs::save(
+            store,
+            session,
+            ask.operation,
+            &step,
+            &state,
+            &["Draft", "Report"],
+        )
+        .unwrap();
         assert!(
-            routes
-                .authorize(desk, user, ask)
-                .unwrap()
-                .with_outputs(request.operation, vec![copy.clone()], vec!["Report"])
+            vis_store_sqlite::steering::outputs::load(store, session, request.operation, &receipts)
                 .is_err()
+        );
+        assert!(
+            store
+                .turn_finish(
+                    &turn,
+                    &vis_store::FinishTurn {
+                        status: Some(vis_store::TurnStatus::Done),
+                        ..Default::default()
+                    }
+                )
+                .unwrap()
         );
         let second = routes
             .authorize(desk, user, ask)
             .unwrap()
-            .with_outputs(
-                ask.operation,
-                vec![unused, copy.clone()],
-                vec!["Draft", "Report"],
-            )
+            .with_outputs(desk, user, &receipts)
             .unwrap();
         assert!(desk.execute(user, &second).await.is_err());
         assert_eq!(shared.polls.load(Ordering::SeqCst), 0);
@@ -776,6 +830,9 @@ pub(super) async fn exercise<'a>(
                 }
         };
         let model = || Model {
+            runtime: "python",
+            provider_id: "local",
+            account: None,
             accepts: &accepts,
             permits_generated: &permits,
             provider: &probe,
@@ -829,6 +886,36 @@ pub(super) async fn exercise<'a>(
             host.configure(desk, owner, vec![route(origin), route(origin)])
                 .is_err()
         );
+        if text == "direct" {
+            let old = host.configure(desk, owner, vec![route(origin)]).unwrap();
+            let permit = old.authorize(desk, user, request).unwrap();
+            store
+                .session_set_model_pref(base.session, Some("local"), Some("changed"), None)
+                .unwrap();
+            assert!(host.configure(desk, owner, vec![route(origin)]).is_err());
+            store
+                .session_set_model_pref(base.session, Some("local"), Some("local"), None)
+                .unwrap();
+            assert!(old.authorize(desk, user, request).is_err());
+            assert!(desk.execute(user, &permit).await.is_err());
+            assert_eq!(probe.polls.load(Ordering::SeqCst), 0);
+            let old = host.configure(desk, owner, vec![route(origin)]).unwrap();
+            use vis_store::NavigationStore;
+            let record = store.session_get(base.session).unwrap().unwrap();
+            let group = store
+                .space_create(record.owner_id.as_deref(), "local", None)
+                .unwrap()
+                .id;
+            store.space_add_session(&group, base.session).unwrap();
+            store.space_remove_session(&group, base.session).unwrap();
+            assert!(old.authorize(desk, user, request).is_err());
+            let old = host.configure(desk, owner, vec![route(origin)]).unwrap();
+            store.session_set_archived(base.session, true).unwrap();
+            assert!(desk.read_history(user, base.session, |_| panic!()).is_err());
+            assert!(host.configure(desk, owner, vec![route(origin)]).is_err());
+            store.session_set_archived(base.session, false).unwrap();
+            assert!(old.authorize(desk, user, request).is_err());
+        }
         let old = host.configure(desk, owner, vec![route(origin)]).unwrap();
         let prior = old.authorize(desk, user, request).unwrap();
         let routes = host.configure(desk, owner, vec![route(origin)]).unwrap();

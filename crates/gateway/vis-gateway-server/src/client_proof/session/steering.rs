@@ -1,10 +1,11 @@
 //! One private, host-owned admission ledger per session. Never replay a send on open.
-//! No runtime wiring, worker, event or transcript access.
+//! Disconnected execution and authorized session projections.
 pub(crate) mod delivery;
 pub(crate) mod executor;
 pub(crate) mod invitations;
 mod membership;
 pub(crate) mod mention;
+mod reading;
 use super::{IdentityId, Invalid, Sessions, Target, session};
 use crate::client_proof::authority::Client;
 use crate::host::project_work;
@@ -112,6 +113,7 @@ struct Access<'a, R> {
     personal: Option<session::PersonalPin<'a>>,
     host: &'a delivery::Host<'a>,
     protected: Option<SteeringRoots>,
+    gate: vis_store_sqlite::steering::SessionGate,
     root: std::sync::OnceLock<membership::Root>,
 }
 
@@ -180,6 +182,8 @@ impl<'a, R: Admissions> Desk<'a, R> {
                 personal,
                 host,
                 protected,
+                gate: vis_store_sqlite::steering::SessionGate::open(sessions.store, id)
+                    .map_err(|_| Invalid)?,
                 root: Default::default(),
             },
             ledger,
@@ -455,15 +459,25 @@ impl<'a, R: Admissions> Desk<'a, R> {
             },
         )
     }
+    #[cfg(test)]
     pub(crate) fn start(
         &mut self,
         client: &Client<'_, R>,
         request: Send<'_>,
     ) -> Result<Run, Invalid> {
+        self.claim(client, request, |_| Ok(()))
+    }
+    fn claim(
+        &mut self,
+        client: &Client<'_, R>,
+        request: Send<'_>,
+        validate: impl FnOnce(&Live<'_, '_, R>) -> Result<(), Invalid>,
+    ) -> Result<Run, Invalid> {
         let _window = request.pin()?;
         let scope = self.ledger.scope();
         let executor = self.executor;
         self.live(client, |desk, state, person| {
+            validate(desk)?;
             desk.receipt(state, person, request, Phase::Pending)?;
             desk.host
                 .pending
@@ -579,14 +593,19 @@ impl<'a, R: Admissions> Desk<'a, R> {
         request: Send<'_>,
         reply: &'r str,
     ) -> Result<(Origin, &'r str), Invalid> {
-        self.release_checked(client, request, || Ok(()), |_| delivery::Delivery::Accepted)?;
+        self.release_checked(
+            client,
+            request,
+            |_| Ok(()),
+            |_| delivery::Delivery::Accepted,
+        )?;
         Ok((request.origin.clone(), reply))
     }
     fn release_checked<T>(
         &mut self,
         client: &Client<'_, R>,
         request: Send<'_>,
-        pin: impl FnOnce() -> Result<T, Invalid>,
+        pin: impl FnOnce(&Live<'_, '_, R>) -> Result<T, Invalid>,
         deliver: impl FnOnce(&dyn Fn() -> bool) -> delivery::Delivery,
     ) -> Result<delivery::Delivery, Invalid> {
         let _window = request.pin()?;
@@ -595,7 +614,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
             || None,
             |desk, state, person, _| {
                 let (_, current) = desk.receipt(state, person, request, Phase::Started)?;
-                let guard = pin()?;
+                let guard = pin(desk)?;
                 let chat = request.chat(desk, Some(client))?;
                 state
                     .settle(request.operation, Phase::Released)

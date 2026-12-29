@@ -2,6 +2,7 @@
 //! anchor per session. The host supplies the bound scope and holds its authority
 //! lock through the operation and any dispatch based on the result.
 
+pub mod outputs;
 #[cfg(test)]
 mod tests;
 
@@ -17,6 +18,40 @@ use std::{
 };
 use vis_codec::etag::Sha256;
 
+/// A session pin drains synchronous provider and reader handoffs. Never hold
+/// it across await. Tree deletion also fences descendants, not just the root.
+#[derive(Debug)]
+pub struct SessionGate(Arc<Mutex<u64>>);
+#[derive(Debug)]
+pub struct SessionPin<'a> {
+    _tree: std::sync::RwLockReadGuard<'a, ()>,
+    epoch: MutexGuard<'a, u64>,
+}
+#[derive(Clone, Debug)]
+pub struct SessionEpoch {
+    gate: Arc<Mutex<u64>>,
+    epoch: u64,
+}
+impl SessionGate {
+    pub fn open(store: &crate::SqliteStore, id: &str) -> Result<Self> {
+        Ok(Self(store.session_gate(id)?))
+    }
+    pub fn pin<'a>(&'a self, store: &'a crate::SqliteStore) -> Result<SessionPin<'a>> {
+        Ok(SessionPin {
+            _tree: store.session_tree()?.read().map_err(|_| denied())?,
+            epoch: self.0.lock().map_err(|_| denied())?,
+        })
+    }
+    pub fn capture(&self, pin: &SessionPin<'_>) -> SessionEpoch {
+        SessionEpoch {
+            gate: self.0.clone(),
+            epoch: *pin.epoch,
+        }
+    }
+    pub fn current(&self, pin: &SessionPin<'_>, saved: &SessionEpoch) -> bool {
+        Arc::ptr_eq(&self.0, &saved.gate) && *pin.epoch == saved.epoch
+    }
+}
 /// Live selections do not survive restart. Navigation changes drain the
 /// current handoff before writing and invalidate even on uncertain failure.
 #[derive(Debug)]

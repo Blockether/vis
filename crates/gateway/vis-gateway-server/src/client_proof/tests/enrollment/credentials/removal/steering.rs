@@ -176,6 +176,7 @@ fn isolated(
 }
 
 mod executor;
+mod reading;
 pub(super) async fn exercise<'a>(
     sessions: &'a Sessions<'a, Host>,
     [owner, user, phone]: [Client<'_, Host>; 3],
@@ -329,6 +330,7 @@ pub(super) async fn exercise<'a>(
         }
     }
     share(&mut desk, &owner, &user, direct.clone(), &Right::SHARED);
+    reading::exercise(&mut desk, &owner, &user, id, other, sessions.store);
     assert!(
         desk.accept(
             &user,
@@ -1120,7 +1122,7 @@ pub(super) async fn exercise<'a>(
             origin: &space,
             ..new
         },
-        (policy, generation),
+        (policy, generation, sessions.store),
         &row,
         &dir.join("fail-advance"),
     ))

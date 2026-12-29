@@ -338,6 +338,16 @@ impl SqliteStore {
         provider: Option<&str>,
         model: Option<&str>,
     ) -> vis_store::Result<Option<TurnStateId>> {
+        #[cfg(feature = "authority")]
+        let _tree = self.session_tree()?.read().map_err(|_| Error::Closed)?;
+        #[cfg(feature = "authority")]
+        let gate = {
+            let sid:Option<String>=self.read(|db|one(db,"SELECT s.session_soul_id FROM session_turn_soul q JOIN session_state s ON s.id=q.session_state_id WHERE q.id=?1",[id],|row|row.get(0)))?;
+            let Some(sid) = sid else { return Ok(None) };
+            self.session_gate(&sid)?
+        };
+        #[cfg(feature = "authority")]
+        let _change = crate::steering::changing(&gate)?;
         self.write(|db| {
             let Some(parent)=latest_turn(db,id)? else{return Ok(None)};
             let state=TurnStateId::new(new_id(db)?);

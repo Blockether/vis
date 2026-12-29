@@ -117,6 +117,21 @@ pub(crate) fn add_to_group(db: &Connection, id: &str, sid: &str) -> Result<bool>
 
 #[cfg(feature = "authority")]
 impl SqliteStore {
+    // Take the tree writer before SQLite. Assignment, even if later restored,
+    // invalidates routes and readers for the project and any moved roots.
+    fn invalidate_project(&self, db: &Connection, id: &str) -> Result<()> {
+        let sessions = rows(
+            db,
+            "SELECT id FROM session_soul WHERE project_id=?1 UNION SELECT st.session_soul_id FROM session_state st JOIN session_root r ON r.id=st.root_id JOIN project p ON p.root=r.root WHERE p.id=?1",
+            [id],
+            |row| row.get::<_, String>(0),
+        )?;
+        for sid in sessions {
+            let gate = self.session_gate(&sid)?;
+            drop(crate::steering::changing(&gate)?);
+        }
+        Ok(())
+    }
     /// Seed only the local owner's navigation. A later rename or deletion is final.
     pub fn seed_owner_personal(
         &self,
@@ -194,8 +209,12 @@ impl NavigationStore for SqliteStore {
         {
             return Ok(None);
         }
+        #[cfg(feature = "authority")]
+        let _tree = self.session_tree()?.write().map_err(|_| Error::Closed)?;
         self.write(|db| {
             let Some(before)=PROJECT_BY_ID.one(db,[id])? else {return Ok(None)};
+            #[cfg(feature="authority")]
+            self.invalidate_project(db,id)?;
             // The host chooses the folder of a member, and no patch can change it.
             if before.owner_id!="local" && input.root.is_some() && input.root!=before.root {
                 return Err(Error::Invalid("The folder of a member project stays."));
@@ -217,8 +236,12 @@ impl NavigationStore for SqliteStore {
     }
 
     fn project_delete(&self, id: &str) -> vis_store::Result<bool> {
+        #[cfg(feature = "authority")]
+        let _tree = self.session_tree()?.write().map_err(|_| Error::Closed)?;
         self.write(|db| {
             let project = PROJECT_BY_ID.one(db, [id])?;
+            #[cfg(feature = "authority")]
+            self.invalidate_project(db, id)?;
             let n = db.execute("DELETE FROM project WHERE id=?1", [id])?;
             if let Some(root) = project.and_then(|p| p.root) {
                 db.execute("DELETE FROM automation WHERE owner_root=?1", [root])?;
@@ -228,6 +251,13 @@ impl NavigationStore for SqliteStore {
     }
 
     fn session_set_project(&self, sid: &str, pid: Option<&str>) -> vis_store::Result<String> {
+        #[cfg(feature = "authority")]
+        let _tree = self.session_tree()?.write().map_err(|_| Error::Closed)?;
+        #[cfg(feature = "authority")]
+        {
+            let gate = self.session_gate(sid)?;
+            drop(crate::steering::changing(&gate)?);
+        }
         self.write(|db| {
             assign_project(db, sid, pid)?;
             Ok(sid.into())
@@ -240,8 +270,12 @@ impl NavigationStore for SqliteStore {
         ids: &[String],
         adopt: bool,
     ) -> vis_store::Result<usize> {
+        #[cfg(feature = "authority")]
+        let _tree = self.session_tree()?.write().map_err(|_| Error::Closed)?;
         self.write(|db| {
             if adopt {
+                #[cfg(feature="authority")]
+                for id in ids{let gate=self.session_gate(id)?;drop(crate::steering::changing(&gate)?);}
                 for id in ids {
                     db.execute("UPDATE session_soul SET project_id=?1,project_position=(SELECT coalesce(max(project_position)+1,0)
                         FROM session_soul WHERE project_id=?1) WHERE id=?2 AND project_id IS NULL
@@ -325,10 +359,28 @@ impl NavigationStore for SqliteStore {
     }
 
     fn space_add_session(&self, id: &str, sid: &str) -> vis_store::Result<bool> {
+        #[cfg(feature = "authority")]
+        let _tree = self
+            .session_tree()?
+            .read()
+            .map_err(|_| crate::Error::Closed)?;
+        #[cfg(feature = "authority")]
+        let gate = self.session_gate(sid)?;
+        #[cfg(feature = "authority")]
+        let _change = crate::steering::changing(&gate)?;
         self.write(|db| add_to_group(db, id, sid))
     }
 
     fn space_remove_session(&self, id: &str, sid: &str) -> vis_store::Result<bool> {
+        #[cfg(feature = "authority")]
+        let _tree = self
+            .session_tree()?
+            .read()
+            .map_err(|_| crate::Error::Closed)?;
+        #[cfg(feature = "authority")]
+        let gate = self.session_gate(sid)?;
+        #[cfg(feature = "authority")]
+        let _change = crate::steering::changing(&gate)?;
         self.write(|db| {
             Ok(db.execute(
                 "DELETE FROM space_member WHERE space_id=?1 AND session_id=?2",

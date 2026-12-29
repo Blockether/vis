@@ -2,19 +2,61 @@
 pub mod browse;
 pub mod settings;
 use crate::{
-    Error, SqliteStore, new_id, now_ms,
+    Error, SqliteStore,
+    columns::{Cells, text},
+    new_id, now_ms,
     sessions::get_session,
     sql::{CREATE_SOUL, CREATE_STATE},
 };
 use rusqlite::{Connection, params};
 use vis_contract::content::Block;
-use vis_store::{NewSession, SessionRecord};
+use vis_store::{NewSession, SessionRecord, TurnStatus};
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct HistoryMessage {
     pub turn_id: String,
     pub question: String,
     pub answer: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct TurnActivity {
+    pub turn_id: String,
+    pub status: TurnStatus,
+}
+
+const VISIBLE_USER_TURNS: &str = "FROM session_turn_soul q
+    JOIN session_message m ON m.turn_id=q.id AND m.position=1
+    LEFT JOIN session_turn_state ts ON ts.id=(SELECT id FROM session_turn_state
+        WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)
+    WHERE q.session_state_id=(SELECT id FROM session_state
+        WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)
+      AND q.request_kind='user' AND m.council_entry_id IS NULL
+      AND m.content IS NOT NULL";
+
+fn history_in(db: &Connection, id: &str) -> crate::Result<Vec<HistoryMessage>> {
+    const HISTORY: &str = text!(
+        "SELECT q.id, substr(coalesce(m.display_content,m.content),1,4096),
+                CASE WHEN ts.status='done' AND length(cast(ts.content_json AS blob))<=262144
+                     -- A last step without a model is a host command, not an answer.
+                     AND (SELECT i.llm_actual_provider FROM session_turn_iteration i
+                          WHERE i.session_turn_state_id=ts.id
+                          ORDER BY i.position DESC LIMIT 1) IS NOT NULL
+                     THEN ts.content_json END ",
+        VISIBLE_USER_TURNS,
+        " ORDER BY q.position DESC LIMIT 20"
+    );
+    let mut messages = crate::rows(db, HISTORY, [id], |row| {
+        let turn_id: String = row.get(0)?;
+        let content: Option<String> = row.get(2)?;
+        Ok(HistoryMessage {
+            question: row.get(1)?,
+            answer: content.and_then(|content| final_answer(&turn_id, &content)),
+            turn_id,
+        })
+    })?;
+    messages.reverse();
+    Ok(messages)
 }
 
 /// Reads only the exact shape of an answer. Another block or key can hold internal work.
@@ -220,38 +262,59 @@ impl Binding {
                 id,
                 false,
             )?;
-            let mut messages = crate::rows(
-                db,
-                "SELECT q.id, substr(coalesce(m.display_content,m.content),1,4096),
-                        CASE WHEN ts.status='done' AND length(cast(ts.content_json AS blob))<=262144
-                             -- A last step without a model is a host command, not an answer.
-                             AND (SELECT i.llm_actual_provider FROM session_turn_iteration i
-                                  WHERE i.session_turn_state_id=ts.id
-                                  ORDER BY i.position DESC LIMIT 1) IS NOT NULL
-                             THEN ts.content_json END
-                 FROM session_turn_soul q
-                 JOIN session_message m ON m.turn_id=q.id AND m.position=1
-                 LEFT JOIN session_turn_state ts ON ts.id=(SELECT id FROM session_turn_state
-                    WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)
-                 WHERE q.session_state_id=(SELECT id FROM session_state
-                    WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)
-                   AND q.request_kind='user' AND m.council_entry_id IS NULL
-                   AND m.content IS NOT NULL
-                 ORDER BY q.position DESC LIMIT 20",
-                [id],
-                |row| {
-                    let turn_id: String = row.get(0)?;
-                    let content: Option<String> = row.get(2)?;
-                    Ok(HistoryMessage {
-                        question: row.get(1)?,
-                        answer: content.and_then(|content| final_answer(&turn_id, &content)),
-                        turn_id,
-                    })
-                },
-            )?;
-            messages.reverse();
-            Ok((title, messages))
+            Ok((title, history_in(db, id)?))
         })
+    }
+
+    /// The steering desk supplies the active leader binding and gates every handoff.
+    pub fn steering_history(
+        &self,
+        store: &SqliteStore,
+        id: &str,
+        personal: Option<PersonalPin<'_>>,
+    ) -> vis_store::Result<Vec<HistoryMessage>> {
+        store.read(|db| {
+            self.require_active_target(db, id, personal)?;
+            history_in(db, id)
+        })
+    }
+
+    /// Only the latest visible turn's identity and status, not its work or output.
+    pub fn steering_activity(
+        &self,
+        store: &SqliteStore,
+        id: &str,
+        personal: Option<PersonalPin<'_>>,
+    ) -> vis_store::Result<Option<TurnActivity>> {
+        store.read(|db| {
+            self.require_active_target(db, id, personal)?;
+            const ACTIVITY: &str = text!(
+                "SELECT ts.status, q.id ",
+                VISIBLE_USER_TURNS,
+                " ORDER BY q.position DESC LIMIT 1"
+            );
+            crate::one(db, ACTIVITY, [id], |row| {
+                let mut cells = Cells::new(row);
+                Ok(TurnActivity {
+                    status: crate::turn_status(&mut cells)?,
+                    turn_id: cells.get()?,
+                })
+            })
+        })
+    }
+
+    fn require_active_target(
+        &self,
+        db: &Connection,
+        id: &str,
+        personal: Option<PersonalPin<'_>>,
+    ) -> crate::Result<()> {
+        match personal {
+            Some(pin) => self
+                .project_in(db, CouncilProject::Personal(pin), id, false)
+                .map(|_| ()),
+            None => self.require_active(db, id),
+        }
     }
 
     /// Only for a host-selected Council session. Never use a project file grant here.
@@ -449,14 +512,7 @@ pub struct SessionPin<'a> {
 
 impl SessionPin<'_> {
     fn require_active(&self, db: &Connection) -> crate::Result<()> {
-        if let Some(personal) = self.personal {
-            self.owner
-                .project_in(db, CouncilProject::Personal(personal), self.id, false)?;
-        } else {
-            self.owner.require_active(db, self.id)?;
-        }
-
-        Ok(())
+        self.owner.require_active_target(db, self.id, self.personal)
     }
 
     /// The caller holds membership stable until commit. A busy retry checks it again.
@@ -597,6 +653,48 @@ pub fn with_pinned_unlink<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steering_projection_requires_the_active_owner_binding() {
+        use vis_store::{NewTurn, SessionStore, TurnStore};
+
+        let store = SqliteStore::memory().unwrap();
+        let bind = |subject: &str| Binding {
+            row: provision(&store, subject).unwrap(),
+            subject: subject.into(),
+        };
+        let owner = bind("owner");
+        let other = bind("other");
+        let id = owner
+            .create(
+                &store,
+                &NewSession {
+                    root: "/test".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(owner.steering_activity(&store, &id, None).unwrap(), None);
+        let turn_id = store
+            .turn_create(&NewTurn {
+                session_id: id.clone(),
+                user_request: Some("question".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            owner.steering_activity(&store, &id, None).unwrap(),
+            Some(TurnActivity {
+                turn_id,
+                status: TurnStatus::Running
+            }),
+        );
+        assert!(other.steering_activity(&store, &id, None).is_err());
+        assert!(other.steering_history(&store, &id, None).is_err());
+        assert!(store.session_set_archived(&id, true).unwrap().is_some());
+        assert!(owner.steering_activity(&store, &id, None).is_err());
+        assert!(owner.steering_history(&store, &id, None).is_err());
+    }
 
     #[test]
     fn a_main_project_offers_only_its_ordinary_sessions_to_the_main_owner() {

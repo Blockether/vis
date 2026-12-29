@@ -51,6 +51,7 @@ pub(crate) struct Permit<'a> {
     generation: u64,
     scope: [u8; 32],
     executor: NonZeroU64,
+    session: vis_store_sqlite::steering::SessionEpoch,
     sender: Target,
     pub(super) request: Send<'a>,
     pub(super) model: Model<'a>,
@@ -93,13 +94,14 @@ impl<'p> Host<'p> {
             return Err(Invalid);
         }
         let mut generation = self.generation.write().map_err(|_| Invalid)?;
-        let bound = desk.live(owner, |access, state, actor| {
+        let (session, bound) = desk.live(owner, |access, state, actor| {
             if actor != access.owner.human {
                 return Err(Invalid);
             }
             let mut seen = std::collections::BTreeSet::new();
             let mut bound = Vec::new();
             for route in routes {
+                route.model.matches(access)?;
                 if matches!(
                     (route.destination, &route.origin),
                     (Destination::History, Origin::Direct)
@@ -123,7 +125,7 @@ impl<'p> Host<'p> {
                 }
                 bound.push(BoundRoute { route, revision });
             }
-            Ok(bound)
+            Ok((access.gate.capture(&access.pin), bound))
         })?;
         *generation = generation.checked_add(1).ok_or(Invalid)?;
         Ok(Routes {
@@ -131,6 +133,7 @@ impl<'p> Host<'p> {
             generation: *generation,
             scope: desk.ledger.scope(),
             executor: desk.executor,
+            session,
             bound,
         })
     }
@@ -152,35 +155,70 @@ pub(crate) struct Routes<'a> {
     generation: u64,
     scope: [u8; 32],
     executor: NonZeroU64,
+    session: vis_store_sqlite::steering::SessionEpoch,
     bound: Vec<BoundRoute<'a>>,
 }
-impl Permit<'_> {
-    /// A trusted host freezes authorized outputs of this exact task, never
-    /// caller-supplied attachment IDs or a session-wide list.
-    pub(crate) fn with_outputs(
-        mut self,
-        operation: [u8; 32],
-        files: Vec<vis_store_sqlite::spaces::chat::File>,
-        labels: Vec<&'static str>,
-    ) -> Result<Self, Invalid> {
-        let mut unique = std::collections::BTreeSet::new();
-        if files.len() != labels.len()
-            || labels.iter().any(|label| {
-                label.trim().is_empty()
-                    || label.len() > 96
-                    || !label
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b" -_".contains(&b))
-                    || !unique.insert(*label)
-            })
-            || self.request.operation != operation
-            || !matches!(self.destination, Destination::History)
-            || self.request.mention.and_then(|m| m.chat.as_ref()).is_none()
+impl Model<'_> {
+    // Only an explicit session preference can select the host transport.
+    // Never inherit a default account, a previous turn or a client model.
+    fn matches<R>(&self, live: &super::Live<'_, '_, R>) -> Result<(), Invalid> {
+        use vis_store::SessionStore;
+        let session = live
+            .sessions
+            .store
+            .session_get(&live.id)
+            .map_err(|_| Invalid)?
+            .ok_or(Invalid)?;
+        let pref = session.model_pref.ok_or(Invalid)?;
+        if session.archived_at.is_some()
+            || session.runtime_id != self.runtime
+            || pref.provider != self.provider_id
+            || pref.model != self.name
+            || pref.account.as_deref() != self.account
         {
             return Err(Invalid);
         }
-        vis_store_sqlite::spaces::chat::agent::validate_files(&files).map_err(|_| Invalid)?;
-        self.labels = labels;
+        Ok(())
+    }
+}
+impl Permit<'_> {
+    pub(super) fn validate<R>(&self, live: &super::Live<'_, '_, R>) -> Result<(), Invalid> {
+        if !live.gate.current(&live.pin, &self.session) {
+            return Err(Invalid);
+        }
+        self.model.matches(live)
+    }
+    /// A trusted host freezes receipts from the original iteration save.
+    /// No client IDs, arbitrary byte copies or session-wide attachment listing.
+    pub(crate) fn with_outputs<R: Admissions>(
+        mut self,
+        desk: &mut Desk<'_, R>,
+        sender: &Client<'_, R>,
+        receipts: &[vis_store_sqlite::steering::outputs::Receipt],
+    ) -> Result<Self, Invalid> {
+        if !matches!(self.destination, Destination::History)
+            || self.request.mention.and_then(|m| m.chat.as_ref()).is_none()
+            || !self.outputs.is_empty()
+        {
+            return Err(Invalid);
+        }
+        let files = {
+            let _guard = self.pin(desk, sender)?;
+            let _window = self.request.pin()?;
+            desk.live(sender, |live, state, person| {
+                self.validate(live)?;
+                live.receipt(state, person, self.request, Phase::Pending)?;
+                let _chat = self.request.chat(live, Some(sender))?;
+                vis_store_sqlite::steering::outputs::load(
+                    live.sessions.store,
+                    &live.id,
+                    self.request.operation,
+                    receipts,
+                )
+                .map_err(|_| Invalid)
+            })?
+        };
+        self.labels = receipts.iter().map(|r| r.label()).collect();
         self.outputs = files;
         Ok(self)
     }
@@ -214,6 +252,10 @@ impl Routes<'_> {
             .find(|b| b.route.sender == sender.target.human && b.route.origin == *request.origin)
             .ok_or(Invalid)?;
         desk.live(sender, |access, state, person| {
+            if !access.gate.current(&access.pin, &self.session) {
+                return Err(Invalid);
+            }
+            bound.route.model.matches(access)?;
             let (saved, current) = access.receipt(state, person, request, Phase::Pending)?;
             let _chat = request.chat(access, Some(sender))?;
             if saved.revision != bound.revision || current.epoch != bound.route.epoch {
@@ -226,6 +268,7 @@ impl Routes<'_> {
             generation: self.generation,
             scope: self.scope,
             executor: self.executor,
+            session: self.session.clone(),
             sender: sender.target,
             request,
             model: bound.route.model,

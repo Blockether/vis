@@ -232,12 +232,13 @@ fn next_position(db: &Connection, state: &TurnStateId, step: Option<i64>, now: i
 }
 
 impl SqliteStore {
-    fn append_iteration(
+    pub(crate) fn append_iteration(
         &self,
         input: &NewIteration,
         packed: &PackedForms,
         expected: Option<&TurnStateId>,
         replay: Option<&ReplayStep>,
+        verify: impl Fn(&Connection) -> Result<()>,
     ) -> vis_store::Result<Option<String>> {
         let prose = input.assistant_prose.as_deref().unwrap_or_default().trim();
         let thinking = input.thinking.as_deref().unwrap_or_default().trim();
@@ -295,6 +296,7 @@ impl SqliteStore {
             }
             link_council_source(db, published, &input.turn_id, &state, &id)?;
             if let Some(replay) = replay { crate::aggregates::put_replay(db, replay)?; }
+            verify(db)?;
             Ok((Some(id), Some(run.owner.into())))
         })
     }
@@ -508,7 +510,7 @@ const META_OF_TURNS: Select<(String, IterationMeta)> = select!(
 
 impl IterationStore for SqliteStore {
     fn iteration_append(&self, input: &NewIteration) -> vis_store::Result<String> {
-        self.append_iteration(input, &PackedForms::new(input)?, None, None)?
+        self.append_iteration(input, &PackedForms::new(input)?, None, None, |_| Ok(()))?
             .ok_or(Error::Invalid("turn-not-found"))
     }
 
@@ -517,7 +519,9 @@ impl IterationStore for SqliteStore {
         input: &NewIteration,
         state: &TurnStateId,
     ) -> vis_store::Result<Option<String>> {
-        self.append_iteration(input, &PackedForms::new(input)?, Some(state), None)
+        self.append_iteration(input, &PackedForms::new(input)?, Some(state), None, |_| {
+            Ok(())
+        })
     }
 
     /// Commit the model replay data with the client-visible iteration.
@@ -528,7 +532,7 @@ impl IterationStore for SqliteStore {
         state: &TurnStateId,
         replay: &ReplayStep,
     ) -> vis_store::Result<Option<String>> {
-        self.append_iteration(input, forms, Some(state), Some(replay))
+        self.append_iteration(input, forms, Some(state), Some(replay), |_| Ok(()))
     }
 
     fn turn_iterations(
