@@ -11,7 +11,7 @@ use std::{
 };
 use vis_contract::{
     env::Var,
-    push::{PushStatus, RelayStatus},
+    push::{PushProvider, PushSource, PushStatus, RelayStatus},
 };
 use vis_gateway_core::{
     ApiError,
@@ -78,13 +78,13 @@ struct RelayFile {
     url: Option<String>,
 }
 
-pub(crate) fn relay_settings(home: &Path) -> (String, &'static str) {
+pub(crate) fn relay_settings(home: &Path) -> (String, PushSource) {
     let (url, source) = if let Some(url) = Var::PushRelayUrl.text() {
-        (url, "env")
+        (url, PushSource::Env)
     } else if let Some(url) = read::<RelayFile>(&home.join("relay.json")).url {
-        (url, "file")
+        (url, PushSource::File)
     } else {
-        (DEFAULT_RELAY.into(), "default")
+        (DEFAULT_RELAY.into(), PushSource::Default)
     };
     (url.trim().trim_end_matches('/').to_owned(), source)
 }
@@ -96,29 +96,29 @@ fn status(home: &Path, count: usize) -> PushStatus {
         is_available: is_usable,
         is_insecure: !url.is_empty() && !is_usable,
         url: (!url.is_empty()).then_some(url),
-        source: source.into(),
+        source,
     };
     let fcm = crate::push::fcm::status(home);
     let web_push = crate::push::web::status(home);
     let apns = crate::push::apns::status(home);
     let provider = if apns.is_available && fcm.is_available {
-        "apns+fcm"
+        PushProvider::ApnsFcm
     } else if fcm.is_available {
-        "fcm"
+        PushProvider::Fcm
     } else if relay.is_available && !apns.is_available {
-        "relay"
+        PushProvider::Relay
     } else if web_push.is_available {
-        "web"
+        PushProvider::Web
     } else {
-        "apns"
+        PushProvider::Apns
     };
     PushStatus {
         is_available: apns.is_available
             || relay.is_available
             || web_push.is_available
             || fcm.is_available,
-        provider: provider.into(),
-        environment: apns.environment.clone(),
+        provider,
+        environment: apns.environment,
         topic: apns.topic.clone(),
         missing: apns.missing.clone(),
         apns,

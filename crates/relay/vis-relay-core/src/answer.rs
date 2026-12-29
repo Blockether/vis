@@ -1,6 +1,7 @@
 //! The answers of the relay. A grant is a bearer credential, so no type here prints itself.
 use super::{Config, Response, payload, providers::Provider};
 use serde::Serialize;
+use vis_contract::push::{ApnsEnvironment, DevicePlatform};
 
 redacted!(Body, Refused, Granted, Delivery, Health);
 
@@ -29,8 +30,8 @@ struct Refusal {
 pub struct Granted {
     pub(super) grant: String,
     pub(super) relay_url: String,
-    pub(super) platform: String,
-    pub(super) environment: String,
+    pub(super) platform: DevicePlatform,
+    pub(super) environment: ApnsEnvironment,
     /// Unix milliseconds.
     pub(super) expires_at: u64,
 }
@@ -47,7 +48,7 @@ pub struct Delivery {
     pub(super) is_truncated: Option<bool>,
     /// Only a delivered push: the Apple server that took it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) environment: Option<String>,
+    pub(super) environment: Option<ApnsEnvironment>,
     /// The device does not take pushes any more. Absent while it may take them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) is_dead: bool,
@@ -67,7 +68,7 @@ pub struct Health {
 struct Apple {
     is_available: bool,
     topic: Option<String>,
-    environment: Option<&'static str>,
+    environment: Option<ApnsEnvironment>,
 }
 
 #[derive(Default, Serialize)]
@@ -104,12 +105,11 @@ impl Health {
         {
             match provider {
                 Provider::Apple { topic, .. } => {
-                    let named =
-                        super::var(env, super::Var::RelayApnsDefaultEnv).unwrap_or_default();
+                    let named = super::var(env, super::Var::RelayApnsDefaultEnv);
                     health.apns = Apple {
                         is_available: true,
                         topic: Some(topic),
-                        environment: Some(super::environment(named)),
+                        environment: Some(ApnsEnvironment::read(named)),
                     };
                 }
                 Provider::Google { project, .. } => {

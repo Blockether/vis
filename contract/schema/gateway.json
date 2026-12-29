@@ -12272,10 +12272,12 @@
           "type": "string"
         },
         "platform": {
-          "type": "string"
+          "type": "string",
+          "description": "Push services reach `ios`, `ipados`, `android` and `web`."
         },
         "environment": {
-          "type": "string"
+          "type": "string",
+          "description": "`sandbox` for a development build. Each other word means `production`."
         },
         "client": {
           "type": "string"
@@ -20280,10 +20282,10 @@
           "type": "boolean"
         },
         "provider": {
-          "type": "string"
+          "$ref": "#/$defs/push_provider"
         },
         "environment": {
-          "type": "string"
+          "$ref": "#/$defs/apns_environment"
         },
         "topic": {
           "type": [
@@ -20294,7 +20296,7 @@
         "missing": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/push_setting"
           }
         },
         "apns": {
@@ -20304,7 +20306,7 @@
               "type": "boolean"
             },
             "environment": {
-              "type": "string"
+              "$ref": "#/$defs/apns_environment"
             },
             "topic": {
               "type": [
@@ -20315,11 +20317,11 @@
             "missing": {
               "type": "array",
               "items": {
-                "type": "string"
+                "$ref": "#/$defs/push_setting"
               }
             },
             "key_source": {
-              "type": "string"
+              "$ref": "#/$defs/push_source"
             }
           },
           "required": [
@@ -20343,15 +20345,19 @@
               ]
             },
             "source": {
-              "type": [
-                "string",
-                "null"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/push_source"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "missing": {
               "type": "array",
               "items": {
-                "type": "string"
+                "$ref": "#/$defs/push_setting"
               }
             }
           },
@@ -20378,15 +20384,19 @@
               "type": "string"
             },
             "source": {
-              "type": [
-                "string",
-                "null"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/push_source"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "missing": {
               "type": "array",
               "items": {
-                "type": "string"
+                "$ref": "#/$defs/push_setting"
               }
             }
           },
@@ -20411,7 +20421,7 @@
               ]
             },
             "source": {
-              "type": "string"
+              "$ref": "#/$defs/push_source"
             },
             "is_insecure": {
               "type": "boolean"
@@ -20440,6 +20450,47 @@
         "web_push",
         "relay",
         "devices"
+      ]
+    },
+    "apns_environment": {
+      "description": "The push service of Apple that knows a token: the one for the App Store or the one for development builds.",
+      "enum": [
+        "production",
+        "sandbox"
+      ]
+    },
+    "push_provider": {
+      "description": "The push service that the gateway reaches devices with. `relay` holds no key of its own.",
+      "enum": [
+        "apns",
+        "fcm",
+        "apns+fcm",
+        "relay",
+        "web"
+      ]
+    },
+    "push_source": {
+      "description": "Where the gateway found the key or the address of a push service.",
+      "enum": [
+        "env",
+        "file",
+        "default",
+        "generated",
+        "none"
+      ]
+    },
+    "push_setting": {
+      "description": "A setting that a push service needs and does not have.",
+      "enum": [
+        "key",
+        "key_id",
+        "team_id",
+        "topic",
+        "service_account",
+        "client_email",
+        "project_id",
+        "vapid_key",
+        "subject"
       ]
     },
     "attachment_capabilities": {
@@ -20749,10 +20800,11 @@
           ]
         },
         "platform": {
-          "type": "string"
+          "type": "string",
+          "description": "The word of the client. Push services reach `ios`, `ipados`, `android` and `web`."
         },
         "environment": {
-          "type": "string"
+          "$ref": "#/$defs/apns_environment"
         },
         "client": {
           "type": "string"

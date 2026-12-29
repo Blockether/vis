@@ -11,7 +11,7 @@ use ring::{
 };
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use vis_contract::foreign;
+use vis_contract::{foreign, push::ApnsEnvironment};
 
 const OAUTH: &str = "https://oauth2.googleapis.com/token";
 fn der(s: &str) -> Option<Vec<u8>> {
@@ -260,7 +260,7 @@ struct Outcome {
 }
 
 impl Delivery<'_> {
-    async fn post(&self, host: &impl Host, env: &str) -> Outcome {
+    async fn post(&self, host: &impl Host, env: ApnsEnvironment) -> Outcome {
         let Ok(auth) = self
             .provider
             .authorization(host, self.cache, self.now)
@@ -284,7 +284,7 @@ impl Delivery<'_> {
         }
     }
 
-    fn request(&self, auth: String, env: &str) -> Post {
+    fn request(&self, auth: String, env: ApnsEnvironment) -> Post {
         let mut headers = Headers::from([
             (Header::Authorization, auth.into()),
             (Header::ContentType, "application/json".into()),
@@ -299,10 +299,9 @@ impl Delivery<'_> {
                     let id = id.get(..end).unwrap_or_default();
                     headers.insert(Header::ApnsCollapseId, id.to_owned());
                 }
-                let domain = if env == "sandbox" {
-                    "api.sandbox.push.apple.com"
-                } else {
-                    "api.push.apple.com"
+                let domain = match env {
+                    ApnsEnvironment::Production => "api.push.apple.com",
+                    ApnsEnvironment::Sandbox => "api.sandbox.push.apple.com",
                 };
                 format!("https://{domain}/3/device/{}", self.token)
             }
@@ -335,7 +334,7 @@ impl Delivery<'_> {
         reason.unwrap_or_default()
     }
 
-    async fn attempt(&self, host: &impl Host, env: &str) -> Outcome {
+    async fn attempt(&self, host: &impl Host, env: ApnsEnvironment) -> Outcome {
         let first = self.post(host, env).await;
         if first.status != 0 && first.status < 500 {
             return first;
@@ -343,7 +342,12 @@ impl Delivery<'_> {
         host.delay(250).await;
         self.post(host, env).await
     }
-    pub(super) async fn send(&self, host: &impl Host, mut env: &str, truncated: bool) -> Response {
+    pub(super) async fn send(
+        &self,
+        host: &impl Host,
+        mut env: ApnsEnvironment,
+        truncated: bool,
+    ) -> Response {
         let apple = matches!(self.provider, Provider::Apple { .. });
         let mut result = self.attempt(host, env).await;
         if apple
@@ -353,11 +357,7 @@ impl Delivery<'_> {
                 "BadDeviceToken" | "BadEnvironmentKeyInToken"
             )
         {
-            let other = if env == "sandbox" {
-                "production"
-            } else {
-                "sandbox"
-            };
+            let other = env.other();
             let second = self.attempt(host, other).await;
             if second.status == 200 {
                 result = second;
@@ -373,7 +373,7 @@ impl Delivery<'_> {
                     status,
                     reason: String::new(),
                     is_truncated: Some(truncated),
-                    environment: Some(env.into()),
+                    environment: Some(env),
                     is_dead: false,
                 }),
             };

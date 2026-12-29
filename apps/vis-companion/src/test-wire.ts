@@ -182,7 +182,7 @@ export function pushStatus({ apns, fcm, relay, web_push, ...rest }: {
     missing: [],
     devices: 1,
     ...rest,
-    apns: { is_available: false, environment: 'production', topic: null, missing: [], key_source: 'none', ...apns },
+    apns: { is_available: false, environment: 'production', topic: null, missing: [], key_source: 'file', ...apns },
     fcm: { is_available: false, project_id: null, source: null, missing: [], ...fcm },
     web_push: {
       is_available: false, application_server_key: null, subject: 'mailto:vis@example.com', source: null, missing: [],

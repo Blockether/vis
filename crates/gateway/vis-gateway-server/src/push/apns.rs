@@ -10,7 +10,7 @@ use std::{
 use vis_contract::{
     env::Var,
     foreign,
-    push::{ApnsEnvironment, ApnsStatus},
+    push::{ApnsEnvironment, ApnsStatus, PushSetting, PushSource},
 };
 use vis_gateway_core::devices::{Alert, AlertData, Device, Verdict, usable_relay};
 use vis_llm::native::NativeHttp;
@@ -116,16 +116,19 @@ impl Config {
         }
     }
 
-    fn missing(&self) -> Vec<String> {
+    fn missing(&self) -> Vec<PushSetting> {
         [
-            (!self.path.as_ref().is_some_and(|p| p.is_file()), "key"),
-            (self.kid.is_none(), "key_id"),
-            (self.team.is_none(), "team_id"),
-            (self.topic.is_none(), "topic"),
+            (
+                !self.path.as_ref().is_some_and(|p| p.is_file()),
+                PushSetting::Key,
+            ),
+            (self.kid.is_none(), PushSetting::KeyId),
+            (self.team.is_none(), PushSetting::TeamId),
+            (self.topic.is_none(), PushSetting::Topic),
         ]
         .into_iter()
         .filter(|(absent, _)| *absent)
-        .map(|(_, key)| key.to_owned())
+        .map(|(_, setting)| setting)
         .collect()
     }
 }
@@ -135,10 +138,10 @@ pub(crate) fn status(home: &Path) -> ApnsStatus {
     let missing = config.missing();
     ApnsStatus {
         is_available: missing.is_empty(),
-        environment: config.environment.wire().to_owned(),
+        environment: config.environment,
         topic: config.topic,
         missing,
-        key_source: "file".into(),
+        key_source: PushSource::File,
     }
 }
 

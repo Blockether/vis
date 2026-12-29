@@ -1008,7 +1008,9 @@ export type McpAuthComplete = {
 export type DeviceRegistration = {
   token?: string;
   grant?: string;
+  /** Push services reach `ios`, `ipados`, `android` and `web`. */
   platform?: string;
+  /** `sandbox` for a development build. */
   environment?: string;
   client?: string;
   client_version?: string;
@@ -3153,38 +3155,59 @@ export interface CapabilitySpeechVoice {
 
 export interface CapabilityPush {
   is_available: boolean;
-  provider: string;
-  environment: string;
+  provider: PushProvider;
+  environment: ApnsEnvironment;
   topic: string | null;
-  missing: string[];
+  missing: PushSetting[];
   apns: {
     is_available: boolean;
-    environment: string;
+    environment: ApnsEnvironment;
     topic: string | null;
-    missing: string[];
-    key_source: string;
+    missing: PushSetting[];
+    key_source: PushSource;
   };
   fcm: {
     is_available: boolean;
     project_id: string | null;
-    source: string | null;
-    missing: string[];
+    source: PushSource | null;
+    missing: PushSetting[];
   };
   web_push: {
     is_available: boolean;
     application_server_key: string | null;
     subject: string;
-    source: string | null;
-    missing: string[];
+    source: PushSource | null;
+    missing: PushSetting[];
   };
   relay: {
     is_available: boolean;
     url: string | null;
-    source: string;
+    source: PushSource;
     is_insecure: boolean;
   };
   devices: number;
 }
+
+/** The push service of Apple that knows a token: the one for the App Store or the one for development builds. */
+export type ApnsEnvironment = 'production' | 'sandbox';
+
+/** The push service that the gateway reaches devices with. */
+export type PushProvider = 'apns' | 'fcm' | 'apns+fcm' | 'relay' | 'web';
+
+/** Where the gateway found the key or the address of a push service. */
+export type PushSource = 'env' | 'file' | 'default' | 'generated' | 'none';
+
+/** A setting that a push service needs and does not have. */
+export type PushSetting =
+  | 'key'
+  | 'key_id'
+  | 'team_id'
+  | 'topic'
+  | 'service_account'
+  | 'client_email'
+  | 'project_id'
+  | 'vapid_key'
+  | 'subject';
 
 export interface AttachmentCapabilities {
   enabled: boolean;
@@ -3268,8 +3291,9 @@ export interface Device {
   /** The relay delivers to this device. */
   is_relayed: boolean;
   relay_url: string | null;
+  /** The word of the client. */
   platform: string;
-  environment: string;
+  environment: ApnsEnvironment;
   client: string;
   client_version: string | null;
   label: string | null;

@@ -221,7 +221,7 @@ def sync_routes(client: Client) -> None:
     caps = client.routes.get_capabilities()
     assert_type(caps["features"]["voice"]["enabled"], bool)
     assert_type(caps["features"]["speech"]["is_enabled"], bool)
-    assert_type(caps["features"]["push"]["provider"], str)
+    assert_type(caps["features"]["push"]["devices"], int)
     voice = client.routes.post_voice_model()
     status = client.routes.delete_apps("view")
     print(voice["status"], status)

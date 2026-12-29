@@ -108,6 +108,7 @@ use providers::{Delivery, Provider, Tokens};
 pub use vis_contract::env::Var;
 use vis_contract::{
     Method, foreign,
+    push::{ApnsEnvironment, DevicePlatform},
     relay::{self, Push},
 };
 
@@ -157,14 +158,6 @@ fn number(env: &Config, name: Var, default: u32) -> u32 {
 /// An operator can tighten the body limit but never raise it.
 pub fn max_request_bytes(env: &Config) -> u32 {
     number(env, Var::RelayMaxRequestBytes, 16_384).min(16_384)
-}
-
-fn environment(s: &str) -> &'static str {
-    if s == "sandbox" {
-        "sandbox"
-    } else {
-        "production"
-    }
 }
 
 fn internal() -> Response {
@@ -302,7 +295,7 @@ impl Relay {
         grant: Grant,
         push: &Push<'_>,
     ) -> Response {
-        let apple = grant.platform != "android";
+        let apple = grant.platform != DevicePlatform::Android;
         let Some(payload) = payload::notification(push, (!apple).then_some(&grant.token)) else {
             return Response::refused(400, "bad_request", "title or body is required");
         };
@@ -321,7 +314,7 @@ impl Relay {
             return Response::refused(
                 503,
                 "provider_unconfigured",
-                format!("this relay cannot push to {}", grant.platform),
+                format!("this relay cannot push to {}", grant.platform.wire()),
             );
         };
         let Some((payload, truncated)) = payload::fit(payload) else {
@@ -330,7 +323,7 @@ impl Relay {
                 "payload_too_large",
                 format!(
                     "a {} push may carry {} bytes and this notification's data alone exceeds them",
-                    grant.platform,
+                    grant.platform.wire(),
                     payload::MAX_BYTES
                 ),
             );
@@ -343,7 +336,7 @@ impl Relay {
             cache: &self.tokens,
             now,
         }
-        .send(host, &grant.environment, truncated)
+        .send(host, grant.environment, truncated)
         .await
     }
 }
@@ -357,18 +350,20 @@ fn mint(req: &Request, env: &Config, body: &Value, key: &str) -> Response {
         device_token,
         environment: asked,
     } = foreign::view(body);
-    let platform = platform.unwrap_or_else(|| "ios".into());
-    if !matches!(platform.as_str(), "ios" | "ipados" | "android") {
+    let platform = platform.map_or(Some(DevicePlatform::Ios), |word| {
+        DevicePlatform::from_wire(&word)
+    });
+    let Some(platform) = platform.filter(|&system| system != DevicePlatform::Web) else {
         return Response::refused(
             400,
             "bad_request",
             "platform must be one of ios, ipados, android",
         );
-    }
+    };
     let grant = Grant {
         token: device_token.unwrap_or_default(),
-        platform: platform.clone(),
-        environment: environment(asked.as_deref().unwrap_or_default()).into(),
+        platform,
+        environment: ApnsEnvironment::read(asked.as_deref()),
         expires: req.now.saturating_add(
             u64::from(number(env, Var::RelayGrantTtlDays, 90)).saturating_mul(86_400_000),
         ),
@@ -377,7 +372,10 @@ fn mint(req: &Request, env: &Config, body: &Value, key: &str) -> Response {
         return Response::refused(
             400,
             "bad_request",
-            format!("device_token is not a valid {platform} registration token"),
+            format!(
+                "device_token is not a valid {} registration token",
+                platform.wire()
+            ),
         );
     }
     let Ok(sealed) = grant.seal(key) else {

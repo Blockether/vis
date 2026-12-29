@@ -986,6 +986,10 @@ pub(super) const SHAPES: &[Shape] = &[
         "/$defs/model/properties/modalities",
         "Modalities",
     ),
+    gateway("push", "/$defs/apns_environment", "ApnsEnvironment"),
+    gateway("push", "/$defs/push_provider", "PushProvider"),
+    gateway("push", "/$defs/push_source", "PushSource"),
+    gateway("push", "/$defs/push_setting", "PushSetting"),
     gateway("push", "/$defs/capability_push", "PushStatus"),
     gateway(
         "push",

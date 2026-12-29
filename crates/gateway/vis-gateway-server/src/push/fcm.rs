@@ -4,7 +4,11 @@ use ring::{rand, signature};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{borrow::Cow, fs, path::Path};
-use vis_contract::{env::Var, foreign, push::FcmStatus};
+use vis_contract::{
+    env::Var,
+    foreign,
+    push::{FcmStatus, PushSetting, PushSource},
+};
 use vis_gateway_core::devices::{Alert, Verdict, usable_relay};
 use vis_llm_providers::ports::{BoxFuture, Header, Headers, HttpPort, HttpRequest, Method};
 
@@ -129,18 +133,18 @@ struct Config {
     project: Option<String>,
     email: Option<String>,
     key: Option<String>,
-    source: Option<&'static str>,
+    source: Option<PushSource>,
     oauth: Option<String>,
 }
 
 impl Config {
     fn read(home: &Path) -> Self {
         let (raw, source) = if let Some(raw) = Var::VisFcmServiceAccount.text() {
-            (Some(raw), Some("env"))
+            (Some(raw), Some(PushSource::Env))
         } else if let Some(path) = Var::VisFcmServiceAccountPath.text() {
-            (fs::read_to_string(path).ok(), Some("file"))
+            (fs::read_to_string(path).ok(), Some(PushSource::File))
         } else if let Some(path) = mobile::discover(&home.join("fcm"), "json") {
-            (fs::read_to_string(path).ok(), Some("file"))
+            (fs::read_to_string(path).ok(), Some(PushSource::File))
         } else {
             (None, None)
         };
@@ -154,15 +158,15 @@ impl Config {
         }
     }
 
-    fn missing(&self) -> Vec<String> {
+    fn missing(&self) -> Vec<PushSetting> {
         [
-            (self.key.is_none(), "service_account"),
-            (self.email.is_none(), "client_email"),
-            (self.project.is_none(), "project_id"),
+            (self.key.is_none(), PushSetting::ServiceAccount),
+            (self.email.is_none(), PushSetting::ClientEmail),
+            (self.project.is_none(), PushSetting::ProjectId),
         ]
         .into_iter()
         .filter(|(absent, _)| *absent)
-        .map(|(_, key)| key.to_owned())
+        .map(|(_, setting)| setting)
         .collect()
     }
 }
@@ -173,7 +177,7 @@ pub(crate) fn status(home: &Path) -> FcmStatus {
     FcmStatus {
         is_available: missing.is_empty(),
         project_id: config.project,
-        source: config.source.map(str::to_owned),
+        source: config.source,
         missing,
     }
 }

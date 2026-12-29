@@ -7,6 +7,10 @@ use ring::{
     rand::{SecureRandom, SystemRandom},
 };
 use serde::{Deserialize, Serialize};
+use vis_contract::{
+    open::or_default,
+    push::{ApnsEnvironment, DevicePlatform},
+};
 
 const AAD: &[u8] = b"vis-companion-relay/grant/v1";
 const PREFIX: &str = "vg1.";
@@ -15,9 +19,9 @@ pub(super) struct Grant {
     #[serde(rename = "t")]
     pub token: String,
     #[serde(rename = "p")]
-    pub platform: String,
-    #[serde(rename = "e")]
-    pub environment: String,
+    pub platform: DevicePlatform,
+    #[serde(rename = "e", deserialize_with = "or_default")]
+    pub environment: ApnsEnvironment,
     #[serde(rename = "x")]
     pub expires: u64,
 }
@@ -32,17 +36,17 @@ fn key(secret: &str) -> Result<LessSafeKey, Unavailable> {
 impl Grant {
     pub(super) fn valid(&self) -> bool {
         let token = &self.token;
-        match self.platform.as_str() {
-            "ios" | "ipados" => {
+        match self.platform {
+            DevicePlatform::Ios | DevicePlatform::Ipados => {
                 (32..=200).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_hexdigit())
             }
-            "android" => {
+            DevicePlatform::Android => {
                 (32..=4096).contains(&token.len())
                     && token
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"_:.-".contains(&b))
             }
-            _ => false,
+            DevicePlatform::Web => false,
         }
     }
     pub(super) fn fingerprint(&self) -> String {
@@ -90,8 +94,8 @@ mod tests {
     fn rotation_expiry_and_tampering() {
         let grant = Grant {
             token: "a".repeat(64),
-            platform: "ios".into(),
-            environment: "sandbox".into(),
+            platform: DevicePlatform::Ios,
+            environment: ApnsEnvironment::Sandbox,
             expires: 500,
         };
         let sealed = grant.seal("first").unwrap();

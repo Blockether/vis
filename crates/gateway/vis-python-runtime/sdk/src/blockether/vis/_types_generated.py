@@ -2162,42 +2162,64 @@ class CapabilitySpeech(TypedDict):
     engines: list[CapabilitySpeechEngine]
 
 
+PushProvider: TypeAlias = Literal["apns", "fcm", "apns+fcm", "relay", "web"]
+
+
+ApnsEnvironment: TypeAlias = Literal["production", "sandbox"]
+
+
+PushSetting: TypeAlias = Literal[
+    "key",
+    "key_id",
+    "team_id",
+    "topic",
+    "service_account",
+    "client_email",
+    "project_id",
+    "vapid_key",
+    "subject",
+]
+
+
+PushSource: TypeAlias = Literal["env", "file", "default", "generated", "none"]
+
+
 class CapabilityPushApns(TypedDict):
     is_available: bool
-    environment: str
+    environment: ApnsEnvironment
     topic: str | None
-    missing: list[str]
-    key_source: str
+    missing: list[PushSetting]
+    key_source: PushSource
 
 
 class CapabilityPushFcm(TypedDict):
     is_available: bool
     project_id: str | None
-    source: str | None
-    missing: list[str]
+    source: PushSource | None
+    missing: list[PushSetting]
 
 
 class CapabilityPushWebPush(TypedDict):
     is_available: bool
     application_server_key: str | None
     subject: str
-    source: str | None
-    missing: list[str]
+    source: PushSource | None
+    missing: list[PushSetting]
 
 
 class CapabilityPushRelay(TypedDict):
     is_available: bool
     url: str | None
-    source: str
+    source: PushSource
     is_insecure: bool
 
 
 class CapabilityPush(TypedDict):
     is_available: bool
-    provider: str
-    environment: str
+    provider: PushProvider
+    environment: ApnsEnvironment
     topic: str | None
-    missing: list[str]
+    missing: list[PushSetting]
     apns: CapabilityPushApns
     fcm: CapabilityPushFcm
     web_push: CapabilityPushWebPush
@@ -2268,7 +2290,7 @@ class Device(TypedDict):
     is_relayed: bool
     relay_url: str | None
     platform: str
-    environment: str
+    environment: ApnsEnvironment
     client: str
     client_version: str | None
     label: str | None

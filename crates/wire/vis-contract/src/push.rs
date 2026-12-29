@@ -13,14 +13,12 @@ vocabulary! {
         Android => "android",
         Web => "web",
     }
+}
 
-    /// The push service of Apple that knows a token: the one for the App Store or the one for
-    /// development builds.
-    #[derive(Default)]
-    ApnsEnvironment {
-        #[default]
-        Production => "production",
-        Sandbox => "sandbox",
+/// A token without a word is one of the App Store.
+impl Default for ApnsEnvironment {
+    fn default() -> Self {
+        Self::Production
     }
 }
 

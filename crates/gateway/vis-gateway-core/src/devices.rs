@@ -10,8 +10,8 @@ use vis_contract::{
     ids::SessionId,
     open::or_default,
     push::{
-        ApnsEnvironment, ApnsStatus, DevicePlatform, DeviceView, FcmStatus, PushStatus,
-        RelayStatus, WebPushStatus,
+        ApnsEnvironment, ApnsStatus, DevicePlatform, DeviceView, FcmStatus, PushProvider,
+        PushSetting, PushSource, PushStatus, RelayStatus, WebPushStatus,
     },
 };
 
@@ -85,7 +85,7 @@ impl Device {
             is_relayed: self.grant.is_some(),
             relay_url: self.relay_url.clone(),
             platform: self.platform.clone(),
-            environment: self.environment.wire().to_owned(),
+            environment: self.environment,
             client: self.client.clone(),
             client_version: self.client_version.clone(),
             label: self.label.clone(),
@@ -231,18 +231,18 @@ pub fn usable_relay(url: &str) -> Option<&str> {
 
 /// The status of a host without push services.
 pub fn unavailable() -> PushStatus {
-    let names = |missing: &[&str]| missing.iter().map(|&name| name.to_owned()).collect();
+    use PushSetting::{ClientEmail, Key, KeyId, ProjectId, ServiceAccount, TeamId, Topic};
     let apns = ApnsStatus {
         is_available: false,
-        environment: ApnsEnvironment::Production.wire().to_owned(),
+        environment: ApnsEnvironment::Production,
         topic: None,
-        missing: names(&["key", "key_id", "team_id", "topic"]),
-        key_source: "file".into(),
+        missing: vec![Key, KeyId, TeamId, Topic],
+        key_source: PushSource::File,
     };
     PushStatus {
         is_available: false,
-        provider: "apns".into(),
-        environment: apns.environment.clone(),
+        provider: PushProvider::Apns,
+        environment: apns.environment,
         topic: None,
         missing: apns.missing.clone(),
         apns,
@@ -250,7 +250,7 @@ pub fn unavailable() -> PushStatus {
             is_available: false,
             project_id: None,
             source: None,
-            missing: names(&["service_account", "client_email", "project_id"]),
+            missing: vec![ServiceAccount, ClientEmail, ProjectId],
         },
         web_push: WebPushStatus {
             is_available: false,
@@ -262,7 +262,7 @@ pub fn unavailable() -> PushStatus {
         relay: RelayStatus {
             is_available: false,
             url: None,
-            source: "none".into(),
+            source: PushSource::None,
             is_insecure: false,
         },
         devices: 0,

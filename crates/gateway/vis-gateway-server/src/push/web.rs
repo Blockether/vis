@@ -12,7 +12,7 @@ use std::{
 use vis_contract::{
     base64::{base64_decode, base64_encode},
     env::Var,
-    push::WebPushStatus,
+    push::{PushSetting, PushSource, WebPushStatus},
 };
 use vis_gateway_core::devices::{Alert, AlertData, Verdict};
 use vis_llm::native::NativeHttp;
@@ -135,16 +135,19 @@ pub(crate) fn status(home: &Path) -> WebPushStatus {
     let key = identity(home, &rand::SystemRandom::new());
     let subject = subject();
     let valid = valid_subject(&subject);
-    let missing = [(key.is_none(), "vapid_key"), (!valid, "subject")]
-        .into_iter()
-        .filter(|(absent, _)| *absent)
-        .map(|(_, key)| key.to_owned())
-        .collect();
+    let missing = [
+        (key.is_none(), PushSetting::VapidKey),
+        (!valid, PushSetting::Subject),
+    ]
+    .into_iter()
+    .filter(|(absent, _)| *absent)
+    .map(|(_, setting)| setting)
+    .collect();
     WebPushStatus {
         is_available: key.is_some() && valid,
         application_server_key: key.as_ref().map(|k| url64(k.public_key().as_ref())),
         subject,
-        source: key.is_some().then(|| "generated".to_owned()),
+        source: key.is_some().then_some(PushSource::Generated),
         missing,
     }
 }
