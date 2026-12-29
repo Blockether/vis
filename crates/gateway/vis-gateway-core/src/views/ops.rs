@@ -4,9 +4,9 @@ use super::{
     comments::{ThreadChange, ThreadOp},
     doors::{are_ids, are_objects},
     invalid_patch,
-    materialize::matches,
     node::Node,
     nonblank,
+    rules::Shape,
     sent::Sent,
 };
 use crate::ApiError;
@@ -135,7 +135,7 @@ impl Op {
             return Err(invalid_patch("op must name a patch operation"));
         };
         // A new node gets its defaults before its check.
-        let is_valid = name == "add-node" || matches("live_op", &row);
+        let is_valid = name == "add-node" || Shape::LiveOp.fits(&row);
         let op = if is_valid { Self::of(&name, row) } else { None };
         op.ok_or_else(|| invalid_patch(format!("invalid {name} operation")))
     }
@@ -214,7 +214,7 @@ impl Op {
 
     /// A receipt that a client can show.
     pub(super) fn submission(row: Submission) -> Result<Self, ApiError> {
-        if matches("submission", &json!(row)) {
+        if Shape::Submission.fits(&json!(row)) {
             Ok(Self::Submission(row))
         } else {
             Err(invalid_patch("invalid submission operation"))

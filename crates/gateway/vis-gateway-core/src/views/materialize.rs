@@ -4,53 +4,13 @@ use super::{
     logic,
     node::{Kind, Node, children_mut, find, locate},
     ops::{LogOp, NodeOp, Op, Verb},
+    rules::{Fields, Fill, Form, Rule, Shape, component_fields, patch_targets},
     table,
 };
 use crate::ApiError;
 use serde_json::{Map, Value, json};
-use std::{collections::HashSet, sync::OnceLock};
+use std::collections::HashSet;
 use vis_contract::view::{LiveView, LogEntry, LogSource, Submission, Thread};
-
-static VIEW: OnceLock<Value> = OnceLock::new();
-/// The index of a `oneOf`: from each type to the place of its choice.
-const TAGS: &str = "x-vis-tags";
-
-// One count per thread: each test counts only its own calls.
-#[cfg(test)]
-thread_local! {
-    pub(super) static CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-#[expect(
-    clippy::expect_used,
-    reason = "the View rules are embedded at build time"
-)]
-pub(super) fn rules() -> &'static Value {
-    VIEW.get_or_init(|| {
-        let bytes =
-            vis_codec::compression::decompress(include_bytes!("rules.gen.json.zst"), 128 * 1024)
-                .expect("compressed View rules");
-        let mut rules = serde_json::from_slice(&bytes).expect("generated View rules");
-        index_tags(&mut rules);
-        rules
-    })
-}
-
-/// The rules of the nodes of the type `kind`.
-pub(super) fn component(kind: &str) -> Option<&'static Value> {
-    choice(rules().get("component")?, kind)
-}
-
-/// The rules of the fields of such a node.
-pub(super) fn component_fields(kind: &str) -> Option<&'static Map<String, Value>> {
-    component(kind)?.get("properties")?.as_object()
-}
-
-/// The choice of an indexed `oneOf` that fixes the type `tag`.
-fn choice<'a>(rule: &'a Value, tag: &str) -> Option<&'a Value> {
-    let at = rule.get(TAGS)?.get(tag)?.as_u64()?;
-    rule.get("oneOf")?.get(usize::try_from(at).ok()?)
-}
 
 #[expect(
     clippy::expect_used,
@@ -58,7 +18,7 @@ fn choice<'a>(rule: &'a Value, tag: &str) -> Option<&'a Value> {
 )]
 pub(crate) fn log_page_size() -> i64 {
     component_fields("log")
-        .and_then(|fields| fields.get("window_lines")?.get("default")?.as_i64())
+        .and_then(|fields| fields.get("window_lines")?.default()?.as_i64())
         .expect("log page bound")
 }
 
@@ -78,184 +38,6 @@ pub(crate) fn invalid_patch(text: impl Into<String>) -> ApiError {
 /// `text` without the spaces around it, if there is more.
 pub(crate) fn nonblank(text: &str) -> Option<&str> {
     Some(text.trim()).filter(|text| !text.is_empty())
-}
-
-// Check the node catalog itself. Semantic rules such as canvas references need a
-// second pass because the JSON shape cannot express them.
-pub(super) fn definition_ok(rule: &Value, value: &Value, defs: &Value) -> bool {
-    #[cfg(test)]
-    CALLS.with(|c| c.set(c.get() + 1));
-    if let Some(check) = rule.as_bool() {
-        return check;
-    }
-    let reference = rule.get("$ref").and_then(Value::as_str);
-    if let Some(path) = reference.and_then(|r| r.strip_prefix("#/$defs")) {
-        // `pointer` copies each part of its path.
-        let rule = match path.strip_prefix('/') {
-            Some(name) if !name.contains(['/', '~']) => defs.get(name),
-            _ => defs.pointer(path),
-        };
-        return rule.is_some_and(|rule| definition_ok(rule, value, defs));
-    }
-    if reference == Some("common.json#/$defs/non_blank_string") {
-        return value
-            .as_str()
-            .is_some_and(|s| !s.trim_matches(|c| c <= ' ').is_empty());
-    }
-    let list = |key: &str| rule.get(key).and_then(Value::as_array);
-    if list("oneOf").is_some_and(|choices| {
-        tagged(rule, choices, value)
-            .iter()
-            .filter(|r| definition_ok(r, value, defs))
-            .take(2)
-            .count()
-            != 1
-    }) || list("anyOf")
-        .is_some_and(|choices| !choices.iter().any(|r| definition_ok(r, value, defs)))
-    {
-        return false;
-    }
-    fn typed(kind: &str, v: &Value) -> bool {
-        match kind {
-            "object" => v.is_object(),
-            "array" => v.is_array(),
-            "string" => v.is_string(),
-            "boolean" => v.is_boolean(),
-            "integer" => v.is_i64() || v.is_u64(),
-            "number" => v.is_number(),
-            "null" => v.is_null(),
-            _ => true,
-        }
-    }
-    if rule.get("const").is_some_and(|expected| expected != value)
-        || list("enum").is_some_and(|a| !a.contains(value))
-        || rule
-            .get("type")
-            .and_then(Value::as_str)
-            .is_some_and(|k| !typed(k, value))
-        || list("type").is_some_and(|a| !a.iter().any(|k| typed(k.as_str().unwrap_or(""), value)))
-    {
-        return false;
-    }
-    fn size(rule: &Value, n: usize, min: &str, max: &str) -> bool {
-        let bound = |key: &str| rule.get(key).and_then(Value::as_u64);
-        bound(min).is_none_or(|v| n as u64 >= v) && bound(max).is_none_or(|v| n as u64 <= v)
-    }
-    if let Some(m) = value.as_object() {
-        if !size(rule, m.len(), "minProperties", "maxProperties")
-            || list("required").is_some_and(|a| {
-                a.iter()
-                    .any(|key| !m.contains_key(key.as_str().unwrap_or("")))
-            })
-        {
-            return false;
-        }
-        if m.iter().any(|(k, v)| {
-            rule.get("properties")
-                .and_then(|fields| fields.get(k))
-                .or_else(|| rule.get("additionalProperties"))
-                .is_some_and(|r| !definition_ok(r, v, defs))
-        }) {
-            return false;
-        }
-    }
-    if let Some(a) = value.as_array() {
-        if !size(rule, a.len(), "minItems", "maxItems")
-            || rule
-                .get("items")
-                .is_some_and(|r| a.iter().any(|v| !definition_ok(r, v, defs)))
-        {
-            return false;
-        }
-        if rule.get("uniqueItems").and_then(Value::as_bool) == Some(true)
-            && a.iter()
-                .enumerate()
-                .any(|(i, v)| a.iter().take(i).any(|seen| seen == v))
-        {
-            return false;
-        }
-    }
-    if let Some(s) = value.as_str()
-        && !size(rule, s.chars().count(), "minLength", "maxLength")
-    {
-        return false;
-    }
-    let number = |key: &str| rule.get(key).and_then(Value::as_f64);
-    if let Some(n) = value.as_f64()
-        && (number("minimum").is_some_and(|v| n < v) || number("maximum").is_some_and(|v| n > v))
-    {
-        return false;
-    }
-    if rule
-        .get("if")
-        .is_some_and(|cond| definition_ok(cond, value, defs))
-        && rule
-            .get("then")
-            .is_some_and(|r| !definition_ok(r, value, defs))
-    {
-        return false;
-    }
-    if rule
-        .get("if")
-        .is_some_and(|cond| !definition_ok(cond, value, defs))
-        && rule
-            .get("else")
-            .is_some_and(|r| !definition_ok(r, value, defs))
-    {
-        return false;
-    }
-    !rule
-        .get("not")
-        .is_some_and(|r| definition_ok(r, value, defs))
-        && list("allOf").is_none_or(|a| a.iter().all(|r| definition_ok(r, value, defs)))
-}
-
-/// Give each `oneOf` whose choices fix distinct types a map from each type to
-/// the place of its choice, so a check reads one choice instead of all of them.
-fn index_tags(rule: &mut Value) {
-    if let Some(items) = rule.as_array_mut() {
-        items.iter_mut().for_each(index_tags);
-        return;
-    }
-    let Some(map) = rule.as_object_mut() else {
-        return;
-    };
-    if let Some(tags) = map
-        .get("oneOf")
-        .and_then(Value::as_array)
-        .and_then(|c| type_places(c))
-    {
-        map.insert(TAGS.into(), tags);
-    }
-    map.values_mut().for_each(index_tags);
-}
-
-/// `{type: place}` when every choice fixes a different `type`.
-fn type_places(choices: &[Value]) -> Option<Value> {
-    let mut tags = Map::new();
-    for (at, choice) in choices.iter().enumerate() {
-        let tag = choice.pointer("/properties/type/const")?.as_str()?;
-        if tags.insert(tag.into(), json!(at)).is_some() {
-            return None;
-        }
-    }
-    Some(Value::Object(tags))
-}
-
-/// The choices of a `oneOf` that a value can match. With a type index, only
-/// the choice of the value's `type` can: the others fail their `const`.
-fn tagged<'a>(rule: &'a Value, choices: &'a [Value], value: &Value) -> &'a [Value] {
-    match value.get("type").and_then(Value::as_str) {
-        Some(tag) if rule.get(TAGS).is_some() => {
-            choice(rule, tag).map_or(&[], std::slice::from_ref)
-        }
-        _ => choices,
-    }
-}
-
-pub(crate) fn matches(name: &str, value: &Value) -> bool {
-    let defs = rules();
-    definition_ok(defs.get(name).unwrap_or(&Value::Null), value, defs)
 }
 
 /// The id of an item or a thread of a canvas, as the canvas keeps it.
@@ -381,7 +163,7 @@ fn shape_in<'a>(
             "node {id}: a secret field cannot publish a value or default"
         ));
     }
-    let is_ok = is_checked || matches("component", node.json());
+    let is_ok = is_checked || Shape::Component.fits(node.json());
     if !is_ok {
         let lines = super::faults::node_lines(node.json());
         if !lines.is_empty() {
@@ -392,7 +174,7 @@ fn shape_in<'a>(
         shape_in(Node::new(child), ids, is_ok)?;
     }
     if !is_ok {
-        let kind = json!(node.json().get("type"));
+        let kind = node.json().get("type").unwrap_or(&Value::Null);
         return Err(format!("node {id}: its fields do not match type {kind}"));
     }
     if node.kind() == Kind::Canvas {
@@ -415,16 +197,9 @@ fn fill(fields: &mut Map<String, Value>, key: &str, value: impl FnOnce() -> Valu
 
 /// Each map item of a list takes the defaults of its
 /// item form, and a link whose target has a scheme is a `url` link.
-fn fill_items(node: &mut Map<String, Value>, fields: &Map<String, Value>) {
-    for (key, spec) in fields {
-        let Some(name) = spec
-            .pointer("/items/$ref")
-            .and_then(Value::as_str)
-            .and_then(|r| r.strip_prefix("#/$defs/"))
-        else {
-            continue;
-        };
-        let Some(form) = rules().get(name) else {
+fn fill_items(node: &mut Map<String, Value>, fields: &'static Fields) {
+    for (key, rule) in fields.iter() {
+        let Some(form) = rule.item_form() else {
             continue;
         };
         let Some(items) = node.get_mut(key).and_then(Value::as_array_mut) else {
@@ -432,13 +207,9 @@ fn fill_items(node: &mut Map<String, Value>, fields: &Map<String, Value>) {
         };
         for item in items.iter_mut().filter_map(Value::as_object_mut) {
             filled_defaults(item, form);
-            if key == "links"
-                && item
-                    .get("target")
-                    .and_then(Value::as_str)
-                    .is_some_and(url_target)
-            {
-                fill(item, "target_kind", || json!("url"));
+            let target = item.get("target").filter(|_| key == "links");
+            if target.and_then(Value::as_str).is_some_and(url_target) {
+                fill(item, "target_kind", || "url".into());
             }
         }
     }
@@ -469,37 +240,22 @@ fn url_target(target: &str) -> bool {
 
 /// The default of each required key that is left
 /// out, then each key that `x-vis-fill` fills.
-fn filled_defaults(item: &mut Map<String, Value>, form: &Value) {
-    let Some(properties) = form.get("properties").and_then(Value::as_object) else {
-        return;
-    };
-    for key in form
-        .get("required")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        if let Some(key) = key.as_str()
-            && let Some(default) = properties.get(key).and_then(|rule| rule.get("default"))
-        {
+fn filled_defaults(item: &mut Map<String, Value>, form: &Form) {
+    for key in form.required() {
+        if let Some(default) = form.fields().get(key).and_then(Rule::default) {
             fill(item, key, || default.clone());
         }
     }
-    let fills = properties.iter();
-    let mut fills: Vec<_> = fills
-        .filter_map(|(key, rule)| Some((key, rule, rule.get("x-vis-fill")?)))
-        .collect();
-    fills.sort_by_key(|(key, ..)| *key);
-    for (key, rule, source) in fills {
-        if item.contains_key(key) {
-            continue;
-        }
-        let value = source.as_str().map_or_else(
-            || rule.get("default").filter(|_| *source == true),
-            |source| item.get(source),
-        );
-        if let Some(value) = value.cloned() {
-            item.insert(key.clone(), value);
+    for (key, rule) in form.fields().iter() {
+        let value = match rule.form().and_then(|form| form.fill.as_ref()) {
+            Some(Fill::Default(true)) => rule.default(),
+            Some(Fill::Key(source)) => item.get(source),
+            Some(Fill::Default(false)) | None => None,
+        };
+        if !item.contains_key(key)
+            && let Some(value) = value.cloned()
+        {
+            item.insert(key.to_owned(), value);
         }
     }
 }
@@ -523,15 +279,15 @@ fn defaults(node: &mut Value, live: bool) {
     }
     if let Some(form) = form {
         fill_items(fields, form);
-        for (key, spec) in form {
+        for (key, rule) in form.iter() {
             // The clients use the button default when the wire omits it.
             if kind == Kind::Button && key == "variant" {
                 continue;
             }
             let default = if live && key == "is_secret" {
-                spec.get("const")
+                rule.form().and_then(|form| form.constant.as_deref())
             } else {
-                spec.get("default")
+                rule.default()
             };
             if let Some(default) = default {
                 fill(fields, key, || default.clone());
@@ -539,16 +295,16 @@ fn defaults(node: &mut Value, live: bool) {
         }
     }
     if kind.is_input() {
-        fill(fields, "is_required", || json!(false));
+        fill(fields, "is_required", || false.into());
     }
     if kind == Kind::Button {
-        fill(fields, "is_disabled", || json!(false));
+        fill(fields, "is_disabled", || false.into());
     }
     if has_clicks {
-        fill(fields, "clicks", || json!(0));
+        fill(fields, "clicks", || 0.into());
     }
     if kind == Kind::Log {
-        fill(fields, "total_lines", || json!(line_count));
+        fill(fields, "total_lines", || line_count.into());
     }
     if kind == Kind::Table {
         table::numbers(node);
@@ -583,13 +339,13 @@ fn change_list(node: &mut Map<String, Value>, key: &str, change: impl FnOnce(&mu
 /// Put each item in the place of the one with its id, or at the end.
 fn put_items(rows: &mut Vec<Value>, items: &[Value], is_merged: bool) {
     for item in items {
-        let id = item.get("id");
-        let old = id.and_then(|id| rows.iter_mut().find(|old| old.get("id") == Some(id)));
-        match (old, item) {
+        let id = Node::new(item).id();
+        let same = |old: &&mut Value| id.is_some() && Node::new(old).id() == id;
+        match (rows.iter_mut().find(same), item) {
             (Some(Value::Object(old)), Value::Object(new)) if is_merged => {
                 old.extend(new.clone());
             }
-            (Some(old), _) => *old = item.clone(),
+            (Some(old), _) => old.clone_from(item),
             (None, _) => rows.push(item.clone()),
         }
     }
@@ -616,28 +372,24 @@ fn target(op: Verb, kind: &str, key: Option<&str>) -> bool {
     patch_targets(op, kind).is_some_and(|a| key.is_none_or(|key| a.iter().any(|v| v == key)))
 }
 
-/// The keys of a node of the type `kind` that the contract lets an operation change.
-fn patch_targets(op: Verb, kind: &str) -> Option<&'static Vec<Value>> {
-    let targets = rules().get("live_op")?.get("x-vis-patch-targets")?;
-    targets.get(op.wire())?.get(kind)?.as_array()
-}
-
 /// The key of the items that a node of the type `kind` collects.
 fn collection(kind: &str) -> Option<&'static str> {
-    patch_targets(Verb::Append, kind)?.first()?.as_str()
+    patch_targets(Verb::Append, kind)?
+        .first()
+        .map(String::as_str)
 }
 
 /// Keep only the selected ids that name an item at `key`.
 fn prune(node: &mut Map<String, Value>, key: &str) {
+    let selected = node.get_mut("selected_ids").and_then(Value::as_array_mut);
+    let Some(mut selected) = selected.map(std::mem::take) else {
+        return;
+    };
     let items = node.get(key).and_then(Value::as_array);
-    let ids: Vec<Value> = items
-        .into_iter()
-        .flatten()
-        .filter_map(|item| item.get("id").cloned())
-        .collect();
-    if let Some(selected) = node.get_mut("selected_ids").and_then(Value::as_array_mut) {
-        selected.retain(|id| ids.contains(id));
-    }
+    let ids = items.into_iter().flatten().map(|item| Node::new(item).id());
+    let ids: HashSet<_> = ids.flatten().collect();
+    selected.retain(|id| id.as_str().is_some_and(|id| ids.contains(id)));
+    node.insert("selected_ids".into(), Value::Array(selected));
 }
 
 fn apply_node(node: &mut Value, op: &NodeOp) -> Result<(), String> {
@@ -700,7 +452,7 @@ pub(super) fn check_node(node: &Value, kind: Kind, id: &str) -> Result<(), Strin
     if kind == Kind::Canvas {
         canvas_shape(reader, id)?;
     }
-    if !matches("component", node) {
+    if !Shape::Component.fits(node) {
         let type_name = reader.type_name();
         return Err(format!(
             "node {id}: patch makes an invalid {type_name} node"
@@ -749,7 +501,7 @@ fn append_lines(log: &mut Map<String, Value>, op: &NodeOp) -> Result<(), String>
     change_list(log, "lines", |lines| lines.extend_from_slice(new));
     log.insert(
         "total_lines".into(),
-        json!(total.saturating_add(new.len() as u64)),
+        total.saturating_add(new.len() as u64).into(),
     );
     Ok(())
 }
@@ -770,17 +522,17 @@ fn remove(node: &mut Map<String, Value>, kind: Kind, items: Option<&str>, ids: &
 
 fn clear(node: &mut Map<String, Value>, kind: Kind, items: Option<&str>) {
     if let Some(key) = items {
-        node.insert(key.into(), json!([]));
+        node.insert(key.into(), Value::Array(Vec::new()));
         prune(node, key);
     }
     if kind == Kind::Log {
-        node.insert("total_lines".into(), json!(0));
+        node.insert("total_lines".into(), 0.into());
         node.shift_remove("line_tones");
     }
     if kind == Kind::Canvas
         && let Some(threads) = node.get_mut("threads")
     {
-        *threads = json!([]);
+        *threads = Value::Array(Vec::new());
     }
 }
 
@@ -870,7 +622,7 @@ pub(super) fn is_live_view(view: &mut LiveView) -> bool {
     if let Some(row) = row.as_object_mut() {
         row.insert("nodes".into(), nodes.into());
     }
-    let is_valid = matches("live_view", &row);
+    let is_valid = Shape::LiveView.fits(&row);
     let nodes = row.as_object_mut().and_then(|row| row.remove("nodes"));
     if let Some(Value::Array(nodes)) = nodes {
         view.nodes = nodes;

@@ -7,17 +7,17 @@ use serde_json::{Value, json};
 /// Mark the numeric columns of `table` and give each row its `numbers`.
 pub(super) fn numbers(table: &mut Value) {
     let width = list(table, "columns").len();
-    let cells: Vec<Vec<Lock>> = list(table, "rows")
+    let cells: Vec<Vec<Cell>> = list(table, "rows")
         .iter()
-        .map(|row| (0..width).map(|at| Lock::read(row, at)).collect())
+        .map(|row| (0..width).map(|at| Cell::read(row, at)).collect())
         .collect();
     let numeric: Vec<bool> = (0..width)
         .map(|at| {
             let mut column = cells.iter().filter_map(|row| row.get(at));
             let mut filled = false;
             column.all(|cell| {
-                filled |= !matches!(cell, Lock::Empty);
-                !matches!(cell, Lock::Text)
+                filled |= !matches!(cell, Cell::Empty);
+                !matches!(cell, Cell::Text)
             }) && filled
         })
         .collect();
@@ -46,8 +46,8 @@ pub(super) fn numbers(table: &mut Value) {
                 .iter()
                 .zip(&numeric)
                 .map(|(cell, is_numeric)| match cell {
-                    Lock::Number(n) if *is_numeric => json!(n),
-                    Lock::Number(_) | Lock::Empty | Lock::Text => Value::Null,
+                    Cell::Number(n) if *is_numeric => json!(n),
+                    Cell::Number(_) | Cell::Empty | Cell::Text => Value::Null,
                 });
             row.insert("numbers".into(), Value::Array(values.collect()));
         }
@@ -104,13 +104,13 @@ fn list<'a>(table: &'a Value, key: &str) -> &'a [Value] {
 }
 
 /// One cell, read like JavaScript `Number()` without its empty-string zero.
-enum Lock {
+enum Cell {
     Empty,
     Number(f64),
     Text,
 }
 
-impl Lock {
+impl Cell {
     fn read(row: &Value, at: usize) -> Self {
         let text = row
             .get("cells")

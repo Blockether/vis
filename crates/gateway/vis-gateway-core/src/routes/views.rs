@@ -10,8 +10,8 @@ use crate::{
     services::ApiFuture,
     views::{
         Answer, Command, Ending, EntryRef, Envelope, Exact, Form, FormOpening, Opening, Owner,
-        Patch, PatchBody, Reply, Sent, ViewRegistry, empty_page, fields, invalid_patch,
-        invalid_view, log_page_size, matches_view, patches_json,
+        Patch, PatchBody, Reply, Sent, Shape, ViewRegistry, empty_page, fields, invalid_patch,
+        invalid_view, log_page_size, patches_json,
     },
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -435,7 +435,7 @@ impl Op {
             Self::Reply => {
                 let reply: ViewReply = exact(body.await?)?;
                 let anchor = reply.anchor.as_ref();
-                if anchor.is_some_and(|anchor| !matches_view("anchor", &json!(anchor))) {
+                if anchor.is_some_and(|anchor| !Shape::Anchor.fits(&json!(anchor))) {
                     return Err(bad(ARGUMENTS));
                 }
                 Command::Reply(Reply::from(reply))

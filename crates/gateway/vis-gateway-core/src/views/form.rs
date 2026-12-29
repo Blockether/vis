@@ -6,6 +6,7 @@ use super::{
     id, invalid_patch, logic, materialize,
     node::{Node, find, flatten, submit_scope},
     operator::{Asked, Step, given_values, is_missing, read_action, submit_key},
+    rules::Shape,
     sent::{Sent, fields},
     worker_input::Input,
 };
@@ -216,7 +217,7 @@ impl ViewRegistry {
         origin.title = session.and_then(|row| row.session.title);
         origin.title = origin.title.filter(|title| !title.trim().is_empty());
         view.origin = Some(origin);
-        if !materialize::matches("input_view", &json!(view)) {
+        if !Shape::InputView.fits(&json!(view)) {
             return Err(invalid_patch(
                 "the input View fields do not match the contract",
             ));

@@ -15,6 +15,7 @@ mod node;
 mod operator;
 mod ops;
 mod owner;
+mod rules;
 mod sent;
 mod session_guest;
 mod surfaces;
@@ -26,15 +27,14 @@ pub use worker_input::{InputDelivery, WorkerReceipt};
 
 pub use delivery::Delivery;
 pub use extension::{ExtensionViewBinding, ViewReload};
-pub use faults::json_type;
+pub use rules::json_type;
 
 pub(crate) use doors::{Command, Ending, Envelope, Opening, Reply};
 pub(crate) use form::{Form, FormOpening};
 pub(crate) use logs::empty_page;
-pub(crate) use materialize::{
-    invalid, invalid_patch, invalid_view, log_page_size, matches as matches_view, nonblank,
-};
+pub(crate) use materialize::{invalid, invalid_patch, invalid_view, log_page_size, nonblank};
 pub(crate) use ops::{Patch, PatchBody};
+pub(crate) use rules::Shape;
 pub(crate) use sent::{Exact, Sent, fields, strict};
 
 use crate::{

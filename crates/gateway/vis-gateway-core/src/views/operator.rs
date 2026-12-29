@@ -5,10 +5,10 @@ use super::{
     comments::{COMMENTS, Place, Saved, post_drafts, save_draft, thread_nodes},
     delivery::tell_agent,
     id, invalid, logic,
-    materialize::matches,
     node::{Kind, Node, find, flatten, submit_scope},
     nonblank,
     ops::{Op, Verb},
+    rules::Shape,
     sent::{Sent, fields},
 };
 use crate::{ApiError, Gateway};
@@ -113,7 +113,7 @@ pub(super) fn read_action(view_id: &str, body: Value) -> Result<OperatorAction, 
         item_ids: Sent<Vec<Value>>,
         value: Sent<Value>,
     }
-    if matches("operator_action", &body)
+    if Shape::OperatorAction.fits(&body)
         && let Ok(action) = OperatorAction::deserialize(&body)
     {
         return Ok(action);

@@ -5,8 +5,9 @@ use vis_contract::view::LiveView;
 use vis_testkit::heap::used;
 
 use super::{
-    materialize::{CALLS, apply, matches, normalize_nodes},
+    materialize::{apply, normalize_nodes},
     ops::Op,
+    rules::{CALLS, Shape},
 };
 
 fn tree(n: usize) -> LiveView {
@@ -32,7 +33,7 @@ fn rule_calls(run: impl FnOnce()) -> u64 {
 #[test]
 fn a_tree_check_costs_a_few_rules_per_node() {
     let view = tree(400);
-    let calls = rule_calls(|| assert!(matches("component", &view.nodes[0])));
+    let calls = rule_calls(|| assert!(Shape::Component.fits(&view.nodes[0])));
     assert!(calls < 1601 * 10, "{calls} rule checks for 1601 nodes");
 }
 

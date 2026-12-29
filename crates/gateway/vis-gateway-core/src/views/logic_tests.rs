@@ -1,6 +1,6 @@
 use crate::views::{materialize, node::Node};
 use serde_json::{Value, json};
-use vis_contract::view::{EachCopy, ViewRefusal};
+use vis_contract::view::{EachCopy, LiveView, ViewRefusal};
 
 fn check(state: &Value, nodes: &[Value]) -> Result<(), String> {
     super::check(Some(state), nodes)
@@ -117,7 +117,10 @@ fn the_logic_fixture_is_a_valid_view() {
     let nodes = serde_json::from_value(view["nodes"].clone()).expect("nodes");
     let nodes = materialize::normalize_nodes(nodes, true).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(check(&view["state"], &nodes), Ok(()));
-    assert!(materialize::matches("view", view));
+    let channels = vec!["session".into()];
+    let mut live = LiveView::new("v".into(), "Logic".into(), channels, nodes, 0, 1, 1);
+    live.state = view["state"].as_object().cloned();
+    assert!(materialize::is_live_view(&mut live));
 }
 
 #[test]

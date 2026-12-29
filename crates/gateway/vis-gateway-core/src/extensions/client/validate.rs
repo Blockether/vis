@@ -3,7 +3,7 @@
 use super::{Declared, invalid_manifest, names_overlap, public};
 use crate::{
     ApiError,
-    views::{matches_view, strict},
+    views::{Shape, strict},
 };
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Map, Value};
@@ -502,20 +502,18 @@ fn content(item: &Value) -> bool {
     let texts = |v: &Value| array(v, 0, usize::MAX, is_text);
     optional(m, "text", is_text)
         && optional(m, "language", |v| length(v, 0, 256))
-        && optional(m, "start_line", |v| matches_view("code_start_line", v))
-        && optional(m, "marks", |v| matches_view("code_marks", v))
-        && optional(m, "segments", |v| matches_view("tally_segments", v))
-        && optional(m, "steps", |v| {
-            array(v, 1, 200, |v| matches_view("step", v))
-        })
+        && optional(m, "start_line", |v| Shape::CodeStartLine.fits(v))
+        && optional(m, "marks", |v| Shape::CodeMarks.fits(v))
+        && optional(m, "segments", |v| Shape::TallySegments.fits(v))
+        && optional(m, "steps", |v| array(v, 1, 200, |v| Shape::Step.fits(v)))
         && optional(m, "badges", |v| {
-            array(v, 1, 32, |v| matches_view("badge_item", v))
+            array(v, 1, 32, |v| Shape::BadgeItem.fits(v))
         })
         && optional(m, "columns", |v| array(v, 1, usize::MAX, is_text))
         && optional(m, "paths", texts)
         && optional(m, "rows", |v| {
             if has(m, "type", |v| *v == "compare") {
-                matches_view("compare_rows", v)
+                Shape::CompareRows.fits(v)
             } else {
                 array(v, 0, usize::MAX, texts)
             }
@@ -529,7 +527,7 @@ fn content(item: &Value) -> bool {
                 && optional(m, "value", |v| v.as_f64().is_some_and(|n| n >= 0.0))
                 && optional(m, "total", |v| v.as_f64().is_some_and(|n| n > 0.0))
         } else {
-            optional(m, "total", |v| matches_view("tally_total", v))
+            optional(m, "total", |v| Shape::TallyTotal.fits(v))
         })
         && optional(m, "command", |v| array(v, 1, 32, |v| length(v, 1, 4096)))
         && optional(m, "output", shell_output)

@@ -4,8 +4,8 @@
 //! operator, an unbounded expression or a path that the view state does not declare.
 
 use super::{
-    materialize::component_fields,
     node::{Kind, Node, Sort, find},
+    rules::component_fields,
 };
 use serde_json::{Map, Value};
 use vis_contract::view::{EachCopy, ViewEvent, ViewEventKind, ViewRefusal};
@@ -80,7 +80,7 @@ fn expr(value: &Value, state: &Value, scope: Scope, at: &str) -> Result<(), Stri
 fn bindable(kind: &str, key: &str) -> bool {
     BINDABLE.contains(&key)
         && (key != "value" || kind == "progress")
-        && component_fields(kind).is_some_and(|fields| fields.contains_key(key))
+        && component_fields(kind).is_some_and(|fields| fields.get(key).is_some())
 }
 
 fn check_node(node: Node<'_>, state: &Value, scope: Scope, at: &str) -> Result<(), String> {
