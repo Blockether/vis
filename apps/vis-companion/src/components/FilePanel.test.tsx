@@ -315,8 +315,12 @@ describe("FilePanel", () => {
       expect(tab.className).not.toMatch(/(^| )p[lr]-/);
     }
     // Keep the full touch target and match the composer chip width with a mouse.
-    for (const name of ["Close app.ts", "Close NOTES.md"])
-      expect(screen.getByRole("button", { name })).toHaveClass("w-9", "mouse:w-6");
+    for (const name of ["Close app.ts", "Close NOTES.md"]) {
+      const close = screen.getByRole("button", { name });
+      expect(close).toHaveClass("w-9", "mouse:w-6");
+      expect(close).not.toHaveClass("mouse:opacity-0");
+      expect(close.previousElementSibling).not.toHaveClass("mouse:opacity-0");
+    }
     // User report: the cross of the open file looked like the rest of the bar.
     expect(open.parentElement).not.toHaveClass("bg-accent-surface");
     expect(screen.getByRole("button", { name: "Close app.ts" }).querySelector("svg")).toHaveClass("bg-accent-foreground", "text-accent");

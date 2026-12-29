@@ -13,7 +13,7 @@ type Action = ButtonHTMLAttributes<HTMLButtonElement> & { nativeClick?: boolean 
 const box = cva('', {
   variants: {
     face: {
-      tab: 'group/closable flex max-w-48 shrink-0 items-stretch border-r border-edge-strong text-dialog-hint',
+      tab: 'flex max-w-48 shrink-0 items-stretch border-r border-edge-strong text-dialog-hint',
       chip: inlineChip({ editing: true, split: true }),
     },
     selected: { true: '', false: '' },
@@ -33,15 +33,12 @@ const name = cva('items-center gap-(--layout-xs)', {
   compoundVariants: [{ face: 'tab', selected: false, className: 'hover:text-white' }],
 });
 
-const HOVER_ONLY =
-  'mouse:opacity-0 mouse:group-hover/closable:opacity-100 mouse:group-focus-within/closable:opacity-100';
-
 const rule = cva('h-3 w-px shrink-0 self-center', {
   variants: {
     face: { tab: '', chip: 'bg-code-duration/40' },
     selected: { true: 'bg-accent-foreground/40', false: '' },
   },
-  compoundVariants: [{ face: 'tab', selected: false, className: ['bg-dialog-hint/40', HOVER_ONLY] }],
+  compoundVariants: [{ face: 'tab', selected: false, className: 'bg-dialog-hint/40' }],
 });
 
 const cross = cva('items-center justify-center hover:opacity-80', {
@@ -50,11 +47,7 @@ const cross = cva('items-center justify-center hover:opacity-80', {
       tab: 'flex w-9 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge mouse:w-6',
       chip: 'inline-flex h-4 min-w-6',
     },
-    selected: { true: '', false: '' },
   },
-  compoundVariants: [
-    { face: 'tab', selected: false, className: HOVER_ONLY },
-  ],
 });
 
 /** Only the glyph changes the fill. The hit area keeps the background of its label. */
@@ -88,7 +81,7 @@ export function Closable({ face, icon, label, selected = false, open, close, act
       </Button>
       {action}
       <span aria-hidden="true" data-close-rule className={rule({ face, selected })} />
-      <Button variant="plain" title={close['aria-label']} {...close} className={cn(cross({ face, selected }), close.className)}>
+      <Button variant="plain" title={close['aria-label']} {...close} className={cn(cross({ face }), close.className)}>
         <CloseMark inverted={selected} />
       </Button>
     </span>
