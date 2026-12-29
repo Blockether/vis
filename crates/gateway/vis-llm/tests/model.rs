@@ -12,6 +12,7 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     config::{ConfiguredModel, ConfiguredProvider, DefaultModels, ModelOptions, ProviderOptions},
     event::{Kind, Payload},
+    failure::Category,
     provider::{AuthState, AuthStatus, CreditReset, ProviderAdd, SignInPurpose},
     settings::{RouterEdit, RouterRole, ThinkingSetting},
     turns::TurnSettledStatus as Status,
@@ -33,7 +34,6 @@ use vis_llm::native::{
 };
 use vis_llm_providers::{
     canonical::{CanonicalRequest, FinalResponse, Message, Role, ToolDefinition},
-    error::Category,
     ports::{BoxFuture, Header},
     presets::PRESETS,
     router::ProbeKey,

@@ -344,7 +344,8 @@ fn root_cache_key_is_shared_without_disclosing_the_path() {
 
 #[test]
 fn classified_provider_cards_have_stable_wire_kinds() {
-    use vis_llm_providers::{canonical::StreamFailure, error::Category::*};
+    use vis_contract::failure::Category::*;
+    use vis_llm_providers::canonical::StreamFailure;
     for (category, kind) in [
         (Auth, "auth"),
         (QuotaExhausted, "quota-exhausted"),
@@ -383,7 +384,8 @@ fn classified_provider_cards_have_stable_wire_kinds() {
 /// The database keeps these details with the step.
 #[test]
 fn the_details_of_a_failure_keep_their_stored_form() {
-    use vis_llm_providers::{canonical::StreamFailure, error::Category};
+    use vis_contract::failure::Category;
+    use vis_llm_providers::canonical::StreamFailure;
     let mut failure = vis_engine::provider_failure::Failure::from_stream(
         StreamFailure {
             code: None,

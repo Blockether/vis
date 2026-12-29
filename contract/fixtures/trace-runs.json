@@ -36,28 +36,28 @@
     {
       "name": "repeated isolated errors are one error run",
       "steps": [
-        {"position": 1, "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}},
-        {"position": 2, "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}},
-        {"position": 3, "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}}
+        {"position": 1, "error": {"message": "Stream ended before terminal marker.", "data": {"message": "Stream ended before terminal marker.", "category": "stream-interrupted", "retryable": true}}},
+        {"position": 2, "error": {"message": "Stream ended before terminal marker.", "data": {"message": "Stream ended before terminal marker.", "category": "stream-interrupted", "retryable": true}}},
+        {"position": 3, "error": {"message": "Stream ended before terminal marker.", "data": {"message": "Stream ended before terminal marker.", "category": "stream-interrupted", "retryable": true}}}
       ],
       "runs": [
-        {"head": 1, "kind": "error", "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}},
-        {"head": 1, "kind": "error", "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}},
-        {"head": 1, "kind": "error", "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}}
+        {"head": 1, "kind": "error", "error": {"message": "Stream ended before terminal marker.", "data": {"message": "Stream ended before terminal marker.", "category": "stream-interrupted", "retryable": true}}},
+        {"head": 1, "kind": "error", "error": {"message": "Stream ended before terminal marker.", "data": {"message": "Stream ended before terminal marker.", "category": "stream-interrupted", "retryable": true}}},
+        {"head": 1, "kind": "error", "error": {"message": "Stream ended before terminal marker.", "data": {"message": "Stream ended before terminal marker.", "category": "stream-interrupted", "retryable": true}}}
       ]
     },
     {
       "name": "different isolated errors are separate runs and the next step opens a run",
       "steps": [
         {"position": 1, "error": {"message": "Execution failed during the next step."}},
-        {"position": 2, "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}},
+        {"position": 2, "error": {"message": "Stream ended before terminal marker.", "data": {"message": "Stream ended before terminal marker.", "category": "stream-interrupted", "retryable": true}}},
         {"position": 3, "error": {"message": "Execution failed during the next step."}},
         {"position": 4, "blocks": [{"code": "ls()", "stdout": "a.txt"}]},
         {"position": 5, "blocks": [{"code": "cat('a.txt')", "stdout": "hello"}]}
       ],
       "runs": [
         {"head": 1, "kind": "error", "error": {"message": "Execution failed during the next step."}},
-        {"head": 2, "kind": "error", "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}},
+        {"head": 2, "kind": "error", "error": {"message": "Stream ended before terminal marker.", "data": {"message": "Stream ended before terminal marker.", "category": "stream-interrupted", "retryable": true}}},
         {"head": 3, "kind": "error", "error": {"message": "Execution failed during the next step."}},
         {"head": 4, "kind": "steps"},
         {"head": 4, "kind": "steps"}

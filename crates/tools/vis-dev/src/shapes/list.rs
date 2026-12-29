@@ -353,6 +353,8 @@ pub(super) const SHAPES: &[Shape] = &[
     ),
     gateway("steps", "/$defs/source_span", "SourceSpan"),
     gateway("steps", "/$defs/step_error", "StepError"),
+    gateway("failure", "/$defs/provider_failure_category", "Category"),
+    gateway("failure", "/$defs/provider_failure", "ProviderFailure"),
     gateway("steps", "/$defs/step_status", "StepStatus"),
     gateway("steps", "/$defs/trace_run", "TraceRun"),
     gateway("turns", "/$defs/attachment_audience", "AttachmentAudience"),

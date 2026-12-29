@@ -927,6 +927,8 @@ const OPEN: &[(&str, &[&str])] = &[
             "gateway.json/$defs/setting/properties/own_value",
             "gateway.json/$defs/setting_value",
             "gateway.json/$defs/turn_start_data",
+            "sdk.json/$defs/operation/properties/defaults",
+            "provider.json/$defs/limit_row/properties/subject",
             "view.json/$defs/view_state",
         ],
     ),
@@ -966,13 +968,6 @@ const OPEN: &[(&str, &[&str])] = &[
             "view.json/$defs/component/oneOf/38/properties/validate/items",
             "view.json/$defs/component/oneOf/39/properties/default",
             "view.json/$defs/component/oneOf/39/properties/validate/items",
-        ],
-    ),
-    (
-        "Schema gap: the gateway knows this shape, but the schema says only `object`.",
-        &[
-            "gateway.json/$defs/step_error/properties/data",
-            "provider.json/$defs/limit_row/properties/subject",
         ],
     ),
 ];

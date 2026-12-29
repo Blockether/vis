@@ -1,14 +1,13 @@
 //! Project provider classifications onto the turn and trace wire.
 
 use crate::reducer::bounded;
-use serde::Serialize;
 use vis_contract::{
     content::{Block, BlockError},
-    open::{Object, fields_of},
+    failure::{Category, ProviderFailure},
 };
 use vis_llm_providers::{
     canonical::{ModelFallback, Route, StreamFailure, Usage},
-    error::{self, Category, Classification, Evidence, FilterEvidence},
+    error::{self, Classification, Evidence, FilterEvidence},
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -18,25 +17,6 @@ pub struct Recovery {
     pub usage: Option<Usage>,
     pub reported_input: Option<u64>,
     pub reported_limit: Option<u64>,
-}
-
-/// What the error of a step says of the failure. An unknown fact is left out. The field order is
-/// the order in the database.
-#[derive(Serialize)]
-struct Details<'a> {
-    message: String,
-    category: Category,
-    retryable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    status: Option<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    request_id: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reached_model: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    retry_after_ms: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    resets_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,18 +37,19 @@ impl Failure {
         }
     }
 
-    pub fn details(&self) -> Object {
+    /// What the error of a step says of the failure.
+    pub fn details(&self) -> ProviderFailure {
         let c = &self.classification;
-        fields_of(Details {
+        ProviderFailure {
             message: bounded(&self.stream.message),
             category: c.category,
             retryable: c.retryable,
-            status: c.status,
-            request_id: c.request_id.as_deref(),
+            status: c.status.map(u64::from),
+            request_id: c.request_id.clone(),
             reached_model: c.reached_model,
             retry_after_ms: c.retry_after_ms,
             resets_at: c.resets_at,
-        })
+        }
     }
 
     pub fn card(&self, id: &str, route: Option<&Route>, message: &str) -> Block {

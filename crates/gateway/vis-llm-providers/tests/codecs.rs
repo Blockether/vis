@@ -821,7 +821,8 @@ fn cache_marks_the_shared_system_and_three_transcript_tails() {
 
 #[test]
 fn overload_after_answer_is_retryable() {
-    use vis_llm_providers::error::{Category, Evidence, classify};
+    use vis_contract::failure::Category;
+    use vis_llm_providers::error::{Evidence, classify};
     let mut stream = messages::Stream::default();
     feed(
         &mut stream,

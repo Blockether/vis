@@ -9428,6 +9428,67 @@
         "blocks"
       ]
     },
+    "provider_failure_category": {
+      "description": "The kind of a failed model call.",
+      "enum": [
+        "auth",
+        "quota-exhausted",
+        "rate-limited",
+        "transport-drop",
+        "connect-timeout",
+        "upstream-timeout",
+        "gateway-unavailable",
+        "model-unavailable",
+        "resource-mismatch",
+        "tool-schema-unsupported",
+        "context-length-exceeded",
+        "content-filtered",
+        "stream-interrupted",
+        "invalid-request",
+        "unknown"
+      ]
+    },
+    "provider_failure": {
+      "type": "object",
+      "description": "What the gateway knows of a failed model call. An unknown fact is absent.",
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "category": {
+          "$ref": "#/$defs/provider_failure_category"
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "status": {
+          "description": "The HTTP status of the answer.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "request_id": {
+          "description": "The ID that the provider gave the request.",
+          "type": "string"
+        },
+        "reached_model": {
+          "type": "boolean"
+        },
+        "retry_after_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resets_at": {
+          "description": "The end of the limit in Unix milliseconds.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "message",
+        "category",
+        "retryable"
+      ]
+    },
     "step_error": {
       "type": "object",
       "description": "Why a step failed.",
@@ -9439,7 +9500,7 @@
           "type": "string"
         },
         "data": {
-          "type": "object"
+          "$ref": "#/$defs/provider_failure"
         }
       }
     },
@@ -14828,57 +14889,6 @@
         "session_id",
         "type"
       ]
-    },
-    "turn_metadata": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "model": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "provider": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "llm_selected": {},
-        "llm_actual": {},
-        "is_llm_fallback": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "llm_routing_trace": {},
-        "tokens": {},
-        "cost": {
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "confidence": {},
-        "eval": {},
-        "duration_ms": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
-        },
-        "tokens_per_second": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
-        },
-        "utilization": {}
-      }
     },
     "subscription_ready": {
       "type": "object",

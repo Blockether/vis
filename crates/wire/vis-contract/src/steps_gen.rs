@@ -243,7 +243,7 @@ pub struct StepError {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub r#type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<crate::open::Object>,
+    pub data: Option<crate::failure::ProviderFailure>,
 }
 
 /// The revision of one step, without its data.

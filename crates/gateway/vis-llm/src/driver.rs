@@ -29,6 +29,7 @@ use traffic::{Caption, FailedCaption, Measured};
 use vis_codec::lock::Lock;
 use vis_contract::{
     config::NetworkTimeouts,
+    failure::Category,
     foreign,
     provider::{AuthState, AuthStatus, Pricing},
     routing::{RoutingEvent, RoutingKind, RoutingReason},
@@ -48,7 +49,7 @@ use vis_llm_providers::{
     catalog::{self, Catalog, Modality, Model},
     codec::{ProviderFacts, StreamCodec, chat, cloud_code, gemini, messages, responses},
     context::{self, ContextOverflow},
-    error::{Category, Classification, Evidence, FailureKind, Repair, classify, request_repair},
+    error::{Classification, Evidence, FailureKind, Repair, classify, request_repair},
     limits::{RateWindow, rate_windows},
     ports::{BoxFuture, ClockPort, Header, Headers, HttpPort, HttpRequest, TimerPort},
     presets::{ApiStyle, CodexTier, preset, prompt_cache_ttl},

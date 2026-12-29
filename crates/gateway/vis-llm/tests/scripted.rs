@@ -5,11 +5,12 @@ use tokio::{
     task::JoinHandle,
     time::timeout,
 };
+use vis_contract::failure::Category;
 use vis_llm::native::NativeHttp;
 use vis_llm_providers::{
     canonical::{CanonicalRequest, Content},
     codec::{ProviderFacts, StreamCodec, chat, cloud_code, gemini, messages, responses},
-    error::{Category, Evidence, classify},
+    error::{Evidence, classify},
     ports::{HttpPort, HttpRequest, HttpResponse, Method, PortError},
     sse::{Event, Reader},
 };

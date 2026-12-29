@@ -3297,12 +3297,44 @@ class SessionAttachCursor(TypedDict):
     cursor: int
 
 
+ProviderFailureCategory: TypeAlias = Literal[
+    "auth",
+    "quota-exhausted",
+    "rate-limited",
+    "transport-drop",
+    "connect-timeout",
+    "upstream-timeout",
+    "gateway-unavailable",
+    "model-unavailable",
+    "resource-mismatch",
+    "tool-schema-unsupported",
+    "context-length-exceeded",
+    "content-filtered",
+    "stream-interrupted",
+    "invalid-request",
+    "unknown",
+]
+
+
+class ProviderFailure(TypedDict):
+    """What the gateway knows of a failed model call. An unknown fact is absent."""
+
+    message: str
+    category: ProviderFailureCategory
+    retryable: bool
+    status: NotRequired[int]
+    request_id: NotRequired[str]
+    reached_model: NotRequired[bool]
+    retry_after_ms: NotRequired[int]
+    resets_at: NotRequired[int]
+
+
 class StepError(TypedDict):
     """Why a step failed."""
 
     message: NotRequired[str]
     type: NotRequired[str]
-    data: NotRequired[dict[str, JSONValue]]
+    data: NotRequired[ProviderFailure]
 
 
 AgentsRole: TypeAlias = Literal["research", "implement", "verify"]

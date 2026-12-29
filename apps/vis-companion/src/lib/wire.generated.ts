@@ -45,14 +45,6 @@
 //   gateway.json/$defs/setting/properties/own_value
 //   gateway.json/$defs/setting_value
 //   gateway.json/$defs/setting_value/items
-//   gateway.json/$defs/step_error/properties/data
-//   gateway.json/$defs/turn_metadata/properties/confidence
-//   gateway.json/$defs/turn_metadata/properties/eval
-//   gateway.json/$defs/turn_metadata/properties/llm_actual
-//   gateway.json/$defs/turn_metadata/properties/llm_routing_trace
-//   gateway.json/$defs/turn_metadata/properties/llm_selected
-//   gateway.json/$defs/turn_metadata/properties/tokens
-//   gateway.json/$defs/turn_metadata/properties/utilization
 //   gateway.json/$defs/turn_request/properties/extra_body
 //   gateway.json/$defs/turn_request/properties/reasoning_default
 //   gateway.json/$defs/turn_start_data
@@ -164,11 +156,44 @@ export interface Step {
   run?: TraceRun;
 }
 
+/** The kind of a failed model call. */
+export type ProviderFailureCategory =
+  | 'auth'
+  | 'quota-exhausted'
+  | 'rate-limited'
+  | 'transport-drop'
+  | 'connect-timeout'
+  | 'upstream-timeout'
+  | 'gateway-unavailable'
+  | 'model-unavailable'
+  | 'resource-mismatch'
+  | 'tool-schema-unsupported'
+  | 'context-length-exceeded'
+  | 'content-filtered'
+  | 'stream-interrupted'
+  | 'invalid-request'
+  | 'unknown';
+
+/** What the gateway knows of a failed model call. */
+export interface ProviderFailure {
+  message: string;
+  category: ProviderFailureCategory;
+  retryable: boolean;
+  /** The HTTP status of the answer. */
+  status?: number;
+  /** The ID that the provider gave the request. */
+  request_id?: string;
+  reached_model?: boolean;
+  retry_after_ms?: number;
+  /** The end of the limit in Unix milliseconds. */
+  resets_at?: number;
+}
+
 /** Why a step failed. */
 export interface StepError {
   message?: string;
   type?: string;
-  data?: { [key: string]: JsonValue };
+  data?: ProviderFailure;
 }
 
 /** The revision of one step, without its data. */
@@ -1717,22 +1742,6 @@ export interface SessionEvent {
   ts: number;
   session_id: string;
   type: SessionEventType;
-}
-
-export interface TurnMetadata {
-  model?: string | null;
-  provider?: string | null;
-  llm_selected?: JsonValue;
-  llm_actual?: JsonValue;
-  is_llm_fallback?: boolean | null;
-  llm_routing_trace?: JsonValue;
-  tokens?: JsonValue;
-  cost?: number | null;
-  confidence?: JsonValue;
-  eval?: JsonValue;
-  duration_ms?: number | null;
-  tokens_per_second?: number | null;
-  utilization?: JsonValue;
 }
 
 export type SubscriptionReady = {
@@ -6948,6 +6957,7 @@ export interface ProviderLimitRow {
   id: CommonNonBlankString;
   label: CommonNonBlankString;
   scope: 'account' | 'model' | 'plan' | 'workspace';
+  /** What the limit is for, in the words of the provider extension, for example a model ID. */
   subject?: { [key: string]: JsonValue };
   kind: 'credits' | 'rate' | 'requests' | 'sessions' | 'tokens' | 'usd';
   precision: 'derived' | 'estimate' | 'exact' | 'unknown';

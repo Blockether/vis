@@ -6,42 +6,10 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{borrow::Cow, time::Duration};
-use vis_contract::foreign::{flag, number, object, rows, text, view, word};
-
-macro_rules! categories {
-    ($($name:ident => $word:literal,)*) => {
-        #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-        pub enum Category {
-            $(#[serde(rename = $word)] $name,)*
-        }
-
-        impl Category {
-            pub const fn wire(self) -> &'static str {
-                match self {
-                    $(Self::$name => $word,)*
-                }
-            }
-        }
-    };
-}
-
-categories! {
-    Auth => "auth",
-    QuotaExhausted => "quota-exhausted",
-    RateLimited => "rate-limited",
-    TransportDrop => "transport-drop",
-    ConnectTimeout => "connect-timeout",
-    UpstreamTimeout => "upstream-timeout",
-    GatewayUnavailable => "gateway-unavailable",
-    ModelUnavailable => "model-unavailable",
-    ResourceMismatch => "resource-mismatch",
-    ToolSchemaUnsupported => "tool-schema-unsupported",
-    ContextLengthExceeded => "context-length-exceeded",
-    ContentFiltered => "content-filtered",
-    StreamInterrupted => "stream-interrupted",
-    InvalidRequest => "invalid-request",
-    Unknown => "unknown",
-}
+use vis_contract::{
+    failure::Category,
+    foreign::{flag, number, object, rows, text, view, word},
+};
 
 /// The host or protocol adapter supplies typed evidence before text heuristics run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

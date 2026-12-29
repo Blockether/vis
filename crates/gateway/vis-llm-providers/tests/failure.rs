@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
+use vis_contract::failure::Category::*;
 use vis_llm_providers::{
     canonical::StopDetails,
-    error::{Category::*, *},
+    error::*,
     ports::{Header, Headers},
 };
 

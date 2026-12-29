@@ -33,6 +33,7 @@ use vis_contract::{
     event::{
         Payload, StepTextField, TurnEnded, TurnFile, TurnProgress, TurnProgressError, TurnStarted,
     },
+    failure::Category,
     ids::{BlockId, StepId},
     nullable::Nullable,
     steps::{
@@ -46,7 +47,6 @@ use vis_llm_providers::{
         CacheTtl, CanonicalRequest, Content, FinalResponse, FinishReason, Message, MessageKind,
         Role, Route, StreamEvent, StreamFailure, ToolCall,
     },
-    error::Category,
     ports::BoxFuture,
 };
 

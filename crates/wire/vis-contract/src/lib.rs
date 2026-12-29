@@ -29,6 +29,7 @@ pub mod decisions;
 pub mod env;
 pub mod event;
 pub mod extensions;
+pub mod failure;
 pub mod files;
 pub mod folds;
 pub mod foreign;
