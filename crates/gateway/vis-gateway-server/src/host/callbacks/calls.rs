@@ -203,10 +203,7 @@ pub(super) const TOOLS: &[OwnTool] = &[
     },
     OwnTool {
         optional: &["status"],
-        ..OwnTool::new(
-            OwnCall::Goal,
-            "Set the active goal to complete or blocked.",
-        )
+        ..OwnTool::new(OwnCall::Goal, "Set the active goal to complete or blocked.")
     },
     OwnTool {
         required: &["key"],
