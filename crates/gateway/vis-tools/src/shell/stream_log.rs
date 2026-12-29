@@ -61,21 +61,34 @@ impl StreamLog {
 
     /// The bytes from `start`, `limit` at most. Nobody shortens a log, but a missing part is empty.
     pub(crate) fn read(&self, start: usize, limit: usize) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        self.read_into(&mut bytes, start, limit)?;
+        Ok(bytes)
+    }
+
+    /// [`Self::read`] into the block of the last part.
+    pub(crate) fn read_into(
+        &self,
+        bytes: &mut Vec<u8>,
+        start: usize,
+        limit: usize,
+    ) -> io::Result<()> {
+        bytes.clear();
         let size = limit.min(self.len.saturating_sub(start));
         match &self.source {
-            Source::Memory(bytes) => {
+            Source::Memory(all) => {
                 let end = start.saturating_add(size);
-                Ok(bytes.get(start..end).unwrap_or_default().to_vec())
+                bytes.extend_from_slice(all.get(start..end).unwrap_or_default());
             }
             Source::File(file, _) => {
                 let mut file = file.lock();
                 let wide = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
                 file.seek(SeekFrom::Start(wide(start)))?;
-                let mut bytes = Vec::with_capacity(size);
-                (&mut *file).take(wide(size)).read_to_end(&mut bytes)?;
-                Ok(bytes)
+                bytes.reserve_exact(size);
+                (&mut *file).take(wide(size)).read_to_end(bytes)?;
             }
         }
+        Ok(())
     }
 }
 

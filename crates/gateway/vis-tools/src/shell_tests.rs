@@ -216,6 +216,29 @@ fn shell_result_is_bounded_without_limiting_text_reads() {
 }
 
 #[test]
+fn a_long_log_needs_little_memory_and_no_place_of_a_part_shows() {
+    use vis_testkit::heap;
+    // Each round moves the codes and the wide characters over the border of a part.
+    let row = "\u{1b}[32m─ zażółć\u{1b}[0m 🪵\rthe line\u{9b}K stays\r\n";
+    for shift in 0..row.len() {
+        let mut raw = "x".repeat(shift);
+        raw.push('\n');
+        let count = 900_000 / row.len();
+        raw.push_str(&row.repeat(count));
+        let log = raw.into_bytes().into();
+        let (shown, used) = heap::used(|| shell_log::bounded(&log).unwrap());
+        let whole = format!(
+            "{}\n{}",
+            "x".repeat(shift),
+            "the line stays\n".repeat(count)
+        );
+        let (text, omitted) = vis_gateway_core::tool_output::inline(&whole);
+        assert_eq!(shown, (text.into_owned(), omitted), "{shift}");
+        assert!(used.bytes < 1024 * 1024, "{used:?}");
+    }
+}
+
+#[test]
 fn a_long_log_is_read_at_both_ends_only() {
     let raw = format!("first\n{}last\n", "middle\n".repeat(1 << 20));
     let len = raw.len();
