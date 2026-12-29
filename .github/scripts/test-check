@@ -5,7 +5,7 @@ set -eu
 repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
 mkdir -p "$repo/bin" "$repo/.github/scripts" "$repo/apps/vis-companion"
-cp .github/scripts/check .github/scripts/check-layout .github/scripts/check-reasons "$repo/.github/scripts/"
+cp .github/scripts/check .github/scripts/check-layout .github/scripts/check-reasons .github/scripts/check-docs "$repo/.github/scripts/"
 cp .gitignore "$repo/"
 cd "$repo"
 unset CI VIS_RELEASE_STD GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
@@ -123,6 +123,22 @@ EOF
 if .github/scripts/check-reasons 2>.git/errors; then exit 1; fi
 for line in 4 5 9 10; do grep -q "lint test.rs:$line:" .git/errors; done
 rm 'lint test.rs'
+
+# A page may name a file or a test only while it is in the repo.
+mkdir docs
+cat >docs/page.md <<'EOF'
+`a_test_of_four`, `docs/page.md`, `three_word_name`, `tools/other`
+EOF
+echo 'fn a_test_of_four() {}' >'named test.rs'
+.github/scripts/check-docs
+rm 'named test.rs'
+cat >>docs/page.md <<'EOF'
+`docs/gone.md`
+EOF
+if .github/scripts/check-docs 2>.git/errors; then exit 1; fi
+grep -q 'docs/page.md:1: not in the repo: a_test_of_four' .git/errors
+grep -q 'docs/page.md:2: not in the repo: docs/gone.md' .git/errors
+rm -r docs
 
 # Stub metadata so this test never needs a Rust toolchain.
 mkdir -p crates/demo crates/extra

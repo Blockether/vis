@@ -3,7 +3,7 @@
 ## Layout
 - One Cargo workspace. Crates: `crates/<group>/<crate>`. Membership: `.github/scripts/check-layout`.
   Owners: `docs/subsystems/README.md`.
-- Vis TUI paused. Last version: `apps/vis-tui/` at `5f9a2209bf60fc84081d972ba27fe0f974c3930f`.
+- Vis TUI paused. Last version: `git show 5f9a2209bf60fc84081d972ba27fe0f974c3930f:apps/vis-tui/`.
 - `contract/` owns wire keys, vocabulary, bounds and fixtures. Test wire values against it.
   Update gateway, Companion and SDK together on contract changes.
 - Typed durations (human or model): `timeout` (Council: `reply_timeout`), float seconds.

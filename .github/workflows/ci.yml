@@ -34,6 +34,7 @@ jobs:
       - run: cargo run --bin vis-runtime-names
       - run: cargo run --bin vis-lint-ratchet
       - run: .github/scripts/check-reasons
+      - run: .github/scripts/check-docs
       - run: .github/scripts/test-check
       - run: npm install -g @ast-grep/cli@0.51.3
       - run: ast-grep test --skip-snapshot-tests

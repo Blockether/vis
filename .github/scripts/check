@@ -106,6 +106,7 @@ git ls-files -s | awk '$1 == "100755" { print $4 }' | while read -r f; do
 done
 echo ".github/scripts/check: $scope"
 .github/scripts/check-reasons
+.github/scripts/check-docs
 if [ "$scope" = quick ]; then
     base=$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD)
     git diff --check "$base" --
@@ -128,7 +129,7 @@ if [ "$scope" = quick ]; then
                 while [[ $dir != crates && ! -f $dir/Cargo.toml ]]; do dir=${dir%/*}; done
                 [[ $dir != crates ]] && packages+=("${dir##*/}")
                 ;;
-            .gitignore|.github/scripts/check|.github/scripts/test-check|.github/scripts/test-pre-push|.githooks/pre-push|rustfmt.toml|.github/scripts/check-layout|.github/scripts/check-reasons) checks=1 ;;
+            .gitignore|.github/scripts/check|.github/scripts/test-check|.github/scripts/test-pre-push|.githooks/pre-push|rustfmt.toml|.github/scripts/check-layout|.github/scripts/check-reasons|.github/scripts/check-docs) checks=1 ;;
         esac
     done < <(
         git diff --name-only --no-renames -z "$base" --
@@ -158,7 +159,7 @@ if [ "$scope" = quick ]; then
     if (( checks )); then
         .github/scripts/test-check
         if command -v shellcheck >/dev/null 2>&1; then
-            shellcheck dev.sh .github/scripts/check .github/scripts/test-check .github/scripts/test-pre-push .githooks/pre-push .github/scripts/check-layout .github/scripts/check-reasons
+            shellcheck dev.sh .github/scripts/check .github/scripts/test-check .github/scripts/test-pre-push .githooks/pre-push .github/scripts/check-layout .github/scripts/check-reasons .github/scripts/check-docs
         else
             skip shellcheck "install shellcheck"
         fi

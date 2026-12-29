@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Report each path and each name of four or more words, such as a test, that a page in docs/
+# has in backticks and that is nowhere in the repo.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+export LC_ALL=C
+name='[a-z0-9]+(_[a-z0-9]+){3,}'
+path='(\.github|apps|contract|crates|docs)/[A-Za-z0-9_./-]+'
+quoted() { { git grep --untracked -ohE "\`$1\`" -- docs || true; } | tr -d '`' | sed 's:/$::' | sort -u; }
+files=$(git ls-files --cached --others --exclude-standard)
+gone=$(
+    comm -23 <(quoted "$name") <({
+        git grep --untracked -ohIE "$name" -- . ':!*.md' || true
+        grep -oE "$name" <<<"$files" || true
+    } | sort -u)
+    comm -23 <(quoted "$path") <(
+        awk -F/ '{ p = ""; for (i = 1; i <= NF; i++) { p = p (i > 1 ? "/" : "") $i; print p } }' <<<"$files" | sort -u
+    )
+)
+[[ -n $gone ]] || exit 0
+while IFS= read -r word; do
+    git grep --untracked -nF "\`$word" -- docs | sed "s:^\([^:]*\:[0-9]*\).*:\1\: not in the repo\: $word:"
+done <<<"$gone" >&2
+exit 1
