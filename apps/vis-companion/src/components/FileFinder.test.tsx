@@ -37,7 +37,7 @@ function setup(hasFiles = false) {
 it('gives the file search the same field as the model search, without a focus band', async () => {
   setup();
   await screen.findByText('src');
-  expect(screen.getByLabelText('Find files').closest('[data-slot="search-input"]')).toHaveClass('search-band');
+  expect(screen.getByLabelText('Find files').closest('[data-slot="search-input"]')).toHaveClass('search-band', 'm-(--layout-sm)', 'border-field-edge');
   expect(readFileSync('src/components/ui/search-input.tsx', 'utf8')).toMatch(/const searchRow = '.*search-band/);
   const rule = readFileSync('src/layout.css', 'utf8').split('@utility search-band {')[1]?.split('@utility ')[0];
   expect(rule).toContain('border-block: 1px solid var(--color-dialog-edge)');

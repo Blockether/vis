@@ -65,6 +65,9 @@ it('updates the inline transcript and switches presets in Application', async ()
   expect(preview).toContainElement(feed);
   expect(preview.closest('.settings-expanded')).toBeNull();
   expect(screen.getByRole('combobox', { name: 'Theme' })).toAppearBefore(preview);
+  for (const label of ['Theme', 'Mode']) {
+    expect(screen.getByText(label).parentElement?.parentElement).not.toHaveClass('justify-between');
+  }
   expect(page).toContainElement(preview);
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
   expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();

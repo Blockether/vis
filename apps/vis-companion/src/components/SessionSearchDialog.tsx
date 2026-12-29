@@ -92,7 +92,7 @@ export function SessionSearchDialog({
     >
       <SearchInput
         ref={inputRef}
-        className="pl-layout-rail-leading"
+        className="window-top:pl-layout-rail-leading"
         value={query}
         onChange={(event) => onQuery(event.target.value)}
         onClear={() => onQuery('')}
