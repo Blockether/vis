@@ -129,6 +129,24 @@ export async function checkSessionSizes(browser, base) {
       await page.waitForSelector('body[data-look-ready=queued]');
       await page.locator('[data-session-header]').waitFor();
       await page.evaluate(() => document.fonts.ready);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const actions = page.locator('[data-session-title] button[aria-label="Session actions"]');
+      await actions.click();
+      const menu = page.getByRole('dialog', { name: 'Session actions' });
+      await menu.waitFor();
+      for (const width of [320, 768, 1440]) {
+        await page.setViewportSize({ width, height: 568 });
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const bounds = await menu.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return [box.left, innerWidth - box.right, innerHeight - box.bottom];
+        });
+        assert.ok(bounds.every((n) => n >= 11), 'Session actions at ' + width + ' ' + bounds);
+        await page.keyboard.press('End');
+        assert.ok(await menu.evaluate((el) =>
+          [...el.querySelectorAll('button:not(:disabled)')].at(-1) === document.activeElement));
+      }
+      await page.keyboard.press('Escape');
       const sizes = touch
         ? [[320, 568], [359, 667], [360, 800], [390, 844], [430, 932], [568, 320], [844, 390],
           [639, 900], [640, 900], [768, 1024], [1024, 768], [1024, 768, 500], [1024, 768, 320]]

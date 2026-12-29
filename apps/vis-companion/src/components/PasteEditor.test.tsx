@@ -5,6 +5,7 @@ import { PasteEditor } from './PasteEditor';
 import { DraftEditor } from './ReviewDraft';
 import { startWavRecording } from '../lib/voice';
 import { DraftVoiceContext } from '../lib/draft-voice';
+import { dismissTopLayer } from '../lib/edge-back';
 
 vi.mock('../lib/voice', () => ({startWavRecording: vi.fn()}));
 afterEach(() => {
@@ -13,6 +14,26 @@ afterEach(() => {
 });
 
 const paste = {id: 1, content: 'one two', token: '[Pasted #1: 1 line, 7B]'};
+
+it('takes the platform back action before the conversation', () => {
+  const close = vi.fn();
+  render(<PasteEditor paste={paste} onSave={vi.fn()} onDismiss={close} />);
+  expect(dismissTopLayer()).toBe(true);
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('keeps focus inside and returns it to the opener', () => {
+  const opener = document.body.appendChild(document.createElement('button'));
+  opener.focus();
+  const view = render(<PasteEditor paste={paste} onSave={vi.fn()} onDismiss={vi.fn()} />);
+  const save = screen.getByRole('button', { name: 'Save' });
+  save.focus();
+  expect(fireEvent.keyDown(save, { key: 'Tab' })).toBe(false);
+  expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
+  view.unmount();
+  expect(opener).toHaveFocus();
+  opener.remove();
+});
 
 it('shows only the text and icon actions in the paste editor', () => {
   const close = vi.fn();

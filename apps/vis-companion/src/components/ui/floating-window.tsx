@@ -11,7 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { useMediaMatch } from '../../lib/fit-rows';
-import { inside, openingBox, type Box, type Room } from '../../lib/floating-box';
+import { canFloat, inside, openingBox, type Box, type Room } from '../../lib/floating-box';
 import { cn } from '../../lib/utils';
 import { CloseButton } from './button';
 import { floatingWindowBarVariants, floatingWindowVariants } from './floating-window-variants';
@@ -72,7 +72,7 @@ export function FloatingWindow({
   // A window that is dragged keeps what the person gave it; until then it opens centred.
   // Reading it back through `inside` clamps it on both paths — a drag past the edge and a
   // pane that shrank under the window end at the pane, and the footer stays in view.
-  const shown = desk && room.w > 0 && room.h > 0 ? inside(box ?? openingBox(room), room) : null;
+  const shown = desk && canFloat(room) ? inside(box ?? openingBox(room), room) : null;
   const mode = shown ? 'float' : 'pane';
 
   useEffect(() => {
@@ -165,7 +165,7 @@ export function FloatingWindow({
           {actions}
           <CloseButton
             aria-label={`Close ${title.toLowerCase()}`}
-            className="mr-(--layout-gutter) self-center"
+            className="size-(--vis-touch-target) self-center"
             onClick={onClose}
           />
         </header>
@@ -176,11 +176,11 @@ export function FloatingWindow({
             aria-label="Resize window"
             aria-orientation="horizontal"
             tabIndex={0}
-            className="absolute right-0 bottom-0 size-4 cursor-nwse-resize touch-none text-dialog-hint focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge"
+            className="absolute right-0 bottom-0 grid size-(--vis-touch-target) cursor-nwse-resize touch-none place-items-end text-dialog-hint focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge"
             onPointerDown={size}
             onKeyDown={sizeByKey}
           >
-            <svg viewBox="0 0 16 16" aria-hidden className="size-full p-(--layout-hairline)" fill="none" stroke="currentColor">
+            <svg viewBox="0 0 16 16" aria-hidden className="size-(--vis-icon-action) p-(--layout-hairline)" fill="none" stroke="currentColor">
               <path d="M15 6 6 15M15 10l-5 5M15 14l-1 1" strokeWidth="1.5" />
             </svg>
           </div>

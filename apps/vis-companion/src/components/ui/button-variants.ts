@@ -87,7 +87,7 @@ export const buttonVariants = cva('', {
       // A 24px by 32px pager cell has a 36px by 44px target.
       'pdf-pager': 'relative grid h-8 place-items-center bg-transparent emphasis-strong text-current transition-colors after:absolute after:-inset-1.5 after:content-[""] enabled:hover:text-accent-ink focus-visible:outline focus-visible:outline-(length:--vis-focus-width) focus-visible:-outline-offset-(--vis-focus-width) focus-visible:outline-accent-edge disabled:opacity-(--vis-disabled-pager-opacity) motion-reduce:transition-none',
       // Month navigation keeps the same box for the arrows and Today.
-      'calendar-nav': 'grid h-(--layout-action-row) min-w-(--layout-action-row) shrink-0 place-items-center text-dialog-hint outline-none transition-colors hover:text-accent-ink focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none mouse:h-(--layout-action-row) mouse:min-w-(--layout-action-row)',
+      'calendar-nav': 'grid h-(--layout-menu-action) min-w-(--layout-menu-action) shrink-0 place-items-center text-dialog-hint outline-none transition-colors hover:text-accent-ink focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none',
     },
     size: {
       default: '',

@@ -30,6 +30,11 @@ describe('openingBox', () => {
 });
 
 describe('inside', () => {
+  it('keeps the window usable after a resize past its opposite corner', () => {
+    const box = inside({ x: 50, y: 30, w: -10, h: 12 }, PANE);
+    expect(box).toEqual({ x: 50, y: 30, w: MIN_W, h: MIN_H });
+  });
+
   it('counts from the pane when the window was dragged past its right edge', () => {
     const dragged = inside({ x: 900, y: 40, w: 800, h: 600 }, PANE);
     expect(dragged.x + dragged.w).toBeLessThanOrEqual(PANE.w);

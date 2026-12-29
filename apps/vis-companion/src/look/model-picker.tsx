@@ -12,11 +12,16 @@ const LEVELS: Record<string, [levels: string[], value: string]> = {
   quick: [MODES, 'quick'], balanced: [MODES, 'balanced'], deep: [MODES, 'deep'], exact: [RUNGS, 'high'],
   first: [RUNGS, 'none'], strong: [RUNGS, 'xhigh'],
 };
-const speed: PickerKnob = { id: 'speed', label: 'Speed', value: 'fast', choices: ['normal', 'fast', 'ultrafast'], busy: false, choose: noop };
+const speed: PickerKnob = { id: 'speed', label: 'Speed', value: 'normal', choices: ['normal', 'fast', 'ultrafast'], busy: false, choose: noop };
 
 /** The fleet with the Codex quota spent: its logo stands last, in gray. */
 const fleet = STORY_FLEET_PROVIDERS.map((provider): RouterProvider => provider.id !== 'openai-codex' ? provider : {
   ...provider,
+  model_details: provider.models.map((name) => ({
+    name, is_reasoning_effort_configurable: false, reasoning_effort_options: [],
+    verbosity_style: null, thinking_display_style: null,
+    modalities: { input: ['text', 'image', 'pdf', 'audio', 'video'], output: ['text'] },
+  })),
   limits: { ...provider.limits, dynamic: { ...provider.limits.dynamic, limits: provider.limits.dynamic.limits.map((row) => ({
     ...row, presentation: row.presentation && { ...row.presentation, is_exhausted: true },
   })) } },

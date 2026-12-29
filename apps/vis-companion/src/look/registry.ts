@@ -32,6 +32,10 @@ export const SCENES: Record<string, Scene> = {
     states: ['quick', 'balanced', 'deep', 'exact', 'first', 'strong'],
     load: async () => (await import('./model-picker')).ModelPickerScene,
   },
+  Overlays: {
+    states: ['controls'],
+    load: async () => (await import('./overlays')).OverlaysScene,
+  },
   Recording: {
     states: ['card'],
     load: async () => (await import('./recording')).RecordingScene,

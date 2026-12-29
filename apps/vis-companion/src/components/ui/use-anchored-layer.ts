@@ -29,6 +29,18 @@ function isolateLayer(node: HTMLDivElement | null) {
 /** The part of its frame that an open panel can fill: the `70vh` that `menuPosition` places. */
 const PANEL_SHARE = 0.7;
 
+/** Match the root and every submenu to the part above the keyboard. */
+export function visibleFrame(box: DOMRect) {
+  const visible = window.visualViewport;
+  const top = visible ? Math.max(box.top, visible.offsetTop) : box.top;
+  const bottom = visible && visible.height > 0 ? Math.min(box.bottom, visible.offsetTop + visible.height) : box.bottom;
+  return { left: box.left, top, bottom, width: box.width, height: Math.max(bottom - top, 0) };
+}
+
+export function panelLimit(height: number, maxHeight: number) {
+  return height > 0 ? Math.min(maxHeight, Math.floor(height * PANEL_SHARE)) : maxHeight;
+}
+
 /** Focus `option` and show it inside the scrolling `list`. Move no other scroller. */
 export function showOption(list: HTMLElement, option: HTMLElement) {
   option.focus({ preventScroll: true });
@@ -94,13 +106,10 @@ export function useAnchoredLayer(options: AnchoredLayer) {
     const place = () => {
       const box = layer.getBoundingClientRect();
       // The keyboard can cover the foot of the layer. Place the panel in the part that shows.
-      const visible = window.visualViewport;
-      const top = visible ? Math.max(box.top, visible.offsetTop) : box.top;
-      const bottom = visible && visible.height > 0 ? Math.min(box.bottom, visible.offsetTop + visible.height) : box.bottom;
-      const frame = { left: box.left, top, width: box.width, height: Math.max(bottom - top, 0) };
+      const frame = visibleFrame(box);
       const anchor = trigger.getBoundingClientRect();
       const { maxHeight, isTriggerWide, align = 'start' } = latest.current;
-      const cap = frame.height > 0 ? Math.min(maxHeight, Math.floor(frame.height * PANEL_SHARE)) : maxHeight;
+      const cap = panelLimit(frame.height, maxHeight);
       if (isTriggerWide) {
         const room = frame.width > 0 ? frame.width - 2 * EDGE_MARGIN : anchor.width;
         panel.style.minWidth = `${Math.min(anchor.width, room)}px`;
@@ -119,7 +128,7 @@ export function useAnchoredLayer(options: AnchoredLayer) {
       if (!at) return;
       panel.style.left = `${at.left}px`;
       panel.style.top = at.top === undefined ? '' : `${at.top + frame.top - box.top}px`;
-      panel.style.bottom = at.bottom === undefined ? '' : `${at.bottom + box.bottom - bottom}px`;
+      panel.style.bottom = at.bottom === undefined ? '' : `${at.bottom + box.bottom - frame.bottom}px`;
       if (at.maxHeight !== undefined) panel.style.maxHeight = `${Math.min(cap, at.maxHeight)}px`;
     };
     place();

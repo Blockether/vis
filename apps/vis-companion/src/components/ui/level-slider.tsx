@@ -9,7 +9,7 @@ const HOLD_PX = 14;
 const TAP_PX = 5;
 
 /** A press on the row: the place of the finger in levels, and the level it asks for. */
-type Press = { from: number; at: number; level: number; isDrag: boolean };
+type Press = { from: number; top: number; at: number; level: number; isDrag: boolean };
 
 /**
  * The level a finger at `at` asks for: the nearest one. When that is the saved level and the
@@ -53,7 +53,8 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
   // The edge must not cross a word. Near the start it pushes the name to its right; near the
   // end the hint moves into the light, to its left.
   const end = (level + 1) / levels.length;
-  const nameShift = end > 0 && end <= 0.2 ? `calc(${end * 100}% - 28px)` : undefined;
+  const nameShift = end > 0 && end <= 1 / 3
+    ? `calc(${end * 100}cqw - var(--layout-gutter) - var(--vis-icon-row))` : undefined;
   const hintShift = end > 0.7 && end < 1 ? `calc(${(1 - end) * 100}% + 8px)` : undefined;
 
   function read(event: PointerEvent): Press {
@@ -64,12 +65,18 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
     const hold = box.width ? Math.min(0.3, (HOLD_PX / box.width) * levels.length) : 0;
     const from = drag?.from ?? event.clientX;
     return {
-      from, at, level: aim(at, saved, hold),
+      from, top: drag?.top ?? event.clientY, at, level: aim(at, saved, hold),
       isDrag: drag?.isDrag || Math.abs(event.clientX - from) > TAP_PX,
     };
   }
 
+  function isScroll(event: PointerEvent) {
+    return drag && event.pointerType === 'touch' &&
+      Math.abs(event.clientY - drag.top) > Math.max(TAP_PX, Math.abs(event.clientX - drag.from));
+  }
+
   function move(event: PointerEvent) {
+    if (isScroll(event)) return setDrag(null);
     const next = read(event);
     if (next.level !== level) selectionHaptic();
     setDrag(next);
@@ -93,7 +100,8 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
   const words = (
     <span aria-hidden="true" className="level-slider-words type-composer-copy emphasis-strong">
       {icon}
-      <span className="level-slider-word shrink-0 capitalize" style={{ marginLeft: nameShift }}>{word}</span>
+      <span className="level-slider-word shrink-0 capitalize" data-shift-narrow={end > 0.2 || undefined}
+        style={{ '--name-shift': nameShift } as CSSProperties}>{word}</span>
       <span className="level-slider-word level-slider-hint ml-auto truncate" style={{ marginRight: hintShift }}>{hint?.(shown)}</span>
     </span>
   );
@@ -129,7 +137,7 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
       onPointerUp={(event) => {
         if (drag === null) return;
         setDrag(null);
-        pick(read(event).level);
+        if (!isScroll(event)) pick(read(event).level);
       }}
       onPointerCancel={() => setDrag(null)}
       onLostPointerCapture={() => setDrag(null)}

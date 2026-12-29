@@ -1,6 +1,6 @@
 import { cva } from 'class-variance-authority';
 
-const desktopHeight = 'sm:h-[min(38rem,100%)]';
+const desktopHeight = 'sm:h-[min(var(--layout-dialog-height),100%)]';
 const phoneCeiling = 'max-h-[calc(100%-env(safe-area-inset-top))]';
 const wide = 'sm:max-w-4xl mouse:max-w-6xl';
 

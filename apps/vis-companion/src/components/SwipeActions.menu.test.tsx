@@ -137,6 +137,21 @@ describe('a right-click on the row', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it.each(['context', 'button'])('moves through the %s menu using the keyboard', (source) => {
+    pointing('fine');
+    const { trigger } = setup();
+    if (source === 'context') rightClick();
+    else fireEvent.click(trigger);
+    const menu = within(screen.getByRole('dialog'));
+    for (const [key, name] of [['ArrowDown', 'Delete'], ['ArrowDown', 'Rename'], ['ArrowUp', 'Delete'],
+      ['Home', 'Rename'], ['End', 'Delete']]) {
+      fireEvent.keyDown(document.activeElement!, { key });
+      expect(menu.getByRole('button', { name })).toHaveFocus();
+    }
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(trigger).toHaveFocus();
+  });
+
   it('leaves a long press to the platform under a finger', () => {
     pointing('coarse');
     setup();

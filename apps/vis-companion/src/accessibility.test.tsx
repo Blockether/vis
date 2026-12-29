@@ -64,14 +64,16 @@ it.each([[IPHONE, true], [ANDROID, false]])('stops the zoom on focus only on iOS
   vi.restoreAllMocks();
 });
 
-it('gives list and settings rows the 44px height of a finger, and menu rows 32px', () => {
+it('gives stacked menu rows the same touch floor as lists and keeps compact pointer menus', () => {
   const layout = read('src/layout.css');
   const tokens = read('src/tokens.css').split('@variant pointer-fine')[0];
   expect(tokens).toContain('--vis-row-height: --spacing(11);');
   expect(layout).toContain('--layout-row: var(--vis-row-height);');
-  // User report: rows of 44px made each menu too tall on a phone.
+  // Keep the 32px compact menu in narrow mouse windows. Adjacent touch targets cannot overlap.
   expect(tokens).toContain('--vis-menu-row-height: --spacing(8);');
-  expect(layout).toContain('--layout-menu-row: var(--vis-menu-row-height);');
+  expect(layout).toContain('--layout-stacked-min: var(--vis-touch-target);');
+  expect(layout).toContain('--layout-menu-row: max(var(--layout-stacked-min), var(--vis-menu-row-height));');
+  expect(layout).toMatch(/@variant pointer-fine \{\s*--layout-stacked-min: 0px;/);
   expect(layout).toContain('--layout-navigation-row: var(--vis-navigation-row-height, var(--layout-row));');
   expect(layout).toContain('--layout-project-row: var(--vis-project-row-height, var(--layout-navigation-row));');
   expect(layout).toContain('--layout-project-row: var(--vis-settings-row-height, var(--layout-navigation-row));');

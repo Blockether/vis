@@ -25,6 +25,12 @@ function panel(at: { left: number; top?: number; bottom?: number }) {
 }
 
 describe('a menu above the phone keyboard', () => {
+  it('uses the visible viewport when the browser toolbar is open', () => {
+    const { dialog } = panel({ top: 50, left: 12 });
+    expect(dialog.className).toContain('70dvh');
+    expect(dialog.className).toContain('100dvh');
+  });
+
   // Regression, user report: the new-group form jumped from the Groups heading
   // to the keyboard even though there was ample room beneath the heading.
   it('stays beside its heading when the form fits between it and the keyboard', () => {

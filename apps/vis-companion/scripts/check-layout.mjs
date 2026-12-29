@@ -4,6 +4,7 @@ import { checkMachineFields } from './check-machine-fields.mjs';
 import { checkSidebars } from './check-sidebars.mjs';
 import assert from 'node:assert/strict';
 import { checkPhones } from './check-phones.mjs';
+import { checkOverlays } from './check-overlays.mjs';
 import { resolve } from 'node:path';
 import { chromium, webkit } from 'playwright';
 import { createServer } from 'vite';
@@ -160,7 +161,7 @@ async function checkControls(page, width, touch, modern) {
   assert.deepEqual(initial, {
     search: [compact, 12, radius], trigger: [compact, 12, radius],
     theme: [compact, 8, radius], mode: [compact, 0, radius],
-    select: [control, 8, radius], field: [compact, 12, radius], button: [control, inset, radius],
+    select: [compact, 8, radius], field: [compact, 12, radius], button: [control, inset, radius],
     track: [20, 2, radius], thumb: [16, 0, radius], icon: [mark, 0, 0],
   });
   const inline = page.getByRole('button', { name: 'Edit', exact: true });
@@ -168,7 +169,7 @@ async function checkControls(page, width, touch, modern) {
   await override(page, '--vis-space-sm: 10px; --vis-control-height: 38px; --vis-inline-button-height: 30px;', async () => {
     const shared = await read();
     assert.deepEqual(shared.theme, [compact, 10, radius]);
-    assert.deepEqual(shared.select, [38, 10, radius]);
+    assert.deepEqual(shared.select, shared.theme);
     assert.deepEqual(shared.button, [38, inset, radius]);
     assert.deepEqual(shared.field, initial.field);
     assert.equal(await inline.evaluate((el) => el.offsetHeight), 30);
@@ -190,8 +191,8 @@ async function checkControls(page, width, touch, modern) {
     await override(page, '--vis-control-height: 18px; --vis-field-height: 16px; --vis-compact-height: 20px;', async () => {
       const adjusted = await read();
       const floor = width < 640 ? 32 : 44;
-      for (const name of ['search', 'trigger', 'theme', 'mode', 'field']) assert.equal(adjusted[name][0], floor);
-      for (const name of ['select', 'button']) assert.deepEqual(adjusted[name], initial[name]);
+      for (const name of ['search', 'trigger', 'theme', 'mode', 'field', 'select']) assert.equal(adjusted[name][0], floor);
+      assert.deepEqual(adjusted.button, initial.button);
     });
   }
   const preview = page.locator('[data-transcript-preview]');
@@ -235,7 +236,7 @@ async function checkControls(page, width, touch, modern) {
     });
     assert.equal(await shadow(), 'none');
     assert.deepEqual(await page.getByRole('option').first().evaluate((el) =>
-      [el.offsetHeight, getComputedStyle(el).paddingLeft]), [38, '17px']);
+      [el.offsetHeight, getComputedStyle(el).paddingLeft]), [touch ? 44 : 38, '17px']);
     await page.keyboard.press('Escape');
   });
   await override(page, `
@@ -403,7 +404,8 @@ async function checkSession(page, width, touch) {
   assert.deepEqual(await rows(), defaults);
 }
 
-async function checkModels(page, width, mouse) {
+async function checkModels(page, width, touch) {
+  const mouse = width >= 640 && !touch;
   await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=ModelPicker&state=balanced');
   await page.waitForSelector('body[data-look-ready=balanced]');
   await checkModelIcons(page, width, mouse);
@@ -413,12 +415,14 @@ async function checkModels(page, width, mouse) {
       ...['.picker-provider', '.picker-add', '.level-slider'].map((selector) => document.querySelector(selector).offsetHeight)];
   });
   const initial = await read();
-  assert.deepEqual(initial, [mouse ? '36px' : '40px', '12px', '12px', 48, mouse ? 33 : 37, mouse ? 32 : 36]);
+  const row = touch ? 44 : mouse ? 36 : 40;
+  const slider = touch ? 44 : mouse ? 32 : 36;
+  assert.deepEqual(initial, [row + 'px', '12px', '12px', row, slider + 1, slider]);
   await override(page, `
     --vis-model-picker-row-height: 45px; --vis-model-picker-inset: 8px; --vis-model-picker-gap: 9px;
     --vis-provider-row-height: 51px; --vis-slider-height: 40px;
   `, async () => {
-    assert.deepEqual(await read(), ['45px', '9px', '8px', 51, 41, 40]);
+    assert.deepEqual(await read(), ['45px', '9px', '8px', 51, touch ? 45 : 41, touch ? 44 : 40]);
   });
   assert.deepEqual(await read(), initial);
 }
@@ -427,6 +431,7 @@ try {
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch();
     try {
+      await checkOverlays(browser, server.resolvedUrls.local[0]);
       await checkMachineFields(browser, server.resolvedUrls.local[0]);
       await checkSidebars(browser, server.resolvedUrls.local[0]);
       await checkSessionSizes(browser, server.resolvedUrls.local[0]);
@@ -438,7 +443,7 @@ try {
         for (const modern of [false, true]) await checkControls(page, width, touch, modern);
         if (width === 320 || width === 390 || width === 1280) await checkPalettes(page);
         await checkSession(page, width, touch);
-        await checkModels(page, width, width >= 640 && !touch);
+        await checkModels(page, width, touch);
         if (width === 1280) await checkStates(page);
         assert.deepEqual(errors, []);
         await page.close();

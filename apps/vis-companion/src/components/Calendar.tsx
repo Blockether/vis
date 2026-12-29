@@ -21,15 +21,15 @@ import { pad, localDay } from './calendar-day';
 
 // Each day fills its cell and keeps the focus ring inside it.
 const CALENDAR_DAY_CLASS =
-  'relative grid h-10 place-items-center type-calendar figures-table outline-none transition-colors focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset motion-reduce:transition-none mouse:h-8';
+  'relative grid h-(--layout-calendar-day) place-items-center type-calendar figures-table outline-none transition-colors focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset motion-reduce:transition-none';
 
 // The date and time field keeps its frame marked while the panel is open.
 const DATE_TIME_TRIGGER_CLASS =
-  "relative flex h-8 w-full min-w-0 items-center gap-(--layout-gap) rounded-none border border-field-edge bg-input px-(--layout-control) text-left face-app type-control-detail text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent-edge focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge disabled:text-muted data-[state=open]:border-accent sm:px-(--layout-md) mouse:h-7 mouse:after:content-none";
+  "relative flex h-(--layout-picker-height) w-full min-w-0 items-center gap-(--layout-gap) rounded-none border border-field-edge bg-input px-(--layout-control) text-left face-app type-control-detail text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent-edge focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge disabled:text-muted data-[state=open]:border-accent sm:px-(--layout-md) mouse:after:content-none";
 
 // Center two digits in a fixed box with no side padding.
 const TIME_SEGMENT_CLASS =
-  'h-8 w-9 rounded-none border border-field-edge bg-input text-center face-app type-calendar figures-table text-white transition-[border-color,box-shadow] focus:border-accent-edge focus:outline-none focus:ring-(length:--vis-focus-thin-width) focus:ring-accent-edge disabled:text-muted motion-reduce:transition-none mouse:h-7';
+  'h-(--layout-picker-height) w-9 rounded-none border border-field-edge bg-input text-center face-app type-calendar figures-table text-white transition-[border-color,box-shadow] focus:border-accent-edge focus:outline-none focus:ring-(length:--vis-focus-thin-width) focus:ring-accent-edge disabled:text-muted motion-reduce:transition-none';
 
 const DAY_MS = 86_400_000;
 
@@ -226,7 +226,7 @@ export function Calendar({
         {weeks.map((days) => (
           <div key={days.find(Boolean)} role="row" className="grid grid-cols-7">
             {days.map((day, column) => {
-              if (!day) return <span key={column} role="gridcell" aria-label="Outside this month" className="h-10 mouse:h-8" />;
+              if (!day) return <span key={column} role="gridcell" aria-label="Outside this month" className="h-(--layout-calendar-day)" />;
               const isChosen = day === value;
               const isToday = day === today;
               const isUnavailable = isBefore(day);
@@ -485,6 +485,7 @@ export function DateTimeField({
         variant="plain"
         nativeClick
         className={DATE_TIME_TRIGGER_CLASS}
+        data-date-picker
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={isOpen}

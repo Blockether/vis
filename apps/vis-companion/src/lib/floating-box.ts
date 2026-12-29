@@ -14,6 +14,10 @@ const OPEN_FILL = 0.78;
 const OPEN_MAX_W = 1_040;
 const OPEN_MAX_H = 780;
 
+export function canFloat(room: Room) {
+  return room.w >= MIN_W + GAP * 2 && room.h >= MIN_H + GAP * 2;
+}
+
 /**
  * The window that a fresh popup takes: most of `room`, and never wider or taller than it.
  *
@@ -38,8 +42,8 @@ export function openingBox(room: Room): Box {
  * because the height can never pass the pane's.
  */
 export function inside(box: Box, room: Room): Box {
-  const w = Math.max(0, Math.min(box.w, room.w - GAP));
-  const h = Math.max(0, Math.min(box.h, room.h - GAP));
+  const w = Math.max(0, Math.min(Math.max(MIN_W, box.w), room.w - GAP));
+  const h = Math.max(0, Math.min(Math.max(MIN_H, box.h), room.h - GAP));
   return {
     w,
     h,

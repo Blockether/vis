@@ -6,7 +6,7 @@ export const selectVariants = cva(
   {
     variants: {
       variant: { default: dropdownTrigger },
-      size: { default: 'h-(--layout-select-height) after:-inset-y-1.5 after:content-[\'\'] mouse:h-(--layout-select-height) mouse:after:content-none' },
+      size: { default: 'h-(--layout-picker-height) after:-inset-y-1.5 after:content-[\'\'] mouse:after:content-none' },
     },
     defaultVariants: { variant: 'default', size: 'default' },
   },

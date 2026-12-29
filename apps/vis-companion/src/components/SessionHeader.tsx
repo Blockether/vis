@@ -231,6 +231,19 @@ export function SessionHeader({
   /** Where the session's own menu hangs, and `null` while it is closed. */
   const [menu, setMenu] = useState<MenuPosition | null>(null);
   const kebab = useRef<HTMLButtonElement>(null);
+  const menuOpen = menu !== null;
+  useEffect(() => {
+    const trigger = kebab.current;
+    if (!menuOpen || !trigger) return;
+    const place = () => setMenu(sessionMenuPosition(trigger));
+    const observer = new ResizeObserver(place);
+    observer.observe(trigger.closest('header') ?? trigger);
+    window.addEventListener('resize', place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', place);
+    };
+  }, [menuOpen]);
   const [attachmentSession, setAttachmentSession] = useState<{ client: GatewayClient; sid: string } | null>(null);
   if (attachmentSession && (attachmentSession.sid !== model.sessionId || attachmentSession.client !== sentAttachments)) {
     setAttachmentSession(null);

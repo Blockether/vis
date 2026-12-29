@@ -68,7 +68,12 @@
     --layout-safe-top-lg: max(var(--layout-lg), env(safe-area-inset-top));
     --layout-safe-top-xl: max(var(--layout-xl), env(safe-area-inset-top));
 
-    --layout-menu-row: var(--vis-menu-row-height);
+    /* Stacked controls cannot extend their hit boxes into the next row. */
+    --layout-stacked-min: var(--vis-touch-target);
+    @variant pointer-fine {
+      --layout-stacked-min: 0px;
+    }
+    --layout-menu-row: max(var(--layout-stacked-min), var(--vis-menu-row-height));
     --layout-menu-gap: var(--vis-menu-gap, var(--layout-compact));
     --layout-menu-inset: var(--vis-menu-inset, var(--layout-gutter));
     --layout-menu-back-inset: calc(var(--layout-menu-inset) - var(--layout-menu-gap));
@@ -93,8 +98,8 @@
     --layout-picker-gap: var(--vis-picker-gap, var(--layout-compact));
     --layout-model-inset: var(--vis-model-picker-inset, var(--layout-gutter));
     --layout-model-gap: var(--vis-model-picker-gap, var(--layout-md));
-    --layout-model-height: var(--vis-model-picker-row-height);
-    --layout-slider-height: var(--vis-slider-height);
+    --layout-model-height: max(var(--layout-stacked-min), var(--vis-model-picker-row-height));
+    --layout-slider-height: max(var(--layout-stacked-min), var(--vis-slider-height));
 
     /* A text control has an invisible extension. A compact picker has none. */
     --layout-control-min: calc(var(--vis-touch-target) - --spacing(3));
@@ -106,7 +111,10 @@
     --layout-control-height: max(var(--layout-control-min), var(--vis-control-height));
     --layout-choice-height: max(var(--layout-compact-min), var(--vis-choice-height, var(--vis-control-height)));
     --layout-button-height: max(var(--layout-control-min), var(--vis-button-height, var(--vis-control-height)));
-    --layout-select-height: max(var(--layout-control-min), var(--vis-picker-height, var(--vis-control-height)));
+    --layout-calendar-day: max(var(--layout-stacked-min), var(--vis-calendar-day-height, var(--layout-navigation-row)));
+    --layout-dialog-height: var(--vis-dialog-height, 38rem);
+    --layout-queue-editor: var(--vis-queue-editor-height, --spacing(40));
+    --layout-queue-paste: var(--vis-queue-paste-height, --spacing(60));
     --layout-visible-min: var(--layout-compact-min);
     @variant max-sm {
       --layout-visible-min: var(--layout-control-min);
@@ -120,7 +128,7 @@
     --layout-inline-reach: max(0px, calc((var(--vis-touch-target) - var(--layout-inline-height)) / 2));
     --layout-control-width: max(var(--layout-compact-min), var(--vis-control-min-width, --spacing(7)));
     --layout-action-row: var(--vis-action-row-height);
-    --layout-menu-action: var(--vis-menu-action-height, var(--layout-action-row));
+    --layout-menu-action: max(var(--layout-stacked-min), var(--vis-menu-action-height, var(--layout-action-row)));
     --layout-item: var(--vis-item-height);
     --layout-item-small: var(--vis-item-small-height);
     --layout-small-action: var(--vis-small-action-size);
@@ -333,11 +341,9 @@
   padding-inline: var(--layout-rail-inset, var(--layout-gutter));
 }
 
-/* The model picker. Every line in it is `--color-dialog-edge`, the frame of each floating layer,
-   and every line is a real border: a fill, a hover or a bar lies beside it and never covers it.
-   The colours are those of the logo: ink, paper and one flat yellow. A mix of the yellow into
-   paper or ink turns brown. */
+/* Use the space left after the keyboard, search and anchor have taken their share. */
 @utility picker-body {
+  container-type: size;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -346,11 +352,11 @@
 }
 
 @utility picker-column {
+  --provider-inset: calc(var(--layout-search-margin) + var(--layout-model-inset) + var(--layout-pixel));
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  width: --spacing(11);
-  border-right: 1px solid var(--color-dialog-edge);
+  width: calc(2 * var(--provider-inset) + var(--vis-icon-row));
   background: color-mix(in oklab, var(--vis-color-fg) 2.5%, var(--color-panel));
 
   @variant sm {
@@ -358,22 +364,51 @@
   }
 }
 
-/* The providers. The last line of a full list lies under the line of the foot. */
 @utility picker-providers {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  margin-bottom: -1px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
-/* The line is on the cell, so a gray provider does not fade it. */
-@utility picker-cell {
+@utility picker-results {
+  container-type: inline-size;
   display: flex;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--color-dialog-edge);
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@utility picker-list {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+
+  /* In landscape, let the sliders scroll with the models. */
+  @container (height < 12rem) {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+@utility picker-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--layout-model-gap);
+  min-width: 0;
+  flex: 1;
+
+  @container (width < 24rem) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
 }
 
 /* Compact fields share a baseline and keep the full touch target. */
@@ -410,16 +445,24 @@
   }
 }
 
-/* The open provider: a yellow bar at the left of its row, and the ground of its models. */
-@utility picker-chosen {
-  &[aria-pressed='true'] {
-    background: var(--color-panel);
-    box-shadow: inset var(--vis-selection-rail-width) 0 var(--color-primary);
-  }
+/* A context menu can outlive its trigger. Correct a stale position after rotation
+   by the actual painted overflow. Keep the 12px margin from menuPosition. */
+@utility popover-frame {
+  --shift-left: min(0px, 100vw - var(--menu-left) - 100% - 12px);
+  --shift-up: min(0px, 100dvh - var(--menu-keyboard, 0px) - var(--menu-top, 0px) - 100% - 12px);
+  --shift-down: max(0px, var(--menu-bottom, 0px) + 100% + 12px - 100dvh);
+  transform: translate(var(--shift-left), calc(var(--shift-up) + var(--shift-down)));
 }
 
-/* The model in use: its whole row is the flat yellow of the slider, with ink on it. */
 @utility picker-model {
+  @container (width < 20rem) {
+    gap: var(--layout-gap);
+
+    & [role='img'] {
+      gap: var(--layout-hairline);
+    }
+  }
+
   &:hover {
     background: var(--color-hover);
   }
@@ -450,23 +493,25 @@
 
 @utility picker-provider {
   display: flex;
-  flex: 1;
+  flex-shrink: 0;
   align-items: center;
   gap: var(--layout-model-gap);
   min-width: 0;
-  min-height: var(--vis-provider-row-height);
+  min-height: max(var(--layout-stacked-min), var(--vis-provider-row-height, var(--layout-model-height)));
   /* The logos stand under the mark of the search and over the mark of the slider. */
-  padding-inline: var(--layout-model-inset);
+  padding-inline: var(--provider-inset);
   text-align: left;
 
   &:hover {
     background: var(--color-hover);
   }
+
+  &[aria-pressed='true'] {
+    background: var(--vis-provider-selected-background, color-mix(in oklab, var(--vis-color-fg) 14%, var(--color-panel)));
+  }
 }
 
-/* The low foot of the column, as tall as a slider with its rule: the two make one row.
-   It stays while the providers scroll. An ink block with a yellow mark, as the app icon: an action,
-   not a provider. */
+/* Keep the action on the provider surface and align its top with the last slider. */
 @utility picker-add {
   position: relative;
   display: flex;
@@ -474,17 +519,12 @@
   align-items: center;
   gap: var(--layout-model-gap);
   height: calc(var(--layout-slider-height) + 1px);
-  padding-left: var(--layout-model-inset);
+  padding-left: var(--provider-inset);
   border-top: 1px solid var(--color-dialog-edge);
-  background: var(--vis-color-button-bg);
-  color: var(--vis-color-button-fg);
-
-  & svg {
-    color: var(--color-primary);
-  }
+  color: var(--vis-color-fg);
 
   &:hover {
-    background: color-mix(in oklab, var(--vis-color-button-fg) 12%, var(--vis-color-button-bg));
+    background: var(--color-hover);
   }
 }
 
@@ -603,7 +643,7 @@
 :root .search-band {
   border-radius: var(--vis-search-radius, var(--vis-control-radius));
 }
-:root :is([data-slot='toggle-group'].picker-height, [data-slot='select-trigger']) {
+:root :is([data-slot='toggle-group'].picker-height, [data-slot='select-trigger'], [data-date-picker]) {
   border-radius: var(--vis-picker-radius, var(--vis-control-radius));
 }
 :root [data-slot='toggle'] {
@@ -632,13 +672,14 @@
   overflow: clip;
   border-radius: var(--vis-window-radius, var(--vis-surface-radius));
 }
-:root [data-slot='dialog']:not([data-screen]) [data-slot='dialog-content'] {
+:root [data-slot='dialog']:not([data-screen]) [data-slot='dialog-content'],
+:root [data-shadow='dialog'] {
   border-radius: var(--vis-dialog-radius, var(--vis-surface-radius));
 }
 :root :is([data-slot='dropdown-menu-content'], [data-slot='select-content']) {
   border-radius: var(--vis-menu-radius, var(--vis-surface-radius));
 }
-:root [data-slot='popover-content'] {
+:root [data-slot='popover-content'], :root [data-shadow='popover'] {
   border-radius: var(--vis-popover-radius, var(--vis-surface-radius));
 }
 :root [data-slot='alert'] {
@@ -699,6 +740,11 @@
 .sidebar-header {
   --layout-compact-height: var(--layout-header);
   min-height: var(--layout-header);
+}
+
+/* Compact labels depend on the space left by the split and menu controls. */
+.sidebar-header [role='tablist'] {
+  container-type: inline-size;
 }
 
 .session-sidebar .pane-header {

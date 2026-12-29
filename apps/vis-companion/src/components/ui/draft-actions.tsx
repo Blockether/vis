@@ -60,10 +60,10 @@ export function DraftActions({
           aria-label={cancelLabel} title={cancelLabel} onClick={onCancel}>
           <CloseIcon className="size-(--vis-icon-action)" />
         </Button>
-        <div className="flex items-center icon-row">
+        <div className="flex items-center gap-(--layout-icon-gap)">
           {mic}
           <Button nativeClick type="button" variant="ghost" size="icon"
-            className="text-accent-ink" disabled={saving || disabled}
+            className="size-(--vis-touch-target) text-accent-ink" disabled={saving || disabled}
             aria-label={submitLabel} title={submitLabel} onMouseDown={keepKeyboard} onClick={onSave}>
             <CheckIcon className="size-(--vis-icon-action)" />
           </Button>

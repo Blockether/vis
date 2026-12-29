@@ -196,12 +196,12 @@ it('accounts for every component size at both phone widths', () => {
     // Touch rows, fields and targets keep their pointer rules.
     'row-height', 'control-height', 'inline-button-height', 'item-height', 'item-small-height',
     'disclosure-height', 'action-row-height', 'radio-row-height', 'menu-row-height',
-    'model-picker-row-height', 'provider-row-height', 'slider-height', 'composer-min-height',
+    'model-picker-row-height', 'slider-height', 'composer-min-height',
     'textarea-height', 'small-action-size', 'touch-target',
     // Marks, meters and image sizes stay independent of screen width.
     'switch-height', 'switch-small-height', 'choice-mark-size', 'range-thumb-size', 'range-track-size',
     'avatar-small-size', 'avatar-size', 'avatar-large-size', 'toast-meter-size', 'status-mark-size',
-    'focus-width', 'focus-thin-width', 'selection-rail-width', 'diff-add-rail-width',
+    'focus-width', 'focus-thin-width', 'diff-add-rail-width',
     'selection-edge-width', 'file-bar-edge-width',
   ]);
   const dimensions = [...defaults].filter(([key, value]) => value !== 'initial' &&

@@ -189,11 +189,11 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
   });
   const cancel = () => void finish(false);
   const apply = () => void finish(true);
-  const fieldClass = 'block w-full max-h-[60dvh] overflow-y-auto whitespace-pre-wrap break-words bg-input p-(--layout-lg) pr-(--layout-touch) type-composer-copy rhythm-editor outline-none';
+  const fieldClass = 'block min-h-0 w-full max-h-[60dvh] overflow-y-auto overscroll-contain whitespace-pre-wrap break-words bg-input p-(--layout-lg) pr-(--layout-touch) type-composer-copy rhythm-editor outline-none';
   return (
     <Dialog variant="fit" onOpenChange={cancel} className="items-center bg-queue-scrim px-(--layout-md)" paneClassName="max-w-2xl sm:max-w-2xl">
       <dialog open data-shadow="dialog" ref={frame} tabIndex={-1} inert={saving} aria-modal="true" aria-label={paste ? 'Edit paste' : 'Edit queued message'}
-        className="relative w-full border border-dialog-edge bg-panel face-app text-dialog-foreground shadow-float outline-none [@media(max-height:400px)]:overflow-y-auto"
+        className="relative flex min-h-0 w-full flex-col border border-dialog-edge bg-panel face-app text-dialog-foreground shadow-float outline-none"
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
           event.preventDefault();
@@ -203,13 +203,13 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
         onKeyDown={dialogKey}
         onMouseDown={keepKeyboardInside}
       >
-        <div className="absolute right-(--layout-gutter) top-(--layout-gutter) flex text-dialog-hint"><CloseButton className="text-cancel" aria-label="Cancel" onClick={cancel} /></div>
+        <div className="absolute right-(--layout-gutter) top-(--layout-gutter) flex text-dialog-hint"><CloseButton className="edge-end-action text-cancel" aria-label="Cancel" onClick={cancel} /></div>
         {paste ? (
           <textarea ref={inner} aria-label="Paste text" defaultValue={paste.content} spellCheck={false}
-            className={`${fieldClass} h-[240px] resize-none`} />
+            className={`${fieldClass} h-(--layout-queue-paste) resize-none`} />
         ) : (
           <ComposerEditor editorRef={editor} marks={marks} disabled={false} placeholder=""
-            aria-label="Queued message text" className={`${fieldClass} min-h-40`}
+            aria-label="Queued message text" className={`${fieldClass} basis-(--layout-queue-editor) grow`}
             commands={{
               openPaste: (id) => { if (!voice && !busy) setPaste(pastes.get(id)); },
               removePaste: (id) => {
@@ -242,11 +242,13 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
             }}
           />
         )}
-        {!paste && files.filter((file) => !file.reference).map((file) => (
-          <Button key={file.id} variant="ghost" onClick={() => removeFile(file.id)}>{file.filename} ×</Button>
-        ))}
+        {!paste && <div className="flex max-h-[25dvh] flex-col overflow-y-auto">
+          {files.filter((file) => !file.reference).map((file) => (
+            <Button key={file.id} variant="ghost" onClick={() => removeFile(file.id)}>{file.filename} ×</Button>
+          ))}
+        </div>}
         {error && <div role="alert" className="max-h-20 overflow-y-auto px-(--layout-md) type-composer-caption text-warn">{error}</div>}
-        <footer className="flex items-center icon-row border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-(--layout-sm) text-dialog-hint type-composer-caption">
+        <footer className="flex min-h-[calc(var(--vis-touch-target)+var(--layout-pixel))] shrink-0 items-center icon-row border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-(--layout-sm) text-dialog-hint type-composer-caption">
           {!paste && <QueueEditTools client={client} sid={sid} onFiles={addFiles} onText={insert} onError={setError} onBusy={setVoice} />}
           <div className="flex-1" />
           <Button variant="ghost" size="icon" className="text-accent-ink" aria-label={paste ? 'Apply' : 'Save'}

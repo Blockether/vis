@@ -221,6 +221,24 @@ function usePicker({ client, sid, onClose, onPicked, onChoose, onManageProvider,
 
 type PickerView = ReturnType<typeof usePicker>;
 
+/** Search and results share an arrow-key path. Providers and sliders keep their keys. */
+function moveThroughModels(event: ReactKeyboardEvent<HTMLDivElement>) {
+  const { currentTarget, target, key } = event;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const search = currentTarget.querySelector<HTMLInputElement>('input[type=search]');
+  const fromSearch = target === search;
+  if (!fromSearch && !(target instanceof Element && target.matches('.picker-model'))) return;
+  if (key !== 'ArrowDown' && key !== 'ArrowUp' && (fromSearch || (key !== 'Home' && key !== 'End'))) return;
+  const models = [...currentTarget.querySelectorAll<HTMLButtonElement>('.picker-model:enabled')];
+  if (!models.length) return;
+  const at = models.findIndex((model) => model === target);
+  const index = key === 'Home' ? 0 : key === 'End' ? models.length - 1
+    : key === 'ArrowDown' ? Math.min(at + 1, models.length - 1) : fromSearch ? models.length - 1 : at - 1;
+  event.preventDefault();
+  event.stopPropagation();
+  (models[index] ?? search)?.focus();
+}
+
 function AnchoredPicker({ picker, options }: { picker: PickerView; options: Props }) {
   const { onChoose, onClose, onManageProvider, reasoning, knobs } = options;
   const { pref, pick, picking, providers, err, expanded, setExpanded, query, setQuery, at, panel,
@@ -234,7 +252,8 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
     const detail = pickerDetail(provider, blocked).text;
     const label = blocked ? `${provider.label}: ${detail}. Open settings` : provider.label;
     return (
-      <div key={provider.id} className="picker-cell"><ButtonBase
+      <ButtonBase
+        key={provider.id}
         type="button"
         aria-label={label}
         title={label}
@@ -245,14 +264,14 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
           setQuery('');
           setExpanded(provider.id);
         }}
-        className={cn('app-focus-ring picker-provider picker-chosen', blocked && BLOCKED)}
+        className={cn('app-focus-ring picker-provider', blocked && BLOCKED)}
       >
         <ProviderMark provider={provider} />
         <span className="grid min-w-0 max-sm:hidden">
           <span className="truncate emphasis-label">{provider.label}</span>
           <span className="truncate type-caption text-muted">{blocked ? detail : modelCount(provider)}</span>
         </span>
-      </ButtonBase></div>
+      </ButtonBase>
     );
   };
   return (
@@ -262,9 +281,10 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         size="menu"
         label="Model"
         at={at}
+        onKeyDown={moveThroughModels}
         // A fixed height: a switch of provider moves no row. A phone has taller rows, so
         // it needs more.
-        className="h-[min(25rem,70vh)] max-sm:h-[min(27rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
+        className="h-[min(25rem,70dvh)] max-sm:h-[min(27rem,70dvh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
       >
         {/* Above both columns: it searches every provider. */}
         <SearchInput
@@ -300,9 +320,9 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
             )}
           </nav>
 
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div className="picker-results">
             {err && <Alert variant="destructive" className="m-(--layout-md)">{err.text}</Alert>}
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+            <div className="picker-list">
               {providers === null ? (
                 <p className="px-(--layout-gutter) py-(--layout-md) text-muted">Loading models…</p>
               ) : words.length > 0 ? (
@@ -325,7 +345,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
                     ))}
                   </ul>
                 ) : (
-                  <p className="px-(--layout-gutter) py-(--layout-md) text-muted">No model matches “{query.trim()}”.</p>
+                  <p className="px-(--layout-gutter) py-(--layout-md) text-muted [overflow-wrap:anywhere]">No model matches “{query.trim()}”.</p>
                 )
               ) : current ? (
                 <>
@@ -686,11 +706,12 @@ function PanelRow({
       )}
     >
       {mark}
-      <span className="min-w-0 truncate" title={isBlocked ? `${pin}: open settings` : pin}>
-        <Marked text={modelName(model)} needle={query} />
+      <span className="picker-name">
+        <span className="min-w-0 truncate" title={isBlocked ? `${pin}: open settings` : pin}>
+          <Marked text={modelName(model)} needle={query} />
+        </span>
+        {aside && <span className="truncate type-caption text-muted">{aside}</span>}
       </span>
-      <span className="flex-1" />
-      {aside && <span className="shrink-0 type-caption text-muted">{aside}</span>}
       <InputMarks inputs={inputs} className="text-muted" />
     </ButtonBase>
   );

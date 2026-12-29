@@ -8,6 +8,7 @@ import {
   type ButtonHTMLAttributes,
   type CSSProperties,
   type HTMLAttributes,
+  type KeyboardEvent,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -29,7 +30,9 @@ import {
   dropdownMenuLabelVariants,
 } from './dropdown-menu-variants';
 import { Popover, PopoverContent } from './popover';
-import { showOption, useAnchoredLayer } from './use-anchored-layer';
+import { panelLimit, useAnchoredLayer, visibleFrame } from './use-anchored-layer';
+
+const MENU_HEIGHT = 320;
 
 export type DropdownMenuEntry = {
   id: string;
@@ -53,8 +56,30 @@ type DropdownMenuContentProps = HTMLAttributes<HTMLDivElement> & (
   | { size: 'sm'; label: string; at?: never }
 );
 
+/** Only move between commands. Fields and secondary actions keep their own keys. */
+function moveThroughMenu(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const menu = event.currentTarget;
+  const selector = 'button[data-slot="dropdown-menu-item"]:not(:disabled)';
+  if (event.target !== menu && !(event.target instanceof Element && event.target.matches(selector))) return;
+  const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+  if (!step && event.key !== 'Home' && event.key !== 'End') return;
+  const rows = [...menu.querySelectorAll<HTMLButtonElement>(selector)];
+  if (!rows.length) return;
+  const at = rows.indexOf(document.activeElement as HTMLButtonElement);
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1
+    : at < 0 ? step > 0 ? 0 : rows.length - 1 : (at + step + rows.length) % rows.length;
+  event.preventDefault();
+  event.stopPropagation();
+  rows[next].focus();
+}
+
 export const DropdownMenuContent = forwardRef<HTMLDivElement, DropdownMenuContentProps>(
-  function DropdownMenuContent({ size = 'default', at, label, className, children, ...props }, ref) {
+  function DropdownMenuContent({ size = 'default', at, label, className, children, onKeyDown, ...props }, ref) {
+    const handleKey = (event: KeyboardEvent<HTMLDivElement>) => {
+      onKeyDown?.(event);
+      moveThroughMenu(event);
+    };
     if (size === 'sm') {
       return (
         <div
@@ -62,6 +87,7 @@ export const DropdownMenuContent = forwardRef<HTMLDivElement, DropdownMenuConten
           ref={ref}
           data-slot="dropdown-menu-content"
           role="menu"
+          onKeyDown={handleKey}
           aria-label={label}
           className={cn(dropdownMenuContentVariants({ size }), className)}
         >
@@ -74,6 +100,7 @@ export const DropdownMenuContent = forwardRef<HTMLDivElement, DropdownMenuConten
         {...props}
         ref={ref}
         data-slot="dropdown-menu-content"
+        onKeyDown={handleKey}
         size="menu"
         label={label}
         at={at ?? null}
@@ -116,15 +143,6 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
           else onDismiss();
           return;
         }
-        const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-        const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-        if (rows.length === 0) return;
-        const at = rows.indexOf(document.activeElement as HTMLButtonElement);
-        const next = step ? (at < 0 ? step > 0 ? 0 : rows.length - 1 : (at + step + rows.length) % rows.length) : event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : -1;
-        if (next < 0) return;
-        event.preventDefault();
-        event.stopPropagation();
-        showOption(event.currentTarget, rows[next]);
       }}
     >
       {onBack && <DropdownMenuBack menuItem onSelect={onBack} />}
@@ -172,7 +190,8 @@ function DropdownSub({ level, ...props }: Omit<Parameters<typeof DropdownPanel>[
     if (!node) return;
     const place = () => {
       const box = level.trigger.getBoundingClientRect();
-      const { innerWidth, innerHeight } = window;
+      const frame = visibleFrame(node.parentElement!.getBoundingClientRect());
+      const innerWidth = frame.width;
       const margin = EDGE_MARGIN;
       const width = node.offsetWidth;
       const roomRight = innerWidth - margin - box.right;
@@ -180,13 +199,23 @@ function DropdownSub({ level, ...props }: Omit<Parameters<typeof DropdownPanel>[
       const beside = roomRight >= width + 4 || roomLeft >= width + 4;
       const left = beside ? roomRight >= width + 4 ? box.right + 4 : box.left - width - 4 : box.left;
       node.style.left = `${Math.max(margin, Math.min(left, innerWidth - width - margin))}px`;
-      node.style.maxHeight = `${Math.max(0, innerHeight - 2 * margin)}px`;
-      node.style.top = `${Math.max(margin, Math.min(box.top, innerHeight - node.offsetHeight - margin))}px`;
+      node.style.maxHeight = `${panelLimit(frame.height, MENU_HEIGHT)}px`;
+      node.style.top = `${Math.max(frame.top + margin, Math.min(box.top, frame.bottom - node.offsetHeight - margin))}px`;
     };
     place();
     (node.querySelector<HTMLButtonElement>('[data-node-id]:not(:disabled)') ?? node).focus({ preventScroll: true });
     window.addEventListener('resize', place);
-    return () => window.removeEventListener('resize', place);
+    const viewport = window.visualViewport;
+    viewport?.addEventListener('resize', place);
+    viewport?.addEventListener('scroll', place);
+    const parent = level.trigger.closest('[role=menu]');
+    parent?.addEventListener('scroll', place);
+    return () => {
+      window.removeEventListener('resize', place);
+      viewport?.removeEventListener('resize', place);
+      viewport?.removeEventListener('scroll', place);
+      parent?.removeEventListener('scroll', place);
+    };
   }, [level.trigger]);
   return <DropdownPanel {...props} label={level.item.label} items={level.item.children ?? []} panelRef={panel} style={{}} />;
 }
@@ -250,7 +279,7 @@ function DropdownMenuWithItems({
     layerRef: layer,
     panelRef: panel,
     triggerRef: trigger,
-    maxHeight: 320,
+    maxHeight: MENU_HEIGHT,
     isTriggerWide: false,
     align,
     onOpen: (menu) => (menu.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? menu).focus({ preventScroll: true }),
@@ -281,7 +310,8 @@ function DropdownMenuWithItems({
         variant={variant}
         size={icon || variant === 'band' ? 'icon' : undefined}
         pressEffect="none"
-        className={cn('inline-flex min-w-0 max-w-full items-center gap-(--layout-gap) align-middle', !icon && variant === 'outline' && dropdownTrigger, className)}
+        className={cn('inline-flex min-w-0 max-w-full items-center gap-(--layout-gap) align-middle',
+          !icon && variant === 'outline' && [dropdownTrigger, 'min-h-(--layout-picker-height)'], className)}
         aria-haspopup="menu"
         aria-controls={isOpen ? menuId : undefined}
         aria-expanded={isOpen}

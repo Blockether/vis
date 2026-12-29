@@ -1,9 +1,11 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { designLabel, type ComposerPaste } from '../lib/paste';
 import { useSafeBottomStyle } from '../lib/viewport';
 import { ButtonBase } from './ui/button';
 import { DraftActions } from './ui/draft-actions';
+import { useDialogFocus } from './ui/use-dialog-focus';
+import { useEdgeBack } from '../lib/edge-back';
 
 export function PasteEditor({
   paste,
@@ -27,11 +29,22 @@ export function PasteEditor({
   const save = () => {
     if (!voiceBusy) onSave(draft);
   };
+  const frame = useRef<HTMLDialogElement>(null);
+  const { pane } = useEdgeBack(onDismiss, { isLayer: true });
+  const dialogKey = useDialogFocus(frame, onDismiss, (event) => {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      save();
+    }
+  });
+  // Capture the opener before moving focus to the textarea.
+  useLayoutEffect(() => field.current?.focus({ preventScroll: true }), []);
 
   // This overlay lives inside SessionScreen's positioned root, so it follows
   // the app shell without creating its own fixed WebKit layer.
   return (
     <div
+      ref={pane}
       className="absolute inset-0 z-50 flex h-full items-stretch justify-center p-0 pl-(--layout-safe-left) pr-(--layout-safe-right) transition-opacity duration-(--vis-panel-duration) starting:opacity-0 motion-reduce:transition-none sm:items-center sm:p-(--layout-xl)"
     >
       <ButtonBase
@@ -41,26 +54,17 @@ export function PasteEditor({
         className="absolute inset-0"
         onClick={onDismiss}
       />
-      <dialog open data-shadow="dialog"
-        className="relative flex h-full w-full max-w-3xl flex-col overflow-hidden border-dialog-edge bg-panel pt-(--layout-safe-top) sm:pt-0 pb-layout-bottom transition-[opacity,transform,translate,scale,rotate] duration-(--vis-panel-duration) starting:translate-y-6 starting:opacity-0 motion-reduce:transition-none sm:h-[70%] sm:max-h-[calc(100%-2rem)] sm:border sm:shadow-float sm:starting:translate-y-2"
+      <dialog open data-shadow="dialog" ref={frame} tabIndex={-1}
+        className="relative flex h-full min-h-0 w-full max-w-3xl flex-col overflow-hidden border-dialog-edge bg-panel pt-(--layout-safe-top) sm:pt-0 pb-layout-bottom outline-none transition-[opacity,transform,translate,scale,rotate] duration-(--vis-panel-duration) starting:translate-y-6 starting:opacity-0 motion-reduce:transition-none sm:max-h-(--layout-dialog-height) sm:border sm:shadow-float sm:starting:translate-y-2"
         aria-modal="true"
         aria-label={design ?? 'Edit paste'}
         style={safeBottomStyle}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            onDismiss();
-          } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            save();
-          }
+          if (event.keyCode !== 229) dialogKey(event);
         }}
       >
         <textarea
           ref={field}
-          autoFocus
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           spellCheck={false}

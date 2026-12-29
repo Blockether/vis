@@ -59,6 +59,15 @@ it('starts no text selection, and still takes the keyboard', () => {
   expect(slider).toHaveFocus();
 });
 
+it('does not commit a vertical swipe over a level', () => {
+  const { slider, onPick } = open();
+  fireEvent.pointerDown(slider, { clientX: 18, clientY: 72, button: 0, pointerType: 'touch' });
+  fireEvent.pointerMove(slider, { clientX: 22, clientY: 42, pointerType: 'touch' });
+  fireEvent.pointerUp(slider, { clientX: 22, clientY: 12, pointerType: 'touch' });
+  expect(onPick).not.toHaveBeenCalled();
+  expect(slider).toHaveAttribute('aria-valuetext', 'balanced');
+});
+
 it('takes a short pull of the edge as one step', () => {
   const { slider, onPick } = open();
   fireEvent.pointerDown(slider, { clientX: 133, button: 0, pointerId: 1 });

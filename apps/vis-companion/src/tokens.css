@@ -167,6 +167,10 @@
     --vis-radio-row-height: --spacing(9);
     --vis-digest-tab-height: initial;
     --vis-window-bar-height: initial;
+    --vis-dialog-height: initial;
+    --vis-queue-editor-height: initial;
+    --vis-queue-paste-height: initial;
+    --vis-calendar-day-height: initial;
     --vis-menu-action-height: initial;
     --vis-alert-height: initial;
     --vis-toast-meter-size: --spacing(1);
@@ -187,7 +191,8 @@
     --vis-model-picker-row-height: --spacing(10);
     --vis-model-picker-inset: initial;
     --vis-model-picker-gap: initial;
-    --vis-provider-row-height: --spacing(12);
+    --vis-provider-row-height: initial;
+    --vis-provider-selected-background: initial;
     --vis-slider-height: --spacing(9);
 
     /* === Composer === */
@@ -202,7 +207,6 @@
     /* === Emphasis and depth === */
     --vis-focus-width: 2px;
     --vis-focus-thin-width: 1px;
-    --vis-selection-rail-width: 4px;
     --vis-diff-add-rail-width: 4px;
     --vis-selection-edge-width: 2px;
     --vis-file-bar-edge-width: 1px;
