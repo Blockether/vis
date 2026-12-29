@@ -34,15 +34,18 @@ async function checkFileTabs(page, device) {
           right: end - cross.right + cross.width * 6 / 24,
           centre: (cross.left + cross.right - field.left - field.right) / 2,
           gap: end - field.right,
+          // Reported: a pale line stood between a cross and the next tab.
+          seam: (item.nextElementSibling?.getBoundingClientRect().left ?? tab.right) - field.right,
           target: field.width,
           isSwapped: paint.color === fill && paint.backgroundColor === name.color,
         };
       }));
     assert.equal(tabs.length, 3);
-    for (const { left, right, centre, gap, target, isSwapped } of tabs) {
+    for (const { left, right, centre, gap, seam, target, isSwapped } of tabs) {
+      assert.ok(Math.abs(seam) < 0.1, `${device}/file tab ${tokens}: ${seam}px between two tabs`);
       assert.ok(Math.abs(centre) < 0.1 && Math.abs(gap) < 0.1, `${device}/file tab ${tokens}: cross off centre by ${centre}, gap ${gap}`);
       assert.ok(isSwapped, `${device}/file tab ${tokens}: colours of the cross`);
-      if (device === 'desktop') assert.ok(Math.abs(left - right) < 0.1, `${device}/file tab ${tokens}: left ${left}, right ${right}`);
+      if (device.endsWith('desktop')) assert.ok(Math.abs(left - right) < 0.1, `${device}/file tab ${tokens}: left ${left}, right ${right}`);
       else assert.ok(target >= 36, `${device}/file tab ${tokens}: close target ${target}`);
     }
     await style.evaluate((node) => node.remove());
@@ -76,6 +79,12 @@ try {
       assert.deepEqual(errors, [], `${device}/${state}: ${errors.join(', ')}`);
     };
     await checkFileTabs(page, device);
+    if (device === 'desktop') {
+      // Reported: a narrow window with a mouse got the wide cross of a finger.
+      await page.setViewportSize({ width: 600, height: 900 });
+      await checkFileTabs(page, 'narrow desktop');
+      await page.setViewportSize(options.viewport);
+    }
     const expected = 16;
     // Text is 16px of ink in a taller line, so rounding moves a gap by one pixel at most.
     const slack = 1;

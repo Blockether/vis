@@ -287,10 +287,9 @@ describe("FilePanel", () => {
     expect(body).toHaveClass("face-code", "type-trace-detail");
     expect(body).not.toHaveClass("face-app", "type-badge");
     expect(document.querySelector('[data-line="2"] > span')).not.toHaveClass("border-r");
-    // User report: a darker pixel stood where the rules of the tabs cross the lines of the bar.
     expect(tabs[0]).toHaveClass("bg-accent");
-    expect(tabs[0].parentElement).toHaveClass("border-edge-strong");
-    expect(tabs[1].parentElement).toHaveClass("border-edge-strong");
+    // User report: a pale line stood between two tabs. The field of the cross ends a tab.
+    for (const tab of tabs) expect(tab.parentElement!.className).not.toMatch(/(^| )border/);
   });
 
   it("chooses and closes tabs, and opens the file in the editor", async () => {
@@ -318,7 +317,7 @@ describe("FilePanel", () => {
     const active = screen.getByRole("button", { name: "Close app.ts" });
     const inactive = screen.getByRole("button", { name: "Close NOTES.md" });
     for (const close of [active, inactive]) {
-      expect(close).toHaveClass("w-9", "mouse:w-auto", "px-tab-cross", "justify-center");
+      expect(close).toHaveClass("w-9", "pointer-fine:w-auto", "px-tab-cross", "justify-center");
       expect(close).not.toHaveClass("mouse:opacity-0");
       expect(close.previousElementSibling).not.toHaveAttribute("data-close-rule");
     }

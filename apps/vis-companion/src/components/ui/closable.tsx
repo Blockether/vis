@@ -13,7 +13,7 @@ type Action = ButtonHTMLAttributes<HTMLButtonElement> & { nativeClick?: boolean 
 const box = cva('', {
   variants: {
     face: {
-      tab: 'flex max-w-48 shrink-0 items-stretch border-r border-edge-strong text-dialog-hint',
+      tab: 'flex max-w-48 shrink-0 items-stretch text-dialog-hint',
       chip: inlineChip({ editing: true, split: true }),
     },
     selected: { true: '', false: '' },
@@ -36,7 +36,7 @@ const name = cva('items-center gap-(--layout-xs)', {
 const cross = cva('group/close shrink-0 items-center justify-center', {
   variants: {
     face: {
-      tab: 'flex w-9 mouse:w-auto px-tab-cross focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge',
+      tab: 'flex w-9 pointer-fine:w-auto px-tab-cross focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge',
       chip: 'inline-flex h-4 w-6 mouse:w-(--layout-lg) hover:opacity-(--vis-hover-opacity)',
     },
     selected: { true: '', false: '' },
