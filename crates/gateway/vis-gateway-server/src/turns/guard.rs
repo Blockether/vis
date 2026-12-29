@@ -14,7 +14,9 @@ use vis_engine::driver::{CallRequest, InputObserver, Provider, ProviderFrame, Pr
 use vis_engine::provider_failure::Failure;
 use vis_gateway_core::Gateway;
 use vis_gateway_core::secrets::{Origin, SecretRow, Secrets};
-use vis_llm_providers::canonical::{CanonicalRequest, Check, Content, StreamEvent, StreamFailure};
+use vis_llm_providers::canonical::{
+    CanonicalRequest, Check, Content, FailureCode, StreamEvent, StreamFailure,
+};
 use vis_llm_providers::ports::BoxFuture;
 
 /// A provider whose requests are masked with the secrets of one session.
@@ -104,7 +106,7 @@ fn while_current<T>(sid: &str, epoch: u64, work: impl FnOnce() -> T) -> Option<T
 
 fn project_changed() -> StreamFailure {
     StreamFailure {
-        code: Some("project-changed".into()),
+        code: Some(FailureCode::ProjectChanged.into()),
         message: "The project changed while the model request was running.".into(),
         status: None,
         reached_output: false,
@@ -240,7 +242,7 @@ async fn mask(gw: &Arc<Gateway>, sid: &str, call: &mut CallRequest) -> Result<u6
 
 fn unreadable() -> StreamFailure {
     StreamFailure {
-        code: Some("secrets-unavailable".into()),
+        code: Some(FailureCode::SecretsUnavailable.into()),
         message: "Cannot read the stored secrets, so the request was not sent.".into(),
         status: None,
         reached_output: false,
@@ -463,7 +465,7 @@ mod tests {
         let call = call_with(CanonicalRequest::default());
         let provider = guarded(Arc::new(Closed), Arc::downgrade(&gateway), "sid", 0);
         let refusal = provider.request(call).await.err().unwrap();
-        assert_eq!(refusal.code.as_deref(), Some("secrets-unavailable"));
+        assert_eq!(refusal.known(), Some(FailureCode::SecretsUnavailable));
     }
 
     use super::*;

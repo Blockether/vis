@@ -6,7 +6,7 @@ use vis_contract::{
     failure::{Category, ProviderFailure},
 };
 use vis_llm_providers::{
-    canonical::{ModelFallback, Route, StreamFailure, Usage},
+    canonical::{FailureCode, ModelFallback, Route, StreamFailure, Usage},
     error::{self, Classification, Evidence, FilterEvidence},
 };
 
@@ -56,9 +56,9 @@ impl Failure {
         use Category::*;
         let c = &self.classification;
         let filter = c.filter.as_ref();
-        let code = self.stream.code.as_deref();
+        let code = self.stream.known();
         let (kind, title, next_step) = match c.category {
-            Auth if code == Some("reauthentication_required") => (
+            Auth if code == Some(FailureCode::ReauthenticationRequired) => (
                 "auth",
                 "Sign-in required",
                 "Open Providers, select Connect, and sign in before you retry.",
@@ -140,7 +140,7 @@ impl Failure {
             StreamInterrupted if error::watchdog_reason(code).is_some() => (
                 "stream-timeout",
                 "Stream went quiet — Vis timed out",
-                if code == Some("stream_semantic_timeout") {
+                if code == Some(FailureCode::StreamSemanticTimeout) {
                     "Retry explicitly. If long reasoning turns keep tripping the watchdog, raise `semantic-timeout-ms` or set it to `nil`."
                 } else {
                     "Retry explicitly. If the transport is expected to stay silent this long, raise `idle-timeout-ms`."
@@ -148,14 +148,14 @@ impl Failure {
             ),
             StreamInterrupted => (
                 "stream-interrupted",
-                if code == Some("stream_truncated") {
+                if code == Some(FailureCode::StreamTruncated) {
                     "Provider connection ended early"
                 } else {
                     "Provider stream interrupted"
                 },
                 "Review the last output, then Continue. If it repeats, switch provider/model.",
             ),
-            InvalidRequest if code == Some("schema_enforcement_failed") => (
+            InvalidRequest if code == Some(FailureCode::SchemaEnforcementFailed) => (
                 "invalid-request",
                 "Claude could not match the requested schema",
                 "Retry the same request. If it fails again, simplify the schema.",

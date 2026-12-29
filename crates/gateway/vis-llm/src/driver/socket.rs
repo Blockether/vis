@@ -12,7 +12,6 @@ const MAX_DISABLED: usize = 256;
 const SOCKET_AGE: u64 = 3_300_000;
 /// WebSocket retries before the session switches to HTTP, as Codex `stream_max_retries`.
 const SOCKET_RETRIES: u32 = 5;
-const TOO_LARGE: &str = "websocket_message_too_large";
 
 struct OpenSocket(SocketLease);
 impl Drop for OpenSocket {
@@ -247,7 +246,7 @@ impl ModelDriver {
                 reached_output: reached,
                 ..Evidence::default()
             },
-            "stream_truncated",
+            FailureCode::StreamTruncated,
         )
     }
 
@@ -287,7 +286,7 @@ impl ModelDriver {
         session: &str,
     ) -> Option<Option<Result<FinalResponse, Failed>>> {
         // As in Codex: a request too large for the WebSocket goes to HTTP at once.
-        if error.failure.code.as_deref() == Some(TOO_LARGE) {
+        if error.failure.known() == Some(FailureCode::WebsocketMessageTooLarge) {
             self.0.sockets.lock().disable(session);
             return Some(None);
         }
@@ -340,7 +339,7 @@ impl ModelDriver {
                         message: "Provider refused the WebSocket upgrade.",
                         ..Evidence::default()
                     },
-                    "websocket_upgrade",
+                    FailureCode::WebsocketUpgrade,
                 );
                 // A wait longer than the retry budget is the router's decision.
                 if failed
@@ -461,7 +460,7 @@ impl ModelDriver {
                 message: "The request is too large for the provider WebSocket.",
                 ..Evidence::default()
             },
-            TOO_LARGE,
+            FailureCode::WebsocketMessageTooLarge,
         )
     }
 }

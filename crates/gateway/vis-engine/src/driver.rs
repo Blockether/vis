@@ -44,8 +44,8 @@ use vis_contract::{
 };
 use vis_llm_providers::{
     canonical::{
-        CacheTtl, CanonicalRequest, Content, FinalResponse, FinishReason, Message, MessageKind,
-        Role, Route, StreamEvent, StreamFailure, ToolCall,
+        CacheTtl, CanonicalRequest, Content, FailureCode, FinalResponse, FinishReason, Message,
+        MessageKind, Role, Route, StreamEvent, StreamFailure, ToolCall,
     },
     ports::BoxFuture,
 };
@@ -1032,7 +1032,7 @@ impl<P: Policy> Driver<'_, P> {
                             }
                             None => {
                                 break Failure::from_stream(StreamFailure {
-                                code: Some("stream_truncated".into()),
+                                code: Some(FailureCode::StreamTruncated.into()),
                                 message: "The provider stream ended before the reply was complete."
                                     .into(),
                                 status: None,
@@ -1101,7 +1101,7 @@ impl<P: Policy> Driver<'_, P> {
         };
         // Failed input is not a receipt. Rebuild the boundary on the next attempt.
         step.clear_context_input();
-        let kind = if failure.stream.code.as_deref() == Some("reauthentication_required") {
+        let kind = if failure.stream.known() == Some(FailureCode::ReauthenticationRequired) {
             "provider/reauthentication-required"
         } else {
             "provider/failure"

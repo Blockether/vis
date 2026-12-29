@@ -43,8 +43,8 @@ use vis_engine::{
 };
 use vis_llm_providers::{
     canonical::{
-        CacheTtl, CanonicalRequest, Content, ExactInputCount, FinalResponse, FinishReason, Route,
-        StreamEvent, StreamFailure, TerminalKind,
+        CacheTtl, CanonicalRequest, Code, Content, ExactInputCount, FailureCode, FinalResponse,
+        FinishReason, Route, StreamEvent, StreamFailure, TerminalKind,
     },
     catalog::{self, Catalog, Modality, Model},
     codec::{ProviderFacts, StreamCodec, chat, cloud_code, gemini, messages, responses},
@@ -59,7 +59,6 @@ use vis_llm_providers::{
 };
 
 /// The error type of a chosen model that no turn can run, as providers name it.
-const UNKNOWN_MODEL: &str = "model_not_found";
 const BACKOFF: [u64; 6] = [1000, 2000, 4000, 8000, 15000, 15000];
 /// Waits for a new credential to reach the whole provider.
 const AUTH_DELAYS: [u64; 4] = [0, 2400, 3600, 4800];
@@ -786,7 +785,7 @@ impl Slot {
         if self.silent {
             return;
         }
-        let code = failed.failure.code.as_deref();
+        let code = failed.failure.known();
         let reason = vis_llm_providers::error::watchdog_reason(code)
             .map_or_else(|| failed.class.category.wire(), |reason| reason);
         self.emit(ProviderFrame::Retry(Box::new(Retry {
@@ -972,13 +971,13 @@ impl Failed {
         }
     }
 
-    fn from_evidence(e: Evidence<'_>, code: &str, clock: &dyn ClockPort) -> Self {
+    fn from_evidence(e: Evidence<'_>, code: FailureCode, clock: &dyn ClockPort) -> Self {
         let class = classify(&e, clock.wall_ms());
         let refusal: Refusal<'_> = foreign::read(e.body).unwrap_or_default();
         let message = refusal.error.message.or(refusal.message);
         let message = message.as_deref().unwrap_or(e.message);
         let failure = StreamFailure {
-            code: Some(e.error_type.unwrap_or(code).into()),
+            code: Some(e.error_type.map_or(Code::Known(code), Into::into)),
             message: message.chars().take(4000).collect(),
             status: e.status,
             reached_output: e.reached_output,
@@ -1242,35 +1241,35 @@ impl ModelDriver {
         let (kind, code, label, millis, detail) = match phase {
             Expired::Headers => (
                 FailureKind::Connect,
-                "stream_ttft_timeout",
+                FailureCode::StreamTtftTimeout,
                 "Stream TTFT timeout",
                 limits.headers,
                 " with no response headers",
             ),
             Expired::FirstByte => (
                 FailureKind::Watchdog,
-                "stream_first_byte_timeout",
+                FailureCode::StreamFirstByteTimeout,
                 "Stream first-byte timeout",
                 deadline(0, limits.first_byte).min(deadline(0, limits.idle)),
                 " with no stream bytes",
             ),
             Expired::Idle => (
                 FailureKind::Watchdog,
-                "stream_idle_timeout",
+                FailureCode::StreamIdleTimeout,
                 "Stream idle timeout",
                 limits.idle,
                 " with no bytes",
             ),
             Expired::Semantic => (
                 FailureKind::Watchdog,
-                "stream_semantic_timeout",
+                FailureCode::StreamSemanticTimeout,
                 "Stream semantic timeout",
                 limits.semantic,
                 " without model/progress event",
             ),
             Expired::Total => (
                 FailureKind::TotalTimeout,
-                "request_timeout",
+                FailureCode::RequestTimeout,
                 "Provider request timed out",
                 limits.wall,
                 "",
@@ -1354,10 +1353,10 @@ impl ModelDriver {
             Err(self.failed(
                 Evidence {
                     message: &message,
-                    error_type: Some(UNKNOWN_MODEL),
+                    error_type: Some(FailureCode::ModelNotFound.wire()),
                     ..Evidence::default()
                 },
-                UNKNOWN_MODEL,
+                FailureCode::ModelNotFound,
             ))
         })
     }
@@ -1457,7 +1456,7 @@ impl ModelDriver {
                     message,
                     ..Evidence::default()
                 },
-                "budget_exhausted",
+                FailureCode::BudgetExhausted,
             ));
         }
         let chosen = pin.as_ref().filter(|_| chosen(call).is_some());
@@ -1590,8 +1589,8 @@ impl ModelDriver {
             }
             // A route that sent nothing keeps the evidence of a real failure.
             let sent = !matches!(
-                failed.failure.code.as_deref(),
-                Some("rate-limited" | "provider-unavailable")
+                failed.failure.known(),
+                Some(FailureCode::RateLimited | FailureCode::ProviderUnavailable)
             );
             if sent {
                 pending = Some((pick, self.now().saturating_sub(start)));
@@ -1607,7 +1606,7 @@ impl ModelDriver {
                     message: "No provider route is available.",
                     ..Evidence::default()
                 },
-                "unroutable",
+                FailureCode::Unroutable,
             )
         }))
     }
@@ -1680,7 +1679,7 @@ impl ModelDriver {
                     message: CredentialError::REAUTHENTICATION_MESSAGE,
                     ..Evidence::default()
                 },
-                "reauthentication_required",
+                FailureCode::ReauthenticationRequired,
             )),
             Ok(Err(CredentialError::Missing)) => Err(self.failed(
                 Evidence {
@@ -1689,7 +1688,7 @@ impl ModelDriver {
                     message: "The provider has no usable credential.",
                     ..Evidence::default()
                 },
-                "auth",
+                FailureCode::Auth,
             )),
             _ => Err(self.failed(
                 Evidence {
@@ -1697,7 +1696,7 @@ impl ModelDriver {
                     message: "Cannot resolve the provider credential.",
                     ..Evidence::default()
                 },
-                "transport",
+                FailureCode::Transport,
             )),
         }
     }
@@ -2040,7 +2039,7 @@ impl ModelDriver {
             if !retryable || features.retry == Some(false) {
                 return give_up(failed);
             }
-            let code = failed.failure.code.as_deref();
+            let code = failed.failure.known();
             let watchdog = vis_llm_providers::error::watchdog_reason(code).is_some();
             let delays = &self.0.retry.delays_ms[..];
             // A silent or broken stream costs more time than a refusal: ask fewer times, and
@@ -2054,7 +2053,7 @@ impl ModelDriver {
             } else if !has_standby || failed.failure.reached_output {
                 STREAM_RETRIES
             } else {
-                usize::from(watchdog && code != Some("stream_ttft_timeout"))
+                usize::from(watchdog && code != Some(FailureCode::StreamTtftTimeout))
             };
             let ladder = delays.get(..tries).unwrap_or(delays);
             let Some(delay) =
@@ -2083,7 +2082,7 @@ impl ModelDriver {
                 message: "Provider unavailable",
                 ..Evidence::default()
             },
-            "provider-unavailable",
+            FailureCode::ProviderUnavailable,
         )
     }
 
@@ -2150,7 +2149,7 @@ impl ModelDriver {
         spend.1 += cost;
     }
 
-    fn failed(&self, evidence: Evidence<'_>, code: &str) -> Failed {
+    fn failed(&self, evidence: Evidence<'_>, code: FailureCode) -> Failed {
         Failed::from_evidence(evidence, code, &*self.0.clock)
     }
 }
@@ -2203,7 +2202,7 @@ impl ModelDriver {
                     make(
                         Some(FailureKind::MetadataUnavailable),
                         "Cloud Code has no project.",
-                        "model-unavailable",
+                        FailureCode::ModelUnavailable,
                         false,
                     )
                 })?;
@@ -2221,7 +2220,7 @@ impl ModelDriver {
             return Err(make(
                 Some(FailureKind::MetadataUnavailable),
                 "An empty thread turn requires pause_turn; a paused turn requires empty input.",
-                "invalid-thread-input",
+                FailureCode::InvalidThreadInput,
                 false,
             ));
         }
@@ -2337,7 +2336,7 @@ impl ModelDriver {
                 make(
                     Some(FailureKind::TransportDrop),
                     "Provider connection dropped.",
-                    "transport_drop",
+                    FailureCode::TransportDrop,
                     false,
                 )
             })?;
@@ -2374,7 +2373,7 @@ impl ModelDriver {
                     error_type: error.code.as_deref().or(error.kind.as_deref()),
                     ..Evidence::default()
                 },
-                "provider_http",
+                FailureCode::ProviderHttp,
             ));
         }
         let content_type = headers
@@ -2434,7 +2433,7 @@ impl ModelDriver {
                 Ok(Some(Err(_))) => {
                     return Err(failure(
                         Some(FailureKind::Truncated),
-                        "stream_truncated",
+                        FailureCode::StreamTruncated,
                         "Provider connection dropped during the response.",
                         reached,
                     ));
@@ -2456,7 +2455,7 @@ impl ModelDriver {
                             }
                             return Err(failure(
                                 Some(FailureKind::Truncated),
-                                "stream_truncated",
+                                FailureCode::StreamTruncated,
                                 "Provider stream does not use valid SSE framing.",
                                 reached,
                             ));
@@ -2467,7 +2466,7 @@ impl ModelDriver {
                         {
                             return Err(failure(
                                 None,
-                                "response_limit",
+                                FailureCode::ResponseLimit,
                                 "Provider response is too large.",
                                 reached,
                             ));
@@ -2484,7 +2483,7 @@ impl ModelDriver {
                         events.extend(reply.ok_or_else(|| {
                             failure(
                                 Some(FailureKind::Truncated),
-                                "stream_truncated",
+                                FailureCode::StreamTruncated,
                                 "Provider response does not use valid JSON.",
                                 reached,
                             )
@@ -2536,7 +2535,7 @@ impl ModelDriver {
                     reached_output: *reached || failure.reached_output,
                     ..Evidence::from(failure)
                 };
-                return Err(self.failed(evidence, "provider_stream"));
+                return Err(self.failed(evidence, FailureCode::ProviderStream));
             }
             StreamEvent::TextDelta { text, .. } => *reached |= !text.is_empty(),
             StreamEvent::ToolCallDelta { arguments, .. } => *reached |= !arguments.is_empty(),
@@ -2598,22 +2597,24 @@ impl ModelDriver {
                     reached_output: reached,
                     ..Evidence::default()
                 },
-                "stream_truncated",
+                FailureCode::StreamTruncated,
             )));
         }
-        if anthropic && let Some(code) = reply.continuation.raw_finish_reason.as_deref() {
-            let stop = match code {
-                "model_context_window_exceeded" => Some((
+        if anthropic && let Some(reason) = reply.continuation.raw_finish_reason.as_deref() {
+            let stop = match FailureCode::from_wire(reason) {
+                Some(code @ FailureCode::ModelContextWindowExceeded) => Some((
+                    code,
                     FailureKind::ContextOverflow,
                     "Claude reached its context window.",
                 )),
-                "schema_enforcement_failed" => Some((
+                Some(code @ FailureCode::SchemaEnforcementFailed) => Some((
+                    code,
                     FailureKind::SchemaEnforcementFailed,
                     "Claude could not satisfy the requested schema.",
                 )),
                 _ => None,
             };
-            if let Some((kind, message)) = stop {
+            if let Some((code, kind, message)) = stop {
                 return Err(recover(self.failed(
                     Evidence {
                         kind: Some(kind),
@@ -2653,7 +2654,7 @@ impl ModelDriver {
                     reached_output: reached,
                     ..Evidence::default()
                 },
-                "provider_finish_reason",
+                FailureCode::ProviderFinishReason,
             )));
         }
         if matches!(
@@ -2669,7 +2670,7 @@ impl ModelDriver {
                     reached_output: reached,
                     ..Evidence::default()
                 },
-                "refusal",
+                FailureCode::Refusal,
             );
             failure.thread_refusal = reply.finish == Some(FinishReason::Refusal);
             return Err(recover(failure));
@@ -3058,7 +3059,7 @@ mod duplicate_tests {
             text, "hi",
             "the delta decoded before the bad frame must arrive"
         );
-        assert_eq!(failure.stream.code.as_deref(), Some("stream_truncated"));
+        assert_eq!(failure.stream.known(), Some(FailureCode::StreamTruncated));
         assert!(failure.stream.reached_output);
         assert_eq!((http.0.load(Ordering::SeqCst), retries), (4, 3));
     }

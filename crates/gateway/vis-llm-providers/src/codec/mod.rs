@@ -790,7 +790,7 @@ impl Output {
             b.overflow = true;
             events.push(StreamEvent::Error {
                 failure: StreamFailure {
-                    code: Some("tool_arguments_too_large".into()),
+                    code: Some(FailureCode::ToolArgumentsTooLarge.into()),
                     message: format!(
                         "Tool arguments are larger than the {} byte stream limit.",
                         crate::sse::MAX_EVENT_BYTES
@@ -939,7 +939,7 @@ impl Output {
         let message = fault.message.as_deref();
         events.push(StreamEvent::Error {
             failure: StreamFailure {
-                code: code.map(str::to_owned),
+                code: code.map(Into::into),
                 message: message.unwrap_or("Provider stream failed.").into(),
                 status,
                 reached_output: self.reached_output,
@@ -954,7 +954,7 @@ impl Output {
         self.data.continuation.terminal_kind = Some(TerminalKind::Truncated);
         vec![StreamEvent::Error {
             failure: StreamFailure {
-                code: Some("stream_truncated".into()),
+                code: Some(FailureCode::StreamTruncated.into()),
                 message: "Provider stream ended without a terminal event.".into(),
                 status: None,
                 reached_output: self.reached_output,

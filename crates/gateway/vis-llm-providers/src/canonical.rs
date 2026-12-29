@@ -768,12 +768,96 @@ pub struct FinalResponse {
     pub continuation: ContinuationFacts,
 }
 
+vis_contract::vocabulary! {
+    /// Why a model request failed, for each reason that Vis itself knows.
+    FailureCode {
+        SchemaEnforcementFailed => "schema_enforcement_failed",
+        ModelContextWindowExceeded => "model_context_window_exceeded",
+        ContextLengthExceeded => "context_length_exceeded",
+        ContextOverflow => "context-overflow",
+        Refusal => "refusal",
+        ContentFilter => "content_filter",
+        ContentFiltered => "content_filtered",
+        StreamTruncated => "stream_truncated",
+        StreamIncomplete => "stream_incomplete",
+        StreamTtftTimeout => "stream_ttft_timeout",
+        StreamFirstByteTimeout => "stream_first_byte_timeout",
+        StreamIdleTimeout => "stream_idle_timeout",
+        StreamSemanticTimeout => "stream_semantic_timeout",
+        RequestTimeout => "request_timeout",
+        ConnectTimeout => "connect_timeout",
+        TransportDrop => "transport_drop",
+        Transport => "transport",
+        WebsocketUpgrade => "websocket_upgrade",
+        WebsocketMessageTooLarge => "websocket_message_too_large",
+        ResponseLimit => "response_limit",
+        ToolArgumentsTooLarge => "tool_arguments_too_large",
+        ProviderHttp => "provider_http",
+        ProviderStream => "provider_stream",
+        ProviderFinishReason => "provider_finish_reason",
+        ProviderUnavailable => "provider-unavailable",
+        RateLimited => "rate-limited",
+        BudgetExhausted => "budget_exhausted",
+        Unroutable => "unroutable",
+        ModelNotFound => "model_not_found",
+        ModelUnavailable => "model-unavailable",
+        InvalidThreadInput => "invalid-thread-input",
+        InvalidRequest => "invalid_request",
+        Auth => "auth",
+        ReauthenticationRequired => "reauthentication_required",
+        ProjectChanged => "project-changed",
+        SecretsUnavailable => "secrets-unavailable",
+        InjectionGuardUnavailable => "injection-guard-unavailable",
+    }
+}
+
+/// The code of a failure. A provider can send one that Vis does not know.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Code {
+    Known(FailureCode),
+    Provider(String),
+}
+
+impl Code {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Known(code) => code.wire(),
+            Self::Provider(code) => code,
+        }
+    }
+}
+
+impl From<&str> for Code {
+    fn from(code: &str) -> Self {
+        FailureCode::from_wire(code).map_or_else(|| Self::Provider(code.into()), Self::Known)
+    }
+}
+
+impl From<FailureCode> for Code {
+    fn from(code: FailureCode) -> Self {
+        Self::Known(code)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StreamFailure {
-    pub code: Option<String>,
+    pub code: Option<Code>,
     pub message: String,
     pub status: Option<u16>,
     pub reached_output: bool,
+}
+
+impl StreamFailure {
+    /// The reason, when Vis knows it.
+    #[must_use]
+    pub fn known(&self) -> Option<FailureCode> {
+        match self.code {
+            Some(Code::Known(code)) => Some(code),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -216,7 +216,7 @@ impl ModelDriver {
                 message: &message,
                 ..Evidence::default()
             },
-            "context-overflow",
+            FailureCode::ContextOverflow,
         );
         failure.overflow = Some(Box::new(overflow));
         failure

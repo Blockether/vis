@@ -962,8 +962,8 @@ fn ready_comment_pings_do_not_extend_the_semantic_deadline() {
         panic!("expected a stream timeout before any output");
     };
     assert_eq!(
-        failure.stream.code.as_deref(),
-        Some("stream_semantic_timeout")
+        failure.stream.known(),
+        Some(FailureCode::StreamSemanticTimeout)
     );
     assert_eq!(
         failure.stream.message,
@@ -1030,8 +1030,8 @@ fn provider_network_limits_override_the_driver_defaults() {
     };
     assert_eq!(failure.classification.category, Category::StreamInterrupted);
     assert_eq!(
-        failure.stream.code.as_deref(),
-        Some("stream_first_byte_timeout")
+        failure.stream.known(),
+        Some(FailureCode::StreamFirstByteTimeout)
     );
     assert_eq!(
         failure.stream.message,
@@ -1053,7 +1053,7 @@ fn idle_and_total_deadlines_are_not_first_byte_timeouts() {
                 semantic: 0,
                 ..Timeouts::default()
             },
-            "stream_idle_timeout",
+            FailureCode::StreamIdleTimeout,
             "Stream idle timeout (1ms with no bytes).",
             Category::StreamInterrupted,
         ),
@@ -1062,7 +1062,7 @@ fn idle_and_total_deadlines_are_not_first_byte_timeouts() {
                 wall: 2,
                 ..Timeouts::default()
             },
-            "request_timeout",
+            FailureCode::RequestTimeout,
             "Provider request timed out (2ms).",
             Category::UpstreamTimeout,
         ),
@@ -1081,7 +1081,7 @@ fn idle_and_total_deadlines_are_not_first_byte_timeouts() {
         let ProviderFrame::Classified(failure) = result else {
             panic!("expected a provider timeout")
         };
-        assert_eq!(failure.stream.code.as_deref(), Some(expected));
+        assert_eq!(failure.stream.known(), Some(expected));
         assert_eq!(failure.stream.message, message);
         assert_eq!(failure.classification.category, category);
         assert_eq!(mock.aborted.load(Ordering::SeqCst), 1);

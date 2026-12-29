@@ -793,7 +793,7 @@ pub fn cursor_rejected(failure: &StreamFailure) -> bool {
     let message = failure.message.to_ascii_lowercase();
     failure.code.as_ref().is_some_and(|code| {
         matches!(
-            code.to_ascii_lowercase().as_str(),
+            code.as_str().to_ascii_lowercase().as_str(),
             "previous_response_not_found" | "previous_response_id_not_found"
         )
     }) || (message.contains("not found")

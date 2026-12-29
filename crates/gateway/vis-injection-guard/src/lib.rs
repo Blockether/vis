@@ -17,11 +17,11 @@ mod rules;
 #[cfg(feature = "native")]
 pub use native::{Guard, Mode, Run};
 
-use vis_llm_providers::canonical::{CanonicalRequest, Check, Content, StreamFailure};
+use vis_llm_providers::canonical::{CanonicalRequest, Check, Content, FailureCode, StreamFailure};
 
 pub fn unavailable() -> StreamFailure {
     StreamFailure {
-        code: Some("injection-guard-unavailable".into()),
+        code: Some(FailureCode::InjectionGuardUnavailable.into()),
         message:
             "Cannot inspect tool output. Check the gateway injection model and its SHA-256 pin."
                 .into(),

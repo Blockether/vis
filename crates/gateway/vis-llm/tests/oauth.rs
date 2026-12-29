@@ -883,7 +883,7 @@ async fn expiry_during_stream_does_not_replay_and_new_login_replaces_rejected_ac
         driver::{CallRequest, Provider, ProviderFrame, Run},
         transcript::text_message,
     };
-    use vis_llm_providers::canonical::{CanonicalRequest, Role, Route, StreamEvent};
+    use vis_llm_providers::canonical::{CanonicalRequest, FailureCode, Role, Route, StreamEvent};
 
     const MESSAGES: &str = "https://api.anthropic.com/v1/messages";
     const MODEL: &str = "claude-sonnet-5-5";
@@ -995,8 +995,8 @@ async fn expiry_during_stream_does_not_replay_and_new_login_replaces_rejected_ac
         ))
         .unwrap();
         assert_eq!(
-            failure.stream.code.as_deref(),
-            Some("reauthentication_required")
+            failure.stream.known(),
+            Some(FailureCode::ReauthenticationRequired)
         );
         assert_eq!(
             failure.stream.message,

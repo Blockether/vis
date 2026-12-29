@@ -1,6 +1,6 @@
 //! Classify evidence, without transport, replay, or rendering side effects.
 use crate::{
-    canonical::{StopDetails, StreamFailure},
+    canonical::{Code, FailureCode, StopDetails, StreamFailure},
     ports::{Header, Headers},
 };
 use serde::{Deserialize, Serialize};
@@ -30,11 +30,13 @@ pub enum FailureKind {
 }
 
 /// Retry reason of a stream watchdog, distinct from a transport drop.
-pub fn watchdog_reason(code: Option<&str>) -> Option<&'static str> {
-    match code? {
-        "stream_first_byte_timeout" | "stream_idle_timeout" => Some("stream-idle"),
-        "stream_semantic_timeout" => Some("stream-stalled"),
-        "stream_ttft_timeout" => Some("no-response"),
+pub const fn watchdog_reason(code: Option<FailureCode>) -> Option<&'static str> {
+    match code {
+        Some(FailureCode::StreamFirstByteTimeout | FailureCode::StreamIdleTimeout) => {
+            Some("stream-idle")
+        }
+        Some(FailureCode::StreamSemanticTimeout) => Some("stream-stalled"),
+        Some(FailureCode::StreamTtftTimeout) => Some("no-response"),
         _ => None,
     }
 }
@@ -56,24 +58,30 @@ pub struct Evidence<'a> {
 
 impl<'a> From<&'a StreamFailure> for Evidence<'a> {
     fn from(error: &'a StreamFailure) -> Self {
-        let code = error.code.as_deref();
+        use FailureCode as Known;
         Self {
-            kind: match code {
-                Some("context_length_exceeded") => Some(FailureKind::ContextOverflow),
-                Some("stream_truncated") => Some(FailureKind::Truncated),
-                Some("stream_incomplete") => Some(FailureKind::Incomplete),
+            kind: match error.known() {
+                Some(Known::ContextLengthExceeded) => Some(FailureKind::ContextOverflow),
+                Some(Known::StreamTruncated) => Some(FailureKind::Truncated),
+                Some(Known::StreamIncomplete) => Some(FailureKind::Incomplete),
                 Some(
-                    "stream_first_byte_timeout" | "stream_idle_timeout" | "stream_semantic_timeout",
+                    Known::StreamFirstByteTimeout
+                    | Known::StreamIdleTimeout
+                    | Known::StreamSemanticTimeout,
                 ) => Some(FailureKind::Watchdog),
-                Some("stream_ttft_timeout" | "connect_timeout") => Some(FailureKind::Connect),
-                Some("request_timeout") => Some(FailureKind::TotalTimeout),
-                Some("transport_drop") => Some(FailureKind::TransportDrop),
-                Some("refusal") => Some(FailureKind::Refusal),
-                Some("content_filter" | "content_filtered") => Some(FailureKind::ContentFilter),
+                Some(Known::StreamTtftTimeout | Known::ConnectTimeout) => {
+                    Some(FailureKind::Connect)
+                }
+                Some(Known::RequestTimeout) => Some(FailureKind::TotalTimeout),
+                Some(Known::TransportDrop) => Some(FailureKind::TransportDrop),
+                Some(Known::Refusal) => Some(FailureKind::Refusal),
+                Some(Known::ContentFilter | Known::ContentFiltered) => {
+                    Some(FailureKind::ContentFilter)
+                }
                 _ => None,
             },
             status: error.status,
-            error_type: code,
+            error_type: error.code.as_ref().map(Code::as_str),
             message: &error.message,
             reached_output: error.reached_output,
             ..Self::default()

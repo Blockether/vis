@@ -61,7 +61,7 @@ impl driver::Provider for LocalOnly {
     > {
         Box::pin(async {
             Err(canonical::StreamFailure {
-                code: Some("invalid_request".into()),
+                code: Some(canonical::FailureCode::InvalidRequest.into()),
                 message: "A host command does not call a model.".into(),
                 status: Some(400),
                 reached_output: false,

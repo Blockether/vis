@@ -553,7 +553,7 @@ fn incomplete_is_not_truncated_and_broken_tools_carry_their_error() {
     );
     let mut stream = messages::Stream::default();
     assert!(
-        matches!(&stream.eof()[0], StreamEvent::Error {failure} if failure.code.as_deref()==Some("stream_truncated"))
+        matches!(&stream.eof()[0], StreamEvent::Error {failure} if failure.known()==Some(FailureCode::StreamTruncated))
     );
 }
 
@@ -953,7 +953,7 @@ fn oversized_tool_arguments_are_reported_not_dropped() {
         feed(&mut stream, frame(&fragment)),
         vec![StreamEvent::Error {
             failure: StreamFailure {
-                code: Some("tool_arguments_too_large".into()),
+                code: Some(FailureCode::ToolArgumentsTooLarge.into()),
                 message: format!("Tool arguments are larger than the {limit} byte stream limit."),
                 status: None,
                 reached_output: false,
