@@ -37,6 +37,7 @@ import { approxBytes, registerMemoryOwner, registerMemorySource, type MemoryCell
 import { flattenSettings, replaceSetting } from './setting-tree';
 import { randomUuid } from './uuid';
 import type {
+  AgentNote,
   AgentsAgent,
   AgentsTeamClock,
   AppList,
@@ -102,6 +103,7 @@ import type {
   RouterModel,
   RouterProvider,
   RunningProcesses,
+  SdkFsBoolean,
   Session,
   SessionAlert,
   SessionAppLaunched,
@@ -116,6 +118,7 @@ import type {
   SessionFsOpen,
   SessionGoal,
   SessionGoals,
+  SessionList,
   SessionModel,
   ModelPref,
   SessionModelUpdatedPayload,
@@ -4877,7 +4880,7 @@ export class GatewayClient {
     do {
       seen.add(cursor);
       const after = cursor ? `&after=${encodeURIComponent(cursor)}` : '';
-      const page = await this.request<{ sessions: Row[]; next_cursor?: string }>(
+      const page = await this.request<SessionList>(
         'GET', `/v1/sessions?order=recent&limit=100${after}`, undefined, signal,
       );
       for (const { id, title } of page.sessions) rows.set(id, { id, title });
@@ -4962,12 +4965,7 @@ export class GatewayClient {
 
     const fetchWindow = async (after: string): Promise<SessionsWindow> => {
       const pin = known.get(after);
-      const res = await this.requestFull<{
-        sessions?: Session[];
-        total?: number;
-        overview?: ProjectOverview;
-        spaces?: Space[];
-      }>(
+      const res = await this.requestFull<SessionList & { overview?: ProjectOverview }>(
         'GET',
         `/v1/sessions?order=recent&limit=${SESSIONS_PAGE}${
           after ? `&after=${encodeURIComponent(after)}` : ''
@@ -5118,15 +5116,7 @@ export class GatewayClient {
     // Only the window this reader already shows can hold its next answer back.
     const seen = pins.get(key);
     const pin = this.heldProjectWindow(root, limit, after, pins, archived, bands, shelfLimit);
-    const res = await this.requestFull<{
-      sessions?: Session[];
-      awaiting?: Session[];
-      space_sessions?: Session[] | null;
-      space_page?: SpacePage;
-      space_sessions_rest?: SessionShelfRest[];
-      total?: number;
-      next_cursor?: string | null;
-    }>(
+    const res = await this.requestFull<SessionList & { awaiting?: Session[] }>(
       'GET',
       `/v1/sessions?order=recent${root === ALL_SPACES ? '' : `&root=${encodeURIComponent(root)}`}&limit=${limit}${
         after ? `&after=${encodeURIComponent(after)}` : ''
@@ -6414,11 +6404,11 @@ export class GatewayClient {
    * `attachmentUrl`.
    */
   /**
-   * Forget one stored secret. `false` when no stored secret had the name; a name that
-   * configuration owns refuses instead (`409 secret-in-config`).
+   * Forget one stored secret. `value` is `false` when no stored secret had the name; a name
+   * that configuration owns refuses instead (`409 secret-in-config`).
    */
-  deleteSessionSecret(sid: string, name: string): Promise<boolean> {
-    return this.request<boolean>(
+  deleteSessionSecret(sid: string, name: string): Promise<SdkFsBoolean> {
+    return this.request<SdkFsBoolean>(
       'DELETE',
       `/v1/sessions/${encodeURIComponent(sid)}/secrets/${encodeURIComponent(name)}`,
     );
@@ -6708,7 +6698,7 @@ export class GatewayClient {
    * next user message. A new note replaces the old one, and a blank text removes it.
    */
   async setPageAgentNote(sid: string, iterationId: string, index: number, text: string): Promise<void> {
-    await this.request<unknown>(
+    await this.request<AgentNote>(
       'PUT',
       `/v1/sessions/${encodeURIComponent(sid)}/iterations/${encodeURIComponent(iterationId)}/attachments/${index}/agent-note`,
       { text },
