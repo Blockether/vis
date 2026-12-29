@@ -10,7 +10,7 @@ use crate::{
     source::Source,
     state::{self, Record},
     sums::{self, Sums},
-    track::{self, Selection, Stamp, Track, Wanted},
+    track::{self, Components, Selection, Stamp, Track, Wanted},
     ui::{Ctx, fail, fail1},
 };
 use serde::Deserialize;
@@ -22,6 +22,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+/// The web app of a release.
+const WEB_ARCHIVE: &str = "vis-web.tar.gz";
+
 /// The record of the parts that an installation selected, inside the bundle.
 pub(crate) const CHOICE_FILE: &str = ".vis-agent-selection";
 
@@ -30,7 +33,7 @@ pub(crate) struct Choice {
     pub(crate) track: Track,
     pub(crate) wanted: Wanted,
     pub(crate) edition: String,
-    pub(crate) components: String,
+    pub(crate) components: Components,
     pub(crate) runtimes: String,
     pub(crate) keep_gateway: bool,
 }
@@ -120,7 +123,7 @@ fn current(layout: &Layout, tag: &str, choice: &Choice) -> Option<Selection> {
     let complete = dir.join(paths::engine_file()).is_file()
         && fs::read_to_string(dir.join(CHOICE_FILE)).ok()? == choice.line()
         && selection.stamp.tag().as_deref() == Some(tag)
-        && selection.stamp.track == choice.track.name();
+        && selection.stamp.track == choice.track;
     complete.then_some(selection)
 }
 
@@ -250,7 +253,7 @@ pub(crate) fn finish(
     state::save_choices(
         &ctx.layout,
         choice.track,
-        &choice.components,
+        choice.components,
         &choice.runtimes,
     )?;
     let mut parts = vec!["engine"];
@@ -403,16 +406,16 @@ fn components(
     pinned_beta: bool,
     staging: &Path,
 ) -> io::Result<()> {
-    if track::has_component(&choice.components, "web") {
-        if sums.get("vis-web.tar.gz").is_some() {
-            let archive = staging.join("vis-web.tar.gz");
-            ctx.say("downloading vis-web.tar.gz");
-            if !source.download(tag, "vis-web.tar.gz", &archive)? {
+    if choice.components.web {
+        if sums.get(WEB_ARCHIVE).is_some() {
+            let archive = staging.join(WEB_ARCHIVE);
+            ctx.say(&format!("downloading {WEB_ARCHIVE}"));
+            if !source.download(tag, WEB_ARCHIVE, &archive)? {
                 return Err(fail1(format!(
-                    "{tag} lists vis-web.tar.gz but does not publish it"
+                    "{tag} lists {WEB_ARCHIVE} but does not publish it"
                 )));
             }
-            sums::verify(sums, "vis-web.tar.gz", &archive)?;
+            sums::verify(sums, WEB_ARCHIVE, &archive)?;
             let unpack = staging.join("web");
             archive::extract(&archive, &unpack)?;
             if !unpack.join("vis-web/index.html").is_file() {
@@ -423,7 +426,7 @@ fn components(
             fs::rename(unpack.join("vis-web"), bundle.join("vis-web"))?;
         } else if pinned_beta {
             return Err(fail(&[
-                format!("incomplete beta {tag}: missing vis-web.tar.gz"),
+                format!("incomplete beta {tag}: missing {WEB_ARCHIVE}"),
                 "The selected components must come from the same build. Installation unchanged."
                     .to_owned(),
             ]));
@@ -832,12 +835,10 @@ pub(crate) fn rollback(ctx: &Ctx) -> io::Result<Stamp> {
     }
     select(&ctx.layout, &previous, &stamp, Some(selection.bundle))?;
     refresh_command(ctx)?;
-    if let Some(track) = Track::parse(&stamp.track) {
-        state::write_atomic(
-            &ctx.layout.file(state::TRACK),
-            format!("{track}\n").as_bytes(),
-        )?;
-    }
+    state::write_atomic(
+        &ctx.layout.file(state::TRACK),
+        format!("{}\n", stamp.track).as_bytes(),
+    )?;
     Ok(stamp)
 }
 

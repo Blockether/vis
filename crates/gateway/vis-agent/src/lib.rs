@@ -170,10 +170,10 @@ fn launch(ctx: &ui::Ctx, args: &[String], engine: Engine) -> io::Result<ExitCode
                 "Repair it: vis-agent update".to_owned(),
             ]));
         }
-        if selection.stamp.track == "dev"
+        if selection.stamp.track == track::Track::Dev
             && !remote
             && ctx.env.get(Var::WebDir).is_none()
-            && track::has_component(&state::components(&ctx.layout), "web")
+            && state::components(&ctx.layout).web
         {
             use vis_gateway_server::vis_cli::{self, Command, GatewayCommand};
             let (globals, command) = vis_cli::parse(args.iter().cloned());

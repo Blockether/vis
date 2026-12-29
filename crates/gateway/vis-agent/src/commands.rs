@@ -7,7 +7,7 @@ use crate::{
     paths::{self, Layout},
     source::Source,
     state::{self, PathEntry, Record},
-    track::{self, Target, Track, Wanted},
+    track::{self, Components, Target, Track, Wanted},
     ui::{self, Ctx, fail},
     uninstall,
 };
@@ -184,7 +184,7 @@ fn parse(
 
 fn choice(ctx: &Ctx, parsed: &Parsed, plan: track::Plan) -> io::Result<Choice> {
     let components = match parsed.value(Name::Components) {
-        Some(list) => track::components(list).ok_or_else(|| {
+        Some(list) => Components::read(list).ok_or_else(|| {
             fail(&[
                 format!("unknown components '{list}'"),
                 "Use none, all, or web and desktop separated by commas.".to_owned(),
@@ -232,7 +232,7 @@ fn run_choice(ctx: &Ctx, choice: &Choice) -> io::Result<()> {
         choice.track, choice.components
     ));
     install::clean_runtime_store(ctx);
-    desktop::after_update(ctx, choice.track, &choice.components);
+    desktop::after_update(ctx, choice.track, choice.components);
     Ok(())
 }
 

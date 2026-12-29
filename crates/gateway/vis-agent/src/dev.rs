@@ -4,7 +4,7 @@ use crate::{
     install::{self, Choice, Staging},
     paths,
     paths::Var,
-    track::{self, Stamp},
+    track::{self, Stamp, Track},
     ui::{Ctx, fail, fail1},
 };
 use serde::Deserialize;
@@ -243,7 +243,7 @@ fn assemble(
     let bundle = staging.path().join("bundle");
     fs::create_dir_all(&bundle)?;
     // A new gateway gets the web app of its own commit, never the old bundle's.
-    let web = track::has_component(&choice.components, "web");
+    let web = choice.components.web;
     copy_resources(ctx, &bundle, web)?;
     stage_jail(ctx, source, &bundle);
     stage_runtimes(ctx, source, &bundle)?;
@@ -256,7 +256,7 @@ fn assemble(
     let stamp = Stamp {
         version,
         commit: commit.to_owned(),
-        track: "dev".to_owned(),
+        track: Track::Dev,
         instant: instant(),
     };
     fs::write(bundle.join(paths::STAMP), format!("{}\n", stamp.line()))?;

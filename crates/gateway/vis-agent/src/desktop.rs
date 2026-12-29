@@ -12,7 +12,7 @@ use crate::{
     source::Source,
     state,
     sums::{self, Sums},
-    track::{self, Track},
+    track::{self, Components, Track},
     ui::{Ctx, fail, fail1},
 };
 use std::{
@@ -411,7 +411,7 @@ fn download_and_install(
 
 /// After an engine update: refresh an installed app of the same track, or install
 /// it when the desktop component is selected. A failure here keeps the engine update.
-pub(crate) fn after_update(ctx: &Ctx, track: Track, components: &str) {
+pub(crate) fn after_update(ctx: &Ctx, track: Track, components: Components) {
     if track == Track::Dev {
         return;
     }
@@ -420,7 +420,7 @@ pub(crate) fn after_update(ctx: &Ctx, track: Track, components: &str) {
     };
     let dir = track_dir(&ctx.layout, track, &platform);
     let installed = state::read_line(&dir.join("current")).filter(|version| version_valid(version));
-    if installed.is_none() && !track::has_component(components, "desktop") {
+    if installed.is_none() && !components.desktop {
         return;
     }
     match (fetch(ctx, track, &platform), installed) {

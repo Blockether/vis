@@ -221,36 +221,54 @@ pub(crate) fn match_commit_prefix(prefix: &str, tags: &[String]) -> Result<Strin
     }
 }
 
-/// The optional parts of an installation, in canonical order.
-pub(crate) const COMPONENTS: [&str; 2] = ["web", "desktop"];
-pub(crate) const DEFAULT_COMPONENTS: &str = "web";
-
-/// `none`, `all` or names separated by commas. `None` for an unknown name.
-pub(crate) fn components(list: &str) -> Option<String> {
-    let list = list.trim();
-    match list {
-        "none" => return Some("none".to_owned()),
-        "all" => return Some(COMPONENTS.join(",")),
-        "" => return None,
-        _ => {}
-    }
-    let names: Vec<&str> = list.split(',').collect();
-    if names.iter().any(|name| !COMPONENTS.contains(name)) {
-        return None;
-    }
-    let out: Vec<&str> = COMPONENTS
-        .into_iter()
-        .filter(|name| names.contains(name))
-        .collect();
-    Some(if out.is_empty() {
-        "none".to_owned()
-    } else {
-        out.join(",")
-    })
+/// The optional parts of an installation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Components {
+    pub(crate) web: bool,
+    pub(crate) desktop: bool,
 }
 
-pub(crate) fn has_component(list: &str, name: &str) -> bool {
-    list.split(',').any(|item| item == name)
+impl Components {
+    pub(crate) const NONE: Self = Self {
+        web: false,
+        desktop: false,
+    };
+
+    pub(crate) const DEFAULT: Self = Self {
+        web: true,
+        desktop: false,
+    };
+
+    /// `none`, `all` or names separated by commas. `None` for an unknown name.
+    pub(crate) fn read(list: &str) -> Option<Self> {
+        let mut parts = Self::NONE;
+        match list.trim() {
+            "none" => {}
+            "all" => (parts.web, parts.desktop) = (true, true),
+            names => {
+                for name in names.split(',') {
+                    match name {
+                        "web" => parts.web = true,
+                        "desktop" => parts.desktop = true,
+                        _ => return None,
+                    }
+                }
+            }
+        }
+        Some(parts)
+    }
+}
+
+/// The names in canonical order, as `read` takes them.
+impl fmt::Display for Components {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(match (self.web, self.desktop) {
+            (true, true) => "web,desktop",
+            (true, false) => "web",
+            (false, true) => "desktop",
+            (false, false) => "none",
+        })
+    }
 }
 
 fn runtime_id(text: &str) -> bool {
@@ -278,7 +296,7 @@ pub(crate) fn runtime_selected(selection: &str, id: &str) -> bool {
 pub(crate) struct Stamp {
     pub(crate) version: String,
     pub(crate) commit: String,
-    pub(crate) track: String,
+    pub(crate) track: Track,
     pub(crate) instant: String,
 }
 
@@ -288,7 +306,7 @@ impl Stamp {
         let stamp = Self {
             version: words.next()?.to_owned(),
             commit: words.next()?.to_owned(),
-            track: words.next()?.to_owned(),
+            track: Track::parse(words.next()?)?,
             instant: words.next()?.to_owned(),
         };
         Some(stamp)
@@ -303,10 +321,10 @@ impl Stamp {
 
     /// The release tag that this build was published under.
     pub(crate) fn tag(&self) -> Option<String> {
-        match self.track.as_str() {
-            "release" => Some(format!("v{}", self.version)),
-            "beta" => Some(format!("beta-{}", self.commit)),
-            _ => None,
+        match self.track {
+            Track::Release => Some(format!("v{}", self.version)),
+            Track::Beta => Some(format!("beta-{}", self.commit)),
+            Track::Dev => None,
         }
     }
 }
@@ -485,10 +503,9 @@ mod tests {
             ("unknown,gui", None),
             ("", None),
         ] {
-            assert_eq!(components(input).as_deref(), expected, "{input:?}");
+            let read = Components::read(input).map(|parts| parts.to_string());
+            assert_eq!(read.as_deref(), expected, "{input:?}");
         }
-        assert!(has_component("web", "web"));
-        assert!(!has_component("none", "desktop"));
     }
 
     #[test]
