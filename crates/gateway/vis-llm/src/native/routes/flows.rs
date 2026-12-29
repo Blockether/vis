@@ -257,7 +257,7 @@ impl Routes {
         flow_id: &str,
     ) -> Result<Started, ApiError> {
         let Some(a) = adapter(id) else {
-            if account.is_some() && auth::key_book(id).is_none() {
+            if account.is_some() && !auth::saves_key(id) {
                 return Err(sdk_error(
                     "auth-unsupported",
                     "Only the primary account of this provider takes a key.",

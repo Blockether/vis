@@ -43,18 +43,9 @@ struct Row {
     context: Option<u64>,
     #[serde(deserialize_with = "count", skip_serializing_if = "Option::is_none")]
     output_limit: Option<u64>,
-    /// A file from before the rename has the older key. The next save writes the new one.
-    #[serde(
-        alias = "is_tool_call",
-        deserialize_with = "flag",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(deserialize_with = "flag", skip_serializing_if = "Option::is_none")]
     is_tools_supported: Option<bool>,
-    #[serde(
-        alias = "is_reasoning",
-        deserialize_with = "flag",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(deserialize_with = "flag", skip_serializing_if = "Option::is_none")]
     is_reasoning_supported: Option<bool>,
     #[serde(deserialize_with = "filled", skip_serializing_if = "Option::is_none")]
     label: Option<String>,
@@ -581,37 +572,13 @@ mod tests {
         assert!(script.0.lock().is_empty());
     }
 
-    #[test]
-    fn a_cache_with_the_older_keys_loads_and_saves_the_new_keys() {
-        let home = tempfile::tempdir().unwrap();
-        let cache = Cache::new(home.path());
-        write_at(
-            &cache.path,
-            br#"{"test/old":{"is_tool_call":true,"is_reasoning":false}}"#,
-        )
-        .unwrap();
-        let models = cache.load(0).unwrap().0;
-        assert_eq!(
-            (models[0].tool_call, models[0].reasoning),
-            (Some(true), Some(false))
-        );
-        cache.save(&models);
-        let saved: Value = serde_json::from_slice(&fs::read(&cache.path).unwrap()).unwrap();
-        assert_eq!(
-            saved["test/old"],
-            json!({"is_tools_supported":true,"is_reasoning_supported":false,
-                   "input_modalities":[],"output_modalities":[]})
-        );
-        assert_eq!(cache.load(0).unwrap().0[0].tool_call, Some(true));
-    }
-
     #[tokio::test]
     async fn stale_stored_catalog_survives_a_failed_background_fetch() {
         let home = tempfile::tempdir().unwrap();
         let cache = Cache::new(home.path());
         write_at(
             &cache.path,
-            br#"{"test/previous":{"context":1010,"output_limit":110,"is_tool_call":false}}"#,
+            br#"{"test/previous":{"context":1010,"output_limit":110,"is_tools_supported":false}}"#,
         )
         .unwrap();
         fs::File::options()

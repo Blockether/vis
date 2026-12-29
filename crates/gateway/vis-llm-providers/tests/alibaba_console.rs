@@ -321,7 +321,6 @@ fn the_sign_in_uses_the_cli_client_of_each_site() {
     assert!(
         oauth::authorize_url(china, &pkce).starts_with("https://signin.aliyun.com/oauth2/v1/auth?")
     );
-    assert_ne!(oauth::file(intl), oauth::file(china));
 
     let request = oauth::code_request(intl, &pkce, "code-1", Some(pkce.state()), false).unwrap();
     assert_eq!(request.url, "https://oauth.alibabacloud.com/v1/token");

@@ -9,92 +9,21 @@ use base64::{
 };
 use core::fmt::{self, Write};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use vis_codec::etag::Sha256;
-use vis_contract::foreign::{count, filled, flag, object, read, view, word};
+use vis_contract::foreign::{count, filled, flag, object, read};
 
 pub const REFRESH_MARGIN_MS: i64 = 300_000;
 pub const CODEX_DEVICE_REDIRECT: &str = "https://auth.openai.com/deviceauth/callback";
 const CODEX_DEVICE_ROOT: &str = "https://auth.openai.com/api/accounts/deviceauth";
 const USERINFO: &str = "https://www.googleapis.com/oauth2/v1/userinfo?alt=json";
 
-/// Match the JSON writer used by Vis for private credential files.
-struct CredentialJson;
-
-impl serde_json::ser::Formatter for CredentialJson {
-    fn write_string_fragment<W: std::io::Write + ?Sized>(
-        &mut self,
-        out: &mut W,
-        fragment: &str,
-    ) -> std::io::Result<()> {
-        let mut start = 0;
-        for (index, c) in fragment.char_indices() {
-            match c {
-                '/' | '\u{80}'.. => {
-                    out.write_all(fragment.as_bytes().get(start..index).unwrap_or_default())?;
-                    if c == '/' {
-                        out.write_all(br"\/")?;
-                    } else {
-                        for word in c.encode_utf16(&mut [0; 2]) {
-                            write!(out, "\\u{word:04x}")?;
-                        }
-                    }
-                    start = index + c.len_utf8();
-                }
-                _ => {}
-            }
-        }
-        out.write_all(fragment.as_bytes().get(start..).unwrap_or_default())
-    }
-}
-
 #[expect(
     clippy::expect_used,
     reason = "the values are JSON records with string keys, and a Vec write cannot fail"
 )]
 fn file_json(value: &impl Serialize) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    value
-        .serialize(&mut serde_json::Serializer::with_formatter(
-            &mut bytes,
-            CredentialJson,
-        ))
-        .expect("JSON credential file");
-    bytes
-}
-
-// A Vis key book has only a few plans. Keep their file order on update.
-struct OrderedObject<V>(Vec<(String, V)>);
-
-impl<'de, V: Deserialize<'de>> Deserialize<'de> for OrderedObject<V> {
-    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
-        struct Visitor<V>(core::marker::PhantomData<V>);
-        impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Visitor<V> {
-            type Value = OrderedObject<V>;
-
-            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-                out.write_str("a credential object")
-            }
-
-            fn visit_map<M: serde::de::MapAccess<'de>>(
-                self,
-                mut input: M,
-            ) -> Result<Self::Value, M::Error> {
-                let mut entries = Vec::new();
-                while let Some((key, value)) = input.next_entry::<String, V>()? {
-                    entries.push((key.replace('-', "_"), value));
-                }
-                Ok(OrderedObject(entries))
-            }
-        }
-        input.deserialize_map(Visitor(core::marker::PhantomData))
-    }
-}
-
-impl<V: Serialize> Serialize for OrderedObject<V> {
-    fn serialize<S: serde::Serializer>(&self, output: S) -> Result<S::Ok, S::Error> {
-        output.collect_map(self.0.iter().map(|(key, value)| (key, value)))
-    }
+    vis_codec::json::to_vec(value).expect("JSON credential file")
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -106,15 +35,6 @@ pub enum OAuth {
 }
 
 impl OAuth {
-    pub const fn file(self) -> &'static str {
-        match self {
-            Self::Anthropic => "anthropic-auth.json",
-            Self::Codex => "openai-codex-auth.json",
-            Self::Copilot => "github-copilot-auth.json",
-            Self::Antigravity => "antigravity-auth.json",
-        }
-    }
-
     const fn token_url(self) -> &'static str {
         match self {
             Self::Anthropic => "https://platform.claude.com/v1/oauth/token",
@@ -606,21 +526,20 @@ impl OAuthToken {
     }
 
     pub fn read_file(adapter: OAuth, bytes: &[u8]) -> Result<Self, AuthError> {
-        /// A sign-in file. An old file has `-` in its keys.
         #[derive(Default, Deserialize)]
         #[serde(default)]
         struct Saved {
-            #[serde(alias = "reauth-required", deserialize_with = "flag")]
+            #[serde(deserialize_with = "flag")]
             reauth_required: Option<bool>,
-            #[serde(alias = "access-token", deserialize_with = "filled")]
+            #[serde(deserialize_with = "filled")]
             access_token: Option<String>,
-            #[serde(alias = "refresh-token", deserialize_with = "filled")]
+            #[serde(deserialize_with = "filled")]
             refresh_token: Option<String>,
-            #[serde(alias = "expires-at-ms", deserialize_with = "whole")]
+            #[serde(deserialize_with = "whole")]
             expires_at_ms: Option<i64>,
-            #[serde(alias = "account-uuid", deserialize_with = "filled")]
+            #[serde(deserialize_with = "filled")]
             account_uuid: Option<String>,
-            #[serde(alias = "account-id", deserialize_with = "filled")]
+            #[serde(deserialize_with = "filled")]
             account_id: Option<String>,
             #[serde(deserialize_with = "filled")]
             email: Option<String>,
@@ -633,10 +552,7 @@ impl OAuthToken {
         let access_token = required(saved.access_token)?;
         let account = match adapter {
             OAuth::Anthropic => saved.account_uuid,
-            OAuth::Codex => {
-                let account = saved.account_id.or_else(|| codex_account_id(&access_token));
-                Some(required(account)?)
-            }
+            OAuth::Codex => Some(required(saved.account_id)?),
             OAuth::Antigravity => saved.email,
             OAuth::Copilot => return Err(AuthError::WrongFlow),
         };
@@ -926,26 +842,12 @@ pub enum AccountType {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct CopilotOAuth {
-    #[serde(alias = "oauth-token")]
     pub oauth_token: String,
-    #[serde(alias = "refresh-token")]
     pub refresh_token: Option<String>,
-    #[serde(default, alias = "account-type", deserialize_with = "lenient_account")]
     pub account_type: AccountType,
-    #[serde(default, alias = "created-at")]
     pub created_at: i64,
 }
 
-/// As in Vis, an account type that is not known reads as no account type, so the
-/// saved sign-in stays usable. Case does not matter.
-fn lenient_account<'de, D: Deserializer<'de>>(from: D) -> Result<AccountType, D::Error> {
-    let name = word(from)?.map(|name| name.trim().to_ascii_lowercase());
-    Ok(match name.as_deref() {
-        Some("business") => AccountType::Business,
-        Some("enterprise") => AccountType::Enterprise,
-        _ => AccountType::Individual,
-    })
-}
 impl fmt::Debug for CopilotOAuth {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CopilotOAuth")
@@ -1099,104 +1001,39 @@ impl CopilotLease {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct KeyBook {
-    pub file: &'static str,
-    pub plan: Option<&'static str>,
+/// Whether each account of this provider keeps an API key in its own file.
+pub fn saves_key(provider: &str) -> bool {
+    matches!(
+        provider,
+        "zai"
+            | "zai-coding-plan"
+            | "alibaba-coding-plan"
+            | "alibaba-token-plan"
+            | "openrouter"
+            | "opencode-go"
+    )
 }
 
-pub fn key_book(provider: &str) -> Option<KeyBook> {
-    let (file, plan) = match provider {
-        "zai" => ("zai-auth.json", Some("pass")),
-        "zai-coding-plan" => ("zai-auth.json", Some("coding")),
-        "alibaba-coding-plan" => ("alibaba-auth.json", Some("coding")),
-        "alibaba-token-plan" => ("alibaba-auth.json", Some("token")),
-        "openrouter" => ("openrouter-auth.json", None),
-        "opencode-go" => ("opencode-auth.json", None),
-        _ => return None,
-    };
-    Some(KeyBook { file, plan })
-}
-
-/// A saved key. An old file has `-` in its key.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct SavedKey {
-    #[serde(deserialize_with = "filled")]
-    api_key: Option<String>,
-    #[serde(rename = "api-key", deserialize_with = "filled")]
-    old_api_key: Option<String>,
-}
-
-/// A key as Vis saves it. The field order is the order in the file.
-#[derive(Serialize)]
-struct NewKey<'a> {
-    api_key: &'a str,
-    saved_at: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    from: Option<&'static str>,
-}
-
-/// The row of a plan in a key book. Vis keeps each field of the other plans.
-#[derive(Serialize)]
-#[serde(untagged)]
-enum BookRow<'a> {
-    Kept(OrderedObject<Value>),
-    New(NewKey<'a>),
-}
-
-impl KeyBook {
-    pub fn read(self, bytes: &[u8]) -> Option<String> {
-        let book: Value = serde_json::from_slice(bytes).ok()?;
-        let saved: SavedKey = match self.plan {
-            Some(plan) => view(view::<Map<String, Value>>(&book).get(plan)?),
-            None => view(&book),
-        };
-        saved.api_key.or(saved.old_api_key)
+/// The API key in an account file.
+pub fn read_key(bytes: &[u8]) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Saved {
+        #[serde(deserialize_with = "filled")]
+        api_key: Option<String>,
     }
+    let saved: Saved = serde_json::from_slice(bytes).ok()?;
+    saved.api_key
+}
 
-    /// Read-modify-write the whole book. `None` means delete the file.
-    pub fn update(self, existing: &[u8], key: Option<&str>, now: i64) -> Option<Vec<u8>> {
-        self.update_key(existing, key, now, false)
+/// The account file of an API key.
+pub fn key_file(key: &str, now: i64) -> Vec<u8> {
+    #[derive(Serialize)]
+    struct Saved<'a> {
+        api_key: &'a str,
+        saved_at: i64,
     }
-
-    /// Persist a key from the environment, with the same source marker as Vis.
-    pub fn update_from_env(self, existing: &[u8], key: &str, now: i64) -> Option<Vec<u8>> {
-        self.update_key(existing, Some(key), now, true)
-    }
-
-    fn update_key(
-        self,
-        existing: &[u8],
-        key: Option<&str>,
-        now: i64,
-        from_env: bool,
-    ) -> Option<Vec<u8>> {
-        let key = key.map(str::trim).filter(|s| !s.is_empty());
-        let slice = key.map(|api_key| NewKey {
-            api_key,
-            saved_at: now,
-            from: from_env.then_some("env-var"),
-        });
-        let Some(plan) = self.plan else {
-            return slice.as_ref().map(file_json);
-        };
-        let saved: OrderedObject<OrderedObject<Value>> =
-            serde_json::from_slice(existing).unwrap_or_else(|_| OrderedObject(Vec::new()));
-        let rows = saved.0.into_iter();
-        let rows = rows.map(|(plan, row)| (plan, BookRow::Kept(row)));
-        let mut book = OrderedObject(rows.collect());
-        let position = book.0.iter().position(|(key, _)| key == plan);
-        match (position, slice) {
-            (Some(i), Some(row)) => {
-                if let Some(entry) = book.0.get_mut(i) {
-                    entry.1 = BookRow::New(row);
-                }
-            }
-            (None, Some(row)) => book.0.push((plan.into(), BookRow::New(row))),
-            (Some(i), None) => drop(book.0.remove(i)),
-            (None, None) => {}
-        }
-        (!book.0.is_empty()).then(|| file_json(&book))
-    }
+    file_json(&Saved {
+        api_key: key,
+        saved_at: now,
+    })
 }

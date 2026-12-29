@@ -14,10 +14,7 @@ use std::{
 use vis_codec::lock::Lock;
 use vis_contract::config::ConfiguredProvider;
 use vis_llm_providers::{
-    alibaba_console::{
-        AccessKey, Site,
-        oauth::{self, Session},
-    },
+    alibaba_console::{AccessKey, Site, oauth::Session},
     auth::{self, AuthError, ClientCredentials, CopilotLease, CopilotOAuth, OAuth, OAuthToken},
     codec::cloud_code,
     ports::{BoxFuture, ClockPort, HttpPort},
@@ -322,10 +319,6 @@ pub fn macos_copilot_keychain(path: PathBuf) -> Option<CopilotKeychain> {
 }
 
 type Gate = Arc<tokio::sync::Mutex<()>>;
-/// A provider kind and, for a shared key book, its plan.
-type Target = (&'static str, Option<&'static str>);
-/// The new file of a migration and, for a shared key book, the plan it takes.
-type Move<'a> = (PathBuf, Option<&'a str>);
 
 pub(crate) struct NativeCredentials {
     home: PathBuf,
@@ -344,18 +337,6 @@ pub(crate) struct NativeCredentials {
     copilot: Lock<BTreeMap<String, (String, CopilotLease)>>,
     /// Cloud Code projects by account UUID, with the token that found each.
     project: Lock<BTreeMap<String, (String, String)>>,
-}
-
-/// The Copilot auth file from before accounts. Enterprise domains had their own.
-fn copilot_legacy_file(domain: Option<&str>) -> String {
-    domain.map_or_else(
-        || OAuth::Copilot.file().into(),
-        |domain| {
-            let hash = auth::copilot_cache_account(domain);
-            let tag = hash.split_once(':').map_or(hash.as_str(), |(_, tag)| tag);
-            format!("github-copilot-auth-{tag}.json")
-        },
-    )
 }
 
 /// The directory of a kind's account files. An enterprise Copilot realm keeps
@@ -420,91 +401,6 @@ fn per_person(provider: &str) -> bool {
     matches!(provider, "antigravity" | "github-copilot")
 }
 
-/// Old auth files and the accounts they move to: `(file, [(kind, plan)])`.
-fn legacy_files(copilot_file: String) -> Vec<(String, Vec<Target>)> {
-    let mut table: Vec<(String, Vec<_>)> = [OAuth::Codex, OAuth::Anthropic, OAuth::Antigravity]
-        .into_iter()
-        .map(|a| (a.file().to_owned(), vec![(oauth_kind(a), None)]))
-        .collect();
-    table.push((copilot_file, vec![("github-copilot", None)]));
-    for kind in [
-        "zai",
-        "zai-coding-plan",
-        "alibaba-coding-plan",
-        "alibaba-token-plan",
-        "openrouter",
-        "opencode-go",
-    ] {
-        let Some(book) = auth::key_book(kind) else {
-            continue;
-        };
-        match table.iter_mut().find(|(file, _)| file == book.file) {
-            Some((_, targets)) => targets.push((kind, book.plan)),
-            None => table.push((book.file.to_owned(), vec![(kind, book.plan)])),
-        }
-    }
-    table
-}
-
-/// Move auth files from before accounts to `auth/<kind>/<uuid>.json`.
-///
-/// Each step holds the old file's lock, writes the new file, reads it back,
-/// then deletes the old one. A refresh by another process waits for the lock.
-/// When both exist, the one written last wins. A file that fails stays for the
-/// next start and does not stop the others. Returns how many old files moved.
-pub async fn migrate_auth(home: &Path, copilot_domain: Option<&str>) -> Result<usize> {
-    let domain = copilot_domain.map(|d| d.trim().to_ascii_lowercase());
-    let mut moved = 0_usize;
-    let mut failed = None;
-    let mut table: Vec<(String, Vec<Move<'_>>)> =
-        legacy_files(copilot_legacy_file(domain.as_deref()))
-            .into_iter()
-            .map(|(file, targets)| {
-                let targets = targets
-                    .into_iter()
-                    .map(|(kind, plan)| {
-                        let dir = auth_dir(home, kind, domain.as_deref());
-                        (
-                            dir.join(format!("{}.json", accounts::legacy_id(kind))),
-                            plan,
-                        )
-                    })
-                    .collect();
-                (file, targets)
-            })
-            .collect();
-    // The console sign-in of a site goes to one file that both plans share.
-    // Copies per plan (`auth/<plan>/console/<site>/<uuid>.json`) join it too.
-    for international in [true, false] {
-        let site = Site {
-            region: "",
-            international,
-        };
-        let target = || vec![(console_file(home, site), None)];
-        table.push((oauth::file(site).to_owned(), target()));
-        for plan in CONSOLE_PLANS {
-            let dir = Path::new("auth")
-                .join(plan)
-                .join("console")
-                .join(site_name(site));
-            for id in accounts::saved_in(&home.join(&dir)) {
-                let copy = dir.join(format!("{id}.json"));
-                table.push((copy.to_string_lossy().into_owned(), target()));
-            }
-        }
-    }
-    for (file, targets) in table {
-        match migrate_file(home, &file, targets).await {
-            Ok(true) => moved = moved.saturating_add(1),
-            Ok(false) => {}
-            Err(e) => {
-                failed.get_or_insert(e);
-            }
-        }
-    }
-    failed.map_or(Ok(moved), Err)
-}
-
 /// Whether a Copilot API host belongs to GitHub, or to the Enterprise `domain`.
 fn copilot_host(domain: Option<&str>, host: &str) -> bool {
     if let Some(domain) = domain {
@@ -516,53 +412,6 @@ fn copilot_host(domain: Option<&str>, host: &str) -> bool {
             | "api.individual.githubcopilot.com"
             | "api.business.githubcopilot.com"
     )
-}
-
-/// Whether `a` was written after `b`.
-fn written_after(a: &Path, b: &Path) -> bool {
-    let time = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
-    matches!((time(a), time(b)), (Some(a), Some(b)) if a > b)
-}
-
-/// Move one old file. Returns whether it existed and moved.
-async fn migrate_file(home: &Path, file: &str, targets: Vec<Move<'_>>) -> Result<bool> {
-    let old = home.join(file);
-    let _old = lock(lock_path(&old)).await?;
-    let Some(bytes) = read(&old).map_err(unavailable)? else {
-        return Ok(false);
-    };
-    for (new, plan) in targets {
-        let _new = lock(lock_path(&new)).await?;
-        if new.is_file() && !written_after(&old, &new) {
-            continue;
-        }
-        let part = match plan {
-            None => bytes.clone(),
-            Some(plan) => {
-                let value: Value = serde_json::from_slice(&bytes).map_err(unavailable)?;
-                match value.get(plan).filter(|v| v.is_object()) {
-                    Some(slice) => serde_json::to_vec_pretty(slice).map_err(unavailable)?,
-                    None => continue,
-                }
-            }
-        };
-        write_at(&new, &part).map_err(unavailable)?;
-        if read(&new).map_err(unavailable)?.as_deref() != Some(&part[..]) {
-            return Err(CredentialError::Unavailable);
-        }
-        // The new file keeps the old one's time, so when several old files
-        // move to one file, the one written last wins whatever the order.
-        let written = fs::metadata(&old)
-            .and_then(|m| m.modified())
-            .map_err(unavailable)?;
-        File::options()
-            .write(true)
-            .open(&new)
-            .and_then(|f| f.set_modified(written))
-            .map_err(unavailable)?;
-    }
-    remove(&old).map_err(unavailable)?;
-    Ok(true)
 }
 
 impl NativeCredentials {
@@ -613,7 +462,7 @@ impl NativeCredentials {
             {
                 continue;
             }
-            let saved = (adapter(p.id).is_some() || auth::key_book(p.id).is_some())
+            let saved = (adapter(p.id).is_some() || auth::saves_key(p.id))
                 && !self.saved_ids(p.id).is_empty();
             let external = if p.id == "github-copilot" {
                 self.copilot_domain.is_none()
@@ -748,25 +597,16 @@ impl NativeCredentials {
         account: &str,
         key: Option<&str>,
     ) -> Result<bool> {
-        let Some(book) = auth::key_book(provider) else {
-            return Err(CredentialError::Missing);
-        };
-        if !accounts::valid_id(account) {
+        if !auth::saves_key(provider) || !accounts::valid_id(account) {
             return Err(CredentialError::Missing);
         }
         let path = self.path(provider, account);
         let _lock = lock(lock_path(&path)).await?;
-        let existing = read(&path).map_err(unavailable)?;
-        let book = auth::KeyBook { plan: None, ..book };
-        book.update(
-            existing.as_deref().unwrap_or_default(),
-            key,
-            self.time.wall_ms(),
-        )
-        .map_or_else(
-            || remove(&path).map_err(unavailable),
-            |bytes| write(&path, &bytes).map(|()| true).map_err(unavailable),
-        )
+        let Some(key) = key.and_then(clean) else {
+            return remove(&path).map_err(unavailable);
+        };
+        write(&path, &auth::key_file(key, self.time.wall_ms())).map_err(unavailable)?;
+        Ok(true)
     }
     /// Remove the sign-in of one account (`None`: the primary).
     pub(crate) async fn logout(&self, provider: &str, account: Option<&str>) -> Result<bool> {
@@ -1165,14 +1005,12 @@ impl NativeCredentials {
     }
     /// The key in the auth file of `id`, if the provider keeps one there.
     fn saved_key(&self, id: &str, account: &str) -> Result<Option<String>> {
-        let Some(book) = auth::key_book(id) else {
+        if !auth::saves_key(id) {
             return Ok(None);
-        };
-        // Each account file holds one plan, so read it without the plan slice.
-        let book = auth::KeyBook { plan: None, ..book };
+        }
         Ok(read(&self.path(id, account))
             .map_err(unavailable)?
-            .and_then(|bytes| book.read(&bytes)))
+            .and_then(|bytes| auth::read_key(&bytes)))
     }
 }
 impl Credentials for NativeCredentials {

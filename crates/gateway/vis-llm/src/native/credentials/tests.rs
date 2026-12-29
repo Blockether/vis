@@ -63,7 +63,7 @@ async fn refresh_lock_excludes_a_posix_peer_and_other_local_waiters() {
 #[test]
 fn replaces_the_bytes_with_owner_only_permissions() {
     let home = Home::new();
-    let path = home.0.join(OAuth::Codex.file());
+    let path = home.0.join("account.json");
     let old = OAuthToken {
         access_token: "test-access".into(),
         refresh_token: "test-refresh".into(),

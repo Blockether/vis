@@ -43,7 +43,7 @@ use vis_testkit::assert_schema;
 /// The primary account file of a provider kind; creates its directory.
 fn auth_path(home: &std::path::Path, kind: &str) -> std::path::PathBuf {
     let path =
-        vis_llm::native::accounts::file(home, kind, &vis_llm::native::accounts::legacy_id(kind));
+        vis_llm::native::accounts::file(home, kind, &vis_llm::native::accounts::first_id(kind));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     path
 }
@@ -427,7 +427,7 @@ async fn restores_the_thread_suffix_in_a_new_native_host() {
     // A cursor belongs to one account; the primary's id names it too.
     let key = format!(
         "{session}@{}",
-        vis_llm::native::accounts::legacy_id("anthropic")
+        vis_llm::native::accounts::first_id("anthropic")
     );
     let row = fs::read_to_string(script.home.join("provider-threads").join(key)).unwrap();
     assert!(row.contains("msg_script"));
@@ -1305,15 +1305,14 @@ async fn a_console_refresh_on_one_plan_keeps_the_other_plan_signed_in() {
         }
     }));
     let home = tempfile::tempdir().unwrap();
-    // One sign-in from before accounts, with an access token that ended long ago.
+    // One sign-in, with an access token that ended long ago.
+    let site = home.path().join("auth/alibaba-cloud");
+    fs::create_dir_all(&site).unwrap();
     fs::write(
-        home.path().join("alibaba-cloud-intl-auth.json"),
+        site.join("intl.json"),
         json!({"access_token":"at-old","refresh_token":"rt-1","expires_at_ms":1}).to_string(),
     )
     .unwrap();
-    vis_llm::native::migrate_auth(home.path(), None)
-        .await
-        .unwrap();
     let hub = alibaba_plans_hub(home.path(), http.clone());
     for id in ["alibaba-coding-plan", "alibaba-token-plan"] {
         let limits = json!(

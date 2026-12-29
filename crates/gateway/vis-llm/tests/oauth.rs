@@ -34,7 +34,7 @@ use vis_testkit::assert_schema;
 /// The primary account file of a provider kind; creates its directory.
 fn auth_path(home: &std::path::Path, kind: &str) -> std::path::PathBuf {
     let path =
-        vis_llm::native::accounts::file(home, kind, &vis_llm::native::accounts::legacy_id(kind));
+        vis_llm::native::accounts::file(home, kind, &vis_llm::native::accounts::first_id(kind));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     path
 }
@@ -1100,7 +1100,6 @@ async fn anthropic_limits_refresh_once_on_rejection() {
 
 #[tokio::test]
 async fn subscription_limits_refresh_after_rejection() {
-    use vis_llm_providers::auth::OAuth;
     const PROJECT: &str = "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist";
     const MODELS: &str =
         "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels";
@@ -1113,10 +1112,9 @@ async fn subscription_limits_refresh_after_rejection() {
                 json!({"cloudaicompanionProject":"fixture-project"}),
             )
         };
-        for (provider, _file, replies) in [
+        for (provider, replies) in [
             (
                 CODEX,
-                OAuth::Codex.file(),
                 vec![
                     (USAGE, 403, json!({})),
                     (
@@ -1133,7 +1131,6 @@ async fn subscription_limits_refresh_after_rejection() {
             ),
             (
                 ANTIGRAVITY,
-                OAuth::Antigravity.file(),
                 vec![
                     project(),
                     (MODELS, 401, json!({})),
@@ -1264,7 +1261,7 @@ async fn a_shared_organization_id_asks_the_person_before_it_saves() {
         assert_eq!(anthropic_sign_in(&g, &base).await.1["status"], "ok");
         let added = send(&g, "POST", format!("{base}/accounts"), json!({"label":"second"}), 200).await;
         let second = added["account"].as_str().unwrap().to_owned();
-        let primary = vis_llm::native::accounts::legacy_id(ANTHROPIC);
+        let primary = vis_llm::native::accounts::first_id(ANTHROPIC);
         let file = |id: &str| vis_llm::native::accounts::file(home.path(), ANTHROPIC, id);
         let token = |id: &str| -> Value { serde_json::from_slice(&std::fs::read(file(id)).unwrap()).unwrap() };
         let account = format!("{base}/accounts/{second}");
@@ -1338,7 +1335,7 @@ async fn a_shared_codex_workspace_asks_the_person_before_a_device_sign_in_saves(
         let g = provider_gateway(options, script.clone());
         let base = format!("/v1/providers/{CODEX}");
         assert_eq!(codex_device_sign_in(&g, &base).await.1["status"], "ok");
-        let primary = vis_llm::native::accounts::legacy_id(CODEX);
+        let primary = vis_llm::native::accounts::first_id(CODEX);
         let file = |id: &str| vis_llm::native::accounts::file(home.path(), CODEX, id);
         let refresh = |id: &str| -> Value { serde_json::from_slice::<Value>(&std::fs::read(file(id)).unwrap()).unwrap()["refresh_token"].clone() };
         assert_eq!(refresh(&primary), "r-one");

@@ -11,7 +11,7 @@ use serde::Serialize;
 use vis_contract::base64::{base64_decode, base64_encode};
 use vis_gateway_core::mcp::oauth::base64url;
 
-/// A P-256 key that binds tokens. The token file keeps it as Vis does:
+/// A P-256 key that binds tokens. The token file keeps it so:
 /// `{"private_key": <PKCS#8 in base64>, "jwk": {"kty":"EC","crv":"P-256","x":..,"y":..}}`.
 pub(super) struct Key {
     pair: EcdsaKeyPair,
@@ -19,79 +19,10 @@ pub(super) struct Key {
     jwk: Jwk,
 }
 
-fn unbase64url(text: &str) -> Option<Vec<u8>> {
-    base64_decode(&text.replace('-', "+").replace('_', "/"))
-}
-
 fn random_id() -> Option<String> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).ok()?;
     Some(base64url(&bytes))
-}
-
-/// One DER element: its tag, its content and the bytes after it.
-fn element(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
-    let (&tag, rest) = input.split_first()?;
-    let (&first, rest) = rest.split_first()?;
-    let (length, rest) = match first {
-        0..=0x7f => (usize::from(first), rest),
-        0x81 => {
-            let (&n, rest) = rest.split_first()?;
-            (usize::from(n), rest)
-        }
-        0x82 => {
-            let (bytes, rest) = rest.split_at_checked(2)?;
-            (
-                usize::from(u16::from_be_bytes([*bytes.first()?, *bytes.get(1)?])),
-                rest,
-            )
-        }
-        _ => return None,
-    };
-    let (content, rest) = rest.split_at_checked(length)?;
-    Some((tag, content, rest))
-}
-
-/// The private scalar of an unencrypted PKCS#8 P-256 key. Earlier Vis versions write
-/// the key without the public point, which `ring` needs, so the JWK supplies it.
-fn p256_scalar(der: &[u8]) -> Option<[u8; 32]> {
-    const EC_KEY: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
-    const P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
-    let (0x30, info, _) = element(der)? else {
-        return None;
-    };
-    let (0x02, _, rest) = element(info)? else {
-        return None;
-    };
-    let (0x30, algorithm, rest) = element(rest)? else {
-        return None;
-    };
-    let (0x06, oid, curve) = element(algorithm)? else {
-        return None;
-    };
-    if oid != EC_KEY || element(curve).is_some_and(|(tag, oid, _)| tag != 0x06 || oid != P256) {
-        return None;
-    }
-    let (0x04, private, _) = element(rest)? else {
-        return None;
-    };
-    let (0x30, key, _) = element(private)? else {
-        return None;
-    };
-    let (0x02, _, rest) = element(key)? else {
-        return None;
-    };
-    let (0x04, scalar, _) = element(rest)? else {
-        return None;
-    };
-    let scalar = match scalar {
-        [0, tail @ ..] if scalar.len() > 32 => tail,
-        _ => scalar,
-    };
-    let mut out = [0; 32];
-    out.get_mut(32usize.checked_sub(scalar.len())?..)?
-        .copy_from_slice(scalar);
-    Some(out)
 }
 
 fn coordinates(point: &[u8]) -> Option<Jwk> {
@@ -153,27 +84,13 @@ impl Key {
         })
     }
 
-    /// The key of the `dpop` object of a token file, of this gateway or of Vis.
+    /// The key of the `dpop` object of a token file.
     pub(super) fn from_row(row: &KeyRow) -> Option<Self> {
         let jwk = row.jwk.as_ref()?;
         let der = pem_der(&row.private_key)?;
         let random = SystemRandom::new();
-        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der, &random)
-            .ok()
-            .or_else(|| {
-                let x = unbase64url(&jwk.x)?;
-                let y = unbase64url(&jwk.y)?;
-                let mut point = vec![4];
-                point.extend(x);
-                point.extend(y);
-                EcdsaKeyPair::from_private_key_and_public_key(
-                    &ECDSA_P256_SHA256_FIXED_SIGNING,
-                    &p256_scalar(&der)?,
-                    &point,
-                    &random,
-                )
-                .ok()
-            })?;
+        let pair =
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der, &random).ok()?;
         let own = coordinates(pair.public_key().as_ref())?;
         (own.x == jwk.x && own.y == jwk.y).then(|| Self {
             pair,
@@ -330,6 +247,10 @@ pub(super) mod tests {
     use serde_json::Value;
     use serde_json::json;
 
+    fn unbase64url(text: &str) -> Option<Vec<u8>> {
+        base64_decode(&text.replace('-', "+").replace('_', "/"))
+    }
+
     pub(crate) fn verify(jws: &str, jwk: &Jwk) -> Value {
         let mut parts = jws.split('.');
         let (header, claims, signature) = (
@@ -379,32 +300,13 @@ pub(super) mod tests {
         assert!(claims.get("ath").is_none() && claims.get("nonce").is_none());
     }
 
-    /// A key as earlier Vis versions write it: PKCS#8 without the public point.
     #[test]
-    fn a_vis_key_without_the_public_point_signs() {
-        let key = Key::generate().unwrap();
-        let der = base64_decode(&key.pkcs8).unwrap();
-        let scalar = p256_scalar(&der).unwrap();
-        let mut short = vec![
-            0x30, 0x41, 0x02, 0x01, 0x00, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d,
-            0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x04, 0x27,
-            0x30, 0x25, 0x02, 0x01, 0x01, 0x04, 0x20,
-        ];
-        short.extend(scalar);
+    fn a_key_of_another_public_point_does_not_read() {
         let row = KeyRow {
-            private_key: base64_encode(&short),
-            jwk: Some(key.jwk.clone()),
-        };
-        let vis = Key::from_row(&row).unwrap();
-        verify(
-            &vis.proof("GET", "https://a.test/", None, None, 0).unwrap(),
-            &key.jwk,
-        );
-        let other = KeyRow {
             jwk: Some(Key::generate().unwrap().jwk),
-            ..row
+            ..Key::generate().unwrap().to_row()
         };
-        assert!(Key::from_row(&other).is_none());
+        assert!(Key::from_row(&row).is_none());
     }
 
     #[test]

@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 use vis_llm_providers::auth::{
-    AccountType, AuthError, ClientCredentials, CopilotLease, DeviceCode, DevicePoll, OAuth,
-    OAuthToken, Pkce, antigravity_email, codex_poll, copilot_cache_account, copilot_exchange,
-    copilot_poll, device_start, key_book, refresh_request,
+    AccountType, AuthError, ClientCredentials, CopilotLease, CopilotOAuth, DeviceCode, DevicePoll,
+    OAuth, OAuthToken, Pkce, antigravity_email, codex_poll, copilot_cache_account,
+    copilot_exchange, copilot_poll, device_start, key_file, read_key, refresh_request,
 };
 use vis_llm_providers::ports::Method;
 
@@ -179,22 +179,7 @@ fn antigravity_refresh_uses_host_secret_and_retains_refresh_credential() {
 }
 
 #[test]
-fn plan_key_books_do_not_remove_the_other_plan() {
-    let pass = key_book("zai").unwrap();
-    let coding = key_book("zai-coding-plan").unwrap();
-    let bytes = pass.update(b"", Some("pass-key"), 1).unwrap();
-    let bytes = coding.update(&bytes, Some("coding-key"), 2).unwrap();
-    assert_eq!(pass.read(&bytes).as_deref(), Some("pass-key"));
-    let bytes = pass.update(&bytes, None, 3).unwrap();
-    assert_eq!(coding.read(&bytes).as_deref(), Some("coding-key"));
-    assert!(pass.read(&bytes).is_none());
-    assert!(coding.update(&bytes, None, 4).is_none());
-}
-
-#[test]
-fn oauth_files_match_recorded_credential_bytes() {
-    // The lines are recorded credential file bytes.
-    let mut expected = include_str!("fixtures/auth-vis.jsonl").lines();
+fn an_account_file_reads_back() {
     const SAMPLE: &str = "test/ä\u{1}\t\n\u{8}\u{c}\r\"\\\u{7f}😀";
     for (provider, account) in [
         (OAuth::Anthropic, None),
@@ -204,112 +189,26 @@ fn oauth_files_match_recorded_credential_bytes() {
         let bytes = OAuthToken {
             access_token: SAMPLE.into(),
             refresh_token: "refresh".into(),
-            expires_at_ms: 1234000,
+            expires_at_ms: 1_234_000,
             account: account.map(str::to_owned),
         }
         .file_bytes(provider, 42)
         .unwrap();
-        assert_eq!(bytes, expected.next().unwrap().as_bytes());
-        let decoded = OAuthToken::read_file(provider, &bytes).unwrap();
-        assert_eq!(decoded.access_token, SAMPLE);
-        assert_eq!(decoded.account.as_deref(), account);
+        let read = OAuthToken::read_file(provider, &bytes).unwrap();
+        assert_eq!(read.access_token, SAMPLE);
+        assert_eq!(read.refresh_token, "refresh");
+        assert_eq!(read.expires_at_ms, 1_234_000);
+        assert_eq!(read.account.as_deref(), account);
     }
-    let github = vis_llm_providers::auth::CopilotOAuth {
+    let copilot = CopilotOAuth {
         oauth_token: SAMPLE.into(),
         refresh_token: None,
-        account_type: AccountType::Individual,
+        account_type: AccountType::Business,
         created_at: 42,
     };
-    assert_eq!(github.file_bytes(), expected.next().unwrap().as_bytes());
-}
-
-#[test]
-fn key_books_match_recorded_credential_bytes() {
-    let mut expected = include_str!("fixtures/auth-vis.jsonl").lines().skip(4);
-    let row: Value = serde_json::from_str(expected.clone().next().unwrap()).unwrap();
-    let key = row["api_key"].as_str().unwrap();
-    let flat = key_book("openrouter").unwrap();
-    let coding = key_book("zai-coding-plan").unwrap();
-    let pass = key_book("zai").unwrap();
-    assert_eq!(
-        flat.update(b"", Some(key), 42).unwrap(),
-        expected.next().unwrap().as_bytes()
-    );
-    let book = coding.update(b"", Some("one"), 41).unwrap();
-    assert_eq!(
-        pass.update(&book, Some(key), 42).unwrap(),
-        expected.next().unwrap().as_bytes()
-    );
-    let book = pass.update_from_env(b"", "two", 42).unwrap();
-    let book = coding.update_from_env(&book, "one", 41).unwrap();
-    let book = pass.update_from_env(&book, "three", 43).unwrap();
-    assert_eq!(book, expected.next().unwrap().as_bytes());
-}
-
-/// The key sets that Vis writes to each auth file, so a sign-in survives the upgrade.
-#[test]
-fn vis_auth_files_read_after_the_upgrade() {
-    use vis_llm_providers::auth::CopilotOAuth;
-    let copilot = |text: &str| CopilotOAuth::read_file(text.as_bytes()).unwrap();
-    let full = copilot(
-        r#"{"oauth_token":"gho_x","refresh_token":null,"account_type":"business","created_at":1700000000000}"#,
-    );
-    assert_eq!(full.account_type, AccountType::Business);
-    assert_eq!(full.created_at, 1_700_000_000_000);
-    // Vis reads a missing creation time and an unknown account type as absent.
-    let edited = copilot(r#"{"oauth_token":"gho_x","account_type":"Personal"}"#);
-    assert_eq!(edited.account_type, AccountType::Individual);
-    assert_eq!(
-        copilot(r#"{"oauth-token":"gho_x","account-type":"Enterprise"}"#).account_type,
-        AccountType::Enterprise
-    );
-    for (adapter, account_key, account) in [
-        (OAuth::Anthropic, "account_uuid", None),
-        (OAuth::Codex, "account_id", Some("acct")),
-        (OAuth::Antigravity, "email", Some("me@example.test")),
-    ] {
-        let file = json!({"access_token":"a","refresh_token":"r","expires_at_ms":1_700_000_000_000_i64,
-            account_key:account,"saved_at_ms":1,"saved_at":1});
-        let token = OAuthToken::read_file(adapter, file.to_string().as_bytes()).unwrap();
-        assert_eq!(
-            (
-                token.access_token.as_str(),
-                token.refresh_token.as_str(),
-                token.expires_at_ms
-            ),
-            ("a", "r", 1_700_000_000_000),
-            "{}",
-            adapter.file()
-        );
-    }
-    for (provider, file) in [
-        (
-            "zai-coding-plan",
-            r#"{"coding":{"api_key":"k1","saved_at":1},"pass":{"api_key":"k2"}}"#,
-        ),
-        (
-            "zai",
-            r#"{"coding":{"api_key":"k1"},"pass":{"api_key":"k2","saved_at":1}}"#,
-        ),
-        (
-            "alibaba-token-plan",
-            r#"{"token":{"api_key":"k2","saved_at":1,"from":"cli"}}"#,
-        ),
-        ("openrouter", r#"{"api_key":"k2","saved_at":1}"#),
-        (
-            "opencode-go",
-            r#"{"api_key":"k2","saved_at":1,"from":"cli"}"#,
-        ),
-    ] {
-        let expected = if provider == "zai-coding-plan" {
-            "k1"
-        } else {
-            "k2"
-        };
-        assert_eq!(
-            key_book(provider).unwrap().read(file.as_bytes()).as_deref(),
-            Some(expected),
-            "{provider}"
-        );
-    }
+    let read = CopilotOAuth::read_file(&copilot.file_bytes()).unwrap();
+    assert_eq!(read.oauth_token, SAMPLE);
+    assert_eq!(read.account_type, AccountType::Business);
+    assert_eq!(read_key(&key_file(SAMPLE, 42)).as_deref(), Some(SAMPLE));
+    assert_eq!(read_key(br#"{"api_key":" ","saved_at":1}"#), None);
 }

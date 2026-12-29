@@ -32,11 +32,11 @@ fn fnv(seed: u64, bytes: &[u8]) -> u64 {
     })
 }
 
-/// The UUID of the account a provider had before accounts existed.
+/// The UUID of the first account of a provider kind.
 ///
-/// It depends only on the kind, so a migration that runs twice moves the
-/// file to the same name, and every client sees the same primary.
-pub fn legacy_id(provider: &str) -> String {
+/// It depends only on the kind, so every client sees the same primary before
+/// `state.yml` names one.
+pub fn first_id(provider: &str) -> String {
     let input = [b"vis-account\0", provider.as_bytes()].concat();
     let high = fnv(0xcbf2_9ce4_8422_2325, &input);
     let low = fnv(0x6c62_272e_07bb_0142, &input);
@@ -109,7 +109,7 @@ pub fn saved_in(dir: &Path) -> Vec<String> {
 ///
 /// `state.yml` rows come first, in their order. Saved files that no row
 /// names follow, sorted, so a sign-in is never lost. Without rows, the
-/// primary is the account with the legacy id.
+/// primary is the account with [`first_id`].
 pub fn ordered(provider: &str, rows: &[AccountEntry], files: &[String]) -> Vec<Account> {
     let mut out: Vec<Account> = Vec::new();
     let push = |out: &mut Vec<Account>, id: &str, label: &str| {
@@ -126,10 +126,10 @@ pub fn ordered(provider: &str, rows: &[AccountEntry], files: &[String]) -> Vec<A
     for row in rows {
         push(&mut out, &row.account, row.label.trim());
     }
-    // Without rows, the account from before accounts is the primary. It also
-    // holds keys from the environment and from settings.
+    // Without rows, the first account is the primary. It also holds keys from
+    // the environment and from settings.
     if out.is_empty() {
-        push(&mut out, &legacy_id(provider), PRIMARY_LABEL);
+        push(&mut out, &first_id(provider), PRIMARY_LABEL);
     }
     for (n, id) in files.iter().enumerate() {
         push(&mut out, id, &format!("account {}", n.saturating_add(1)));
@@ -149,11 +149,11 @@ mod tests {
     }
 
     #[test]
-    fn the_legacy_id_is_a_stable_uuid_per_kind() {
-        let codex = legacy_id("openai-codex");
+    fn the_first_id_is_a_stable_uuid_per_kind() {
+        let codex = first_id("openai-codex");
         assert!(valid_id(&codex), "{codex}");
-        assert_eq!(codex, legacy_id("openai-codex"));
-        assert_ne!(codex, legacy_id("anthropic-coding-plan"));
+        assert_eq!(codex, first_id("openai-codex"));
+        assert_ne!(codex, first_id("anthropic-coding-plan"));
         assert_eq!(&codex[14..15], "8");
     }
 
@@ -168,10 +168,10 @@ mod tests {
     }
 
     #[test]
-    fn a_provider_without_rows_or_files_has_one_legacy_primary() {
+    fn a_provider_without_rows_or_files_has_one_primary() {
         let accounts = ordered("openai-codex", &[], &[]);
         assert_eq!(accounts.len(), 1);
-        assert_eq!(accounts[0].id, legacy_id("openai-codex"));
+        assert_eq!(accounts[0].id, first_id("openai-codex"));
         assert_eq!(accounts[0].label, PRIMARY_LABEL);
         assert!(accounts[0].is_primary);
     }
@@ -193,11 +193,11 @@ mod tests {
     }
 
     #[test]
-    fn without_rows_the_legacy_file_stays_primary() {
-        let legacy = legacy_id("openai-codex");
+    fn without_rows_the_first_account_stays_primary() {
+        let first = first_id("openai-codex");
         let new = "00000000-0000-4000-8000-000000000000";
-        let accounts = ordered("openai-codex", &[], &[new.into(), legacy.clone()]);
-        assert_eq!(accounts[0].id, legacy);
+        let accounts = ordered("openai-codex", &[], &[new.into(), first.clone()]);
+        assert_eq!(accounts[0].id, first);
         assert_eq!(accounts[1].id, new);
     }
 
@@ -206,7 +206,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let dir = dir(home.path(), "zai");
         fs::create_dir_all(&dir).unwrap();
-        let id = legacy_id("zai");
+        let id = first_id("zai");
         fs::write(dir.join(format!("{id}.json")), b"{}").unwrap();
         fs::write(dir.join(format!("{id}.json.lock")), b"").unwrap();
         fs::write(dir.join("notes.json"), b"{}").unwrap();

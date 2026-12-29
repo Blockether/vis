@@ -44,15 +44,6 @@ const fn client(site: Site) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-/// The file of the sign-in of one site. Both plans of a site share it.
-pub const fn file(site: Site) -> &'static str {
-    if site.international {
-        "alibaba-cloud-intl-auth.json"
-    } else {
-        "alibaba-cloud-cn-auth.json"
-    }
-}
-
 /// The browser address that starts the sign-in.
 pub fn authorize_url(site: Site, pkce: &Pkce) -> String {
     let (id, endpoint, _) = client(site);
