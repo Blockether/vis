@@ -759,7 +759,7 @@ fn attach(
         let control = format!("/v1/attach/{}", ready.head().stream_id.unwrap_or_default());
         let body = Sent::Attach {
             attach: [Attached {
-                session_id: &sid,
+                session_id: sid,
                 attach_id: 1,
             }],
         };
