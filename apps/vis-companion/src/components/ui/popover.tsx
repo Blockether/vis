@@ -53,6 +53,12 @@ export const PopoverContent = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivE
     <div
       className={passive ? 'pointer-events-none fixed inset-0 z-50' : 'fixed inset-0 z-50'}
       role="presentation"
+      onContextMenu={(event) => {
+        if (size !== 'menu' || event.target !== event.currentTarget) return;
+        event.stopPropagation();
+        event.preventDefault();
+        popover.onOpenChange(false);
+      }}
       onPointerDown={(event) => {
         dismissOnClick.current = event.target === event.currentTarget;
       }}

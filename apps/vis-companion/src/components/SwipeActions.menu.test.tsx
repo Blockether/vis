@@ -126,6 +126,17 @@ describe('a right-click on the row', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it('dismisses the row menu on a right-click on its backdrop', () => {
+    pointing('fine');
+    setup();
+    rightClick();
+    const menu = screen.getByRole('dialog');
+    fireEvent.contextMenu(within(menu).getByRole('button', { name: 'Rename' }), { button: 2 });
+    expect(menu.style.getPropertyValue('--menu-left')).toBe('220px');
+    fireEvent.contextMenu(menu.parentElement!, { button: 2, clientX: 40, clientY: 60 });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('leaves a long press to the platform under a finger', () => {
     pointing('coarse');
     setup();

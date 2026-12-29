@@ -559,6 +559,8 @@ export function SwipeActions({
       }}
       // Touch uses the swipe drawer. Leave long presses to the platform.
       onContextMenu={(event) => {
+        // React also bubbles events from the menu portal outside the row.
+        if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
         if (!hasHardwarePointer() || event.target instanceof HTMLInputElement) return;
         event.preventDefault();
         menuRef.current?.openAt({ x: event.clientX, y: event.clientY });
