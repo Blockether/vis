@@ -1,7 +1,10 @@
 use crate::regex::Regex;
 use crate::{Problem, regex, uri};
 use serde_json::Value;
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, OnceLock},
+};
 
 pub(crate) const META: &str = "https://json-schema.org/draft/2020-12/schema";
 pub(crate) const DEPTH: usize = 192;
@@ -23,7 +26,17 @@ pub(crate) fn bundled() -> &'static [Value] {
 #[derive(Clone)]
 pub(crate) struct Entry<'a> {
     pub schema: &'a Value,
-    pub base: String,
+    pub base: Arc<str>,
+}
+
+/// A pattern of shared documents. Most checks need few of them, so each compiles on its first use.
+#[derive(Default)]
+struct Pattern(OnceLock<Option<Regex>>);
+
+impl Pattern {
+    fn get(&self, text: &str) -> Option<&Regex> {
+        self.0.get_or_init(|| regex::compile(text).ok()).as_ref()
+    }
 }
 
 /// What schemas can name in some documents. A name that they do not have is in the documents
@@ -31,10 +44,14 @@ pub(crate) struct Entry<'a> {
 #[derive(Default)]
 pub(crate) struct Documents<'a> {
     below: Option<&'a Documents<'a>>,
-    resources: BTreeMap<String, Entry<'a>>,
-    dynamic: BTreeMap<String, BTreeMap<&'a str, Entry<'a>>>,
-    patterns: BTreeMap<&'a str, Regex>,
+    resources: BTreeMap<Arc<str>, Entry<'a>>,
+    dynamic: BTreeMap<Arc<str>, BTreeMap<&'a str, Entry<'a>>>,
+    patterns: BTreeMap<&'a str, Pattern>,
     annotate: bool,
+    /// Each `$ref` of shared documents with the base of its place, until `link` reads them.
+    refs: Option<Vec<(&'a str, Arc<str>)>>,
+    /// Where these references lead, by the address of their text.
+    targets: HashMap<usize, Entry<'a>>,
 }
 
 /// The bundled meta-schemas. A walk over them takes longer than most checks, so it runs once.
@@ -45,11 +62,15 @@ pub(crate) struct Documents<'a> {
 pub(crate) fn meta() -> &'static Documents<'static> {
     static META: OnceLock<Documents<'static>> = OnceLock::new();
     META.get_or_init(|| {
-        let mut meta = Documents::default();
+        let mut meta = Documents {
+            refs: Some(Vec::new()),
+            ..Documents::default()
+        };
         for doc in bundled() {
-            meta.walk(doc, "", &mut String::new(), 0)
+            meta.walk(doc, &"".into(), &mut String::new(), 0)
                 .expect("bundled meta-schema");
         }
+        meta.link();
         meta
     })
 }
@@ -63,15 +84,24 @@ pub(crate) struct Index<'a> {
 impl<'a> Index<'a> {
     pub fn build(root: &'a Value, below: &'a Documents<'a>) -> Result<Self, Problem> {
         let mut documents = Documents::above(below);
-        documents.walk(root, "", &mut String::new(), 0)?;
+        let empty: Arc<str> = "".into();
+        documents.walk(root, &empty, &mut String::new(), 0)?;
         let root = Entry {
             schema: root,
-            base: base_of("", root),
+            base: base_of(&empty, root),
         };
-        for name in [String::new(), root.base.clone()] {
+        for name in [empty, root.base.clone()] {
             documents.resources.insert(name, root.clone());
         }
         Ok(Self { root, documents })
+    }
+
+    /// The schema that `uri` names in `below`.
+    pub(crate) fn named(uri: &str, below: &'a Documents<'a>) -> Option<Self> {
+        Some(Self {
+            root: below.lookup(uri)?,
+            documents: Documents::above(below),
+        })
     }
 }
 
@@ -94,16 +124,39 @@ impl<'a> Documents<'a> {
 
     /// The documents of a registry, each with the URI that names it.
     pub(crate) fn registry(documents: &[(&str, &'a Value)]) -> Result<Self, Problem> {
-        let mut this = Self::above(meta());
+        let mut this = Self {
+            refs: Some(Vec::new()),
+            ..Self::above(meta())
+        };
         for &(uri, doc) in documents {
+            let base: Arc<str> = uri.into();
             let entry = Entry {
                 schema: doc,
-                base: uri.to_owned(),
+                base: base.clone(),
             };
-            this.resources.insert(uri.to_owned(), entry);
-            this.walk(doc, uri, &mut String::new(), 0)?;
+            this.resources.insert(base.clone(), entry);
+            this.walk(doc, &base, &mut String::new(), 0)?;
         }
+        this.link();
         Ok(this)
+    }
+
+    /// Find where each `$ref` leads once. A check follows the same few of them many times.
+    fn link(&mut self) {
+        let refs = self.refs.take().unwrap_or_default();
+        let found = refs.into_iter().filter_map(|(text, base)| {
+            let target = self.lookup(&uri::resolve(&base, text))?;
+            Some((text.as_ptr().addr(), target))
+        });
+        self.targets = found.collect();
+    }
+
+    /// Compile every pattern.
+    pub(crate) fn compile(&self) -> Result<(), Problem> {
+        for text in self.patterns.keys() {
+            regex::compile(text).map_err(|why| bad_pattern("", &why))?;
+        }
+        Ok(())
     }
 
     /// True when a schema reads what the keywords beside it covered.
@@ -121,28 +174,30 @@ impl<'a> Documents<'a> {
     }
 
     fn pattern(&mut self, text: &'a str, path: &str) -> Result<(), Problem> {
-        if !self.patterns.contains_key(text) {
-            let pattern = regex::compile(text).map_err(|why| {
-                problem(
-                    path,
-                    "pattern",
-                    format!("invalid regular expression at {path}: {why}"),
-                )
-            })?;
-            self.patterns.insert(text, pattern);
+        if self.patterns.contains_key(text) {
+            return Ok(());
         }
+        let pattern = if self.refs.is_some() {
+            Pattern::default()
+        } else {
+            let compiled = regex::compile(text).map_err(|why| bad_pattern(path, &why))?;
+            Pattern(Some(compiled).into())
+        };
+        self.patterns.insert(text, pattern);
         Ok(())
     }
 
     pub fn matches(&self, pattern: &str, text: &str) -> bool {
         let known = self.layers().find_map(|layer| layer.patterns.get(pattern));
-        known.is_some_and(|p| p.is_match(text))
+        known
+            .and_then(|known| known.get(pattern))
+            .is_some_and(|known| known.is_match(text))
     }
 
     fn walk(
         &mut self,
         schema: &'a Value,
-        parent: &str,
+        parent: &Arc<str>,
         path: &mut String,
         depth: usize,
     ) -> Result<(), Problem> {
@@ -159,6 +214,13 @@ impl<'a> Documents<'a> {
             path.truncate(len);
         }
         let base = base_of(parent, schema);
+        if let Some(refs) = &mut self.refs
+            && let Some(text) = schema.get("$ref").and_then(Value::as_str)
+            // Empty texts have one address.
+            && !text.is_empty()
+        {
+            refs.push((text, base.clone()));
+        }
         let mut empty = String::new();
         let path = if schema.get("$id").is_some_and(Value::is_string) {
             self.resources.insert(
@@ -178,8 +240,8 @@ impl<'a> Documents<'a> {
                     schema,
                     base: base.clone(),
                 };
-                self.resources
-                    .insert([&base, "#", a].concat(), entry.clone());
+                let name = [&*base, "#", a].concat();
+                self.resources.insert(name.into(), entry.clone());
                 if key == "$dynamicAnchor" {
                     self.dynamic
                         .entry(base.clone())
@@ -261,7 +323,13 @@ impl<'a> Documents<'a> {
         Some(entry)
     }
 
-    pub fn target(&self, u: &str, dynamic: bool, scope: &[String]) -> Option<Entry<'a>> {
+    /// Where a `$ref` of shared documents leads.
+    pub(crate) fn linked(&self, text: &str) -> Option<&Entry<'a>> {
+        let place = Some(text).filter(|text| !text.is_empty())?.as_ptr().addr();
+        self.layers().find_map(|layer| layer.targets.get(&place))
+    }
+
+    pub fn target(&self, u: &str, dynamic: bool, scope: &[Arc<str>]) -> Option<Entry<'a>> {
         let entry = self.lookup(u);
         let (_, fragment) = uri::fragment(u);
         if dynamic
@@ -283,7 +351,7 @@ impl<'a> Documents<'a> {
 
     pub fn check_refs(&self, root: &Value) -> Result<(), Vec<Problem>> {
         let mut errors = Vec::new();
-        self.walk_refs(root, "", &mut String::new(), 0, &mut errors);
+        self.walk_refs(root, &"".into(), &mut String::new(), 0, &mut errors);
         if errors.is_empty() {
             Ok(())
         } else {
@@ -294,7 +362,7 @@ impl<'a> Documents<'a> {
     fn walk_refs(
         &self,
         node: &Value,
-        base: &str,
+        base: &Arc<str>,
         path: &mut String,
         depth: usize,
         errors: &mut Vec<Problem>,
@@ -343,14 +411,19 @@ pub(crate) fn problem(path: &str, keyword: &str, message: impl Into<String>) -> 
         schema_path: path.to_owned(),
         keyword: keyword.to_owned(),
         message: message.into(),
-        params: Box::default(),
+        params: crate::Params::None,
     }
 }
 
-pub(crate) fn base_of(base: &str, schema: &Value) -> String {
+fn bad_pattern(path: &str, why: &impl std::fmt::Display) -> Problem {
+    let text = format!("invalid regular expression at {path}: {why}");
+    problem(path, "pattern", text)
+}
+
+pub(crate) fn base_of(base: &Arc<str>, schema: &Value) -> Arc<str> {
     if let Some(id) = schema.get("$id").and_then(Value::as_str) {
-        uri::fragment(&uri::resolve(base, id)).0.to_owned()
+        uri::fragment(&uri::resolve(base, id)).0.into()
     } else {
-        base.to_owned()
+        base.clone()
     }
 }

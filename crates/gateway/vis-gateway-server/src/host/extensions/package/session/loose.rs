@@ -1,7 +1,6 @@
 //! Discover a declaration with a disposable worker and bind the same bytes.
 
 pub(super) mod managed;
-pub(in crate::host::extensions::package) mod rules;
 mod scan;
 #[cfg(test)]
 mod tests;
@@ -263,8 +262,7 @@ async fn declaration(
 }
 
 fn validate(runtime: &str, entry: &str, declaration: Value) -> io::Result<Declaration> {
-    if !rules::accepts(&declaration) {
-        let part = rules::broken_part(&declaration);
+    if let Some(part) = services::contracts::broken_part(&declaration) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("{part} does not follow the extension contract."),

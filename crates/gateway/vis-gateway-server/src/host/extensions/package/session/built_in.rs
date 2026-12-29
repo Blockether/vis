@@ -323,7 +323,11 @@ mod tests {
             declaration["implementations"] = json!({
                 "native": {"entry": ENTRY, "protocol": {"min": PROTOCOL_VERSION, "max": PROTOCOL_VERSION}}
             });
-            assert!(loose::rules::accepts(&declaration), "{name}");
+            assert_eq!(
+                services::contracts::broken_part(&declaration),
+                None,
+                "{name}"
+            );
             grants::rows(&manifest::declared(declaration)).unwrap();
             assert!(reserved(name));
         }

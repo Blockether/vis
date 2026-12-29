@@ -1,5 +1,5 @@
 use serde_json::Value;
-use vis_schema::{Problem, check_schema, validate};
+use vis_schema::{Params, Problem, check_schema, validate};
 
 fn projection(p: Problem) -> [String; 4] {
     [p.instance_path, p.schema_path, p.keyword, p.message]
@@ -96,24 +96,15 @@ fn a_lookahead_pattern_validates_and_errors_carry_their_parameters() {
         &serde_json::json!({"path": "../etc/x", "extra": 1}),
     )
     .unwrap_err();
-    let params: Vec<(String, Value)> = errors.into_iter().map(|p| (p.keyword, *p.params)).collect();
+    let params: Vec<_> = errors.into_iter().map(|p| p.params).collect();
     assert!(
-        params.contains(&(
-            "additionalProperties".into(),
-            serde_json::json!({"additionalProperty": "extra"})
-        )),
+        params.contains(&Params::AdditionalProperty("extra".into())),
         "{params:?}"
     );
     assert!(
-        params.contains(&(
-            "pattern".into(),
-            serde_json::json!({"pattern": "^(?!\\.\\.)[a-z./]+$"})
-        )),
+        params.contains(&Params::Pattern("^(?!\\.\\.)[a-z./]+$".into())),
         "{params:?}"
     );
     let errors = validate(&schema, &serde_json::json!({})).unwrap_err();
-    assert_eq!(
-        *errors[0].params,
-        serde_json::json!({"missingProperty": "path"})
-    );
+    assert_eq!(errors[0].params, Params::MissingProperty("path".into()));
 }

@@ -1,30 +1,34 @@
 use crate::{
-    Problem, formats, number,
+    Params, Problem, formats, number,
     refs::{self, Entry, Index},
     uri,
 };
-use serde_json::{Map, Value};
-use std::collections::BTreeSet;
+use serde_json::{Map, Number, Value};
+use std::{collections::BTreeSet, sync::Arc};
 
 const ERRORS: usize = 10;
 const DRAFT: &str = "https://json-schema.org/draft/2020-12/vocab/";
 
 #[derive(Default)]
 struct Outcome {
+    failed: bool,
+    /// Empty for a test, which only asks if the schema accepts the instance.
     errors: Vec<Problem>,
     seen: BTreeSet<usize>,
 }
 
 impl Outcome {
     fn ok(&self) -> bool {
-        self.errors.is_empty()
+        !self.failed
     }
     fn push(&mut self, p: Problem) {
+        self.failed = true;
         if self.errors.len() < ERRORS {
             self.errors.push(p);
         }
     }
     fn merge(&mut self, mut other: Self) {
+        self.failed |= other.failed;
         other.errors.truncate(ERRORS - self.errors.len());
         self.errors.append(&mut other.errors);
         self.seen.append(&mut other.seen);
@@ -46,14 +50,14 @@ struct Policy {
 
 struct Eval<'a, 'i> {
     index: &'i Index<'a>,
-    scope: Vec<String>,
+    scope: Vec<Arc<str>>,
     assertion: bool,
     depth: usize,
     instance: String,
     path: String,
     keyword: Option<&'static str>,
-    /// The parameters of the next error.
-    params: Value,
+    /// Only the answer counts, so no error is described.
+    is_test: bool,
 }
 
 pub(crate) fn validate(
@@ -70,7 +74,7 @@ pub(crate) fn validate(
         instance: String::new(),
         path: String::new(),
         keyword: None,
-        params: Value::Null,
+        is_test: false,
     };
     let policy = Policy {
         format: assertion,
@@ -91,7 +95,7 @@ impl<'a> Eval<'a, '_> {
             schema_path: self.path.clone(),
             keyword: key.to_owned(),
             message: message.into(),
-            params: Box::default(),
+            params: Params::None,
         }
     }
 
@@ -100,17 +104,18 @@ impl<'a> Eval<'a, '_> {
         out: &mut Outcome,
         key: &str,
         suffix: Option<&str>,
-        message: impl Into<String>,
+        what: impl FnOnce() -> (String, Params),
     ) {
-        let params = std::mem::take(&mut self.params);
-        if out.errors.len() < ERRORS {
+        out.failed = true;
+        if !self.is_test && out.errors.len() < ERRORS {
+            let (message, params) = what();
             let len = self.path.len();
             uri::push(&mut self.path, key);
             if let Some(s) = suffix {
                 uri::push(&mut self.path, s);
             }
             out.push(Problem {
-                params: Box::new(params),
+                params,
                 ..self.problem(key, message)
             });
             self.path.truncate(len);
@@ -123,15 +128,13 @@ impl<'a> Eval<'a, '_> {
         let parent = self.keyword.replace(path.key);
         uri::push(&mut self.path, path.key);
         if let Some(s) = path.suffix {
-            uri::push(&mut self.path, s);
+            s.push(&mut self.path);
         }
         if let Some(s) = path.member {
-            uri::push(&mut self.instance, s);
+            s.push(&mut self.instance);
         }
         let result = if schema == &Value::Bool(false) {
-            let mut out = Outcome::default();
-            out.push(self.problem(path.key, "the false schema rejects every instance"));
-            Ok(out)
+            Ok(self.never(path.key))
         } else {
             self.run(schema, input, policy, false)
         };
@@ -141,24 +144,44 @@ impl<'a> Eval<'a, '_> {
         result
     }
 
+    /// Whether `schema` accepts `input`, and what it covered.
+    fn test(&mut self, path: At<'_>, schema: &Value, input: &Value, policy: Policy) -> Checked {
+        let outer = std::mem::replace(&mut self.is_test, true);
+        let result = self.at(path, schema, input, policy);
+        self.is_test = outer;
+        result
+    }
+
+    /// The answer of the schema `false`.
+    fn never(&self, key: &str) -> Outcome {
+        let mut out = Outcome {
+            failed: true,
+            ..Outcome::default()
+        };
+        if !self.is_test {
+            out.push(self.problem(key, "the false schema rejects every instance"));
+        }
+        out
+    }
+
     fn run(&mut self, schema: &Value, input: &Value, mut policy: Policy, entered: bool) -> Checked {
         if self.depth >= refs::DEPTH {
             return Err(self.problem("", "schema recursion did not terminate"));
         }
         if let Some(flag) = schema.as_bool() {
-            let mut out = Outcome::default();
-            if !flag {
-                out.push(self.problem("falseSchema", "the false schema rejects every instance"));
-            }
-            return Ok(out);
+            return Ok(if flag {
+                Outcome::default()
+            } else {
+                self.never("falseSchema")
+            });
         }
         if !schema.is_object() {
             return Err(self.problem("", "a JSON Schema must be an object or a boolean"));
         }
         let scope = self.scope.len();
         if !entered && schema.get("$id").is_some_and(Value::is_string) {
-            let base = refs::base_of(self.base(), schema);
-            self.scope.push(base);
+            let base = self.scope.last().map(|base| refs::base_of(base, schema));
+            self.scope.extend(base);
         }
         if let Some(meta) = schema.get("$schema").and_then(Value::as_str) {
             let meta = uri::fragment(meta).0;
@@ -193,32 +216,27 @@ impl<'a> Eval<'a, '_> {
     }
 
     fn base(&self) -> &str {
-        self.scope.last().map(String::as_str).unwrap_or_default()
+        self.scope.last().map_or("", |base| base)
     }
 
     fn reference(&mut self, key: &str, r: &str, input: &Value, policy: Policy) -> Checked {
-        let target = self.index.target(
-            &uri::resolve(self.base(), r),
-            key == "$dynamicRef",
-            &self.scope,
-        );
+        let known = self.index.linked(r).filter(|_| key == "$ref").cloned();
+        let target = known.or_else(|| {
+            let uri = uri::resolve(self.base(), r);
+            self.index.target(&uri, key == "$dynamicRef", &self.scope)
+        });
         let Some(target) = target else {
             return Err(self.problem(key, format!("cannot resolve {key} {}", quoted(r))));
         };
         let len = self.path.len();
         uri::push(&mut self.path, key);
-        let push = self.base() != target.base;
+        let push = *self.base() != *target.base;
         if push {
             self.scope.push(target.base);
         }
         // Skjema keeps the parent's keyword when a reference lands on false.
         let result = if target.schema == &Value::Bool(false) {
-            let mut out = Outcome::default();
-            out.push(self.problem(
-                self.keyword.unwrap_or("falseSchema"),
-                "the false schema rejects every instance",
-            ));
-            Ok(out)
+            Ok(self.never(self.keyword.unwrap_or("falseSchema")))
         } else {
             self.run(target.schema, input, policy, true)
         };
@@ -244,19 +262,16 @@ impl<'a> Eval<'a, '_> {
             }
         }
         if let Some(sub) = schema.get("not")
-            && self.at(At::new("not"), sub, input, policy)?.ok()
+            && self.test(At::new("not"), sub, input, policy)?.ok()
         {
-            self.error(
-                &mut out,
-                "not",
-                None,
-                "the instance matches the not subschema",
-            );
+            self.error(&mut out, "not", None, || {
+                plain("the instance matches the not subschema")
+            });
         }
         if policy.draft >= 7
             && let Some(sub) = schema.get("if")
         {
-            let test = self.at(At::new("if"), sub, input, policy)?;
+            let test = self.test(At::new("if"), sub, input, policy)?;
             let arm = if test.ok() {
                 out.merge(test);
                 "then"
@@ -281,13 +296,10 @@ impl<'a> Eval<'a, '_> {
             && let Some(s) = input.as_str()
             && !formats::valid(f, s)
         {
-            self.params = serde_json::json!({"format": f});
-            self.error(
-                &mut out,
-                "format",
-                None,
-                format!("the string is not a valid {f}"),
-            );
+            self.error(&mut out, "format", None, || {
+                let text = format!("the string is not a valid {f}");
+                (text, Params::Format(f.into()))
+            });
         }
         if policy.draft >= 19 {
             self.unevaluated(&mut out, schema, input, policy)?;
@@ -303,38 +315,38 @@ impl<'a> Eval<'a, '_> {
         input: &Value,
         policy: Policy,
     ) -> Result<(), Problem> {
-        let mut bad = Outcome::default();
+        if key == "allOf" {
+            for (i, schema) in schemas.iter().enumerate() {
+                into.merge(self.at(At::new(key).suffix(Token::Index(i)), schema, input, policy)?);
+            }
+            return Ok(());
+        }
         let mut good = Outcome::default();
         let mut count = 0;
         for (i, schema) in schemas.iter().enumerate() {
-            let out = self.at(At::new(key).suffix(&i.to_string()), schema, input, policy)?;
-            if key == "allOf" {
-                into.merge(out);
-            } else if out.ok() {
+            let out = self.test(At::new(key).suffix(Token::Index(i)), schema, input, policy)?;
+            if out.ok() {
                 count += 1;
                 good.merge(out);
-            } else {
-                bad.merge(out);
             }
         }
-        if key == "allOf" {
-            return Ok(());
-        }
         if count == 0 {
-            self.error(
-                into,
-                key,
-                None,
-                format!("the instance matches none of the {key} subschemas"),
-            );
-            into.merge(bad);
+            self.error(into, key, None, || {
+                plain(format!("the instance matches none of the {key} subschemas"))
+            });
+            // The faults of the branches matter only now.
+            if !self.is_test {
+                for (i, schema) in schemas.iter().enumerate() {
+                    let at = At::new(key).suffix(Token::Index(i));
+                    into.merge(self.at(at, schema, input, policy)?);
+                }
+            }
         } else if key == "oneOf" && count != 1 {
-            self.error(
-                into,
-                key,
-                None,
-                format!("the instance matches {count} oneOf subschemas, exactly one is allowed"),
-            );
+            self.error(into, key, None, || {
+                plain(format!(
+                    "the instance matches {count} oneOf subschemas, exactly one is allowed"
+                ))
+            });
         } else {
             into.merge(good);
         }
@@ -360,7 +372,12 @@ impl<'a> Eval<'a, '_> {
                     {
                         self.required(out, key, Some(member), a, obj);
                     } else {
-                        out.merge(self.at(At::new(key).suffix(member), s, input, policy)?);
+                        out.merge(self.at(
+                            At::new(key).suffix(Token::Name(member)),
+                            s,
+                            input,
+                            policy,
+                        )?);
                     }
                 }
             }
@@ -372,36 +389,41 @@ impl<'a> Eval<'a, '_> {
             let mut covered = false;
             if let Some(s) = props.and_then(|m| m.get(key)) {
                 covered = true;
-                out.child(self.at(
-                    At::new("properties").suffix(key).member(key),
-                    s,
-                    value,
-                    policy,
-                )?);
+                out.child(
+                    self.at(
+                        At::new("properties")
+                            .suffix(Token::Name(key))
+                            .member(Token::Name(key)),
+                        s,
+                        value,
+                        policy,
+                    )?,
+                );
             }
             for &(p, s) in &patterns {
                 if self.index.matches(p, key) {
                     covered = true;
-                    out.child(self.at(
-                        At::new("patternProperties").suffix(p).member(key),
-                        s,
-                        value,
-                        policy,
-                    )?);
+                    out.child(
+                        self.at(
+                            At::new("patternProperties")
+                                .suffix(Token::Name(p))
+                                .member(Token::Name(key)),
+                            s,
+                            value,
+                            policy,
+                        )?,
+                    );
                 }
             }
             if !covered && let Some(s) = additional {
                 if s == &Value::Bool(false) {
-                    self.params = serde_json::json!({"additionalProperty": key});
-                    self.error(
-                        out,
-                        "additionalProperties",
-                        None,
-                        format!("additional property {} is not allowed", quoted(key)),
-                    );
+                    self.error(out, "additionalProperties", None, || {
+                        let text = format!("additional property {} is not allowed", quoted(key));
+                        (text, Params::AdditionalProperty(key.as_str().into()))
+                    });
                 } else {
                     out.child(self.at(
-                        At::new("additionalProperties").member(key),
+                        At::new("additionalProperties").member(Token::Name(key)),
                         s,
                         value,
                         policy,
@@ -418,7 +440,7 @@ impl<'a> Eval<'a, '_> {
         {
             for key in obj.keys() {
                 out.child(self.at(
-                    At::new("propertyNames").member(key),
+                    At::new("propertyNames").member(Token::Name(key)),
                     s,
                     &Value::String(key.clone()),
                     policy,
@@ -449,15 +471,18 @@ impl<'a> Eval<'a, '_> {
         };
         for (i, value) in input.iter().enumerate() {
             if let Some(s) = prefix.and_then(|a| a.get(i)) {
-                let name = i.to_string();
-                out.child(self.at(
-                    At::new("prefixItems").suffix(&name).member(&name),
-                    s,
-                    value,
-                    policy,
-                )?);
+                out.child(
+                    self.at(
+                        At::new("prefixItems")
+                            .suffix(Token::Index(i))
+                            .member(Token::Index(i)),
+                        s,
+                        value,
+                        policy,
+                    )?,
+                );
             } else if let Some(s) = items {
-                out.child(self.at(At::new("items").member(&i.to_string()), s, value, policy)?);
+                out.child(self.at(At::new("items").member(Token::Index(i)), s, value, policy)?);
             } else {
                 break;
             }
@@ -468,45 +493,56 @@ impl<'a> Eval<'a, '_> {
         if policy.draft >= 6
             && let Some(s) = schema.get("contains")
         {
-            let mut hits = 0;
-            for (i, value) in input.iter().enumerate() {
-                if self
-                    .at(At::new("contains").member(&i.to_string()), s, value, policy)?
-                    .ok()
-                {
-                    hits += 1;
-                    if self.index.annotate() {
-                        out.seen.insert(i);
-                    }
+            self.contains(out, schema, s, input, policy)?;
+        }
+        Ok(())
+    }
+
+    fn contains(
+        &mut self,
+        out: &mut Outcome,
+        schema: &Value,
+        s: &Value,
+        input: &[Value],
+        policy: Policy,
+    ) -> Result<(), Problem> {
+        let mut hits = 0;
+        for (i, value) in input.iter().enumerate() {
+            if self
+                .test(
+                    At::new("contains").member(Token::Index(i)),
+                    s,
+                    value,
+                    policy,
+                )?
+                .ok()
+            {
+                hits += 1;
+                if self.index.annotate() {
+                    out.seen.insert(i);
                 }
             }
-            let mut min = 1;
-            if policy.validation && policy.draft >= 19 {
-                min = schema.get("minContains").and_then(bound).unwrap_or(1);
-            }
-            if hits < min {
-                self.error(
-                    out,
-                    "contains",
-                    None,
-                    format!(
-                        "only {hits} of {} items match contains, at least {min} must",
-                        input.len()
-                    ),
-                );
-            }
-            if policy.validation
-                && policy.draft >= 19
-                && let Some(max) = schema.get("maxContains").and_then(bound)
-                && hits > max
-            {
-                self.error(
-                    out,
-                    "maxContains",
-                    None,
-                    format!("{hits} items match contains, at most {max} may"),
-                );
-            }
+        }
+        let mut min = 1;
+        if policy.validation && policy.draft >= 19 {
+            min = schema.get("minContains").and_then(bound).unwrap_or(1);
+        }
+        if hits < min {
+            self.error(out, "contains", None, || {
+                plain(format!(
+                    "only {hits} of {} items match contains, at least {min} must",
+                    input.len()
+                ))
+            });
+        }
+        if policy.validation
+            && policy.draft >= 19
+            && let Some(max) = schema.get("maxContains").and_then(bound)
+            && hits > max
+        {
+            self.error(out, "maxContains", None, || {
+                plain(format!("{hits} items match contains, at most {max} may"))
+            });
         }
         Ok(())
     }
@@ -522,7 +558,7 @@ impl<'a> Eval<'a, '_> {
             for (i, (key, value)) in obj.iter().enumerate() {
                 if out.seen.insert(i) {
                     out.child(self.at(
-                        At::new("unevaluatedProperties").member(key),
+                        At::new("unevaluatedProperties").member(Token::Name(key)),
                         s,
                         value,
                         policy,
@@ -534,7 +570,7 @@ impl<'a> Eval<'a, '_> {
             for (i, value) in input.as_array().into_iter().flatten().enumerate() {
                 if out.seen.insert(i) {
                     out.child(self.at(
-                        At::new("unevaluatedItems").member(&i.to_string()),
+                        At::new("unevaluatedItems").member(Token::Index(i)),
                         s,
                         value,
                         policy,
@@ -558,22 +594,15 @@ impl<'a> Eval<'a, '_> {
             .filter_map(Value::as_str)
             .filter(|n| !obj.contains_key(*n))
         {
-            self.params = serde_json::json!({"missingProperty": missing});
-            let text = if let Some(p) = property {
-                format!("property {} requires {}", quoted(p), quoted(missing))
-            } else {
-                format!("missing required property {}", quoted(missing))
-            };
-            self.error(
-                out,
-                key,
-                if key == "dependencies" {
-                    property
+            let suffix = property.filter(|_| key == "dependencies");
+            self.error(out, key, suffix, || {
+                let text = if let Some(p) = property {
+                    format!("property {} requires {}", quoted(p), quoted(missing))
                 } else {
-                    None
-                },
-                text,
-            );
+                    format!("missing required property {}", quoted(missing))
+                };
+                (text, Params::MissingProperty(missing.into()))
+            });
         }
     }
 
@@ -585,132 +614,130 @@ impl<'a> Eval<'a, '_> {
                     .is_some_and(|t| t == actual || t == "number" && input.is_number())
             };
             if !accepts(t) && !t.as_array().is_some_and(|a| a.iter().any(accepts)) {
-                let want = if let Some(a) = t.as_array() {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(" or ")
-                } else {
-                    t.as_str().unwrap_or_default().to_owned()
-                };
-                self.params = serde_json::json!({"type": t});
-                self.error(out, "type", None, format!("expected {want}, got {actual}"));
+                self.error(out, "type", None, || {
+                    let want = if let Some(a) = t.as_array() {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(" or ")
+                    } else {
+                        t.as_str().unwrap_or_default().to_owned()
+                    };
+                    let text = format!("expected {want}, got {actual}");
+                    (text, Params::Type(t.clone().into()))
+                });
             }
         }
         if let Some(a) = schema.get("enum").and_then(Value::as_array)
             && !a.iter().any(|v| number::equal(v, input))
         {
-            self.params = serde_json::json!({"allowedValues": a});
-            self.error(
-                out,
-                "enum",
-                None,
-                "the instance is not one of the enumerated values",
-            );
+            self.error(out, "enum", None, || {
+                let text = "the instance is not one of the enumerated values";
+                (text.to_owned(), Params::AllowedValues(a.as_slice().into()))
+            });
         }
         if draft >= 6
             && let Some(v) = schema.get("const")
             && !number::equal(v, input)
         {
-            self.params = serde_json::json!({"allowedValue": v});
-            self.error(
-                out,
-                "const",
-                None,
-                format!("the instance is not the constant {v}"),
-            );
+            self.error(out, "const", None, || {
+                let text = format!("the instance is not the constant {v}");
+                (text, Params::AllowedValue(v.clone().into()))
+            });
         }
-        if let Some(n) = input.as_number() {
-            for (key, desc) in [
-                ("multipleOf", "is not a multiple of"),
-                ("maximum", "is greater than the maximum"),
-                ("exclusiveMaximum", "is not below the exclusive maximum"),
-                ("minimum", "is less than the minimum"),
-                ("exclusiveMinimum", "is not above the exclusive minimum"),
-            ] {
-                let flag = |name: &str| schema.get(name).and_then(Value::as_bool) == Some(true);
-                let target = if draft == 4 && flag("exclusiveMaximum") && key == "maximum"
-                    || draft == 4 && flag("exclusiveMinimum") && key == "minimum"
-                {
-                    None
-                } else if draft == 4 && flag(key) && key.starts_with("exclusive") {
-                    schema
-                        .get(if key.ends_with("Maximum") {
-                            "maximum"
-                        } else {
-                            "minimum"
-                        })
-                        .and_then(Value::as_number)
-                } else {
-                    schema.get(key).and_then(Value::as_number)
-                };
-                let Some(t) = target else {
-                    continue;
-                };
-                let invalid = if key == "multipleOf" {
-                    !number::multiple(n, t)
-                } else {
-                    let cmp = number::cmp(n, t);
-                    match key {
-                        "maximum" => cmp.is_gt(),
-                        "exclusiveMaximum" => cmp.is_ge(),
-                        "minimum" => cmp.is_lt(),
-                        _ => cmp.is_le(),
-                    }
-                };
-                if invalid {
-                    self.params = serde_json::json!({"limit": t});
-                    self.error(
-                        out,
-                        key,
-                        None,
-                        format!("{} {desc} {}", number::wording(n), number::wording(t)),
-                    );
-                }
-            }
+        match input {
+            Value::Number(n) => self.bounds(out, schema, n, draft),
+            Value::String(s) => self.text(out, schema, s),
+            Value::Array(a) => self.list(out, schema, a),
+            Value::Object(o) => self.fields(out, schema, o, draft),
+            Value::Null | Value::Bool(_) => {}
         }
-        if let Some(s) = input.as_str() {
-            self.length(out, schema, Length::String, s.chars().count());
-            if let Some(p) = schema.get("pattern").and_then(Value::as_str)
-                && !self.index.matches(p, s)
+    }
+
+    fn bounds(&mut self, out: &mut Outcome, schema: &Value, n: &Number, draft: u8) {
+        for (key, desc) in [
+            ("multipleOf", "is not a multiple of"),
+            ("maximum", "is greater than the maximum"),
+            ("exclusiveMaximum", "is not below the exclusive maximum"),
+            ("minimum", "is less than the minimum"),
+            ("exclusiveMinimum", "is not above the exclusive minimum"),
+        ] {
+            let flag = |name: &str| schema.get(name).and_then(Value::as_bool) == Some(true);
+            let target = if draft == 4 && flag("exclusiveMaximum") && key == "maximum"
+                || draft == 4 && flag("exclusiveMinimum") && key == "minimum"
             {
-                self.params = serde_json::json!({"pattern": p});
-                self.error(
-                    out,
-                    "pattern",
-                    None,
-                    format!("the string does not match the pattern {}", quoted(p)),
-                );
+                None
+            } else if draft == 4 && flag(key) && key.starts_with("exclusive") {
+                schema
+                    .get(if key.ends_with("Maximum") {
+                        "maximum"
+                    } else {
+                        "minimum"
+                    })
+                    .and_then(Value::as_number)
+            } else {
+                schema.get(key).and_then(Value::as_number)
+            };
+            let Some(t) = target else {
+                continue;
+            };
+            let invalid = if key == "multipleOf" {
+                !number::multiple(n, t)
+            } else {
+                let cmp = number::cmp(n, t);
+                match key {
+                    "maximum" => cmp.is_gt(),
+                    "exclusiveMaximum" => cmp.is_ge(),
+                    "minimum" => cmp.is_lt(),
+                    _ => cmp.is_le(),
+                }
+            };
+            if invalid {
+                self.error(out, key, None, || {
+                    let text = format!("{} {desc} {}", number::wording(n), number::wording(t));
+                    (text, Params::Limit(Value::Number(t.clone()).into()))
+                });
             }
         }
-        if let Some(a) = input.as_array() {
-            self.length(out, schema, Length::Array, a.len());
-            if schema.get("uniqueItems").and_then(Value::as_bool) == Some(true) {
-                'outer: for (i, v) in a.iter().enumerate() {
-                    if let Some(j) = a[..i].iter().position(|u| number::equal(v, u)) {
-                        self.error(
-                            out,
-                            "uniqueItems",
-                            None,
-                            format!("items {i} and {j} are duplicates"),
-                        );
-                        break 'outer;
-                    }
+    }
+
+    fn text(&mut self, out: &mut Outcome, schema: &Value, s: &str) {
+        self.length(out, schema, Length::String, s.chars().count());
+        if let Some(p) = schema.get("pattern").and_then(Value::as_str)
+            && !self.index.matches(p, s)
+        {
+            self.error(out, "pattern", None, || {
+                let text = format!("the string does not match the pattern {}", quoted(p));
+                (text, Params::Pattern(p.into()))
+            });
+        }
+    }
+
+    fn list(&mut self, out: &mut Outcome, schema: &Value, a: &[Value]) {
+        self.length(out, schema, Length::Array, a.len());
+        if schema.get("uniqueItems").and_then(Value::as_bool) == Some(true) {
+            'outer: for (i, v) in a.iter().enumerate() {
+                if let Some(j) = a[..i].iter().position(|u| number::equal(v, u)) {
+                    self.error(out, "uniqueItems", None, || {
+                        plain(format!("items {i} and {j} are duplicates"))
+                    });
+                    break 'outer;
                 }
             }
         }
-        if let Some(o) = input.as_object() {
-            self.length(out, schema, Length::Object, o.len());
-            if let Some(names) = schema.get("required").and_then(Value::as_array) {
-                self.required(out, "required", None, names, o);
-            }
-            if draft >= 19 {
-                for (member, required) in members(schema, "dependentRequired") {
-                    if o.contains_key(member)
-                        && let Some(names) = required.as_array()
-                    {
-                        self.required(out, "dependentRequired", Some(member), names, o);
-                    }
+    }
+
+    fn fields(&mut self, out: &mut Outcome, schema: &Value, o: &Map<String, Value>, draft: u8) {
+        self.length(out, schema, Length::Object, o.len());
+        if let Some(names) = schema.get("required").and_then(Value::as_array) {
+            self.required(out, "required", None, names, o);
+        }
+        if draft >= 19 {
+            for (member, required) in members(schema, "dependentRequired") {
+                if o.contains_key(member)
+                    && let Some(names) = required.as_array()
+                {
+                    self.required(out, "dependentRequired", Some(member), names, o);
                 }
             }
         }
@@ -727,13 +754,10 @@ impl<'a> Eval<'a, '_> {
                 && let Some(n) = bound(limit)
                 && if high { count > n } else { count < n }
             {
-                self.params = serde_json::json!({"limit": limit, "actual": count});
-                self.error(
-                    out,
-                    key,
-                    None,
-                    format!("the {noun} {count} {unit}, the {how} is {limit}"),
-                );
+                self.error(out, key, None, || {
+                    let text = format!("the {noun} {count} {unit}, the {how} is {limit}");
+                    (text, Params::Limit(limit.clone().into()))
+                });
             }
         }
     }
@@ -770,10 +794,34 @@ pub(crate) fn quoted(text: &str) -> String {
     Value::String(text.to_owned()).to_string()
 }
 
+/// The text of an error without parameters.
+fn plain(text: impl Into<String>) -> (String, Params) {
+    (text.into(), Params::None)
+}
+
+/// One step of a path.
+#[derive(Clone, Copy)]
+enum Token<'a> {
+    Name(&'a str),
+    Index(usize),
+}
+
+impl Token<'_> {
+    fn push(self, path: &mut String) {
+        match self {
+            Self::Name(name) => uri::push(path, name),
+            Self::Index(index) => {
+                use std::fmt::Write as _;
+                write!(path, "/{index}").ok();
+            }
+        }
+    }
+}
+
 struct At<'a> {
     key: &'static str,
-    suffix: Option<&'a str>,
-    member: Option<&'a str>,
+    suffix: Option<Token<'a>>,
+    member: Option<Token<'a>>,
 }
 impl<'a> At<'a> {
     fn new(key: &'static str) -> Self {
@@ -783,11 +831,11 @@ impl<'a> At<'a> {
             member: None,
         }
     }
-    fn suffix(mut self, token: &'a str) -> Self {
+    fn suffix(mut self, token: Token<'a>) -> Self {
         self.suffix = Some(token);
         self
     }
-    fn member(mut self, token: &'a str) -> Self {
+    fn member(mut self, token: Token<'a>) -> Self {
         self.member = Some(token);
         self
     }

@@ -69,7 +69,8 @@ struct Identity {
 
 fn artifact(root: &Path) -> io::Result<(Declaration, String, ProtocolRange)> {
     let json: Value = document(&root.join(DECLARATION), 128 * 1024)?;
-    let is_accepted = json.get("runtime").is_none() && session::loose::rules::accepts(&json);
+    let is_accepted =
+        json.get("runtime").is_none() && session::services::contracts::broken_part(&json).is_none();
     let declaration = Declaration::read(json)?;
     if !is_accepted {
         return Err(bad(

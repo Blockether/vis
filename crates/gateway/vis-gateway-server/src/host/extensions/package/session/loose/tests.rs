@@ -1,4 +1,4 @@
-use super::*;
+use super::{super::services::contracts::broken_part, *};
 use vis_contract::{event::NoticeLevel, sessions::Reach};
 use vis_guest::native::discover_installed;
 
@@ -245,10 +245,14 @@ fn a_setting_with_wrong_editor_options_is_refused_with_its_place() {
                 "editor_options":{"slots":[slot],"builtin":[]}}]})
     };
     let whole = declaration(json!({"id":"finish","label":"Finish"}));
-    assert!(rules::accepts(&whole));
+    assert_eq!(broken_part(&whole), None);
     let broken = declaration(json!({"id":"finish"}));
-    assert!(!rules::accepts(&broken));
-    assert_eq!(rules::broken_part(&broken), "Entry 1 of \"settings\"");
+    let place = "Entry 1 of \"settings\"";
+    assert_eq!(broken_part(&broken).as_deref(), Some(place));
+    let mut unknown = whole;
+    unknown["surprise"] = 1.into();
+    let place = "The field \"surprise\"";
+    assert_eq!(broken_part(&unknown).as_deref(), Some(place));
 }
 
 #[test]
@@ -256,7 +260,7 @@ fn native_declaration_rules_match_the_shared_contract_fixtures() {
     for name in ["extension-declaration", "extension-v2"] {
         let value = vis_testkit::load_fixture(name);
         assert_eq!(
-            rules::accepts(&value),
+            broken_part(&value).is_none(),
             vis_testkit::validate_root_schema("extension", &value).is_ok(),
             "{name}"
         );
@@ -265,7 +269,7 @@ fn native_declaration_rules_match_the_shared_contract_fixtures() {
         let fixture = vis_testkit::load_fixture(name);
         for (case, value) in fixture.as_object().unwrap() {
             assert_eq!(
-                rules::accepts(value),
+                broken_part(value).is_none(),
                 vis_testkit::validate_root_schema("extension", value).is_ok(),
                 "{name}/{case}"
             );

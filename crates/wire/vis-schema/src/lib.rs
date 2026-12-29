@@ -34,9 +34,24 @@ pub struct Problem {
     pub schema_path: String,
     pub keyword: String,
     pub message: String,
-    /// The keyword parameters of the Skjema error, such as `limit` or `missingProperty`,
-    /// or null when the keyword has none.
-    pub params: Box<Value>,
+    pub params: Params,
+}
+
+/// What the keyword of a [`Problem`] asked for, or the property that it is about.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum Params {
+    #[default]
+    None,
+    AdditionalProperty(Box<str>),
+    MissingProperty(Box<str>),
+    /// The name of a type, or a list of names.
+    Type(Box<Value>),
+    AllowedValue(Box<Value>),
+    AllowedValues(Box<[Value]>),
+    /// The bound of a number, or of a length.
+    Limit(Box<Value>),
+    Pattern(Box<str>),
+    Format(Box<str>),
 }
 
 /// Documents that schemas can name by their URIs. The URIs are lookup names, not addresses to
@@ -51,9 +66,32 @@ impl std::fmt::Debug for Registry<'_> {
 
 impl<'a> Registry<'a> {
     /// # Errors
-    /// A document has a pattern that does not compile.
+    /// The schemas of a document are nested too deeply.
     pub fn new(documents: &[(&str, &'a Value)]) -> Result<Self, Problem> {
         Documents::registry(documents).map(Self)
+    }
+
+    /// Check the patterns of all documents. A check compiles only the patterns that it needs,
+    /// and no text matches a bad one.
+    ///
+    /// # Errors
+    /// A pattern does not compile.
+    pub fn check_patterns(&self) -> Result<(), Problem> {
+        self.0.compile()
+    }
+
+    /// Validate against the schema that `uri` names in these documents. `None` when they
+    /// have no such schema. The documents are not read again.
+    #[must_use]
+    pub fn validate(
+        &self,
+        uri: &str,
+        instance: &Value,
+        assert_formats: bool,
+    ) -> Option<Result<(), Vec<Problem>>> {
+        let index = Index::named(uri, &self.0)?;
+        let root = &index.root;
+        Some(eval::validate(&index, root, instance, assert_formats))
     }
 }
 
@@ -99,7 +137,7 @@ pub fn check_schema(schema: &Value) -> Result<(), Vec<Problem>> {
     let index = Index::build(meta, refs::meta()).map_err(|p| vec![p])?;
     let root = refs::Entry {
         schema: meta,
-        base: refs::META.to_owned(),
+        base: refs::META.into(),
     };
     eval::validate(&index, &root, schema, false)
         .map_err(|mut problems| {

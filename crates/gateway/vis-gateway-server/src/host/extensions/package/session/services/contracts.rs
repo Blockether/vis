@@ -1,15 +1,14 @@
 //! The `contract-problems` service: the fault lines of a value against a contract schema,
 //! rendered from the message table of `common.json` one line for each message.
 
-use crate::host::extensions::package::gateway_call::given;
 use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::LazyLock,
 };
-use vis_schema::{Problem, Registry};
+use vis_schema::{Params, Problem, Registry};
 
 /// The identity and the definitions of a schema document.
 #[derive(Deserialize)]
@@ -71,7 +70,7 @@ static REGISTRY: LazyLock<Registry<'static>> = LazyLock::new(|| {
     let named: Vec<_> = documents
         .map(|document| (document.head.id.as_str(), &document.schema))
         .collect();
-    Registry::new(&named).expect("contract schemas with valid patterns")
+    Registry::new(&named).expect("contract schemas of a known depth")
 });
 
 static MESSAGES: LazyLock<Messages> = LazyLock::new(|| document::<Common>("common").messages);
@@ -100,17 +99,44 @@ pub(in crate::host) fn problems(
         return Err(unknown());
     }
     let document = DOCUMENTS.get(name).ok_or_else(unknown)?;
-    let schema = if definition == "#" {
-        Cow::Borrowed(&document.schema)
+    let id = &document.head.id;
+    let uri = if definition == "#" {
+        Cow::Borrowed(id)
     } else if document.head.defs.contains_key(definition) {
-        Cow::Owned(json!({"$ref": format!("{}#/$defs/{definition}", document.head.id)}))
+        Cow::Owned(format!("{id}#/$defs/{definition}"))
     } else {
         return Err(unknown());
     };
-    match vis_schema::validate_with_registry(&schema, value, &REGISTRY, true) {
+    match REGISTRY.validate(&uri, value, true).ok_or_else(unknown)? {
         Ok(()) => Ok(vec![]),
         Err(errors) => Ok(lines(&errors, value)),
     }
+}
+
+/// The part of an extension declaration that breaks the contract, without its value.
+pub(in crate::host::extensions::package) fn broken_part(declaration: &Value) -> Option<String> {
+    let id = &DOCUMENTS.get("extension")?.head.id;
+    let problems = REGISTRY.validate(id, declaration, true)?.err()?;
+    let whole = || Some("The declaration".to_owned());
+    // A fault of the whole declaration can name a field that the contract does not know.
+    let Some(path) = problems
+        .iter()
+        .find_map(|p| p.instance_path.strip_prefix('/'))
+    else {
+        let field = problems.iter().find_map(|problem| match &problem.params {
+            Params::AdditionalProperty(field) => Some(field),
+            _ => None,
+        });
+        return field.map_or_else(whole, |field| Some(format!("The field {field:?}")));
+    };
+    let mut parts = path.split('/');
+    let field = parts.next().unwrap_or_default();
+    let is_list = declaration.get(field).is_some_and(Value::is_array);
+    let row = parts.next().filter(|_| is_list);
+    Some(match row.and_then(|row| row.parse::<usize>().ok()) {
+        Some(index) => format!("Entry {} of {field:?}", index.saturating_add(1)),
+        None => format!("The field {field:?}"),
+    })
 }
 
 /// Fill the `{names}` of a message. A name without a value leaves nothing.
@@ -155,35 +181,21 @@ fn clip(name: &str) -> String {
     name.chars().take(MESSAGES.most_name_chars).collect()
 }
 
-/// The parameters of a problem that a message can show.
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Params {
-    missing_property: Value,
-    additional_property: Value,
-    pattern: Value,
-    limit: Option<Value>,
-    allowed_values: Option<Vec<Value>>,
-    #[serde(deserialize_with = "given")]
-    allowed_value: Option<Value>,
-    r#type: Value,
-    format: Value,
-}
-
 fn error_line(value: &Value, error: &Problem) -> String {
     let messages = &*MESSAGES;
     let keyword = error.keyword.as_str();
-    let params = Params::deserialize(&*error.params).unwrap_or_default();
     let template = messages.keywords.get(keyword).unwrap_or(&messages.default);
-    let property = |name| render(template, &[("property", clip(&text(name, "")))]);
-    let message = match keyword {
-        "required" => property(&params.missing_property),
-        "additionalProperties" => property(&params.additional_property),
-        "pattern" if params.pattern == messages.blank_pattern.as_str() => messages.blank.clone(),
-        "pattern" => template.clone(),
+    let property = |name| render(template, &[("property", clip(name))]);
+    let message = match (keyword, &error.params) {
+        ("required", Params::MissingProperty(name))
+        | ("additionalProperties", Params::AdditionalProperty(name)) => property(name),
+        (_, Params::Pattern(pattern)) if **pattern == *messages.blank_pattern => {
+            messages.blank.clone()
+        }
+        (_, Params::Pattern(_)) => template.clone(),
         _ => {
             let instance = value.pointer(&error.instance_path).unwrap_or(&Value::Null);
-            render(template, &params.shown(keyword, instance))
+            render(template, &shown(error, instance))
         }
     };
     let path = Some(error.instance_path.as_str()).filter(|path| !path.trim().is_empty());
@@ -197,40 +209,44 @@ fn error_line(value: &Value, error: &Problem) -> String {
     )
 }
 
-impl Params {
-    fn shown(&self, keyword: &str, instance: &Value) -> Vec<(&'static str, String)> {
-        let expected = match &self.r#type {
-            Value::Array(all) => {
-                let names: Vec<_> = all.iter().filter_map(Value::as_str).collect();
-                names.join(" or ")
-            }
-            other => text(other, ""),
-        };
-        let mut values = vec![
-            ("expected", expected),
-            (
-                "actual",
-                vis_gateway_core::views::json_type(instance).into(),
-            ),
-            ("rule", keyword.into()),
-            ("format", text(&self.format, "")),
-        ];
-        if let Some(limit) = &self.limit {
-            values.push(("limit", text(limit, "null")));
-        }
-        if let Some(all) = &self.allowed_values {
+/// The values that the message of `error` can show.
+fn shown(error: &Problem, instance: &Value) -> Vec<(&'static str, String)> {
+    let mut values = vec![
+        (
+            "actual",
+            vis_gateway_core::views::json_type(instance).into(),
+        ),
+        ("rule", error.keyword.clone()),
+    ];
+    values.extend(match &error.params {
+        Params::Type(kind) => Some((
+            "expected",
+            match &**kind {
+                Value::Array(all) => {
+                    let names: Vec<_> = all.iter().filter_map(Value::as_str).collect();
+                    names.join(" or ")
+                }
+                name => text(name, ""),
+            },
+        )),
+        Params::Format(format) => Some(("format", format.to_string())),
+        Params::Limit(limit) => Some(("limit", text(limit, "null"))),
+        Params::AllowedValues(all) => {
             let all: Vec<_> = all.iter().map(|value| text(value, "null")).collect();
-            values.push(("allowed", all.join(", ")));
-        } else if let Some(one) = &self.allowed_value {
-            values.push(("allowed", text(one, "null")));
+            Some(("allowed", all.join(", ")))
         }
-        match instance {
-            Value::String(text) => values.push(("count", text.chars().count().to_string())),
-            Value::Array(items) => values.push(("count", items.len().to_string())),
-            _ => {}
-        }
-        values
+        Params::AllowedValue(one) => Some(("allowed", text(one, "null"))),
+        Params::None
+        | Params::Pattern(_)
+        | Params::MissingProperty(_)
+        | Params::AdditionalProperty(_) => None,
+    });
+    match instance {
+        Value::String(text) => values.push(("count", text.chars().count().to_string())),
+        Value::Array(items) => values.push(("count", items.len().to_string())),
+        _ => {}
     }
+    values
 }
 
 /// The distinct sorted lines. A failed `oneOf` gives the faults of the one branch whose
@@ -298,6 +314,12 @@ fn lines(errors: &[Problem], value: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn every_pattern_of_the_contracts_compiles() {
+        assert_eq!(REGISTRY.check_patterns(), Ok(()));
+    }
 
     #[test]
     fn an_sdk_shell_request_is_checked_against_the_gateway_contract() {

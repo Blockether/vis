@@ -26,7 +26,6 @@ use vis_dev::route_words::{Audience, Method};
 
 mod attach;
 mod config_schema;
-mod extension_schema;
 mod shapes;
 mod speech_catalog;
 mod time_names;
@@ -179,12 +178,6 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
                 &openapi::read_schema(root, "view"),
                 &openapi::read_schema(root, "common"),
             ),
-        ),
-        (
-            root.join(
-                "crates/gateway/vis-gateway-server/src/host/extensions/package/session/loose/rules.gen.json.zst",
-            ),
-            extension_schema::project(root),
         ),
         (
             root.join(
