@@ -1422,7 +1422,7 @@ fn prepare(
     let discovered = source_dir.is_some();
     let native = native_entry.is_some() || built_in.is_some();
     let run = if discovered || native {
-        scratch.0.join(crate::host::runtime::scratch::RUN)
+        scratch.0.join("run")
     } else {
         scratch.0.clone()
     };
