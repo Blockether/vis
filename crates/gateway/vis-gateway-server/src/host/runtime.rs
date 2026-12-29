@@ -3604,7 +3604,7 @@ impl vis_tools::native::Environment for ShellEnv {
             // The gateway variables that a jailed command may read: no secret,
             // proxy, loader or Vis name (`requestable_worker_env`), so `JAVA_HOME`
             // and the locale reach Bash as in a terminal.
-            let mut env = self.inherited(env::vars());
+            let mut env = self.inherited(vis_contract::env::texts());
             crate::shell_profile::extend(&mut env, &self.home);
             if self.is_member {
                 // The profile of the owner names folders and accounts of the host.
@@ -3658,6 +3658,27 @@ mod file_gate_tests {
         let found = [is_first(&project), is_first(&base)];
         let _ = fs::remove_dir_all(&base);
         assert_eq!(found, [true, false]);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_command_of_the_first_turn_gets_the_environment_of_the_login_shell() {
+        let name = "host::runtime::file_gate_tests::a_command_of_the_first_turn_gets_the_environment_of_the_login_shell";
+        if !crate::login_env::tests::is_own_process(name) {
+            return;
+        }
+        use vis_tools::native::Environment as _;
+        crate::login_env::begin();
+        let caller = vis_tools::Caller {
+            session: "session".into(),
+            namespace: vis_contract::worker::Namespace("sdk".into()),
+            call: None,
+        };
+        let home = vis_contract::env::home().unwrap();
+        let env = ShellEnv::new(home.clone(), false)
+            .base(&caller, &home)
+            .unwrap();
+        assert_eq!(env["JAVA_HOME"], "/jdk");
     }
 
     #[tokio::test]

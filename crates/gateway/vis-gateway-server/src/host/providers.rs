@@ -72,7 +72,9 @@ pub(super) async fn start(
         .provider_config(&config)
         .await
         .map_err(io::Error::other)?;
-    let mut options = native_options(PathBuf::from(&hooks.config.paths.home), &config);
+    let router = crate::config::StartPart::Router.read(&config).await;
+    let router: RouterOptions = router.map(foreign::view).unwrap_or_default();
+    let mut options = native_options(PathBuf::from(&hooks.config.paths.home), router);
     options.hooks = hooks;
     options.observer = Arc::new(Journal);
     let providers = native_providers_with_http(providers, options, http);
@@ -82,7 +84,7 @@ pub(super) async fn start(
     Ok(providers)
 }
 
-fn native_options(home: PathBuf, config: &Config) -> NativeOptions {
+fn native_options(home: PathBuf, router: RouterOptions) -> NativeOptions {
     let mut options = NativeOptions::new(home);
     options.copilot_enterprise_domain = Var::CopilotEnterpriseDomain.text();
     #[cfg(target_os = "macos")]
@@ -122,11 +124,8 @@ fn native_options(home: PathBuf, config: &Config) -> NativeOptions {
         let secret = secret_var.text();
         set_app_client(&mut options, provider, id, secret);
     }
-    {
-        let RouterConfig { router } = foreign::view(config.expanded());
-        options.timeouts = options.timeouts.overlay(&router.network);
-        options.retry = options.retry.overlay(router);
-    }
+    options.timeouts = options.timeouts.overlay(&router.network);
+    options.retry = options.retry.overlay(router);
     options
 }
 
@@ -511,13 +510,6 @@ fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
     if saved.removed_providers != removed {
         document::set(state, &[Key::RemovedProviders.into()], removed);
     }
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct RouterConfig {
-    #[serde(deserialize_with = "foreign::object")]
-    router: RouterOptions,
 }
 
 /// The provider lists of `state.yml`. An entry keeps the keys that Vis does not know.

@@ -86,7 +86,7 @@ fn player(path: &Path) -> Option<Command> {
         }
         _ => {
             use std::io::ErrorKind;
-            let path_env = env::var_os(Var::Path)?;
+            let path_env = Var::Path.os()?;
             for name in ["pw-play", "paplay", "aplay"] {
                 for dir in env::split_paths(&path_env) {
                     let program = dir.join(name);

@@ -5,7 +5,9 @@ use core::{
 };
 use hyper_util::client::proxy::matcher::Matcher;
 use std::{io, path::Path, sync::Arc};
+use tokio::sync::OnceCell;
 use vis_codec::lock::Lock;
+use vis_contract::env::{Var, login};
 use vis_llm_providers::ports::{
     Abort, BoxFuture, ByteStream, HttpPort, HttpRequest, HttpResponse, PortError,
 };
@@ -40,7 +42,7 @@ pub use ws::NativeWebSocket;
 
 /// HTTP/1.1 connections with platform trust and TLS 1.2 or 1.3.
 #[derive(Clone, Debug)]
-pub struct NativeHttp(Arc<client::Client>);
+pub struct NativeHttp(Arc<OnceCell<client::Client>>);
 
 impl Default for NativeHttp {
     fn default() -> Self {
@@ -48,11 +50,30 @@ impl Default for NativeHttp {
     }
 }
 
+/// The client with the trust and the proxy that the variables of this process name.
+fn machine() -> io::Result<client::Client> {
+    let tls = tls::from_env(Var::os)?;
+    Ok(client::Client::new(tls, Matcher::from_env()))
+}
+
 impl NativeHttp {
+    fn of(client: client::Client) -> Self {
+        Self(Arc::new(OnceCell::new_with(Some(client))))
+    }
+
+    async fn client(&self) -> io::Result<&client::Client> {
+        let build = || async {
+            login::ready().await;
+            machine()
+        };
+        self.0.get_or_try_init(build).await
+    }
+
     /// Send an HTTPS request to a public address and discard the response body.
     /// Use this path only for capabilities that must not reach private hosts.
     pub async fn send_public_https_status(&self, request: HttpRequest) -> Result<u16, PortError> {
-        Ok(self.0.public_https(request).await?.0.status)
+        let client = self.client().await.map_err(|_| PortError::Unavailable)?;
+        Ok(client.public_https(request).await?.0.status)
     }
 
     /// As for public push, pin the public addresses and never follow redirects.
@@ -61,7 +82,8 @@ impl NativeHttp {
         request: HttpRequest,
         limit: usize,
     ) -> Result<(u16, vis_llm_providers::ports::Headers, Vec<u8>), PortError> {
-        let (mut response, mut wire) = self.0.public_https(request).await?;
+        let client = self.client().await.map_err(|_| PortError::Unavailable)?;
+        let (mut response, mut wire) = client.public_https(request).await?;
         let mut bytes = Vec::new();
         if response.status == 200 {
             while let Some(chunk) =
@@ -82,21 +104,30 @@ impl NativeHttp {
         request: HttpRequest,
     ) -> BoxFuture<'_, Result<(u16, Vec<u8>), PortError>> {
         Box::pin(async move {
+            let client = self.client().await.map_err(|_| PortError::Unavailable)?;
             tokio::time::timeout(
                 std::time::Duration::from_secs(15),
-                self.0.bounded_h2_post(request),
+                client.bounded_h2_post(request),
             )
             .await
             .map_err(|_| PortError::Transport)?
         })
     }
 
-    /// Load the machine trust and proxy settings for the gateway at startup.
+    /// The trust and the proxy of this machine. The login shell can name both, so while it
+    /// has not answered, only a wrong file that this process names is an error. The first
+    /// request then builds the client.
     pub fn from_env() -> io::Result<Self> {
-        Ok(Self(Arc::new(client::Client::new(
-            tls::from_env()?,
-            Matcher::from_env(),
-        ))))
+        if !login::is_pending() {
+            return machine().map(Self::of);
+        }
+        tls::from_env(Var::now)?;
+        Ok(Self(Arc::default()))
+    }
+
+    /// Build the client when the login shell answered. The error names the wrong file.
+    pub async fn ready(&self) -> io::Result<()> {
+        self.client().await.map(|_| ())
     }
 
     /// Add the PEM certificates to the machine trust store. Do not use a proxy.
@@ -106,10 +137,7 @@ impl NativeHttp {
 
     /// A caller-supplied trust store. Do not use a proxy.
     pub fn with_tls_config(tls: rustls::ClientConfig) -> Self {
-        Self(Arc::new(client::Client::new(
-            tls,
-            Matcher::builder().build(),
-        )))
+        Self::of(client::Client::new(tls, Matcher::builder().build()))
     }
 }
 
@@ -224,7 +252,8 @@ impl Abort for CancelBody {
 impl HttpPort for NativeHttp {
     fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
-            let (response, lease) = self.0.request(request).await?;
+            let client = self.client().await.map_err(|_| PortError::Unavailable)?;
+            let (response, lease) = client.request(request).await?;
             let state = Arc::new(Lock::new(ResponseState {
                 lease: Some(lease),
                 framing: response.body,

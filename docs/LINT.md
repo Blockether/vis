@@ -10,7 +10,7 @@ Local `.github/scripts/check` checks tracked files, whitespace, lint reasons and
 
 Each library and program root denies `unwrap_used`, `expect_used`, `panic`, `unreachable` and `string_slice` outside tests. Return an error, or use `get`, `let ... else` or `strip_prefix`. Copy the `#![cfg_attr(not(test), deny(...))]` attribute into a new crate. The ratchet has no baseline rows for these lints, so it fails on a crate without the attribute. The contract generators may panic: they stop on a contract they cannot read.
 
-`[workspace.lints]` in `Cargo.toml` denies strict lints with zero findings, including pedantic, nursery and restriction lints such as `todo`, `unimplemented`, `dbg_macro`, `get_unwrap`, `mem_forget` and `large_futures`.
+`[workspace.lints]` in `Cargo.toml` denies strict lints with zero findings, including pedantic, nursery and restriction lints such as `todo`, `unimplemented`, `dbg_macro`, `get_unwrap`, `mem_forget` and `large_futures`. `disallowed_methods` (`clippy.toml`) refuses `set_var` and `remove_var`: another thread can read the environment at the same time. Give the variable to the child process.
 
 ```sh
 cargo run --bin vis-lint-ratchet --           # fails when a count goes up

@@ -110,7 +110,7 @@ fn spawn(
             .and_then(|cwd| Path::new(cwd).canonicalize().ok())
             .filter(|cwd| cwd.is_dir())
             .map_or_else(env::current_dir, Ok)?;
-        let path = env::var_os(Var::Path);
+        let path = Var::Path.os();
         let command = command(executable, cwd, &home, &temp, path.as_deref(), spec);
         let jail = vis_tools::jail::Jail::load(&resources, &temp)?;
         return Ok((None, jail.spawn_owned_pipe(&command)?));

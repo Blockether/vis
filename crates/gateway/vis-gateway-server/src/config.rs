@@ -135,6 +135,34 @@ impl ConfigFiles for NativeConfigFiles {
     }
 }
 
+/// A part of the config that the gateway needs before its port is open.
+#[derive(Clone, Copy)]
+pub(crate) enum StartPart {
+    Store,
+    Router,
+}
+
+impl StartPart {
+    const fn wire(self) -> &'static str {
+        match self {
+            Self::Store => "db_spec",
+            Self::Router => "router",
+        }
+    }
+
+    /// The value with its variables. Only a value with a variable that this process lacks
+    /// waits for the login shell.
+    pub(crate) async fn read(self, config: &vis_config::Config) -> Option<serde_json::Value> {
+        let read = || config.expanded().get(self.wire()).cloned();
+        let value = read()?;
+        if !value.to_string().contains("${") {
+            return Some(value);
+        }
+        vis_contract::env::login::ready().await;
+        read()
+    }
+}
+
 /// The rejected and ignored values of the files that a session in `root` reads.
 pub(crate) async fn read_notices(
     home: &Path,

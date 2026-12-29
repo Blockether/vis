@@ -91,8 +91,14 @@ pub fn main(engine: Engine, edition: &'static str) -> ExitCode {
     };
     if Var::VisHome.os().is_none() {
         // The engine and the gateway use the same state folder.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the engine in this process and its children read one state folder"
+        )]
         // SAFETY: no other thread runs yet.
-        unsafe { env::set_var(Var::VisHome, &layout.home) };
+        unsafe {
+            env::set_var(Var::VisHome, &layout.home);
+        };
     }
     let ctx = ui::Ctx {
         env,

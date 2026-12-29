@@ -61,7 +61,52 @@ impl NativeTurns {
         })
     }
 
+    /// Go on with the turns of the last gateway. They need the keys and the tools of the login
+    /// shell, so they wait for it. The gateway serves its lists meanwhile.
     pub(super) async fn restore_turns(&self) -> Result<(), ApiError> {
+        let Some(gateway) = self.gateway().filter(|_| login::is_pending()) else {
+            return self.recover().await;
+        };
+        let host = Arc::downgrade(&self.0);
+        self.0.tasks.lock().spawn(async move {
+            gateway.services().providers.ready().await;
+            drop(gateway);
+            let Some(this) = host.upgrade().map(Self) else {
+                return;
+            };
+            if let Err(error) = this.recover().await {
+                glog!("Cannot restore pending turns: {error:?}");
+            }
+            let ids: Vec<_> = this.0.sessions.lock().keys().cloned().collect();
+            for sid in ids {
+                if let Err(error) = this.start_queued(&sid).await {
+                    glog!(session = sid; "Cannot start a queued turn: {error:?}");
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// Start the message of a session that came before the login shell answered.
+    async fn start_queued(&self, sid: &str) -> Result<(), ApiError> {
+        let state = self.session(sid);
+        let mut slot = state.lock().await;
+        if !slot.loaded || slot.queue.running().is_some() || slot.queue.queued().next().is_none() {
+            return Ok(());
+        }
+        let facts = self.0.store.session_get(sid.to_owned()).await?;
+        let Some(facts) = facts.filter(has_seat) else {
+            return Ok(());
+        };
+        let mut queue = slot.queue.clone();
+        queue.set_draining(self.draining());
+        let effects = queue.drain_idle(self.wall_ms());
+        self.transition(&mut slot, queue, effects, &facts, state.clone())
+            .await?;
+        Ok(())
+    }
+
+    async fn recover(&self) -> Result<(), ApiError> {
         self.load_pending().await?;
         if self.0.waiting_for_owner.load(Ordering::SeqCst) {
             let host = Arc::downgrade(&self.0);

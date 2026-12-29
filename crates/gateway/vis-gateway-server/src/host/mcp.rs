@@ -145,6 +145,8 @@ pub(super) fn registry(
 pub(super) fn supervise(registry: &Arc<Registry>) {
     let registry = Arc::downgrade(registry);
     crate::server::spawn(Box::pin(async move {
+        // A server can need a variable of the login shell.
+        vis_contract::env::login::ready().await;
         // Connect at start, then check the pool every 30 seconds.
         loop {
             let Some(live) = registry.upgrade() else {
@@ -406,6 +408,7 @@ impl mcp::Host for Host {
         mut server: Definition,
     ) -> ApiFuture<'_, Arc<dyn Connection>> {
         Box::pin(async move {
+            vis_contract::env::login::ready().await;
             server.spec = self.expanded(&server.spec)?;
             if server.spec.remote().is_some() {
                 self.resolve_client_secret(&owner, &mut server).await;

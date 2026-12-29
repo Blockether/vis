@@ -286,7 +286,7 @@ fn unconfined(
     mut command: Command,
     profile: &Profile,
 ) -> io::Result<(Child, Streams)> {
-    if let Some(path) = std::env::var_os(Var::Path) {
+    if let Some(path) = Var::Path.os() {
         command.env(Var::Path, path);
     }
     let launch = LaunchPolicy::default().with_launch(profile)?;

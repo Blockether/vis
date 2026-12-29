@@ -8,6 +8,7 @@ use std::{
     io,
     time::{Duration, Instant},
 };
+#[cfg(unix)]
 use vis_contract::env::Var;
 
 pub(crate) fn resource_table(roots: &[u32]) -> ResourceTable {

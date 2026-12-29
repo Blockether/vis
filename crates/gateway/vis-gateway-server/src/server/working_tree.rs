@@ -7,7 +7,7 @@ use vis_contract::env::Var;
 
 fn git(root: &Path, args: &[&str]) -> io::Result<Output> {
     let mut command = Command::new("git");
-    for (name, _) in std::env::vars_os() {
+    for (name, _) in vis_contract::env::all() {
         if name.to_string_lossy().starts_with("GIT_") {
             command.env_remove(name);
         }

@@ -11,7 +11,10 @@ use std::{
     time::Duration,
 };
 use vis_codec::lock::Lock;
-use vis_contract::config::ConfiguredProvider;
+use vis_contract::{
+    config::ConfiguredProvider,
+    env::{Var, login},
+};
 use vis_llm_providers::{
     alibaba_console::{AccessKey, Site, oauth::Session},
     auth::{self, AuthError, ClientCredentials, CopilotLease, CopilotOAuth, OAuth, OAuthToken},
@@ -194,8 +197,10 @@ fn clean(s: &str) -> Option<&str> {
     let s = s.trim();
     (!s.is_empty()).then_some(s)
 }
+/// The key that the process has now. It does not wait for the login shell.
 fn env_key(id: &str) -> Option<String> {
-    let key = preset(id)?.env.iter().find_map(|var| var.text())?;
+    let text = |var: &Var| var.now()?.into_string().ok();
+    let key = preset(id)?.env.iter().find_map(text)?;
     Some(key.trim().to_owned())
 }
 /// A static key, as in Vis `key_store/detect-key`: the environment wins over the saved file.
@@ -890,6 +895,7 @@ impl NativeCredentials {
         primary: bool,
         rejected: Option<&str>,
     ) -> Result<Resolved> {
+        login::ready().await;
         let entry = self.entry(id);
         let def = Definition::from(&entry);
         if def.preset_or_custom().auth == AuthKind::Local {

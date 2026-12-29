@@ -335,7 +335,7 @@ fn git(root: &Path, args: &[&str], capture: bool, protocol: &str) -> io::Result<
     let mut command = Command::new("git");
     command.env_clear().env(Var::Home, root).env(
         Var::Path,
-        env::var_os(Var::Path).unwrap_or_else(|| "/usr/bin:/bin".into()),
+        Var::Path.os().unwrap_or_else(|| "/usr/bin:/bin".into()),
     );
     for key in [
         Var::HttpsProxy,
@@ -345,7 +345,7 @@ fn git(root: &Path, args: &[&str], capture: bool, protocol: &str) -> io::Result<
         Var::SslCertFile,
         Var::SslCertDir,
     ] {
-        if let Some(value) = env::var_os(key) {
+        if let Some(value) = key.os() {
             command.env(key, value);
         }
     }

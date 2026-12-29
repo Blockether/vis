@@ -128,6 +128,14 @@ pub(crate) async fn join(
     };
     let native_http = NativeHttp::from_env()?;
     let http: Arc<dyn HttpPort> = Arc::new(native_http.clone());
+    crate::server::spawn(Box::pin({
+        let http = native_http.clone();
+        async move {
+            if let Err(error) = http.ready().await {
+                glog!("{error}");
+            }
+        }
+    }));
     let callbacks = Arc::new(crate::push::NativeCallbacks::new(http.clone()));
     let push = crate::runtime_dir::prepare_push(&home)?;
     let devices = Arc::new(crate::store::devices::NativeDevices::new(

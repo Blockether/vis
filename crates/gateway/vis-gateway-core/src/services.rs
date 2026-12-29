@@ -1020,6 +1020,11 @@ fn files_unavailable() -> ApiError {
 
 /// The host owns provider HTTP, OAuth state, persistent picks and the SDK vault.
 pub trait ProviderRoutes: Send + Sync {
+    /// Wait until the providers have their keys. The login shell can give one after the start.
+    fn ready(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
     fn provider(&self, _op: ProviderOp, _target: ProviderTarget) -> ApiFuture<'_, ProviderAnswer> {
         unavailable_provider_route()
     }

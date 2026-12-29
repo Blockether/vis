@@ -4,7 +4,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -587,6 +587,141 @@ fn an_open_event_stream_does_not_hold_the_exit() {
     let mut rest = String::new();
     answer.read_to_string(&mut rest).unwrap();
     assert!(rest.ends_with("0\r\n\r\n"), "the stream has no end: {rest}");
+}
+
+/// The startup files of a person can take seconds. The port, a known session, the lists and the
+/// settings do not wait for them. A message stays queued, also over a restart, and its turn gets
+/// a key that only this shell exports.
+#[test]
+fn the_port_opens_before_the_login_shell_answers() {
+    use serde_json::{Value, json};
+    let mut test = TestHome::new("gateway-login-shell");
+    let root_dir = test.root.join("project");
+    fs::create_dir_all(&root_dir).unwrap();
+    let provider = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let id = test.install_ended_runtime();
+    test.use_provider(
+        provider.local_addr().unwrap().port(),
+        "    api_key: ${KEY_OF_THE_SHELL}\ntitling:\n  mode: disabled\n",
+    );
+    let port = test.start(&root_dir);
+    let body = json!({"root":root_dir,"title":"Shell","runtime_id":id});
+    let session = send_json(port, "POST", "/v1/sessions", body, 201);
+    let session = format!("/v1/sessions/{}", session["id"].as_str().unwrap());
+    signal(test.daemon.as_ref().unwrap(), "-TERM");
+    test.wait_end();
+
+    // The shell of a gateway answers when the test writes to the pipe of that gateway.
+    let shell = test.root.join("shell");
+    let script = "#!/bin/sh\nread -r _ < \"$PIPE\"\nexport PATH=/usr/bin:/bin KEY_OF_THE_SHELL=from-the-shell\nfor last; do :; done\neval \"$last\"\n";
+    vis_testkit::write_program(&shell, script).unwrap();
+    let pipes = ["first", "second", "third"].map(|name| test.root.join(name));
+    let made = Command::new("mkfifo").args(&pipes).status().unwrap();
+    assert!(made.success());
+    let start = |test: &mut TestHome, pipe: &Path| {
+        let mut command = cli(&test.root);
+        command
+            .env_remove("VIS_LOGIN_ENV")
+            .env("SHELL", &shell)
+            .env("PIPE", pipe);
+        test.start_command(command, &root_dir)
+    };
+    // The pipe opens only while the shell still reads it.
+    let answer = |pipe: &Path| {
+        let mut pipe = wait_for("the login shell", || {
+            fs::File::options()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(pipe)
+                .ok()
+        });
+        pipe.write_all(b"go\n").unwrap();
+    };
+    let at_once = |port, method, path: &str, body, status| {
+        let asked = Instant::now();
+        let answer = send_json(port, method, path, body, status);
+        // The gateway gives the shell 8 s, so an answer that waits for it takes longer than this.
+        let took = asked.elapsed();
+        assert!(
+            took < Duration::from_secs(5),
+            "{method} {path} took {took:?}"
+        );
+        answer
+    };
+    let read = |port| {
+        for path in [
+            "/healthz",
+            "/v1/fs",
+            "/v1/sessions",
+            "/v1/projects",
+            "/v1/settings",
+            &format!("{session}?include=queued,transcript,live_views,input_views,model"),
+            &format!("{session}?include=slashes&channel=web"),
+            &format!("{session}/turns"),
+        ] {
+            at_once(port, "GET", path, Value::Null, 200);
+        }
+    };
+
+    let port = start(&mut test, &pipes[0]);
+    read(port);
+    let turns = format!("{session}/turns");
+    for request in ["the first message", "the second message"] {
+        let turn = at_once(port, "POST", &turns, json!({"request":request}), 202);
+        assert_eq!(turn["status"], "queued");
+    }
+    read(port);
+    signal(test.daemon.as_ref().unwrap(), "-TERM");
+    test.wait_end();
+    // The shell of a gateway that ended goes on alone. Let it end too.
+    answer(&pipes[0]);
+
+    let port = start(&mut test, &pipes[1]);
+    read(port);
+    answer(&pipes[1]);
+    let (accepted, calls) = mpsc::channel();
+    thread::spawn(move || {
+        for stream in provider.incoming() {
+            if accepted.send(stream.unwrap()).is_err() {
+                return;
+            }
+        }
+    });
+    // The provider never answers, so the turn runs until its gateway ends.
+    let call = || {
+        let stream = calls.recv_timeout(LIMIT).expect("a call of the model");
+        let mut call = BufReader::new(stream);
+        let head: Vec<String> = call
+            .by_ref()
+            .lines()
+            .map(|line| line.unwrap().to_ascii_lowercase())
+            .take_while(|line| !line.is_empty())
+            .collect();
+        let key = "authorization: bearer from-the-shell".to_owned();
+        assert!(head.contains(&key), "{head:?}");
+        let length = head
+            .iter()
+            .find_map(|line| line.strip_prefix("content-length: "));
+        let mut body = vec![0; length.unwrap().parse().unwrap()];
+        call.read_exact(&mut body).unwrap();
+        (call, String::from_utf8(body).unwrap())
+    };
+    let (_first, body) = call();
+    assert!(body.contains("the first message") && !body.contains("the second message"));
+
+    // The turn that this end cuts goes on before a message that comes during the wait.
+    let daemon = test.daemon.as_mut().unwrap();
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    let port = start(&mut test, &pipes[2]);
+    read(port);
+    let request = json!({"request":"the third message"});
+    let turn = at_once(port, "POST", &turns, request, 202);
+    assert_eq!(turn["status"], "queued");
+    answer(&pipes[2]);
+    let (_resumed, body) = call();
+    assert!(body.contains("the first message"));
+    assert!(!body.contains("the second message") && !body.contains("the third message"));
 }
 
 #[test]

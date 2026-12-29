@@ -8,7 +8,9 @@ use crate::host::{
 #[cfg(unix)]
 use std::sync::atomic::Ordering;
 use vis_codec::lock::Lock;
-use vis_contract::{env::Var, worker::Fault};
+#[cfg(unix)]
+use vis_contract::env::Var;
+use vis_contract::worker::Fault;
 use vis_tools::worker::runtime::RuntimeFuture;
 
 pub(in super::super) struct WorkerLaunch {
@@ -73,6 +75,8 @@ impl WorkerLaunch {
     }
 
     async fn worker_access(&self) -> io::Result<(Arc<Access>, Policy)> {
+        // A process keeps the environment that it starts with.
+        vis_contract::env::login::ready().await;
         let (home, user, identity, declaration, runtime, mut policy) = (
             self.home.clone(),
             self.user.clone(),

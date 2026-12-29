@@ -130,7 +130,7 @@ pub(super) fn command(
         .map(Var::name)
         .into_iter()
         .chain(pin.env.iter().map(String::as_str))
-        .filter_map(|key| env::var_os(key).map(|value| (key, value)));
+        .filter_map(|key| vis_contract::env::read(key).map(|value| (key, value)));
     let mut command = Command::new(&pin.path);
     command
         .args(&input.args)

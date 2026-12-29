@@ -91,6 +91,7 @@ pub(crate) async fn approved(
     if names.peek().is_none() {
         return values;
     }
+    vis_contract::env::login::ready().await;
     let origin = Origin {
         files: Arc::new(NativeConfigFiles::default()),
         paths: ConfigPaths {
@@ -429,8 +430,8 @@ fn filled(value: &str) -> Option<String> {
 /// A variable of the gateway process.
 fn host_value(name: &str) -> Option<String> {
     let is_name = !name.is_empty() && !name.contains(['\0', '=']);
-    let value = is_name.then(|| env::var(name).ok()).flatten()?;
-    filled(&value)
+    let value = is_name.then(|| vis_contract::env::read(name)).flatten()?;
+    filled(value.to_str()?)
 }
 
 /// The names with a value in the project files. `.env` wins over `.env.local`, and a blank
@@ -534,6 +535,7 @@ async fn printed(root: Option<PathBuf>, argv: Vec<String>) -> Option<String> {
     if let Some(kept) = slot.as_ref().filter(|kept| now < kept.until) {
         return kept.value.clone();
     }
+    vis_contract::env::login::ready().await;
     let (root, argv) = &run;
     let (program, words) = argv.split_first()?;
     let mut command = tokio::process::Command::new(program);
@@ -569,7 +571,7 @@ pub(crate) fn kept_secrets() -> Vec<String> {
 
 /// The environment of the user, as in a terminal, without the names of Vis.
 pub(crate) fn of_user() -> BTreeMap<String, String> {
-    let vars = env::vars();
+    let vars = vis_contract::env::texts();
     #[cfg(windows)]
     let vars = vars.map(|(key, value)| (key.to_ascii_uppercase(), value));
     let mut values: BTreeMap<_, _> = vars

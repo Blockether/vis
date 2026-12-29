@@ -200,15 +200,21 @@ Confirm the service stays active and listens. Run `vis-agent gateway status` as 
 
 ### Login shell environment
 
-launchd, systemd and the desktop app start the gateway with a bare environment. At start, the
-gateway runs the login shell of its user once: `$SHELL -l -i -c`, then `$SHELL -l -c` if that
-fails, 10 s each. Bash, `py3` and the runtimes then see what a terminal sees.
+launchd, systemd and the desktop app start the gateway with a bare environment. The gateway
+opens its port at once and runs the login shell of its user beside it: `$SHELL -l -i -c` for
+8 s at most, then `$SHELL -l -c` for 2 s if that fails. Bash, `py3` and the runtimes then see
+what a terminal sees.
+
+Turns, MCP servers, installed extensions and the list of models wait for that shell: a message
+that you send before stays queued. Sessions, projects and settings do not wait.
 
 - Variables the gateway lacks, such as `JAVA_HOME` or `LANG`, come from the shell.
 - Values set in the unit stay. `VIS_*`, `HOME`, `TMPDIR` and loader variables never come from
   the shell.
 - The shell `PATH` goes before the unit `PATH`. A gateway started from a terminal keeps its own
   `PATH` first.
+- A `db_spec` or `router` setting with a `${NAME}` that only the shell has holds the start until
+  the shell answers.
 - The shell sees `VIS_LOGIN_ENV=1`. Skip slow profile steps when it is set.
 - Set `VIS_LOGIN_ENV=0` to turn this off. Restart the gateway after you change a profile.
 

@@ -1,6 +1,6 @@
 //! Read shell exports once, outside the session. Commands still start without profiles.
 use std::{collections::BTreeMap, env, path::PathBuf, sync::OnceLock};
-use vis_contract::env::Var;
+use vis_contract::env::{Var, login};
 
 type Values = BTreeMap<String, String>;
 static PROFILE: OnceLock<Values> = OnceLock::new();
@@ -11,18 +11,33 @@ pub(crate) fn home() -> Option<PathBuf> {
         .filter(|p| p.is_absolute())
 }
 
-pub(crate) fn init(#[cfg(windows)] rt: &tokio::runtime::Runtime) {
+/// Read the profile of PowerShell beside the gateway.
+#[cfg(windows)]
+pub(crate) fn begin(rt: &tokio::runtime::Runtime) {
     if Var::LoginEnv.os().is_some_and(|v| v == "0") {
         return;
     }
-    let Some(home) = home() else { return };
-    #[cfg(unix)]
-    let profile = crate::login_env::bash_profile(&home).ok();
-    #[cfg(windows)]
-    let profile = rt.block_on(read(&home));
-    if let Some(values) = profile {
-        PROFILE.get_or_init(|| values.into_iter().filter(|(k, _)| tool_key(k)).collect());
-    }
+    let (Some(home), Some(pending)) = (home(), login::begin()) else {
+        return;
+    };
+    rt.spawn(async move {
+        if let Some(values) = read(&home).await {
+            set(&values);
+        }
+        drop(pending);
+    });
+}
+
+/// Keep the tools of this shell.
+pub(crate) fn set(values: &Values) {
+    let tools = values.iter().filter(|(key, _)| tool_key(key));
+    PROFILE.get_or_init(|| tools.map(|(k, v)| (k.clone(), v.clone())).collect());
+}
+
+/// The tools of the shell. Waits until it answered.
+fn profile() -> Option<&'static Values> {
+    login::wait();
+    PROFILE.get()
 }
 
 // A profile can export credentials. Import only tool locations and locale settings.
@@ -118,7 +133,7 @@ pub(crate) fn config_defaults(values: &mut Values, home: &std::path::Path) {
 }
 
 pub(crate) fn extend(values: &mut Values, home: &std::path::Path) {
-    if let Some(profile) = PROFILE.get() {
+    if let Some(profile) = profile() {
         for (key, value) in profile {
             if key != Var::Path.name() {
                 values.insert(key.clone(), value.clone());
@@ -134,10 +149,10 @@ pub(crate) fn paths() -> Vec<PathBuf> {
 
 pub(crate) fn paths_for(home: Option<&std::path::Path>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(path) = PROFILE.get().and_then(|v| v.get(Var::Path.name())) {
+    if let Some(path) = profile().and_then(|v| v.get(Var::Path.name())) {
         dirs.extend(env::split_paths(path));
     }
-    if let Some(path) = env::var_os(Var::Path) {
+    if let Some(path) = Var::Path.os() {
         dirs.extend(env::split_paths(&path));
     }
     if let Some(home) = home {
@@ -203,7 +218,7 @@ fn parse_windows(out: &[u8]) -> Option<Values> {
 
 #[cfg(windows)]
 pub(crate) fn windows_values(home: &std::path::Path) -> Values {
-    let mut values: Values = env::vars()
+    let mut values: Values = vis_contract::env::texts()
         .map(|(k, v)| (k.to_ascii_uppercase(), v))
         .filter(|(k, _)| k != Var::Path.name() && tool_key(k))
         .collect();

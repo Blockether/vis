@@ -1,71 +1,205 @@
 //! The environment of the user's login shell. launchd, systemd and a desktop
 //! app start the gateway with a bare `PATH`, no `JAVA_HOME` and no locale.
 //! Bash and the runtimes inherit the gateway environment, so the gateway reads
-//! the login shell once at start, as a terminal would.
+//! the login shell once, as a terminal would.
+//!
+//! The startup files of a person can take seconds. The gateway serves meanwhile, and only a
+//! reader that needs a value of the shell waits: see [`vis_contract::env::login`].
 
 use std::{
     collections::BTreeMap,
-    env, fmt,
+    env,
+    ffi::{CStr, CString, c_char},
     io::{self, Read},
     os::{fd::AsRawFd, unix::process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    ptr,
+    sync::{
+        Once,
+        atomic::{AtomicPtr, Ordering},
+        mpsc,
+    },
+    thread,
     time::{Duration, Instant},
 };
-use vis_contract::env::{Var, is_own};
+use vis_contract::env::{Var, login};
 use vis_tools::worker::host::exit;
 
-/// A login shell that does not answer within this time is stopped.
-const LIMIT: Duration = Duration::from_secs(10);
+type Values = BTreeMap<String, String>;
 
-/// Adopt the login shell environment into this process.
-///
-/// # Safety
-/// No other thread may run: this sets process environment variables.
-pub(crate) unsafe fn adopt() {
+/// Nobody waits longer than this for the shells: the two limits below together.
+const LIMIT: Duration = Duration::from_secs(10);
+/// For the shell with all startup files.
+const INTERACTIVE: Duration = Duration::from_secs(8);
+/// For the same shell without `-i`, when the first gave no answer.
+const PLAIN: Duration = Duration::from_secs(2);
+
+/// Which shell answered.
+enum Shell {
+    Login,
+    Bash,
+}
+
+/// Start to read the shells of the user beside the gateway.
+pub(crate) fn begin() {
     if Var::LoginEnv.os().is_some_and(|value| value == "0") {
         return;
     }
-    let Some(shell) = user_shell() else {
-        note(format_args!(
-            "Cannot read the login environment: no usable login shell."
-        ));
+    let Some(pending) = login::begin() else {
         return;
     };
-    let mut found = None;
-    for interactive in [true, false] {
-        match read(&shell, interactive, None) {
-            Ok(values) => {
-                found = Some(values);
-                break;
-            }
-            Err(error) => note(format_args!(
-                "Cannot read the login environment of {} ({}): {error}",
-                shell.display(),
-                if interactive { "-l -i" } else { "-l" },
-            )),
-        }
-    }
-    let Some(login) = found else { return };
-    let current: BTreeMap<String, String> = env::vars().collect();
-    // A gateway started from a shell already has the user's environment.
-    let from_shell = current.contains_key(Var::ShellLevel.name());
-    let changes = merge(&current, login, from_shell);
-    note(format_args!(
-        "Took {} variables from the login shell {}.",
-        changes.len(),
-        shell.display()
-    ));
-    for (key, value) in changes {
-        // SAFETY: the caller runs this before any other thread starts.
-        unsafe { env::set_var(key, value) };
+    // Without a thread, the closure is dropped here, and `pending` with it.
+    let started = thread::Builder::new()
+        .name("vis-login-env".into())
+        .spawn(move || {
+            adopt(LIMIT);
+            drop(pending);
+        });
+    if let Err(error) = started {
+        glog!("Cannot read the login environment: {error}");
     }
 }
 
-/// One line in the gateway log. This runs before the gateway logger exists.
-#[expect(clippy::print_stderr, reason = "the gateway log is its stderr")]
-fn note(text: fmt::Arguments<'_>) {
-    eprintln!("{text}");
+/// Read the login shell, and Bash when that is another shell, at the same time. The first
+/// gives the environment of this process, the second the tools of `shell_profile`.
+fn adopt(limit: Duration) {
+    let started = Instant::now();
+    let (sender, answers) = mpsc::channel();
+    let ask = |shell, read: Box<dyn FnOnce() -> Option<Values> + Send>| {
+        let sender = sender.clone();
+        // An answer after the limit has no receiver.
+        thread::spawn(move || sender.send((shell, read())));
+    };
+    let shell = user_shell();
+    let home = crate::shell_profile::home();
+    let is_shared =
+        matches!((&shell, &home), (Some(shell), Some(home)) if reads_bashrc(shell, home));
+    if let Some(shell) = shell.clone() {
+        ask(Shell::Login, Box::new(move || login_shell(&shell)));
+    } else {
+        glog!("Cannot read the login environment: no usable login shell.");
+    }
+    if !is_shared && let Some(home) = home {
+        ask(Shell::Bash, Box::new(move || bash_profile(&home).ok()));
+    }
+    drop(sender);
+    let mut is_read = shell.is_none();
+    while let Ok((shell, values)) = answers.recv_timeout(limit.saturating_sub(started.elapsed())) {
+        match shell {
+            Shell::Login => {
+                is_read = true;
+                let Some(values) = values else { continue };
+                if is_shared {
+                    crate::shell_profile::set(&values);
+                }
+                take(values);
+            }
+            Shell::Bash => crate::shell_profile::set(&values.unwrap_or_default()),
+        }
+    }
+    if !is_read {
+        glog!(
+            "The login shell gave no environment in {} s. Vis goes on without it.",
+            limit.as_secs()
+        );
+    }
+}
+
+/// The environment of the login shell, else of the same shell without `-i`.
+fn login_shell(shell: &Path) -> Option<Values> {
+    for (interactive, limit) in [(true, INTERACTIVE), (false, PLAIN)] {
+        match read(shell, interactive, None, limit) {
+            Ok(values) => return Some(values),
+            Err(error) => glog!(
+                "Cannot read the login environment of {} ({}): {error}",
+                shell.display(),
+                if interactive { "-l -i" } else { "-l" },
+            ),
+        }
+    }
+    None
+}
+
+/// Whether a login shell is Bash and its profile reads `.bashrc` too, as most profiles do.
+/// Bash itself reads only the first of these files.
+fn reads_bashrc(shell: &Path, home: &Path) -> bool {
+    shell.file_name().is_some_and(|name| name == "bash")
+        && [".bash_profile", ".bash_login", ".profile"]
+            .iter()
+            .find_map(|name| std::fs::read_to_string(home.join(name)).ok())
+            .is_some_and(|profile| profile.contains("bashrc"))
+}
+
+/// Join `login` to the environment of this process.
+fn take(login: Values) {
+    let text = |value: std::ffi::OsString| value.to_string_lossy().into_owned();
+    let current: Values = env::vars_os()
+        .map(|(key, value)| (text(key), text(value)))
+        .collect();
+    // A gateway started from a shell already has the user's environment.
+    let from_shell = current.contains_key(Var::ShellLevel.name());
+    let changes = merge(&current, login, from_shell);
+    glog!("Took {} variables from the login shell.", changes.len());
+    publish(changes);
+}
+
+/// The place of the pointer to the environment.
+fn environment() -> *mut *mut *mut c_char {
+    #[cfg(target_vendor = "apple")]
+    // SAFETY: the function has no preconditions. It gives the address of a static.
+    return unsafe { libc::_NSGetEnviron() };
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        unsafe extern "C" {
+            static mut environ: *mut *mut c_char;
+        }
+        &raw mut environ
+    }
+}
+
+/// Give this process `changes` in one step, once. Values that stay keep their place.
+///
+/// `setenv` would free or move the list while another thread reads it. This makes a new,
+/// complete list and stores one pointer. Rust, a child process and each C library read the
+/// environment through this pointer, so they all see the new list.
+fn publish(mut changes: Values) {
+    static ONCE: Once = Once::new();
+    // The process keeps these texts for ever: any reader can hold them.
+    let entry =
+        |key: &str, value: &str| CString::new(format!("{key}={value}")).map(CString::into_raw);
+    ONCE.call_once(|| {
+        // SAFETY: the pointer is a static of the C library, aligned and never unmapped. After
+        // the start of `main` only this line writes it, and only once: no code of Vis calls
+        // `set_var` or `remove_var` (Clippy refuses them). Of the libraries, CoreFoundation calls
+        // `setenv`, but only before `main`.
+        let place = unsafe { AtomicPtr::from_ptr(environment()) };
+        let mut list = Vec::new();
+        let mut at = place.load(Ordering::Acquire);
+        // SAFETY: the environment is a list of pointers with a null at its end, or null itself.
+        while !at.is_null() && !unsafe { *at }.is_null() {
+            // SAFETY: the loop condition says that this place has a C string.
+            let old = unsafe { *at };
+            // SAFETY: as above.
+            let text = unsafe { CStr::from_ptr(old) }.to_string_lossy();
+            let key = text.split_once('=').map_or("", |(key, _)| key);
+            let new = changes
+                .remove(key)
+                .and_then(|value| entry(key, &value).ok());
+            list.push(new.unwrap_or(old));
+            // SAFETY: the list goes on at least to its null.
+            at = unsafe { at.add(1) };
+        }
+        list.extend(
+            changes
+                .iter()
+                .filter_map(|(key, value)| entry(key, value).ok()),
+        );
+        list.push(ptr::null_mut());
+        // A reader that loaded the old pointer goes on: nothing changes or frees the old list
+        // and its texts. A reader after this store sees the complete new list.
+        place.store(Vec::leak(list).as_mut_ptr(), Ordering::Release);
+    });
 }
 
 /// `$SHELL`, else the shell of the account. The C shells take no `-c` after `-l`.
@@ -79,20 +213,32 @@ fn user_shell() -> Option<PathBuf> {
 }
 
 fn account_shell() -> Option<PathBuf> {
-    // SAFETY: getuid has no preconditions.
-    let uid = unsafe { libc::getuid() };
-    // SAFETY: getpwuid reads the account database; the record is copied below.
-    let entry = unsafe { libc::getpwuid(uid) };
-    if entry.is_null() {
+    let mut texts = vec![0; 16 * 1024];
+    let mut record = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut found = ptr::null_mut();
+    // SAFETY: the function has no preconditions.
+    let user = unsafe { libc::getuid() };
+    // SAFETY: each pointer names a live place of this function, and the length is that of
+    // `texts`.
+    let status = unsafe {
+        libc::getpwuid_r(
+            user,
+            record.as_mut_ptr(),
+            texts.as_mut_ptr(),
+            texts.len(),
+            &raw mut found,
+        )
+    };
+    if status != 0 || found.is_null() {
         return None;
     }
-    // SAFETY: entry is a valid passwd record.
-    let shell = unsafe { (*entry).pw_shell };
+    // SAFETY: a found record is `record`, which the call has filled.
+    let shell = unsafe { (*found).pw_shell };
     if shell.is_null() {
         return None;
     }
-    // SAFETY: pw_shell is a NUL-terminated string owned by the record.
-    let text = unsafe { std::ffi::CStr::from_ptr(shell) }.to_str().ok()?;
+    // SAFETY: the shell is a C string in `texts`.
+    let text = unsafe { CStr::from_ptr(shell) }.to_str().ok()?;
     Some(PathBuf::from(text))
 }
 
@@ -101,23 +247,24 @@ fn read(
     shell: &Path,
     interactive: bool,
     home: Option<&Path>,
-) -> io::Result<BTreeMap<String, String>> {
+    limit: Duration,
+) -> io::Result<Values> {
     let mut command = Command::new(shell);
     command.arg("-l");
     if interactive {
         command.arg("-i");
     }
-    capture(command, home)
+    capture(command, home, limit)
 }
 
 /// A login Bash reads .bash_profile, not necessarily .bashrc.
-pub(crate) fn bash_profile(home: &Path) -> io::Result<BTreeMap<String, String>> {
+pub(crate) fn bash_profile(home: &Path) -> io::Result<Values> {
     let mut command = Command::new("/bin/bash");
     command.arg("-i").current_dir(home).env_remove(Var::BashEnv);
-    capture(command, Some(home))
+    capture(command, Some(home), LIMIT)
 }
 
-fn capture(mut command: Command, home: Option<&Path>) -> io::Result<BTreeMap<String, String>> {
+fn capture(mut command: Command, home: Option<&Path>, limit: Duration) -> io::Result<Values> {
     let mark = format!("__VIS_LOGIN_ENV_{}__", std::process::id());
     command
         .arg("-c")
@@ -136,7 +283,7 @@ fn capture(mut command: Command, home: Option<&Path>) -> io::Result<BTreeMap<Str
         command.env(Var::Home, home);
     }
     let mut child = command.spawn()?;
-    let out = collect(&mut child);
+    let out = collect(&mut child, limit);
     if out.is_err() {
         stop(&mut child);
     }
@@ -152,15 +299,18 @@ fn stop(child: &mut std::process::Child) {
     let _reaped = child.wait();
 }
 
-/// Read stdout until it closes and the shell exits, or fail after `LIMIT`.
-fn collect(child: &mut std::process::Child) -> io::Result<Vec<u8>> {
+/// Read stdout until it closes and the shell exits, or fail after `limit`.
+fn collect(child: &mut std::process::Child, limit: Duration) -> io::Result<Vec<u8>> {
     let started = Instant::now();
-    let late = || io::Error::new(io::ErrorKind::TimedOut, "no answer in 10 s");
+    let late = || {
+        let text = format!("no answer in {} s", limit.as_secs());
+        io::Error::new(io::ErrorKind::TimedOut, text)
+    };
     let mut stdout = child
         .stdout
         .take()
         .ok_or_else(|| io::Error::other("no stdout"))?;
-    let left = || LIMIT.saturating_sub(started.elapsed());
+    let left = || limit.saturating_sub(started.elapsed());
     let mut out = Vec::new();
     let mut buffer = vec![0u8; 65536];
     loop {
@@ -203,11 +353,11 @@ fn readable(pipe: &impl AsRawFd, time: Duration) -> io::Result<bool> {
 }
 
 /// The `env -0` records between the first two marks. Startup files may print around them.
-fn parse(out: &[u8], mark: &str) -> Option<BTreeMap<String, String>> {
+fn parse(out: &[u8], mark: &str) -> Option<Values> {
     let text = String::from_utf8_lossy(out);
     let (_, rest) = text.split_once(mark)?;
     let (body, _) = rest.split_once(mark)?;
-    let values: BTreeMap<String, String> = body
+    let values: Values = body
         .split('\0')
         .filter_map(|record| record.split_once('='))
         .filter(|(key, _)| !key.is_empty() && !key.contains('\n'))
@@ -216,51 +366,12 @@ fn parse(out: &[u8], mark: &str) -> Option<BTreeMap<String, String>> {
     values.contains_key(Var::Path.name()).then_some(values)
 }
 
-/// Shell state and the gateway's own folders stay as the process has them.
-fn adoptable(key: &str) -> bool {
-    !(is_own(key)
-        || key.starts_with("XPC_")
-        || key.starts_with("TERM")
-        || vis_tools::worker::host::blocked_env(key.as_bytes())
-        || matches!(
-            Var::of(key),
-            Some(
-                Var::LastArgument
-                    | Var::Pwd
-                    | Var::OldPwd
-                    | Var::ShellLevel
-                    | Var::Home
-                    | Var::User
-                    | Var::LogName
-                    | Var::Shell
-                    | Var::TmpDir
-                    | Var::Ps1
-                    | Var::Ps2
-                    | Var::Ps4
-                    | Var::PromptCommand
-                    | Var::Columns
-                    | Var::Lines
-                    | Var::ColorTerm
-                    | Var::ItermSessionId
-                    | Var::Tmux
-                    | Var::TmuxPane
-                    | Var::Sty
-                    | Var::Window
-                    | Var::OsLogRateLimit
-            )
-        ))
-}
-
 /// The variables to set. Values the process has stay. The login `PATH` goes
 /// first, unless the gateway was started from a shell.
-fn merge(
-    current: &BTreeMap<String, String>,
-    login: BTreeMap<String, String>,
-    from_shell: bool,
-) -> BTreeMap<String, String> {
+fn merge(current: &Values, shell: Values, from_shell: bool) -> Values {
     let mut changes = BTreeMap::new();
-    for (key, value) in login {
-        if !adoptable(&key) {
+    for (key, value) in shell {
+        if !login::gives(&key) || vis_tools::worker::host::blocked_env(key.as_bytes()) {
             continue;
         }
         let value = if key == Var::Path.name() {
@@ -294,10 +405,89 @@ fn join(first: &str, second: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
 
-    fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    /// Run `test` again in a process of its own, because a process reads its login shell only
+    /// once. That shell answers after a moment. `true` in the new process.
+    pub(crate) fn is_own_process(test: &str) -> bool {
+        const CHILD: &str = "VIS_TEST_LOGIN_ENV_CHILD";
+        if env::var_os(CHILD).is_some() {
+            return true;
+        }
+        let name = test.rsplit("::").next().unwrap();
+        let home = env::temp_dir().join(format!("vis-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let shell = home.join("shell");
+        let script = "#!/bin/sh\nsleep 0.3\nexport PATH=/of/the/shell:$PATH JAVA_HOME=/jdk\nfor last; do :; done\neval \"$last\"\n";
+        vis_testkit::write_program(&shell, script).unwrap();
+        let result = Command::new(env::current_exe().unwrap())
+            .args([test, "--exact"])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &home)
+            .env("SHELL", &shell)
+            .env(CHILD, "1")
+            .output();
+        let _ = std::fs::remove_dir_all(&home);
+        let result = result.unwrap();
+        let text = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && text.contains("1 passed"),
+            "{text}"
+        );
+        false
+    }
+
+    #[test]
+    fn a_reader_finds_a_whole_environment_while_the_shell_answers() {
+        if !is_own_process(
+            "login_env::tests::a_reader_finds_a_whole_environment_while_the_shell_answers",
+        ) {
+            return;
+        }
+        let before = env::vars_os().count();
+        begin();
+        let is_done = AtomicBool::new(false);
+        let (rounds, java, path, program) = thread::scope(|scope| {
+            let read = || {
+                let mut rounds = 0_usize;
+                while !is_done.load(Ordering::Acquire) {
+                    // SAFETY: the name is a C string, and nothing changes or frees the value.
+                    let home = unsafe { libc::getenv(c"HOME".as_ptr()) };
+                    let is_whole = !home.is_null() && env::vars_os().count() >= before;
+                    rounds = if is_whole { rounds + 1 } else { return 0 };
+                }
+                rounds
+            };
+            let readers: Vec<_> = (0..4).map(|_| scope.spawn(read)).collect();
+            // Both hold their thread until the shell answered.
+            let java = scope.spawn(|| Var::JavaHome.text()).join();
+            let path = Var::Path.text();
+            let program = Command::new("/bin/sh")
+                .args(["-c", "echo $JAVA_HOME"])
+                .output();
+            is_done.store(true, Ordering::Release);
+            let rounds: Vec<_> = readers.into_iter().map(|reader| reader.join()).collect();
+            (rounds, java, path, program)
+        });
+        assert_eq!(java.unwrap().as_deref(), Some("/jdk"));
+        assert_eq!(path.as_deref(), Some("/of/the/shell:/usr/bin:/bin"));
+        assert_eq!(
+            program.unwrap().stdout,
+            b"/jdk\n",
+            "a program inherits the list"
+        );
+        assert!(rounds.into_iter().all(|rounds| rounds.unwrap() > 0));
+        // SAFETY: as above.
+        assert!(
+            !unsafe { libc::getenv(c"JAVA_HOME".as_ptr()) }.is_null(),
+            "a C library too"
+        );
+    }
+
+    fn map(pairs: &[(&str, &str)]) -> Values {
         pairs
             .iter()
             .map(|(k, v)| ((*k).into(), (*v).into()))
@@ -381,7 +571,7 @@ mod tests {
             "echo hello\nexport JAVA_HOME=/jdk\n",
         )
         .unwrap();
-        let values = read(Path::new("/bin/bash"), false, Some(&home));
+        let values = read(Path::new("/bin/bash"), false, Some(&home), LIMIT);
         let _ = std::fs::remove_dir_all(&home);
         let values = values.unwrap();
         assert_eq!(values.get("JAVA_HOME").map(String::as_str), Some("/jdk"));

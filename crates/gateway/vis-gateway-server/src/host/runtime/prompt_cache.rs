@@ -434,6 +434,7 @@ async fn rebuild_on_change(host: Weak<Installed>, mut changed: mpsc::UnboundedRe
 
 /// Warm recent sessions at startup. Cover distinct roots first.
 async fn warm_recent(host: Weak<Installed>) {
+    vis_contract::env::login::ready().await;
     let Some(store) = host.upgrade().map(|host| host.store.clone()) else {
         return;
     };

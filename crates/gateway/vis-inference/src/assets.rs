@@ -536,6 +536,8 @@ fn transfer_file(
     {
         return Err(io::Error::other("Invalid host or token for gated download"));
     }
+    // Curl reads the proxy and the CA file of the person.
+    vis_contract::env::login::wait();
     let mut command = Command::new("curl");
     command.args([
         "-q",

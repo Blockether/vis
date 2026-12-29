@@ -539,7 +539,9 @@ impl HostCalls for Services {
                         "Declare the environment name in the extension contract.",
                     ));
                 }
-                HostResult::value(std::env::var(name).ok())
+                HostResult::value(
+                    vis_contract::env::read(name).and_then(|value| value.into_string().ok()),
+                )
             }
             Service::StateDir => HostResult::value(self.state_directory(&payload)?),
             Service::TempDir => {

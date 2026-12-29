@@ -232,18 +232,24 @@ fn expanded(value: &str, root: &Path, home: &Path) -> PathBuf {
     }
 }
 
-fn denies_exec(names: &[String], root: &Path, home: &Path) -> io::Result<Vec<Rule>> {
+fn denies_exec(
+    names: &[String],
+    root: &Path,
+    home: &Path,
+    env: &ReadVar<'_>,
+) -> io::Result<Vec<Rule>> {
     let is_executable = |p: &Path| {
         fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     };
-    let path = env::var_os(Var::Path).unwrap_or_default();
+    // A list without a bare name does not wait for the `PATH` of the login shell.
+    let path = std::cell::LazyCell::new(|| env(Var::Path).unwrap_or_default());
     names
         .iter()
         .flat_map(|name| {
             if name.starts_with(['/', '~']) {
                 vec![expanded(name, root, home)]
             } else {
-                env::split_paths(&path)
+                env::split_paths(&*path)
                     .map(|p| root.join(p).join(name))
                     .filter(|p| is_executable(p))
                     .collect()
@@ -310,11 +316,25 @@ fn network_rule(rule: vis_contract::config::NetworkRule) -> NetworkRule {
     }
 }
 
+/// How a policy reads a variable of this process.
+type ReadVar<'a> = dyn Fn(Var) -> Option<std::ffi::OsString> + 'a;
+
 pub(crate) fn policy(
     config: &Sandbox,
     root: &Path,
     home: &Path,
     state: &Path,
+) -> io::Result<Policy> {
+    policy_with(config, root, home, state, &Var::os)
+}
+
+/// [`policy`] with the variables that `env` reads.
+pub(crate) fn policy_with(
+    config: &Sandbox,
+    root: &Path,
+    home: &Path,
+    state: &Path,
+    env: &ReadVar<'_>,
 ) -> io::Result<Policy> {
     let jail = &config.jail;
     let rules = |patterns: &[String]| {
@@ -328,7 +348,7 @@ pub(crate) fn policy(
         keychain: jail.keychain,
         deny_read: rules(&jail.filesystem.deny_read)?,
         deny_write: rules(&jail.filesystem.deny_write)?,
-        deny_exec: denies_exec(&jail.deny_exec, root, home)?,
+        deny_exec: denies_exec(&jail.deny_exec, root, home, env)?,
         network: network(config),
         ..Policy::default()
     };
@@ -353,9 +373,9 @@ pub(crate) fn policy(
             policy.read_write.push(declared.path);
         }
     }
-    grant_user_cache(&mut policy, home, &state, &Var::os);
+    grant_user_cache(&mut policy, home, &state, env);
     if jail.filesystem.tool_caches != Some(false) {
-        grant_tool_caches(&mut policy, home, &state, &Var::os);
+        grant_tool_caches(&mut policy, home, &state, env);
     }
     if !policy.read_only.contains(&state) && !policy.read_write.contains(&state) {
         policy.read_write.push(state.clone());
@@ -426,12 +446,7 @@ pub(crate) fn builtin_roots(policy: &Policy, home: &Path) -> Vec<PathBuf> {
 
 /// Add each built-in cache root that exists. A declared root keeps its own
 /// access, and a deny rule that covers a cache removes its grant.
-fn grant_tool_caches(
-    policy: &mut Policy,
-    home: &Path,
-    state: &Path,
-    env: &dyn Fn(Var) -> Option<std::ffi::OsString>,
-) {
+fn grant_tool_caches(policy: &mut Policy, home: &Path, state: &Path, env: &ReadVar<'_>) {
     let Ok(home) = real_or_missing(home) else {
         return;
     };
@@ -443,12 +458,7 @@ fn grant_tool_caches(
 
 /// Grant the user cache folders, made when missing, even with `tool_caches` off.
 /// Tools that follow XDG write there. A deny rule or a declared root still wins.
-fn grant_user_cache(
-    policy: &mut Policy,
-    home: &Path,
-    state: &Path,
-    env: &dyn Fn(Var) -> Option<std::ffi::OsString>,
-) {
+fn grant_user_cache(policy: &mut Policy, home: &Path, state: &Path, env: &ReadVar<'_>) {
     let Ok(home) = real_or_missing(home) else {
         return;
     };

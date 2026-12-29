@@ -58,7 +58,7 @@ pub(super) fn new(home: &Path, root: Option<&Path>, token: String) -> Redact {
     if let Some(token) = read(&home.join("gateway.token")) {
         found.push(token.trim().into());
     }
-    found.extend(std::env::vars_os().filter_map(|(name, val)| {
+    found.extend(vis_contract::env::all().filter_map(|(name, val)| {
         secret_name(&name.to_string_lossy())
             .then(|| val.into_string().ok())
             .flatten()

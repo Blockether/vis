@@ -16,6 +16,7 @@ use std::{
 use vis_codec::lock::Lock;
 use vis_contract::{
     config::{ConfiguredModel, ConfiguredProvider},
+    env::login,
     foreign,
     nullable::Nullable,
     provider::{
@@ -70,6 +71,8 @@ pub(crate) struct Routes {
     flows: Lock<BTreeMap<String, flows::Flow>>,
     project_flows: Lock<BTreeMap<String, context::Flow>>,
     mutation: tokio::sync::Mutex<()>,
+    /// Set when the providers have the values of the login shell.
+    shell_read: tokio::sync::OnceCell<()>,
     usage: Lock<Usage>,
     /// Alibaba console tokens by provider, with the AccessKey ID that minted each.
     console: Lock<BTreeMap<String, (String, ConsoleToken)>>,
@@ -132,6 +135,7 @@ impl Routes {
             flows: Lock::default(),
             project_flows: Lock::default(),
             mutation: tokio::sync::Mutex::new(()),
+            shell_read: tokio::sync::OnceCell::new_with((!login::is_read()).then_some(())),
             usage: Lock::default(),
             console: Lock::default(),
             sts: Lock::default(),
@@ -143,6 +147,19 @@ impl Routes {
     }
     fn current(&self) -> ProviderConfig {
         self.credentials.config.lock().clone()
+    }
+    /// Wait for the login shell, then read the providers again: that shell can have a key, or a
+    /// value that the settings name.
+    async fn await_shell(&self) {
+        let read = || async {
+            login::ready().await;
+            let _guard = self.mutation.lock().await;
+            // With an error, the providers stay as the start found them.
+            let config = self.hooks.configured_fleet().await.ok().flatten();
+            self.configure(config.unwrap_or_else(|| self.current()));
+            self.load_openrouter();
+        };
+        self.shell_read.get_or_init(read).await;
     }
     fn configure(&self, config: ProviderConfig) {
         self.credentials.configure(config);
@@ -905,8 +922,12 @@ fn definition_key(def: &Definition) -> ProbeKey {
 }
 
 impl ProviderRoutes for Routes {
+    fn ready(&self) -> vis_gateway_core::ports::BoxFuture<'_, ()> {
+        Box::pin(self.await_shell())
+    }
     fn provider(&self, op: ProviderOp, target: ProviderTarget) -> ApiFuture<'_, ProviderAnswer> {
         Box::pin(async move {
+            self.await_shell().await;
             let id = target.provider.as_deref().unwrap_or_default();
             // Accounts belong to machine providers; a project provider has none.
             let account = target
@@ -981,6 +1002,7 @@ async fn poll_rows<F: Future>(mut work: Vec<std::pin::Pin<Box<F>>>) {
 impl Routing for Routes {
     fn refresh_limits(&self) -> vis_gateway_core::ports::BoxFuture<'_, ()> {
         Box::pin(async move {
+            self.await_shell().await;
             let defs = self.definitions();
             // Every account reads its own report, so quota blocks one account.
             let work: Vec<_> = defs
@@ -1051,11 +1073,17 @@ impl Routing for Routes {
     }
 
     fn snapshot(&self, probe: Probe) -> ApiFuture<'_, RouterFleet> {
-        Box::pin(async move { Ok(self.fleet(probe).await) })
+        Box::pin(async move {
+            self.await_shell().await;
+            Ok(self.fleet(probe).await)
+        })
     }
     fn snapshot_scoped<'a>(&'a self, probe: Probe, session: &'a str) -> ApiFuture<'a, RouterFleet> {
-        let project = self.hooks.project_fleet(session, probe);
-        Box::pin(async move { Ok(self.scoped_fleet(probe, project.await?, None).await) })
+        Box::pin(async move {
+            self.await_shell().await;
+            let project = self.hooks.project_fleet(session, probe).await?;
+            Ok(self.scoped_fleet(probe, project, None).await)
+        })
     }
     fn route_rows<'a>(
         &'a self,
@@ -1101,6 +1129,7 @@ impl Routing for Routes {
     }
     fn default_model(&self) -> ApiFuture<'_, ModelPin> {
         Box::pin(async {
+            self.await_shell().await;
             self.primary().ok_or_else(|| {
                 ApiError::new(
                     503,
@@ -1131,6 +1160,7 @@ impl Routing for Routes {
 
     fn validate_pin(&self, pin: ModelPin) -> ApiFuture<'_, ModelPin> {
         Box::pin(async move {
+            self.await_shell().await;
             let Some(def) = self.lookup(&pin.provider) else {
                 let message = "Select a provider configured on this gateway.";
                 return Err(sdk_error("unknown-provider", message)

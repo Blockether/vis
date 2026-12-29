@@ -15,6 +15,15 @@ max-struct-bools = 2
 disallowed-macros = [
   { path = "serde_json::json", reason = "give a known shape a struct or an enum" },
 ]
+# The gateway stores a new environment once, in `login_env`. A second writer would change the
+# list under a reader on another thread.
+disallowed-methods = [
+  { path = "std::env::set_var", reason = "give the variable to the child process" },
+  { path = "std::env::remove_var", reason = "give the variable to the child process" },
+  { path = "libc::setenv", reason = "give the variable to the child process", allow-invalid = true },
+  { path = "libc::unsetenv", reason = "give the variable to the child process", allow-invalid = true },
+  { path = "libc::putenv", reason = "give the variable to the child process", allow-invalid = true },
+]
 # The shared lock of the gateway. A holder never waits.
 await-holding-invalid-types = [
   { path = "vis_codec::lock::Guard", reason = "drop the guard before the await" },

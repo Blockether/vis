@@ -117,7 +117,7 @@ impl Repository {
 
 impl<'a> Git<'a> {
     fn command(self) -> Result<Command, String> {
-        let path = env::var_os(Var::Path).unwrap_or_default();
+        let path = Var::Path.os().unwrap_or_default();
         let paths = env::split_paths(&path).filter(|dir| {
             dir.is_absolute()
                 && dir
@@ -130,7 +130,7 @@ impl<'a> Git<'a> {
             env::join_paths(paths).map_err(|error| error.to_string())?,
         );
         for key in [Var::Home, Var::UserProfile, Var::SystemRoot] {
-            if let Some(value) = env::var_os(key) {
+            if let Some(value) = key.os() {
                 cmd.env(key, value);
             }
         }

@@ -1,4 +1,10 @@
-use std::{fs, io, io::Read, path::Path, sync::Arc};
+use std::{
+    ffi::OsString,
+    fs, io,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use vis_contract::env::Var;
 
 use rustls::{
@@ -9,10 +15,10 @@ use rustls_platform_verifier::Verifier;
 
 const MAX_BUNDLE: usize = 8 * 1024 * 1024;
 
-pub(super) fn from_env() -> io::Result<ClientConfig> {
+pub(super) fn from_env(read: fn(Var) -> Option<OsString>) -> io::Result<ClientConfig> {
     let source = [Var::CaCert, Var::SslCertFile, Var::CurlCaBundle]
         .into_iter()
-        .find_map(|var| Some((var, var.path()?)));
+        .find_map(|var| Some((var, PathBuf::from(read(var)?))));
     if let Some((var, path)) = source {
         return from_file(&path).map_err(|error| {
             io::Error::other(format!("Cannot load TLS roots from {var}: {error}"))

@@ -829,9 +829,10 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         }
         Err(_) => Vec::new(),
     };
-    let spec = settings
-        .ok()
-        .and_then(|config| config.expanded().get("db_spec").cloned());
+    let spec = match &settings {
+        Ok(config) => crate::config::StartPart::Store.read(config).await,
+        Err(_) => None,
+    };
     let backend =
         crate::store::backend::Backend::configured(spec.as_ref(), &options.db, options.db_default)?;
     options.db = backend.path().to_owned();

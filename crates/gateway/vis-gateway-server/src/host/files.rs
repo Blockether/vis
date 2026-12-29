@@ -4,7 +4,7 @@ use super::runtime;
 use serde_json::Value;
 use std::{io, path::PathBuf, sync::Arc};
 use vis_config::{Config, ConfigSources};
-use vis_contract::worker::Namespace;
+use vis_contract::{env::Var, worker::Namespace};
 use vis_gateway_core::{
     ApiError, Request, Response,
     ports::BoxFuture,
@@ -36,7 +36,10 @@ impl SessionFiles {
             let (state, home) = runtime::host_roots(&state)?;
             let root = root.map(PathBuf::from).unwrap_or_else(|| home.clone());
             let root_dir = crate::server::canonical(&root)?;
-            let mut policy = crate::policy_settings::policy(&host, &root_dir, &home, &state)?;
+            // The person chooses a folder of the home. No variable of the login shell changes
+            // that, so the first choice does not wait for the shell.
+            let mut policy =
+                crate::policy_settings::policy_with(&host, &root_dir, &home, &state, &Var::now)?;
             policy.enabled = true;
             policy.read_write.push(home.clone());
             file_grant(String::new(), root_dir, home, state, policy)

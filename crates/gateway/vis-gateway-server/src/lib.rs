@@ -727,36 +727,32 @@ fn start(
     }
 }
 
-/// Take the login shell environment, then run the gateway until it stops.
+/// Run the gateway until it stops. The login shell answers beside it.
 fn serve(
     options: Options,
+    #[cfg_attr(
+        windows,
+        expect(unused_variables, reason = "Windows asks for no passphrase")
+    )]
     store: KeyStore,
     startup: impl FnOnce(&std::path::Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    let adopt = || {
-        // SAFETY: the gateway runtime and its threads start after this.
-        #[cfg(unix)]
-        unsafe {
-            login_env::adopt();
-        }
-    };
     #[cfg(all(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
     ))]
     let _portal = (store == KeyStore::Passphrase).then(|| server::identity::PortalGuard);
-    if store == KeyStore::Passphrase {
-        startup(&options.home)?;
-        adopt();
-    } else {
-        adopt();
-        startup(&options.home)?;
+    // The first start asks for a passphrase in this terminal. No shell may read it.
+    #[cfg(unix)]
+    if store != KeyStore::Passphrase {
+        login_env::begin();
     }
+    startup(&options.home)?;
+    #[cfg(unix)]
+    login_env::begin();
     let rt = gateway_runtime()?;
-    shell_profile::init(
-        #[cfg(windows)]
-        &rt,
-    );
+    #[cfg(windows)]
+    shell_profile::begin(&rt);
     rt.block_on(server::serve(options))
 }
 

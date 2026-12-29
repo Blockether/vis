@@ -194,7 +194,8 @@ impl Host {
             is_mac: cfg!(target_os = "macos"),
             is_windows: cfg!(windows),
             apps,
-            path: std::env::var_os(Var::Path)
+            path: Var::Path
+                .os()
                 .map(|path| std::env::split_paths(&path).collect())
                 .unwrap_or_default(),
             editor: editor(),

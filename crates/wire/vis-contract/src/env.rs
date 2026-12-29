@@ -2,6 +2,10 @@
 //!
 //! Code names a variable with [`Var`], so a wrong name does not compile. A name that a person, a
 //! project or an extension gives is a text. The readers look only at the memory of the process.
+//! In a gateway that still reads the login shell, they wait for the values of that shell.
+
+pub mod login;
+
 use std::{
     ffi::{OsStr, OsString},
     fmt,
@@ -671,6 +675,12 @@ impl Var {
     /// The value, when it is more than spaces.
     #[must_use]
     pub fn os(self) -> Option<OsString> {
+        filled(read(self.name()))
+    }
+
+    /// [`Var::os`] without the wait for the login shell: the value that the process has now.
+    #[must_use]
+    pub fn now(self) -> Option<OsString> {
         filled(std::env::var_os(self))
     }
 
@@ -695,14 +705,44 @@ impl Var {
     /// Whether the value is `1`.
     #[must_use]
     pub fn is_on(self) -> bool {
-        std::env::var_os(self).is_some_and(|value| value == "1")
+        read(self.name()).is_some_and(|value| value == "1")
     }
 
     /// Whether the process has the variable, also with an empty value.
     #[must_use]
     pub fn is_set(self) -> bool {
-        std::env::var_os(self).is_some()
+        read(self.name()).is_some()
     }
+}
+
+/// The value of any variable of this process, as it is. While the login shell has not answered,
+/// a name that this shell can still give or complete holds the thread: see [`login`].
+#[must_use]
+pub fn read(name: &str) -> Option<OsString> {
+    if cfg!(unix) && login::is_pending() && login::gives(name) {
+        let value = std::env::var_os(name);
+        if value.is_some() && name != Var::Path.name() {
+            return value;
+        }
+        login::wait();
+    }
+    std::env::var_os(name)
+}
+
+/// All variables of this process, with those of the login shell.
+#[must_use]
+pub fn all() -> std::env::VarsOs {
+    login::wait();
+    std::env::vars_os()
+}
+
+/// [`all`] as text. A value that is not Unicode gets replacement characters.
+pub fn texts() -> impl Iterator<Item = (String, String)> {
+    let text = |value: OsString| match value.into_string() {
+        Ok(text) => text,
+        Err(value) => value.to_string_lossy().into_owned(),
+    };
+    all().map(move |(name, value)| (text(name), text(value)))
 }
 
 /// A value that is more than spaces. A variable with a blank value counts as not set.
@@ -714,7 +754,7 @@ pub fn filled(value: Option<OsString>) -> Option<OsString> {
 /// The home folder of the person in the environment of this process.
 #[must_use]
 pub fn home() -> Option<PathBuf> {
-    home_in(std::env::var_os)
+    home_in(|var| read(var.name()))
 }
 
 /// The home folder of the person in another environment: `HOME`, or `USERPROFILE` on Windows.

@@ -1317,12 +1317,14 @@ struct Prepared {
 }
 
 /// The values of the variables that an installed package declares. A name without a value
-/// is absent. A loose file gets its variables after its own access check.
+/// is absent. A loose file gets its variables after its own access check, and a built-in reads
+/// its variables through its door.
 async fn declared_variables(
     snapshot: &Snapshot,
     sources: ConfigSources,
 ) -> BTreeMap<String, String> {
-    let (Some(home), None) = (&snapshot.vis_home, &snapshot.source_dir) else {
+    let (Some(home), None, None) = (&snapshot.vis_home, &snapshot.source_dir, snapshot.built_in)
+    else {
         return BTreeMap::new();
     };
     let names = snapshot.declaration.permissions.env.iter().flatten();
@@ -1693,6 +1695,8 @@ async fn installed_worker(
         );
         return greet(peer, true, runtime.descriptor().clone(), prepared, session).await;
     }
+    // A process keeps the environment that it starts with.
+    vis_contract::env::login::ready().await;
     #[cfg(unix)]
     if let Some(pool) =
         pool.filter(|_| prepared.native_entry.is_none() && matches!(mode, JailMode::Off))

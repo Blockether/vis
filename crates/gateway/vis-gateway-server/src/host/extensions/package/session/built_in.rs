@@ -147,16 +147,13 @@ impl Door {
         );
         let path = |path: &Path| path.as_os_str().to_owned();
         let home = if jailed { &run } else { user };
-        let mut env = BTreeMap::from([
+        let env = BTreeMap::from([
             (Var::Home.into(), path(home)),
             (Var::TmpDir.into(), path(&run)),
             (Var::VisHome.into(), path(state.unwrap_or(&run))),
             (Var::UserHome.into(), path(user)),
             (Var::HostBuild.into(), crate::host_build().into()),
         ]);
-        if let Some(path) = env::var_os(Var::Path) {
-            env.insert(Var::Path.into(), path);
-        }
         Ok(Self {
             policy: Arc::new(policy),
             run,
@@ -202,6 +199,10 @@ impl vis_lang::fs::Door for Door {
     }
 
     fn var(&self, var: Var) -> Option<OsString> {
+        // `PATH` can wait for the login shell. The thread of the worker waits, not the start.
+        if var == Var::Path {
+            return var.os();
+        }
         self.env.get(var.name()).cloned()
     }
 }
@@ -378,7 +379,7 @@ mod tests {
     fn built_in_tools_can_prepend_their_binary_to_the_host_path() {
         let root = place("path");
         let door = session(&root, true);
-        assert_eq!(door.env.get("PATH").cloned(), env::var_os("PATH"));
+        assert_eq!(vis_lang::fs::Door::var(&door, Var::Path), Var::Path.os());
         fs::remove_dir_all(root).unwrap();
     }
 

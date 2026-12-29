@@ -7,7 +7,7 @@ use vis_contract::{
     agents::{Agent, AgentStatus},
     content::Block,
     council::{CouncilEntry, CouncilMemberState, CouncilOrigin, CouncilScope, CouncilSource},
-    env::Var,
+    env::{Var, login},
     event::{GoalUpdated, Payload, TurnEnded, TurnFile},
     foreign,
     nullable::Nullable,
@@ -626,6 +626,13 @@ impl NativeTurns {
 
     fn draining(&self) -> bool {
         self.0.runs.lock().draining
+    }
+
+    /// Whether `queue` starts nothing now: the gateway ends, or its first message still waits
+    /// for the login shell and the next one goes behind it.
+    fn holds(&self, queue: &SessionQueue) -> bool {
+        let waits = || queue.running().is_none() && queue.queued().next().is_some();
+        self.draining() || (login::is_pending() && waits())
     }
 
     /// Admit one turn. A host that drains admits none.
@@ -1308,6 +1315,10 @@ impl NativeTurns {
                 return Ok((turn, execution));
             }
         }
+        if let Some(gateway) = self.gateway() {
+            // The first turn after the login shell reads its keys.
+            gateway.services().providers.ready().await;
+        }
         self.apply_priority(facts, &mut turn).await?;
         // The turn keeps these values to its end: another one changes the prefix in the cache.
         if let Some(gateway) = self.gateway() {
@@ -1372,8 +1383,15 @@ impl NativeTurns {
         let facts = current.as_ref().unwrap_or(facts);
         let rooted = launch.and_then(|turn| turn_facts(facts, turn));
         let facts = rooted.as_ref().unwrap_or(facts);
+        // The login shell can name a provider or its key, and the commands of a turn need it.
+        // Until it answers, the turn stays in the queue: `restart` starts it then.
+        let waits = launch.is_some_and(|turn| {
+            login::is_pending() && !goals::local_only(turn) && !host_commands::accepts(turn)
+        });
         let execution = match launch.cloned() {
-            Some(turn) if !self.draining() => Some(self.prepare_execution(facts, turn).await?),
+            Some(turn) if !waits && !self.draining() => {
+                Some(self.prepare_execution(facts, turn).await?)
+            }
             _ => None,
         };
         // Hold the claim until the turn is active. A drain gives no more claims.
@@ -1886,7 +1904,7 @@ impl NativeTurns {
             .uuid()
             .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot generate a turn ID."))?;
         let mut queue = slot.queue.clone();
-        queue.set_draining(self.draining());
+        queue.set_draining(self.holds(&queue));
         let accepted = queue.submit_council(
             Admission {
                 turn_id,
@@ -1993,7 +2011,7 @@ impl NativeTurns {
         }
         let now = self.wall_ms();
         let mut queue = slot.queue.clone();
-        queue.set_draining(self.draining());
+        queue.set_draining(self.holds(&queue));
         let effects = queue.expire_edits(now);
         if effects.is_empty() {
             return Ok(());
@@ -2197,7 +2215,7 @@ impl NativeTurns {
         }
         let now = self.wall_ms();
         let mut queue = slot.queue.clone();
-        queue.set_draining(self.draining());
+        queue.set_draining(self.holds(&queue));
         let mut effects = QueueEffects::default();
         let mut signal = None;
         let mut status = 200;

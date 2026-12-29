@@ -1,6 +1,8 @@
 //! One local MLX process per resident model. Never search PATH or pass prompts in argv.
 use std::{path::Path, sync::atomic::AtomicBool};
-use vis_contract::{env::Var, generation::Generation};
+#[cfg(unix)]
+use vis_contract::env::Var;
+use vis_contract::generation::Generation;
 use vis_gateway_core::ports::LocalGeneration;
 
 const UNAVAILABLE: &str = "MLX requires vis-mlx and Metal on Apple Silicon";
