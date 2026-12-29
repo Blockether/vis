@@ -78,24 +78,162 @@ it('keeps My sessions visible but disabled while checking access', () => {
   expect(load).not.toHaveBeenCalled();
 });
 
-it('keeps session shortcuts out of shared messages', async () => {
-  const requests: unknown[] = [];
-  gateway(({ params, body }) => {
-    if (params.action === 'history') return chatPage([]);
-    requests.push(body);
-    return { sessions: requests.length === 2 ? [session] : [] };
-  });
+const agentRoom = { ...scope, id: `space:${'a'.repeat(32)}` };
+function agentHost() {
+  const binding = { space: agentRoom.id, scope: '1'.repeat(64), agent: '2'.repeat(64), audience: ['3'.repeat(64), '4'.repeat(64)] };
+  const pin = { role: 'member', binding, frame: binding } as const;
+  const ask = vi.fn(async () => ({ scope: binding.scope, space: binding.space, accepted: true }));
+  const listeners = new Set<() => void>();
+  let valid = true;
+  const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
+  const channel = { current: () => valid ? pin : null, subscribe, ask, read: vi.fn() };
+  let attached = false;
+  const change = vi.fn(async () => { attached = !attached; });
+  const list = vi.fn(async () => [{ session, alias: 'Research', attached, change }]);
+  const roster = { space: agentRoom.id, audience: 'reviewed', list,
+    agents: [{ person: 'alice', alias: 'Planner', channel, pin }] };
+  const agents = { current: () => valid ? roster : null, subscribe };
+  return { agents, ask, list, change, binding, revoke() { valid = false; listeners.forEach(fn => fn()); } };
+}
+
+it('finishes loading member sessions before asking for agent access', async () => {
+  const host = agentHost();
+  gateway(() => chatPage([]));
+  const load = async () => {
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(host.list).not.toHaveBeenCalled();
+    return [{ id: session, title: 'Private draft' }];
+  };
+  render(<SpaceConversation space={agentRoom} agents={host.agents} shortcuts={{ load, open: vi.fn() }} />);
+  click('My sessions');
+  expect(await screen.findByRole('button', { name: 'Attach Private draft' })).toBeVisible();
+  expect(host.list).toHaveBeenCalledOnce();
+});
+
+it('attaches and detaches only the reviewed agent and never publishes the private title', async () => {
+  const host = agentHost();
+  const server = gateway(() => chatPage([]));
   const open = vi.fn();
-  render(<SpaceConversation space={scope} shortcuts={{ load: async () => [{ id: session, title: 'Private draft' }], open }} />);
+  render(<SpaceConversation space={agentRoom} agents={host.agents} shortcuts={{ load: async () => [{ id: session, title: 'Private draft' }], open }} />);
   click('My sessions');
   fireEvent.click(await screen.findByRole('button', { name: 'Attach Private draft' }));
-  const openButton = await screen.findByRole('button', { name: 'Open Private draft' });
-  expect(openButton).toHaveTextContent('Open');
-  fireEvent.click(openButton);
+  expect(screen.getByText('@Bob/Research')).toBeVisible();
+  await screen.findByRole('button', { name: 'Detach Private draft' });
+  click('Open Private draft');
   expect(open).toHaveBeenCalledWith(session);
   click('Detach Private draft');
   await screen.findByRole('button', { name: 'Attach Private draft' });
-  expect(requests).toEqual([{ space: scope.id }, { space: scope.id, session, attached: true }, { space: scope.id, session, attached: false }]);
+  expect(host.change).toHaveBeenCalledTimes(2);
+  expect(server.to('identityChat').map(c => c.params.action)).toEqual(['history']);
+});
+
+it('never upgrades a private pin without an authenticated host', async () => {
+  const server = gateway(({ params }) => params.action === 'history' ? chatPage([]) : { sessions: [session] });
+  render(<SpaceConversation space={agentRoom} shortcuts={{ load: async () => [{ id: session, title: 'Private draft' }], open: vi.fn() }} />);
+  click('My sessions');
+  await screen.findByRole('button', { name: 'Open Private draft' });
+  expect(screen.queryByRole('button', { name: /^(Attach|Detach) / })).toBeNull();
+  expect(server.to('identityChat').map(c => c.params.action)).toEqual(['history']);
+});
+
+it('keeps the whole draft private after choosing an agent mid-message', async () => {
+  gateway(() => chatPage([]));
+  render(<SpaceConversation space={agentRoom} agents={agentHost().agents} />);
+  const editor = await screen.findByRole('textbox', { name: 'Message' });
+  const draft = '@Alice/Planner private question';
+  fireEvent.change(editor, { target: { value: draft, selectionStart: 14, selectionEnd: 14 } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice/Planner · Agent' }));
+  click('Back to chat');
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(draft);
+  expect(button('Send message')).toBeDisabled();
+});
+
+it('checks the new roster after attachment without replaying the change', async () => {
+  const { spaceAgentDirectory } = await import('../lib/space-agent-directory');
+  const audience = '1'.repeat(64);
+  gateway(() => ({ ...chatPage([]), audience }));
+  const listeners = new Set<() => void>();
+  const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
+  const actions: string[] = [];
+  let attached = false;
+  const exchange = async (action: string) => {
+    actions.push(action);
+    if (action === 'attach') {
+      attached = true;
+      current = replacement;
+      listeners.forEach(fn => fn());
+      return Response.json({ accepted: true });
+    }
+    return Response.json({ ticket: '2'.repeat(64), alias: 'Research', audience, attached });
+  };
+  const create = () => spaceAgentDirectory({ login: () => credential, space: agentRoom.id, audience,
+    own: new Map([[session, exchange]]), peers: [], subscribe: () => () => {} }, new AbortController().signal);
+  const replacement = (await create()).current();
+  let current = (await create()).current();
+  const agents = { current: () => current, subscribe };
+  render(<SpaceConversation space={agentRoom} agents={agents} shortcuts={{ load: async () => [{ id: session, title: 'Private draft' }], open: vi.fn() }} />);
+  click('My sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Attach Private draft' }));
+  expect(await screen.findByRole('button', { name: 'Detach Private draft' })).toBeVisible();
+  expect(actions).toEqual(['list', 'attach', 'list']);
+});
+
+async function selectPlanner() {
+  const host = agentHost();
+  const server = gateway(() => chatPage([]));
+  render(<SpaceConversation space={agentRoom} agents={host.agents} />);
+  const editor = await screen.findByRole('textbox', { name: 'Message' });
+  fireEvent.change(editor, { target: { value: '@Alice/' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Alice/Planner · Agent' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Question for @Alice/Planner' }), { target: { value: 'Plan it' } });
+  return { host, server };
+}
+
+it('keeps chat drafts separate from agent questions and never sends an unselected address', async () => {
+  const host = agentHost();
+  const server = gateway(() => chatPage([]));
+  render(<SpaceConversation space={agentRoom} agents={host.agents} />);
+  const editor = await screen.findByRole('textbox', { name: 'Message' });
+  fireEvent.change(editor, { target: { value: 'Notes @Alice/Planner' } });
+  expect(button('Send message')).toBeDisabled();
+  fireEvent.keyDown(editor, { key: 'Enter' });
+  const question = screen.getByRole('textbox', { name: 'Question for @Alice/Planner' });
+  expect(question).toHaveValue('');
+  fireEvent.change(question, { target: { value: 'Only for the agent' } });
+  click('Back to chat');
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Notes @Alice/Planner');
+  expect(host.ask).not.toHaveBeenCalled();
+  expect(server.to('identityChat').map(c => c.params.action)).toEqual(['history']);
+});
+
+it('keeps an agent address private after its owner leaves the Space', async () => {
+  const server = gateway(() => ({ ...chatPage([]), people: people.filter(p => p.mine) }));
+  render(<SpaceConversation space={agentRoom} />);
+  const editor = await screen.findByRole('textbox', { name: 'Message' });
+  for (const draft of ['(@Alice/Planner confidential)', 'Ask @Alice Smith/Planner confidential']) {
+    fireEvent.change(editor, { target: { value: draft } });
+    expect(button('Send message')).toBeDisabled();
+  }
+  expect(server.to('identityChat').map(c => c.params.action)).toEqual(['history']);
+});
+
+it('addresses an explicitly selected agent through MSG-06, never human chat', async () => {
+  const { host, server } = await selectPlanner();
+  click('Send question');
+  await screen.findByText('Question accepted.');
+  const { scope: token, space, agent } = host.binding;
+  expect(host.ask).toHaveBeenCalledWith({ scope: token, space, agent, question: 'Plan it' }, expect.anything());
+  expect(host.ask).toHaveBeenCalledOnce();
+  expect(server.to('identityChat').every(c => c.params.action === 'history')).toBe(true);
+});
+
+it('never downgrades a revoked agent question to a public message', async () => {
+  const { host, server } = await selectPlanner();
+  act(host.revoke);
+  expect(button('Send question')).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
+  expect(host.ask).not.toHaveBeenCalled();
+  expect(server.to('identityChat').every(c => c.params.action === 'history')).toBe(true);
 });
 
 async function openShare(sid = session) {

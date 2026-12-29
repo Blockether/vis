@@ -15,7 +15,7 @@ export type SpaceWrite = { space: string; text: string; mentions: string[]; audi
 export type SpacePerson = { id: string; name: string; shared: boolean; admission: string };
 export type SpaceAccess = { archived: boolean; name: string; people: SpacePerson[] };
 
-type Action = 'pins' | 'list' | 'access' | 'share' | 'unshare' | 'review' | 'send' | 'history' | 'write' | 'open' | 'withdraw';
+type Action = 'list' | 'access' | 'share' | 'unshare' | 'review' | 'send' | 'history' | 'write' | 'open' | 'withdraw';
 
 /** A refusal invalidates a review. A missing reply allows retry with the same ticket or request. */
 export class SpaceChatRefused extends Error {}
@@ -76,12 +76,6 @@ function file(value: Record<string, unknown>): SharedFile {
 export async function listSharedSpaces(signal: AbortSignal, onRefusal?: () => void): Promise<SharedSpace[]> {
   const { spaces } = await call('list', {}, signal, onRefusal);
   return list(spaces).map(({ id, name, publish }) => ({ id: text(id), name: text(name), publish: flag(publish) }));
-}
-
-export async function sessionPins(space: string, signal: AbortSignal, change?: { session: string; attached: boolean }) {
-  const { sessions } = await call('pins', { space, ...change }, signal);
-  if (!Array.isArray(sessions)) throw new Error('Invalid session list');
-  return sessions.map(text);
 }
 
 function opaqueHex(value: unknown): string {

@@ -10,7 +10,7 @@ type Host = Pick<Channel, 'current' | 'subscribe'> & {
 
 function refuse(): never { throw new Error('Unconfirmed Space operation.'); }
 
-async function bounded(response: Response, limit: number) {
+export async function bounded(response: Response, limit: number) {
   const reader = response.body?.getReader();
   const bytes = new Uint8Array(limit);
   let used = 0;

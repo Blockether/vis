@@ -1,7 +1,7 @@
 import type { SpaceAgentPort } from '../components/SpaceAgent';
 import type {
   SpaceAgentAccepted as Accepted, SpaceAgentAsk as Ask, SpaceAgentEntry as Entry,
-  SpaceAgentFile, SpaceAgentOffer as Offer,
+  SpaceAgentFile, SpaceAgentOffer as Offer, SpaceAgentListing, SpaceAgentChanged, SpaceAgentDiscovery,
 } from './wire.generated';
 
 import type { Unchecked } from './unchecked';
@@ -113,7 +113,22 @@ function validFiles(value: unknown) {
   return true;
 }
 
+function alias(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/.test(value);
+}
+
 export const spaceAgentWire = {
+  listing(value: unknown): value is SpaceAgentListing {
+    return fields<SpaceAgentListing>(value, ['ticket', 'alias', 'attached', 'audience']) && opaque(value.ticket) &&
+      alias(value.alias) && typeof value.attached === 'boolean' && opaque(value.audience);
+  },
+  changed(value: unknown): value is SpaceAgentChanged {
+    return fields<SpaceAgentChanged>(value, ['accepted']) && value.accepted === true;
+  },
+  discovery(value: unknown): value is SpaceAgentDiscovery {
+    return fields<SpaceAgentDiscovery>(value, ['human', 'alias', 'offer', 'audience']) && opaque(value.human) &&
+      alias(value.alias) && opaque(value.audience) && spaceAgentWire.offer(value.offer) && value.offer.message === undefined;
+  },
   offer(value: unknown): value is Offer {
     return fields<Offer>(value, bindingKeys, 'message') && binding(value) && optionalMessage(value);
   },

@@ -1,15 +1,20 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import {
   openSharedFile, SpaceChatRefused, SpaceChatUnavailable, spaceHistory, withdrawSharedFile, writeSpaceMessage,
   type SharedFile, type SharedSpace, type SpaceAudience, type SpaceMessage, type SpaceWrite,
 } from '../lib/identity-chat';
+import { SpaceAgents, type AgentDirectory, type AgentRoster } from '../lib/space-agent-directory';
+import { choices, useRoster, type AgentChoice } from '../lib/space-agent-choices';
+import { SpaceAgentQuestion } from './SpaceAgentQuestion';
 import { randomUuid } from '../lib/uuid';
+import { RefreshIcon } from './icons';
 import { AttachmentFileActions } from './AttachmentFileActions';
 import { SpaceShortcuts, type Shortcuts } from './SpaceShortcuts';
 import { Button } from './ui/button';
 import { SharedTranscriptMessage } from './ChatContent';
 import { transcriptColumnClass } from './transcript-column';
 import { TRANSCRIPT_SCROLLER_CLASS } from './transcript-layout';
+import { audienceClass, composerClass } from './space-composer';
 import { Textarea } from './ui/textarea';
 
 const CHAT_REFRESH_MS = 10_000;
@@ -17,11 +22,12 @@ const MESSAGE_LIMIT = 4_096;
 const MENTION_LIMIT = 32;
 type History = SpaceAudience & { generation: number; messages: SpaceMessage[]; more: boolean };
 
-export function SpaceConversation({ space, through, shortcuts, checking = false, retryAccess, generation = 0 }: {
+export function SpaceConversation({ space, through, shortcuts, agents, checking = false, retryAccess, generation = 0 }: {
   space: SharedSpace;
   through?: number;
   checking?: boolean;
   shortcuts?: Shortcuts;
+  agents?: AgentDirectory;
   retryAccess?: () => void;
   generation?: number;
 }) {
@@ -31,6 +37,9 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
   const history = pageSet?.generation === generation ? pageSet : undefined;
   if (pageSet && !history) setHistory(undefined);
   const [stale, setStale] = useState(false);
+  const host = useContext(SpaceAgents);
+  const directory = agents ?? host;
+  const roster = useRoster(directory, space.id, stale || checking ? undefined : history?.audience);
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useEffect(() => {
@@ -176,11 +185,13 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
   }
 
   return <section aria-label={checking ? 'Chat' : `Chat in ${space.name}`} className="flex min-h-0 min-w-0 flex-1 flex-col gap-(--layout-sm) wrap-anywhere">
-    <div className="flex flex-wrap items-center justify-between gap-(--layout-sm)">
-      <h3 ref={heading} tabIndex={-1} className="type-navigation-title"><bdi>{checking ? 'Chat' : space.name}</bdi></h3>
+    <div className="flex shrink-0 flex-wrap items-center gap-(--layout-sm) border-b border-edge pb-(--layout-sm)">
+      <h3 ref={heading} tabIndex={-1} className="type-navigation-title min-w-0 flex-1 truncate" title={space.name}><bdi>{checking ? 'Chat' : space.name}</bdi></h3>
       {shortcuts && (checking ? <Button variant="outline" disabled>My sessions</Button>
-        : <SpaceShortcuts key={generation} space={space.id} source={shortcuts} />)}
-      <Button variant="ghost" disabled={!checking && loading} onClick={checking ? retryAccess : () => requestHistory()}>Refresh chat</Button>
+        : <SpaceShortcuts key={generation} source={shortcuts} directory={directory} roster={roster} reviewing={!history && loading}
+            name={history?.people.find(person => person.mine)?.name} />)}
+      <Button variant="ghost" size="icon" aria-label="Refresh chat" title="Refresh chat" disabled={!checking && loading}
+        onClick={checking ? retryAccess : () => requestHistory()}><RefreshIcon isBusy={!checking && loading} /></Button>
     </div>
     {unconfirmed && <div role="alert">
       Could not confirm withdrawal. The file may still be shared. Refresh chat to check.
@@ -197,7 +208,7 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
           <MessageRow onRefusal={deny} stale={stale} key={message.id} space={space.id} message={message} onWithdraw={withdraw} />)}</ol>}
       {!checking && history?.more && <Button variant="outline" disabled={loading} onClick={() => requestHistory(true)}>Load more messages</Button>}
     </div>
-    {space.publish && <MessageComposer key={space.id} space={space.id} members={stale || checking ? undefined : history}
+    {space.publish && <MessageComposer roster={roster} key={space.id} space={space.id} members={stale || checking ? undefined : history}
       loading={loading} onRefusal={deny} refresh={id => {
         if (id !== undefined) follow.current = true;
         else setHistory(undefined);
@@ -226,13 +237,15 @@ function hasMention(text: string, name: string) {
   return false;
 }
 
-function MessageComposer({ space, members, loading, refresh, onRefusal }: {
+function MessageComposer({ space, members, roster, loading, refresh, onRefusal }: {
+  roster?: AgentRoster;
   onRefusal: () => void;
   space: string;
   members?: SpaceAudience;
   loading: boolean;
   refresh: (through?: number) => void;
 }) {
+  const [choice, setChoice] = useState<AgentChoice>();
   const [draft, setDraft] = useState('');
   const [selected, setSelected] = useState<Mention[]>([]);
   const undo = useRef<{ text: string; selected: Mention[] }[]>([]);
@@ -255,8 +268,9 @@ function MessageComposer({ space, members, loading, refresh, onRefusal }: {
   const changed = Boolean(audience && reviewed && audience !== reviewed);
   const mentions = [...new Set(selected.map(person => person.id))];
   const query = caret === undefined ? undefined : /(?:^|[^\p{L}\p{M}\p{N}_@])@([^@\r\n]*)$/u.exec(draft.slice(0, caret))?.[1];
+  const agents = choices(roster, members);
   const suggestions = query === undefined || changed || refused || pending || sending ? [] :
-    others.filter(person => person.name.toLowerCase().includes(query.toLowerCase()));
+    [...others, ...agents].filter(person => person.name.toLowerCase().includes(query.toLowerCase()));
   const index = activeIndex < suggestions.length ? activeIndex : 0;
   const count = [...draft].length;
 
@@ -310,8 +324,13 @@ function MessageComposer({ space, members, loading, refresh, onRefusal }: {
     setActiveIndex(0);
   }
 
-  function choose(person: SpaceAudience['people'][number]) {
+  function choose(person: SpaceAudience['people'][number] | AgentChoice) {
     if (query === undefined || caret === undefined) return;
+    if ('address' in person) {
+      setCaret(undefined);
+      setChoice(person);
+      return;
+    }
     const start = caret - query.length;
     const prefix = draft.slice(0, start) + person.name;
     // Only consume text past the caret when the full mention already exists.
@@ -339,7 +358,10 @@ function MessageComposer({ space, members, loading, refresh, onRefusal }: {
     if (suggestions.length) document.getElementById(`${pickerId}-${index}`)?.scrollIntoView?.({ block: 'nearest' });
   }, [pickerId, index, suggestions.length]);
   const invalidMention = selected.some(person => !others.some(other => other.id === person.id && other.name === person.name));
-  const canSend = Boolean(!invalidMention && mentions.length <= MENTION_LIMIT && audience && !loading && !changed && !refused && !sending && draft.trim() && count <= MESSAGE_LIMIT);
+  // Keep the address private even when its owner is no longer in the roster.
+  const unresolvedAgent = !pending && (/(?:^|[^\p{L}\p{M}\p{N}_@])@[^\s@/]+(?:[ \t]+[\p{L}\p{M}\p{N}_.'’-]+)*\//u.test(draft) || participants.some(person =>
+    draft.toLowerCase().includes(`@${person.name.toLowerCase()}/`)));
+  const canSend = Boolean(!unresolvedAgent && !invalidMention && mentions.length <= MENTION_LIMIT && audience && !loading && !changed && !refused && !sending && draft.trim() && count <= MESSAGE_LIMIT);
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -380,18 +402,23 @@ function MessageComposer({ space, members, loading, refresh, onRefusal }: {
     setSending(false);
   }
 
+  if (choice) return <SpaceAgentQuestion choice={choice} current={choice.roster === roster &&
+    agents.some(item => item.address === choice.address && item.name === choice.name)} close={() => {
+      setChoice(undefined);
+      requestAnimationFrame(() => editor.current?.focus());
+    }} />;
   if (!members && !draft && !pending) return null;
-  return <form className="flex min-w-0 flex-col gap-(--layout-sm) border-t border-edge pt-(--layout-sm)"
+  return <form className={composerClass}
     onSubmit={event => { event.preventDefault(); void send(); }}>
     <div className="relative min-w-0">
       {!!suggestions.length && <div id={pickerId} role="listbox" aria-label="Mention someone"
         className="absolute inset-x-0 bottom-full z-10 flex max-h-[30dvh] flex-col overflow-y-auto border border-edge bg-ink">
-        {suggestions.map((person, at) => <Button key={person.id} id={`${pickerId}-${at}`} type="button"
-          role="option" tabIndex={-1} aria-selected={at === index} variant="ghost"
+        {suggestions.map((person, at) => <Button key={'address' in person ? person.address.pin.binding.agent : person.id} id={`${pickerId}-${at}`} type="button"
+          role="option" aria-label={'address' in person ? `${person.name} · Agent` : person.name} tabIndex={-1} aria-selected={at === index} variant="ghost"
           className="shrink-0 justify-start aria-selected:bg-hover" onMouseDown={event => event.preventDefault()}
-          onClick={() => choose(person)}><bdi>{person.name}</bdi></Button>)}
+          onClick={() => choose(person)}><bdi className="truncate">{person.name}</bdi>{'address' in person && <span className="type-navigation-section ml-auto text-dialog-hint">Agent</span>}</Button>)}
       </div>}
-      <Textarea ref={editor} aria-label="Message" placeholder="Write a message · @ to mention" autoGrow dir="auto" value={draft}
+      <Textarea ref={editor} aria-label="Message" placeholder={agents.length ? 'Write a message · @ for people and agents' : 'Write a message · @ to mention'} autoGrow dir="auto" value={draft}
         aria-autocomplete="list" aria-controls={suggestions.length ? pickerId : undefined}
         aria-activedescendant={suggestions.length ? `${pickerId}-${index}` : undefined}
         disabled={sending || Boolean(pending)} onChange={({ currentTarget, nativeEvent }) => {
@@ -420,8 +447,9 @@ function MessageComposer({ space, members, loading, refresh, onRefusal }: {
           event.stopPropagation();
         }} />
     </div>
+    {unresolvedAgent && !suggestions.length && <p className={audienceClass} role="status">Choose an agent from the @ menu or remove the agent address.</p>}
     {mentions.length > MENTION_LIMIT && <p role="alert">Up to {MENTION_LIMIT} mentions per message.</p>}
-    <p className="text-dialog-hint">{members ? <>
+    <p className={audienceClass}>{members ? <>
       Visible to everyone in this Space{others.length ? ': ' : '.'}
       {others.map((person, i) => <span key={person.id}>{i > 0 && ', '}<bdi>{person.name}</bdi></span>)}
       {others.length > 0 && ' and you.'}
