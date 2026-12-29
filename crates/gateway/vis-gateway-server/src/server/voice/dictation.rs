@@ -185,12 +185,16 @@ async fn finish(
         .map_err(|_| io::ErrorKind::Other)?;
     let speech = row.speech_spans.is_some_and(|spans| has_speech(&spans));
     Ok(DictationText {
-        sample_offset: end as u64,
-        phrase: index as u64,
+        sample_offset: count(end),
+        phrase: count(index),
         r#final: true,
         text: row.text,
         speech_detected: speech,
     })
+}
+
+fn count(items: usize) -> u64 {
+    u64::try_from(items).unwrap_or(u64::MAX)
 }
 
 async fn send_text(io: &mut (impl AsyncWrite + Unpin), text: &DictationText) -> io::Result<()> {
@@ -274,8 +278,8 @@ pub(super) async fn run(
                     Ok((_, text)) if text == phrase.shown => Ok(()),
                     Ok((end, text)) => {
                         let row = DictationText {
-                            sample_offset: end as u64,
-                            phrase: phrase.index as u64,
+                            sample_offset: count(end),
+                            phrase: count(phrase.index),
                             r#final: false,
                             speech_detected: !text.is_empty(),
                             text,
