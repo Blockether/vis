@@ -306,8 +306,9 @@ impl NativeStore {
                 w.db.abandon_parked_run(&row, Some(&initial.state_id))?;
                 return Ok(None);
             }
-            let replay =
-                replay_steps(&*w.db, sid, tid, &initial.state_id, initial.iteration_count)?;
+            // TurnState counts placeholder rows for interrupted steps too.
+            // The running turn counts only saved calls. Replay checks gaps separately.
+            let replay = replay_steps(&*w.db, sid, tid, &initial.state_id, stored.iteration_count)?;
             let Some(replay) = replay else {
                 // The saved steps are damaged, so this turn cannot resume with its own
                 // history. Interrupt it instead of stopping every later turn.
@@ -654,6 +655,70 @@ mod tests {
             .map(|row| row.turn_id)
             .collect();
         assert_eq!(left, vec![good.turn_id.clone()]);
+        drop(store);
+        worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn resumes_after_an_interrupted_step_between_saved_calls() {
+        use vis_contract::{
+            ids::StepId,
+            steps::{Step as ShownStep, StepStatus},
+        };
+        let home = super::super::tests::Shadow::new();
+        let (store, opened, worker) =
+            NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let run = parked(&store, 1, false).await;
+        let tid = run.turn_id.clone();
+        store
+            .call(move |w| {
+                let step = ShownStep::new(
+                    StepId::at(&tid, 2),
+                    2,
+                    1,
+                    StepStatus::Interrupted,
+                    Vec::new(),
+                );
+                w.db.step_put(&tid, None, &db::PackedStep::new(&step.into())?)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let third = routed(3, "account");
+        assert!(
+            store
+                .turn_record(
+                    run.into(),
+                    vis_engine::driver::Record::Step(Box::new(third.clone())),
+                    None,
+                    None,
+                    None,
+                    None
+                )
+                .await
+                .unwrap()
+                .0
+        );
+        let row = store.pending_turns().await.unwrap().turns.remove(0);
+        let resumed = store
+            .resume_turn(
+                row,
+                db::PendingOwner {
+                    owner_pid: Some(i64::from(std::process::id())),
+                    owner_started_at: None,
+                },
+                None,
+            )
+            .await
+            .unwrap()
+            .expect("An interrupted step has no saved model call");
+        let replay = resumed.replay;
+        assert_eq!(replay.steps.len(), 2);
+        assert_eq!(replay.steps[0].position, 1);
+        assert_eq!(replay.steps[1], third);
+        assert_eq!(replay.unfinished.len(), 1);
+        assert_eq!(replay.unfinished[0].position, 2);
         drop(store);
         worker.join().unwrap();
     }
