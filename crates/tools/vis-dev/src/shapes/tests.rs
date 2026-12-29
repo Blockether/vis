@@ -1004,7 +1004,7 @@ const OPEN: &[(&str, &[&str])] = &[
     (
         "Another standard owns this shape.",
         &[
-            "extension.json/$defs/provider/properties/preset/properties/extra_body",
+            "extension.json/$defs/provider_preset/properties/extra_body",
             "extension.json/$defs/tool/properties/result",
             "gateway.json/$defs/mcp_app_rpc_answer/oneOf/0/properties/result",
             "gateway.json/$defs/openapi_document/properties/info",
