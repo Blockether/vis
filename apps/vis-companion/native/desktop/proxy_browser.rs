@@ -4,9 +4,9 @@
 //! token. So a relay on the loopback interface is the proxy of the browser. The relay sends
 //! the allowed domains to the gateway proxy with the token, and the other hosts direct.
 //!
-//! The private link window and the Browser panel each have a relay with its own port and
-//! route. A relay starts once and keeps its port, because WebView2 starts each browser of one
-//! data directory with the same proxy argument.
+//! The private link window and each Browser profile have separate relays. Tabs in a Space
+//! share one port because WebKit assigns the proxy to the website data store and WebView2
+//! uses one proxy argument per data directory.
 //!
 //! The rules are the rules of the gateway and of `src/lib/private-links.ts`. The shared cases
 //! are in `contract/fixtures/proxy-routes.json`.
@@ -29,7 +29,7 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The relay of the private link window.
 static PRIVATE_LINKS: LazyLock<Relay> = LazyLock::new(Relay::new);
-/// One profile and relay per native browser tab.
+/// A random tab ID names the native child, never its persistent storage.
 #[derive(Clone, Copy, Hash, Eq, PartialEq, serde::Deserialize)]
 pub struct PanelId(pub [u8; 16]);
 
@@ -39,9 +39,31 @@ impl PanelId {
     }
 }
 
-static PANELS: LazyLock<Mutex<HashMap<PanelId, Relay>>> = LazyLock::new(Mutex::default);
+/// Companion keeps a distinct UUID v4 for each Space on each gateway.
+#[derive(Clone, Copy, Hash, Eq, PartialEq, serde::Deserialize)]
+#[serde(try_from = "[u8; 16]")]
+pub struct ProfileId(pub [u8; 16]);
 
-fn panels() -> std::sync::MutexGuard<'static, HashMap<PanelId, Relay>> {
+impl TryFrom<[u8; 16]> for ProfileId {
+    type Error = &'static str;
+
+    fn try_from(bytes: [u8; 16]) -> Result<Self, Self::Error> {
+        if bytes[6] & 0xf0 != 0x40 || bytes[8] & 0xc0 != 0x80 {
+            return Err("Invalid Browser profile.");
+        }
+        Ok(Self(bytes))
+    }
+}
+
+struct ProfileRelay {
+    profile: ProfileId,
+    relay: Relay,
+}
+
+// Each tab owns exactly one reference. The last close drops the route sender.
+static PANELS: LazyLock<Mutex<HashMap<PanelId, Arc<ProfileRelay>>>> = LazyLock::new(Mutex::default);
+
+fn panels() -> std::sync::MutexGuard<'static, HashMap<PanelId, Arc<ProfileRelay>>> {
     PANELS.lock().unwrap_or_else(|error| error.into_inner())
 }
 
@@ -216,11 +238,30 @@ pub struct ProxyBrowserOptions {
 /// With no gateway policy, connections go directly to the host.
 pub fn panel_proxy(
     panel: PanelId,
+    profile: ProfileId,
     options: Option<ProxyRouteOptions>,
 ) -> Result<tauri::Url, String> {
     let route = options.map(Route::new).transpose()?;
     let mut registry = panels();
-    registry.entry(panel).or_insert_with(Relay::new).open(route)
+    if registry
+        .get(&panel)
+        .is_some_and(|entry| entry.profile != profile)
+    {
+        return Err("Browser tab belongs to another profile.".into());
+    }
+    let shared = registry
+        .values()
+        .find(|entry| entry.profile == profile)
+        .cloned()
+        .unwrap_or_else(|| {
+            Arc::new(ProfileRelay {
+                profile,
+                relay: Relay::new(),
+            })
+        });
+    let url = shared.relay.open(route)?;
+    registry.insert(panel, shared);
+    Ok(url)
 }
 
 /// Updating a live policy must preserve form input, zoom and history.
@@ -228,11 +269,12 @@ pub fn set_panel_route(panel: PanelId, options: Option<ProxyRouteOptions>) -> Re
     panels()
         .get(&panel)
         .ok_or("Browser closed.")?
+        .relay
         .set_route(options.map(Route::new).transpose()?);
     Ok(())
 }
 
-/// Dropping the sender stops the listener and outstanding tunnels.
+/// The listener and tunnels survive closing any tab except the profile's last one.
 pub fn close_panel_proxy(panel: PanelId) {
     panels().remove(&panel);
 }
@@ -504,6 +546,13 @@ mod tests {
 
     const WAIT: Duration = Duration::from_secs(10);
 
+    fn profile(seed: u8) -> ProfileId {
+        let mut bytes = [seed; 16];
+        bytes[6] = 0x40;
+        bytes[8] = 0x80;
+        ProfileId::try_from(bytes).unwrap()
+    }
+
     fn options(port: u16, token: &str, allowed: &str, ports: &[u16]) -> ProxyRouteOptions {
         ProxyRouteOptions {
             proxy_host: "127.0.0.1".into(),
@@ -671,7 +720,7 @@ mod tests {
             allowed_domains: vec!["both.test".into(), "127.0.0.1".into()],
             ..options(panel_gateway, "panel-token", "", &[443, origin])
         };
-        let url = panel_proxy(id, Some(panel_options())).unwrap();
+        let url = panel_proxy(id, profile(1), Some(panel_options())).unwrap();
         let panel = url.port().unwrap();
         assert_eq!(url.host_str(), Some("127.0.0.1"));
         assert_ne!(window, panel);
@@ -698,8 +747,8 @@ mod tests {
         );
 
         // An error keeps the route. A cleared panel goes direct and leaves the window alone.
-        assert!(panel_proxy(id, Some(options(1, "", "both.test", &[443]))).is_err());
-        assert!(panels()[&id].route.borrow().is_some());
+        assert!(panel_proxy(id, profile(1), Some(options(1, "", "both.test", &[443]))).is_err());
+        assert!(panels()[&id].relay.route.borrow().is_some());
         assert_eq!(set_panel_route(id, None), Ok(()));
         send(panel, &get);
         let head = origin_heads.recv_timeout(WAIT).unwrap();
@@ -709,8 +758,8 @@ mod tests {
         assert!(head.contains(&authorization("window-token")));
 
         // The panel keeps its port after a clear.
-        assert_eq!(panel_proxy(id, None), Ok(url.clone()));
-        assert_eq!(panel_proxy(id, Some(panel_options())), Ok(url));
+        assert_eq!(panel_proxy(id, profile(1), None), Ok(url.clone()));
+        assert_eq!(panel_proxy(id, profile(1), Some(panel_options())), Ok(url));
         assert_eq!(set_panel_route(id, None), Ok(()));
         close_panel_proxy(id);
         proxy_browser_clear();
@@ -720,12 +769,17 @@ mod tests {
     }
 
     #[test]
-    fn closing_a_sibling_keeps_the_other_browser_route() {
+    fn separate_spaces_have_independent_ports_and_routes() {
         let a = PanelId([2; 16]);
         let b = PanelId([3; 16]);
         let (gateway, heads) = server();
-        let first = panel_proxy(a, Some(options(gateway, "first", "both.test", &[443]))).unwrap();
-        let second = panel_proxy(b, None).unwrap();
+        let first = panel_proxy(
+            a,
+            profile(2),
+            Some(options(gateway, "first", "both.test", &[443])),
+        )
+        .unwrap();
+        let second = panel_proxy(b, profile(3), None).unwrap();
         assert_ne!(first, second);
         assert_ne!(a.label(), b.label());
         close_panel_proxy(b);
@@ -741,6 +795,32 @@ mod tests {
                 .contains(&authorization("first"))
         );
         close_panel_proxy(a);
+    }
+
+    #[test]
+    fn sibling_tabs_share_the_proxy_until_the_last_tab_closes() {
+        let a = PanelId([4; 16]);
+        let b = PanelId([5; 16]);
+        let space = profile(4);
+        let (gateway, _heads) = server();
+        let route = |token| Some(options(gateway, token, "site.test", &[443]));
+        let first = panel_proxy(a, space, route("first")).unwrap();
+        let port = first.port().unwrap();
+        let connect = "CONNECT site.test:443 HTTP/1.1\r\n\r\n";
+        let (mut original, _) = send(port, connect);
+        assert_eq!(panel_proxy(b, space, route("first")), Ok(first));
+        assert!(panel_proxy(a, profile(5), None).is_err());
+        check_echo(&mut original);
+        set_panel_route(b, route("second")).unwrap();
+        assert!(is_closed(&mut original));
+        let (mut replacement, _) = send(port, connect);
+        close_panel_proxy(b);
+        close_panel_proxy(b);
+        assert!(set_panel_route(b, None).is_err());
+        check_echo(&mut replacement);
+        close_panel_proxy(a);
+        assert!(is_closed(&mut replacement));
+        assert!(set_panel_route(a, None).is_err());
     }
 
     #[test]

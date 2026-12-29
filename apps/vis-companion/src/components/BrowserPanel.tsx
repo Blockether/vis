@@ -9,6 +9,7 @@ import { BrowserTools } from './BrowserTools';
 import { useBrowserPage } from './useBrowserPage';
 import { useEffect, useRef, useState } from 'react';
 import { desktopInvoke, openExternalUrl } from '../lib/desktop';
+import { record } from '../lib/unchecked';
 import { randomUuid } from '../lib/uuid';
 import { userAgentFor } from '../lib/browser-viewport';
 import { shellHost } from '../lib/host';
@@ -76,7 +77,9 @@ function visit(history: History, url: string): History {
 export function BrowserPanel({ slot, active, session, scope, focused = true }: { slot: string; focused?: boolean; active: boolean; session: string; scope: string }) {
   const invoke = desktopInvoke();
   const [prefs] = useBrowserPreferences();
-  const profile = useProfileAction(session, invoke);
+  const profile = useProfileAction(session, scope, invoke, () => menu('new'));
+  const mac = !!invoke && /Mac/i.test(navigator.platform);
+  const [privatePage, protect] = useState(false);
   const [sheet, setSheet] = useState<BrowserSheet | null>(null);
   const [downloads, allowDownloads] = useState(false);
   const [revision, refreshDownloads] = useState(0);
@@ -154,7 +157,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const { control, frame, searchFrame, inspect, disconnect, javascript, allowJavascript, reply } = useBrowserPage(slot, native, {
     inspecting: tools || finding,
     focused: active && focused, back: history.pages[history.index - 1], forward: history.pages[history.index + 1],
-    url, loading, error, desktop: !!invoke, obstructed: picking || showHistory || comments || !!sheet, go,
+    url, loading, error, desktop: !!invoke, obstructed: picking || showHistory || comments || !!sheet || privatePage, go,
   });
 
   useEffect(() => {
@@ -189,7 +192,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const pendingTitle = useRef<{ url: string; title: string } | null>(null);
   function pageChanged(page: PageEvent) {
     if (page.kind === 'title') {
-      if (!prefs.history) return;
+      if (!prefs.history || privatePage) return;
       if (page.url !== committedPage.current) pendingTitle.current = page;
       else recent.describe(page.url, page.title);
       return;
@@ -209,11 +212,11 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     setLoading(page.loading);
     if (!page.loading) {
       setError('');
-      remember(page.url);
+      if (!privatePage) remember(page.url);
       committedPage.current = page.url;
       const pending = pendingTitle.current;
       pendingTitle.current = null;
-      if (prefs.history) recent.visit(page.url, pending?.url === page.url ? pending.title : undefined);
+      if (!privatePage && prefs.history) recent.visit(page.url, pending?.url === page.url ? pending.title : undefined);
       const replace = requested.current;
       requested.current = false;
       setHistory((previous) => replace
@@ -244,7 +247,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     setFrameSource(undefined);
     requested.current = !!invoke;
     setLoading(true);
-    remember(destination);
+    if (!privatePage) remember(destination);
     if (delta) {
       setHistory({ ...history, index: history.index + delta });
       native.current?.send({ kind: delta < 0 ? 'back' : 'forward' });
@@ -271,8 +274,24 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     setDevice(next);
   }
 
+  const canFill = mac && ready && active && focused && url.startsWith('https://') && !error
+    && !control?.enabled && !javascript && !tools && !finding && !picking && !comments;
+
   function menu(id: string) {
     reportInspector('');
+    if (id === 'autofill' && canFill) {
+      // The menu hides the native child. Place it before asking WebKit for the login.
+      protect(true);
+      void native.current?.perform({ kind: 'autofill' }).then(filled => {
+        if (filled === null) return protect(privatePage);
+        remember('');
+        const result = record<{ error: string | null }>(filled);
+        if (typeof result?.error === 'string') reportInspector(result.error);
+      }).catch(reason => {
+        protect(privatePage);
+        reportInspector(browserError(reason));
+      });
+    }
     if (id === 'diagnostics') {
       if (picking) annotate(false);
       setComments(false);
@@ -320,6 +339,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       else failed();
     }
     if (id === 'new') {
+      protect(false);
       find(false);
       notify('');
       allowDownloads(false);
@@ -358,7 +378,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
           onClick={() => go(history.pages[history.index + 1], 1)}><KeyArrowIcon direction="right" /></Button>
         <Button size="icon" variant="ghost" aria-label="Reload" title="Reload" disabled={!url}
           onClick={() => go(url)}><RefreshIcon isBusy={loading} /></Button>
-        <Input ref={field} className="flex-1 @max-sm:order-first @max-sm:basis-full" htmlSize={1} aria-label="Address" placeholder="URL or search"
+        <Input ref={field} className="flex-1 @max-sm:order-first @max-sm:basis-full" htmlSize={1} aria-label="Address" placeholder="URL or query"
           value={draft ?? url} spellCheck={false} autoCorrect="off" autoCapitalize="none" inputMode="url" autoComplete="off"
           onFocus={(event) => event.target.select()} onChange={(event) => { setError(''); setDraft(event.target.value); }}
           onKeyDown={(event) => {
@@ -370,7 +390,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
             }
           }} />
         <Button size="icon" variant="ghost" aria-label="Annotate" title={invoke ? 'Annotate an element or area' : 'Annotate an area'}
-          aria-pressed={picking} className="aria-pressed:text-accent-ink" disabled={!url} onClick={() => annotate(!picking)}>
+          aria-pressed={picking} className="aria-pressed:text-accent-ink" disabled={!url || privatePage} onClick={() => annotate(!picking)}>
           <SelectIcon />
         </Button>
         <Button size="icon" variant="ghost" aria-label="Comments" title="Comments" aria-expanded={comments}
@@ -390,29 +410,32 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
           }}><DeviceIcon /></Button>
         <DropdownMenu label="Page tools" icon={<CodeIcon />} align="end" onSelect={menu} items={[
           { id: 'new', label: 'New page' },
-          ...(invoke ? [{ id: 'devtools', label: 'Open DevTools', disabled: !url || !focused || showHistory }] : []),
-          { id: 'diagnostics', label: tools ? 'Close page diagnostics' : 'Page diagnostics', disabled: !url },
-          ...(control ? [{ id: 'agent-control', label: control.enabled ? 'Stop agent control' : 'Allow agent control' }] : []),
+          ...(invoke ? [{ id: 'devtools', label: 'Open DevTools', disabled: !url || !focused || showHistory || privatePage }] : []),
+          { id: 'diagnostics', label: tools ? 'Close page diagnostics' : 'Page diagnostics', disabled: !url || privatePage },
+          ...(control ? [{ id: 'agent-control', label: control.enabled ? 'Stop agent control' : 'Allow agent control', disabled: privatePage && !control.enabled }] : []),
           { id: 'open', label: 'Open in browser', icon: <ArrowOutIcon />, disabled: !url },
           { id: 'copy', label: 'Copy URL', icon: <CopyIcon />, disabled: !url },
         ]} />
         <BrowserOptions session={session} focused={active && focused && (control?.visible ?? true)}
-          ready={ready} zoom={zoom} changeZoom={setZoom} devices={devices} device={device}
+          autofill={mac ? canFill : undefined} ready={ready} zoom={zoom} changeZoom={setZoom} devices={devices} device={device}
           choose={(next, enabled) => { chooseDevice(next); showDevices(enabled); }} onSelect={menu} />
       </form>
       {finding && ready && active && focused && <BrowserFind native={native} searchFrame={searchFrame} close={() => find(false)} />}
-      {sheet && <BrowserData sheet={sheet} desktop={!!invoke} call={profile} canDownload={ready}
+      {sheet && <BrowserData sheet={sheet} desktop={!!invoke} mac={mac} call={profile} canDownload={ready}
         downloads={downloads} revision={revision} toggleDownloads={() => {
           setSheet(null);
           allowDownloads(!downloads);
           setLoading(true);
           setReload(value => value + 1);
-        }} clearHistory={() => recent.remove(recent.pages)} clearPage={() => menu('new')} close={() => setSheet(null)} />}
+        }} clearHistory={() => recent.remove(recent.pages)} close={() => setSheet(null)} />}
       {notice && <div role="status" className="flex items-center justify-between edge-start edge-end type-control-detail text-fg">
         <Button variant="ghost" onClick={() => { notify(''); setSheet('downloads'); }}>{notice}</Button>
         <CloseButton aria-label="Dismiss download" onClick={() => notify('')} />
       </div>}
-      {control?.enabled && focused && <div className="flex flex-wrap items-center justify-between edge-start edge-end type-control-detail text-fg">
+      {privatePage && <div role="status" className="edge-start edge-end type-control-detail text-fg">
+        AutoFill protects this tab from agent control. Choose New page to resume.
+      </div>}
+      {control?.enabled && focused && !privatePage && <div className="flex flex-wrap items-center justify-between edge-start edge-end type-control-detail text-fg">
         <span role="status">{control.status}</span>
         {url && !loading && !error && !showHistory && <Button variant="ghost" aria-pressed={javascript}
           title="Let the agent run JavaScript that can read and change data on this page until you leave or reload it."
@@ -437,7 +460,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
             )}
           </div>
         ) : invoke ? (
-          <DesktopPage session={session} key={reload} ref={native} invoke={invoke} active={active && !showHistory && !sheet} url={url} onPage={pageChanged}
+          <DesktopPage session={session} scope={scope} key={reload} ref={native} invoke={invoke} active={active && !showHistory && !sheet} url={url} onPage={pageChanged}
             userAgent={agent} scale={(fit?.scale ?? 1) * zoom}
             onError={() => { setLoading(false); setError('Could not open this page. Try opening it in your browser.'); }} />
         ) : (

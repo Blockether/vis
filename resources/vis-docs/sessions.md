@@ -169,13 +169,32 @@ and screenshots in `Downloads/Vis Browser`. On the web, Print includes the visib
 To save a screenshot in a supported desktop browser, select the current Vis tab when prompted.
 To let a site download files on the web, choose **Downloads** → **Allow downloads and reload**.
 
-**Clear browsing data** removes the selected data after confirmation. History belongs to the Space on this device.
-On Mac, clearing site data signs you out and closes the page in this tab. Other tabs keep their data.
-On the web, manage site data in the host browser.
+### Space profiles and AutoFill on Mac
 
-Use **Passwords and autofill** to find your system or browser settings.
-**Import cookies and passwords** explains how to import logins with your password manager.
-Vis does not copy sign-in cookies. Sign in on the site in the Browser tab.
+Open a second tab in the same Space to keep a site login. Vis on macOS 14 or later keeps site data
+on this Mac across restarts. Tabs share a profile when the gateway address and the set of Spaces match.
+A session in two Spaces has its own profile. A session without a Space keeps a separate profile.
+
+**Browser options** → **Clear browsing data** starts with history selected. Clearing site data closes
+pages in the profile and signs you out. Removing imported passwords requires separate confirmation.
+On the web, manage site data and logins in the host browser.
+
+Use a Safari or Chrome password export to add logins to this profile.
+
+1. Export passwords from Safari or Google Password Manager. Unzip a Safari export first.
+2. Choose **Browser options** → **Import passwords** → **Choose CSV file**. Choose the CSV up to 16 MB.
+3. Check the counts. Vis skips existing accounts, incomplete rows and sites without HTTPS.
+   Delete the unencrypted export and any archive that contains it.
+
+Vis encrypts the imported logins locally and keeps the profile key in your Mac’s Keychain.
+Vis does not copy sign-in cookies or update passwords in Safari or Chrome.
+**Passwords and autofill** also opens the system password manager and settings.
+
+Turn off agent control. If you used page tools, choose **Page tools** → **New page** first.
+Open the login page and choose **Browser options** → **Passwords and autofill** → **AutoFill login**.
+Check the account and site in the Mac dialog. The scheme, host and port must match the imported site.
+Vis fills one visible username and password form that posts to the same site. You submit it.
+Choose **New page** before sharing the tab again. Other tabs in the same profile can use a signed-in site.
 
 ## Share a Browser tab with the agent
 

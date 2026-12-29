@@ -1,5 +1,5 @@
 //! Browser menu operations in WebKit. Only the shell can request them.
-use super::PanelId;
+use super::ProfileId;
 use block2::RcBlock;
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_foundation::{NSDate, NSString, NSUUID};
@@ -73,16 +73,9 @@ pub(super) async fn find(view: &Webview, search: Search) -> Result<bool, String>
         .ok_or_else(|| "Browser closed.".into())
 }
 
-// DesktopPage assigns every Browser tab a UUID v4. Its webview may be detached
-// while showing the start page. Never fall back to the shell's default store.
-fn profile_id(panel: PanelId) -> Result<Retained<NSUUID>, &'static str> {
-    if panel.0[6] & 0xf0 != 0x40 || panel.0[8] & 0xc0 != 0x80 {
-        return Err("Select a Browser tab first.");
-    }
-    Ok(NSUUID::from_bytes(panel.0))
-}
-
-pub(super) async fn clear_data(owner: &Webview, panel: PanelId) -> Result<(), String> {
+// An empty tab has no live webview. Select the same named Space store as open,
+// never the shell's default store.
+pub(super) async fn clear_data(owner: &Webview, profile: ProfileId) -> Result<(), String> {
     if !objc2::available!(macos = 14.0) {
         return Err("Clearing Browser data requires macOS 14 or later.".into());
     }
@@ -92,15 +85,9 @@ pub(super) async fn clear_data(owner: &Webview, panel: PanelId) -> Result<(), St
             let Some(main) = MainThreadMarker::new() else {
                 return;
             };
-            let id = match profile_id(panel) {
-                Ok(id) => id,
-                Err(message) => {
-                    let _ = send.try_send(Err(message));
-                    return;
-                }
-            };
+            let id = NSUUID::from_bytes(profile.0);
             let complete = RcBlock::new(move || {
-                let _ = send.try_send(Ok(()));
+                let _ = send.try_send(());
             });
             // SAFETY: macOS 14+, main thread, nonzero named store matching data_store_identifier.
             // The API copies the completion block and never returns site data to Vis.
@@ -118,8 +105,7 @@ pub(super) async fn clear_data(owner: &Webview, panel: PanelId) -> Result<(), St
     tokio::time::timeout(Duration::from_secs(20), receive.recv())
         .await
         .map_err(|_| "Clearing Browser data timed out.")?
-        .ok_or("Browser closed.")?
-        .map_err(str::to_owned)
+        .ok_or_else(|| "Browser closed.".into())
 }
 
 pub(super) enum SystemPanel {
@@ -152,12 +138,13 @@ mod tests {
 
     #[test]
     fn clearing_data_requires_a_specific_browser_profile() {
-        assert!(profile_id(PanelId([0; 16])).is_err());
-        assert!(profile_id(PanelId([1; 16])).is_err());
+        assert!(ProfileId::try_from([0; 16]).is_err());
+        assert!(ProfileId::try_from([1; 16]).is_err());
         let mut bytes = [1; 16];
         bytes[6] = 0x43;
         bytes[8] = 0x81;
-        let id = profile_id(PanelId(bytes)).unwrap();
+        let profile = ProfileId::try_from(bytes).unwrap();
+        let id = NSUUID::from_bytes(profile.0);
         assert_eq!(id.as_bytes(), bytes);
     }
 

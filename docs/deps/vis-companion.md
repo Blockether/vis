@@ -29,6 +29,14 @@ The markdown renderer (`apps/vis-companion/src/lib/markdown-render.ts`) uses the
 | `rehype-katex@7.0.1` | Render formulas in the cached message tree. | 4.1 KiB plugin source plus HTML helpers. |
 | `katex@0.16.47` | Typeset math offline with local fonts. | 266 KiB minified JS, 23 KiB CSS and 254 KiB WOFF2 fonts. |
 
+## Mac Browser
+
+| Rust dependency | Reason | Size cost |
+| --- | --- | --- |
+| `csv` | Read quoted Safari and Chrome exports. | 504 KiB of Rust source including `csv-core`. |
+| `security-framework` | Keep each profile key in the Mac Keychain. | 576 KiB of Rust source including the system bindings. |
+| `ring`, `zeroize`, `tempfile` | Encrypt local logins, wipe buffers and replace the file atomically. | Already in the desktop lockfile. No web bundle cost. |
+
 ## Bundled fonts
 
 | Package | Reason | Size cost |

@@ -9,13 +9,21 @@ import { browserError, type useProfileAction } from './useProfileAction';
 const titles = {
   downloads: 'Downloads',
   clear: 'Clear browsing data',
-  import: 'Import cookies and passwords',
+  import: 'Import passwords',
   passwords: 'Password manager',
   autofillSettings: 'Autofill settings',
 };
 export type BrowserSheet = keyof typeof titles;
 type Download = { id: string; name: string; bytes: number; modifiedAt: number };
 type Profile = ReturnType<typeof useProfileAction>;
+
+function importSummary(result: unknown) {
+  const counts = record<{ imported: number; skipped: number }>(result);
+  if (!counts || !Number.isSafeInteger(counts.imported) || !Number.isSafeInteger(counts.skipped)) {
+    throw new Error('Invalid import result.');
+  }
+  return 'Imported ' + counts.imported + '. Skipped ' + counts.skipped + '.';
+}
 
 function download(value: unknown): value is Download {
   const item = record<Download>(value);
@@ -69,26 +77,47 @@ type Props = {
   toggleDownloads(): void;
   revision: number;
   clearHistory(): void;
-  clearPage(): void;
+  mac: boolean;
   close(): void;
 };
 
-export function BrowserData({ sheet, desktop, call, canDownload, downloads, toggleDownloads, revision, clearHistory, clearPage, close }: Props) {
+export function BrowserData({ sheet, desktop, call, canDownload, downloads, toggleDownloads, revision, clearHistory, mac, close }: Props) {
   const [history, selectHistory] = useState(true);
   const [sites, selectSites] = useState(false);
+  const [passwords, selectPasswords] = useState(false);
+  const [summary, report] = useState('');
   const [pending, busy] = useState(false);
   const [error, fail] = useState('');
+  async function importPasswords() {
+    busy(true);
+    fail('');
+    report('');
+    try {
+      const result = await call({ kind: 'importPasswords' });
+      if (result !== null) report(importSummary(result));
+    } catch (reason) {
+      fail(browserError(reason));
+    }
+    busy(false);
+  }
   async function clear() {
     busy(true);
+    fail('');
+    let removed = false;
     try {
-      if (sites && desktop) {
-        await call({ kind: 'clearData' });
-        clearPage();
+      if (passwords && mac && await call({ kind: 'clearPasswords' }) !== true) {
+        busy(false);
+        return;
       }
+      if (passwords && mac) {
+        selectPasswords(false);
+        removed = true;
+      }
+      if (sites && mac) await call({ kind: 'clearData' });
       if (history) clearHistory();
       close();
     } catch (reason) {
-      fail(browserError(reason));
+      fail((removed ? 'Imported passwords removed. ' : '') + browserError(reason));
       busy(false);
     }
   }
@@ -106,21 +135,27 @@ export function BrowserData({ sheet, desktop, call, canDownload, downloads, togg
         </>)}
         {sheet === 'clear' && <>
           <Checkbox checked={history} onCheckedChange={selectHistory}>Browsing history for this Space on this device</Checkbox>
-          {desktop ? <>
-            <Checkbox checked={sites} onCheckedChange={selectSites}>Cookies, site data and cache for this Browser tab</Checkbox>
-            {sites && <p>This signs you out of sites in this tab and closes the current page. Other tabs keep their data.</p>}
+          {mac ? <>
+            <Checkbox checked={sites} onCheckedChange={selectSites}>Cookies, site data and cache for this Space profile</Checkbox>
+            {sites && <p>This closes pages in this profile and signs you out of its sites.</p>}
+            <Checkbox checked={passwords} onCheckedChange={selectPasswords}>Imported passwords for this Space profile</Checkbox>
           </> : <p>Manage cookies, site data and cache in the browser that runs Vis.</p>}
           <div className="flex justify-end gap-(--layout-sm)">
             <Button variant="ghost" disabled={pending} onClick={dismiss}>Cancel</Button>
-            <Button disabled={pending || (!history && !sites)} onClick={() => void clear()}>{pending ? 'Clearing…' : 'Clear data'}</Button>
+            <Button disabled={pending || (!history && !sites && !passwords)} onClick={() => void clear()}>{pending ? 'Clearing…' : 'Clear data'}</Button>
           </div>
         </>}
         {sheet === 'import' && <>
-          <p>Sign in on the website to start a session in this tab. Vis does not copy sign-in cookies from another browser.</p>
-          {desktop ? <>
-            <p>In Passwords on Mac, choose File → Import Passwords from File. Your passwords stay with the system.</p>
-            <Button onClick={() => void call({ kind: 'passwords' }).catch(reason => fail(browserError(reason)))}>Open Passwords</Button>
-          </> : <p>Use your browser’s password manager to import saved logins. Vis does not receive your password file.</p>}
+          {mac ? <>
+            <p>Choose the passwords CSV exported from Safari or Google Password Manager in Chrome. Unzip a Safari export first.</p>
+            <p>Vis encrypts logins on this Mac for this Space profile. It skips non-HTTPS sites and existing logins. It does not copy sign-in cookies.</p>
+            <p>Delete the unencrypted export after importing. To fill a login, turn off agent control and choose Passwords and autofill → AutoFill login.</p>
+            {summary && <p role="status">{summary}</p>}
+            <div className="flex flex-wrap justify-end gap-(--layout-sm)">
+              <Button variant="ghost" disabled={pending} onClick={() => void call({ kind: 'passwords' }).catch(reason => fail(browserError(reason)))}>Open Passwords</Button>
+              <Button disabled={pending} onClick={() => void importPasswords()}>{pending ? 'Importing…' : 'Choose CSV file…'}</Button>
+            </div>
+          </> : <p>Use your browser’s password manager to import saved logins. Space password import is available in Vis for Mac.</p>}
         </>}
         {sheet === 'passwords' && <p>Open the password manager of the browser that runs Vis to view or change saved logins.</p>}
         {sheet === 'autofillSettings' && <p>Open your browser’s settings and choose Autofill to manage suggestions for passwords, addresses and payment details.</p>}

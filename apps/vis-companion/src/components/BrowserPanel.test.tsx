@@ -231,7 +231,7 @@ it('moves a tab to another header without recreating its page', () => {
 });
 
 it('opens two native views and targets only the second when closing it', async () => {
-  const invoke = vi.fn(async (_command: string, _args: { panel: number[]; action?: { kind: string } }) => true);
+  const invoke = vi.fn(async (_command: string, _args: { tab: { panel: number[] } } | { panel: number[]; action: { kind: string } }) => true);
   vi.stubGlobal('__TAURI__', { core: { invoke, Channel: class {} } });
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 400, 300));
@@ -242,7 +242,8 @@ it('opens two native views and targets only the second when closing it', async (
   const second = screen.getAllByRole('textbox', { name: 'Address' })[1];
   fireEvent.change(second, { target: { value: 'localhost:5173/second' } });
   fireEvent.submit(second.closest('form')!);
-  const opened = () => invoke.mock.calls.filter(([name]) => name === 'browser_panel_open').map(([, args]) => args.panel);
+  const opened = () => invoke.mock.calls.flatMap(([name, args]) =>
+    name === 'browser_panel_open' && 'tab' in args ? [args.tab.panel] : []);
   await waitFor(() => expect(opened()).toHaveLength(2));
   expect(screen.queryByTitle('Browser page')).toBeNull();
   const [a, b] = opened();

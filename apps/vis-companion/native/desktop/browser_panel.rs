@@ -9,9 +9,15 @@ mod downloads;
 #[cfg(target_os = "macos")]
 #[path = "browser_macos.rs"]
 mod macos;
+#[cfg(target_os = "macos")]
+#[path = "browser_passwords.rs"]
+mod passwords;
+#[cfg(target_os = "macos")]
+#[path = "browser_vault.rs"]
+mod vault;
 
 use crate::proxy_browser::{
-    PanelId, ProxyRouteOptions, close_panel_proxy, panel_proxy, proxy_browser_available,
+    PanelId, ProfileId, ProxyRouteOptions, close_panel_proxy, panel_proxy, proxy_browser_available,
     set_panel_route,
 };
 use tauri::{
@@ -457,7 +463,18 @@ pub enum Action {
         id: String,
     },
     OpenDownloads,
-    ClearData,
+    ClearData {
+        profile: ProfileId,
+    },
+    ImportPasswords {
+        profile: ProfileId,
+    },
+    ClearPasswords {
+        profile: ProfileId,
+    },
+    Autofill {
+        profile: ProfileId,
+    },
     Passwords,
     AutofillSettings,
     Annotate {
@@ -521,20 +538,29 @@ fn close(owner: &Webview, panel: PanelId) -> Result<(), String> {
         view.close().map_err(|error| error.to_string())?;
     }
     close_panel_proxy(panel);
+    #[cfg(target_os = "macos")]
+    passwords::closed(panel);
     Ok(())
+}
+
+#[derive(serde::Deserialize)]
+pub struct BrowserTab {
+    panel: PanelId,
+    profile: ProfileId,
 }
 
 // Creating a child waits for the UI thread, so both commands run off that thread.
 #[tauri::command]
 pub async fn browser_panel_open(
     webview: Webview,
-    panel: PanelId,
+    tab: BrowserTab,
     url: String,
     bounds: Bounds,
     route: Option<ProxyRouteOptions>,
     user_agent: Option<String>,
     events: Channel<Page>,
 ) -> Result<(), String> {
+    let BrowserTab { panel, profile } = tab;
     let page = address(&url)?;
     if webview.get_webview(&panel.label()).is_some() {
         return Err("Browser already open.".into());
@@ -618,13 +644,13 @@ pub async fn browser_panel_open(
             });
         });
 
-    // A named store is persistent and separate from Vis and the private-link window.
+    // Tabs in this Space use one named store, separate from Vis and private links.
     #[cfg(target_os = "macos")]
     {
         if !objc2::available!(macos = 14.0) {
             return Err("The browser panel requires macOS 14 or later.".into());
         }
-        builder = builder.data_store_identifier(panel.0).initialization_script(
+        builder = builder.data_store_identifier(profile.0).initialization_script(
             r#"window.addEventListener('hashchange', event => {
                 if (event.isTrusted && event.newURL === location.href) location.href = 'vis-browser://fragment';
             }, true);"#,
@@ -636,7 +662,10 @@ pub async fn browser_panel_open(
             .path()
             .app_local_data_dir()
             .map_err(|error| error.to_string())?;
-        builder = builder.data_directory(root.join("browser").join(panel.label()));
+        builder = builder.data_directory(
+            root.join("browser")
+                .join(format!("{:032x}", u128::from_be_bytes(profile.0))),
+        );
     }
     if let Some(agent) = user_agent {
         if agent.len() > 512 || agent.chars().any(char::is_control) {
@@ -645,7 +674,7 @@ pub async fn browser_panel_open(
         builder = builder.user_agent(&agent);
     }
     if proxy_browser_available() {
-        builder = builder.proxy_url(panel_proxy(panel, route)?);
+        builder = builder.proxy_url(panel_proxy(panel, profile, route)?);
     } else if route.is_some() {
         return Err("This build does not support a gateway proxy.".into());
     }
@@ -664,6 +693,12 @@ pub async fn browser_panel_open(
 pub enum Update {
     Image(String),
     Found(bool),
+    #[cfg(target_os = "macos")]
+    Imported(vault::Summary),
+    #[cfg(target_os = "macos")]
+    Protected {
+        error: Option<String>,
+    },
     Downloads(Vec<downloads::Download>),
     Saved(downloads::Download),
 }
@@ -676,6 +711,17 @@ pub async fn browser_panel_update(
 ) -> Result<Option<Update>, String> {
     // The start page has no child view. Its owner still manages the profile and downloads.
     let child = || webview.get_webview(&panel.label()).ok_or("Browser closed.");
+    #[cfg(target_os = "macos")]
+    if matches!(
+        &action,
+        Action::Browser { .. }
+            | Action::Screenshot
+            | Action::Devtools
+            | Action::Annotate { active: true }
+    ) {
+        child()?;
+        passwords::claim(panel, passwords::Mode::Tools)?;
+    }
     match action {
         Action::Close => return close(&webview, panel).map(|()| None),
         Action::Navigate { url } => child()?.navigate(address(&url)?),
@@ -696,7 +742,25 @@ pub async fn browser_panel_update(
             return macos::open(macos::SystemPanel::Autofill).map(|()| None);
         }
         #[cfg(target_os = "macos")]
-        Action::ClearData => return macos::clear_data(&webview, panel).await.map(|()| None),
+        Action::ImportPasswords { profile } => {
+            return passwords::import(&webview, profile)
+                .await
+                .map(|summary| summary.map(Update::Imported));
+        }
+        #[cfg(target_os = "macos")]
+        Action::ClearPasswords { profile } => {
+            return passwords::clear(&webview, profile)
+                .await
+                .map(|cleared| Some(Update::Found(cleared)));
+        }
+        #[cfg(target_os = "macos")]
+        Action::Autofill { profile } => {
+            return passwords::autofill(&child()?, panel, profile).await;
+        }
+        #[cfg(target_os = "macos")]
+        Action::ClearData { profile } => {
+            return macos::clear_data(&webview, profile).await.map(|()| None);
+        }
         #[cfg(target_os = "macos")]
         Action::FindInPage { text, backwards } => {
             return macos::find(&child()?, macos::Search::Text { text, backwards })
@@ -723,7 +787,10 @@ pub async fn browser_panel_update(
         #[cfg(not(target_os = "macos"))]
         Action::Passwords
         | Action::AutofillSettings
-        | Action::ClearData
+        | Action::ImportPasswords { .. }
+        | Action::ClearPasswords { .. }
+        | Action::Autofill { .. }
+        | Action::ClearData { .. }
         | Action::FindInPage { .. }
         | Action::StopFind
         | Action::SaveScreenshot => return Err("This Browser action requires macOS.".into()),
@@ -811,7 +878,7 @@ mod tests {
             r#"{"kind":"downloads"}"#,
             r#"{"kind":"revealDownload","id":"abc"}"#,
             r#"{"kind":"openDownloads"}"#,
-            r#"{"kind":"clearData"}"#,
+            r#"{"kind":"clearData","profile":[0,1,2,3,4,5,64,7,128,9,10,11,12,13,14,15]}"#,
             r#"{"kind":"passwords"}"#,
             r#"{"kind":"autofillSettings"}"#,
         ] {
@@ -821,6 +888,11 @@ mod tests {
         for action in [
             r#"{"kind":"findInPage","text":"Warszawa"}"#,
             r#"{"kind":"revealDownload","path":"/tmp/other"}"#,
+            r#"{"kind":"clearData"}"#,
+            r#"{"kind":"clearData","profile":[1,2,3]}"#,
+            r#"{"kind":"clearData","profile":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}"#,
+            r#"{"kind":"clearData","profile":[0,1,2,3,4,5,64,7,0,9,10,11,12,13,14,15]}"#,
+            r#"{"kind":"clearData","profile":[0,1,2,3,4,5,32,7,128,9,10,11,12,13,14,15]}"#,
             r#"{"kind":"openPassword","name":"example"}"#,
         ] {
             assert!(serde_json::from_str::<Action>(action).is_err());

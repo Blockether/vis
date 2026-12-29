@@ -235,6 +235,8 @@ describe('desktop package', () => {
       expect(String(file('browser_control.js'))).toContain('vis.browser');
       expect(file('Cargo.toml').match(/"WKSnapshotConfiguration"/g)).toHaveLength(1);
       expect(file('Cargo.toml').match(/"WKContentWorld"/g)).toHaveLength(1);
+      expect(file('Cargo.toml').match(/security-framework = /g)).toHaveLength(1);
+      expect(file('Cargo.toml').match(/csv = /g)).toHaveLength(1);
       expect(file('Cargo.toml')).toContain('features = [\n  "unstable",\n  "devtools",\n  "tray-icon",\n] }');
       expect(file('window.rs').match(/\.devtools\(false\)/g)).toHaveLength(1);
       expect(file('proxy_browser.rs').match(/\.devtools\(false\)/g)).toHaveLength(1);

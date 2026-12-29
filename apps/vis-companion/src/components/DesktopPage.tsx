@@ -1,8 +1,7 @@
-import { nativeTab } from './useProfileAction';
+import { nativeTab } from '../lib/browser-profile';
 import type { BrowserCommand } from '../lib/browser-command';
 import { browserCovered } from '../lib/browser-control';
 import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useSyncExternalStore, type Ref } from 'react';
-import { useVisitState } from '../lib/review-memory';
 import { currentPrivateRoute, proxyOptions, watchPrivateLinks, type HostInvoke } from '../lib/private-links';
 
 export type Selection = { label: string; path: string };
@@ -12,7 +11,7 @@ type Bounds = { x: number; y: number; width: number; height: number };
 type Navigation = { kind: 'browser'; id: string; command: BrowserCommand } | { kind: 'back' | 'forward' | 'reload' } | { kind: 'navigate'; url: string }
   | { kind: 'annotate'; active: boolean } | { kind: 'zoom'; factor: number };
 type Action = Navigation | { kind: 'route'; route: ReturnType<typeof proxyOptions> | null } | { kind: 'hide' | 'close' } | { kind: 'place'; bounds: Bounds };
-type PageAction = { kind: 'devtools' | 'stopFind' | 'print' | 'saveScreenshot' }
+type PageAction = { kind: 'devtools' | 'stopFind' | 'print' | 'saveScreenshot' | 'autofill' }
   | { kind: 'findInPage'; text: string; backwards: boolean };
 export type PageHandle = {
   send(action: Navigation): void;
@@ -23,6 +22,7 @@ export type PageHandle = {
 type Props = {
   ref: Ref<PageHandle>;
   session: string;
+  scope: string;
   invoke: HostInvoke;
   active: boolean;
   userAgent: string | null;
@@ -46,8 +46,8 @@ function pageChannel(handler: (page: PageEvent) => void) {
   return new Channel(handler);
 }
 
-export function DesktopPage({ ref, session, invoke, active, url, userAgent, scale, onPage, onError }: Props) {
-  const [{ panel, enqueue }] = useVisitState(session + ':native', nativeTab);
+export function DesktopPage({ ref, session, scope, invoke, active, url, userAgent, scale, onPage, onError }: Props) {
+  const { tab: { panel, enqueue }, profile } = nativeTab(session, scope);
   const slot = useRef<HTMLDivElement>(null);
   const position = useRef<() => void>(() => {});
   const route = useSyncExternalStore(watchPrivateLinks, currentPrivateRoute);
@@ -96,7 +96,8 @@ export function DesktopPage({ ref, session, invoke, active, url, userAgent, scal
             (action.kind !== 'stopFind' && (!visible.current || document.hidden || browserCovered()))) {
             throw new Error('Focus this Browser tab first.');
           }
-          resolve(await invoke('browser_panel_update', { panel, action }));
+          const request = action.kind === 'autofill' ? { ...action, profile: profile.id } : action;
+          resolve(await invoke('browser_panel_update', { panel, action: request }));
         }, reject);
       });
     },
@@ -120,7 +121,7 @@ export function DesktopPage({ ref, session, invoke, active, url, userAgent, scal
         }, error => reject(typeof error === 'string' ? new Error(error) : error));
       });
     },
-  }), [invoke, onError, onPage, panel, enqueue]);
+  }), [invoke, onError, onPage, panel, profile, enqueue]);
 
   useLayoutEffect(() => {
     const node = slot.current!;
@@ -130,7 +131,7 @@ export function DesktopPage({ ref, session, invoke, active, url, userAgent, scal
     let previous: Bounds | null = null;
     let lastScale = 1;
     const failed = () => { if (!disposed) current().onError(); };
-    const update = (action: Action) => enqueue(() => invoke('browser_panel_update', { panel, action }), failed);
+    const update = (action: Action) => enqueue(() => invoke('browser_panel_update', { panel, action }), failed, action.kind === 'close');
     const place = () => {
       // A native child sits above the HTML layer, including menus and dialogs.
       const covered = browserCovered();
@@ -149,7 +150,9 @@ export function DesktopPage({ ref, session, invoke, active, url, userAgent, scal
             current().onPage(page);
           });
           const route = current().route;
-          return invoke('browser_panel_open', { panel, url: current().url, bounds, events, userAgent, route: route && proxyOptions(route) });
+          return invoke('browser_panel_open', {
+            tab: { panel, profile: profile.id }, url: current().url, bounds, events, userAgent, route: route && proxyOptions(route),
+          });
         }, failed);
       } else if (!previous || bounds.x !== previous.x || bounds.y !== previous.y ||
         bounds.width !== previous.width || bounds.height !== previous.height) {
@@ -181,7 +184,7 @@ export function DesktopPage({ ref, session, invoke, active, url, userAgent, scal
       if (attached.current) update({ kind: 'close' });
       attached.current = false;
     };
-  }, [invoke, userAgent, panel, enqueue]);
+  }, [invoke, userAgent, panel, profile, enqueue]);
 
   useLayoutEffect(() => {
     if (!attached.current || route === connected.current) return;

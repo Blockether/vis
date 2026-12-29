@@ -104,7 +104,7 @@ it('addresses one visible native panel and never replays a click on a lost ackno
   let panel: unknown;
   const invoke = vi.fn(async (name: string, payload) => {
     if (name === 'browser_panel_open') {
-      panel = payload.panel;
+      panel = payload.tab.panel;
       notify({ kind: 'load', url: payload.url, loading: false });
     }
     const action = payload.action;

@@ -5,6 +5,7 @@ import { DropdownMenu } from './ui/dropdown-menu';
 import { WorkspaceDivider } from './WorkspaceDivider';
 
 import { BrowserContext } from '../lib/browser-control';
+import { browserScope } from '../lib/browser-profile';
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { EDGE_EASING, EDGE_PARALLAX, EDGE_SETTLE_MS } from '../lib/edge-back';
 import type { GatewayClient } from '../lib/gateway';
@@ -12,6 +13,7 @@ import { cn } from '../lib/utils';
 import { MoreIcon, PlusIcon, SidebarTabIcon } from './icons';
 import { BrowserPanel } from './BrowserPanel';
 import { FileFinder } from './FileFinder';
+import { PanelLoading } from './PanelLoading';
 import { Button, CloseButton } from './ui/button';
 import { CloseAction } from './ui/closable';
 import { sessionBarClass, workspaceTabClass } from './session-bar';
@@ -47,8 +49,8 @@ export function SessionSidebar({ under, client, sid, spaceIds, selected, onSelec
       retreat?.cancel();
     };
   }, [under]);
-  const scope = JSON.stringify([client.base, [...(spaceIds ?? [])].sort()]);
-  const storage = JSON.stringify(['workspace', scope, sid]);
+  const scope = browserScope(client.base, sid, spaceIds);
+  const storage = JSON.stringify(['workspace', scope ?? ['loading', client.base], sid]);
   const kinds: Kind[] = ['files'];
   if (review) kinds.push('review');
   kinds.push('browser');
@@ -70,7 +72,7 @@ export function SessionSidebar({ under, client, sid, spaceIds, selected, onSelec
 
 type WorkspaceProps = Pick<Props, 'selected' | 'onSelect' | 'onClose' | 'sid' | 'fileGroup'> & {
   storage: string;
-  scope: string;
+  scope: string | null;
   kinds: Kind[];
   panels: Record<Exclude<Kind, 'browser'>, ReactNode>;
 };
@@ -288,8 +290,10 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
         onPointerDownCapture={() => { if (focused !== group) activate(tree, tab.id); }}>
         <div className="h-[var(--vis-session-header-height,var(--vis-header-height))] shrink-0" />
         <div className={cn('flex min-h-0 flex-1 flex-col overflow-auto', !moving && 'pointer-events-auto')}>
-          <BrowserPanel slot={tab.id} session={JSON.stringify(['browser', scope, sid, tab.id])} scope={scope}
-            active={active} focused={focused === group} />
+          {scope === null ? <PanelLoading label="Loading Browser…" /> : (
+            <BrowserPanel slot={tab.id} session={JSON.stringify(['browser', scope, sid, tab.id])} scope={scope}
+              active={active} focused={focused === group} />
+          )}
         </div>
       </div>;
     })}

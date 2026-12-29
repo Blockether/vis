@@ -18,8 +18,8 @@ export const rows = {
     detail: 'Show “Allow agent control” in Page tools. You grant permission separately in each session.',
   },
   profile: {
-    label: 'Tab profiles',
-    detail: 'Each tab in Vis for Mac has its own profile. To remove site data, choose Browser options → Clear browsing data.',
+    label: 'Space profiles',
+    detail: 'Vis for Mac shares saved site data across tabs with the same Spaces and gateway. Sessions without a Space have separate profiles.',
     terms: 'cookies storage',
   },
   downloads: {
@@ -28,7 +28,7 @@ export const rows = {
   },
   autofill: {
     label: 'Autofill',
-    detail: 'Your system can suggest saved logins on supported sites. See Browser options → Passwords and autofill.',
+    detail: 'On Mac, choose Browser options → Import passwords for a Safari or Chrome CSV. Use AutoFill login on HTTPS pages with agent control off.',
   },
 };
 

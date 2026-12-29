@@ -32,7 +32,7 @@ it('groups Browser commands and adjusts zoom in place without navigating', () =>
   const menu = options();
   const commands = within(menu).getAllByRole('menuitem').map(el => el.textContent).filter(Boolean);
   expect(commands).toEqual(['Find in page', 'Print', 'Hide composer', 'Device toolbar', 'Take a screenshot',
-    'Import cookies and passwords…', 'Passwords and autofill', 'Downloads', 'History', 'Clear browsing data', 'Browser settings']);
+    'Import passwords…', 'Passwords and autofill', 'Downloads', 'History', 'Clear browsing data', 'Browser settings']);
   item('Zoom in');
   expect(screen.getByText('125%')).toBeVisible();
   expect(frame.style.transform).toBe('scale(1.25)');
@@ -156,16 +156,17 @@ it('uses the device preferences without recording a visit when history is off', 
 
 it('uses the same native profile for system actions and clearing an empty tab', async () => {
   const invoke = vi.fn(async (_command: string, _payload: { panel: number[]; action: { kind: string } }) => null);
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
   vi.stubGlobal('__TAURI__', { core: { invoke } });
   render(<BrowserPanel active slot="blank" session="blank" scope="blank" />);
   options();
-  item('Import cookies and passwords…');
-  const dialog = screen.getByRole('dialog', { name: 'Import cookies and passwords' });
+  item('Import passwords…');
+  const dialog = screen.getByRole('dialog', { name: 'Import passwords' });
   expect(within(dialog).getByText(/does not copy sign-in cookies/)).toBeVisible();
   expect(invoke).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Open Passwords' }));
   await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Close Import cookies and passwords' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close Import passwords' }));
   options();
   item('Passwords and autofill');
   item('Autofill settings');
@@ -180,6 +181,65 @@ it('uses the same native profile for system actions and clearing an empty tab', 
   await waitFor(() => expect(invoke).toHaveBeenCalledTimes(3));
   const panel = invoke.mock.calls[0][1].panel;
   expect(panel).toHaveLength(16);
-  expect(invoke.mock.calls).toEqual(['passwords', 'autofillSettings', 'clearData'].map(kind =>
-    ['browser_panel_update', { panel, action: { kind } }]));
+  expect(invoke.mock.calls).toEqual([
+    ['browser_panel_update', { panel, action: { kind: 'passwords' } }],
+    ['browser_panel_update', { panel, action: { kind: 'autofillSettings' } }],
+    ['browser_panel_update', { panel, action: { kind: 'clearData', profile: expect.any(Array) } }],
+  ]);
+});
+
+it('starts a native CSV import only on request, and only receives counts', async () => {
+  const invoke = vi.fn(async () => ({ imported: 2, skipped: 1 }));
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  vi.stubGlobal('__TAURI__', { core: { invoke } });
+  render(<BrowserPanel active slot="login" session="login" scope="profile" />);
+  options();
+  item('Import passwords…');
+  const dialog = within(screen.getByRole('dialog', { name: 'Import passwords' }));
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole('button', { name: 'Choose CSV file…' }));
+  expect(await dialog.findByText('Imported 2. Skipped 1.')).toBeVisible();
+  expect(invoke).toHaveBeenCalledWith('browser_panel_update', {
+    panel: expect.any(Array), action: { kind: 'importPasswords', profile: expect.any(Array) },
+  });
+  expect(document.querySelector('input[type="file"]')).toBeNull();
+});
+
+it('keeps a protected login separate from tools even if the native fill times out', async () => {
+  let load!: (event: PageEvent) => void;
+  class Channel { constructor(handler: typeof load) { load = handler; } }
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  const invoke = vi.fn(async (_command: string, payload: { action?: { kind: string } }) =>
+    payload.action?.kind === 'autofill' ? { error: 'Page changed.' } : null);
+  vi.stubGlobal('__TAURI__', { core: { invoke, Channel } });
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 400, 300));
+  open('protected-native');
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_open', expect.anything()));
+  act(() => load({ kind: 'load', loading: false, url: 'https://example.org/' }));
+  options();
+  item('Passwords and autofill');
+  item('AutoFill login…');
+  expect(await screen.findByText('Page changed.')).toBeVisible();
+  expect(screen.getByText(/AutoFill protects/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Annotate' })).toBeDisabled();
+  expect(invoke).toHaveBeenCalledWith('browser_panel_update', {
+    panel: expect.any(Array), action: { kind: 'autofill', profile: expect.any(Array) },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Page tools' }));
+  item('New page');
+  expect(screen.queryByText(/AutoFill protects/)).toBeNull();
+});
+
+it('does not import into an ephemeral profile', async () => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('full'); });
+  const invoke = vi.fn();
+  vi.stubGlobal('__TAURI__', { core: { invoke } });
+  render(<BrowserPanel active slot="full" session="full" scope="full" />);
+  options();
+  item('Import passwords…');
+  fireEvent.click(screen.getByRole('button', { name: 'Choose CSV file…' }));
+  expect(await screen.findByText(/requires persistent storage/)).toBeVisible();
+  expect(invoke).not.toHaveBeenCalled();
 });
