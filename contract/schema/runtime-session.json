@@ -456,7 +456,7 @@
         "revision": {"$ref": "#/$defs/revision"},
         "tool": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
         "args": {
-          "oneOf": [{"description": "The model chooses these arguments of the tool, by name.", "type": "object"}, {"type": "array"}],
+          "oneOf": [{"description": "The model chooses these arguments of the tool, by name.", "type": "object"}, {"type": "array", "items": {"description": "The model chooses these arguments of the tool, by position."}}],
           "description": "An object with each argument under its name, or a list with each argument at its place in `params`."
         },
         "kwargs": {
@@ -475,7 +475,7 @@
       "required": ["id", "op", "eval", "revision", "tool"],
       "oneOf": [
         {"required": ["args"], "properties": {"args": {"description": "The model chooses these arguments of the tool, by name.", "type": "object"}, "args_blob": false, "kwargs": false}},
-        {"required": ["args"], "properties": {"args": {"type": "array"}, "args_blob": false}},
+        {"required": ["args"], "properties": {"args": {"type": "array", "items": {"description": "The model chooses these arguments of the tool, by position."}}, "args_blob": false}},
         {"required": ["args_blob"], "properties": {"args": false}}
       ],
       "description": "Peer to host. Validate the tool, its arguments and permission in the matching eval and revision."

@@ -29,7 +29,7 @@ pub struct Submission {
     pub idempotency_key: Option<String>,
     pub provider: Option<String>,
     pub model: Option<String>,
-    pub reasoning_default: Value,
+    pub reasoning_default: Option<String>,
     pub extra_body: Option<Map<String, Value>>,
     pub turn_features: Option<TurnFeatures>,
     pub attachments: Vec<RequestFile>,
@@ -82,7 +82,7 @@ impl Submission {
             extra.is_some_and(|extra| keys.iter().any(|key| extra.contains_key(*key)))
         };
         let has_tier = names(&["service_tier"]);
-        let has_thinking = !self.reasoning_default.is_null()
+        let has_thinking = self.reasoning_default.is_some()
             || names(&[
                 "output_config",
                 "reasoning",
@@ -93,7 +93,7 @@ impl Submission {
         let features = self.turn_features.get_or_insert_default();
         // One thinking level replaces the other, so a message that names one gets neither.
         if !has_thinking && features.reasoning_effort.is_none() {
-            self.reasoning_default = reasoning_level.map_or(Value::Null, Value::from);
+            self.reasoning_default = reasoning_level;
             features.reasoning_effort = saved.reasoning_effort;
         }
         if !has_tier && features.codex_fast_mode.is_none() {
@@ -135,7 +135,7 @@ impl TryFrom<TurnRequest> for Submission {
             idempotency_key: body.idempotency_key,
             provider: body.provider,
             model: body.model,
-            reasoning_default: body.reasoning_default.into_value().unwrap_or_default(),
+            reasoning_default: body.reasoning_default.into_value(),
             extra_body: body.extra_body,
             turn_features: body.turn_features,
             attachments: body.attachments.unwrap_or_default(),

@@ -1736,7 +1736,7 @@ fn a_model_title_replaces_the_local_title_once() {
             let calls = script.calls.lock();
             assert_eq!(calls.len(), 2);
             let ask = &calls[1];
-            assert_eq!(ask.reasoning_default, json!("off"));
+            assert_eq!(ask.reasoning_default.as_deref(), Some("off"));
             assert!(ask.request.tools.is_empty());
             assert!(ask.request.background);
             assert!(!calls[0].request.background);

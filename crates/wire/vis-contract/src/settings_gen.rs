@@ -254,6 +254,7 @@ pub struct Setting {
     pub schema: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub applies: Option<SettingApplies>,
+    /// The value that the asked scope itself has. The setting defines its form.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub own_value: crate::nullable::Nullable<crate::open::Any>,
     /// The setting defines the shape of its value.

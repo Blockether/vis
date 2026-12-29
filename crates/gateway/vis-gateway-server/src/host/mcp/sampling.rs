@@ -24,7 +24,7 @@ pub(in crate::host) struct Model {
     pub route: Option<Route>,
     pub run: Run,
     /// The thinking level of the turn.
-    pub reasoning_default: Value,
+    pub reasoning_default: Option<String>,
     pub turn_features: Option<TurnFeatures>,
 }
 
@@ -253,7 +253,7 @@ mod tests {
                 turn_id: "t".into(),
                 run_id: "r".into(),
             },
-            reasoning_default: "deep".into(),
+            reasoning_default: Some("deep".into()),
             turn_features: Some(TurnFeatures {
                 provider_fallback: Some(false),
                 ..TurnFeatures::default()
@@ -277,7 +277,7 @@ mod tests {
             })
         );
         assert!(sent[0].request.tools.is_empty());
-        assert_eq!(sent[0].reasoning_default, "deep");
+        assert_eq!(sent[0].reasoning_default.as_deref(), Some("deep"));
         assert_eq!(sent[0].features().provider_fallback, Some(false));
         assert_eq!(shown(&"a".repeat(2001)).len(), 2004);
     }

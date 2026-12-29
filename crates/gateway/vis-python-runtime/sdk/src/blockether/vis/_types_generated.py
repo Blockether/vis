@@ -532,7 +532,7 @@ ViewActionToggle = TypedDict(
 ViewActionSort = TypedDict(
     "ViewActionSort",
     {
-        "$sort": "list[JSONValue]",
+        "$sort": "list[str]",
     },
 )
 
@@ -1937,10 +1937,25 @@ class GatewayMetrics(TypedDict):
     per_session: dict[str, SessionMetrics]
 
 
-class OpenapiDocument(TypedDict):
-    openapi: str
-    info: NotRequired[dict[str, JSONValue]]
-    paths: dict[str, JSONValue]
+class OpenapiDocumentXVisProtocol(TypedDict):
+    version: int
+    minimum_client: int
+    minimum_gateway: int
+
+
+OpenapiDocument = TypedDict(
+    "OpenapiDocument",
+    {
+        "openapi": "str",
+        "info": "NotRequired[dict[str, JSONValue]]",
+        "paths": "dict[str, JSONValue]",
+        "servers": "NotRequired[list[dict[str, JSONValue]]]",
+        "tags": "NotRequired[list[dict[str, JSONValue]]]",
+        "components": "NotRequired[dict[str, JSONValue]]",
+        "security": "NotRequired[list[dict[str, JSONValue]]]",
+        "x-vis-protocol": "NotRequired[OpenapiDocumentXVisProtocol]",
+    },
+)
 
 
 KeepAwake: TypeAlias = Literal["active", "inactive", "unavailable"]
@@ -2688,6 +2703,8 @@ class McpServer(TypedDict):
 
 class McpServers(TypedDict):
     servers: list[McpServer]
+    scope: NotRequired[ToggleScope]
+    target_id: NotRequired[str | None]
 
 
 class McpDeleted(TypedDict):
@@ -4631,16 +4648,18 @@ class SessionShelfRest(TypedDict):
 
 
 class SessionList(TypedDict):
-    order: NotRequired[Literal["recent", "created", "name"]]
     sessions: list[SessionRecord]
+    awaiting: list[SessionRecord]
+    total: int
+    limit: int | None
+    next_cursor: str | None
+    has_more: bool
+    order: Literal["recent", "created", "name"]
+    space_sessions: NotRequired[list[SessionRecord]]
+    space_sessions_rest: NotRequired[list[SessionShelfRest]]
+    overview: NotRequired[ProjectOverview]
     spaces: NotRequired[list[SpaceRecord]]
     space_page: NotRequired[SpacePage]
-    space_sessions: NotRequired[list[SessionRecord] | None]
-    space_sessions_rest: NotRequired[list[SessionShelfRest]]
-    total: NotRequired[int]
-    limit: NotRequired[int | None]
-    has_more: NotRequired[bool]
-    next_cursor: NotRequired[str | None]
 
 
 class SessionCreatedMinimal(TypedDict):
@@ -5796,16 +5815,99 @@ class SessionAppLaunched(TypedDict):
     view_id: str
 
 
+class SessionAtifAgentExtra(TypedDict):
+    """Where the session belongs."""
+
+    provider: NotRequired[str]
+    parent_session_id: NotRequired[str]
+    depth: NotRequired[int]
+
+
 class SessionAtifAgent(TypedDict):
     name: str
     version: str
     model_name: NotRequired[str]
+    extra: NotRequired[SessionAtifAgentExtra]
+
+
+class SessionAtifCallArguments(TypedDict):
+    code: str
+
+
+class SessionAtifCallExtra(TypedDict):
+    ref: NotRequired[str]
+    is_repaired: NotRequired[bool]
+    is_timeout: NotRequired[bool]
+    error: NotRequired[str]
+    repaired_source: NotRequired[str]
+    stdout_chars: NotRequired[int]
+
+
+class SessionAtifCall(TypedDict):
+    """One call of a tool."""
+
+    tool_call_id: str
+    function_name: str
+    arguments: SessionAtifCallArguments
+    extra: NotRequired[SessionAtifCallExtra]
+
+
+class SessionAtifStepsItemObservationResultsItem(TypedDict):
+    source_call_id: str
+    content: str
+
+
+class SessionAtifStepsItemObservation(TypedDict):
+    """The results of the calls of this step."""
+
+    results: list[SessionAtifStepsItemObservationResultsItem]
+
+
+class SessionAtifMetricsExtra(TypedDict):
+    cache_creation_tokens: NotRequired[int]
+    reasoning_tokens: NotRequired[int]
+
+
+class SessionAtifMetrics(TypedDict):
+    """The tokens and the price of one model call."""
+
+    prompt_tokens: int
+    completion_tokens: int
+    cached_tokens: NotRequired[int]
+    cost_usd: NotRequired[float]
+    extra: NotRequired[SessionAtifMetricsExtra]
+
+
+class SessionAtifFile(TypedDict):
+    """A file that a person can see."""
+
+    filename: str | None
+    media_type: str
+    size_bytes: int
+
+
+class SessionAtifStepsItemExtra(TypedDict):
+    """What Vis knows of the step beside the standard."""
+
+    attachments: NotRequired[list[SessionAtifFile]]
+    iteration: NotRequired[int]
+    is_final: NotRequired[bool]
+    finished_at: NotRequired[int]
+    provider: NotRequired[str]
+    is_cache_warm: NotRequired[bool]
 
 
 class SessionAtifStepsItem(TypedDict):
     step_id: int
     source: Literal["user", "agent", "system"]
     message: str
+    timestamp: NotRequired[str]
+    model_name: NotRequired[str]
+    reasoning_content: NotRequired[str]
+    tool_calls: NotRequired[list[SessionAtifCall]]
+    observation: NotRequired[SessionAtifStepsItemObservation]
+    metrics: NotRequired[SessionAtifMetrics]
+    extra: NotRequired[SessionAtifStepsItemExtra]
 
 
 class SessionAtifFinalMetrics(TypedDict):
@@ -5814,6 +5916,15 @@ class SessionAtifFinalMetrics(TypedDict):
     total_completion_tokens: NotRequired[int]
     total_cached_tokens: NotRequired[int]
     total_cost_usd: NotRequired[float]
+
+
+class SessionAtifExtra(TypedDict):
+    """What Vis knows of the session beside the standard."""
+
+    started_at: NotRequired[str]
+    title: NotRequired[str]
+    last_activity_at: NotRequired[str]
+    cwd: NotRequired[str]
 
 
 class SessionAtif(TypedDict):
@@ -5826,6 +5937,7 @@ class SessionAtif(TypedDict):
     steps: list[SessionAtifStepsItem]
     final_metrics: SessionAtifFinalMetrics
     subagent_trajectories: NotRequired[list[SessionAtif]]
+    extra: NotRequired[SessionAtifExtra]
 
 
 class VoiceJobSpeechSpansItem(TypedDict):
@@ -5929,8 +6041,25 @@ class TurnSteps(TypedDict):
     steps: list[Step]
 
 
+class TurnRequestFile(TypedDict):
+    """A file of a turn request. Name an upload with upload_id, or send the bytes in
+    base64.
+    """
+
+    filename: NotRequired[str]
+    media_type: NotRequired[str]
+    reference: NotRequired[str]
+    kind: NotRequired[str]
+    size: NotRequired[int]
+    native_input: NotRequired[bool]
+    origin: NotRequired[AttachmentOrigin]
+    base64: NotRequired[str]
+    audience: NotRequired[AttachmentAudience]
+    upload_id: NotRequired[str]
+
+
 class TurnAttachments(TypedDict):
-    attachments: list[TurnAttachment]
+    attachments: list[TurnAttachment] | list[TurnRequestFile]
 
 
 class TurnAttachmentLink(TypedDict):
@@ -6420,6 +6549,7 @@ class ErrorResponseErrorInputTooLong(TypedDict):
     upstream_status: NotRequired[int]
     upstream_url: NotRequired[str]
     upload_ids: NotRequired[list[str]]
+    id: NotRequired[str | None]
 
 
 class ErrorResponseErrorOther(TypedDict):
@@ -6467,6 +6597,7 @@ class ErrorResponseErrorOther(TypedDict):
     upstream_status: NotRequired[int]
     upstream_url: NotRequired[str]
     upload_ids: NotRequired[list[str]]
+    id: NotRequired[str | None]
 
 
 class SettingsItemsItemsValueError(TypedDict):

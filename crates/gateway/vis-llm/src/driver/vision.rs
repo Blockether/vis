@@ -105,7 +105,7 @@ fn helper_call(image: Content, key: &str, eviction: bool) -> CallRequest {
             ..Default::default()
         }
         .into(),
-        reasoning_default: Value::from(if eviction { "low" } else { "off" }),
+        reasoning_default: Some(if eviction { "low" } else { "off" }.into()),
         standing_context: None,
         extra_body: None,
         // A caption for later is not worth a wait on a busy provider.

@@ -955,7 +955,7 @@ async fn expiry_during_stream_does_not_replay_and_new_login_replaces_rejected_ac
                 ..Default::default()
             }
             .into(),
-            reasoning_default: Value::Null,
+            reasoning_default: None,
             standing_context: None,
             extra_body: None,
             turn_features: serde_json::from_value(json!({"provider_fallback":false})).unwrap(),

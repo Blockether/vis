@@ -50,17 +50,17 @@ fn a_call_has_the_settings_that_its_session_shows() {
     let none = TurnFeatures::default;
     #[rustfmt::skip]
     let cases = [
-        ("{}", "session", "reasoning_level", json!("deep"), json!("deep"), none()),
+        ("{}", "session", "reasoning_level", json!("deep"), Some("deep"), none()),
         // The session shows light, balanced and deep, not this one.
-        ("{}", "session", "reasoning_effort", json!("xhigh"), Value::Null, none()),
-        (EXACT, "session", "reasoning_effort", json!("xhigh"), Value::Null, effort(ReasoningEffort::Xhigh)),
+        ("{}", "session", "reasoning_effort", json!("xhigh"), None, none()),
+        (EXACT, "session", "reasoning_effort", json!("xhigh"), None, effort(ReasoningEffort::Xhigh)),
         // A model without exact levels keeps the simple one.
-        (EXACT, "session", "reasoning_level", json!("quick"), json!("quick"), effort(ReasoningEffort::Medium)),
-        ("{}", "session", "codex_fast_mode", json!("ultrafast"), Value::Null, speed(CodexSpeed::Ultrafast)),
-        ("{}", "session", "refusal_fallback", json!(false), Value::Null, refusal.clone()),
-        ("{}", "session", "provider_fallback", json!(false), Value::Null, provider.clone()),
-        ("{}", "project", "provider_fallback", json!(false), Value::Null, provider),
-        ("{}", "global", "refusal_fallback", json!(false), Value::Null, refusal),
+        (EXACT, "session", "reasoning_level", json!("quick"), Some("quick"), effort(ReasoningEffort::Medium)),
+        ("{}", "session", "codex_fast_mode", json!("ultrafast"), None, speed(CodexSpeed::Ultrafast)),
+        ("{}", "session", "refusal_fallback", json!(false), None, refusal.clone()),
+        ("{}", "session", "provider_fallback", json!(false), None, provider.clone()),
+        ("{}", "project", "provider_fallback", json!(false), None, provider),
+        ("{}", "global", "refusal_fallback", json!(false), None, refusal),
     ];
     run(async {
         for (config, scope, id, value, level, features) in cases {
@@ -74,7 +74,7 @@ fn a_call_has_the_settings_that_its_session_shows() {
             let sid = h.session(Some("Settings")).await;
             if config == "{}" {
                 let call = turn_call(&h, &script, &sid, plain()).await;
-                assert_eq!(call.reasoning_default, Value::Null, "nobody chose a value");
+                assert_eq!(call.reasoning_default, None, "nobody chose a value");
                 assert_eq!(*call.features(), none(), "nobody chose a value");
             }
             let (_, row) = h
@@ -87,7 +87,7 @@ fn a_call_has_the_settings_that_its_session_shows() {
             };
             save(&h, scope, target, id, value).await;
             let call = turn_call(&h, &script, &sid, plain()).await;
-            assert_eq!(call.reasoning_default, level, "{scope} {id}");
+            assert_eq!(call.reasoning_default.as_deref(), level, "{scope} {id}");
             assert_eq!(*call.features(), features, "{scope} {id}");
             h.stop().await;
         }
@@ -118,13 +118,13 @@ fn a_turn_that_names_a_value_wins_over_the_settings() {
             "provider_fallback":true});
         let body = json!({"request":"hello","reasoning_default":"quick","turn_features":named});
         let call = turn_call(&h, &script, &sid, body).await;
-        assert_eq!(call.reasoning_default, "quick");
+        assert_eq!(call.reasoning_default.as_deref(), Some("quick"));
         assert_eq!(json!(call.features()), named);
 
         let body = json!({"request":"hello","turn_features":{"reasoning_effort":"low"},
             "extra_body":{"service_tier":"default"}});
         let call = turn_call(&h, &script, &sid, body).await;
-        assert_eq!(call.reasoning_default, Value::Null);
+        assert_eq!(call.reasoning_default, None);
         assert_eq!(call.features().reasoning_effort, Some(ReasoningEffort::Low));
         assert_eq!(call.features().codex_fast_mode, None);
         h.stop().await;
@@ -160,7 +160,10 @@ fn a_new_setting_waits_for_the_next_turn() {
             let calls = script.calls.lock();
             calls.iter().map(|c| c.reasoning_default.clone()).collect()
         };
-        assert_eq!(levels, ["deep", "deep", "quick"]);
+        assert_eq!(
+            levels,
+            ["deep", "deep", "quick"].map(|level| Some(level.to_owned()))
+        );
         h.stop().await;
     });
 }
@@ -186,7 +189,7 @@ fn a_child_has_its_own_settings() {
         )]));
         let child = child_of(&h, &leader, checkpoint.to_string()).await;
         let call = turn_call(&h, &script, &child, plain()).await;
-        assert_eq!(call.reasoning_default, Value::Null);
+        assert_eq!(call.reasoning_default, None);
         save(
             &h,
             "session",
@@ -196,7 +199,7 @@ fn a_child_has_its_own_settings() {
         )
         .await;
         let call = turn_call(&h, &script, &child, plain()).await;
-        assert_eq!(call.reasoning_default, "quick");
+        assert_eq!(call.reasoning_default.as_deref(), Some("quick"));
         h.stop().await;
     });
 }
@@ -228,7 +231,7 @@ fn a_summary_has_the_settings_of_its_turn() {
         let [summary] = summaries.as_slice() else {
             panic!("the summary ran {} times", summaries.len());
         };
-        assert_eq!(summary.reasoning_default, "deep");
+        assert_eq!(summary.reasoning_default.as_deref(), Some("deep"));
         let features = json!({"codex_fast_mode":"fast","provider_fallback":false});
         assert_eq!(json!(summary.features()), features);
     });

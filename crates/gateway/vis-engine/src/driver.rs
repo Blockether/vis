@@ -99,7 +99,7 @@ pub struct CallRequest {
     pub route: Option<Route>,
     pub attempt: usize,
     pub request: Arc<CanonicalRequest>,
-    pub reasoning_default: Value,
+    pub reasoning_default: Option<String>,
     pub standing_context: Option<String>,
     pub extra_body: Option<serde_json::Map<String, Value>>,
     pub turn_features: Option<TurnFeatures>,

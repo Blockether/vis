@@ -1785,7 +1785,7 @@ impl ModelDriver {
         let aim = features.reasoning_effort.map(Effort::Nearest);
         let (level, effort) = reasoning::chosen(
             (
-                call.reasoning_default.as_str(),
+                call.reasoning_default.as_deref(),
                 effort.as_deref().map(Effort::Exact).or(aim),
             ),
             (
@@ -2947,7 +2947,7 @@ mod duplicate_tests {
             }
             .into(),
             extra_body: None,
-            reasoning_default: Value::Null,
+            reasoning_default: None,
             standing_context: None,
             turn_features: None,
             cache: None,
@@ -3032,7 +3032,7 @@ mod duplicate_tests {
             }
             .into(),
             extra_body: None,
-            reasoning_default: Value::Null,
+            reasoning_default: None,
             standing_context: None,
             turn_features: None,
             cache: None,

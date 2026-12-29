@@ -358,7 +358,7 @@ async fn request_thread(
                 ..Default::default()
             }
             .into(),
-            reasoning_default: Value::Null,
+            reasoning_default: None,
             standing_context: None,
             extra_body: None,
             turn_features: None,

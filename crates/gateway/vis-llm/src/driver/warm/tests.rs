@@ -240,7 +240,7 @@ impl Harness {
                 ..Default::default()
             }
             .into(),
-            reasoning_default: Value::Null,
+            reasoning_default: None,
             standing_context: None,
             extra_body,
             turn_features: None,

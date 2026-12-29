@@ -33,7 +33,7 @@ mod tests {
                 run_id: "rid".into(),
             },
             request: Default::default(),
-            reasoning_default: Value::Null,
+            reasoning_default: None,
             standing_context: None,
             route: None,
             iteration: 2,

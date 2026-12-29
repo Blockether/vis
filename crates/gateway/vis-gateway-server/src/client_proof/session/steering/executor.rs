@@ -322,7 +322,7 @@ impl<R: Admissions> Desk<'_, R> {
             iteration: 0,
             attempt: 0,
             route: None,
-            reasoning_default: serde_json::Value::Null,
+            reasoning_default: None,
             standing_context: None,
             extra_body: None,
             turn_features: None,

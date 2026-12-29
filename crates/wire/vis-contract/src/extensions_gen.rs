@@ -54,7 +54,7 @@ pub struct BusSignal {
     /// Bounds: `minLength` 1, `maxLength` 200, `pattern`
     /// `^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$`.
     pub topic: String,
-    /// The JSON data that the publisher gave.
+    /// The extension chooses the data of the signal.
     pub data: Option<crate::open::Any>,
     /// The subscribers that get a signal. 'global': each subscriber of the extension, in all
     /// sessions and in the global app. 'session': only the subscribers in the session of the
@@ -152,6 +152,7 @@ pub struct ClientCallResultSuccess {
     /// Bounds: `maxItems` 64, `uniqueItems` true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<String>>,
+    /// The client defines the result of its tool.
     pub result: Option<crate::open::Any>,
 }
 
@@ -507,6 +508,7 @@ pub struct ReloadedScope {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StateEntry {
     pub found: bool,
+    /// The extension keeps this value. It can be any JSON. Null when the key has none.
     pub value: Option<crate::open::Any>,
 }
 
@@ -516,6 +518,7 @@ pub struct StateEntry {
 pub struct StatePop {
     /// Bounds: `minLength` 1.
     pub key: String,
+    /// The extension chooses the answer for a key without a value.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub default: crate::nullable::Nullable<crate::open::Any>,
 }
@@ -543,6 +546,7 @@ pub struct StateUpdate {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StateValue {
+    /// The extension keeps this value. It can be any JSON.
     #[serde(deserialize_with = "crate::open::required")]
     pub value: Option<crate::open::Any>,
 }

@@ -172,7 +172,7 @@ fn ask(host: Host, models: &[(&str, Model)], change: impl FnOnce(&mut CallReques
         }
         .into(),
         extra_body: None,
-        reasoning_default: Value::Null,
+        reasoning_default: None,
         standing_context: None,
         turn_features: None,
         cache: None,

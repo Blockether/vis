@@ -263,6 +263,7 @@ pub struct EventPublish {
     /// Bounds: `minLength` 1, `maxLength` 200, `pattern`
     /// `^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$`.
     pub topic: String,
+    /// The extension chooses the data of the signal.
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub data: crate::nullable::Nullable<crate::open::Any>,
     /// The subscribers that get a signal. 'global': each subscriber of the extension, in all

@@ -406,7 +406,7 @@ fn guard_value(mask: &mut Mask<'_>, value: &mut Value) -> bool {
 #[cfg(test)]
 mod tests {
     fn call_with(request: CanonicalRequest) -> super::CallRequest {
-        use super::{Arc, CallRequest, Value};
+        use super::{Arc, CallRequest};
         CallRequest {
             run: vis_engine::driver::Run {
                 session_id: "sid".into(),
@@ -414,7 +414,7 @@ mod tests {
                 run_id: "rid".into(),
             },
             request: Arc::new(request),
-            reasoning_default: Value::Null,
+            reasoning_default: None,
             standing_context: None,
             route: None,
             iteration: 0,

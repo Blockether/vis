@@ -8,7 +8,7 @@
 
 use crate::driver::{CallRequest, Provider, ProviderFrame, Run};
 use serde::{Deserialize, Deserializer};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::HashSet,
@@ -399,7 +399,7 @@ fn background_call(
             background: true,
             ..CanonicalRequest::default()
         }),
-        reasoning_default: json!("off"),
+        reasoning_default: Some("off".into()),
         standing_context: None,
         extra_body: None,
         turn_features: Some(TurnFeatures {

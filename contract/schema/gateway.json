@@ -10884,7 +10884,7 @@
     "sdk_value": {
       "type": "object",
       "properties": {
-        "value": {}
+        "value": {"description": "The extension keeps this value. It can be any JSON."}
       },
       "required": [
         "value"
@@ -10911,7 +10911,7 @@
           "type": "string",
           "minLength": 1
         },
-        "default": {}
+        "default": {"description": "The extension chooses the answer for a key without a value."}
       },
       "required": [
         "key"
@@ -10967,7 +10967,7 @@
         "topic": {
           "$ref": "#/$defs/bus_topic"
         },
-        "data": {},
+        "data": {"description": "The extension chooses the data of the signal."},
         "scope": {
           "$ref": "#/$defs/bus_scope"
         },
@@ -11704,7 +11704,7 @@
         "model": {
           "type": "string"
         },
-        "reasoning_default": {},
+        "reasoning_default": {"type": ["string", "null"], "description": "The reasoning level of this turn. Null takes the level of the settings."},
         "extra_body": {
           "description": "The provider defines these fields. The gateway puts them into the request to the model.",
           "type": "object"
@@ -13858,47 +13858,17 @@
     "session_list": {
       "type": "object",
       "properties": {
-        "order": {
-          "description": "The `session_order` setting that sorted this list.",
-          "type": "string",
-          "enum": [
-            "recent",
-            "created",
-            "name"
-          ]
-        },
         "sessions": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/session"
           }
         },
-        "spaces": {
-          "description": "Head of an uncut, active list only: the live Spaces.",
+        "awaiting": {
+          "description": "Each session of this list that waits for input, also one on another page or in a Space.",
           "type": "array",
-          "items": {
-            "$ref": "#/$defs/space"
-          }
-        },
-        "space_page": {
-          "description": "Head of a spaces=aside list: its page of Spaces in the same archive view and Space window.",
-          "$ref": "#/$defs/space_page"
-        },
-        "space_sessions": {
-          "description": "The sessions filed in a Space, outside the page, on the head of a spaces=aside list. A session in several Spaces is here once. It is null on a later page. With `shelf_limit`, each Space has its first `shelf_limit` sessions here.",
-          "type": [
-            "array",
-            "null"
-          ],
           "items": {
             "$ref": "#/$defs/session"
-          }
-        },
-        "space_sessions_rest": {
-          "description": "Head of a spaces=aside list with `shelf_limit` only: for each Space with more sessions than `shelf_limit`, the counts of the sessions that are not in `space_sessions`.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/session_shelf_rest"
           }
         },
         "total": {
@@ -13911,19 +13881,63 @@
             "null"
           ]
         },
-        "has_more": {
-          "type": "boolean"
-        },
         "next_cursor": {
           "description": "Pass it as `after` to read the next page.",
           "type": [
             "string",
             "null"
           ]
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "order": {
+          "description": "The `session_order` setting that sorted this list.",
+          "type": "string",
+          "enum": [
+            "recent",
+            "created",
+            "name"
+          ]
+        },
+        "space_sessions": {
+          "description": "The sessions filed in a Space, outside the page, on the head of a spaces=aside list. A session in several Spaces is here once. A later page leaves it out. With `shelf_limit`, each Space has its first `shelf_limit` sessions here.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/session"
+          }
+        },
+        "space_sessions_rest": {
+          "description": "Head of a spaces=aside list with `shelf_limit` only: for each Space with more sessions than `shelf_limit`, the counts of the sessions that are not in `space_sessions`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/session_shelf_rest"
+          }
+        },
+        "overview": {
+          "description": "Head of a list only: the counts of each project.",
+          "$ref": "#/$defs/project_overview"
+        },
+        "spaces": {
+          "description": "Head of an uncut, active list only: the live Spaces.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/space"
+          }
+        },
+        "space_page": {
+          "description": "Head of a spaces=aside list: its page of Spaces in the same archive view and Space window.",
+          "$ref": "#/$defs/space_page"
         }
       },
       "required": [
-        "sessions"
+        "sessions",
+        "awaiting",
+        "total",
+        "limit",
+        "next_cursor",
+        "has_more",
+        "order"
       ]
     },
     "client_extensions": {
@@ -14192,7 +14206,7 @@
             "status": {
               "const": "success"
             },
-            "result": {}
+            "result": {"description": "The client defines the result of its tool."}
           },
           "required": [
             "status",
@@ -14260,7 +14274,7 @@
               },
               "args": {
                 "type": "array",
-                "items": {}
+                "items": {"description": "The caller chooses these arguments of the tool, by position."}
               },
               "kwargs": {
                 "description": "The caller chooses these arguments of the tool, by name.",
@@ -14829,6 +14843,13 @@
                 "type": "string"
               },
               "description": "Requested attachment upload IDs that are not available for this turn."
+            },
+            "id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The setting or the record that the error is about."
             }
           },
           "required": [
@@ -14928,12 +14949,10 @@
         },
         {
           "const": "queue.paused",
-          "x-vis-queue-mirror": true,
           "x-vis-payload": "queue_paused_payload"
         },
         {
           "const": "queue.resumed",
-          "x-vis-queue-mirror": true,
           "x-vis-payload": "queue_resumed_payload"
         },
         {
@@ -15057,34 +15076,28 @@
         },
         {
           "const": "turn.queued",
-          "x-vis-queue-mirror": true,
           "x-vis-payload": "turn_queued_payload"
         },
         {
           "const": "turn.queued.deleted",
           "x-vis-turn-wait-end": "turn-deleted",
-          "x-vis-queue-mirror": true,
           "x-vis-payload": "turn_queued_deleted_payload"
         },
         {
           "const": "turn.queued.drained",
-          "x-vis-queue-mirror": true,
           "x-vis-payload": "turn_queued_drained_payload"
         },
         {
           "const": "turn.queued.moved",
-          "x-vis-queue-mirror": true,
           "x-vis-payload": "turn_queued_moved_payload"
         },
         {
           "const": "turn.queued.sent",
           "x-vis-turn-wait-end": "sent",
-          "x-vis-queue-mirror": true,
           "x-vis-payload": "turn_queued_sent_payload"
         },
         {
           "const": "turn.queued.updated",
-          "x-vis-queue-mirror": true,
           "x-vis-payload": "turn_queued_updated_payload"
         },
         {
@@ -15401,7 +15414,7 @@
             "restart"
           ]
         },
-        "own_value": {},
+        "own_value": {"description": "The value that the asked scope itself has. The setting defines its form."},
         "inherited_value": {
           "$ref": "#/$defs/setting_value"
         },
@@ -15891,6 +15904,22 @@
             },
             "model_name": {
               "type": "string"
+            },
+            "extra": {
+              "description": "Where the session belongs.",
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "parent_session_id": {
+                  "type": "string"
+                },
+                "depth": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
             }
           }
         },
@@ -15918,6 +15947,83 @@
               },
               "message": {
                 "type": "string"
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "model_name": {
+                "type": "string"
+              },
+              "reasoning_content": {
+                "type": "string"
+              },
+              "tool_calls": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/session_atif_call"
+                }
+              },
+              "observation": {
+                "description": "The results of the calls of this step.",
+                "type": "object",
+                "required": [
+                  "results"
+                ],
+                "properties": {
+                  "results": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "source_call_id",
+                        "content"
+                      ],
+                      "properties": {
+                        "source_call_id": {
+                          "type": "string"
+                        },
+                        "content": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "metrics": {
+                "$ref": "#/$defs/session_atif_metrics"
+              },
+              "extra": {
+                "description": "What Vis knows of the step beside the standard.",
+                "type": "object",
+                "properties": {
+                  "attachments": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/session_atif_file"
+                    }
+                  },
+                  "iteration": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "is_final": {
+                    "type": "boolean",
+                    "description": "The last model call of its turn, with the answer."
+                  },
+                  "finished_at": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "is_cache_warm": {
+                    "type": "boolean",
+                    "description": "The step only kept the prompt cache warm."
+                  }
+                }
               }
             }
           }
@@ -15955,6 +16061,141 @@
           "items": {
             "$ref": "#/$defs/session_atif"
           }
+        },
+        "extra": {
+          "description": "What Vis knows of the session beside the standard.",
+          "type": "object",
+          "properties": {
+            "started_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "title": {
+              "type": "string"
+            },
+            "last_activity_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "cwd": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "session_atif_call": {
+      "description": "One call of a tool.",
+      "type": "object",
+      "required": [
+        "tool_call_id",
+        "function_name",
+        "arguments"
+      ],
+      "properties": {
+        "tool_call_id": {
+          "type": "string"
+        },
+        "function_name": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code"
+          ]
+        },
+        "extra": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string"
+            },
+            "is_repaired": {
+              "type": "boolean"
+            },
+            "is_timeout": {
+              "type": "boolean"
+            },
+            "error": {
+              "type": "string"
+            },
+            "repaired_source": {
+              "type": "string"
+            },
+            "stdout_chars": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "session_atif_metrics": {
+      "description": "The tokens and the price of one model call.",
+      "type": "object",
+      "required": [
+        "prompt_tokens",
+        "completion_tokens"
+      ],
+      "properties": {
+        "prompt_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "completion_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cached_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cost_usd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "extra": {
+          "type": "object",
+          "properties": {
+            "cache_creation_tokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "reasoning_tokens": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "session_atif_file": {
+      "description": "A file that a person can see.",
+      "type": "object",
+      "required": [
+        "filename",
+        "media_type",
+        "size_bytes"
+      ],
+      "properties": {
+        "filename": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -18060,10 +18301,21 @@
       "type": "object",
       "properties": {
         "attachments": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/turn_attachment"
-          }
+          "description": "The saved files of a turn. A message that still waits has its files as the client sent them, without an ID.",
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/turn_attachment"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/turn_request_file"
+              }
+            }
+          ]
         }
       },
       "required": [
@@ -21552,6 +21804,17 @@
           "items": {
             "$ref": "#/$defs/mcp_server"
           }
+        },
+        "scope": {
+          "$ref": "toggle.json#/$defs/scope",
+          "description": "The scope of the request. Absent for the global one."
+        },
+        "target_id": {
+          "description": "The project or session of the scope. Absent for the global one.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -22610,6 +22873,54 @@
         "paths": {
           "description": "The OpenAPI standard defines this shape.",
           "type": "object"
+        },
+        "servers": {
+          "description": "The OpenAPI standard defines this shape.",
+          "type": "array",
+          "items": {
+            "description": "The OpenAPI standard defines this shape.",
+            "type": "object"
+          }
+        },
+        "tags": {
+          "description": "The OpenAPI standard defines this shape.",
+          "type": "array",
+          "items": {
+            "description": "The OpenAPI standard defines this shape.",
+            "type": "object"
+          }
+        },
+        "components": {
+          "description": "The OpenAPI standard defines this shape.",
+          "type": "object"
+        },
+        "security": {
+          "description": "The OpenAPI standard defines this shape.",
+          "type": "array",
+          "items": {
+            "description": "The OpenAPI standard defines this shape.",
+            "type": "object"
+          }
+        },
+        "x-vis-protocol": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "minimum_client",
+            "minimum_gateway"
+          ],
+          "properties": {
+            "version": {
+              "type": "integer"
+            },
+            "minimum_client": {
+              "type": "integer"
+            },
+            "minimum_gateway": {
+              "type": "integer"
+            }
+          }
         }
       },
       "required": [
@@ -26055,9 +26366,7 @@
         "topic": {
           "$ref": "#/$defs/bus_topic"
         },
-        "data": {
-          "description": "The JSON data that the publisher gave."
-        },
+        "data": {"description": "The extension chooses the data of the signal."},
         "scope": {
           "$ref": "#/$defs/bus_scope"
         },
@@ -27204,7 +27513,7 @@
         "found": {
           "type": "boolean"
         },
-        "value": {}
+        "value": {"description": "The extension keeps this value. It can be any JSON. Null when the key has none."}
       },
       "required": [
         "found",

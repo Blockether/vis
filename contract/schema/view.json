@@ -4029,7 +4029,8 @@
             "$set": {
               "type": "array",
               "minItems": 2,
-              "maxItems": 2
+              "maxItems": 2,
+              "items": {"description": "The author chooses a path into the view state, then an expression for it."}
             }
           },
           "required": [
@@ -4055,7 +4056,8 @@
             "$sort": {
               "type": "array",
               "minItems": 2,
-              "maxItems": 2
+              "maxItems": 2,
+              "items": {"type": "string"}
             }
           },
           "required": [

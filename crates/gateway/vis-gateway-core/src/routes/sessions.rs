@@ -706,10 +706,8 @@ fn rows<'a>(
 struct SessionPage<'a> {
     sessions: Vec<SessionView<'a>>,
     awaiting: Vec<SessionView<'a>>,
-    root: Option<String>,
     total: usize,
     limit: Option<i64>,
-    after: Option<String>,
     next_cursor: Option<String>,
     has_more: bool,
     order: SessionOrder,
@@ -996,10 +994,8 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         let mut page = SessionPage {
             sessions: rows(g, req, &candidates, &marks),
             awaiting: rows(g, req, &awaiting, &marks),
-            root: root.map(Cow::into_owned),
             total,
             limit,
-            after: after.map(Cow::into_owned),
             next_cursor: next,
             has_more: more,
             order,

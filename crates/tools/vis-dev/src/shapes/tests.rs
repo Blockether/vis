@@ -232,6 +232,7 @@ fn a_request_refuses_an_absent_value_that_can_be_null() {
         .unwrap()
         .1;
     let rule = "#[serde(deny_unknown_fields)]\npub struct StateValue {\n    \
+                /// The extension keeps this value. It can be any JSON.\n    \
                 #[serde(deserialize_with = \"crate::open::required\")]\n    pub value: ";
     assert!(extensions.contains(rule), "{extensions}");
 }
@@ -1026,8 +1027,12 @@ const OPEN: &[(&str, &[&str])] = &[
             "extension.json/$defs/tool/properties/result",
             "extension.json/properties/$defs/additionalProperties",
             "gateway.json/$defs/mcp_app_rpc_answer/oneOf/0/properties/result",
+            "gateway.json/$defs/openapi_document/properties/components",
             "gateway.json/$defs/openapi_document/properties/info",
             "gateway.json/$defs/openapi_document/properties/paths",
+            "gateway.json/$defs/openapi_document/properties/security/items",
+            "gateway.json/$defs/openapi_document/properties/servers/items",
+            "gateway.json/$defs/openapi_document/properties/tags/items",
         ],
     ),
     (
@@ -1047,8 +1052,7 @@ const OPEN: &[(&str, &[&str])] = &[
     (
         "The gateway compiles this expression and refuses an unknown one.",
         &[
-            "view.json/$defs/action/oneOf/0/properties/$set",
-            "view.json/$defs/action/oneOf/2/properties/$sort",
+            "view.json/$defs/action/oneOf/0/properties/$set/items",
             "view.json/$defs/expr",
         ],
     ),

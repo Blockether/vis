@@ -28,8 +28,12 @@
 //   gateway.json/$defs/mcp_app_envelope/properties/tool/properties/inputSchema
 //   gateway.json/$defs/mcp_app_rpc/properties/params
 //   gateway.json/$defs/mcp_app_rpc_answer/oneOf/0/properties/result
+//   gateway.json/$defs/openapi_document/properties/components
 //   gateway.json/$defs/openapi_document/properties/info
 //   gateway.json/$defs/openapi_document/properties/paths
+//   gateway.json/$defs/openapi_document/properties/security/items
+//   gateway.json/$defs/openapi_document/properties/servers/items
+//   gateway.json/$defs/openapi_document/properties/tags/items
 //   gateway.json/$defs/sdk_event_request/properties/data
 //   gateway.json/$defs/sdk_input_request/properties/nodes/items
 //   gateway.json/$defs/sdk_state_entries/properties/value
@@ -45,7 +49,6 @@
 //   gateway.json/$defs/setting_value
 //   gateway.json/$defs/setting_value/items
 //   gateway.json/$defs/turn_request/properties/extra_body
-//   gateway.json/$defs/turn_request/properties/reasoning_default
 //   gateway.json/$defs/turn_start_data
 //   provider.json/$defs/limit_row/properties/subject
 //   task.json/$defs/status/properties/value
@@ -58,7 +61,6 @@
 //   toggle.json/$defs/contribution/properties/visible_fn
 //   toggle.json/$defs/sdk_setting_choices
 //   view.json/$defs/action/oneOf/0/properties/$set/items
-//   view.json/$defs/action/oneOf/2/properties/$sort/items
 //   view.json/$defs/component/oneOf/17/properties/default
 //   view.json/$defs/component/oneOf/17/properties/validate/items
 //   view.json/$defs/component/oneOf/32/properties/default
@@ -541,6 +543,7 @@ export interface SdkStateEntries {
 }
 
 export interface SdkValue {
+  /** The extension keeps this value. */
   value: JsonValue;
 }
 
@@ -551,6 +554,7 @@ export interface SdkStateUpdate {
 
 export interface SdkStatePop {
   key: string;
+  /** The extension chooses the answer for a key without a value. */
   default?: JsonValue;
 }
 
@@ -570,6 +574,7 @@ export interface SdkNotificationRequest {
 
 export interface SdkEventRequest {
   topic: BusTopic;
+  /** The extension chooses the data of the signal. */
   data?: JsonValue;
   scope: BusScope;
   session?: string;
@@ -824,7 +829,8 @@ export interface TurnRequest {
   idempotency_key?: string;
   provider?: string;
   model?: string;
-  reasoning_default?: JsonValue;
+  /** The reasoning level of this turn. */
+  reasoning_default?: string | null;
   /** The provider defines these fields. */
   extra_body?: { [key: string]: JsonValue };
   turn_features?: TurnFeatures;
@@ -1417,23 +1423,27 @@ export interface SessionShelfRest {
 }
 
 export interface SessionList {
-  /** The `session_order` setting that sorted this list. */
-  order?: 'recent' | 'created' | 'name';
   sessions: Session[];
+  /** Each session of this list that waits for input, also one on another page or in a Space. */
+  awaiting: Session[];
+  total: number;
+  /** The page size. */
+  limit: number | null;
+  /** Pass it as `after` to read the next page. */
+  next_cursor: string | null;
+  has_more: boolean;
+  /** The `session_order` setting that sorted this list. */
+  order: 'recent' | 'created' | 'name';
+  /** The sessions filed in a Space, outside the page, on the head of a spaces=aside list. */
+  space_sessions?: Session[];
+  /** Head of a spaces=aside list with `shelf_limit` only: for each Space with more sessions than `shelf_limit`, the counts of the sessions that are not in `space_sessions`. */
+  space_sessions_rest?: SessionShelfRest[];
+  /** Head of a list only: the counts of each project. */
+  overview?: ProjectOverview;
   /** Head of an uncut, active list only: the live Spaces. */
   spaces?: Space[];
   /** Head of a spaces=aside list: its page of Spaces in the same archive view and Space window. */
   space_page?: SpacePage;
-  /** The sessions filed in a Space, outside the page, on the head of a spaces=aside list. */
-  space_sessions?: Session[] | null;
-  /** Head of a spaces=aside list with `shelf_limit` only: for each Space with more sessions than `shelf_limit`, the counts of the sessions that are not in `space_sessions`. */
-  space_sessions_rest?: SessionShelfRest[];
-  total?: number;
-  /** The page size. */
-  limit?: number | null;
-  has_more?: boolean;
-  /** Pass it as `after` to read the next page. */
-  next_cursor?: string | null;
 }
 
 export interface ClientExtensions {
@@ -1495,6 +1505,7 @@ export type ClientCallResult =
   | {
       attachments?: ClientCallAttachments;
       status: 'success';
+      /** The client defines the result of its tool. */
       result: JsonValue;
     }
   | {
@@ -1695,6 +1706,8 @@ export interface ErrorResponse {
     upstream_url?: string;
     /** Requested attachment upload IDs that are not available for this turn. */
     upload_ids?: string[];
+    /** The setting or the record that the error is about. */
+    id?: string | null;
   };
 }
 
@@ -1842,6 +1855,7 @@ export interface Setting {
   is_set?: boolean;
   schema?: string;
   applies?: 'immediate' | 'next_call' | 'next_turn' | 'reload' | 'restart';
+  /** The value that the asked scope itself has. */
   own_value?: JsonValue;
   inherited_value?: SettingValue;
   inherited_source?: SettingSource;
@@ -1953,11 +1967,40 @@ export interface SessionAtif {
     name: string;
     version: string;
     model_name?: string;
+    /** Where the session belongs. */
+    extra?: {
+      provider?: string;
+      parent_session_id?: string;
+      depth?: number;
+    };
   };
   steps: {
     step_id: number;
     source: 'user' | 'agent' | 'system';
     message: string;
+    timestamp?: string;
+    model_name?: string;
+    reasoning_content?: string;
+    tool_calls?: SessionAtifCall[];
+    /** The results of the calls of this step. */
+    observation?: {
+      results: {
+        source_call_id: string;
+        content: string;
+      }[];
+    };
+    metrics?: SessionAtifMetrics;
+    /** What Vis knows of the step beside the standard. */
+    extra?: {
+      attachments?: SessionAtifFile[];
+      iteration?: number;
+      /** The last model call of its turn, with the answer. */
+      is_final?: boolean;
+      finished_at?: number;
+      provider?: string;
+      /** The step only kept the prompt cache warm. */
+      is_cache_warm?: boolean;
+    };
   }[];
   final_metrics: {
     total_steps: number;
@@ -1967,6 +2010,49 @@ export interface SessionAtif {
     total_cost_usd?: number;
   };
   subagent_trajectories?: SessionAtif[];
+  /** What Vis knows of the session beside the standard. */
+  extra?: {
+    started_at?: string;
+    title?: string;
+    last_activity_at?: string;
+    cwd?: string;
+  };
+}
+
+/** One call of a tool. */
+export interface SessionAtifCall {
+  tool_call_id: string;
+  function_name: string;
+  arguments: {
+    code: string;
+  };
+  extra?: {
+    ref?: string;
+    is_repaired?: boolean;
+    is_timeout?: boolean;
+    error?: string;
+    repaired_source?: string;
+    stdout_chars?: number;
+  };
+}
+
+/** The tokens and the price of one model call. */
+export interface SessionAtifMetrics {
+  prompt_tokens: number;
+  completion_tokens: number;
+  cached_tokens?: number;
+  cost_usd?: number;
+  extra?: {
+    cache_creation_tokens?: number;
+    reasoning_tokens?: number;
+  };
+}
+
+/** A file that a person can see. */
+export interface SessionAtifFile {
+  filename: string | null;
+  media_type: string;
+  size_bytes: number;
 }
 
 /** The manifest of a .vissnap session snapshot, readable without the engine. */
@@ -2526,7 +2612,8 @@ export interface Transcript {
 }
 
 export interface TurnAttachments {
-  attachments: TurnAttachment[];
+  /** The saved files of a turn. */
+  attachments: TurnAttachment[] | TurnRequestFile[];
 }
 
 export interface RuntimeList {
@@ -3450,6 +3537,10 @@ export interface FsListing {
 
 export interface McpServers {
   servers: McpServer[];
+  /** The scope of the request. */
+  scope?: ToggleScope;
+  /** The project or session of the scope. */
+  target_id?: string | null;
 }
 
 export interface ModelsCatalog {
@@ -3776,6 +3867,19 @@ export interface OpenapiDocument {
   info?: { [key: string]: JsonValue };
   /** The OpenAPI standard defines this shape. */
   paths: { [key: string]: JsonValue };
+  /** The OpenAPI standard defines this shape. */
+  servers?: { [key: string]: JsonValue }[];
+  /** The OpenAPI standard defines this shape. */
+  tags?: { [key: string]: JsonValue }[];
+  /** The OpenAPI standard defines this shape. */
+  components?: { [key: string]: JsonValue };
+  /** The OpenAPI standard defines this shape. */
+  security?: { [key: string]: JsonValue }[];
+  'x-vis-protocol'?: {
+    version: number;
+    minimum_client: number;
+    minimum_gateway: number;
+  };
 }
 
 /** A long text read on demand through `GET /v1/sessions/:sid/history/text`. */
@@ -4795,7 +4899,7 @@ export type BusBacklog = number;
 /** One signal that a subscriber gets. */
 export interface BusSignal {
   topic: BusTopic;
-  /** The JSON data that the publisher gave. */
+  /** The extension chooses the data of the signal. */
   data: JsonValue;
   scope: BusScope;
   published_at: number;
@@ -5111,6 +5215,7 @@ export interface SpeechInvalidatedPayload {
 
 export interface SdkStateEntry {
   found: boolean;
+  /** The extension keeps this value. */
   value: JsonValue;
 }
 
@@ -5463,6 +5568,8 @@ export type SettingsItem =
         upstream_url?: string;
         /** Requested attachment upload IDs that are not available for this turn. */
         upload_ids?: string[];
+        /** The setting or the record that the error is about. */
+        id?: string | null;
       };
     };
 
@@ -8912,7 +9019,7 @@ export type ViewAction =
       $toggle: ViewStatePath;
     }
   | {
-      $sort: JsonValue[];
+      $sort: string[];
     };
 
 /** Local sorting of an `each`. */

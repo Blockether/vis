@@ -175,7 +175,7 @@ impl Session {
             route: Some(self.route.clone()),
             attempt: 0,
             request: request.into(),
-            reasoning_default: Value::Null,
+            reasoning_default: None,
             standing_context: None,
             extra_body: None,
             turn_features: None,
@@ -439,7 +439,7 @@ fn a_suggestion_is_the_last_request_with_the_answer_and_a_question() {
             let steps = if turn == 3 { 0 } else { 2 };
             messages.extend((1..=steps).flat_map(|index| step(turn, index)));
             let mut call = session.call(turn, &messages);
-            call.reasoning_default = json!("high");
+            call.reasoning_default = Some("high".into());
             call.standing_context = Some("The project is in /work.".into());
             let request = call.request_mut();
             request.cache_key = Some("vis-ws-root".into());
@@ -563,7 +563,7 @@ fn the_thinking_level_of_a_turn_goes_to_the_provider() {
         (None, Some(Minimal), Some("low")),
     ] {
         let mut call = session.call(1, &[user("one")]);
-        call.reasoning_default = json!(level);
+        call.reasoning_default = level.map(str::to_owned);
         call.turn_features.get_or_insert_default().reasoning_effort = effort;
         session.post(call);
         let body = session.host.bodies.lock().pop().unwrap();

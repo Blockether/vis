@@ -166,7 +166,7 @@ fn run(
         }
         .into(),
         extra_body: extra.and_then(|v| v.as_object().cloned()),
-        reasoning_default: Value::Null,
+        reasoning_default: None,
         standing_context: None,
         turn_features: None,
         cache: None,

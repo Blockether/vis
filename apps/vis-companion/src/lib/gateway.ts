@@ -4698,8 +4698,13 @@ export class GatewayClient {
     // comes back to the composer still waits for it, so no caller ends it for the others.
     return sharedRead(this.attachmentFetches, key, async () => {
       const path = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/attachments`;
+      // A message that still waits can have a file without a name or a type.
       const read = async (url: string) =>
-        (await this.request<TurnAttachments>('GET', url)).attachments;
+        (await this.request<TurnAttachments>('GET', url)).attachments.map((file): HeldAttachment => ({
+          ...file,
+          filename: file.filename ?? null,
+          media_type: file.media_type ?? 'application/octet-stream',
+        }));
       const received = await read(metadataOnly ? `${path}?transcription_only=true` : path);
       const latest = this.cachedSentAttachments(sid, tid) ?? [];
       const sameSlot = (row: HeldAttachment, at: HeldAttachment | undefined) =>
@@ -4964,7 +4969,7 @@ export class GatewayClient {
 
     const fetchWindow = async (after: string): Promise<SessionsWindow> => {
       const pin = known.get(after);
-      const res = await this.requestFull<SessionList & { overview?: ProjectOverview }>(
+      const res = await this.requestFull<SessionList>(
         'GET',
         `/v1/sessions?order=recent&limit=${SESSIONS_PAGE}${
           after ? `&after=${encodeURIComponent(after)}` : ''
@@ -5115,7 +5120,7 @@ export class GatewayClient {
     // Only the window this reader already shows can hold its next answer back.
     const seen = pins.get(key);
     const pin = this.heldProjectWindow(root, limit, after, pins, archived, bands, shelfLimit);
-    const res = await this.requestFull<SessionList & { awaiting?: Session[] }>(
+    const res = await this.requestFull<SessionList>(
       'GET',
       `/v1/sessions?order=recent${root === ALL_SPACES ? '' : `&root=${encodeURIComponent(root)}`}&limit=${limit}${
         after ? `&after=${encodeURIComponent(after)}` : ''

@@ -27,8 +27,8 @@ use vis_dev::route_words::{Audience, Method};
 
 mod attach;
 mod config_schema;
+mod contract_form;
 mod contract_rules;
-mod open_objects;
 mod shapes;
 mod speech_catalog;
 mod time_names;
@@ -81,7 +81,7 @@ fn holds(path: &Path, text: &[u8], data: &[u8]) -> bool {
 
 fn generate(root: &Path, check: bool) -> std::io::Result<()> {
     time_names::check(root)?;
-    open_objects::check(root)?;
+    contract_form::check(root)?;
     let schema = openapi::read_schema(root, "gateway");
     let attach_limits = attach::limits(&schema)?;
     let council = openapi::read_schema(root, "council");
