@@ -1,18 +1,57 @@
 """Run Python subprocesses as supervised Vis shell tasks."""
 
+from __future__ import annotations
+
 import asyncio
 import base64
 import io
-import os
 import math
-import session_display
+import os
 import subprocess
 import sys
 import time
 
+import session_display
+from session_contract import GuestTuple
+
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from typing import Any
+    from collections.abc import (
+        Awaitable,
+        Callable,
+        Collection,
+        Iterable,
+        Iterator,
+        Mapping,
+        Sequence,
+    )
+    from typing import IO, Literal, Self, TypeAlias
+
+    from _typeshed import ReadableBuffer, StrOrBytesPath, WriteableBuffer
+    from blockether.vis import _types_generated as _types
+    from blockether.vis._wire import JSONObject
+    from session_contract import GuestValue
+
+    Call: TypeAlias = Callable[..., GuestValue]
+    AsyncCall: TypeAlias = Callable[[str, dict[str, object]], Awaitable[GuestValue]]
+    Command: TypeAlias = StrOrBytesPath | Sequence[StrOrBytesPath]
+    Environment: TypeAlias = Mapping[str, str] | Mapping[bytes, bytes]
+    Sink: TypeAlias = int | IO[GuestValue] | None
+    """A place of the program for a stream of a command, as `subprocess` takes it."""
+    Limit: TypeAlias = Literal[
+        "as", "core", "cpu", "data", "fsize", "memlock", "nofile", "nproc", "stack"
+    ]
+    LaunchOp: TypeAlias = (
+        _types.SdkShellRequestLaunchOpsItemSetpgid
+        | _types.SdkShellRequestLaunchOpsItemUmask
+        | _types.SdkShellRequestLaunchOpsItemNice
+        | _types.SdkShellRequestLaunchOpsItemSetrlimit
+        | _types.SdkShellRequestLaunchOpsItemResetSignal
+    )
+    Page: TypeAlias = _types.ShellResultStreamBytes
+    Settled: TypeAlias = _types.ShellResultSettledShells
+    Snapshot: TypeAlias = _types.ShellResultShellResult | _types.ShellResultLostShell
+    Started: TypeAlias = _types.ShellResultShellTask
 
 WAIT_STEP = 600
 PIPE_CHUNK = 64 * 1024
@@ -20,7 +59,7 @@ TEXT_CHUNK = 256 * 1024
 # The most text of one stream that a task holds: its start and its end.
 TEXT_HEAD, TEXT_TAIL = 4_000_000, 12_000_000
 DEFAULT_WAIT = 10
-_DEFAULT: "Any" = object()
+_DEFAULT: GuestValue = object()
 _native_run = subprocess.run
 # The name that the model calls, and the two calls that its methods make.
 SHELL = "powershell" if os.name == "nt" else "bash"
@@ -30,10 +69,11 @@ OFF = (
     "vis sandbox: shell commands are off in this session, so subprocess, "
     "os.system, os.popen and asyncio subprocesses cannot run"
 )
-_call = _call_async = None
+_call: Call | None = None
+_call_async: AsyncCall | None = None
 
 
-def install(call, call_async=None):
+def install(call: Call | None, call_async: AsyncCall | None = None) -> None:
     """Route process creation through the session, or refuse it with shell off."""
     global _call, _call_async
     _call, _call_async = call, call_async
@@ -48,35 +88,42 @@ def install(call, call_async=None):
     )
 
 
-def _host(tool, **args):
+def _host(tool: str, **args: object) -> GuestValue:
     if _call is None:
         raise RuntimeError(OFF)
     return _call(tool, args)
 
 
-async def _host_async(tool, **args):
+async def _host_async(tool: str, **args: object) -> GuestValue:
     if _call_async is None:
         raise RuntimeError(OFF)
     return await _call_async(tool, args)
 
 
-def _text(data):
+def _text(data: str | ReadableBuffer) -> str:
     return data if isinstance(data, str) else bytes(data).decode("utf-8", "replace")
 
 
-def _stdin(data):
+def _stdin(data: str | ReadableBuffer) -> str | dict[str, str]:
     if isinstance(data, str):
         return data
     return {"base64": base64.b64encode(memoryview(data)).decode("ascii")}
 
 
 def _options(
-    args, cwd, env, stdin, shell, start_new_session=False, preexec_fn=None, launch=()
-):
+    args: Command,
+    cwd: StrOrBytesPath | None,
+    env: Environment | None,
+    stdin: Sink,
+    shell: bool,
+    start_new_session: bool = False,
+    preexec_fn: Callable[[], object] | None = None,
+    launch: Sequence[LaunchOp] = (),
+) -> dict[str, object]:
     launch_ops, new_session = _preexec(preexec_fn)
     launch_ops += launch
     single = isinstance(args, (str, bytes, os.PathLike))
-    options: dict
+    options: dict[str, object]
     if shell:
         if not single:
             raise TypeError("Use a command string with shell=True")
@@ -100,14 +147,14 @@ def _options(
         options["env"] = requested
     if stdin == subprocess.PIPE:
         options["is_stdin_open"] = True
-    elif hasattr(stdin, "read"):
-        options["stdin"] = _stdin(stdin.read())
+    elif (read := getattr(stdin, "read", None)) is not None:
+        options["stdin"] = _stdin(read())
     elif stdin not in (None, subprocess.DEVNULL):
         raise ValueError("Unsupported subprocess stdin")
     return options
 
 
-def _write_sink(sink, data, inherited):
+def _write_sink(sink: Sink, data: bytes, inherited: IO[str]) -> None:
     if not data or sink in (subprocess.PIPE, subprocess.DEVNULL, subprocess.STDOUT):
         return
     if sink is None:
@@ -123,44 +170,43 @@ def _write_sink(sink, data, inherited):
 
 
 class _ShellTask:
-    def __init__(self, started, stdout, stderr):
+    def __init__(self, started: Started, stdout: Sink, stderr: Sink) -> None:
         self.handle = {"id": started["id"]}
         if started.get("token"):
             self.handle["token"] = started["token"]
-        self.snapshot = started.get("snapshot") or {}
-        self.pid = None
-        self.returncode = None
+        self.snapshot = started["snapshot"]
+        self.pid: int | None = None
+        self.returncode: int | None = None
         self.streams = ("out",) if stderr == subprocess.STDOUT else ("stdout", "stderr")
         self.sinks = (stdout, stderr)
-        self.output = {}
-        self.texts = {}
+        self.output: dict[str, bytes] = {}
+        self.texts: dict[str, str] = {}
         self.delivered = False
         self.update(self.snapshot)
 
     @staticmethod
-    def is_live(snapshot):
+    def is_live(snapshot: Snapshot) -> bool:
         return snapshot.get("status") in (None, "running", "starting")
 
-    def update(self, snapshot):
+    def update(self, snapshot: Snapshot) -> bool:
         self.pid = snapshot.get("pid") or self.pid
         if self.is_live(snapshot):
             return False
         self.snapshot = snapshot
         return True
 
-    def wait_args(self, timeout):
+    def wait_args(self, timeout: float) -> dict[str, object]:
         return {"handles": [self.handle], "timeout": timeout}
 
-    def waited(self, reply):
-        return any(
-            self.update(row.get("snapshot") or {})
-            for row in reply.get("finished") or []
-        )
+    def waited(self, reply: Settled) -> bool:
+        return any(self.update(row["snapshot"]) for row in reply["finished"])
 
-    def operation(self, operation, **options):
+    def operation(self, operation: str, **options: object) -> dict[str, object]:
         return {"handle": self.handle, "operation": operation, "options": options}
 
-    def sends(self, data, last):
+    def sends(
+        self, data: str | ReadableBuffer, last: bool
+    ) -> Iterator[dict[str, object]]:
         raw = data.encode() if isinstance(data, str) else memoryview(data).cast("B")
         for start in range(0, max(1, len(raw)), PIPE_CHUNK):
             end = start + PIPE_CHUNK
@@ -168,11 +214,11 @@ class _ShellTask:
                 "send", data=_stdin(raw[start:end]), is_last=last and end >= len(raw)
             )
 
-    async def send_async(self, data, last):
+    async def send_async(self, data: str | ReadableBuffer, last: bool) -> None:
         for request in self.sends(data, last):
             await _host_async(OPERATION, **request)
 
-    def text(self, stream):
+    def text(self, stream: str) -> str:
         """The whole text of one stream. A running command is read again each time."""
         if stream in self.texts:
             return self.texts[stream]
@@ -184,12 +230,15 @@ class _ShellTask:
             self.texts[stream] = text
         return text
 
-    def read_text(self, stream):
+    def read_text(self, stream: str) -> str:
         """Read the log in parts: one answer of the host cannot hold a long text."""
-        parts, offset, end, tail = [], 0, None, 0
+        parts: list[str] = []
+        offset, end, tail = 0, None, 0
         while end is None or offset < end:
             options = {"stream": stream, "offset": offset, "limit": TEXT_CHUNK}
-            page = _host(OPERATION, **self.operation("read_text", **options))
+            page: _types.ShellResultShellText = _host(
+                OPERATION, **self.operation("read_text", **options)
+            )
             parts.append(page["text"])
             if end is None:
                 # A running command can write faster than this reads.
@@ -204,11 +253,13 @@ class _ShellTask:
                 offset = tail
         return "".join(parts)
 
-    def read_request(self, stream, offset):
+    def read_request(self, stream: str, offset: int) -> dict[str, object]:
         return self.operation("read_bytes", stream=stream, offset=offset)
 
     @staticmethod
-    def append_page(stream, data, page, partial=False):
+    def append_page(
+        stream: str, data: bytearray, page: Page, partial: bool = False
+    ) -> bool:
         chunk = base64.b64decode(page["base64"], validate=True)
         data.extend(chunk)
         if (
@@ -221,7 +272,7 @@ class _ShellTask:
             raise ValueError("Incomplete shell byte stream")
         return page["eof"] or not chunk
 
-    async def collect_async(self):
+    async def collect_async(self) -> None:
         for stream in self.collect():
             data = bytearray()
             while True:
@@ -232,7 +283,7 @@ class _ShellTask:
                     break
             self.output[stream] = bytes(data)
 
-    def collect(self):
+    def collect(self) -> Iterator[str]:
         for stream, sink in zip(self.streams, self.sinks):
             if sink == subprocess.DEVNULL:
                 continue
@@ -240,7 +291,7 @@ class _ShellTask:
         code = self.snapshot.get("exit")
         self.returncode = code if isinstance(code, int) else -9
 
-    def deliver(self):
+    def deliver(self) -> None:
         if self.delivered:
             return
         self.delivered = True
@@ -253,13 +304,13 @@ class _ShellTask:
 class _Input(io.RawIOBase):
     """A writable pipe; writes go to the running shell task."""
 
-    def __init__(self, popen):
+    def __init__(self, popen: ShellPopen) -> None:
         self.popen = popen
 
-    def writable(self):
+    def writable(self) -> bool:
         return True
 
-    def write(self, data):
+    def write(self, data: ReadableBuffer) -> int:
         if self.closed:
             raise ValueError("write to closed file")
         data = memoryview(data).tobytes()
@@ -267,7 +318,7 @@ class _Input(io.RawIOBase):
             self.popen._send(data)
         return len(data)
 
-    def close(self):
+    def close(self) -> None:
         if not self.closed:
             try:
                 self.popen._send(b"", last=True)
@@ -278,26 +329,37 @@ class _Input(io.RawIOBase):
 class _Output(io.RawIOBase):
     """The output of a command; the first read waits for the command to end."""
 
-    def __init__(self, popen, stream):
+    def __init__(self, popen: ShellPopen, stream: str) -> None:
         self.popen = popen
         self.stream = stream
-        self.data = None
+        self.data: bytes | None = None
         self.at = 0
 
-    def readable(self):
+    def readable(self) -> bool:
         return True
 
-    def readinto(self, buffer):
+    def readinto(self, buffer: WriteableBuffer) -> int:
         if self.data is None:
             self.popen.wait()
             self.data = self.popen._task.output.get(self.stream, b"")
-        count = min(len(buffer), len(self.data) - self.at)
-        buffer[:count] = self.data[self.at : self.at + count]
+        view = memoryview(buffer).cast("B")
+        count = min(len(view), len(self.data) - self.at)
+        view[:count] = self.data[self.at : self.at + count]
         self.at += count
         return count
 
 
-LIMITS = ("as", "core", "cpu", "data", "fsize", "memlock", "nofile", "nproc", "stack")
+LIMITS: tuple[Limit, ...] = (
+    "as",
+    "core",
+    "cpu",
+    "data",
+    "fsize",
+    "memlock",
+    "nofile",
+    "nproc",
+    "stack",
+)
 PREEXEC = (
     "preexec_fn cannot run Python in a Vis shell task; use os.setpgrp, os.setsid "
     "or functools.partial of os.umask, os.nice, resource.setrlimit or "
@@ -305,7 +367,7 @@ PREEXEC = (
 )
 
 
-def _whole(value, low=None, high=None):
+def _whole(value: object, low: int | None = None, high: int | None = None) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError
     if (low is not None and value < low) or (high is not None and value > high):
@@ -313,10 +375,12 @@ def _whole(value, low=None, high=None):
     return int(value)
 
 
-def _rlimit(args):
+def _rlimit(args: tuple[GuestValue, ...]) -> LaunchOp:
     import resource
 
-    names = {getattr(resource, "RLIMIT_" + name.upper(), None): name for name in LIMITS}
+    names: dict[int | None, Limit] = {
+        getattr(resource, "RLIMIT_" + name.upper(), None): name for name in LIMITS
+    }
     names.pop(None, None)
     if len(args) != 2 or not isinstance(args[1], (tuple, list)) or len(args[1]) != 2:
         raise TypeError
@@ -324,7 +388,7 @@ def _rlimit(args):
     if name is None:
         raise TypeError
 
-    def bound(value):
+    def bound(value: object) -> int | None:
         return None if value == resource.RLIM_INFINITY else _whole(value, 0)
 
     return {
@@ -335,7 +399,7 @@ def _rlimit(args):
     }
 
 
-def _preexec(preexec_fn):
+def _preexec(preexec_fn: Callable[[], object] | None) -> tuple[list[LaunchOp], bool]:
     """Turn a known preexec_fn into launch ops and a new session flag."""
     if preexec_fn is None:
         return [], False
@@ -349,7 +413,7 @@ def _preexec(preexec_fn):
     import resource
     import signal
 
-    if type(preexec_fn) is functools.partial and not preexec_fn.keywords:
+    if isinstance(preexec_fn, functools.partial) and not preexec_fn.keywords:
         target, args = preexec_fn.func, preexec_fn.args
         try:
             if target is os.umask and len(args) == 1:
@@ -368,7 +432,7 @@ def _preexec(preexec_fn):
 _fd_sequence = 0
 
 
-def _fd_channel():
+def _fd_channel() -> int:
     """Return the session descriptor socket from VIS_FD_CHANNEL, or refuse."""
     try:
         return int(os.environ["VIS_FD_CHANNEL"])
@@ -379,7 +443,7 @@ def _fd_channel():
         ) from None
 
 
-def _pass_fds(pass_fds):
+def _pass_fds(pass_fds: Collection[int]) -> list[int]:
     """Check pass_fds like the gateway does: unique, ascending, 3 or more, at most 64."""
     if not pass_fds:
         return []
@@ -392,7 +456,7 @@ def _pass_fds(pass_fds):
     return fds
 
 
-def _hand_over(options, fds):
+def _hand_over(options: dict[str, object], fds: list[int]) -> None:
     """Send fds over the descriptor channel just before the launch request names them."""
     global _fd_sequence
     if not fds:
@@ -421,7 +485,7 @@ PRIORITY_CLASSES = (0x20, 0x4000, 0x40, 0x8000, 0x80, 0x100)
 UNSUPPORTED = "Unsupported subprocess launch options"
 
 
-def _handle_list(startupinfo):
+def _handle_list(startupinfo: object) -> list[int]:
     """Return the sorted handle values of a STARTUPINFO that sets only handle_list."""
     attributes = getattr(startupinfo, "lpAttributeList", None) or {}
     if (
@@ -446,7 +510,9 @@ def _handle_list(startupinfo):
     return handles
 
 
-def _windows_launch(creationflags, startupinfo):
+def _windows_launch(
+    creationflags: int, startupinfo: object
+) -> tuple[list[LaunchOp], dict[str, object]]:
     """Map Windows creationflags and a handle_list to launch ops and shell options."""
     if isinstance(creationflags, bool) or not isinstance(creationflags, int):
         raise ValueError(UNSUPPORTED)
@@ -454,7 +520,8 @@ def _windows_launch(creationflags, startupinfo):
     rest = creationflags & ~(CREATE_NEW_PROCESS_GROUP | sum(PRIORITY_CLASSES))
     if rest or len(priority) > 1 or (priority and priority[0] not in PRIORITY_NICE):
         raise ValueError(UNSUPPORTED)
-    ops, extra = [], {}
+    ops: list[LaunchOp] = []
+    extra: dict[str, object] = {}
     if creationflags & CREATE_NEW_PROCESS_GROUP:
         extra["start_new_session"] = True
     if priority and PRIORITY_NICE[priority[0]]:
@@ -467,25 +534,26 @@ def _windows_launch(creationflags, startupinfo):
 
 def _launch_defaults(
     *,
-    pass_fds=(),
-    restore_signals=True,
-    creationflags=0,
-    startupinfo=None,
-    group=None,
-    extra_groups=None,
-    user=None,
-    umask=-1,
-    pipesize=-1,
-    process_group=None,
-):
+    pass_fds: Collection[int] = (),
+    restore_signals: bool = True,
+    creationflags: int = 0,
+    startupinfo: object = None,
+    group: str | int | None = None,
+    extra_groups: Iterable[str | int] | None = None,
+    user: str | int | None = None,
+    umask: int = -1,
+    pipesize: int = -1,
+    process_group: int | None = None,
+) -> tuple[list[LaunchOp], list[int], dict[str, object]]:
     """Refuse launch options a shell task cannot honour.
 
     Return launch ops, pass_fds to hand over, and extra shell options from Windows flags.
     """
     fds = _pass_fds(pass_fds)
-    windows_ops, extra = [], {}
+    ops: list[LaunchOp] = []
+    extra: dict[str, object] = {}
     if os.name == "nt":
-        windows_ops, extra = _windows_launch(creationflags, startupinfo)
+        ops, extra = _windows_launch(creationflags, startupinfo)
         creationflags, startupinfo = 0, None
     if (
         not restore_signals
@@ -500,11 +568,14 @@ def _launch_defaults(
         or (process_group == 0 and os.name == "nt")
     ):
         raise ValueError(UNSUPPORTED)
-    ops = windows_ops + ([] if umask == -1 else [{"op": "umask", "value": umask}])
-    return ops + ([{"op": "setpgid"}] if process_group == 0 else []), fds, extra
+    if umask != -1:
+        ops.append({"op": "umask", "value": umask})
+    if process_group == 0:
+        ops.append({"op": "setpgid"})
+    return ops, fds, extra
 
 
-def _signal_task(process, sig):
+def _signal_task(process: ShellPopen | _AsyncProcess, sig: int) -> None:
     if sig == 0:
         return
     if sig not in (9, 15):
@@ -517,26 +588,26 @@ class ShellPopen:
 
     def __init__(
         self,
-        args,
-        bufsize=-1,
-        executable=None,
-        stdin=None,
-        stdout=None,
-        stderr=None,
-        preexec_fn=None,
-        close_fds=True,
-        shell=False,
-        cwd=None,
-        env=None,
-        universal_newlines=None,
-        *rest,
-        text=None,
-        encoding=None,
-        errors=None,
-        start_new_session=False,
-        **launch,
-    ):
-        launch, fds, extra = _launch_defaults(**launch)
+        args: Command,
+        bufsize: int = -1,
+        executable: StrOrBytesPath | None = None,
+        stdin: Sink = None,
+        stdout: Sink = None,
+        stderr: Sink = None,
+        preexec_fn: Callable[[], object] | None = None,
+        close_fds: bool = True,
+        shell: bool = False,
+        cwd: StrOrBytesPath | None = None,
+        env: Environment | None = None,
+        universal_newlines: bool | None = None,
+        *rest: object,
+        text: bool | None = None,
+        encoding: str | None = None,
+        errors: str | None = None,
+        start_new_session: bool = False,
+        **launch: GuestValue,
+    ) -> None:
+        ops, fds, extra = _launch_defaults(**launch)
         if _call is None:
             raise RuntimeError(OFF)
         if executable is not None or not close_fds or rest:
@@ -554,13 +625,15 @@ class ShellPopen:
         self.encoding, self.errors = encoding or "utf-8", errors or "strict"
         self._input_closed = False
         options = _options(
-            args, cwd, env, stdin, shell, start_new_session, preexec_fn, launch
+            args, cwd, env, stdin, shell, start_new_session, preexec_fn, ops
         )
         options.update(extra)
         _hand_over(options, fds)
         started = _host(SHELL, options=options)
         self._task = _ShellTask(started, stdout, stderr)
-        self.stdin = self.stdout = self.stderr = None
+        self.stdin: IO[GuestValue] | None = None
+        self.stdout: IO[GuestValue] | None = None
+        self.stderr: IO[GuestValue] | None = None
         if stdin == subprocess.PIPE:
             self.stdin = self._wrap(_Input(self))
         if stdout == subprocess.PIPE:
@@ -571,7 +644,7 @@ class ShellPopen:
             self.stderr = self._wrap(io.BufferedReader(_Output(self, "stderr")))
         self._settle(self._task.snapshot)
 
-    def _wrap(self, stream):
+    def _wrap(self, stream: GuestValue) -> IO[GuestValue]:
         if self.text_mode:
             return io.TextIOWrapper(
                 stream, encoding=self.encoding, errors=self.errors, write_through=True
@@ -579,29 +652,29 @@ class ShellPopen:
         return stream
 
     @property
-    def pid(self):
+    def pid(self) -> int | None:
         return self._task.pid
 
     @property
-    def returncode(self):
+    def returncode(self) -> int | None:
         return self._task.returncode
 
-    def _settle(self, snapshot):
+    def _settle(self, snapshot: Snapshot) -> None:
         if self._task.update(snapshot):
             self._collect()
 
-    def _read_bytes(self, stream, partial=False):
+    def _read_bytes(self, stream: str, partial: bool = False) -> bytes:
         data = bytearray()
         while True:
             page = _host(OPERATION, **self._task.read_request(stream, len(data)))
             if self._task.append_page(stream, data, page, partial):
                 return bytes(data)
 
-    def _collect(self):
+    def _collect(self) -> None:
         for stream in self._task.collect():
             self._task.output[stream] = self._read_bytes(stream)
 
-    def _send(self, data, last=False):
+    def _send(self, data: str | ReadableBuffer, last: bool = False) -> None:
         if self._input_closed or self.returncode is not None:
             if data:
                 raise BrokenPipeError("shell task stdin is closed")
@@ -618,7 +691,7 @@ class ShellPopen:
             if last:
                 self._input_closed = True
 
-    def wait(self, timeout=None) -> int:
+    def wait(self, timeout: float | None = None) -> int:
         deadline = None if timeout is None else time.monotonic() + timeout
         while self.returncode is None:
             left = WAIT_STEP if deadline is None else deadline - time.monotonic()
@@ -643,13 +716,13 @@ class ShellPopen:
         # The loop ends only with a code.
         return self.returncode  # pyright: ignore[reportReturnType]
 
-    def poll(self):
+    def poll(self) -> int | None:
         try:
             return self.wait(0)
         except subprocess.TimeoutExpired:
             return None
 
-    def _feed(self, input):
+    def _feed(self, input: GuestValue) -> None:
         if self.stdin is not None and not self.stdin.closed:
             if input is not None:
                 input = (
@@ -664,7 +737,9 @@ class ShellPopen:
             finally:
                 self.stdin.close()
 
-    def communicate(self, input=None, timeout=None):
+    def communicate(
+        self, input: GuestValue = None, timeout: float | None = None
+    ) -> tuple[GuestValue, GuestValue]:
         self._feed(input)
         try:
             self.wait(timeout)
@@ -684,15 +759,16 @@ class ShellPopen:
                     else:
                         error.output = data
             raise
-        return tuple(
-            stream.read() if stream is not None else None
-            for stream in (self.stdout, self.stderr)
+        out, err = self.stdout, self.stderr
+        return (
+            None if out is None else out.read(),
+            None if err is None else err.read(),
         )
 
-    def send_signal(self, sig):
+    def send_signal(self, sig: int) -> None:
         _signal_task(self, sig)
 
-    def kill(self):
+    def kill(self) -> None:
         """Stop the shell task, also while the eval is being interrupted."""
         if self.returncode is None:
             if _call is None:
@@ -702,20 +778,20 @@ class ShellPopen:
 
     terminate = kill
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *_):
+    def __exit__(self, *_: object) -> None:
         for stream in (self.stdout, self.stderr, self.stdin):
             if stream is not None:
                 stream.close()
         self.wait()
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<ShellPopen: returncode: {self.returncode} args: {self.args!r}>"
 
 
-def system(command):
+def system(command: StrOrBytesPath) -> int:
     """Run a command as a Vis shell task, like os.system."""
     code = ShellPopen(os.fsdecode(command), shell=True).wait()
     return code << 8 if os.name != "nt" and code >= 0 else code
@@ -724,15 +800,15 @@ def system(command):
 class _AsyncInput:
     """Keep writes in order while the event loop waits for host replies."""
 
-    def __init__(self, process):
+    def __init__(self, process: _AsyncProcess) -> None:
         self._process = process
-        self._pending = None
+        self._pending: asyncio.Task[None] | None = None
         self._closed = False
 
-    def _queue(self, data, last):
+    def _queue(self, data: bytes, last: bool) -> None:
         previous = self._pending
 
-        async def send():
+        async def send() -> None:
             if previous is not None:
                 await previous
             if self._process.returncode is not None:
@@ -743,33 +819,33 @@ class _AsyncInput:
 
         self._pending = asyncio.create_task(send())
 
-    def write(self, data):
+    def write(self, data: ReadableBuffer) -> None:
         if self._closed:
             raise BrokenPipeError("shell task stdin is closed")
         data = memoryview(data).tobytes()
         if data:
             self._queue(data, False)
 
-    def writelines(self, lines):
+    def writelines(self, lines: Iterable[ReadableBuffer]) -> None:
         self.write(b"".join(lines))
 
-    def _finish(self, data=b""):
+    def _finish(self, data: bytes = b"") -> None:
         if not self._closed:
             self._closed = True
             self._queue(data, True)
 
-    def close(self):
+    def close(self) -> None:
         self._finish()
 
     write_eof = close
 
-    def can_write_eof(self):
+    def can_write_eof(self) -> bool:
         return True
 
-    def is_closing(self):
+    def is_closing(self) -> bool:
         return self._closed
 
-    async def drain(self):
+    async def drain(self) -> None:
         if self._pending is not None:
             await asyncio.shield(self._pending)
 
@@ -777,23 +853,25 @@ class _AsyncInput:
 
 
 class _AsyncProcess:
-    def __init__(self, started, stdin, stdout, stderr, limit):
+    def __init__(
+        self, started: Started, stdin: Sink, stdout: Sink, stderr: Sink, limit: int
+    ) -> None:
         self._task = _ShellTask(started, stdout, stderr)
         self.stdin = _AsyncInput(self) if stdin == subprocess.PIPE else None
         self.stdout = asyncio.StreamReader(limit) if stdout == subprocess.PIPE else None
         self.stderr = asyncio.StreamReader(limit) if stderr == subprocess.PIPE else None
-        self._stopping = None
+        self._stopping: asyncio.Task[GuestValue] | None = None
         self._completion = asyncio.create_task(self._complete())
 
     @property
-    def returncode(self):
+    def returncode(self) -> int | None:
         return self._task.returncode
 
     @property
-    def pid(self):
+    def pid(self) -> int | None:
         return self._task.pid
 
-    async def _complete(self):
+    async def _complete(self) -> int | None:
         readers = ((self.stdout, self._task.streams[0]), (self.stderr, "stderr"))
         try:
             while not self._task.update(self._task.snapshot):
@@ -814,12 +892,14 @@ class _AsyncProcess:
                 reader.feed_eof()
         return self.returncode
 
-    async def wait(self):
+    async def wait(self) -> int | None:
         if self._stopping is not None:
             await asyncio.shield(self._stopping)
         return await asyncio.shield(self._completion)
 
-    async def communicate(self, input=None):
+    async def communicate(
+        self, input: ReadableBuffer | None = None
+    ) -> tuple[bytes | None, bytes | None]:
         if self.stdin is not None:
             self.stdin._finish(
                 memoryview(input).tobytes() if input is not None else b""
@@ -833,7 +913,7 @@ class _AsyncProcess:
         err = await self.stderr.read() if self.stderr is not None else None
         return out, err
 
-    def kill(self):
+    def kill(self) -> None:
         if self.returncode is None and self._stopping is None:
             self._stopping = asyncio.create_task(
                 _host_async(OPERATION, **self._task.operation("cancel"))
@@ -841,32 +921,30 @@ class _AsyncProcess:
 
     terminate = kill
 
-    def send_signal(self, sig):
+    def send_signal(self, sig: int) -> None:
         _signal_task(self, sig)
 
 
 async def _create_async(
-    args,
-    stdin,
-    stdout,
-    stderr,
-    limit,
+    args: Command,
+    stdin: Sink,
+    stdout: Sink,
+    stderr: Sink,
+    limit: int,
     *,
-    shell,
-    cwd=None,
-    env=None,
-    start_new_session=False,
-    preexec_fn=None,
-    **launch,
-):
-    launch, fds, extra = _launch_defaults(**launch)
+    shell: bool,
+    cwd: StrOrBytesPath | None = None,
+    env: Environment | None = None,
+    start_new_session: bool = False,
+    preexec_fn: Callable[[], object] | None = None,
+    **launch: GuestValue,
+) -> _AsyncProcess:
+    ops, fds, extra = _launch_defaults(**launch)
     if _call_async is None:
         raise RuntimeError(OFF)
     if limit <= 0:
         raise ValueError("Limit cannot be <= 0")
-    options = _options(
-        args, cwd, env, stdin, shell, start_new_session, preexec_fn, launch
-    )
+    options = _options(args, cwd, env, stdin, shell, start_new_session, preexec_fn, ops)
     options.update(extra)
     _hand_over(options, fds)
     started = await _host_async(SHELL, options=options)
@@ -874,27 +952,38 @@ async def _create_async(
 
 
 async def create_exec(
-    program, *args, stdin=None, stdout=None, stderr=None, limit=2**16, **kwargs
-):
+    program: StrOrBytesPath,
+    *args: StrOrBytesPath,
+    stdin: Sink = None,
+    stdout: Sink = None,
+    stderr: Sink = None,
+    limit: int = 2**16,
+    **kwargs: GuestValue,
+) -> _AsyncProcess:
     return await _create_async(
         (program, *args), stdin, stdout, stderr, limit, shell=False, **kwargs
     )
 
 
 async def create_shell(
-    cmd, stdin=None, stdout=None, stderr=None, limit=2**16, **kwargs
-):
+    cmd: str | bytes,
+    stdin: Sink = None,
+    stdout: Sink = None,
+    stderr: Sink = None,
+    limit: int = 2**16,
+    **kwargs: GuestValue,
+) -> _AsyncProcess:
     return await _create_async(cmd, stdin, stdout, stderr, limit, shell=True, **kwargs)
 
 
-def _task_id(value):
+def _task_id(value: object) -> str:
     """Refuse anything but one exact shell task ID."""
     if type(value) is not str or not value.strip():
         raise ValueError("Use the exact shell task ID from the session context.")
     return value
 
 
-def _duration(seconds):
+def _duration(seconds: float | None) -> None:
     if seconds is not None and (not math.isfinite(seconds) or seconds < 0):
         raise ValueError("Wait must be nonnegative and finite, or None")
 
@@ -908,13 +997,15 @@ class ShellTask:
     failed. Filter or slice the streams in Python: `r.stdout[8000:16000]`.
     """
 
-    def __init__(self, task, process=None, check=False):
+    def __init__(
+        self, task: _ShellTask, process: ShellPopen | None = None, check: bool = False
+    ) -> None:
         self._task = task
         self._process = process
         self._check = check
-        self._result = None
+        self._result: subprocess.CompletedProcess[GuestValue] | None = None
 
-    async def _finish(self):
+    async def _finish(self) -> None:
         if self._process is None or self._result is not None:
             return
         await self._task.collect_async()
@@ -927,40 +1018,40 @@ class ShellTask:
         )
         self._process = None
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> None:
         raise AttributeError(
             f"A shell task has no {name!r}. Its output is the text in stdout and "
             "stderr, also while it runs."
         )
 
     @property
-    def pid(self):
+    def pid(self) -> int | None:
         return self._task.pid
 
     @property
-    def returncode(self):
+    def returncode(self) -> int | None:
         snapshot = self._task.snapshot
         if self._task.is_live(snapshot):
             return None
         return snapshot.get("exit") if isinstance(snapshot.get("exit"), int) else -9
 
     @property
-    def stdout(self):
+    def stdout(self) -> GuestValue:
         if self._result is not None:
             return self._result.stdout
         return self._task.text("stdout")
 
     @property
-    def stderr(self):
+    def stderr(self) -> GuestValue:
         if self._result is not None:
             return self._result.stderr
         return self._task.text("stderr")
 
-    async def wait(self, timeout=None):
+    async def wait(self, timeout: float | None = None) -> Self:
         await shell.wait([self], timeout=timeout)
         return self
 
-    async def snapshot(self):
+    async def snapshot(self) -> dict[str, object]:
         """Return the state now, without its output and without waiting for exit."""
         row = await _host_async(OPERATION, **self._task.operation("snapshot"))
         snapshot = row["snapshot"]
@@ -981,13 +1072,13 @@ class ShellTask:
             if key in snapshot
         }
 
-    async def send(self, text, *, eof=False):
+    async def send(self, text: str | ReadableBuffer, *, eof: bool = False) -> None:
         await self._task.send_async(text, eof)
 
-    async def cancel(self):
+    async def cancel(self) -> GuestValue:
         return await _host_async(OPERATION, **self._task.operation("cancel"))
 
-    def facts(self):
+    def facts(self) -> JSONObject:
         """The state that one printed line shows."""
         snapshot = self._task.snapshot
         return {
@@ -999,23 +1090,23 @@ class ShellTask:
             "note": snapshot.get("note"),
         }
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         # In a list or a dict, a task is its state and the start of its output.
         return session_display.shell(self._shown())
 
-    def __str__(self):
+    def __str__(self) -> str:
         return session_display.shell_print(self._shown())
 
-    def _shown(self):
+    def _shown(self) -> JSONObject:
         return {**self.facts(), "stdout": self.stdout, "stderr": self.stderr}
 
 
-class Waited(tuple):
+class Waited(GuestTuple):
     """(done, pending) that prints as one line per task, never their output."""
 
     __slots__ = ()
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return session_display.shell_wait(
             [task.facts() for task in self[0]], [task.facts() for task in self[1]]
         )
@@ -1026,26 +1117,26 @@ class Waited(tuple):
 class Shell:
     async def __call__(
         self,
-        command,
+        command: str,
         *,
-        wait=DEFAULT_WAIT,
-        tty=False,
-        cwd=None,
-        env=None,
-        stdin=None,
-        stdin_open=False,
-        timeout=None,
-        args=None,
-    ):
+        wait: float | None = DEFAULT_WAIT,
+        tty: bool = False,
+        cwd: StrOrBytesPath | None = None,
+        env: Mapping[str, str | None] | None = None,
+        stdin: str | ReadableBuffer | None = None,
+        stdin_open: bool = False,
+        timeout: float | None = None,
+        args: Sequence[str] | None = None,
+    ) -> ShellTask:
         """Start a command and return its task after at most wait seconds."""
         _duration(wait)
-        options = {"command": command}
-        if stdin is not None:
-            stdin = _stdin(stdin)
-        if cwd is not None:
-            cwd = os.fsdecode(cwd)
+        options: dict[str, object] = {"command": command}
         for key, value in dict(
-            cwd=cwd, env=env, stdin=stdin, timeout=timeout, args=args
+            cwd=None if cwd is None else os.fsdecode(cwd),
+            env=env,
+            stdin=None if stdin is None else _stdin(stdin),
+            timeout=timeout,
+            args=args,
         ).items():
             if value is not None:
                 options[key] = value
@@ -1062,7 +1153,13 @@ class Shell:
     __wrapped__ = __call__
     __doc__ = __call__.__doc__
 
-    async def wait(self, tasks, timeout=None, *, mode="first"):
+    async def wait(
+        self,
+        tasks: Iterable[ShellTask],
+        timeout: float | None = None,
+        *,
+        mode: Literal["first", "all"] = "first",
+    ) -> Waited:
         """Return (done, pending) in input order. Mode is first or all."""
         _duration(timeout)
         tasks = list(tasks)
@@ -1075,7 +1172,7 @@ class Shell:
         pending = [t for t in tasks if t.returncode is None]
         while pending and (mode == "all" or len(pending) == len(tasks)):
             step = WAIT_STEP if remaining is None else min(remaining, WAIT_STEP)
-            reply = await _host_async(
+            reply: Settled = await _host_async(
                 WAIT,
                 handles=[t._task.handle for t in pending],
                 timeout=step,
@@ -1100,13 +1197,20 @@ class Shell:
                 task._result.check_returncode()
         return Waited((done, pending))
 
-    async def list(self, *, summary=False, status=None, limit=None, offset=None):
+    async def list(
+        self,
+        *,
+        summary: bool = False,
+        status: Literal["running", "finished"] | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> GuestValue:
         """List task IDs or, with summary=True, dicts with id, status, started_at and exit.
 
         The host filters by status ("running" or "finished"), skips offset tasks
         (a nonnegative integer), then applies limit (a positive integer).
         """
-        options = {}
+        options: dict[str, object] = {}
         if summary is not False:
             options["summary"] = summary
         if status is not None:
@@ -1122,16 +1226,17 @@ class Shell:
             raise ValueError(f"The shell service must list {kind}.")
         return rows
 
-    async def get(self, id):
+    async def get(self, id: str) -> ShellTask:
         """Return the task for an ID without waiting for it."""
-        started = await _host_async(
+        started: Started = await _host_async(
             OPERATION, operation="get", options={"id": _task_id(id)}
         )
-        if type(started) is not dict or "id" not in started:
+        is_task = type(started) is dict and "id" in started
+        if not is_task:
             raise ValueError("The shell service returned no task for that ID.")
         return ShellTask(_ShellTask(started, None, None))
 
-    async def remove(self, id):
+    async def remove(self, id: str) -> bool:
         """Remove a stopped task and its log. True means it is gone."""
         removed = await _host_async(
             OPERATION, operation="remove", options={"id": _task_id(id)}
@@ -1141,17 +1246,20 @@ class Shell:
         return removed
 
 
+for _method in (Shell.__call__, Shell.wait, Shell.list, Shell.get, Shell.remove):
+    # The model reads these signatures. They have no types there, as each other tool.
+    _method.__annotations__ = {}
 shell = Shell()
 
 
 def run(
-    *popenargs,
-    input=None,
-    capture_output=False,
-    timeout=_DEFAULT,
-    check=False,
-    **kwargs,
-):
+    *popenargs: GuestValue,
+    input: GuestValue = None,
+    capture_output: bool = False,
+    timeout: float | None = _DEFAULT,
+    check: bool = False,
+    **kwargs: GuestValue,
+) -> ShellTask | subprocess.CompletedProcess[GuestValue]:
     """Yield on steering or after ten seconds. Explicit timeouts use Python semantics."""
     if timeout is not _DEFAULT:
         return _native_run(

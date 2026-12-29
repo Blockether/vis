@@ -1,11 +1,33 @@
 """Bounded checkpoints for data, standard library imports and plain functions."""
 
+from __future__ import annotations
+
 import ast
 import base64
 import json
 import math
 import sys
 import types
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Callable, Collection, Container, Iterator, Mapping
+    from typing import TypeAlias
+
+    from blockether.vis import _types_generated as _types
+    from blockether.vis._wire import JSONValue
+    from session_contract import GuestValue, Namespace
+
+    Omission: TypeAlias = _types.RuntimeSessionCaptureReplyValueOmissionsItem
+    Declaration: TypeAlias = (
+        ast.Import | ast.ImportFrom | ast.FunctionDef | ast.AsyncFunctionDef
+    )
+    Definitions: TypeAlias = Mapping[str, tuple[str, str, Callable[[], object]]]
+    """The kind, the source and the live value of each declaration by its name."""
+    Seen: TypeAlias = dict[str, dict[int, tuple[int, object]]]
+    """The number of each container that the encoder met, by its tag and its id()."""
+    Held: TypeAlias = dict[str, list[GuestValue]]
+    """The containers that the decoder built, by their tag and their number."""
 
 DEPTH = 24
 NODES = 1_000_000
@@ -26,23 +48,25 @@ STDLIB = sys.stdlib_module_names - {"this", "antigravity", "__hello__"}
 
 
 class Budget:
-    def __init__(self, maximum):
+    def __init__(self, maximum: int) -> None:
         self.maximum = maximum
         self.remaining = maximum
         self.nodes = NODES
 
-    def charge(self, size):
+    def charge(self, size: int) -> None:
         self.remaining -= size
         if self.remaining < 0:
             raise ValueError("State value exceeds the capture limit.")
 
-    def visit(self, depth):
+    def visit(self, depth: int) -> None:
         self.nodes -= 1
         if self.nodes < 0 or depth > DEPTH:
             raise ValueError("State value is too complex.")
 
 
-def encode(item, budget, depth=0, memo=None):
+def encode(
+    item: GuestValue, budget: Budget, depth: int = 0, memo: Seen | None = None
+) -> JSONValue:
     budget.visit(depth)
     kind = type(item)
     if item is None or kind is bool:
@@ -113,13 +137,14 @@ def encode(item, budget, depth=0, memo=None):
     raise ValueError("Not supported by the data codec.")
 
 
-def decode(item, budget, depth=0, memo=None):
+def decode(
+    item: GuestValue, budget: Budget, depth: int = 0, memo: Held | None = None
+) -> GuestValue:
     budget.visit(depth)
     kind = type(item)
     if item is None or kind in (bool, str):
-        if kind is str:
-            # `kind` is its type.
-            item.encode("utf-8")  # pyright: ignore[reportOptionalMemberAccess]
+        if isinstance(item, str):
+            item.encode("utf-8")
         return item
     if (
         kind is int
@@ -174,7 +199,7 @@ def decode(item, budget, depth=0, memo=None):
     raise ValueError("Unknown state tag.")
 
 
-def _binds(node):
+def _binds(node: Declaration) -> set[str]:
     """The names the declaration `node` binds."""
     if isinstance(node, ast.Import):
         return {alias.asname or alias.name.split(".")[0] for alias in node.names}
@@ -183,7 +208,7 @@ def _binds(node):
     return {node.name}
 
 
-def _inert(node):
+def _inert(node: ast.expr) -> bool:
     """A literal is inert: building it runs no code."""
     if isinstance(node, ast.Constant):
         return True
@@ -200,7 +225,7 @@ def _inert(node):
     )
 
 
-def _lookup(node):
+def _lookup(node: ast.expr | None) -> bool:
     """An annotation that is a lookup or a string runs no call of its own."""
     if node is None:
         return True
@@ -215,7 +240,7 @@ def _lookup(node):
     return False
 
 
-def _plain(node):
+def _plain(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     """An undecorated function whose defaults and annotations run nothing."""
     if node.decorator_list or not _lookup(node.returns):
         return False
@@ -232,7 +257,7 @@ def _plain(node):
     return all(_inert(item) for item in defaults)
 
 
-def declaration(name, segment):
+def declaration(name: str, segment: object) -> bool:
     """True when `segment` is ONE declaration that binds `name`, and nothing else."""
     if type(segment) is not str or len(segment.encode("utf-8", "strict")) > 1 << 20:
         return False
@@ -257,7 +282,7 @@ def declaration(name, segment):
     return name in _binds(node)
 
 
-def valid_name(name):
+def valid_name(name: object) -> bool:
     return (
         type(name) is str
         and name.isidentifier()
@@ -266,7 +291,13 @@ def valid_name(name):
     )
 
 
-def _definitions(namespace, reserved, definitions, budget, encoder):
+def _definitions(
+    namespace: Namespace,
+    reserved: Container[str],
+    definitions: Definitions,
+    budget: Budget,
+    encoder: json.JSONEncoder,
+) -> tuple[bytes, set[str]]:
     """The header naming the declarations, and the names it names."""
     rows = []
     for name, (kind, segment, held) in definitions.items():
@@ -283,7 +314,14 @@ def _definitions(namespace, reserved, definitions, budget, encoder):
     return header, {name for name, _ in rows}
 
 
-def capture(namespace, reserved, maximum, omissions, max_metadata, definitions=()):
+def capture(
+    namespace: Namespace,
+    reserved: Container[str],
+    maximum: int,
+    omissions: list[Omission],
+    max_metadata: int,
+    definitions: Definitions | tuple[()] = (),
+) -> Iterator[bytes]:
     budget = Budget(maximum)
     encoder = json.JSONEncoder(
         ensure_ascii=False, allow_nan=False, separators=(",", ":")
@@ -295,7 +333,7 @@ def capture(namespace, reserved, maximum, omissions, max_metadata, definitions=(
         )
         yield header
     omission_bytes = 24
-    memo = {"ref": {}, "setref": {}, "frozenref": {}}
+    memo: Seen = {"ref": {}, "setref": {}, "frozenref": {}}
     for name, value in namespace.items():
         if name in reserved or name in restored:
             continue
@@ -314,7 +352,7 @@ def capture(namespace, reserved, maximum, omissions, max_metadata, definitions=(
             for tag, seen in memo.items():
                 while len(seen) > sizes[tag]:
                     seen.popitem()
-            omission = {
+            omission: Omission = {
                 "name": name if valid_name(name) else "<invalid>",
                 "reason": str(error),
             }
@@ -329,16 +367,18 @@ def capture(namespace, reserved, maximum, omissions, max_metadata, definitions=(
         yield encoder.encode([name, entry]).encode("utf-8") + b"\n"
 
 
-def restore(payload, reserved):
+def restore(
+    payload: bytes | bytearray, reserved: Collection[str]
+) -> tuple[Namespace, list[tuple[str, str]]]:
     """The saved values and the declarations that re-create the session's names."""
     budget = Budget(len(payload))
-    result = {}
+    result: Namespace = {}
     if not payload:
         return result, []
     end = payload.find(b"\n")
     if end < 0:
         raise ValueError("Incomplete state entry.")
-    definitions = []
+    definitions: list[tuple[str, str]] = []
     # A header names the declarations; a payload without one is data only.
     first = json.loads(payload[:end].decode("utf-8", "strict"))
     start = 0
@@ -361,7 +401,7 @@ def restore(payload, reserved):
             definitions.append((name, segment))
         start = end + 1
     declared = {name for name, _ in definitions}
-    memo = {"ref": [], "setref": [], "frozenref": []}
+    memo: Held = {"ref": [], "setref": [], "frozenref": []}
     while start < len(payload):
         end = payload.find(b"\n", start)
         if end < 0:

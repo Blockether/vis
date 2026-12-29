@@ -1,5 +1,7 @@
 """Configure thin Python stubs; the host owns dispatch and schemas."""
 
+from __future__ import annotations
+
 import asyncio
 import base64
 import builtins
@@ -10,7 +12,7 @@ import sys
 import unicodedata
 from itertools import count
 from pathlib import PurePath
-from types import CodeType, MappingProxyType, SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import NamedTuple
 
 import session_display
@@ -19,29 +21,63 @@ import session_history as history
 import session_processes as processes
 from session_contract import PARAM_KINDS
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Collection, Container, Mapping
+    from types import CodeType, FrameType
+    from typing import Protocol, TypeAlias, TypedDict
+
+    from blockether.vis import _types_generated as _types
+    from session_contract import GuestValue, Namespace
+
+    Tool: TypeAlias = _types.RuntimeSessionConfigureToolsItem
+    Future: TypeAlias = asyncio.Future[GuestValue]
+
+    class Facts(TypedDict):
+        """The bound names of a session, for the search and the help."""
+
+        names: list[str]
+        docs: dict[str, str | None]
+        sigs: dict[str, str]
+
+    class Invoke(Protocol):
+        """Call a tool of the host. Only `fold_session` gives its caller."""
+
+        def __call__(
+            self,
+            revision: int,
+            tool: str,
+            args: GuestValue,
+            *,
+            caller: FrameType | None = None,
+        ) -> Awaitable[GuestValue]: ...
+
+else:
+    Future = asyncio.Future
+
 RESERVED = {"gather", "ctx", "__builtins__", "__name__"}
 # Bindings Python calls for the model; they get no name of their own.
 HIDDEN = {"read_text"}
 KINDS = {key: getattr(inspect.Parameter, key.upper()) for key in PARAM_KINDS}
 
 
-class InvokeFuture(asyncio.Future):
-    def __init__(self, loop):
+class InvokeFuture(Future):
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         super().__init__(loop=loop)
-        self.drained = loop.create_future()
+        self.drained: asyncio.Future[None] = loop.create_future()
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """What a print of a call without `await` shows."""
         return "Not awaited. Each tool call needs await: print(await doc('show'))."
 
-    def __getitem__(self, key):
+    def __getitem__(self, key: object) -> None:
         raise TypeError(
             "Await the Vis call before indexing or slicing its result. "
             "For example, use (await doc('show'))[:1500]."
         )
 
 
-async def settle(tasks):
+async def settle(tasks: Collection[asyncio.Future[GuestValue]]) -> None:
     """Cancel `tasks` and wait for their wire calls to finish."""
     for task in tasks:
         task.cancel()
@@ -55,7 +91,9 @@ async def settle(tasks):
     )
 
 
-async def gather(*awaitables, return_exceptions=True):
+async def gather(
+    *awaitables: Awaitable[GuestValue], return_exceptions: bool = True
+) -> list[GuestValue]:
     """Await work in argument order; a failed call holds its error, not a raise.
 
     Every sibling runs to its own end, so one failing tool call still leaves the
@@ -63,7 +101,7 @@ async def gather(*awaitables, return_exceptions=True):
     cancels the siblings, settles their wire calls, and propagates.
     With `return_exceptions=False` the first error does the same.
     """
-    tasks = []
+    tasks: list[asyncio.Future[GuestValue]] = []
     try:
         for item in awaitables:
             tasks.append(asyncio.ensure_future(item))
@@ -79,7 +117,7 @@ async def gather(*awaitables, return_exceptions=True):
         raise
 
 
-def name(part):
+def name(part: str) -> str:
     part = unicodedata.normalize("NFKC", part.replace("-", "_"))
     if not part.isidentifier() or keyword.iskeyword(part) or part.startswith("__"):
         raise ValueError(f"Not a Python binding name: {part!r}.")
@@ -90,7 +128,7 @@ def name(part):
 OLD_TIMEOUTS = frozenset({"timeout_ms", "timeout_s"})
 
 
-def checked(value):
+def checked(value: GuestValue) -> GuestValue:
     """Decode the contract envelopes at any depth; keep a plain value as it is."""
     if isinstance(value, list):
         items = [checked(item) for item in value]
@@ -126,12 +164,14 @@ def checked(value):
     return value if same else items
 
 
-def result(tool, value):
+def result(tool: str, value: GuestValue) -> GuestValue:
     return session_display.result(tool, checked(value))
 
 
-async def read_attachment(invoke, revision, args):
-    parts = []
+async def read_attachment(
+    invoke: Invoke, revision: int, args: dict[str, GuestValue]
+) -> GuestValue:
+    parts: list[str] = []
     while True:
         value = await invoke(revision, "read_attachment", args)
         if not isinstance(value, dict) or "__vis_attachment_next__" not in value:
@@ -146,7 +186,7 @@ async def read_attachment(invoke, revision, args):
         args = {"target": {"__vis_attachment_next__": value["__vis_attachment_next__"]}}
 
 
-def attachment(source, options):
+def attachment(source: GuestValue, options: Mapping[str, GuestValue]) -> GuestValue:
     """The wire form of a source that only Python knows: bytes, a figure or an image."""
     if hasattr(source, "savefig"):
         name = "figure.png"
@@ -174,23 +214,25 @@ def attachment(source, options):
 
 class Binding(NamedTuple):
     tool_id: str
-    path: tuple
+    path: tuple[str, ...]
     signature: inspect.Signature
-    wire_names: MappingProxyType
+    wire_names: Mapping[str, str]
     doc: str
     code: CodeType
 
 
 class Catalog(NamedTuple):
-    bindings: tuple
-    ids: frozenset
-    facts: dict
+    bindings: tuple[Binding, ...]
+    ids: frozenset[str]
+    facts: Facts
 
 
 _sources = count()
 
 
-def binding_code(path, signature, doc):
+def binding_code(
+    path: tuple[str, ...], signature: inspect.Signature, doc: str
+) -> CodeType:
     # Keep argument forwarding exact: omitted options differ from explicit None.
     # Only the checked Python identifier is syntax. The help is a string literal.
     qualified = ".".join(path)
@@ -200,14 +242,14 @@ def binding_code(path, signature, doc):
         "    return __dispatch(*args, **kwargs)\n"
     )
     filename = f"<Vis {qualified} {next(_sources)}>"
-    code = compile(source, filename, "exec")
+    code = compile(source, filename, "exec", dont_inherit=True)
     session_eval.remember_source(code, source)
     return code
 
 
-def declaration(tool):
-    params = []
-    wire_names = {}
+def declaration(tool: Tool) -> Binding:
+    params: list[inspect.Parameter] = []
+    wire_names: dict[str, str] = {}
     tool_id = tool["id"]
     discovery = tool_id in {"doc", "apropos"}
     for spec in tool["params"]:
@@ -233,11 +275,13 @@ def declaration(tool):
     )
 
 
-def stub(binding, revision, invoke, facts):
+def stub(
+    binding: Binding, revision: int, invoke: Invoke, facts: Facts
+) -> Callable[..., GuestValue]:
     tool_id, path, signature, wire_names, _, code = binding
     discovery = tool_id in {"doc", "apropos"}
 
-    def call(*args, **kwargs):
+    def call(*args: GuestValue, **kwargs: GuestValue) -> Awaitable[GuestValue]:
         if tool_id == "grep":
             if len(args) > 1:
                 raise TypeError("grep takes one query or search map")
@@ -275,7 +319,7 @@ def stub(binding, revision, invoke, facts):
             return history.read(invoke(revision, tool_id, payload))
         return invoke(revision, tool_id, payload)
 
-    namespace = {"__builtins__": {}, "__dispatch": call}
+    namespace: Namespace = {"__builtins__": {}, "__dispatch": call}
     exec(code, namespace)
     public = namespace.pop(path[-1])
     public.__signature__ = signature
@@ -283,11 +327,11 @@ def stub(binding, revision, invoke, facts):
     return public
 
 
-def prepare(tools):
+def prepare(tools: list[Tool]) -> Catalog:
     """Compile declarations once per full configure frame."""
-    bindings = []
-    facts = {"names": [], "docs": {}, "sigs": {}}
-    ids = set()
+    bindings: list[Binding] = []
+    facts: Facts = {"names": [], "docs": {}, "sigs": {}}
+    ids: set[str] = set()
     for tool in tools:
         if tool["id"] in HIDDEN:
             ids.add(tool["id"])
@@ -319,10 +363,16 @@ def prepare(tools):
     return Catalog(tuple(bindings), frozenset(ids), facts)
 
 
-def build(catalog, revision, invoke, existing):
+def build(
+    catalog: Catalog, revision: int, invoke: Invoke, existing: Container[str]
+) -> Namespace:
     """Fresh closures, names and discovery data keep aliases scoped to a revision."""
-    roots = {}
-    facts = {key: value.copy() for key, value in catalog.facts.items()}
+    roots: Namespace = {}
+    facts: Facts = {
+        "names": catalog.facts["names"].copy(),
+        "docs": catalog.facts["docs"].copy(),
+        "sigs": catalog.facts["sigs"].copy(),
+    }
     for spec in catalog.bindings:
         path = spec.path
         if path[0] in RESERVED or path[0] in existing or hasattr(builtins, path[0]):

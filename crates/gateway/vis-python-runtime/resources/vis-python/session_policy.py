@@ -1,5 +1,7 @@
 """Best-effort guest diagnostics and limits. The OS jail enforces access."""
 
+from __future__ import annotations
+
 import _thread
 import functools
 import os
@@ -8,7 +10,18 @@ import threading
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from typing import Any
+    from collections.abc import Callable, Sequence
+    from typing import Self, TypedDict
+
+    from _typeshed import StrOrBytesPath
+    from session_contract import GuestValue
+
+    class Grants(TypedDict, total=False):
+        """The paths that a session may read and write beside its own."""
+
+        read: list[str]
+        write: list[str]
+
 
 THREAD_CAP = 100
 # A checkout with build output has about a million entries, walked in seconds.
@@ -86,7 +99,7 @@ ROOTS_ADVICE = (
 _realpath = os.path.realpath
 
 
-def advice(raw, canon):
+def advice(raw: str, canon: str) -> str:
     """Say what to do instead of the refused path."""
     for spelling in (raw, canon):
         if any(head in spelling for head in _DESCRIPTORS):
@@ -94,7 +107,7 @@ def advice(raw, canon):
     return ROOTS_ADVICE
 
 
-def _roots(default, grants):
+def _roots(default: Sequence[str], grants: Sequence[str]) -> tuple[str, ...]:
     paths = [*default, *grants]
     if any(
         not isinstance(p, str) or not os.path.isabs(p) or any(c in p for c in "\0\r\n")
@@ -109,7 +122,7 @@ def _roots(default, grants):
 HANDOVER = threading.local()
 
 
-def _channel_socket(event, args):
+def _channel_socket(event: str, args: tuple[GuestValue, ...]) -> bool:
     """Whether the event belongs to the descriptor channel of this session."""
     if not getattr(HANDOVER, "active", False):
         return False
@@ -126,7 +139,7 @@ def _channel_socket(event, args):
 
 
 class Policy:
-    def __init__(self, root, scratch, grants):
+    def __init__(self, root: str, scratch: str, grants: Grants) -> None:
         self.read = _roots(
             [root, sys.base_prefix, sys.prefix, sys.executable], grants.get("read", [])
         )
@@ -137,7 +150,9 @@ class Policy:
         self.scan_lock = threading.Lock()
         self.remaining = None
 
-    def check(self, event, path, writing=False):
+    def check(
+        self, event: str, path: int | StrOrBytesPath | None, writing: bool = False
+    ) -> None:
         if path is None:
             path = "."
         if isinstance(path, int):
@@ -163,7 +178,7 @@ class Policy:
             + advice(raw, canon)
         )
 
-    def audit(self, event, args):
+    def audit(self, event: str, args: tuple[GuestValue, ...]) -> None:
         if event.startswith("socket.") and not _channel_socket(event, args):
             raise PermissionError(
                 "This py3 session has no network access. Direct access to the Vis "
@@ -206,15 +221,17 @@ class Policy:
             if not getattr(self.local, "starting", False):
                 self._allow_thread()
 
-    def _allow_thread(self):
+    def _allow_thread(self) -> None:
         if self.raw_threads + threading.active_count() >= THREAD_CAP:
             raise RuntimeError(THREAD_ERROR)
 
-    def install_thread_cap(self):
+    def install_thread_cap(self) -> None:
         start = threading.Thread.start
 
         @functools.wraps(start)
-        def start_thread(thread, *args, **kwargs):
+        def start_thread(
+            thread: threading.Thread, *args: object, **kwargs: object
+        ) -> None:
             with self.threads:
                 self._allow_thread()
                 self.local.starting = True
@@ -223,10 +240,12 @@ class Policy:
                 finally:
                     self.local.starting = False
 
-        def wrap(start):
+        def wrap(start: Callable[..., GuestValue]) -> Callable[..., GuestValue]:
             @functools.wraps(start)
-            def start_raw(func, /, *args, **kwargs):
-                def run(*a, **k):
+            def start_raw(
+                func: Callable[..., object], /, *args: object, **kwargs: object
+            ) -> GuestValue:
+                def run(*a: object, **k: object) -> object:
                     try:
                         return func(*a, **k)
                     finally:
@@ -253,22 +272,22 @@ class Policy:
             if hasattr(_thread, name):
                 setattr(_thread, name, wrap(getattr(_thread, name)))
 
-    def scan_boundary(self, active):
+    def scan_boundary(self, active: bool) -> None:
         with self.scan_lock:
             self.remaining = SCAN_CAP if active else None
 
-    def install_scan_budget(self):
+    def install_scan_budget(self) -> None:
         scan, ls = os.scandir, os.listdir
         policy = self
 
         class Scan:
-            def __init__(self, inner):
+            def __init__(self, inner: os._ScandirIterator[GuestValue]) -> None:
                 self.inner = inner
 
-            def __iter__(self):
+            def __iter__(self) -> Self:
                 return self
 
-            def __next__(self):
+            def __next__(self) -> os.DirEntry[GuestValue]:
                 item = next(self.inner)
                 with policy.scan_lock:
                     if policy.remaining is None:
@@ -287,25 +306,25 @@ class Policy:
                     )
                 raise StopIteration
 
-            def __enter__(self):
+            def __enter__(self) -> Self:
                 return self
 
-            def __exit__(self, *_):
+            def __exit__(self, *_: object) -> None:
                 self.close()
 
-            def close(self):
+            def close(self) -> None:
                 self.inner.close()
 
-        def scandir(path=None):
+        def scandir(path: int | StrOrBytesPath | None = None) -> Scan:
             return Scan(scan(path))
 
-        def listdir(path=None):
+        def listdir(path: int | StrOrBytesPath | None = None) -> list[GuestValue]:
             if self.remaining is None or isinstance(path, int):
                 return ls(path)
             sys.audit("os.listdir", path)
             with scandir(path) as entries:
                 return [item.name for item in entries]
 
-        platform: Any = sys.modules[os.name]
+        platform: GuestValue = sys.modules[os.name]
         os.scandir = platform.scandir = scandir
         os.listdir = platform.listdir = listdir

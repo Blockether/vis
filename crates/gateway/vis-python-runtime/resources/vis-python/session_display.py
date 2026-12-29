@@ -12,8 +12,23 @@ changes. Renderers build the summary when the value prints. Either way a print
 shows what the value holds now.
 """
 
+from __future__ import annotations
+
 import json
 from reprlib import recursive_repr
+
+from session_contract import GuestDict, GuestList
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Callable, Collection, Iterable, Mapping
+    from typing import TypeAlias, TypeGuard
+
+    from blockether.vis._wire import JSONObject, JSONValue
+    from session_contract import GuestValue
+
+    Renderers: TypeAlias = Mapping[str, Callable[[GuestValue], str | None]]
+    """The printer of each tool. It raises when an answer has another shape."""
 
 SEPARATOR = " · "
 MAX_LINES = 20
@@ -23,13 +38,15 @@ LEFT_OUT = "MB left out of the middle …"
 PREVIEW_LIMIT = 120
 
 
-def fingerprint(value):
+def fingerprint(value: object) -> int:
     """Hash JSON-shaped data in place, so an edit shows without a kept copy.
 
     Valid in this process only: string hashes are salted. A container met again
     counts by its first position, so a cycle ends.
     """
-    mark, seen, stack = 0, {}, [value]
+    mark = 0
+    seen: dict[int, int] = {}
+    stack = [value]
     while stack:
         item = stack.pop()
         if isinstance(item, (dict, list, tuple)):
@@ -56,28 +73,30 @@ def fingerprint(value):
     return mark
 
 
-class LanguageResult(dict):
+class LanguageResult(GuestDict):
     """Flat fields with dot access; print the SDK's text until a field changes."""
 
     __slots__ = ("_tool", "_mark", "_display")
 
-    def __init__(self, mapping, tool, display, is_edited=False):
+    def __init__(
+        self, mapping: JSONObject, tool: str, display: str, is_edited: bool = False
+    ) -> None:
         super().__init__(mapping)
         self._display = display
         self._tool = tool
         # No mark: the text was already stale when this copy was made.
         self._mark = None if is_edited else fingerprint(self)
 
-    def __getattr__(self, key):
+    def __getattr__(self, key: str) -> JSONValue:
         if not key.startswith("_") and key in self:
             return self[key]
         raise AttributeError(key)
 
-    def _is_edited(self):
+    def _is_edited(self) -> bool:
         return self._mark is None or self._mark != fingerprint(self)
 
     @recursive_repr("{...}")
-    def __repr__(self):
+    def __repr__(self) -> str:
         if not self._is_edited():
             return self._display
         return summary(dict(self), self._tool, LANGUAGE_RENDERERS)
@@ -85,7 +104,7 @@ class LanguageResult(dict):
     # typeshed names `self` in another way in the wrapper.
     __str__ = __repr__  # pyright: ignore[reportAssignmentType]
 
-    def __reduce__(self):
+    def __reduce__(self) -> tuple[object, ...]:
         # Register the empty result before restoring fields that can refer to it.
         return (
             LanguageResult,
@@ -93,12 +112,12 @@ class LanguageResult(dict):
             (dict(self), self._is_edited()),
         )
 
-    def __setstate__(self, state):
+    def __setstate__(self, state: tuple[JSONObject, bool]) -> None:
         fields, edited = state
         self.__init__(fields, self._tool, self._display, edited)
 
 
-class Printed(dict):
+class Printed(GuestDict):
     # ONE tool result whose printed form is its summary. It IS the whole mapping,
     # so `r["passed"]`, `json.dumps(r)` and `r == {...}` behave as before; only a
     # print reads differently. The tool, not the text, is kept, so a print sees
@@ -106,18 +125,18 @@ class Printed(dict):
     # from the same two parts.
     __slots__ = ("_tool",)
 
-    def __init__(self, mapping, tool):
+    def __init__(self, mapping: JSONObject, tool: str) -> None:
         super().__init__(mapping)
         self._tool = tool
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return summary(self, self._tool)
 
-    def __str__(self):
+    def __str__(self) -> str:
         # A standalone print has room for details. Containers use the short repr.
         return summary(self, DETAILS.get(self._tool, self._tool))
 
-    def __reduce__(self):
+    def __reduce__(self) -> tuple[object, ...]:
         return Printed, (dict(self), self._tool)
 
 
@@ -127,35 +146,37 @@ class Data(bytes):
     # held to the line budget, or the size of binary data, never a dump.
     __slots__ = ()
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return data_summary(self)
 
     __str__ = __repr__
 
-    def __reduce__(self):
+    def __reduce__(self) -> tuple[object, ...]:
         return Data, (bytes(self),)
 
 
-class Rows(list):
+class Rows(GuestList):
     # ONE tool result that is a list of rows and prints as one line per row. It
     # IS the whole list, so indexing, iteration, `json.dumps` and comparison
     # behave as before; only a print reads differently.
     __slots__ = ("_tool",)
 
-    def __init__(self, rows, tool):
+    def __init__(self, rows: Iterable[JSONValue], tool: str) -> None:
         super().__init__(rows)
         self._tool = tool
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return summary(self, self._tool)
 
     __str__ = __repr__
 
-    def __reduce__(self):
+    def __reduce__(self) -> tuple[object, ...]:
         return Rows, (list(self), self._tool)
 
 
-def summary(value, tool, own=None):
+def summary(
+    value: JSONObject | list[JSONValue], tool: str, own: Renderers | None = None
+) -> str:
     """The text one result prints as, or the ordinary repr when nothing fits."""
     text = render(tool, value, own)
     if text is not None:
@@ -163,12 +184,12 @@ def summary(value, tool, own=None):
     return dict.__repr__(value) if isinstance(value, dict) else list.__repr__(value)
 
 
-def name(tool):
+def name(tool: str) -> str:
     """The renderer name of a tool ID: its last dotted segment."""
     return tool.lower().rsplit(".", 1)[-1]
 
 
-def render(tool, value, own=None):
+def render(tool: str, value: JSONValue, own: Renderers | None = None) -> str | None:
     """The summary text for one value of `tool`, or None when nothing fits.
 
     `own` holds renderers for this kind of result; they come first.
@@ -193,7 +214,7 @@ def render(tool, value, own=None):
     return None if text is None else clipped(text)
 
 
-def clipped(text):
+def clipped(text: str) -> str:
     """Hold a summary to the line and column budget; the head always survives."""
     lines = text.splitlines()
     kept = [
@@ -217,7 +238,7 @@ LANGUAGE_FIELDS = {
 }
 
 
-def language_result(tool, value):
+def language_result(tool: str, value: JSONValue) -> bool:
     """Recognize SDK text only on language tool answers."""
     if not isinstance(value, dict) or not isinstance(value.get("text"), str):
         return False
@@ -235,31 +256,30 @@ def language_result(tool, value):
     )
 
 
-def result(tool, value):
+def result(tool: str, value: JSONValue) -> JSONValue:
     """`value` with a printed summary when its tool and fields support one."""
     if isinstance(value, (LanguageResult, Printed, Rows)) or not isinstance(
         value, (dict, list)
     ):
         return value
-    if language_result(tool, value):
+    if isinstance(value, dict) and language_result(tool, value):
         fields = value.copy()
-        # language_result() accepts only a dict.
-        display = fields.pop("text")  # pyright: ignore[reportArgumentType]
+        display = text_of(fields.pop("text"))
         return LanguageResult(fields, tool, display)
     if render(tool, value) is None:
         return value
     return wrap_result(tool, value)
 
 
-def count(value):
+def count(value: object) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
 
-def text_of(value):
+def text_of(value: object) -> str:
     return value if isinstance(value, str) else ""
 
 
-def one_line(value):
+def one_line(value: object) -> str:
     # A message may carry the runner's whole traceback. The summary keeps its
     # first line, bounded, because the field still holds all of it.
     lines = text_of(value).strip().splitlines()
@@ -267,18 +287,18 @@ def one_line(value):
     return line if len(line) <= MAX_LINE else line[: MAX_LINE - 1] + "…"
 
 
-def duration(value):
+def duration(value: object) -> str:
     milliseconds = count(value)
     if milliseconds is None:
         return ""
     return f"{milliseconds}ms" if milliseconds < 1000 else f"{milliseconds / 1000:.2f}s"
 
 
-def noun(total, one, many):
+def noun(total: int, one: str, many: str) -> str:
     return f"{total} {one if total == 1 else many}"
 
 
-def site(path, line, column=None):
+def site(path: object, line: object, column: object = None) -> str:
     # A finding the tool could not place has line 0 and an empty path: show what
     # is known instead of a meaningless `:0`.
     where = text_of(path)
@@ -290,13 +310,13 @@ def site(path, line, column=None):
     return where
 
 
-def bounded(lines, field):
+def bounded(lines: list[str], field: str) -> list[str]:
     if len(lines) <= MAX_LINES:
         return lines
     return lines[:MAX_LINES] + [f'… {len(lines) - MAX_LINES} more in result["{field}"]']
 
 
-def places(row, with_column):
+def places(row: JSONObject, with_column: bool) -> list[str]:
     """Every place one finding was reported, the first one included."""
     found = [
         site(
@@ -316,12 +336,12 @@ def places(row, with_column):
     return [place for place in found if place]
 
 
-def repeated(head, row, found):
+def repeated(head: str, row: JSONObject, found: list[str]) -> str:
     times = count(row.get("count")) or len(found)
     return f"{head} ×{times}" if times > 1 else head
 
 
-def finding(row):
+def finding(row: JSONObject) -> str:
     head = (
         " ".join(
             part
@@ -339,7 +359,7 @@ def finding(row):
     return f"{head}: {', '.join(found)}" if found else head
 
 
-def findings(rows):
+def findings(rows: object) -> list[str]:
     return (
         [finding(row) for row in rows if isinstance(row, dict)]
         if isinstance(rows, list)
@@ -347,7 +367,7 @@ def findings(rows):
     )
 
 
-def reported(rows):
+def reported(rows: object) -> int:
     total = 0
     for row in rows if isinstance(rows, list) else ():
         if isinstance(row, dict):
@@ -355,7 +375,7 @@ def reported(rows):
     return total
 
 
-def failure(row):
+def failure(row: JSONObject) -> str:
     name = one_line(row.get("test")) or "test"
     found = places(row, with_column=False)
     head = repeated(f"✗ {name}", row, found)
@@ -365,7 +385,7 @@ def failure(row):
     return f"{head}: {message}" if message else head
 
 
-def coverage(value):
+def coverage(value: JSONObject) -> str:
     covered = count(value.get("covered")) or 0
     total = count(value.get("total")) or 0
     unit = text_of(value.get("unit")) or "lines"
@@ -373,13 +393,13 @@ def coverage(value):
     gaps = 0
     files = value.get("files")
     for row in files if isinstance(files, list) else ():
-        if isinstance(row, dict) and isinstance(row.get("gaps"), list):
-            gaps += len(row["gaps"])
+        if isinstance(row, dict) and isinstance(found := row.get("gaps"), list):
+            gaps += len(found)
     line = "coverage " + SEPARATOR.join(parts) if parts else "coverage"
     return f"{line} · {noun(gaps, 'gap', 'gaps')}" if gaps else line
 
 
-def tests(value):
+def tests(value: JSONObject) -> str | None:
     total, passed = count(value.get("total")), count(value.get("passed"))
     if total is None or passed is None:
         return None
@@ -406,7 +426,7 @@ def tests(value):
     return "\n".join(lines)
 
 
-def lint(value):
+def lint(value: JSONObject) -> str | None:
     files = count(value.get("files"))
     if files is None:
         return None
@@ -425,7 +445,7 @@ def lint(value):
     return "\n".join([SEPARATOR.join(parts), *bounded(lines, "diagnostics")])
 
 
-def syntax(value):
+def syntax(value: JSONObject) -> str | None:
     files = count(value.get("files"))
     if files is None:
         return None
@@ -436,18 +456,18 @@ def syntax(value):
     return "\n".join([SEPARATOR.join(parts), *bounded(lines, "diagnostics")])
 
 
-def formatted(value):
+def formatted(value: JSONObject) -> str | None:
     changed, unchanged = value.get("changed"), value.get("unchanged")
-    source = value.get("source")
-    listed = isinstance(changed, list) and isinstance(unchanged, list)
-    given = isinstance(source, str) and bool(source)
-    if not listed and not given:
-        return None
+    source = text_of(value.get("source"))
+    if not isinstance(changed, list) or not isinstance(unchanged, list):
+        if not source:
+            return None
+        changed, unchanged = [], []
     parts = []
-    if listed and (changed or unchanged):
+    if changed or unchanged:
         parts.append(f"{len(changed)} changed")
         parts.append(f"{len(unchanged)} unchanged")
-    if given:
+    if source:
         parts.append(noun(len(source.splitlines()), "line", "lines") + " formatted")
     if value.get("is_written") is True:
         parts.append("written")
@@ -460,14 +480,14 @@ def formatted(value):
     if not parts:
         return None
     lines = [SEPARATOR.join(parts)]
-    if listed and changed:
+    if changed:
         names = [text_of(name) for name in changed if text_of(name)]
         if names:
             lines.append("changed: " + ", ".join(names))
     return "\n".join(lines)
 
 
-def edited_check(value):
+def edited_check(value: JSONObject) -> str | None:
     """A check whose counters may no longer match its findings."""
     text = lint(value)
     if text is None or count(value.get("errors")) or count(value.get("warnings")):
@@ -483,19 +503,21 @@ def edited_check(value):
     return text.replace("clean", state, 1)
 
 
-def edited_format(value):
+def edited_format(value: JSONObject) -> str | None:
     text = formatted(value)
     if text is None and value.get("changed") == value.get("unchanged") == []:
         return "0 changed · 0 unchanged"
     return text
 
 
-def edited_build(value):
+def edited_build(value: JSONObject) -> str | None:
     """A build: its state and counts, then its findings and its artifacts."""
     built, artifacts = value.get("is_built"), value.get("artifacts")
     if not isinstance(built, bool) and not isinstance(artifacts, list):
         return None
-    state = {True: "built", False: "✗ not built"}.get(built, "build")
+    state = "build"
+    if isinstance(built, bool):
+        state = "built" if built else "✗ not built"
     made = rows_of(artifacts)
     errors, warnings = count(value.get("errors")), count(value.get("warnings"))
     head = line_of(
@@ -522,7 +544,7 @@ def edited_build(value):
     return "\n".join([head, *lines])
 
 
-def rows_of(value):
+def rows_of(value: object) -> list[JSONObject]:
     """The mappings of a list answer; anything else is no row at all."""
     return (
         [row for row in value if isinstance(row, dict)]
@@ -531,16 +553,16 @@ def rows_of(value):
     )
 
 
-def line_of(*parts):
+def line_of(*parts: str) -> str:
     return SEPARATOR.join(part for part in parts if part)
 
 
-def shown(value):
+def shown(value: object) -> str:
     """One line for a plain value, so a summary can name it without a dump."""
     return one_line(value) if isinstance(value, str) else one_line(repr(value))
 
 
-def listing(found, field):
+def listing(found: Iterable[str], field: str) -> str | None:
     """A list answer: one line per row, the tail named."""
     lines = [line for line in found if line]
     if not lines:
@@ -551,7 +573,7 @@ def listing(found, field):
     return "\n".join(lines)
 
 
-def size(value):
+def size(value: object) -> str:
     total = count(value)
     if total is None:
         return ""
@@ -562,17 +584,17 @@ def size(value):
     return f"{total} B"
 
 
-def resource(value):
+def resource(value: JSONObject) -> str:
     """One search hit: its name and what it is."""
     body = one_line(value.get("body")) or text_of(value.get("kind"))
     return line_of(text_of(value.get("name")), body)
 
 
-def apropos(value):
+def apropos(value: JSONValue) -> str | None:
     return listing([resource(row) for row in rows_of(value)], "resources")
 
 
-def member(value):
+def member(value: JSONObject) -> str:
     return line_of(
         short_id(value.get("session_id")),
         text_of(value.get("state")),
@@ -580,18 +602,18 @@ def member(value):
     )
 
 
-def members(value):
+def members(value: JSONValue) -> str | None:
     return listing([member(row) for row in rows_of(value)], "members")
 
 
-def reason(value):
+def reason(value: object) -> str:
     """A fault is a mapping of its own; its message is what a summary shows."""
     return one_line(value) or one_line(
         value.get("message") if isinstance(value, dict) else ""
     )
 
 
-def record_lines(value):
+def record_lines(value: JSONObject) -> list[str]:
     spent = ""
     used = count(value.get("iterations_used"))
     if used is not None:
@@ -614,13 +636,13 @@ def record_lines(value):
     return lines
 
 
-def records(value):
+def records(value: JSONValue) -> str | None:
     return listing(
         [line for row in rows_of(value) for line in record_lines(row)], "records"
     )
 
 
-def published(value):
+def published(value: JSONObject) -> str | None:
     entry = count(value.get("entry_id"))
     if entry is None:
         return None
@@ -646,19 +668,19 @@ def published(value):
     return "\n".join(lines)
 
 
-def short_id(value):
+def short_id(value: object) -> str:
     key = text_of(value)
     if len(key) == 36 and key.count("-") == 4:
         return key[:8]
     return key
 
 
-def agent_id(value):
+def agent_id(value: JSONObject) -> str:
     key = text_of(value.get("id"))
     return key.upper() if key.startswith("a") and key[1:].isdigit() else short_id(key)
 
 
-def preview(text):
+def preview(text: object) -> str:
     first, _, tail = text_of(text).strip().partition("\n")
     first = first.strip().removeprefix("- ")
     if len(first) <= PREVIEW_LIMIT and not tail:
@@ -672,7 +694,7 @@ def preview(text):
     return first.rstrip() + "…"
 
 
-def agent_summary(value, detailed=False):
+def agent_summary(value: JSONObject, detailed: bool = False) -> str:
     state = text_of(value.get("status"))
     label = agent_id(value) or short_id(value.get("session_id"))
     mark = {"completed": "✓", "failed": "✗", "cancelled": "×"}.get(state)
@@ -694,7 +716,7 @@ def agent_summary(value, detailed=False):
     return clipped(heading + ("\n" + note.strip() if note else ""))
 
 
-def is_agent(value):
+def is_agent(value: object) -> TypeGuard[JSONObject]:
     return (
         isinstance(value, dict)
         and isinstance(value.get("status"), str)
@@ -702,7 +724,7 @@ def is_agent(value):
     )
 
 
-def task_line(index, outcome, detailed=False):
+def task_line(index: object, outcome: JSONObject, detailed: bool = False) -> str:
     state = text_of(outcome.get("state")) or "done"
     held = outcome.get("value")
     if held is None:
@@ -714,7 +736,7 @@ def task_line(index, outcome, detailed=False):
     return line_of(head, message or (shown(held) if held is not None else ""))
 
 
-def council_entry(row):
+def council_entry(row: JSONObject) -> str:
     author = short_id(row.get("author_session_id"))
     if "entry_id" not in row:
         return line_of(f"Thread {row['thread_id']}", preview(row.get("title")), author)
@@ -726,7 +748,7 @@ def council_entry(row):
     )
 
 
-def council_page(value):
+def council_page(value: JSONObject) -> str:
     rows = rows_of(value["entries"])
     text = listing([council_entry(row) for row in rows], "entries") or "No entries"
     if value.get("has_more"):
@@ -734,24 +756,24 @@ def council_page(value):
     return text
 
 
-def wrapped_rows(rows, tool, item_tool):
+def wrapped_rows(rows: list[JSONValue], tool: str, item_tool: str) -> Rows:
     return Rows(
         [Printed(row, item_tool) if isinstance(row, dict) else row for row in rows],
         tool,
     )
 
 
-def outcome_row(row):
+def outcome_row(row: JSONValue) -> JSONValue:
     if not isinstance(row, dict):
         return row
     result = Printed(row, "task.operation")
     for field in ("value", "snapshot"):
-        if is_agent(row.get(field)):
-            result[field] = Printed(row[field], "agent_result")
+        if isinstance(part := row.get(field), dict) and is_agent(part):
+            result[field] = Printed(part, "agent_result")
     return result
 
 
-def wrap_result(tool, value):
+def wrap_result(tool: str, value: JSONObject | list[JSONValue]) -> JSONValue:
     # A list comprehension keeps the rows but discards the outer list's renderer.
     if tool == "task.operation":
         return outcome_row(value)
@@ -762,27 +784,25 @@ def wrap_result(tool, value):
     if isinstance(value, list):
         return Rows(value, tool)
     result = Printed(value, tool)
-    if tool == "task.wait" and isinstance(value.get("outcomes"), list):
-        result["outcomes"] = Rows(
-            [outcome_row(row) for row in value["outcomes"]], "outcome_rows"
-        )
+    if tool == "task.wait" and isinstance(rows := value.get("outcomes"), list):
+        result["outcomes"] = Rows([outcome_row(row) for row in rows], "outcome_rows")
     if tool in ("council.read", "council.threads") and isinstance(
-        value.get("entries"), list
+        rows := value.get("entries"), list
     ):
-        result["entries"] = wrapped_rows(value["entries"], "entry_rows", "council.get")
-    if tool == "council.publish" and isinstance(value.get("tasks"), list):
-        result["tasks"] = wrapped_rows(value["tasks"], "council.run", "child_handle")
+        result["entries"] = wrapped_rows(rows, "entry_rows", "council.get")
+    if tool == "council.publish" and isinstance(rows := value.get("tasks"), list):
+        result["tasks"] = wrapped_rows(rows, "council.run", "child_handle")
     return result
 
 
-def waited(value):
+def waited(value: JSONObject) -> str | None:
     """The answer of a task wait: what ended, and what still runs."""
     done = value.get("done")
     if not isinstance(done, list):
         return None
-    pending = [
-        index for index in value.get("pending") or [] if not isinstance(index, bool)
-    ]
+    running = value.get("pending")
+    running = running if isinstance(running, list) else []
+    pending = [index for index in running if not isinstance(index, bool)]
     lines = [
         line_of(
             noun(len(done), "done", "done"),
@@ -800,7 +820,7 @@ def waited(value):
     return "\n".join(lines)
 
 
-def attachment(value, media):
+def attachment(value: JSONObject, media: bool) -> str:
     """One stored attachment: what it is called and how big it is."""
     parts = [text_of(value.get("id")), text_of(value.get("filename"))]
     if media:
@@ -808,7 +828,7 @@ def attachment(value, media):
     return line_of(*parts, size(value.get("size")))
 
 
-def stored(value):
+def stored(value: JSONValue) -> str | None:
     """The attachments of a session, one line each."""
     return listing(
         [
@@ -820,7 +840,7 @@ def stored(value):
     )
 
 
-def one_attachment(value):
+def one_attachment(value: JSONValue) -> str | None:
     if not isinstance(value, dict) or not (
         text_of(value.get("id")) or text_of(value.get("filename"))
     ):
@@ -828,7 +848,7 @@ def one_attachment(value):
     return attachment(value, True)
 
 
-def repl_eval(value):
+def repl_eval(value: JSONObject) -> str:
     """What a block answered: the fault, else the value, else the output."""
     lines = []
     error = text_of(value.get("error")).strip()
@@ -852,7 +872,7 @@ def repl_eval(value):
     return line_of("finished", duration(value.get("duration_ms"))) or "finished"
 
 
-def repl_session(value):
+def repl_session(value: JSONObject) -> str | None:
     """One repl: its language, its id, its known state and where it runs."""
     if not text_of(value.get("id")):
         return None
@@ -869,7 +889,7 @@ def repl_session(value):
     return head or None
 
 
-def shell_head(facts):
+def shell_head(facts: JSONObject) -> str:
     """One line for a shell task: how it ended, or that it still runs."""
     state = text_of(facts.get("status"))
     code = facts.get("exit")
@@ -887,7 +907,7 @@ def shell_head(facts):
     return line_of("⟳ running", f"pid {pid}" if pid else "", note, clock)
 
 
-def stream(text, field, room):
+def stream(text: object, field: str, room: int) -> list[str]:
     """The lines of one stream of output, its tail named."""
     lines = text_of(text).splitlines()
     if len(lines) <= room:
@@ -899,7 +919,7 @@ def stream(text, field, room):
     return lines[:room] + [f"… {len(lines) - room} more lines in {field}"]
 
 
-def shell(facts):
+def shell(facts: JSONObject) -> str:
     """One shell task: its state first, then the output that matters first.
 
     A failing task shows stderr before stdout, so the reason it failed is the
@@ -921,7 +941,7 @@ def shell(facts):
     return "\n".join([head, *filter(None, [note]), *rest])
 
 
-def shell_print(facts):
+def shell_print(facts: JSONObject) -> str:
     """A printed shell task: its whole output, as `grep` and `show` print theirs.
 
     stdout comes first and unchanged, so a character of the print is the same
@@ -947,7 +967,7 @@ def shell_print(facts):
     return "\n".join(parts)
 
 
-def shell_wait(done, pending):
+def shell_wait(done: Collection[JSONObject], pending: Collection[JSONObject]) -> str:
     """Several shell tasks: how many ended, and one line each, without output."""
     lines = [
         line_of(
@@ -962,7 +982,7 @@ def shell_wait(done, pending):
     return "\n".join(lines)
 
 
-def data_summary(data):
+def data_summary(data: bytes) -> str:
     """A text read prints as its text; binary data prints as its size."""
     try:
         text = bytes(data).decode("utf-8")
@@ -979,7 +999,7 @@ def data_summary(data):
     return clipped(text)
 
 
-def mcp_block(block):
+def mcp_block(block: JSONValue) -> str:
     """One MCP content block: its text, or what it is and how big."""
     if not isinstance(block, dict):
         return shown(block)
@@ -988,8 +1008,8 @@ def mcp_block(block):
     inner = block.get("resource")
     if not isinstance(inner, dict):
         inner = {}
-    if isinstance(inner.get("text"), str):
-        return inner["text"]
+    if isinstance(text := inner.get("text"), str):
+        return text
     data = block.get("data") or inner.get("blob")
     parts = [
         text_of(block.get("type")),
@@ -1000,7 +1020,7 @@ def mcp_block(block):
     return "[" + line_of(*parts) + "]"
 
 
-def bounded_text(text, field):
+def bounded_text(text: str, field: str) -> str:
     """Text held to the line budget, the tail named by its field."""
     lines = text.strip().splitlines()
     if len(lines) > MAX_LINES:
@@ -1009,9 +1029,10 @@ def bounded_text(text, field):
     return "\n".join(lines)
 
 
-def mcp_call(value):
+def mcp_call(value: JSONObject) -> str:
     """An MCP tool answer: the text of its content, an error marked."""
-    blocks = value["content"] if isinstance(value.get("content"), list) else []
+    blocks = value.get("content")
+    blocks = blocks if isinstance(blocks, list) else []
     text = "\n".join(part for part in map(mcp_block, blocks) if part)
     field = "content"
     if not text.strip() and "structured_content" in value:
@@ -1021,21 +1042,21 @@ def mcp_call(value):
     return f"error: {text}" if value.get("is_error") is True else text
 
 
-def mcp_prompt(value):
+def mcp_prompt(value: JSONObject) -> str:
     """An MCP prompt: its messages as text, after its description."""
     body = bounded_text(text_of(value.get("text")), "text")
     head = one_line(value.get("description"))
     return "\n".join(part for part in (head, body) if part)
 
 
-OPS = {"mcp/call": mcp_call, "mcp/prompt": mcp_prompt}
+OPS: Renderers = {"mcp/call": mcp_call, "mcp/prompt": mcp_prompt}
 
 
 DETAILS = {"task.operation": "task_detail", "agent_result": "agent_detail"}
 
 
 # Match full IDs so unrelated tools called run, read or get keep their own output.
-EXACT = {
+EXACT: Renderers = {
     "task.operation": lambda row: task_line(None, row),
     "task.wait": waited,
     "task_detail": lambda row: task_line(None, row, detailed=True),
@@ -1056,7 +1077,7 @@ EXACT = {
 
 
 # Only edited language results use these: other tools may share the short names.
-LANGUAGE_RENDERERS = {
+LANGUAGE_RENDERERS: Renderers = {
     "check": edited_check,
     "lint_code": edited_check,
     "format": edited_format,
@@ -1065,7 +1086,7 @@ LANGUAGE_RENDERERS = {
 }
 
 
-RENDERERS = {
+RENDERERS: Renderers = {
     "run_tests": tests,
     "lint_code": lint,
     "check_syntax": syntax,

@@ -1,5 +1,7 @@
 """Direct session peer over inherited control pipes."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import math
@@ -25,21 +27,55 @@ try:
 finally:
     del sys.path[0]
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from asyncio import AbstractEventLoop, Task
+    from collections.abc import Callable, Collection, Iterable, Mapping
+    from collections.abc import Set as AbstractSet
+    from types import FrameType
+    from typing import BinaryIO, Literal, TypeAlias
 
-def load_language():
+    from blockether.vis import _types_generated as _types
+    from blockether.vis._wire import JSONValue
+    from session_contract import GuestValue, Namespace
+
+    Limits: TypeAlias = _types.RuntimeSessionLimits
+    Seal: TypeAlias = _types.RuntimeSessionBlob | _types.RuntimeSessionInvokeBlob
+    Request: TypeAlias = (
+        _types.RuntimeSessionHello
+        | _types.RuntimeSessionConfigure
+        | _types.RuntimeSessionEval
+        | _types.RuntimeSessionInterrupt
+        | _types.RuntimeSessionCapture
+        | _types.RuntimeSessionRestore
+        | _types.RuntimeSessionShutdown
+    )
+    Answer: TypeAlias = (
+        _types.RuntimeSessionSuccessReply
+        | _types.RuntimeSessionErrorReply
+        | _types.RuntimeSessionInvokeBlobReply
+    )
+    Frame: TypeAlias = Request | Answer
+    Received: TypeAlias = "tuple[Frame, InputStream | None]"
+    EvalValue: TypeAlias = _types.RuntimeSessionEvalReplyValue
+    Outcome: TypeAlias = Literal["ok", "interrupted"] | _types.RuntimeSessionFault
+    """How a block ended: with its status, or with its fault."""
+
+
+def load_language() -> None:
     """Load eval and checkpoint code after hello, before dispatching guest work."""
     global asyncio, bindings, evaluation, processes, state, default_imports
     sys.path.insert(0, SOURCE_DIR)
     try:
-        import session_eval as evaluation
-        import session_bindings as bindings
-        import session_processes as processes
-        import session_state as state
-
         import base64
         import inspect
         import shlex
         from pathlib import Path
+
+        import session_bindings as bindings
+        import session_eval as evaluation
+        import session_processes as processes
+        import session_state as state
 
         asyncio = evaluation.asyncio
         evaluation.install_loop()
@@ -57,8 +93,8 @@ def load_language():
         del sys.path[0]
 
 
-LIMITS = {
-    "frame_bytes": 20 << 20,
+PEER_LIMITS: Limits = {
+    "frame_bytes": 2 << 20,
     "depth": 64,
     "source_inline_bytes": 64 << 10,
     "source_bytes": 4 << 20,
@@ -73,9 +109,19 @@ LIMITS = {
     "output_events": 2048,
     "output_event_bytes": 16 << 10,
     "pending_output_bytes": 2 << 20,
+    "inbound_work_bytes": 8 << 20,
+}
+
+
+def by_key(limits: Limits) -> dict[str, int]:
+    return {**limits}  # pyright: ignore[reportReturnType]  Each limit is an integer.
+
+
+#: The most that a host can offer.
+LIMITS = by_key(PEER_LIMITS) | {
+    "frame_bytes": 20 << 20,
     "inbound_work_bytes": 32 << 20,
 }
-PEER_LIMITS = LIMITS | {"frame_bytes": 2 << 20, "inbound_work_bytes": 8 << 20}
 MAX_ID = (1 << 53) - 1
 MAX_CONTROL = 20 << 20
 BULK_BYTES = 64 << 10
@@ -94,44 +140,46 @@ EXIT = os._exit
 _HEX = re.compile(r"[0-9a-f]{64}").fullmatch
 
 
-def require(condition):
+def require(condition: object) -> None:
     if not condition:
         raise ValueError("Invalid session frame.")
 
 
-def shape(obj, required, optional=()):
+def shape(
+    obj: object, required: AbstractSet[str], optional: Collection[str] = ()
+) -> None:
     require(type(obj) is dict and required <= obj.keys() <= (required | set(optional)))
 
 
-def number(value, lower, upper):
+def number(value: object, lower: int, upper: int) -> None:
     require(type(value) is int and lower <= value <= upper)
 
 
-def string(value, maximum, minimum=1):
+def string(value: object, maximum: int, minimum: int = 1) -> None:
     require(type(value) is str and minimum <= len(value.encode("utf-8")) <= maximum)
 
 
-def unique(pairs):
-    obj = {}
+def unique(pairs: list[tuple[str, GuestValue]]) -> dict[str, GuestValue]:
+    obj: dict[str, GuestValue] = {}
     for key, value in pairs:
         require(key not in obj)
         obj[key] = value
     return obj
 
 
-def finite(text):
+def finite(text: str) -> float:
     value = float(text)
     require(math.isfinite(value))
     return value
 
 
-def encode(value):
+def encode(value: object) -> bytes:
     return json.dumps(
         value, ensure_ascii=False, allow_nan=False, separators=(",", ":")
     ).encode("utf-8")
 
 
-def depth(value, maximum):
+def depth(value: GuestValue, maximum: int) -> None:
     if type(value) is dict:
         require(maximum > 0)
         for k, item in value.items():
@@ -148,24 +196,24 @@ def depth(value, maximum):
         require(value is None or type(value) in (bool, float, int))
 
 
-def too_large(maximum):
+def too_large(maximum: int) -> ValueError:
     return ValueError(
         f"arguments exceed the {maximum} byte JSON limit;"
         " save large data to a file and pass its path"
     )
 
 
-def invoke_args(args, limits):
+def invoke_args(args: object, limits: Limits) -> bytes | bytearray:
     maximum = limits["args_bytes"]
     remaining = maximum
 
-    def charge(size):
+    def charge(size: int) -> None:
         nonlocal remaining
         remaining -= size
         if remaining < 0:
             raise too_large(maximum)
 
-    def normalize(value, levels):
+    def normalize(value: GuestValue, levels: int) -> JSONValue:
         # Bound the copy even for repeated references to the same container. A
         # mapping that prints as a summary is still a mapping, so a tool result
         # handed back as an argument crosses like any other one.
@@ -174,7 +222,7 @@ def invoke_args(args, limits):
             if levels <= 0:
                 raise ValueError(f"JSON nesting exceeds {limits['depth'] - 1} levels")
             if isinstance(value, dict):
-                result = {}
+                result: dict[str, JSONValue] = {}
                 for key, item in value.items():
                     if type(key) is not str:
                         raise TypeError("JSON object keys must be strings")
@@ -216,13 +264,13 @@ def invoke_args(args, limits):
     return raw
 
 
-def blob(obj, maximum):
+def blob(obj: Seal, maximum: int) -> None:
     shape(obj, {"bytes", "sha256"})
     require(_HEX(obj["sha256"]))
     number(obj["bytes"], 0, maximum)
 
 
-def parse(raw, max_depth):
+def parse(raw: bytes | bytearray, max_depth: int) -> GuestValue:
     value = json.loads(
         raw.decode("utf-8"),
         object_pairs_hook=unique,
@@ -233,11 +281,10 @@ def parse(raw, max_depth):
     return value
 
 
-def validate(frame, limits):
+def validate(frame: Frame, limits: Limits) -> None:
     require(type(frame) is dict)
     number(frame["id"], 1, MAX_ID)
-    op = frame.get("op")
-    if op is None:
+    if "op" not in frame:
         if "error" in frame:
             shape(frame, {"id", "error"})
             err = frame["error"]
@@ -252,20 +299,21 @@ def validate(frame, limits):
         else:
             shape(frame, {"id", "value"})
         return
+    op = frame["op"]
     shape(frame, FIELDS[op] | {"id", "op"}, OPTIONAL.get(op, ()))
-    if op == "hello":
+    if frame["op"] == "hello":
         number(frame["protocol_version"], 2, 2)
         require(frame["role"] == "session")
         shape(frame["limits"], LIMITS.keys())
-        for key, limit in LIMITS.items():
-            number(frame["limits"][key], 1, limit)
+        for key, offer in by_key(frame["limits"]).items():
+            number(offer, 1, LIMITS[key])
         features = frame["features"]
         require(type(features) is list)
         require(len(features) <= 32)
         for feature in features:
             require(re.fullmatch(r"[a-z][a-z0-9-]{0,39}", feature) is not None)
         require(len(features) == len(set(features)))
-    elif op == "configure":
+    elif frame["op"] == "configure":
         number(frame["revision"], 1, MAX_ID)
         require(type(frame["context"]) is dict)
         require(len(encode(frame)) <= limits["configure_bytes"])
@@ -290,7 +338,7 @@ def validate(frame, limits):
                 require(
                     param["kind"] in PARAM_KINDS and type(param["required"]) is bool
                 )
-    elif op == "eval":
+    elif frame["op"] == "eval":
         number(frame["revision"], 1, MAX_ID)
         if "name" in frame:
             string(frame["name"], 1024)
@@ -304,46 +352,65 @@ def validate(frame, limits):
             )
         else:
             blob(source["blob"], limits["source_bytes"])
-    elif op == "interrupt":
+    elif frame["op"] == "interrupt":
         number(frame["eval"], 1, MAX_ID)
         require(frame["reason"] in ("deadline", "stop", "user"))
-    elif op == "capture":
+    elif frame["op"] == "capture":
         sink = frame["sink"]
         shape(sink, {"max_bytes"})
         number(sink["max_bytes"], 1, limits["state_bytes"])
-    elif op == "restore":
+    elif frame["op"] == "restore":
         blob(frame["source"], limits["state_bytes"])
         shape(frame["codec"], {"id", "version"})
         string(frame["codec"]["id"], 128)
         number(frame["codec"]["version"], 1, MAX_ID)
 
 
+def blob_of(frame: Frame) -> Seal | None:
+    """The seal of the bulk stream that follows this frame."""
+    if "op" not in frame:
+        return frame["value_blob"] if "value_blob" in frame else None
+    if frame["op"] == "restore":
+        return frame["source"]
+    if frame["op"] == "eval" and "blob" in frame["source"]:
+        return frame["source"]["blob"]
+    return None
+
+
 class Wire:
-    def __init__(self, reader, writer):
+    def __init__(self, reader: BinaryIO, writer: BinaryIO) -> None:
         self.reader, self.writer = reader, writer
-        self.input = self.bulk = self.writing_since = None
+        self.input: InputStream | None = None
+        self.bulk: bytes | None = None
+        self.writing_since: float | None = None
         self.limits = PEER_LIMITS
         # A reply wakes the reader or event loop. Only outgoing work wakes
         # the writer. Both queues and interrupt handling share the same lock.
         lock = threading.RLock()
         self.changed = threading.Condition(lock)
         self.writable = threading.Condition(lock)
-        self.incoming, self.control, self.ordered = deque(), deque(), deque()
+        self.incoming: deque[tuple[Frame, int, InputStream | None]] = deque()
+        self.control: deque[tuple[bytes, bool]] = deque()
+        self.ordered: deque[tuple[bytes, bool]] = deque()
         self.inbytes = self.ctrlbytes = self.outbytes = self.inbulk = 0
-        self.attached = self.sync_interrupt = None
-        self.output = None
+        # The loop of the eval, and the calls that read its replies and cancel it.
+        self.attached: (
+            tuple[AbstractEventLoop, Callable[[], None], Callable[[], None]] | None
+        ) = None
+        self.sync_interrupt: evaluation.SyncInterrupt | None = None
+        self.output: evaluation.Output | None = None
         self.request_id = 0
-        self.ticket = None
+        self.ticket: int | None = None
         self.interrupted = False
         self.shutdown = False
 
-    def start(self):
+    def start(self) -> None:
         for run in (self.read, self.write, self.watch):
             threading.Thread(
                 target=run, daemon=True, name=f"vis-{run.__name__}"
             ).start()
 
-    def receive_chunk(self):
+    def receive_chunk(self) -> None:
         ident, size = BULK_HEADER.unpack(self.reader.read(BULK_HEADER.size))
         with self.changed:
             stream = self.input
@@ -360,13 +427,13 @@ class Wire:
                 if self.incoming[0][2] is stream:
                     self.wake_reader()
 
-    def wake_reader(self):
+    def wake_reader(self) -> None:
         if self.attached:
             loop, drain, _ = self.attached
             loop.call_soon_threadsafe(drain)
         self.changed.notify_all()
 
-    def read(self):
+    def read(self) -> None:
         try:
             while first := self.reader.read(1):
                 if first == b"\0":
@@ -375,25 +442,20 @@ class Wire:
                 limits = self.limits
                 line = first + self.reader.readline(limits["frame_bytes"])
                 require(line.endswith(b"\n") and len(line) <= limits["frame_bytes"])
-                frame = parse(line, limits["depth"])
+                frame: Frame = parse(line, limits["depth"])
                 validate(frame, limits)
-                op = frame.get("op")
-                if op is not None:
+                if "op" in frame:
                     require(frame["id"] > self.request_id)
-                    require((op == "hello") == (self.request_id == 0))
+                    require((frame["op"] == "hello") == (self.request_id == 0))
                     self.request_id = frame["id"]
                 with self.changed:
-                    if op == "interrupt":
+                    if "op" in frame and frame["op"] == "interrupt":
                         self.interrupt(frame)
                         del line, frame
                         continue
-                    if op == "eval" and self.ticket is None:
+                    source = blob_of(frame)
+                    if "op" in frame and frame["op"] == "eval" and self.ticket is None:
                         self.ticket = frame["id"]
-                    source = frame.get("value_blob")
-                    if op == "restore":
-                        source = frame["source"]
-                    elif op == "eval":
-                        source = frame["source"].get("blob")
                     stream = None
                     if source is not None:
                         require(self.input is None)
@@ -421,25 +483,30 @@ class Wire:
             EXIT(1)
         EXIT(1 if self.input is not None and not self.input.ended else 0)
 
-    def ready(self):
-        return self.incoming and (
+    def ready(self) -> bool:
+        return bool(self.incoming) and (
             (stream := self.incoming[0][2]) is None or stream.ended
         )
 
-    def get(self, *, wait=True):
+    def poll(self) -> Received | None:
+        """The next frame with its bulk stream, or None when none is complete."""
         with self.changed:
-            if wait:
-                self.changed.wait_for(self.ready)
             if not self.ready():
                 return None
             frame, size, stream = self.incoming.popleft()
             self.inbytes -= size
             if stream is not None:
                 self.inbulk -= stream.size
-                frame["_input"] = stream
-            return frame
+            return frame, stream
 
-    def interrupt(self, frame):
+    def get(self) -> Received:
+        """Wait for the next frame."""
+        with self.changed:
+            while (received := self.poll()) is None:
+                self.changed.wait_for(self.ready)
+            return received
+
+    def interrupt(self, frame: _types.RuntimeSessionInterrupt) -> None:
         # Called on the reader under the condition lock, even during CPU stalls.
         accepted = frame["eval"] == self.ticket
         self.send(
@@ -453,7 +520,13 @@ class Wire:
             if self.sync_interrupt is not None:
                 self.sync_interrupt.arm()
 
-    def attach(self, loop, drain, cancel, sync_interrupt):
+    def attach(
+        self,
+        loop: AbstractEventLoop,
+        drain: Callable[[], None],
+        cancel: Callable[[], None],
+        sync_interrupt: evaluation.SyncInterrupt,
+    ) -> None:
         with self.changed:
             self.attached = (loop, drain, cancel)
             if self.incoming:
@@ -463,7 +536,7 @@ class Wire:
             else:
                 self.sync_interrupt = sync_interrupt
 
-    def disarm(self):
+    def disarm(self) -> bool:
         # Stop delivery before cleanup and serialize with the reader arming it.
         with self.changed:
             if self.sync_interrupt is not None:
@@ -471,7 +544,7 @@ class Wire:
                 self.sync_interrupt = None
             return self.interrupted
 
-    def retire(self, ident):
+    def retire(self, ident: int) -> bool:
         with self.changed:
             if self.ticket != ident:
                 return False
@@ -480,7 +553,14 @@ class Wire:
             self.interrupted = False
             return interrupted
 
-    def send(self, frame, *, output=False, fence=False, args_json=None):
+    def send(
+        self,
+        frame: Mapping[str, object],
+        *,
+        output: bool = False,
+        fence: bool = False,
+        args_json: bytes | bytearray | None = None,
+    ) -> bool:
         depth(frame, self.limits["depth"])
         header = encode(frame)
         if args_json is None:
@@ -506,7 +586,7 @@ class Wire:
             self.writable.notify()
         return True
 
-    def write(self):
+    def write(self) -> None:
         try:
             while True:
                 with self.writable:
@@ -538,7 +618,7 @@ class Wire:
         except Exception:
             EXIT(1)
 
-    def watch(self):
+    def watch(self) -> None:
         while True:
             time.sleep(0.1)
             # Even synchronous user code can block the eval loop between prints.
@@ -551,7 +631,9 @@ class Wire:
                 ):
                     EXIT(1)
 
-    def send_bulk(self, ident, chunks, remaining):
+    def send_bulk(
+        self, ident: int, chunks: Iterable[bytes | bytearray], remaining: int
+    ) -> None:
         # The checkpoint encoder yields one text for each variable. Keep one partial frame.
         pending = bytearray()
         for chunk in chunks:
@@ -573,7 +655,9 @@ class Wire:
         # The final partial frame and its terminator fit in one writer turn.
         self.send_chunk(ident, pending, final=True)
 
-    def send_chunk(self, ident, payload, *, final=False):
+    def send_chunk(
+        self, ident: int, payload: bytes | bytearray, *, final: bool = False
+    ) -> None:
         data = b"\0" + BULK_HEADER.pack(ident, len(payload)) + payload
         if final and payload:
             data += b"\0" + BULK_HEADER.pack(ident, 0)
@@ -582,7 +666,7 @@ class Wire:
             self.writable.notify()
             self.changed.wait_for(lambda: self.bulk is None)
 
-    def finish(self):
+    def finish(self) -> None:
         with self.changed:
             self.shutdown = True
             self.writable.notify()
@@ -590,14 +674,14 @@ class Wire:
 
 
 class InputStream:
-    def __init__(self, ident, seal):
+    def __init__(self, ident: int, seal: Seal) -> None:
         self.ident = ident
         self.size = seal["bytes"]
         self.digest = seal["sha256"]
         self.data = bytearray()
         self.ended = False
 
-    def verified(self):
+    def verified(self) -> bytearray:
         if (
             len(self.data) != self.size
             or hashlib.sha256(self.data).hexdigest() != self.digest
@@ -607,68 +691,76 @@ class InputStream:
 
 
 class Fault(RuntimeError):
-    def __init__(self, code, message):
+    def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
 
 
 class Call:
-    def __init__(self, loop, tool):
+    def __init__(self, loop: AbstractEventLoop, tool: str) -> None:
         self.tool = tool
-        self.fold_span: dict | None = None
+        self.fold_span: _types.RuntimeSessionSpan | None = None
         self.result = bindings.InvokeFuture(loop)
         self.cancel_sent = False
         self.cancel_pending = False
         self.finished = False
 
-    def settle(self):
+    def settle(self) -> None:
         if self.finished and not self.cancel_pending:
             self.result.drained.set_result(None)
 
 
 class Active:
-    def __init__(self, ident, loop, wire):
+    def __init__(self, ident: int, loop: evaluation.Loop, wire: Wire) -> None:
         self.ident = ident
         self.loop = loop
         self.output = wire.output = evaluation.Output(ident, wire.limits, wire.send)
-        self.task = None
-        self.program = None
-        self.calls = {}
+        self.task: Task[Outcome] | None = None
+        self.program: evaluation.Program | None = None
+        self.calls: dict[int, Call] = {}
         # Calls past the pending limit wait here for a free slot.
-        self.waiting = deque()
-        self.requests = {}
+        self.waiting: deque[tuple[Call, int, bytes | bytearray]] = deque()
+        self.requests: dict[int, tuple[str, Call]] = {}
         self.progress = asyncio.Event()
         self.interrupted = False
         self.closing = False
 
 
 class Peer:
-    def __init__(self, wire, platform):
+    def __init__(self, wire: Wire, platform: Platform) -> None:
         self.wire = wire
         self.platform = platform
         self.hello = False
-        self.active = None
+        self.active: Active | None = None
         self.revision = self.sent = 0
         self.reuse_tools = False
-        self.catalog = None
-        self.namespace: dict = {"__name__": "__vis_session__"}
-        self.injected: dict = dict(self.namespace)
-        self.definitions = {}
+        self.catalog: bindings.Catalog | None = None
+        self.namespace: Namespace = {"__name__": "__vis_session__"}
+        self.injected: Namespace = dict(self.namespace)
+        self.definitions: evaluation.Tracked = {}
         self.fresh = True
         self.restored = False
         self.owner = threading.get_ident()
 
-    def reply(self, frame, value, *, fence=False):
+    def reply(self, frame: Request, value: object, *, fence: bool = False) -> None:
         self.wire.send({"id": frame["id"], "value": value}, fence=fence)
 
-    def reject(self, frame, code, error):
+    def reject(self, frame: Request, code: str, error: object) -> None:
         message = (
             evaluation.text_prefix(str(error), self.wire.limits["metadata_bytes"])
             or "Request failed."
         )
         self.wire.send({"id": frame["id"], "error": {"code": code, "message": message}})
 
-    def request(self, op, pending, bulk=None, *, args_json=None, **fields):
+    def request(
+        self,
+        op: Literal["invoke", "invoke_cancel"],
+        pending: Call,
+        fields: Mapping[str, object],
+        *,
+        bulk: bytes | bytearray | None = None,
+        args_json: bytes | bytearray | None = None,
+    ) -> int:
         if self.sent == MAX_ID:
             EXIT(1)
         self.sent += 1
@@ -686,7 +778,14 @@ class Peer:
             self.wire.send_bulk(self.sent, (bulk,), len(bulk))
         return self.sent
 
-    def invoke(self, revision, tool, args, *, caller=None):
+    def invoke(
+        self,
+        revision: int,
+        tool: str,
+        args: GuestValue,
+        *,
+        caller: FrameType | None = None,
+    ) -> bindings.InvokeFuture:
         active, limits = self.active, self.wire.limits
         if (
             threading.get_ident() != self.owner
@@ -720,16 +819,19 @@ class Peer:
             self.send_call(active, call, revision, raw)
         return call.result
 
-    def send_call(self, active, call, revision, raw):
+    def send_call(
+        self, active: Active, call: Call, revision: int, raw: bytes | bytearray
+    ) -> None:
         limits, tool = self.wire.limits, call.tool
-        fields = {"revision": revision, "tool": tool}
+        fields: dict[str, object] = {"revision": revision, "tool": tool}
         if call.fold_span is not None:
             fields["fold_span"] = call.fold_span
         if len(raw) > BULK_BYTES or len(raw) + 512 > limits["frame_bytes"]:
             seal = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
-            ident = self.request("invoke", call, raw, **fields, args_blob=seal)
+            fields["args_blob"] = seal
+            ident = self.request("invoke", call, fields, bulk=raw)
         else:
-            ident = self.request("invoke", call, **fields, args_json=raw)
+            ident = self.request("invoke", call, fields, args_json=raw)
         active.calls[ident] = call
         call.result.add_done_callback(
             lambda future: (
@@ -737,7 +839,7 @@ class Peer:
             )
         )
 
-    def drop_waiting(self, active, call):
+    def drop_waiting(self, active: Active, call: Call) -> None:
         """Forget a cancelled call that was never sent."""
         for item in active.waiting:
             if item[0] is call:
@@ -746,7 +848,7 @@ class Peer:
                 call.settle()
                 return
 
-    def send_waiting(self, active):
+    def send_waiting(self, active: Active) -> None:
         """Send queued calls while the pending lane has room."""
         while (
             active.waiting
@@ -760,7 +862,9 @@ class Peer:
             else:
                 self.send_call(active, call, revision, raw)
 
-    def call_sync(self, tool, args, interruptible=True):
+    def call_sync(
+        self, tool: str, args: object, interruptible: bool = True
+    ) -> GuestValue:
         """Call a bound tool from synchronous guest code and wait for its answer.
 
         The event loop is blocked here, so this thread reads the wire itself.
@@ -781,32 +885,32 @@ class Peer:
                 raise asyncio.CancelledError
         return future.result()
 
-    def cancel_call(self, active, ident, call):
+    def cancel_call(self, active: Active, ident: int, call: Call) -> None:
         if self.active is active and ident in active.calls and not call.cancel_sent:
             call.cancel_sent = call.cancel_pending = True
-            self.request("invoke_cancel", call, call=ident)
+            self.request("invoke_cancel", call, {"call": ident})
 
-    def completion(self, frame):
+    def completion(self, frame: Answer, stream: InputStream | None) -> None:
         active = self.active
         if active is None:
             EXIT(1)
         op, call = active.requests.pop(frame["id"])
         active.progress.set()
-        value = frame.get("value")
         if op == "invoke_cancel":
-            require("value_blob" not in frame and value in ("accepted", "already_done"))
+            require("value" in frame and frame["value"] in ("accepted", "already_done"))
             call.cancel_pending = False
             call.settle()
             return
-        key, limit = (
-            ("error", "metadata_bytes")
-            if "error" in frame
-            else ("value", "tool_result_bytes")
-        )
-        if "value_blob" in frame:
-            value = parse(frame["_input"].verified(), self.wire.limits["depth"])
+        limits = self.wire.limits
+        value = None
+        if "error" in frame:
+            require(len(encode(frame["error"])) <= limits["metadata_bytes"])
+        elif "value" in frame:
+            value = frame["value"]
+            require(len(encode(value)) <= limits["tool_result_bytes"])
         else:
-            require(len(encode(frame[key])) <= self.wire.limits[limit])
+            assert stream is not None  # The reader opened it for the seal.
+            value = parse(stream.verified(), limits["depth"])
         del active.calls[frame["id"]]
         self.send_waiting(active)
         if not call.result.done():
@@ -823,28 +927,30 @@ class Peer:
         call.finished = True
         call.settle()
 
-    def cancel_eval(self, active):
+    def cancel_eval(self, active: Active) -> None:
         active.interrupted = True
+        assert active.task is not None  # The eval made it before attach().
         active.task.cancel()
 
-    def drain_wire(self):
+    def drain_wire(self) -> None:
         try:
-            while (frame := self.wire.get(wait=False)) is not None:
+            while (received := self.wire.poll()) is not None:
+                frame, stream = received
                 if "op" not in frame:
-                    self.completion(frame)
+                    self.completion(frame, stream)
                 else:
                     self.reject(frame, "state", "The peer is not idle.")
         except Exception:
             EXIT(1)
 
-    async def user_code(self, source, name):
+    async def user_code(self, source: str, name: str) -> Outcome:
         active = self.active
         assert active is not None  # The eval made it before this task.
         # If the reader registered cancel before this check, do not start code.
         with self.wire.changed:
             if self.wire.interrupted:
                 active.interrupted = True
-                return {"status": "interrupted"}
+                return "interrupted"
         filename = f"<vis-eval-{active.ident}:{name}>"
         try:
             await evaluation.execute(
@@ -858,22 +964,21 @@ class Peer:
                     filename=filename,
                     reserved=self.injected,
                 ),
-                active=self.active,
+                active=active,
             )
         except asyncio.CancelledError:
-            return {"status": "interrupted"}
+            return "interrupted"
         except BaseException as error:
-            fault = evaluation.fault(
+            return evaluation.fault(
                 error,
                 source,
                 filename,
                 self.wire.limits["metadata_bytes"],
                 restored=self.restored,
             )
-            return {"status": "error", "fault": fault}
-        return {"status": "ok"}
+        return "ok"
 
-    async def cleanup(self, active):
+    async def cleanup(self, active: Active) -> None:
         active.closing = True
         if len(asyncio.all_tasks()) > 1 or active.calls or active.waiting:
             if not active.interrupted:
@@ -898,7 +1003,9 @@ class Peer:
                 await active.progress.wait()
                 active.progress.clear()
 
-    def evaluate(self, frame):
+    def evaluate(
+        self, frame: _types.RuntimeSessionEval, stream: InputStream | None
+    ) -> None:
         if self.wire.ticket != frame["id"]:
             self.reject(frame, "state", "Another eval was already admitted.")
             return
@@ -909,8 +1016,9 @@ class Peer:
         self.fresh = False
         source = frame["source"]
         if "blob" in source:
+            assert stream is not None  # The reader opened it for the seal.
             try:
-                text = frame["_input"].verified().decode("utf-8", "strict")
+                text = stream.verified().decode("utf-8", "strict")
             except (OSError, ValueError) as error:
                 self.wire.retire(frame["id"])
                 self.reject(frame, "blob", error)
@@ -924,6 +1032,7 @@ class Peer:
         policy.scan_boundary(True)
         name = frame.get("name", "<vis>")
         reusable = False
+        result: Outcome
         try:
             with evaluation.redirect(active.output):
                 active.task = loop.create_task(self.user_code(text, name))
@@ -936,11 +1045,11 @@ class Peer:
                 try:
                     result = loop.run_until_complete(active.task)
                 except asyncio.CancelledError:
-                    result = {"status": "interrupted"}
+                    result = "interrupted"
                 finally:
                     active.interrupted = self.wire.disarm()
                 if active.interrupted:
-                    result = {"status": "interrupted"}
+                    result = "interrupted"
                 loop.set_task_factory(None)
                 loop.run_until_complete(self.cleanup(active))
             with policy.threads:
@@ -951,38 +1060,34 @@ class Peer:
                 )
         except BaseException:
             result = {
-                "status": "error",
-                "fault": {
-                    "code": "runtime-lost",
-                    "message": "Eval cleanup could not be proved.",
-                },
+                "code": "runtime-lost",
+                "message": "Eval cleanup could not be proved.",
             }
         finally:
             if self.wire.retire(frame["id"]):
-                result = {"status": "interrupted"}
+                result = "interrupted"
             active.output.detach()
             self.wire.output = None
             policy.scan_boundary(False)
             loop.close()
             self.active = None
-        self.reply(
-            frame,
-            dict(
-                result,
-                reusable=reusable,
-                last_seq=active.output.seq,
-                truncated=active.output.truncated,
-            ),
-            fence=True,
-        )
+        value: EvalValue = {
+            "status": result if isinstance(result, str) else "error",
+            "reusable": reusable,
+            "last_seq": active.output.seq,
+            "truncated": active.output.truncated,
+        }
+        if not isinstance(result, str):
+            value["fault"] = result
+        self.reply(frame, value, fence=True)
         if not reusable:
             self.wire.finish()
 
-    def active_imports(self):
+    def active_imports(self) -> set[str]:
         """Only exclude defaults that the session has not rebound."""
         return {k for k, v in default_imports.items() if self.namespace.get(k) is v}
 
-    def configure(self, frame):
+    def configure(self, frame: _types.RuntimeSessionConfigure) -> None:
         revision = frame["revision"]
         if revision <= self.revision:
             self.reject(frame, "revision", "Configure revisions must increase.")
@@ -1038,7 +1143,11 @@ class Peer:
         self.revision = revision
         self.reply(frame, {})
 
-    def transfer(self, frame):
+    def transfer(
+        self,
+        frame: _types.RuntimeSessionCapture | _types.RuntimeSessionRestore,
+        stream: InputStream | None,
+    ) -> None:
         restore = frame["op"] == "restore"
         if not self.revision or restore and not self.fresh:
             self.reject(
@@ -1048,11 +1157,12 @@ class Peer:
             )
             return
         try:
-            if restore:
+            if frame["op"] == "restore":
                 self.fresh = False
                 if frame["codec"] != CODEC:
                     raise ValueError("The state codec does not match this peer.")
-                data = frame["_input"].verified()
+                assert stream is not None  # The reader opened it for the seal.
+                data = stream.verified()
                 values, definitions = state.restore(data, self.injected)
                 # A saved declaration may intentionally shadow a default import.
                 for name in self.active_imports().intersection(dict(definitions)):
@@ -1064,7 +1174,7 @@ class Peer:
                 self.restored = True
                 self.reply(frame, {})
             else:
-                omissions = []
+                omissions: list[state.Omission] = []
                 sink = frame["sink"]
                 chunks = state.capture(
                     self.namespace,
@@ -1081,52 +1191,57 @@ class Peer:
             if restore:
                 self.wire.finish()
 
-    def run(self):
+    def greet(self, frame: _types.RuntimeSessionHello) -> None:
+        """Agree on the features and on the lower one of each limit."""
+        self.reuse_tools = "reuse-tools" in frame["features"]
+        own = by_key(PEER_LIMITS)
+        agreed = {
+            key: min(offer, own[key]) for key, offer in by_key(frame["limits"]).items()
+        }
+        # validate() checked that the offer has each key and no other.
+        self.wire.limits = agreed  # pyright: ignore[reportAttributeAccessIssue]
+        value: _types.RuntimeSessionHelloReplyValue = {
+            "protocol_version": 2,
+            "role": "session",
+            "features": ["reuse-tools"] if self.reuse_tools else [],
+            "codec": CODEC,
+            "limits": self.wire.limits,
+        }
+        self.reply(frame, value)
+        self.hello = True
+
+    def run(self) -> None:
         self.wire.start()
         ready = False
         while True:
-            frame = self.wire.get()
-            op = frame.get("op")
+            frame, stream = self.wire.get()
+            if "op" not in frame:
+                EXIT(1)
             if not self.hello:
-                if op != "hello":
+                if frame["op"] != "hello":
                     EXIT(1)
-                self.reuse_tools = "reuse-tools" in frame["features"]
-                self.wire.limits = {
-                    key: min(offer, PEER_LIMITS[key])
-                    for key, offer in frame["limits"].items()
-                }
-                self.reply(
-                    frame,
-                    {
-                        "protocol_version": 2,
-                        "role": "session",
-                        "features": ["reuse-tools"] if self.reuse_tools else [],
-                        "codec": CODEC,
-                        "limits": self.wire.limits,
-                    },
-                )
-                self.hello = True
-                del frame
+                self.greet(frame)
+                del frame, stream
                 continue
-            if op == "shutdown":
+            if frame["op"] == "shutdown":
                 self.reply(frame, {})
                 self.wire.finish()
             if not ready:
                 load_language()
                 self.sync_interrupt = evaluation.SyncInterrupt(self.namespace)
                 ready = True
-            if op == "configure":
+            if frame["op"] == "configure":
                 self.configure(frame)
-            elif op == "eval":
-                self.evaluate(frame)
-            elif op in ("capture", "restore"):
-                self.transfer(frame)
+            elif frame["op"] == "eval":
+                self.evaluate(frame, stream)
+            elif frame["op"] == "capture" or frame["op"] == "restore":
+                self.transfer(frame, stream)
             else:
                 EXIT(1)
-            del frame
+            del frame, stream
 
 
-def main():
+def main() -> None:
     if (
         sys.implementation.name != "cpython"
         or sys.version_info < (3, 12)

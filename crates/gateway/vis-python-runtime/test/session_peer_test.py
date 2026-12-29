@@ -253,7 +253,7 @@ assert loop_type() is before, loop_type()
             def read(self, size):
                 data = super().read(size)
                 if size and not data:
-                    stream = weakref.ref(wire.get(wait=False)["_input"])
+                    stream = weakref.ref(wire.poll()[1])
                     gc.collect()
                     self.released = stream() is None
                 return data
@@ -415,12 +415,12 @@ assert loop_type() is before, loop_type()
                     raise StopIteration
                 frame = Frame(op="restore")
                 self.previous = weakref.ref(frame)
-                return frame
+                return frame, None
 
         wire = Wire()
         peer = self.peer.Peer(wire, None)
         peer.hello = True
-        peer.transfer = lambda frame: None
+        peer.transfer = lambda frame, stream: None
         with self.assertRaises(StopIteration):
             peer.run()
         self.assertTrue(wire.released)
@@ -2044,7 +2044,8 @@ print(a.stdout, b.stdout)
         def start(task):
             call = host.read()
             self.assertEqual(call.get("tool"), SHELL, call)
-            host.send({"id": call["id"], "value": {"id": task}})
+            value = {"id": task, "snapshot": {"status": "running"}}
+            host.send({"id": call["id"], "value": value})
 
         def wait(ids, *, steered=False, finished=None):
             call = host.read()

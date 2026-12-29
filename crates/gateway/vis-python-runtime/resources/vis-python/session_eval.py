@@ -1,5 +1,7 @@
 """Native top-level await and print-first output for one eval."""
 
+from __future__ import annotations
+
 import ast
 import builtins
 import contextlib
@@ -23,12 +25,42 @@ from pathlib import Path
 from session_platform import WakeupPipe
 from session_state import DECLARATIONS, TRACKED, declaration
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Callable, Container, Iterable, Iterator, Mapping
+    from types import CodeType, FrameType
+    from typing import Literal, Protocol, TypeAlias
 
-def _load_asyncio():
+    from blockether.vis import _types_generated as _types
+    from session_contract import GuestValue, Namespace
+    from session_state import Declaration
+
+    Kind: TypeAlias = Literal["import", "function"]
+    Limits: TypeAlias = _types.RuntimeSessionLimits
+    OutputStream: TypeAlias = Literal["stdout", "stderr"]
+    Span: TypeAlias = _types.RuntimeSessionSpan
+    OutsideCode: TypeAlias = _types.RuntimeOutsideCode
+    Program: TypeAlias = tuple[CodeType, ast.Module, str]
+    """The block that runs: its code, its tree and its source."""
+    DeclaredName: TypeAlias = (
+        tuple[Literal["import"], str, str, Callable[[object], bool]]
+        | tuple[Literal["function"], str, str, int]
+    )
+    """The kind, the name and the source of a declaration, then its check or its line."""
+    Tracked: TypeAlias = dict[str, tuple[Kind, str, Callable[[], object]]]
+    """The declarations that a checkpoint keeps, by name: kind, source and live value."""
+
+    class Active(Protocol):
+        """The eval that runs."""
+
+        program: Program | None
+
+
+def _load_asyncio() -> types.ModuleType:
     if os.name == "nt":
         # CPython opens a TCP socket as soon as _overlapped is imported.
         # LPAC denies that probe. Asyncio's scheduler does not use this module.
-        def unavailable(name):
+        def unavailable(name: str) -> None:
             if name.startswith("__"):
                 raise AttributeError(name)
             raise NotImplementedError("Overlapped I/O is unavailable in Vis sessions.")
@@ -46,7 +78,7 @@ if os.name == "nt":
     from asyncio import windows_events
 
     class WakeupEvent(threading.Event):
-        def select(self, timeout=None):
+        def select(self, timeout: float | None = None) -> tuple[()]:
             self.wait(timeout)
             # Callbacks already enqueued will run in this iteration. A later
             # callback sets the event again before the next select.
@@ -54,17 +86,17 @@ if os.name == "nt":
             return ()
 
     class Loop(asyncio.BaseEventLoop):
-        def __init__(self):
+        def __init__(self) -> None:
             super().__init__()
             self._selector = WakeupEvent()
 
-        def _write_to_self(self):
+        def _write_to_self(self) -> None:
             self._selector.set()
 
-        def _process_events(self, _events):
+        def _process_events(self, _events: object) -> None:
             pass
 
-    def install_loop():
+    def install_loop() -> None:
         """Make asyncio.run() use the session scheduler. Only a session process calls it."""
         if hasattr(windows_events, "_WindowsSelectorEventLoopPolicy"):
             policy = windows_events._WindowsSelectorEventLoopPolicy
@@ -80,7 +112,7 @@ else:
     class Loop(asyncio.SelectorEventLoop):
         # Use a pipe in place of the selector loop's socketpair. The jail can
         # deny creation of all sockets.
-        def _make_self_pipe(self):
+        def _make_self_pipe(self) -> None:
             rd, wr = os.pipe()
             os.set_blocking(rd, False)
             os.set_blocking(wr, False)
@@ -89,7 +121,7 @@ else:
             self._internal_fds += 1
             self._add_reader(rd, self._read_from_self)
 
-    def install_loop():
+    def install_loop() -> None:
         """Keep the default loop: outside Windows, asyncio.run() needs no change."""
 
 
@@ -98,7 +130,7 @@ class SyncInterrupt:
     # when the event loop cannot run. Native stalls still need host teardown.
     TOOL = 4
 
-    def __init__(self, namespace):
+    def __init__(self, namespace: Namespace) -> None:
         self.namespace = namespace
         self.owner = threading.get_ident()
         self.armed = False
@@ -107,15 +139,15 @@ class SyncInterrupt:
             self.TOOL, sys.monitoring.events.JUMP, self.jump
         )
 
-    def arm(self):
+    def arm(self) -> None:
         self.armed = True
         sys.monitoring.set_events(self.TOOL, sys.monitoring.events.JUMP)
 
-    def disarm(self):
+    def disarm(self) -> None:
         self.armed = False
         sys.monitoring.set_events(self.TOOL, 0)
 
-    def jump(self, _code, offset, target):
+    def jump(self, _code: CodeType, offset: int, target: int) -> None:
         if (
             self.armed
             and target <= offset
@@ -126,14 +158,14 @@ class SyncInterrupt:
             raise asyncio.CancelledError
 
 
-def text_prefix(text, limit):
+def text_prefix(text: str, limit: int) -> str:
     # Slice before encoding so large guest writes do not allocate another copy.
     raw = text[:limit].encode("utf-8", "replace")
     return raw[:limit].decode("utf-8", "ignore")
 
 
 class Output:
-    def __init__(self, ident, limits, send):
+    def __init__(self, ident: int, limits: Limits, send: Callable[..., bool]) -> None:
         self.ident = ident
         self.limits = limits
         self.send = send
@@ -143,19 +175,19 @@ class Output:
         self.attached = True
         self.lock = threading.RLock()
         self.busy = False
-        self.deferred = deque()
-        self.pending = []
+        self.deferred: deque[tuple[OutputStream | None, str]] = deque()
+        self.pending: list[str] = []
         self.pending_bytes = 0
-        self.stream = None
+        self.stream: OutputStream = "stdout"
 
-    def _flush(self):
+    def _flush(self) -> None:
         if self.pending:
             text = "".join(self.pending)
             self.pending.clear()
             self.pending_bytes = 0
             self._write(self.stream, text)
 
-    def _submit(self, stream=None, text=None):
+    def _submit(self, stream: OutputStream | None = None, text: str = "") -> None:
         # A finalizer can print while we encode a frame. Only the outer
         # writer can advance its sequence number or flush pending bytes.
         if self.busy:
@@ -174,43 +206,44 @@ class Output:
         finally:
             self.busy = False
 
-    def flush(self, *, blocking=True):
+    def flush(self, *, blocking: bool = True) -> None:
         if self.lock.acquire(blocking):
             try:
                 self._submit()
             finally:
                 self.lock.release()
 
-    def detach(self):
+    def detach(self) -> None:
         with self.lock:
             self._submit()
             self.attached = False
 
-    def write(self, stream, text):
+    def write(self, stream: OutputStream, text: str) -> int:
         with self.lock:
             self._submit(stream, text)
             return len(text)
 
-    def _buffer(self, stream, text):
+    def _buffer(self, stream: OutputStream | None, text: str) -> None:
         if stream is None:
-            return self._flush()
+            self._flush()
+            return
         if not self.attached or self.truncated or not text:
-            return len(text)
+            return
         cap = self.limits["output_event_bytes"]
         if self.stream != stream or self.pending_bytes + len(text) >= cap:
             self._flush()
         if len(text) >= cap:
-            return self._write(stream, text)
+            self._write(stream, text)
+            return
         self.stream = stream
         self.pending.append(text)
         self.pending_bytes += len(text.encode("utf-8", "replace"))
         if self.pending_bytes >= cap:
             self._flush()
-        return len(text)
 
-    def _write(self, stream, text):
+    def _write(self, stream: OutputStream, text: str) -> None:
         if not self.attached or self.truncated:
-            return len(text)
+            return
         offset = 0
         while offset < len(text):
             size = min(
@@ -235,56 +268,65 @@ class Output:
             self.seq += 1
             self.bytes += len(chunk.encode())
         self.truncated |= offset < len(text)
-        return len(text)
 
 
 class Stream(io.TextIOBase):
     encoding = "utf-8"
     errors = "replace"
 
-    def __init__(self, output, name):
+    def __init__(self, output: Output, name: OutputStream) -> None:
         self.output = output
-        self.name = name
+        self.name: OutputStream = name
 
-    def write(self, text):
+    def write(self, text: str) -> int:
         if not isinstance(text, str):
             raise TypeError("Output must be text.")
         return self.output.write(self.name, str.__str__(text))
 
-    def flush(self):
+    def flush(self) -> None:
         self.output.flush()
 
-    def writable(self):
+    def writable(self) -> bool:
         return True
 
 
-def span(source, first, last, start, end, *, characters=False):
-    if not (first and last and 1 <= first <= last and start >= 0 and end >= 0):
+def width(line: str, column: int, characters: bool) -> int:
+    """The bytes of a line before a column, which counts characters or bytes."""
+    if characters:
+        return len(line[:column].encode())
+    return min(column, len(line.encode()))
+
+
+def span(
+    source: str,
+    first: int | None,
+    last: int | None,
+    start: int,
+    end: int | None,
+    *,
+    characters: bool = False,
+) -> Span | None:
+    if not (first and last and 1 <= first <= last and start >= 0):
+        return None
+    if end is None or end < 0:
         return None
     # Count CRLF widths, but not Unicode separators outside Python's grammar.
-    offsets = {}
-    cursor = byte_offset = 0
+    begin = cursor = byte_offset = 0
     breaks = re.finditer(r"\r\n|\r|\n", source)
     for number in range(1, last + 1):
         newline = next(breaks, None)
         line_end = newline.start() if newline else len(source)
         raw = source[cursor:line_end]
-        if number in (first, last):
-            for key, line, col in (("start", first, start), ("end", last, end)):
-                if line == number:
-                    size = (
-                        len(raw[:col].encode())
-                        if characters
-                        else min(col, len(raw.encode()))
-                    )
-                    offsets[key] = byte_offset + size
+        if number == first:
+            begin = byte_offset + width(raw, start, characters)
         if number == last:
-            offsets["end"] = max(offsets["start"], offsets["end"])
-            return offsets
+            stop = byte_offset + width(raw, end, characters)
+            return {"start": begin, "end": max(begin, stop)}
         if newline is None:
             return None
         byte_offset += len(raw.encode()) + len(newline.group())
         cursor = newline.end()
+    return None
 
 
 CONTINUATION = "unexpected character after line continuation character"
@@ -307,7 +349,7 @@ FOREIGN = tuple(
 INSTALLED = {"site-packages", "dist-packages"}
 
 
-def own_code(filename):
+def own_code(filename: str) -> bool:
     """True for an earlier block and for a file of the project."""
     if filename.startswith("<"):
         return filename.startswith(("<vis-eval-", "<vis-restore-"))
@@ -317,7 +359,7 @@ def own_code(filename):
     )
 
 
-def shown_path(filename):
+def shown_path(filename: str) -> str:
     """The path as the agent writes it: from the current directory when it is below it."""
     if not os.path.isabs(filename):
         return filename
@@ -327,7 +369,9 @@ def shown_path(filename):
     return path
 
 
-def outside_code(name, filename, line, first, last, text=""):
+def outside_code(
+    name: str, filename: str, line: int, first: int, last: int, text: str = ""
+) -> OutsideCode:
     """The failed line and its neighbours from `first` to `last`, as data for the host."""
     linecache.checkcache(filename)
     lines = linecache.getlines(filename)
@@ -336,22 +380,27 @@ def outside_code(name, filename, line, first, last, text=""):
         rows = lines[first - 1 : min(last, line + CONTEXT_LINES)]
     else:
         first, rows = line, [text]
-    code = {} if name == "<module>" else {"name": text_prefix(name, 1024)}
+    path = ""
     if filename.startswith("<vis-"):
         # The line numbers of an earlier block name nothing that the agent sees.
         rows = textwrap.dedent("".join(rows)).splitlines()
         first, line = 1, line - first + 1
     else:
-        code["path"] = text_prefix(shown_path(filename), 4096) or "<unknown>"
+        path = text_prefix(shown_path(filename), 4096) or "<unknown>"
     text = "\n".join(row.rstrip()[:MAX_LINE_CHARS] for row in rows)
-    return code | {
+    code: OutsideCode = {
         "text": text_prefix(text, 4096),
         "start_line": first,
         "line": line,
     }
+    if name != "<module>":
+        code["name"] = text_prefix(name, 1024)
+    if path:
+        code["path"] = path
+    return code
 
 
-def failed_outside(error, filename):
+def failed_outside(error: BaseException, filename: str) -> OutsideCode | None:
     """The code that failed outside this block, or None.
 
     The span names only the call in this block. A helper of an earlier block, a
@@ -383,7 +432,14 @@ def failed_outside(error, filename):
     return None
 
 
-def fault(error, source, filename, maximum, *, restored=False):
+def fault(
+    error: BaseException,
+    source: str,
+    filename: str,
+    maximum: int,
+    *,
+    restored: bool = False,
+) -> _types.RuntimeSessionFault:
     code = getattr(error, "code", None)
     if type(code) is not str or not code or text_prefix(code, 128) != code:
         code = "syntax" if isinstance(error, SyntaxError) else "python"
@@ -426,7 +482,10 @@ def fault(error, source, filename, maximum, *, restored=False):
                 .removeprefix("assert ")
             )
     message = f"{type(error).__name__}: {detail}"
-    result: dict = {"code": code, "message": text_prefix(message, maximum) or "Error"}
+    result: _types.RuntimeSessionFault = {
+        "code": code,
+        "message": text_prefix(message, maximum) or "Error",
+    }
     if outside := failed_outside(error, filename):
         result["outside"] = outside
     if loc is not None:
@@ -439,7 +498,7 @@ def fault(error, source, filename, maximum, *, restored=False):
     return result
 
 
-def remember_source(code, source):
+def remember_source(code: CodeType, source: str) -> None:
     """Keep a block inspectable while any of its code objects is live."""
     filename = code.co_filename
     lines = [line + "\n" for line in source.splitlines()]
@@ -447,7 +506,7 @@ def remember_source(code, source):
     linecache.cache[filename] = entry
     remaining = 0
 
-    def release():
+    def release() -> None:
         nonlocal remaining
         remaining -= 1
         if not remaining and linecache.cache.get(filename) is entry:
@@ -461,7 +520,7 @@ def remember_source(code, source):
         weakref.finalize(item, release)
 
 
-def literal_span(source, node, value):
+def literal_span(source: str, node: ast.expr, value: object) -> Span | None:
     """Only a verbatim, unprefixed string has a removable byte range."""
     if (
         not isinstance(node, ast.Constant)
@@ -485,7 +544,9 @@ def literal_span(source, node, value):
     return None
 
 
-def fold_span(program, caller, args):
+def fold_span(
+    program: Program | None, caller: FrameType | None, args: Mapping[str, object]
+) -> Span | None:
     """Match the executing instruction, never another call with the same text."""
     if program is None or caller is None:
         return None
@@ -525,7 +586,14 @@ def fold_span(program, caller, args):
     return None
 
 
-async def execute(source, filename, namespace, declared=None, *, active):
+async def execute(
+    source: str,
+    filename: str,
+    namespace: Namespace,
+    declared: Callable[[ast.Module, str], None] | None = None,
+    *,
+    active: Active,
+) -> None:
     tree = ast.parse(source, filename)
     code = compile(
         tree,
@@ -566,8 +634,8 @@ COMPOUND = tuple(
 )
 
 
-def _bodies(node):
-    bodies = []
+def _bodies(node: ast.stmt) -> list[ast.stmt]:
+    bodies: list[ast.stmt] = []
     for field in ("body", "orelse", "finalbody"):
         bodies.extend(getattr(node, field, None) or ())
     for handler in getattr(node, "handlers", None) or ():
@@ -577,7 +645,9 @@ def _bodies(node):
     return bodies
 
 
-def _imports(node):
+def _imports(
+    node: ast.Import | ast.ImportFrom,
+) -> Iterator[tuple[str, str, Callable[[object], bool]]]:
     if isinstance(node, ast.ImportFrom):
         if node.level:
             # A relative import needs the package this process may not be in.
@@ -612,7 +682,7 @@ def _imports(node):
         )
 
 
-def _declared(node, source):
+def _declared(node: Declaration, source: str) -> Iterator[DeclaredName]:
     """(kind, name, segment, expected) for each name `node` declares."""
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         for name, segment, expected in _imports(node):
@@ -627,7 +697,7 @@ def _declared(node, source):
         yield "function", node.name, segment, node.lineno
 
 
-def declarations(tree, source):
+def declarations(tree: ast.Module, source: str) -> Iterator[DeclaredName]:
     """The declarations `tree` holds, in source order, reading into compounds."""
     pending = list(reversed(tree.body))
     while pending:
@@ -638,7 +708,7 @@ def declarations(tree, source):
             pending.extend(reversed(_bodies(node)))
 
 
-def _hold(value):
+def _hold(value: GuestValue) -> Callable[[], object]:
     # A weak reference, so a helper the session drops is not kept alive by the
     # record of its own source. A builtin function cannot be weakly
     # referenced and is immutable, so the value itself is the answer.
@@ -648,14 +718,23 @@ def _hold(value):
         return lambda: value
 
 
-def _remember(tracked, kind, name, segment, value):
+def _remember(
+    tracked: Tracked, kind: Kind, name: str, segment: str, value: GuestValue
+) -> None:
     tracked.pop(name, None)
     tracked[name] = (kind, segment, _hold(value))
     while len(tracked) > TRACKED:
         tracked.pop(next(iter(tracked)))
 
 
-def record(namespace, tracked, tree, source, filename, reserved):
+def record(
+    namespace: Namespace,
+    tracked: Tracked,
+    tree: ast.Module,
+    source: str,
+    filename: str,
+    reserved: Container[str],
+) -> None:
     """Remember the declarations a block bound, and only those.
 
     A name that a later block rebinds to something else stops matching its
@@ -683,7 +762,12 @@ def record(namespace, tracked, tree, source, filename, reserved):
             _remember(tracked, kind, name, segment, value)
 
 
-def restore_definitions(namespace, definitions, reserved, tracked):
+def restore_definitions(
+    namespace: Namespace,
+    definitions: Iterable[tuple[str, str]],
+    reserved: Container[str],
+    tracked: Tracked,
+) -> dict[str, str]:
     """Re-create saved imports and helpers; answer `{name: reason}` for failures.
 
     One declaration runs per entry and nothing else: the block that defined it
@@ -691,7 +775,7 @@ def restore_definitions(namespace, definitions, reserved, tracked):
     name that already lives here, or that a tool now owns, is left alone, and a
     declaration that fails costs only its own name.
     """
-    lost = {}
+    lost: dict[str, str] = {}
     for number, (name, segment) in enumerate(definitions):
         if name in reserved or name in namespace:
             continue
@@ -701,7 +785,7 @@ def restore_definitions(namespace, definitions, reserved, tracked):
             if not declaration(name, segment):
                 raise ValueError("The state entry is not one declaration.")
             node = tree.body[0]
-            code = compile(tree, "<vis-restore-%d>" % number, "exec")
+            code = compile(tree, "<vis-restore-%d>" % number, "exec", dont_inherit=True)
             remember_source(code, segment)
             exec(code, namespace)
         except (Exception, SystemExit) as error:
@@ -718,7 +802,7 @@ def restore_definitions(namespace, definitions, reserved, tracked):
 
 
 @contextlib.contextmanager
-def redirect(output):
+def redirect(output: Output) -> Iterator[None]:
     with (
         contextlib.redirect_stdout(Stream(output, "stdout")),
         contextlib.redirect_stderr(Stream(output, "stderr")),
@@ -730,7 +814,7 @@ def redirect(output):
             builtins.print = original
 
 
-async def drain_tasks():
+async def drain_tasks() -> None:
     current = asyncio.current_task()
     detached = asyncio.all_tasks() - {current}
     while detached:

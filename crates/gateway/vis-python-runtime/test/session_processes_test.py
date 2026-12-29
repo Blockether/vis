@@ -73,7 +73,7 @@ class ProcessCommunicationTest(unittest.TestCase):
 
             def host(tool, args, sent=sent):
                 if tool == processes.SHELL:
-                    return {"id": "task"}
+                    return {"id": "task", "snapshot": {"status": "running"}}
                 if tool == processes.WAIT:
                     return {"finished": [{"snapshot": {"status": "exited", "exit": 0}}]}
                 opts = args["options"]
@@ -137,7 +137,7 @@ class ProcessCommunicationTest(unittest.TestCase):
     def test_timeout_keeps_partial_bytes_and_allows_retry(self):
         finished = {"status": "finished", "exit": 0, "stdout": "café!", "stderr": ""}
         replies = [
-            {"id": "task"},
+            {"id": "task", "snapshot": {"status": "running"}},
             {"finished": []},
             page_bytes("café".encode(), eof=False),
             page_bytes(b"", 5, eof=False),
@@ -172,8 +172,9 @@ class ProcessCommunicationTest(unittest.TestCase):
 class ShellTurnedOffTest(unittest.TestCase):
     def test_a_running_process_says_that_shell_commands_are_off(self):
         # The next revision can turn shell off while a variable holds a process.
+        started = {"id": "task", "snapshot": {"status": "running"}}
         for name in ("kill", "wait", "poll"):
-            with patch.object(processes, "_call", return_value={"id": "task"}):
+            with patch.object(processes, "_call", return_value=started):
                 process = processes.ShellPopen(["prog"])
             with (
                 self.subTest(call=name),

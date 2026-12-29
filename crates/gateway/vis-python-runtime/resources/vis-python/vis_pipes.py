@@ -1,9 +1,15 @@
 """Keep inherited worker pipes separate from guest standard I/O."""
 
+from __future__ import annotations
+
 import os
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from io import BufferedReader, BufferedWriter
 
-def control_pipes():
+
+def control_pipes() -> tuple[BufferedReader, BufferedWriter]:
     """Keep the protocol handles away from guest standard I/O."""
     reader = os.fdopen(os.dup(0), "rb")
     writer = os.fdopen(os.dup(1), "wb")

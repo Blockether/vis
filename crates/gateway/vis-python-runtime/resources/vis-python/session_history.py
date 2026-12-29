@@ -4,30 +4,40 @@
 Every object is a dict too, so `json.dumps` and key access still work.
 """
 
+from __future__ import annotations
+
 import json
+
+from session_contract import GuestDict, GuestList
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from typing import Any
+    from collections.abc import Awaitable, Callable
+    from typing import TypeAlias
 
-_read_text = None
+    from session_contract import GuestValue
+
+    ReadText: TypeAlias = Callable[[dict[str, GuestValue]], Awaitable[GuestValue]]
+
+_read_text: ReadText | None = None
 
 LINES = 20
 WIDTH = 200
 
 
-def install(read_text):
+def install(read_text: ReadText | None) -> None:
     """Route Text.read() to the session; None turns it off."""
     global _read_text
     _read_text = read_text
 
 
-async def _whole(ref, session_id=None):
+async def _whole(ref: GuestValue, session_id: str | None = None) -> str:
     if _read_text is None:
         raise RuntimeError(
             "read_session texts can be read only inside a session block."
         )
-    parts, start = [], 0
+    parts: list[str] = []
+    start = 0
     while True:
         args = {"ref": ref, "from": start}
         if session_id:
@@ -39,16 +49,16 @@ async def _whole(ref, session_id=None):
         start = part["next"]
 
 
-def _cut(text, width):
+def _cut(text: object, width: int) -> str:
     text = " ".join(str(text).split())
     return text if len(text) <= width else text[: width - 1] + "…"
 
 
-def _clip(line):
+def _clip(line: str) -> str:
     return line if len(line) <= WIDTH else line[: WIDTH - 1] + "…"
 
 
-def _size(chars):
+def _size(chars: int) -> str:
     if chars >= 1_000_000:
         return f"{chars / 1_000_000:.1f}M"
     if chars >= 1000:
@@ -56,10 +66,10 @@ def _size(chars):
     return str(chars)
 
 
-class Node(dict):
+class Node(GuestDict):
     """A dict whose keys also read as attributes."""
 
-    def __getattr__(self, key):
+    def __getattr__(self, key: str) -> GuestValue:
         try:
             return self[key]
         except KeyError:
@@ -70,22 +80,22 @@ class Text(Node):
     """A long text: `chars`, `preview`, and `await text.read()` for all of it."""
 
     # The session the handle belongs to; the reply names it once, not each ref.
-    session_id = None
+    session_id: str | None = None
 
-    async def read(self):
+    async def read(self) -> str:
         return await _whole(self["ref"], self.session_id)
 
-    def __str__(self):
+    def __str__(self) -> str:
         more = "…" if self.get("chars", 0) > len(self.get("preview", "")) else ""
         return f'Text({self.get("chars", 0)} chars: "{_cut(self.get("preview", ""), 120)}{more}")'
 
     __repr__ = __str__
 
-    def __bool__(self):
+    def __bool__(self) -> bool:
         return True
 
 
-def _preview(text, width=40):
+def _preview(text: object, width: int = 40) -> str:
     return f'"{_cut(text.get("preview", ""), width)}"' if isinstance(text, dict) else ""
 
 
@@ -98,14 +108,14 @@ class Iteration(Node):
 
 
 class Turn(Node):
-    def __getattr__(self, key):
+    def __getattr__(self, key: str) -> GuestValue:
         if key == "iterations" and key not in self:
             raise AttributeError(
                 f"This index has no blocks. Use read_session(turn={self.get('position')})."
             )
         return super().__getattr__(key)
 
-    def line(self):
+    def line(self) -> str:
         its = self.get("iteration_count", len(self.get("iterations") or []))
         blocks = self.get("block_count") or 0
         failed = self.get("failed_block_count") or 0
@@ -117,7 +127,7 @@ class Turn(Node):
             head += f"  ✗ {_preview(self['error'])}"
         return _clip(head)
 
-    def detail(self):
+    def detail(self) -> str:
         if "iterations" not in self:
             return f"{self.line()}\nBlocks: read_session(turn={self.get('position')})"
         its = self.get("iterations") or []
@@ -177,7 +187,7 @@ class Turn(Node):
 class Session(Node):
     """The index of one session: its facts and `turns`."""
 
-    def __str__(self):
+    def __str__(self) -> str:
         facts = [
             f'session {str(self.get("id", ""))[:8]} "{_cut(self.get("title") or "", 40)}"'
         ]
@@ -208,18 +218,18 @@ class Match(Node):
     pass
 
 
-class Matches(list):
+class Matches(GuestList):
     """Search matches: a list of Match, with words, matched_words, turns_scanned and count."""
 
-    turns_scanned: "int | None"
+    turns_scanned: int | None
 
-    def __init__(self, value):
+    def __init__(self, value: dict[str, GuestValue]) -> None:
         sid = value.get("session_id")
         super().__init__(_wrap(m, Match, sid) for m in value.get("matches") or [])
         for key in ("words", "matched_words", "turns_scanned", "count"):
             setattr(self, key, value.get(key))
 
-    def __str__(self):
+    def __str__(self) -> str:
         head = f"{self.count} matches · {self.turns_scanned} turns scanned"
         rows = []
         for m in self[: LINES - 2]:
@@ -243,7 +253,9 @@ class Matches(list):
 _KINDS = {"turns": Turn, "iterations": Iteration, "blocks": Block}
 
 
-def _wrap(value, kind=Node, session_id=None) -> "Any":
+def _wrap(
+    value: GuestValue, kind: type[Node] = Node, session_id: str | None = None
+) -> GuestValue:
     if isinstance(value, list):
         return [_wrap(item, kind, session_id) for item in value]
     if not isinstance(value, dict):
@@ -260,7 +272,7 @@ def _wrap(value, kind=Node, session_id=None) -> "Any":
     )
 
 
-def convert(value):
+def convert(value: GuestValue) -> GuestValue:
     """The Python object of one read_session reply."""
     if isinstance(value, dict) and "matches" in value:
         return Matches(value)
@@ -274,7 +286,7 @@ def convert(value):
     return _wrap(value)
 
 
-async def read(reply):
+async def read(reply: Awaitable[GuestValue]) -> GuestValue:
     """Await one read_session reply; a reply too large for one result comes by parts."""
     value = await reply
     if isinstance(value, dict) and set(value) == {"$reply"}:

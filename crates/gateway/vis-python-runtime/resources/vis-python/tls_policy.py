@@ -9,13 +9,19 @@ using another TLS implementation and external processes are unaffected.
 The session worker calls configure() before guest code makes contexts.
 """
 
+from __future__ import annotations
+
 import os
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    import ssl
+
 #: The stdlib property, kept from the first change. None: `ssl` has its own.
-_strict_flags: "property | None" = None
+_strict_flags: property | None = None
 
 
-def _lenient_flags(context, value):
+def _lenient_flags(context: ssl.SSLContext, value: int) -> None:
     import ssl
 
     # configure() keeps the property before it installs this setter.
@@ -24,7 +30,7 @@ def _lenient_flags(context, value):
     )
 
 
-def configure(strict):
+def configure(strict: bool) -> None:
     """Apply the policy: True restores stdlib flags, False clears only STRICT.
 
     Existing contexts keep their flags. Contexts that receive flags later use the policy.
@@ -46,7 +52,7 @@ def configure(strict):
     ssl.SSLContext.verify_flags = flags  # pyright: ignore[reportAttributeAccessIssue]
 
 
-def _configure():
+def _configure() -> None:
     strict = os.environ.get("VIS_PYTHON_TLS_STRICT", "true")
     if strict not in ("true", "false"):
         raise ValueError("VIS_PYTHON_TLS_STRICT must be true or false")

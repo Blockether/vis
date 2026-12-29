@@ -1,5 +1,7 @@
 """Keep shipped bytecode optional for the package's Python imports."""
 
+from __future__ import annotations
+
 import os
 import sys
 from importlib.machinery import (
@@ -12,9 +14,16 @@ from importlib.machinery import (
     SourcelessFileLoader,
 )
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from importlib.abc import PathEntryFinder
+    from types import CodeType
+
+    from _typeshed import StrPath
+
 
 class _PackageSourceLoader(SourceFileLoader):
-    def get_code(self, fullname):
+    def get_code(self, fullname: str) -> CodeType | None:
         try:
             return super().get_code(fullname)
         except (EOFError, ImportError, TypeError, ValueError):
@@ -23,7 +32,7 @@ class _PackageSourceLoader(SourceFileLoader):
             return self.source_to_code(self.get_data(self.path), self.path)
 
 
-def install(guest, sdk=None):
+def install(guest: StrPath, sdk: StrPath | None = None) -> None:
     """Use the fallback only for the bundled guest sources and SDK."""
     guest_path = os.fspath(guest)
     guest = os.path.normcase(os.path.abspath(guest_path))
@@ -34,7 +43,7 @@ def install(guest, sdk=None):
         (SourcelessFileLoader, BYTECODE_SUFFIXES),
     )
 
-    def hook(path):
+    def hook(path: str) -> PathEntryFinder:
         root = os.path.normcase(os.path.abspath(path))
         if root == guest or sdk and (root == sdk or root.startswith(sdk + os.sep)):
             return finder(path)
