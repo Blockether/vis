@@ -1,7 +1,11 @@
 //! JSON that the contract leaves open, and the readers of the generated unions.
 
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, value::MapDeserializer},
+};
 use serde_json::{Map, Value};
+use std::{cell::Cell, iter};
 
 /// Any JSON. Only a place that the contract leaves open has this type.
 pub type Any = Value;
@@ -66,26 +70,35 @@ pub fn fitting_rows<'de, T: DeserializeOwned, D: Deserializer<'de>>(
     Ok(fitting.filter_map(Result::ok).collect())
 }
 
-/// The value of `fields`, without the fields that alone do not fit. `None` when a needed one
-/// does not.
-pub(crate) fn fitting<T: DeserializeOwned>(
-    fields: Map<String, Value>,
-    needed: &[&str],
-) -> Option<T> {
-    // One read is enough when an older shape was all that did not fit.
-    if let Ok(whole) = T::deserialize(&fields) {
-        return Some(whole);
-    }
-    let (mut kept, others): (Map<_, _>, Map<_, _>) = fields
-        .into_iter()
-        .partition(|(key, _)| needed.contains(&key.as_str()));
-    let fits = |fields: &Map<String, Value>| T::deserialize(fields).ok();
-    fits(&kept)?;
-    for (key, value) in others {
-        kept.insert(key.clone(), value);
-        if fits(&kept).is_none() {
-            kept.remove(&key);
+/// The value of `fields`. A field that does not fit counts as absent, so a needed one gives `None`.
+pub(crate) fn fitting<T: DeserializeOwned>(fields: &Object) -> Option<T> {
+    let mut odd = Vec::new();
+    loop {
+        let at = Cell::new(None);
+        let known = fields.iter().filter(|(key, _)| !odd.contains(key));
+        let known = known.map(|(key, value)| {
+            at.set(Some(key));
+            (key.as_str(), value)
+        });
+        // An error after the last field is not about its value.
+        let end = iter::from_fn(|| {
+            at.set(None);
+            None
+        });
+        let read = T::deserialize(MapDeserializer::<_, serde_json::Error>::new(
+            known.chain(end),
+        ));
+        match read {
+            Ok(value) => return Some(value),
+            Err(_) => odd.push(at.get()?),
         }
     }
-    fits(&kept)
+}
+
+/// Move the list `name` out of a stored object, which keeps an empty one.
+pub(crate) fn take_rows(fields: &mut Object, name: &str) -> Option<Vec<Value>> {
+    match fields.insert(name.to_owned(), Value::Array(Vec::new())) {
+        Some(Value::Array(rows)) => Some(rows),
+        _ => None,
+    }
 }

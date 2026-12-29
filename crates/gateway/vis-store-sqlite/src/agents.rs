@@ -3,7 +3,7 @@ use crate::sql;
 use crate::types::*;
 use crate::{Result, SqliteStore, new_id, now_ms, one, rows};
 use rusqlite::{Connection, params, types::ValueRef};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use vis_contract::{
     agents::{
@@ -618,7 +618,7 @@ const STEPS_OF_TURN: Select<TimelineStep> = select!(
 
 /// A publication without an entry is left out.
 fn published(cells: &mut Cells<'_>) -> rusqlite::Result<Vec<Published>> {
-    let entries = cells.rows_or(|entry| serde_json::from_value(entry).ok())?;
+    let entries = cells.rows_or(|entry| Published::deserialize(entry).ok())?;
     Ok(entries.unwrap_or_default())
 }
 

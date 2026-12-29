@@ -3,6 +3,8 @@
 
 include!("view_gen.rs");
 
+use crate::open::{fitting, take_rows};
+
 impl LiveView {
     /// Reads a stored view. A field that does not fit is left out, but not one that each view has.
     /// The nodes move, so no tree is copied.
@@ -11,25 +13,11 @@ impl LiveView {
         let serde_json::Value::Object(mut fields) = row else {
             return None;
         };
-        let nodes = fields.insert("nodes".to_owned(), serde_json::Value::Array(Vec::new()));
-        let Some(serde_json::Value::Array(nodes)) = nodes else {
-            return None;
-        };
-        let view = <Self as serde::Deserialize>::deserialize(&fields).ok();
-        let mut view = view.or_else(|| {
-            let needed = [
-                "id",
-                "title",
-                "channel_ids",
-                "nodes",
-                "timeout_ms",
-                "seq",
-                "created_at",
-            ];
-            crate::open::fitting(fields, &needed)
-        })?;
-        view.nodes = nodes;
-        Some(view)
+        let nodes = take_rows(&mut fields, "nodes")?;
+        Some(Self {
+            nodes,
+            ..fitting(&fields)?
+        })
     }
 
     /// The JSON of the view. The nodes move, so no tree is copied.
@@ -64,20 +52,97 @@ impl<'a> From<&'a LiveView> for LiveViewSummary<'a> {
     }
 }
 
+/// The keys of an app that its summary has, in the order of `LiveView`.
+#[derive(serde::Serialize)]
+struct Head<'a> {
+    id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner: Option<&'a LiveOwner>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_id: Option<&'a str>,
+    title: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<&'a crate::open::Object>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_id: Option<&'a crate::ids::SessionId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    placement: Option<Placement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extension: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    surfaces: Option<&'a AppSurfaces>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon: Option<AppIcon>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings_key: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<AppScope>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_persistent: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_stale: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_reconnectable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_archived: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_closed: Option<bool>,
+    channel_ids: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shortcuts: Option<&'a [Shortcut]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    header: Option<&'a [String]>,
+    timeout_ms: u64,
+    seq: u64,
+    created_at: u64,
+    is_summary: bool,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    drafts: &'a [DraftEntry],
+}
+
 impl serde::Serialize for LiveViewSummary<'_> {
     fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
-        let mut view = serde_json::to_value(self.view).map_err(serde::ser::Error::custom)?;
-        if let Some(fields) = view.as_object_mut() {
-            for body in ["nodes", "log", "submissions", "agent_note"] {
-                fields.remove(body);
-            }
-            fields.insert("is_summary".into(), true.into());
-            if !self.drafts.is_empty() {
-                let drafts: Vec<_> = self.drafts.iter().take(SUMMARY_DRAFTS).collect();
-                fields.insert("drafts".into(), serde_json::json!(drafts));
-            }
-        }
-        view.serialize(out)
+        let view = self.view;
+        let head = Head {
+            id: &view.id,
+            owner: view.owner.as_ref(),
+            task_id: view.task_id.as_deref(),
+            title: &view.title,
+            description: view.description.as_deref(),
+            state: view.state.as_ref(),
+            source: view.source.as_deref(),
+            session_id: view.session_id.as_ref(),
+            placement: view.placement,
+            key: view.key.as_deref(),
+            extension: view.extension.as_deref(),
+            surfaces: view.surfaces.as_ref(),
+            icon: view.icon,
+            settings_name: view.settings_name.as_deref(),
+            settings_key: view.settings_key.as_deref(),
+            scope: view.scope,
+            is_persistent: view.is_persistent,
+            is_stale: view.is_stale,
+            is_reconnectable: view.is_reconnectable,
+            is_archived: view.is_archived,
+            is_closed: view.is_closed,
+            channel_ids: &view.channel_ids,
+            shortcuts: view.shortcuts.as_deref(),
+            header: view.header.as_deref(),
+            timeout_ms: view.timeout_ms,
+            seq: view.seq,
+            created_at: view.created_at,
+            is_summary: true,
+            drafts: self.drafts.get(..SUMMARY_DRAFTS).unwrap_or(&self.drafts),
+        };
+        head.serialize(out)
     }
 }
 

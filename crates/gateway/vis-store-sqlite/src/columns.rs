@@ -98,13 +98,11 @@ impl<'r> Cells<'r> {
     /// The same for a list whose rows `older` reads one by one. Another value is no list.
     pub(crate) fn rows_or<T: DeserializeOwned>(
         &mut self,
-        older: fn(Value) -> Option<T>,
+        older: fn(&Value) -> Option<T>,
     ) -> rusqlite::Result<Option<Vec<T>>> {
         self.json_or(|rows| {
-            let Value::Array(rows) = rows else {
-                return None;
-            };
-            Some(rows.into_iter().filter_map(older).collect())
+            let rows = rows.as_array()?;
+            Some(rows.iter().filter_map(older).collect())
         })
     }
 

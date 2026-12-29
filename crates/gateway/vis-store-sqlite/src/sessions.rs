@@ -130,7 +130,7 @@ const SET_TITLE: &str = text!(
 
 /// The goal of a session row. A row of an older gateway can hold one that no client can read.
 fn goal(cells: &mut Cells<'_>) -> rusqlite::Result<Option<SessionGoal>> {
-    cells.json_or(SessionGoal::read)
+    cells.json_or(|goal| SessionGoal::read(&goal))
 }
 
 /// An origin that this gateway does not know is absent.

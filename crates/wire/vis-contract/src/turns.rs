@@ -4,7 +4,6 @@
 include!("turns_gen.rs");
 
 use crate::{event::TurnFile, foreign, open::fitting};
-use serde_json::Value;
 use std::borrow::Cow;
 
 /// What the cancel of a turn answers: `turn_cancel` in `gateway.json`. It is written by hand,
@@ -64,18 +63,46 @@ pub struct RequestFile {
 /// A client writes the row. A field that does not fit counts as absent, and another key is dropped.
 impl<'de> serde::Deserialize<'de> for RequestFile {
     fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        let mut fields = crate::open::Object::deserialize(from)?;
-        let mut text = |key| match fields.remove(key) {
-            Some(Value::String(text)) => Some(text),
-            _ => None,
-        };
-        let (base64, upload_id) = (text("base64"), text("upload_id"));
-        let audience = fields.remove("audience");
+        #[derive(Default, serde::Deserialize)]
+        #[serde(default)]
+        struct Row<'a> {
+            #[serde(borrow, deserialize_with = "foreign::word")]
+            filename: Option<Cow<'a, str>>,
+            #[serde(borrow, deserialize_with = "foreign::word")]
+            media_type: Option<Cow<'a, str>>,
+            #[serde(borrow, deserialize_with = "foreign::word")]
+            reference: Option<Cow<'a, str>>,
+            #[serde(borrow, deserialize_with = "foreign::word")]
+            kind: Option<Cow<'a, str>>,
+            #[serde(deserialize_with = "foreign::count")]
+            size: Option<u64>,
+            #[serde(deserialize_with = "foreign::flag")]
+            native_input: Option<bool>,
+            #[serde(deserialize_with = "crate::open::or_default")]
+            origin: Option<AttachmentOrigin>,
+            #[serde(borrow, deserialize_with = "foreign::word")]
+            base64: Option<Cow<'a, str>>,
+            #[serde(borrow, deserialize_with = "foreign::word")]
+            audience: Option<Cow<'a, str>>,
+            #[serde(borrow, deserialize_with = "foreign::word")]
+            upload_id: Option<Cow<'a, str>>,
+        }
+        let row: Option<Row<'_>> = foreign::maybe(from)?;
+        let row = row.ok_or_else(|| serde::de::Error::custom("a file must be an object"))?;
+        let audience = row.audience.as_deref();
         Ok(Self {
-            file: fitting(fields, &[]).unwrap_or_default(),
-            base64,
-            audience: audience.and_then(|word| serde_json::from_value(word).ok()),
-            upload_id,
+            file: TurnFile {
+                filename: row.filename.map(Cow::into_owned),
+                media_type: row.media_type.map(Cow::into_owned),
+                reference: row.reference.map(Cow::into_owned),
+                kind: row.kind.map(Cow::into_owned),
+                size: row.size,
+                native_input: row.native_input,
+                origin: row.origin,
+            },
+            base64: row.base64.map(Cow::into_owned),
+            audience: audience.and_then(AttachmentAudience::from_wire),
+            upload_id: row.upload_id.map(Cow::into_owned),
         })
     }
 }
@@ -89,7 +116,7 @@ pub fn features<'de, D: serde::Deserializer<'de>>(
     from: D,
 ) -> Result<Option<TurnFeatures>, D::Error> {
     let fields: Option<crate::open::Object> = serde::Deserialize::deserialize(from)?;
-    Ok(fields.map(|fields| fitting(fields, &[]).unwrap_or_default()))
+    Ok(fields.map(|fields| fitting(&fields).unwrap_or_default()))
 }
 
 impl TurnFeatures {

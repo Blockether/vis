@@ -3,7 +3,10 @@
 
 include!("steps_gen.rs");
 
-use crate::{event::StepTextField, open::fitting};
+use crate::{
+    event::StepTextField,
+    open::{fitting, take_rows},
+};
 use serde_json::Value;
 
 /// One file of a session with the turn that made it: `session_artifact_row` in `gateway.json`.
@@ -128,39 +131,26 @@ impl Step {
         let Value::Object(mut fields) = value else {
             return None;
         };
-        let blocks = match fields.remove("blocks") {
-            Some(Value::Array(blocks)) => blocks,
-            _ => Vec::new(),
-        };
-        fields.insert("blocks".into(), Value::Array(Vec::new()));
-        let mut step: Self = fitting(fields, &["id", "position", "revision", "status", "blocks"])?;
-        step.blocks = blocks.into_iter().filter_map(StepBlock::read).collect();
-        Some(step)
+        let blocks = take_rows(&mut fields, "blocks").unwrap_or_default();
+        Some(Self {
+            blocks: blocks.iter().filter_map(StepBlock::read).collect(),
+            ..fitting(&fields)?
+        })
     }
 }
 
 impl StepBlock {
     /// Read a block that an older gateway stored, as `Step::read`.
-    #[must_use]
-    pub fn read(value: Value) -> Option<Self> {
-        if let Ok(block) = <Self as serde::Deserialize>::deserialize(&value) {
-            return Some(block);
-        }
-        let Value::Object(fields) = value else {
-            return None;
-        };
-        fitting(fields, &["id", "index", "status"])
+    fn read(value: &Value) -> Option<Self> {
+        fitting(value.as_object()?)
     }
 }
 
 impl StepUserInput {
     /// Read a message that an older gateway stored, as `Step::read`.
     #[must_use]
-    pub fn read(value: Value) -> Option<Self> {
-        let Value::Object(fields) = value else {
-            return None;
-        };
-        fitting(fields, &["queued_turn_id", "request"])
+    pub fn read(value: &Value) -> Option<Self> {
+        fitting(value.as_object()?)
     }
 }
 
@@ -223,7 +213,7 @@ impl StepRecord {
                     call.as_object_mut()?
                         .entry("status")
                         .or_insert_with(|| StepStatus::Cancelled.wire().into());
-                    StepBlock::read(call)
+                    StepBlock::read(&call)
                 })
                 .collect(),
         })

@@ -344,7 +344,7 @@ mod tests {
                 };
                 for (forms, prose, input) in [
                     (vec![], Some("Only text."), None),
-                    (vec![form], None, Some(vec![StepUserInput::read(row("a")).unwrap()])),
+                    (vec![form], None, Some(vec![StepUserInput::read(&row("a")).unwrap()])),
                     (vec![], Some("The answer."), None),
                 ] {
                     db.iteration_append(&db::NewIteration {

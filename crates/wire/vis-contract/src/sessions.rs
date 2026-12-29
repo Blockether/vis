@@ -72,22 +72,7 @@ impl GoalStatus {
 impl SessionGoal {
     /// Read a goal that an older gateway stored, as `Step::read`.
     #[must_use]
-    pub fn read(value: Value) -> Option<Self> {
-        let Value::Object(fields) = value else {
-            return None;
-        };
-        let needed = [
-            "id",
-            "objective",
-            "status",
-            "tokens_used",
-            "time_used_ms",
-            "revision",
-            "version",
-            "created_at",
-            "updated_at",
-            "iterations_used",
-        ];
-        fitting(fields, &needed)
+    pub fn read(value: &Value) -> Option<Self> {
+        fitting(value.as_object()?)
     }
 }

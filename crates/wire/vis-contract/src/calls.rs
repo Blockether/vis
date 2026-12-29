@@ -1,9 +1,9 @@
 //! A tool call as the store keeps it with its model call.
 
-use crate::{activity::Projection, open, runtime::BlockKind, steps::FaultDetail};
+use crate::{activity::Projection, foreign, open, runtime::BlockKind, steps::FaultDetail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 /// Why a call of a complete reply has no result: the turn stopped first.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -149,34 +149,74 @@ impl StoredCall {
 
     /// Read a call that an older gateway stored. A field that does not fit is absent.
     fn read(row: Value) -> Self {
-        let Value::Object(mut row) = row else {
+        let Some(call) = row.as_object().and_then(open::fitting) else {
             return Self::default();
         };
+        let older: OlderCall = foreign::view(row);
         // Of two names of one field, the first is the better one.
-        for names in [
-            &["src", "source", "code"][..],
-            &["stdout_preview", "stdout"],
-        ] {
-            let is_given = |name: &&&str| row.get(**name).is_some_and(|value| !value.is_null());
-            let best = names.iter().find(is_given).copied();
-            row.retain(|name, _| Some(name.as_str()) == best || !names.contains(&name.as_str()));
-        }
-        if let Some(error) = row.get_mut("error")
-            && let Some(fields) = error.as_object()
-        {
-            let message = fields.get("message").and_then(Value::as_str);
-            let text = message.map_or_else(|| error.to_string(), str::to_owned);
-            *error = text.into();
-        }
-        let saved = row
-            .get("activity")
-            .filter(|activity| activity.get("rows").is_none());
-        let saved_activity = saved.and_then(|activity| SavedActivity::deserialize(activity).ok());
+        let src = older.src.or(older.source).or(older.code);
+        let stdout = older.stdout_preview.or(older.stdout);
         Self {
-            saved_activity,
-            ..open::fitting(row, &[]).unwrap_or_default()
+            src: src.and_then(text),
+            stdout: stdout.and_then(text),
+            error: older.error.and_then(error_text),
+            saved_activity: older.activity.and_then(OlderActivity::saved),
+            ..call
         }
     }
+}
+
+/// The fields of a call that had another name or another shape.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct OlderCall {
+    src: Option<Value>,
+    source: Option<Value>,
+    code: Option<Value>,
+    stdout_preview: Option<Value>,
+    stdout: Option<Value>,
+    error: Option<Value>,
+    #[serde(deserialize_with = "foreign::maybe")]
+    activity: Option<OlderActivity>,
+}
+
+/// An activity whose rows are in the Activity tables. It has no rows itself.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct OlderActivity {
+    #[serde(deserialize_with = "open::or_default")]
+    history: Option<SavedHistory>,
+    #[serde(deserialize_with = "foreign::given")]
+    rows: Option<Value>,
+}
+
+impl OlderActivity {
+    fn saved(self) -> Option<SavedActivity> {
+        let history = self.history.filter(|_| self.rows.is_none())?;
+        Some(SavedActivity { history })
+    }
+}
+
+fn text(value: Value) -> Option<String> {
+    let Value::String(text) = value else {
+        return None;
+    };
+    Some(text)
+}
+
+/// The text of an error. One that was an object gives its message, else its JSON.
+fn error_text(error: Value) -> Option<String> {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Fault<'a> {
+        #[serde(borrow, deserialize_with = "foreign::word")]
+        message: Option<Cow<'a, str>>,
+    }
+    if !error.is_object() {
+        return text(error);
+    }
+    let Fault { message } = foreign::view(&error);
+    Some(message.map_or_else(|| error.to_string(), Cow::into_owned))
 }
 
 #[cfg(test)]
