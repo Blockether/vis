@@ -4,6 +4,7 @@
 //! request. Markers stay as they are.
 
 use std::future::poll_fn;
+use std::num::NonZeroU64;
 use std::pin::Pin;
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
@@ -13,7 +14,7 @@ use vis_engine::driver::{CallRequest, InputObserver, Provider, ProviderFrame, Pr
 use vis_engine::provider_failure::Failure;
 use vis_gateway_core::Gateway;
 use vis_gateway_core::secrets::{Origin, SecretRow, Secrets};
-use vis_llm_providers::canonical::{CanonicalRequest, Content, StreamEvent, StreamFailure};
+use vis_llm_providers::canonical::{CanonicalRequest, Check, Content, StreamEvent, StreamFailure};
 use vis_llm_providers::ports::BoxFuture;
 
 /// A provider whose requests are masked with the secrets of one session.
@@ -255,34 +256,64 @@ fn mask_call(
     now: i64,
     redact: bool,
 ) -> Vec<SecretRow> {
-    let mut found = Vec::new();
     // Without the jail nothing is masked.
     if !secrets.masks(sid, redact) {
-        return found;
+        return Vec::new();
     }
-    guard_call(call, |text| {
-        let masked = secrets.guard(sid, text, now);
-        found.extend(masked.found);
-        masked.text
-    });
+    let mut mask = Mask {
+        secrets,
+        sid,
+        now,
+        is_first: true,
+        found: Vec::new(),
+    };
+    guard_call(&mut mask, call);
     // An earlier text can hold a value that only a later one gave away. One pass is
     // enough, because it finds nothing new.
-    if !found.is_empty() {
-        guard_call(call, |text| secrets.cover_known(sid, text));
+    if !mask.found.is_empty() {
+        mask.is_first = false;
+        guard_call(&mut mask, call);
     }
-    found
+    mask.found
 }
 
-/// Put each text of `call` through `mask`.
-fn guard_call(call: &mut CallRequest, mut mask: impl FnMut(&str) -> String) {
-    let mut guard = |text: &str| {
-        let masked = mask(text);
+/// The secrets of one session, for one request.
+struct Mask<'a> {
+    secrets: &'a mut Secrets,
+    sid: &'a str,
+    now: i64,
+    /// The first pass also looks for new secrets.
+    is_first: bool,
+    found: Vec<SecretRow>,
+}
+
+impl Mask<'_> {
+    /// The masked text, when it is not the same.
+    fn hide(&mut self, text: &str) -> Option<String> {
+        let masked = if self.is_first {
+            let masked = self.secrets.guard(self.sid, text, self.now);
+            self.found.extend(masked.found);
+            masked.text
+        } else {
+            self.secrets.cover_known(self.sid, text)
+        };
         (masked != text).then_some(masked)
-    };
-    if let Some(request) = guard_request(&mut guard, &call.request) {
+    }
+
+    /// Names the secrets of the first pass. A message that it kept needs no other look
+    /// until they change.
+    fn rules(&self) -> Option<NonZeroU64> {
+        self.secrets.stamp(self.sid).filter(|_| self.is_first)
+    }
+}
+
+/// Mask each text of `call`.
+fn guard_call(mask: &mut Mask<'_>, call: &mut CallRequest) {
+    if let Some(request) = guard_request(mask, &call.request) {
         call.replace_request(Arc::new(request));
     }
-    if let Some(text) = call.standing_context.as_deref().and_then(&mut guard) {
+    let text = call.standing_context.as_deref();
+    if let Some(text) = text.and_then(|text| mask.hide(text)) {
         call.standing_context = Some(text);
     }
 }
@@ -303,40 +334,46 @@ fn announce(gw: &Arc<Gateway>, sid: &str, found: Vec<SecretRow>) {
 
 /// A masked copy of `request`, or `None` when nothing changed. Signed thinking stays:
 /// a change would break its signature, and the model wrote it from masked text.
-fn guard_request(
-    guard: &mut impl FnMut(&str) -> Option<String>,
-    request: &CanonicalRequest,
-) -> Option<CanonicalRequest> {
+fn guard_request(mask: &mut Mask<'_>, request: &CanonicalRequest) -> Option<CanonicalRequest> {
     let mut out: Option<CanonicalRequest> = None;
     for (m, message) in request.messages.iter().enumerate() {
+        let rules = mask.rules();
+        if rules.is_some_and(|rules| message.parts.has_passed(Check::Secrets, rules)) {
+            continue;
+        }
+        let mut is_same = true;
         for (p, part) in message.parts.iter().enumerate() {
-            let Some(content) = guard_content(guard, &part.content) else {
+            let Some(content) = guard_content(mask, &part.content) else {
                 continue;
             };
+            is_same = false;
             let copy = out.get_or_insert_with(|| request.clone());
             // Only a changed message pays for its own copy of the parts.
             if let Some(part) = copy.messages.get_mut(m).and_then(|m| m.parts.get_mut(p)) {
                 part.content = content;
             }
         }
+        // A text can hold a new secret and still stay the same.
+        if let Some(rules) = rules.filter(|rules| is_same && mask.rules() == Some(*rules)) {
+            message.parts.pass(Check::Secrets, rules);
+        }
     }
     out
 }
 
-fn guard_content(
-    guard: &mut impl FnMut(&str) -> Option<String>,
-    content: &Content,
-) -> Option<Content> {
+fn guard_content(mask: &mut Mask<'_>, content: &Content) -> Option<Content> {
     match content {
-        Content::Text { text } => guard(text).map(|text| Content::Text { text }),
-        Content::ToolResult { id, text, is_error } => guard(text).map(|text| Content::ToolResult {
-            id: id.clone(),
-            text,
-            is_error: *is_error,
-        }),
+        Content::Text { text } => mask.hide(text).map(|text| Content::Text { text }),
+        Content::ToolResult { id, text, is_error } => {
+            mask.hide(text).map(|text| Content::ToolResult {
+                id: id.clone(),
+                text,
+                is_error: *is_error,
+            })
+        }
         Content::ToolCall(call) => {
             let mut input = call.input.clone();
-            guard_value(guard, &mut input).then(|| {
+            guard_value(mask, &mut input).then(|| {
                 let mut call = call.clone();
                 call.input = input;
                 Content::ToolCall(call)
@@ -351,15 +388,15 @@ fn guard_content(
 }
 
 /// Mask each string of `value`; whether one changed.
-fn guard_value(guard: &mut impl FnMut(&str) -> Option<String>, value: &mut Value) -> bool {
+fn guard_value(mask: &mut Mask<'_>, value: &mut Value) -> bool {
     match value {
-        Value::String(text) => guard(text).map(|masked| *text = masked).is_some(),
+        Value::String(text) => mask.hide(text).map(|masked| *text = masked).is_some(),
         Value::Array(items) => items
             .iter_mut()
-            .fold(false, |any, item| guard_value(guard, item) | any),
+            .fold(false, |any, item| guard_value(mask, item) | any),
         Value::Object(fields) => fields
             .values_mut()
-            .fold(false, |any, item| guard_value(guard, item) | any),
+            .fold(false, |any, item| guard_value(mask, item) | any),
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }
@@ -669,11 +706,8 @@ mod tests {
             ],
             ..CanonicalRequest::default()
         };
-        let mut guard = |text: &str| {
-            text.contains("hunter2-long")
-                .then(|| text.replace("hunter2-long", "[secret:PW]"))
-        };
-        let out = guard_request(&mut guard, &request).expect("a change");
+        let mut secrets = with_password();
+        let out = guard_request(&mut first(&mut secrets), &request).expect("a change");
         let text = format!("{:?}", out.messages);
         assert!(
             text.contains("pw [secret:PW]") && text.contains("echo [secret:PW]"),
@@ -684,7 +718,69 @@ mod tests {
             &**request.messages[1].parts,
             &**out.messages[1].parts
         ));
-        let mut none = |_: &str| None;
-        assert!(guard_request(&mut none, &request).is_none());
+        assert!(guard_request(&mut first(&mut Secrets::default()), &request).is_none());
+    }
+
+    fn row(name: &str, value: &str) -> SecretRow {
+        SecretRow {
+            session: Some("sid".into()),
+            name: name.into(),
+            kind: "password".into(),
+            source: vis_gateway_core::secrets::Source::Detected,
+            value: value.into(),
+            hosts: None,
+            created_at: 1,
+        }
+    }
+
+    fn with_password() -> Secrets {
+        let mut secrets = Secrets::default();
+        secrets.load("sid", vec![row("PW", "hunter2-long")]);
+        secrets
+    }
+
+    fn first(secrets: &mut Secrets) -> Mask<'_> {
+        Mask {
+            secrets,
+            sid: "sid",
+            now: 1,
+            is_first: true,
+            found: Vec::new(),
+        }
+    }
+
+    /// Each step sends the whole history again.
+    #[test]
+    fn a_message_is_read_again_only_after_the_secrets_or_the_message_change() {
+        let text =
+            |text: &str| Message::new(Role::User, vec![Content::Text { text: text.into() }.into()]);
+        let mut request = CanonicalRequest {
+            messages: vec![text("the word is swordfish-9"), text("clean")],
+            ..CanonicalRequest::default()
+        };
+        let mut secrets = with_password();
+        let is_read = |secrets: &Secrets, request: &CanonicalRequest| {
+            let rules = secrets.stamp("sid").unwrap();
+            let is_new = |m: &Message| !m.parts.has_passed(Check::Secrets, rules);
+            request.messages.iter().map(is_new).collect::<Vec<_>>()
+        };
+        assert_eq!(is_read(&secrets, &request), [true, true]);
+        assert!(guard_request(&mut first(&mut secrets), &request).is_none());
+        assert_eq!(is_read(&secrets, &request.clone()), [false, false]);
+        // Another session has other secrets.
+        let mut other = with_password();
+        assert_eq!(is_read(&other, &request), [true, true]);
+        assert!(guard_request(&mut first(&mut other), &request).is_none());
+        // A write to a message, and a secret that arrives later.
+        request.messages[1].parts[0].content = Content::Text {
+            text: "pw hunter2-long".into(),
+        };
+        assert_eq!(is_read(&other, &request), [false, true]);
+        let out = guard_request(&mut first(&mut other), &request).unwrap();
+        assert!(!format!("{:?}", out.messages).contains("hunter2-long"));
+        assert_eq!(is_read(&other, &request), [false, true]);
+        other.put(row("WORD", "swordfish-9")).unwrap();
+        let out = guard_request(&mut first(&mut other), &request).unwrap();
+        assert!(format!("{:?}", out.messages).contains("the word is [secret:WORD]"));
     }
 }

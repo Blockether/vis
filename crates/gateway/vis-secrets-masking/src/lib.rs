@@ -32,7 +32,11 @@ mod rules;
 
 pub use detect::{Candidate, THRESHOLD, candidates, scan};
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    num::NonZeroU64,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 /// One secret in the scanned text.
 #[derive(Clone, Debug, PartialEq)]
@@ -139,6 +143,23 @@ impl std::fmt::Display for InsertError {
 
 impl std::error::Error for InsertError {}
 
+/// The number of [`Vault::stamp`]. Each one is given once in a process.
+struct Stamp(NonZeroU64);
+
+impl Stamp {
+    fn new() -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let last = LAST.fetch_add(1, Ordering::Relaxed);
+        Self(NonZeroU64::MIN.saturating_add(last))
+    }
+}
+
+impl Default for Stamp {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Masks secrets and remembers them by name, so markers map back to values.
 ///
 /// A secret found in text is named after the key it is assigned to (`DB_PASSWORD=...`
@@ -164,6 +185,7 @@ pub struct Vault {
     hidden: std::collections::BTreeSet<String>,
     /// Secrets that masking found since the last [`Vault::take_found`].
     found: Vec<Found>,
+    stamp: Stamp,
 }
 
 /// A secret that [`Vault::mask`] or [`Vault::guard`] found and named.
@@ -193,13 +215,20 @@ impl Vault {
     /// This vault with `policy`, for example `Policy { pii: true }` to mask personal data.
     #[must_use]
     pub fn with_policy(mut self, policy: Policy) -> Self {
-        self.policy = policy;
+        self.set_policy(policy);
         self
+    }
+
+    /// Names what this vault hides now. No other vault and no later state of this one has
+    /// the same number, so text that [`Vault::guard`] kept needs no second pass under it.
+    pub fn stamp(&self) -> NonZeroU64 {
+        self.stamp.0
     }
 
     /// Change what later calls to [`Vault::mask`] hide. Values already remembered stay masked.
     pub fn set_policy(&mut self, policy: Policy) {
         self.policy = policy;
+        self.stamp = Stamp::new();
     }
 
     /// Keep `value` as the secret `name`, replacing what that name held. Two names can
@@ -227,6 +256,7 @@ impl Vault {
     /// Forget the secret `name` and return its value.
     pub fn remove(&mut self, name: &str) -> Option<String> {
         let value = self.values.remove(name)?;
+        self.stamp = Stamp::new();
         self.found.retain(|f| f.name != name);
         let mut lost = Vec::new();
         for form in forms(&value) {
@@ -473,6 +503,7 @@ impl Vault {
 
     /// Mask `value` and its encoded forms as `name`. An empty name is a hidden value.
     fn cover(&mut self, name: &str, value: &str) {
+        self.stamp = Stamp::new();
         for form in forms(value) {
             if self.rename_known(&form, name, value) {
                 continue;

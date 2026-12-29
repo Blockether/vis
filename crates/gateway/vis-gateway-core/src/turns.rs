@@ -2,6 +2,7 @@
 use crate::{ApiError, Response, services::ApiFuture, store::SessionFacts};
 use serde::Serialize;
 use serde_json::Value;
+use std::num::NonZeroU64;
 use vis_contract::{
     council::{CouncilEntry, CouncilOrigin},
     extensions::{StateEntry, StateValue},
@@ -110,6 +111,11 @@ pub trait Turns: Send + Sync {
     /// Inspect masked tool output before the provider sees it.
     fn inspect_tool<'a>(&'a self, _session: &'a str, _text: &'a str) -> ApiFuture<'a, Inspection> {
         Box::pin(async { Ok(Inspection::Pass) })
+    }
+
+    /// Names the run that inspects now. Text that passed in it needs no second look there.
+    fn inspecting_run(&self, _session: &str) -> Option<NonZeroU64> {
+        None
     }
 
     /// Remains set until this run ends, including across provider retries.

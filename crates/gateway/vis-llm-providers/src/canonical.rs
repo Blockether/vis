@@ -2,8 +2,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    num::NonZeroU64,
     ops::{Deref, DerefMut},
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use vis_contract::{
     foreign::{given, string},
@@ -251,11 +255,45 @@ pub struct Fingerprint {
     pub weight: u64,
 }
 
+/// A reader of each message before it leaves for a provider.
+#[derive(Clone, Copy, Debug)]
+pub enum Check {
+    /// The last mask of the secrets.
+    Secrets,
+    /// The look for injected orders in the output of tools.
+    Injection,
+}
+
+/// The rules under which each [`Check`] last read the parts and kept them as they were. A
+/// turn sends its whole history again at each step, and the rules seldom change.
+#[derive(Debug, Default)]
+struct Passed {
+    secrets: AtomicU64,
+    injection: AtomicU64,
+}
+
+impl Passed {
+    fn under(&self, check: Check) -> &AtomicU64 {
+        match check {
+            Check::Secrets => &self.secrets,
+            Check::Injection => &self.injection,
+        }
+    }
+}
+
+/// A copy gets other marks, and these can change what a check reads.
+impl Clone for Passed {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 /// What Vis knows of the parts: the marks and what was measured. A write to their content
 /// starts a new measurement.
 #[derive(Clone, Debug, Default)]
 struct Known {
     marks: ReplayMarks,
+    passed: Passed,
     size: OnceLock<Size>,
     fingerprint: OnceLock<Named>,
 }
@@ -302,7 +340,21 @@ impl Parts {
     }
 
     fn marks_mut(&mut self) -> &mut ReplayMarks {
-        &mut Arc::make_mut(&mut self.1).marks
+        let known = Arc::make_mut(&mut self.1);
+        known.passed = Passed::default();
+        &mut known.marks
+    }
+
+    /// Whether `check` read these parts under `rules` and kept them. The number names the
+    /// rules, so other rules have another one.
+    pub fn has_passed(&self, check: Check, rules: NonZeroU64) -> bool {
+        self.1.passed.under(check).load(Ordering::Relaxed) == rules.get()
+    }
+
+    /// Remember that `check` kept these parts under `rules`.
+    pub fn pass(&self, check: Check, rules: NonZeroU64) {
+        let passed = self.1.passed.under(check);
+        passed.store(rules.get(), Ordering::Relaxed);
     }
 
     /// Only the local producer can classify a message. Never infer this from text.

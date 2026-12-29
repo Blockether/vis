@@ -2,9 +2,10 @@
 use crate::rules;
 use std::{
     collections::HashMap,
+    num::NonZeroU64,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use vis_codec::etag::sha256;
@@ -33,12 +34,29 @@ pub struct Guard {
 #[derive(Clone, Debug, Default)]
 pub struct Run(Arc<Decisions>);
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Decisions {
+    number: NonZeroU64,
     restricted: AtomicBool,
 }
 
+impl Default for Decisions {
+    fn default() -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let last = LAST.fetch_add(1, Ordering::Relaxed);
+        Self {
+            number: NonZeroU64::MIN.saturating_add(last),
+            restricted: AtomicBool::default(),
+        }
+    }
+}
+
 impl Run {
+    /// No other run of this process has the same number.
+    pub fn number(&self) -> NonZeroU64 {
+        self.0.number
+    }
+
     pub fn restricted(&self) -> bool {
         self.0.restricted.load(Ordering::SeqCst)
     }

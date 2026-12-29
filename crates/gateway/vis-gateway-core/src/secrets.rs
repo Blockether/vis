@@ -4,6 +4,7 @@
 //! bearer, so a value read over HTTP would reach every holder of that token.
 
 use std::collections::{BTreeMap, HashMap};
+use std::num::NonZeroU64;
 use std::sync::atomic::Ordering;
 
 use serde::Deserialize;
@@ -529,6 +530,11 @@ impl Secrets {
     /// request leaves for the provider.
     pub fn guard(&mut self, session: &str, text: &str, now: i64) -> Masked {
         self.masked(session, text, now, false)
+    }
+
+    /// Names what [`Secrets::guard`] hides now in `session`, as [`Vault::stamp`].
+    pub fn stamp(&self, session: &str) -> Option<NonZeroU64> {
+        self.sessions.get(session).map(|entry| entry.vault.stamp())
     }
 
     /// Hide the known values of `session` in masked text. It finds no new secret.

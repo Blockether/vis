@@ -56,6 +56,7 @@ use serde_json::json;
 use std::collections::HashSet;
 use std::{
     collections::HashMap,
+    num::NonZeroU64,
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, AtomicI64, Ordering},
@@ -1662,6 +1663,11 @@ impl Turns for NativeTurns {
         text: &'a str,
     ) -> ApiFuture<'a, vis_gateway_core::turns::Inspection> {
         Box::pin(async move { Ok(self.inspect(sid, text).await) })
+    }
+
+    fn inspecting_run(&self, sid: &str) -> Option<NonZeroU64> {
+        let runs = self.0.runs.lock();
+        runs.active.get(sid).map(|run| run.inspection.number())
     }
 
     fn injection_risk(&self, sid: &str) -> bool {
