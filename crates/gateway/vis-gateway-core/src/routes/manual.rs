@@ -1,5 +1,6 @@
 use crate::{
-    ApiError, Gateway, Header, HeaderText, Method, Params, Request, Response, services::ApiFuture,
+    ApiError, Gateway, Header, HeaderText, Method, Param, Params, Request, Response,
+    services::ApiFuture,
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -10,7 +11,7 @@ pub(super) const ROUTES: super::Area = &[
 fn page<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let missing = || ApiError::new(404, "not-found", "no such doc");
-        let raw = p.get("path").unwrap_or_default().trim_end_matches('/');
+        let raw = p.get(Param::Path).unwrap_or_default().trim_end_matches('/');
         let path = crate::http::decode(raw, false).ok_or_else(missing)?;
         if !path.is_empty() && !safe_path(&path) {
             return Err(missing());

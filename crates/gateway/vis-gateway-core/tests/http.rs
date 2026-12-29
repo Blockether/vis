@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use std::{fs, sync::Arc};
 use vis_contract::{Method, extensions::StateEntry, routes::ROUTES};
 use vis_gateway_core::{
-    Body, Config, Gateway, Header, Ports, Request, Response, handler_for,
+    Body, Config, Gateway, Header, Ports, QueryKey, Request, Response, handler_for,
     ports::Readiness,
     services::{ApiFuture, Services},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
@@ -797,17 +797,17 @@ fn query_and_router_keep_the_wire_rules() {
     let (gateway, _) = open();
     let request = call(
         "GET",
-        "/v1/sessions///?limit=1&limit=+%2D2+&id=a&id=+&invalid=++no++&q=caf%C3%A9",
+        "/v1/sessions///?limit=1&limit=+%2D2+&id=a&id=+&offset=++no++&q=caf%C3%A9",
     );
-    assert_eq!(request.query::<i64>("limit"), Some(-2));
-    assert_eq!(request.query_str("id"), None);
-    assert_eq!(request.query::<i64>("invalid"), None);
-    assert_eq!(request.query_str("q").as_deref(), Some("café"));
+    assert_eq!(request.query::<i64>(QueryKey::Limit), Some(-2));
+    assert_eq!(request.query_str(QueryKey::Id), None);
+    assert_eq!(request.query::<i64>(QueryKey::Offset), None);
+    assert_eq!(request.query_str(QueryKey::Q).as_deref(), Some("café"));
     let response = ready(gateway.handle(request));
     assert_eq!(response.status, 301);
     assert_eq!(
         response.headers.get(Header::Location),
-        Some("/v1/sessions?limit=1&limit=+%2D2+&id=a&id=+&invalid=++no++&q=caf%C3%A9")
+        Some("/v1/sessions?limit=1&limit=+%2D2+&id=a&id=+&offset=++no++&q=caf%C3%A9")
     );
     assert_eq!(
         ready(gateway.handle(call("POST", "/v1/clients/"))).status,

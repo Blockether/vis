@@ -1,6 +1,6 @@
 use super::{common::*, sessions};
 use crate::{
-    ApiError, Gateway, Header, Method, Params, Request, Response,
+    ApiError, Gateway, Header, Method, Param, Params, QueryKey, Request, Response,
     services::ApiFuture,
     store::{ForkOutcome, StoredTurn, TranscriptAttachments, TranscriptFind, TranscriptQuery},
 };
@@ -105,7 +105,7 @@ const MEMBER_PAGE: i64 = 50;
 
 fn transcript<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         // The length of a turn counts toward its page, so write each turn once and join them.
         let page = window(g, req, &id, None, |turn| {
             let text = canonical_json_str(&turn);
@@ -132,13 +132,19 @@ fn transcript<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<
 
 fn search<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
         }
-        let offset = search_bound(req, "offset")?.unwrap_or_default();
-        let limit = search_bound(req, "limit")?.unwrap_or(100).clamp(1, 200);
-        let query = req.query_raw("q").unwrap_or_default().trim().to_owned();
+        let offset = search_bound(req, QueryKey::Offset)?.unwrap_or_default();
+        let limit = search_bound(req, QueryKey::Limit)?
+            .unwrap_or(100)
+            .clamp(1, 200);
+        let query = req
+            .query_raw(QueryKey::Q)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
         if query.chars().count() > 256 {
             return Err(ApiError::new(
                 400,
@@ -146,8 +152,8 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
                 "Search text must be at most 256 characters",
             ));
         }
-        let match_case = search_flag(req, "case")?;
-        let regex = search_flag(req, "regex")?;
+        let match_case = search_flag(req, QueryKey::Case)?;
+        let regex = search_flag(req, QueryKey::Regex)?;
         let find = TranscriptFind {
             query,
             match_case,
@@ -163,7 +169,7 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
     })
 }
 
-fn search_flag(req: &Request, key: &str) -> Result<bool, ApiError> {
+fn search_flag(req: &Request, key: QueryKey) -> Result<bool, ApiError> {
     match req.query_raw(key).as_deref() {
         None | Some("false") => Ok(false),
         Some("true") => Ok(true),
@@ -175,7 +181,7 @@ fn search_flag(req: &Request, key: &str) -> Result<bool, ApiError> {
     }
 }
 
-fn search_bound(req: &Request, key: &str) -> Result<Option<usize>, ApiError> {
+fn search_bound(req: &Request, key: QueryKey) -> Result<Option<usize>, ApiError> {
     req.query_raw(key)
         .map(|s| {
             s.parse().map_err(|_| {
@@ -283,13 +289,13 @@ pub(super) fn transcript_window(
             .map(|s| s.trim().parse::<i64>().map_err(|_| bad()))
             .transpose()
     };
-    let mut limit = parse("limit")?.or(default_limit);
+    let mut limit = parse(QueryKey::Limit)?.or(default_limit);
     // A negative limit means all turns.
     if req.member().is_some() && !limit.is_some_and(|n| (0..=MEMBER_PAGE).contains(&n)) {
         limit = Some(MEMBER_PAGE);
     }
-    let offset = parse("offset")?;
-    let iteration_limit = parse("iteration_limit")?;
+    let offset = parse(QueryKey::Offset)?;
+    let iteration_limit = parse(QueryKey::IterationLimit)?;
     if iteration_limit.is_some_and(|n| n <= 0) {
         return Err(bad());
     }
@@ -307,7 +313,7 @@ pub(super) fn transcript_window(
         offset,
         step_limit,
         page_bytes: limit.map(|_| page_bytes),
-        attachments: if req.query_raw("attachments").as_deref() == Some("descriptors") {
+        attachments: if req.query_raw(QueryKey::Attachments).as_deref() == Some("descriptors") {
             TranscriptAttachments::Descriptors
         } else {
             TranscriptAttachments::InlineSmall
@@ -321,12 +327,12 @@ pub(super) fn list_turns<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw = path_id(p, "sid");
+        let raw = path_id(p, Param::Sid);
         let facts = sessions::lookup(g, &raw)
             .await?
             .ok_or_else(|| not_found("session", &raw))?;
         let id = facts.session.id;
-        if req.query_raw("status").as_deref() == Some("queued") {
+        if req.query_raw(QueryKey::Status).as_deref() == Some("queued") {
             let events = &g.services().events;
             return answer(
                 200,
@@ -349,9 +355,9 @@ pub(super) fn get_turn<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw = path_id(p, "sid");
-        let turn = path_id(p, "tid");
-        let wait = req.query_raw("owner_wait_ms");
+        let raw = path_id(p, Param::Sid);
+        let turn = path_id(p, Param::Tid);
+        let wait = req.query_raw(QueryKey::OwnerWaitMs);
         if let Some(wait) = &wait {
             if !req
                 .headers
@@ -395,8 +401,8 @@ pub(super) fn get_turn<'a>(
 
 fn steps<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p, "sid");
-        let tid = path_id(p, "tid");
+        let sid = path_id(p, Param::Sid);
+        let tid = path_id(p, Param::Tid);
         let positions = positions(req)?;
         if !valid_uuid(&sid) {
             return Err(not_found("session", &sid));
@@ -426,7 +432,7 @@ fn steps<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
 }
 
 fn positions(req: &Request) -> Result<Option<Vec<u64>>, ApiError> {
-    req.query_raw("positions")
+    req.query_raw(QueryKey::Positions)
         .map(|raw| {
             raw.split(',')
                 .map(|part| part.trim().parse::<u64>().ok().filter(|n| *n > 0))
@@ -474,7 +480,7 @@ pub(super) fn fork_points<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
         }
@@ -594,7 +600,7 @@ struct ForkBody {
 
 pub(super) fn fork<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
         }
@@ -653,7 +659,7 @@ struct Artifacts {
 
 fn artifacts<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
         }

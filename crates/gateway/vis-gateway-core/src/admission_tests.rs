@@ -3,7 +3,7 @@ mod oracle;
 
 use super::*;
 use crate::{
-    Header,
+    Header, QueryKey,
     services::{Events, Services},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
@@ -154,7 +154,7 @@ impl Source {
         let Some(Admission::Actor(actor)) = &req.admission else {
             return Err(unauthorized());
         };
-        let (owner, data) = match req.query_str("topic").as_deref() {
+        let (owner, data) = match req.query_str(QueryKey::Topic).as_deref() {
             Some("one") => (alice(&actor.audience), b"data: one\n\n"),
             Some("two") => (bob(&actor.audience), b"data: two\n\n"),
             _ => return Err(unauthorized()),

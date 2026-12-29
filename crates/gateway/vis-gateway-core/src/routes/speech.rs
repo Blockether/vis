@@ -2,7 +2,8 @@
 
 use super::common::{answer, invalid, not_found, path_id};
 use crate::{
-    ApiError, Body, Gateway, Header, HeaderText, Method, Params, Request, Response,
+    ApiError, Body, Gateway, Header, HeaderText, Method, Param, Params, QueryKey, Request,
+    Response,
     ports::{
         Audio, Inference, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel, SpeechSession,
         SpeechWork, VoiceClip,
@@ -195,7 +196,7 @@ async fn engine<'a>(
     req: &Request,
     dir: SpeechDirection,
 ) -> Result<(&'a dyn Inference, SpeechEngine), ApiError> {
-    let id = req.query_raw("engine");
+    let id = req.query_raw(QueryKey::Engine);
     let id = id.as_deref().and_then(keyword);
     let port = g.services().inference.as_deref();
     let cat = if let Some(port) = port {
@@ -264,12 +265,12 @@ pub(super) async fn check_session(
 fn model_query(dir: SpeechDirection, engine: &SpeechEngine, req: Option<&Request>) -> SpeechModel {
     let voice = req
         .filter(|_| dir == SpeechDirection::Synthesize)
-        .and_then(|req| req.query_owned("voice_id"));
+        .and_then(|req| req.query_owned(QueryKey::VoiceId));
     // An engine whose own assets are opt-in needs the same acceptance as a named voice,
     // so a client can accept terms before a download that starts without a voice.
     let license_accepted = dir == SpeechDirection::Synthesize
         && req
-            .and_then(|req| req.query_str("is_license_accepted"))
+            .and_then(|req| req.query_str(QueryKey::IsLicenseAccepted))
             .as_deref()
             == Some("true");
     SpeechModel {
@@ -432,8 +433,8 @@ pub(super) fn submit<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let session = if p.get("sid").is_some() {
-            Some(check_session(g, &path_id(p, "sid"), false).await?)
+        let session = if p.get(Param::Sid).is_some() {
+            Some(check_session(g, &path_id(p, Param::Sid), false).await?)
         } else {
             None
         };
@@ -455,7 +456,7 @@ pub(super) fn submit<'a>(
                     engine: engine.id,
                     wav: bytes.to_vec(),
                     session,
-                    preserve_audio: match req.query_str("preserve_audio").as_deref() {
+                    preserve_audio: match req.query_str(QueryKey::PreserveAudio).as_deref() {
                         None | Some("false") => false,
                         Some("true") => true,
                         _ => return Err(invalid("preserve_audio must be true or false")),
@@ -505,7 +506,7 @@ fn owns(job: &SpeechJob, dir: SpeechDirection) -> bool {
 
 pub(super) fn job<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "job-id");
+        let id = path_id(p, Param::JobId);
         let dir = direction(req);
         let row = job_row(g, &id).await?;
         if req.method == "DELETE" && row.as_ref().is_none_or(|row| owns(row, dir)) {
@@ -523,7 +524,7 @@ pub(super) fn job<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFut
 
 fn audio<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "job-id");
+        let id = path_id(p, Param::JobId);
         let dir = SpeechDirection::Synthesize;
         let row = job_row(g, &id).await?;
         let row = row
@@ -554,7 +555,7 @@ pub(super) fn events<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "job-id");
+        let id = path_id(p, Param::JobId);
         let dir = direction(req);
         // An event producer can supply snapshots before an inference host is bound.
         if g.services().inference.is_none() && g.services().events.sources().is_some() {
@@ -650,9 +651,9 @@ fn voices<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         }
         let clip = VoiceClip {
             bytes: bytes.to_vec(),
-            name: req.query_owned("name"),
-            language: req.query_owned("lang"),
-            text: req.query_owned("text"),
+            name: req.query_owned(QueryKey::Name),
+            language: req.query_owned(QueryKey::Lang),
+            text: req.query_owned(QueryKey::Text),
         };
         let voice = port.import_voice(engine.id, clip).await?;
         answer(201, ImportedVoice { voice })
@@ -662,7 +663,7 @@ fn voices<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
 fn voice<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let (port, engine) = engine(g, req, SpeechDirection::Synthesize).await?;
-        let id = path_id(p, "voice-id");
+        let id = path_id(p, Param::VoiceId);
         let missing = || ApiError::new(404, "voice-not-found", "no imported voice with that id");
         if req.method == "PATCH" {
             let changes = serde_json::from_value(req.body_json().await?)
@@ -703,7 +704,7 @@ fn sample<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         }
         let (port, engine) = engine(g, req, SpeechDirection::Synthesize).await?;
         let sample = port
-            .voice_sample(engine.id, path_id(p, "voice-id"))
+            .voice_sample(engine.id, path_id(p, Param::VoiceId))
             .await
             .map_err(|e| ApiError::new(502, "sample-failed", e.message()))?
             .ok_or_else(missing)?;

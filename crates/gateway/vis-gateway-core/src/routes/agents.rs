@@ -2,7 +2,7 @@
 
 use super::common::{answer, not_found, path_id, valid_uuid};
 use crate::{
-    ApiError, Gateway, Handler, Method, Params, Request, Response,
+    ApiError, Gateway, Handler, Method, Param, Params, QueryKey, Request, Response,
     agents::{self, Command},
     council::{self, Message, Purpose, ReadKind, ReadRequest},
     services::ApiFuture,
@@ -42,24 +42,23 @@ fn integer(value: &str) -> Result<i64, ApiError> {
         .map_err(|_| council::invalid("Council identifiers and cursors must be integers"))
 }
 
-/// The fields of a read in the query of its request. It can have the fields `names`.
-fn query(request: &Request, names: &[&str]) -> Result<ReadRequest, ApiError> {
+/// The fields of a read in the query of its request. It can have the fields `keys`.
+fn query(request: &Request, keys: &[QueryKey]) -> Result<ReadRequest, ApiError> {
     let mut read = ReadRequest::default();
     let pairs = request.raw_query.as_deref().unwrap_or_default().split('&');
     for pair in pairs.filter(|pair| !pair.is_empty()) {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         let key = crate::http::decode(key, true).unwrap_or(Cow::Borrowed(key));
         let value = crate::http::decode(value, true).unwrap_or(Cow::Borrowed(value));
-        if !names.contains(&&*key) {
-            return Err(council::unknown_field(names));
-        }
-        match &*key {
-            "after" => read.after = integer(&value)?.into(),
-            "thread_id" => read.thread_id = integer(&value)?.into(),
-            "limit" => read.limit = integer(&value)?.into(),
-            "space_id" => read.space_id = value.into_owned().into(),
-            // The path names the entry.
-            _ => {}
+        match QueryKey::of(&key).filter(|key| keys.contains(key)) {
+            Some(QueryKey::After) => read.after = integer(&value)?.into(),
+            Some(QueryKey::ThreadId) => read.thread_id = integer(&value)?.into(),
+            Some(QueryKey::Limit) => read.limit = integer(&value)?.into(),
+            Some(QueryKey::SpaceId) => read.space_id = value.into_owned().into(),
+            _ => {
+                let names: Vec<_> = keys.iter().map(|key| key.name()).collect();
+                return Err(council::unknown_field(&names));
+            }
         }
     }
     Ok(read)
@@ -71,16 +70,19 @@ fn binding<'a>(
     params: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        council::text(query(request, &["space_id"])?.space_id, "space_id")?;
-        answer(200, council::binding(gw, &path_id(params, "sid")).await?)
+        council::text(query(request, &[QueryKey::SpaceId])?.space_id, "space_id")?;
+        answer(
+            200,
+            council::binding(gw, &path_id(params, Param::Sid)).await?,
+        )
     })
 }
 
 fn entry<'a>(gw: &'a Gateway, request: &'a Request, params: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let mut read = query(request, &["entry_id", "space_id"])?;
-        read.entry_id = integer(&path_id(params, "entry-id"))?.into();
-        let sid = path_id(params, "sid");
+        let mut read = query(request, &[QueryKey::SpaceId])?;
+        read.entry_id = integer(&path_id(params, Param::EntryId))?.into();
+        let sid = path_id(params, Param::Sid);
         answer(200, council::read(gw, &sid, ReadKind::Entry, read).await?)
     })
 }
@@ -91,13 +93,18 @@ fn members<'a>(
     params: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let read = query(request, &["space_id"])?;
-        let sid = path_id(params, "sid");
+        let read = query(request, &[QueryKey::SpaceId])?;
+        let sid = path_id(params, Param::Sid);
         answer(200, council::read(gw, &sid, ReadKind::Members, read).await?)
     })
 }
 
-const PAGE: &[&str] = &["after", "space_id", "limit", "thread_id"];
+const PAGE: &[QueryKey] = &[
+    QueryKey::After,
+    QueryKey::SpaceId,
+    QueryKey::Limit,
+    QueryKey::ThreadId,
+];
 
 fn entries<'a>(
     gw: &'a Gateway,
@@ -106,7 +113,7 @@ fn entries<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let read = query(request, PAGE)?;
-        let sid = path_id(params, "sid");
+        let sid = path_id(params, Param::Sid);
         answer(200, council::read(gw, &sid, ReadKind::Entries, read).await?)
     })
 }
@@ -118,7 +125,7 @@ fn threads<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let read = query(request, PAGE)?;
-        let sid = path_id(params, "sid");
+        let sid = path_id(params, Param::Sid);
         answer(200, council::read(gw, &sid, ReadKind::Threads, read).await?)
     })
 }
@@ -129,7 +136,7 @@ fn publish<'a>(
     params: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(params, "sid");
+        let sid = path_id(params, Param::Sid);
         let Value::Object(mut opts) = request.body_json().await? else {
             return Err(council::invalid("Expected a Council JSON object"));
         };
@@ -162,7 +169,7 @@ fn changed<'a>(
         after: Sent<String>,
     }
     Box::pin(async move {
-        let sid = path_id(params, "sid");
+        let sid = path_id(params, Param::Sid);
         if !valid_uuid(&sid)
             || gw
                 .services()
@@ -188,8 +195,8 @@ fn subagents<'a>(
     params: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let child = path_id(params, "child-id");
-        let sid = path_id(params, "sid");
+        let child = path_id(params, Param::ChildId);
+        let sid = path_id(params, Param::Sid);
         let command = match request.path.rsplit('/').next().unwrap_or_default() {
             "timeline" => return answer(200, agents::timeline(gw, &sid, &child).await?),
             "answer" => Command::Answer,

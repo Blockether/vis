@@ -3,7 +3,7 @@ use super::{
     sessions, tickets,
 };
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Method, Param, Params, QueryKey, Request, Response,
     services::{ApiFuture, FileAction, FileCall, FileContent, FileReply},
     views::{Sent, fields},
 };
@@ -109,7 +109,7 @@ fn browse<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                     req,
                     None,
                     FileCall::Browse {
-                        path: req.query_owned("path"),
+                        path: req.query_owned(QueryKey::Path),
                     },
                 )
                 .await?,
@@ -140,16 +140,16 @@ fn mkdir<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
 }
 fn preview<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw_id = path_id(p, "sid");
+        let raw_id = path_id(p, Param::Sid);
         let sid = sessions::lookup(g, &raw_id)
             .await?
             .ok_or_else(|| not_found("session", &raw_id).public("unknown session"))?
             .session
             .id;
         let path = req
-            .query_str("path")
+            .query_str(QueryKey::Path)
             .ok_or_else(|| invalid("path is required"))?;
-        let line = req.query_str("line").map_or(Ok(1), |s| {
+        let line = req.query_str(QueryKey::Line).map_or(Ok(1), |s| {
             s.parse::<u64>()
                 .ok()
                 .filter(|n| *n > 0)
@@ -190,7 +190,7 @@ fn preview<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
 
 fn open<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw = path_id(p, "sid");
+        let raw = path_id(p, Param::Sid);
         let facts = sessions::lookup(g, &raw)
             .await?
             .ok_or_else(|| not_found("session", &raw))?;
@@ -233,7 +233,7 @@ fn is_opener_id(id: &str) -> bool {
 
 fn openers<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw = path_id(p, "sid");
+        let raw = path_id(p, Param::Sid);
         let facts = sessions::lookup(g, &raw)
             .await?
             .ok_or_else(|| not_found("session", &raw))?;
@@ -249,11 +249,11 @@ fn openers<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
 
 fn suggest<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw = path_id(p, "sid");
+        let raw = path_id(p, Param::Sid);
         let facts = sessions::lookup(g, &raw)
             .await?
             .ok_or_else(|| not_found("session", &raw))?;
-        if let Some(kind) = req.query_str("kind").filter(|k| k != "file") {
+        if let Some(kind) = req.query_str(QueryKey::Kind).filter(|k| k != "file") {
             return Err(ApiError::new(
                 400,
                 "invalid-request",
@@ -262,10 +262,13 @@ fn suggest<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         }
         root_required(facts.root.is_some())?;
         let call = FileCall::Suggest {
-            folder: req.query_owned("folder"),
-            hidden: req.query_str("is_hidden").as_deref() == Some("true"),
-            query: req.query_owned("q").unwrap_or_default(),
-            limit: req.query::<i64>("limit").unwrap_or(20).clamp(1, 1000) as usize,
+            folder: req.query_owned(QueryKey::Folder),
+            hidden: req.query_str(QueryKey::IsHidden).as_deref() == Some("true"),
+            query: req.query_owned(QueryKey::Q).unwrap_or_default(),
+            limit: req
+                .query::<i64>(QueryKey::Limit)
+                .unwrap_or(20)
+                .clamp(1, 1000) as usize,
             now_ms: g.ports().clock.wall_ms(),
         };
         answer(
@@ -292,9 +295,9 @@ pub(super) fn root_required(has_root: bool) -> Result<(), ApiError> {
 
 fn content<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p, "sid").to_ascii_lowercase();
+        let sid = path_id(p, Param::Sid).to_ascii_lowercase();
         let path = req
-            .query_raw("path")
+            .query_raw(QueryKey::Path)
             .filter(|p| !p.trim().is_empty())
             .ok_or_else(tickets::invalid)?;
         if !valid_uuid(&sid) {
@@ -337,7 +340,7 @@ fn sdk<'a, T: DeserializeOwned>(
             .and_then(|body| serde_json::from_value(body).ok())
             .and_then(build)
             .ok_or_else(|| invalid("Check the SDK request arguments."))?;
-        let sid = path_id(p, "sid").to_ascii_lowercase();
+        let sid = path_id(p, Param::Sid).to_ascii_lowercase();
         if !valid_uuid(&sid) {
             let message = "No such session.";
             return Err(ApiError::new(404, "session-not-found", message).public(message));

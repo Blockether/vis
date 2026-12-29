@@ -1,7 +1,7 @@
 //! Native session review. Only the interactive client may request workspace actions.
 use super::{common::*, sessions};
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Method, Param, Params, Request, Response,
     services::ApiFuture,
     turns::{Call, Operation, Query, Submission},
 };
@@ -21,7 +21,7 @@ fn review<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
                 "Review requires an interactive client.",
             ));
         }
-        let sid = path_id(p, "sid");
+        let sid = path_id(p, Param::Sid);
         let facts = sessions::lookup(g, &sid)
             .await?
             .ok_or_else(|| not_found("session", &sid))?;

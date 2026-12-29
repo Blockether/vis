@@ -495,6 +495,7 @@ mod reset_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_gateway_core::QueryKey;
     use serde_json::json;
 
     fn upload(payload: Value) -> Option<vis_gateway_core::Request> {
@@ -505,8 +506,14 @@ mod tests {
     fn worker_upload_does_not_take_a_session_or_extra_query_parameters() {
         let request = json!({"filename":"α + &=.txt", "media_type":"text/plain", "base64":"SGk="});
         let sent = upload(request.clone()).unwrap();
-        assert_eq!(sent.query_str("filename").as_deref(), Some("α + &=.txt"));
-        assert_eq!(sent.query_str("media_type").as_deref(), Some("text/plain"));
+        assert_eq!(
+            sent.query_str(QueryKey::Filename).as_deref(),
+            Some("α + &=.txt")
+        );
+        assert_eq!(
+            sent.query_str(QueryKey::MediaType).as_deref(),
+            Some("text/plain")
+        );
         assert_eq!(
             vis_gateway_core::testing::ready(sent.body_bytes()).unwrap(),
             b"Hi"

@@ -1,6 +1,7 @@
 //! Session history over HTTP: the same index and text handles as `read_session`,
 //! and the trajectory export.
 use super::*;
+use crate::QueryKey;
 use crate::history::Query;
 use std::borrow::Cow;
 
@@ -9,7 +10,7 @@ fn bad(message: impl Into<String>) -> ApiError {
 }
 
 /// Decoded query pairs; a key without a value is an empty string.
-fn pairs(req: &Request) -> impl Iterator<Item = (Cow<'_, str>, Cow<'_, str>)> {
+fn pairs(req: &Request) -> impl Iterator<Item = (Option<QueryKey>, Cow<'_, str>)> {
     req.raw_query
         .as_deref()
         .unwrap_or_default()
@@ -18,7 +19,7 @@ fn pairs(req: &Request) -> impl Iterator<Item = (Cow<'_, str>, Cow<'_, str>)> {
         .filter_map(|pair| {
             let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
             Some((
-                crate::http::decode(key, true)?,
+                QueryKey::of(&crate::http::decode(key, true)?),
                 crate::http::decode(value, true)?,
             ))
         })
@@ -34,11 +35,11 @@ fn number(key: &str, value: &str) -> Result<i64, ApiError> {
 fn query(req: &Request) -> Result<Query, ApiError> {
     let mut query = Query::default();
     for (key, value) in pairs(req) {
-        match &*key {
-            "turn" => query.turn = Some(number(&key, &value)?),
-            "from_turn" => query.from_turn = Some(number(&key, &value)?),
-            "to_turn" => query.to_turn = Some(number(&key, &value)?),
-            "search" => query.search = Some(value.into_owned()),
+        match key {
+            Some(QueryKey::Turn) => query.turn = Some(number("turn", &value)?),
+            Some(QueryKey::FromTurn) => query.from_turn = Some(number("from_turn", &value)?),
+            Some(QueryKey::ToTurn) => query.to_turn = Some(number("to_turn", &value)?),
+            Some(QueryKey::Search) => query.search = Some(value.into_owned()),
             _ => return Err(bad("history takes turn, from_turn, to_turn and search.")),
         }
     }
@@ -52,7 +53,7 @@ pub(super) fn history<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p, "sid");
+        let sid = path_id(p, Param::Sid);
         let query = query(req)?;
         answer(200, crate::history::read(g, &sid, None, &query).await?)
     })
@@ -61,12 +62,12 @@ pub(super) fn history<'a>(
 /// `GET /v1/sessions/:sid/history/text`: one part of a text handle of this session.
 pub(super) fn text<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p, "sid");
+        let sid = path_id(p, Param::Sid);
         let (mut reference, mut from) = (None, 0);
         for (key, value) in pairs(req) {
-            match &*key {
-                "ref" => reference = Some(value),
-                "from" => {
+            match key {
+                Some(QueryKey::Ref) => reference = Some(value),
+                Some(QueryKey::From) => {
                     from = value
                         .trim()
                         .parse()
@@ -90,7 +91,7 @@ pub(super) fn trajectory<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw = path_id(p, "sid");
+        let raw = path_id(p, Param::Sid);
         let facts = sessions::lookup(g, &raw)
             .await?
             .ok_or_else(|| not_found("session", &raw))?;

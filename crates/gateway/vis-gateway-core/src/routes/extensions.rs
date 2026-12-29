@@ -6,7 +6,7 @@ use super::{
     sessions, settings,
 };
 use crate::{
-    ApiError, Gateway, Header, Method, Params, Request, Response,
+    ApiError, Gateway, Header, Method, Param, Params, QueryKey, Request, Response,
     extensions::{Channel, Keybinding, client},
     services::ApiFuture,
     store::SessionFacts,
@@ -58,7 +58,7 @@ pub(super) const ROUTES: Area = &[
 ];
 
 async fn session(g: &Gateway, p: Params<'_>) -> Result<SessionFacts, ApiError> {
-    let raw = path_id(p, "sid");
+    let raw = path_id(p, Param::Sid);
     sessions::lookup(g, &raw)
         .await?
         .ok_or_else(|| not_found("session", &raw))
@@ -195,7 +195,7 @@ fn client_api<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a
                 super::sessions::warn_names(g, sid, warnings).await?;
             }
             _ => {
-                let id = path_id(p, "call_id");
+                let id = path_id(p, Param::CallId);
                 if r.path.ends_with("/result") {
                     let bytes = r.body_bytes().await?;
                     if bytes.len() > client::RESULT_LIMIT {
@@ -220,7 +220,7 @@ fn client_api<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a
 }
 
 pub(super) fn slash_channel(r: &Request) -> Result<Channel, ApiError> {
-    match r.query_str("channel").as_deref() {
+    match r.query_str(QueryKey::Channel).as_deref() {
         None | Some("web") => Ok(Channel::Web),
         Some("tui") => Ok(Channel::Tui),
         _ => Err(ApiError::new(

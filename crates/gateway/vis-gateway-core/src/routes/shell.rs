@@ -1,6 +1,6 @@
 use super::common::{answer, invalid, path_id};
 use crate::{
-    Gateway, Method, Params, Request, Response,
+    Gateway, Method, Param, Params, QueryKey, Request, Response,
     services::{ApiFuture, ShellCall},
 };
 
@@ -27,7 +27,7 @@ async fn call(
     p: Params<'_>,
     call: ShellCall,
 ) -> Result<Response, crate::ApiError> {
-    let id = path_id(p, "sid");
+    let id = path_id(p, Param::Sid);
     if !g.has_named_lease(req) {
         let message = "A live named SDK client lease is required";
         return Err(crate::ApiError::new(403, "permission-denied", message).public(message));
@@ -41,7 +41,7 @@ async fn call(
     answer(200, g.services().shell.shell(req, id, call).await?)
 }
 fn id(p: Params<'_>) -> String {
-    path_id(p, "shell-id")
+    path_id(p, Param::ShellId)
 }
 
 fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -54,7 +54,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
     Box::pin(call(g, req, p, ShellCall::List))
 }
 fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    let read = ShellCall::read(id(p), req.query_raw("wait_ms").as_deref());
+    let read = ShellCall::read(id(p), req.query_raw(QueryKey::WaitMs).as_deref());
     Box::pin(call(g, req, p, read))
 }
 fn output<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {

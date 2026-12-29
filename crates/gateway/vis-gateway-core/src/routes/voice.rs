@@ -5,7 +5,7 @@ use super::{
     speech,
 };
 use crate::{
-    ApiError, Gateway, Header, Method, Params, Request, Response,
+    ApiError, Gateway, Header, Method, Param, Params, Request, Response,
     ports::{LiveReadiness, remote_engine},
     services::{ApiFuture, LiveKind, LiveStart, LiveTalk, VoiceTicket},
     views::Sent,
@@ -81,8 +81,8 @@ pub(crate) async fn claim(g: &Gateway, req: &Request, p: Params<'_>) -> bool {
         return false;
     }
     host.claim(VoiceTicket {
-        session: p.get("sid").unwrap_or_default().into(),
-        voice: p.get("vid").unwrap_or_default().into(),
+        session: p.get(Param::Sid).unwrap_or_default().into(),
+        voice: p.get(Param::Vid).unwrap_or_default().into(),
         origin: req.headers.get(Header::Origin).map(str::to_owned),
         ticket: ticket.into(),
     })
@@ -103,7 +103,7 @@ fn capabilities<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<
 
 fn dictation<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let session = speech::check_session(g, &path_id(p, "sid"), true).await?;
+        let session = speech::check_session(g, &path_id(p, Param::Sid), true).await?;
         let host = g
             .services()
             .voice_media
@@ -203,7 +203,7 @@ impl StartBody {
 
 fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let session = speech::check_session(g, &path_id(p, "sid"), true).await?;
+        let session = speech::check_session(g, &path_id(p, Param::Sid), true).await?;
         let form = start_body(req.body_json().await?)?;
         let readiness = readiness(g).await;
         let refusal = |status, kind| {
@@ -240,7 +240,7 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
 
 fn session<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p, "sid");
+        let sid = path_id(p, Param::Sid);
         let missing = || {
             ApiError::new(
                 404,
@@ -254,7 +254,7 @@ fn session<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             .as_deref()
             .filter(|_| valid_uuid(&sid))
             .ok_or_else(missing)?;
-        let id = path_id(p, "vid");
+        let id = path_id(p, Param::Vid);
         let sid = sid.to_ascii_lowercase();
         if req.method == "DELETE" {
             if !host.close(sid, id).await? {

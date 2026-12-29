@@ -1,6 +1,6 @@
 use super::{answer, lookup, not_found, path_id, soul, valid_uuid};
 use crate::{
-    ApiError, Gateway, Header, Params, Request, Response,
+    ApiError, Gateway, Header, Param, Params, QueryKey, Request, Response,
     services::{ApiFuture, SnapshotImport},
 };
 
@@ -26,7 +26,7 @@ pub(in crate::routes) async fn size_limit(g: &Gateway) -> usize {
 
 pub(super) fn export<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
         }
@@ -64,7 +64,7 @@ pub(super) fn import<'a>(
     _: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let root = req.query_str("root");
+        let root = req.query_str(QueryKey::Root);
         req.check_host_folder(root.as_deref()).await?;
         let host = g.services().snapshots.as_ref().ok_or_else(unavailable)?;
         let limit = size_limit(g).await;
@@ -101,8 +101,8 @@ pub(super) fn import<'a>(
                 limit,
                 SnapshotImport {
                     root,
-                    space_id: req.query_owned("space_id"),
-                    key: req.query_owned("key"),
+                    space_id: req.query_owned(QueryKey::SpaceId),
+                    key: req.query_owned(QueryKey::Key),
                 },
             )
             .await?;

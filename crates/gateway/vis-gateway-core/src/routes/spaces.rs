@@ -1,6 +1,6 @@
 use super::{common::*, sessions};
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Method, Param, Params, QueryKey, Request, Response,
     services::ApiFuture,
     store::{ArchiveFilter, Space, SpaceColor, SpacePatch},
     views::{Sent, fields},
@@ -70,10 +70,10 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
     Box::pin(async move {
         let payload = page(
             g,
-            req.query_owned("owner"),
+            req.query_owned(QueryKey::Owner),
             archived(req)?,
-            req.query_str("limit").and_then(|s| s.parse().ok()),
-            req.query_str("offset").and_then(|s| s.parse().ok()),
+            req.query_str(QueryKey::Limit).and_then(|s| s.parse().ok()),
+            req.query_str(QueryKey::Offset).and_then(|s| s.parse().ok()),
         )
         .await?;
         validated(req, &payload)
@@ -133,7 +133,7 @@ struct SpaceEdit {
 
 fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw = path_id(p, "gid");
+        let raw = path_id(p, Param::Gid);
         let edit: SpaceEdit = fields(req.body_json().await?);
         let id = existing(g, &raw).await?;
         let name = match edit.name {
@@ -199,8 +199,8 @@ async fn idle_members(g: &Gateway, id: &str) -> Result<Vec<String>, ApiError> {
 
 fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = existing(g, &path_id(p, "gid")).await?;
-        let delete = match req.query_str("sessions").as_deref() {
+        let id = existing(g, &path_id(p, Param::Gid)).await?;
+        let delete = match req.query_str(QueryKey::Sessions).as_deref() {
             None | Some("detach") => false,
             Some("delete") => true,
             _ => return Err(invalid("sessions must be detach or delete")),
@@ -245,8 +245,8 @@ fn leave<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
 
 /// Add a session to a Space or take it out. Both are safe to repeat.
 async fn member(g: &Gateway, p: Params<'_>, joins: bool) -> Result<Response, ApiError> {
-    let gid = p.get("gid").unwrap_or_default().to_owned();
-    let id = path_id(p, "sid");
+    let gid = p.get(Param::Gid).unwrap_or_default().to_owned();
+    let id = path_id(p, Param::Sid);
     let s = sessions::record(g, &id)
         .await?
         .ok_or_else(|| not_found("session", &id))?;

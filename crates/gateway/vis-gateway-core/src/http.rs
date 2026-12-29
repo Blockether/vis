@@ -1,6 +1,6 @@
 //! Transport-neutral request and response types.
 
-use crate::{coding, ports::BoxFuture};
+use crate::{QueryKey, coding, ports::BoxFuture};
 use futures_core::Stream;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 use serde_json::{Map, Value};
@@ -250,21 +250,21 @@ impl Request {
         Ok(bytes.iter().take(limit).copied().collect())
     }
 
-    pub fn query_raw(&self, name: &str) -> Option<Cow<'_, str>> {
+    pub fn query_raw(&self, key: QueryKey) -> Option<Cow<'_, str>> {
         self.raw_query
             .as_deref()?
             .split('&')
             .rev()
             .find_map(|pair| {
-                let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-                (decode(key, true)? == name).then_some(value)
+                let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+                (decode(name, true)? == key.name()).then_some(value)
             })
             .and_then(|value| decode(value, true))
     }
 
     /// The value without the white space around it. `None` when nothing is left.
-    pub fn query_str(&self, name: &str) -> Option<Cow<'_, str>> {
-        let value = match self.query_raw(name)? {
+    pub fn query_str(&self, key: QueryKey) -> Option<Cow<'_, str>> {
+        let value = match self.query_raw(key)? {
             Cow::Borrowed(value) => Cow::Borrowed(value.trim()),
             Cow::Owned(value) => Cow::Owned(value.trim().to_owned()),
         };
@@ -272,12 +272,12 @@ impl Request {
     }
 
     /// [`Self::query_str`] for a caller that keeps the text.
-    pub fn query_owned(&self, name: &str) -> Option<String> {
-        self.query_str(name).map(Cow::into_owned)
+    pub fn query_owned(&self, key: QueryKey) -> Option<String> {
+        self.query_str(key).map(Cow::into_owned)
     }
 
-    pub fn query<T: FromStr>(&self, name: &str) -> Option<T> {
-        self.query_str(name)?.parse().ok()
+    pub fn query<T: FromStr>(&self, key: QueryKey) -> Option<T> {
+        self.query_str(key)?.parse().ok()
     }
 
     pub(crate) async fn upload_prefix(&self, limit: usize) -> BodyRead {

@@ -1,5 +1,5 @@
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Method, Param, Params, QueryKey, Request, Response,
     automation::{self as auto, RunFilter, webhook},
     services::ApiFuture,
 };
@@ -35,8 +35,8 @@ async fn body(req: &Request) -> Result<Value, ApiError> {
     }
 }
 
-fn path_id(params: Params<'_>, name: &str) -> String {
-    let raw = params.get(name);
+fn path_id(params: Params<'_>, param: Param) -> String {
+    let raw = params.get(param);
     raw.and_then(|raw| crate::http::decode(raw, false))
         .unwrap_or_default()
         .into_owned()
@@ -44,7 +44,7 @@ fn path_id(params: Params<'_>, name: &str) -> String {
 
 /// The automation that the path names.
 async fn named(g: &Gateway, params: Params<'_>) -> Result<AutomationRecord, ApiError> {
-    let id = path_id(params, "automation-id");
+    let id = path_id(params, Param::AutomationId);
     let row = g.services().store.automation_get(id).await?;
     row.ok_or_else(|| auto::not_found("Automation"))
 }
@@ -57,7 +57,7 @@ fn touch(row: &mut AutomationRecord, now: u64) {
 fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let db = &g.services().store;
-        let rows = match req.query_owned("id") {
+        let rows = match req.query_owned(QueryKey::Id) {
             Some(id) => db.automation_get(id).await?.into_iter().collect(),
             None => db.automations().await?,
         };
@@ -130,7 +130,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, params: Params<'a>) -> ApiFuture<
 
 fn delete<'a>(g: &'a Gateway, _: &'a Request, params: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(params, "automation-id");
+        let id = path_id(params, Param::AutomationId);
         if !g.services().store.automation_delete(id.clone()).await? {
             return Err(auto::not_found("Automation"));
         }
@@ -195,17 +195,21 @@ fn create_secret<'a>(
 
 fn runs<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let status = req.query_str("status");
+        let status = req.query_str(QueryKey::Status);
         let known = status.as_deref().map(RunStatus::from_wire);
         let records = if known == Some(None) {
             // No run has a status that the contract does not know.
             Vec::new()
         } else {
             let filter = RunFilter {
-                automation_id: req.query_owned("automation_id"),
+                automation_id: req.query_owned(QueryKey::AutomationId),
                 status: known.flatten(),
-                session_id: req.query_owned("session_id"),
-                limit: Some(req.query::<i64>("limit").unwrap_or(50).clamp(1, 200)),
+                session_id: req.query_owned(QueryKey::SessionId),
+                limit: Some(
+                    req.query::<i64>(QueryKey::Limit)
+                        .unwrap_or(50)
+                        .clamp(1, 200),
+                ),
             };
             g.services().store.automation_runs(filter).await?
         };
@@ -216,7 +220,7 @@ fn runs<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
 
 fn run<'a>(g: &'a Gateway, _: &'a Request, params: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(params, "run-id");
+        let id = path_id(params, Param::RunId);
         let record = g.services().store.automation_run(id).await?;
         let record = record.ok_or_else(|| auto::not_found("Automation run"))?;
         Ok(Response::json(200, &record.run))
@@ -251,7 +255,7 @@ fn hook<'a>(g: &'a Gateway, req: &'a Request, params: Params<'a>) -> ApiFuture<'
         let now = auto::now(g);
         let bytes = hook_body(req).await?;
         let missing = || ApiError::new(404, "not-found", "This automation has no webhook");
-        let id = path_id(params, "automation-id");
+        let id = path_id(params, Param::AutomationId);
         let row = g.services().store.automation_get(id).await?;
         let row = row.ok_or_else(missing)?;
         let trigger = row.definition.webhook().ok_or_else(missing)?;

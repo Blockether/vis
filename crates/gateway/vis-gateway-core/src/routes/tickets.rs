@@ -1,6 +1,10 @@
-use crate::{ApiError, Gateway, Request, Response, secret_eq};
+use crate::{ApiError, Gateway, QueryKey, Request, Response, secret_eq};
 use vis_codec::etag::hmac_sha256;
-use vis_contract::{base64::base64_encode, routes::match_path, turns::AttachmentLink};
+use vis_contract::{
+    base64::base64_encode,
+    routes::{Param, match_path},
+    turns::AttachmentLink,
+};
 
 pub(super) const FILE: &str = "/v1/sessions/:sid/fs/file/content";
 pub(super) const ITERATION: &str = "/v1/sessions/:sid/iterations/:iid/attachments/:idx";
@@ -10,12 +14,12 @@ pub(super) const TTL: u64 = 12 * 60 * 60 * 1000;
 pub(crate) fn presented(request: &Request) -> bool {
     request.method == "GET"
         && request
-            .query_raw("ticket")
+            .query_raw(QueryKey::Ticket)
             .is_some_and(|s| !s.trim().is_empty())
         && (match_path(FILE, &request.path).is_some()
             || match_path(TURN, &request.path).is_some()
             || match_path(ITERATION, &request.path).is_some_and(|p| {
-                p.get("idx")
+                p.get(Param::Idx)
                     .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit()))
             }))
 }
@@ -66,11 +70,11 @@ pub(super) fn check(
     remedy: &str,
 ) -> Result<(), ApiError> {
     let expires = req
-        .query_raw("expires")
+        .query_raw(QueryKey::Expires)
         .filter(|s| !s.is_empty() && s.len() <= 15 && s.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|s| s.parse::<u64>().ok())
         .ok_or_else(invalid)?;
-    let supplied = req.query_raw("ticket").ok_or_else(invalid)?;
+    let supplied = req.query_raw(QueryKey::Ticket).ok_or_else(invalid)?;
     if !expected(&expires.to_string()).is_some_and(|mac| secret_eq(&mac, &supplied)) {
         return Err(invalid());
     }

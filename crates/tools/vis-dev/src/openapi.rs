@@ -330,10 +330,26 @@ fn rewrite_refs(value: &mut Value, source: &str, pending: &mut BTreeSet<String>)
     }
 }
 
+/// The names that a query of a route can have. A content ticket is one of the ways to sign in.
+pub fn query_parameters(table: &[Route]) -> BTreeSet<&str> {
+    table
+        .iter()
+        .flat_map(|route| route.operations.values())
+        .flat_map(|operation| &operation.parameters)
+        .filter(|parameter| parameter.get("in").is_some_and(|place| place == "query"))
+        .filter_map(|parameter| parameter.get("name")?.as_str())
+        .chain(["ticket"])
+        .collect()
+}
+
+/// What each parameter of the paths is, by its name.
+pub fn path_parameters(schema: &Value) -> BTreeMap<String, String> {
+    BTreeMap::deserialize(schema.get("x-vis-path-parameters").unwrap_or(&Value::Null))
+        .expect("x-vis-path-parameters")
+}
+
 pub fn generate(root: &Path, schema: &Value) -> String {
-    let known: BTreeMap<String, String> =
-        BTreeMap::deserialize(schema.get("x-vis-path-parameters").unwrap_or(&Value::Null))
-            .expect("x-vis-path-parameters");
+    let known = path_parameters(schema);
     let mut paths = Map::new();
     for route in routes(schema) {
         let mut params = Vec::new();

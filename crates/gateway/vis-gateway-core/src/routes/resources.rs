@@ -1,6 +1,6 @@
 use super::common::{answer, not_found, path_id, valid_uuid};
 use crate::{
-    Gateway, Method, Params, Request, Response,
+    Gateway, Method, Param, Params, QueryKey, Request, Response,
     services::{ApiFuture, WorkCall},
 };
 
@@ -15,7 +15,7 @@ fn processes<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'
 }
 
 fn work<'a>(g: &'a Gateway, p: Params<'a>, call: WorkCall) -> ApiFuture<'a, Response> {
-    let id = path_id(p, "sid");
+    let id = path_id(p, Param::Sid);
     Box::pin(async move {
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
@@ -36,6 +36,10 @@ fn stop<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
     work(
         g,
         p,
-        WorkCall::ResourceStop(req.query_raw("rid").unwrap_or_default().into_owned()),
+        WorkCall::ResourceStop(
+            req.query_raw(QueryKey::Rid)
+                .unwrap_or_default()
+                .into_owned(),
+        ),
     )
 }

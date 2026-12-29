@@ -13,7 +13,7 @@ use super::{
     speech::{Capability, caps},
 };
 use crate::{
-    ApiError, Gateway, Params, Request, Response,
+    ApiError, Gateway, Param, Params, Request, Response,
     contract_data::*,
     http::decode,
     leases,
@@ -155,7 +155,7 @@ pub(super) fn release<'a>(
     params: Params<'a>,
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
-        let raw = params.get("cid").unwrap_or_default();
+        let raw = params.get(Param::Cid).unwrap_or_default();
         let id = decode(raw, false).unwrap_or_else(|| raw.into());
         let effects = gateway.leases.lock().step(leases::Input::Release(&id));
         gateway.release_lease_resources(effects.removed).await;

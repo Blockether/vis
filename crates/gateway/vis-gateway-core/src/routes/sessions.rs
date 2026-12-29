@@ -12,7 +12,7 @@ pub(super) use view::{SessionView, soul};
 use super::events::Notice;
 use super::{common::*, extensions, models, projects, spaces, transcripts, views};
 use crate::{
-    ApiError, Gateway, Header, Method, Params, Request, Response,
+    ApiError, Gateway, Header, Method, Param, Params, QueryKey, Request, Response,
     services::{ApiFuture, PromptOptions},
     store::{ArchiveFilter, SessionFacts, SessionLookup, SessionPatch, Space},
 };
@@ -91,7 +91,7 @@ pub(crate) async fn check_owner(
     params: Params<'_>,
     owner: &str,
 ) -> Result<(), ApiError> {
-    let id = path_id(params, "sid");
+    let id = path_id(params, Param::Sid);
     let store = &g.services().store;
     // Only the owner of the row is read. The facts of a foreign session stay unread.
     let is_own = valid_uuid(&id)
@@ -248,7 +248,7 @@ struct BlockRequest {
 
 fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         let actor: Option<(String, String, String, String)> = match &r.admission {
             #[cfg(test)]
             Some(crate::Admission::Actor(actor)) if actor.owns(&id.to_ascii_lowercase()) => {
@@ -325,7 +325,7 @@ fn get<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
         if req.member().is_some() && !include.fits_member() {
             return Err(crate::member_closed());
         }
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
         }
@@ -342,7 +342,7 @@ struct OpenSections(BTreeSet<String>);
 
 impl OpenSections {
     fn parse(req: &Request) -> Result<Self, ApiError> {
-        let Some(raw) = req.query_raw("include") else {
+        let Some(raw) = req.query_raw(QueryKey::Include) else {
             return Ok(Self::default());
         };
         let sections = raw
@@ -465,7 +465,7 @@ impl Edit {
 
 fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw = path_id(p, "sid");
+        let raw = path_id(p, Param::Sid);
         let edit: Edit = fields(req.body_json().await?);
         let unknown = || not_found("session", &raw);
         if !valid_uuid(&raw) {
@@ -514,7 +514,7 @@ async fn patch_record(
 
 fn delete<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         if valid_uuid(&id) {
             delete_tree(g, id.to_ascii_lowercase()).await?;
         }
@@ -564,7 +564,7 @@ pub(super) async fn remove_tree(g: &Gateway, id: String) -> Result<(), ApiError>
 
 fn release<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         if valid_uuid(&id) && !g.services().events.working(&id) {
             release_held(g, id).await;
         }
@@ -574,7 +574,7 @@ fn release<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
 
 fn context<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         if valid_uuid(&id)
             && let Some(data) = g
                 .services()
@@ -590,11 +590,11 @@ fn context<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
 
 fn prompt<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
         }
-        let interactive = match req.query_raw("interactive").as_deref() {
+        let interactive = match req.query_raw(QueryKey::Interactive).as_deref() {
             Some("true") => Some(true),
             Some("false") => Some(false),
             None => None,
@@ -609,14 +609,14 @@ fn prompt<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         let s = lookup(g, &id)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
-        let audience = req.query_str("audience").map(|word| {
+        let audience = req.query_str(QueryKey::Audience).map(|word| {
             SessionRole::from_wire(&word).ok_or_else(|| {
                 let message = format!("Unknown prompt audience: {word}");
                 ApiError::new(400, "invalid-audience", &message).public(message)
             })
         });
         let opts = PromptOptions {
-            runtime: req.query_owned("runtime"),
+            runtime: req.query_owned(QueryKey::Runtime),
             audience: audience.transpose()?,
             interactive,
         };
@@ -645,7 +645,7 @@ struct ReadRequest {
 
 fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         let ReadRequest { seen_answers: raw } = fields(req.body_json().await?);
         let s = lookup(g, &id)
             .await?
@@ -693,8 +693,8 @@ pub(super) fn listed(g: &Gateway, s: &SessionFacts, dirty: &BTreeSet<String>) ->
         || dirty.contains(&s.session.id)
 }
 
-pub(super) fn ids(req: &Request, name: &str) -> BTreeSet<String> {
-    req.query_str(name)
+pub(super) fn ids(req: &Request, key: QueryKey) -> BTreeSet<String> {
+    req.query_str(key)
         .unwrap_or_default()
         .split(',')
         .map(str::trim)
@@ -927,14 +927,14 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         let archive = archived(req)?;
         let owner = req.member().map(str::to_owned);
         let empty = req
-            .query_str("include_empty")
+            .query_str(QueryKey::IncludeEmpty)
             .map(|s| s.to_ascii_lowercase());
         if !matches!(empty.as_deref(), None | Some("true" | "false")) {
             return Err(invalid("include_empty must be true or false"));
         }
-        let after = req.query_raw("after").filter(|s| !s.is_empty());
+        let after = req.query_raw(QueryKey::After).filter(|s| !s.is_empty());
         let at = after.as_deref().and_then(cursor);
-        let limit_raw = req.query_raw("limit");
+        let limit_raw = req.query_raw(QueryKey::Limit);
         let limit = limit_raw
             .as_deref()
             .and_then(|s| s.trim().parse::<i64>().ok());
@@ -945,7 +945,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 "limit must be an integer and after must be a <band>:<key>:<id> cursor",
             ));
         }
-        let shelf_raw = req.query_raw("shelf_limit");
+        let shelf_raw = req.query_raw(QueryKey::ShelfLimit);
         let shelf = shelf_raw
             .as_deref()
             .and_then(|s| s.trim().parse::<usize>().ok());
@@ -956,13 +956,13 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 "shelf_limit must be a non-negative integer",
             ));
         }
-        let dirty = ids(req, "dirty");
-        let wanted = ids(req, "ids");
-        let root = req.query_raw("root");
-        let project = req.query_owned("project_id");
-        let space = req.query_owned("space_id");
-        let prefix = req.query_str("id_prefix");
-        let beside = req.query_str("spaces");
+        let dirty = ids(req, QueryKey::Dirty);
+        let wanted = ids(req, QueryKey::Ids);
+        let root = req.query_raw(QueryKey::Root);
+        let project = req.query_owned(QueryKey::ProjectId);
+        let space = req.query_owned(QueryKey::SpaceId);
+        let prefix = req.query_str(QueryKey::IdPrefix);
+        let beside = req.query_str(QueryKey::Spaces);
         let aside = beside.as_deref() == Some("aside");
         let project_cut = root.is_some() || project.is_some();
         let pid = match (&project, &root) {
@@ -972,8 +972,12 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             }
             _ => None,
         };
-        let space_limit = req.query_str("space_limit").and_then(|s| s.parse().ok());
-        let space_offset = req.query_str("space_offset").and_then(|s| s.parse().ok());
+        let space_limit = req
+            .query_str(QueryKey::SpaceLimit)
+            .and_then(|s| s.parse().ok());
+        let space_offset = req
+            .query_str(QueryKey::SpaceOffset)
+            .and_then(|s| s.parse().ok());
         let wall = if aside && (space_limit.is_some() || after.is_none()) {
             Some(spaces::page(g, owner.clone(), archive, space_limit, space_offset).await?)
         } else {
@@ -1215,24 +1219,26 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             )
         };
         let limit = req
-            .query_raw("limit")
+            .query_raw(QueryKey::Limit)
             .map(|s| s.trim().parse::<i64>().map_err(|_| bad()))
             .transpose()?
             .unwrap_or(50)
             .clamp(1, 1000) as usize;
-        let after = req.query_raw("after").filter(|s| !s.is_empty());
+        let after = req.query_raw(QueryKey::After).filter(|s| !s.is_empty());
         let at = after
             .as_deref()
             .map(|s| cursor(s).ok_or_else(bad))
             .transpose()?;
-        let root = req.query_raw("root");
+        let root = req.query_raw(QueryKey::Root);
         let roots = project_roots(g, root.as_deref()).await?;
-        let project = req.query_raw("project_id").filter(|s| !s.is_empty());
-        let spaces = req.query_raw("space_ids").map(|_| ids(req, "space_ids"));
-        let dirty = ids(req, "dirty");
-        let query = req.query_raw("q").unwrap_or_default().into_owned();
+        let project = req.query_raw(QueryKey::ProjectId).filter(|s| !s.is_empty());
+        let spaces = req
+            .query_raw(QueryKey::SpaceIds)
+            .map(|_| ids(req, QueryKey::SpaceIds));
+        let dirty = ids(req, QueryKey::Dirty);
+        let query = req.query_raw(QueryKey::Q).unwrap_or_default().into_owned();
         let channel = req
-            .query_raw("channel")
+            .query_raw(QueryKey::Channel)
             .filter(|s| s != "all")
             .map(Cow::into_owned);
         let all = g

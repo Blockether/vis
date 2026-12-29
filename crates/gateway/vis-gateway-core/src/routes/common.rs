@@ -1,4 +1,4 @@
-use crate::{ApiError, Header, Params, Request, Response, store::ArchiveFilter};
+use crate::{ApiError, Header, Param, Params, QueryKey, Request, Response, store::ArchiveFilter};
 use serde::Serialize;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -46,7 +46,7 @@ pub(super) fn tagged(
 }
 
 pub(super) fn archived(request: &Request) -> Result<ArchiveFilter, ApiError> {
-    match request.query_str("archived").as_deref() {
+    match request.query_str(QueryKey::Archived).as_deref() {
         None | Some("exclude") => Ok(ArchiveFilter::Exclude),
         Some("only") => Ok(ArchiveFilter::Only),
         Some("include") => Ok(ArchiveFilter::Include),
@@ -60,8 +60,8 @@ pub(super) fn archived(request: &Request) -> Result<ArchiveFilter, ApiError> {
 
 pub(crate) use vis_codec::id::is_uuid as valid_uuid;
 
-pub(super) fn path_id(params: Params<'_>, name: &str) -> String {
-    let raw = params.get(name).unwrap_or_default();
+pub(super) fn path_id(params: Params<'_>, param: Param) -> String {
+    let raw = params.get(param).unwrap_or_default();
     crate::http::decode(raw, false).map_or_else(|| raw.into(), Cow::into_owned)
 }
 

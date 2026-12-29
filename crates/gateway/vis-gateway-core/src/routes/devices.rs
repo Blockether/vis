@@ -1,6 +1,6 @@
 use super::common::answer;
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Method, Param, Params, Request, Response,
     devices::{self, Alert, AlertData, Device, Devices},
     services::ApiFuture,
     views::{Sent, fields},
@@ -135,7 +135,7 @@ fn list<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, Resp
 
 fn remove<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = super::common::path_id(p, "token");
+        let id = super::common::path_id(p, Param::Token);
         let is_removed = match host(g) {
             Ok(host) => host.remove(id).await?,
             Err(_) => false,

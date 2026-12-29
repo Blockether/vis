@@ -6,7 +6,7 @@ use super::{
     inference_media::{self, MAX_BODY as MAX_INFER_BODY},
 };
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Method, Param, Params, Request, Response,
     ports::{
         DecisionInput, DecisionQuestion, DecisionRefusal as Refusal, LocalDecision, Precision,
         QuestionKind, Residency,
@@ -75,7 +75,7 @@ fn models<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
 
 fn model<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let name = path_id(p, "model-ref");
+        let name = path_id(p, Param::ModelRef);
         let (name, revision) = PINNED
             .iter()
             .find(|row| row.0 == name)
@@ -86,7 +86,7 @@ fn model<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
 
 fn load<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let name = path_id(p, "model-ref");
+        let name = path_id(p, Param::ModelRef);
         let (name, revision) = PINNED
             .iter()
             .find(|row| row.0 == name)

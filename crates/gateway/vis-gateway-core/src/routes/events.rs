@@ -2,7 +2,7 @@
 
 use super::common::answer;
 use crate::{
-    ApiError, Body, Gateway, Handler, Header, Method, Params, Request, Response,
+    ApiError, Body, Gateway, Handler, Header, Method, Param, Params, QueryKey, Request, Response,
     ports::{BoxFuture, Clock},
 };
 use futures_core::Stream;
@@ -135,22 +135,8 @@ impl StreamClock for EventClock {
     }
 }
 
-fn raw_query<'a>(request: &'a Request, name: &str) -> Option<Cow<'a, str>> {
-    request
-        .raw_query
-        .as_deref()?
-        .split('&')
-        .rev()
-        .find_map(|pair| {
-            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            (crate::http::decode(key, true).as_deref() == Some(name))
-                .then(|| crate::http::decode(value, true))
-                .flatten()
-        })
-}
-
 fn raw_cursor(request: &Request) -> Option<(String, i64)> {
-    let target = request.query_str("sids")?;
+    let target = request.query_str(QueryKey::Sids)?;
     let (sid, after) = target
         .split_once(':')
         .map_or((&*target, None), |(sid, after)| (sid, Some(after)));
@@ -369,7 +355,7 @@ pub fn events<'a>(
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
         let gzip = accepts_gzip(request);
-        if let Some(pattern) = raw_query(request, "topic") {
+        if let Some(pattern) = request.query_raw(QueryKey::Topic) {
             let topic = match gw.services().events.sources() {
                 Some(source) => source.topic(request).await?,
                 None => signals::stream(gw, request, pattern.into_owned()).await?,
@@ -388,10 +374,10 @@ pub fn events<'a>(
                 "The host needs a topic",
             ));
         }
-        if request.query_raw("scope").is_some()
-            || request.query_raw("session").is_some()
+        if request.query_raw(QueryKey::Scope).is_some()
+            || request.query_raw(QueryKey::Session).is_some()
             || request
-                .query_str("replay")
+                .query_str(QueryKey::Replay)
                 .is_some_and(|value| value != "full")
         {
             return Err(ApiError::new(
@@ -435,19 +421,14 @@ pub fn events_since<'a>(
     params: Params<'a>,
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
-        let sid = parse_path_sid(params.get("sid"))?;
-        let tasks = request.query_str("tasks").as_deref() == Some("true");
+        let sid = parse_path_sid(params.get(Param::Sid))?;
+        let tasks = request.query_str(QueryKey::Tasks).as_deref() == Some("true");
         let cursor = since_cursor(
             request.headers.get(Header::LastEventId),
-            raw_query(request, "cursor").as_deref(),
+            request.query_raw(QueryKey::Cursor).as_deref(),
         );
-        if request.query_raw("snapshot").is_some()
-            || (!tasks
-                && (cursor < 0
-                    || request
-                        .query_str("replay")
-                        .is_some_and(|value| value != "full")))
-        {
+        let replay = request.query_str(QueryKey::Replay);
+        if !tasks && (cursor < 0 || replay.is_some_and(|value| value != "full")) {
             return Err(ApiError::new(
                 400,
                 "bad-request",
@@ -465,12 +446,12 @@ pub fn events_since<'a>(
             service.session_exists(&sid).await?
         };
         if !known {
-            return Err(unknown_session(params.get("sid")));
+            return Err(unknown_session(params.get(Param::Sid)));
         }
         let ts = gw.ports().clock.wall_ms();
         let page = if tasks {
             let page = gw.events().tasks_since(&sid, cursor, ts);
-            page.ok_or_else(|| unknown_session(params.get("sid")))?
+            page.ok_or_else(|| unknown_session(params.get(Param::Sid)))?
         } else {
             gw.events().raw_since(&sid, cursor, ts)
         };
@@ -503,14 +484,14 @@ pub fn view<'a>(
         let source = gw.services().events.sources();
         let external = if let Some(source) = source {
             let sid = params
-                .get("sid")
+                .get(Param::Sid)
                 .map(|raw| parse_path_sid(Some(raw)))
                 .transpose()?;
             match source
                 .view(
                     request,
                     sid.as_deref(),
-                    params.get("view-id").unwrap_or_default(),
+                    params.get(Param::ViewId).unwrap_or_default(),
                 )
                 .await
             {
@@ -533,8 +514,9 @@ pub fn view<'a>(
                     .is_some_and(|mime| mime.trim() == "text/event-stream")
             })
         });
-        let public_only = raw_query(request, "include_validations").as_deref() != Some("true");
-        let after = nonnegative_sdk_query(request, "after")?;
+        let public_only =
+            request.query_raw(QueryKey::IncludeValidations).as_deref() != Some("true");
+        let after = nonnegative_sdk_query(request, QueryKey::After)?;
         if stream {
             let body = ViewStream {
                 reader,
@@ -546,7 +528,7 @@ pub fn view<'a>(
             };
             Ok(sse_response(Box::pin(body), false))
         } else {
-            let timeout = nonnegative_sdk_query(request, "wait_ms")?.min(30_000);
+            let timeout = nonnegative_sdk_query(request, QueryKey::WaitMs)?.min(30_000);
             let page = reader.read(after, timeout, public_only).await?;
             answer(
                 200,
@@ -583,7 +565,7 @@ fn job<'a>(
     kind: JobKind,
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
-        let id = params.get("job-id").unwrap_or_default();
+        let id = params.get(Param::JobId).unwrap_or_default();
         let watch = match gw.services().events.sources() {
             Some(source) => source.job(kind, id).await?,
             None => None,
@@ -609,8 +591,8 @@ fn job<'a>(
     })
 }
 
-pub(super) fn nonnegative_sdk_query(request: &Request, name: &str) -> Result<u64, ApiError> {
-    match raw_query(request, name) {
+pub(super) fn nonnegative_sdk_query(request: &Request, key: QueryKey) -> Result<u64, ApiError> {
+    match request.query_raw(key) {
         None => Ok(0),
         Some(raw) => raw
             .trim()

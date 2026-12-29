@@ -37,7 +37,7 @@ use vis_contract::{
     },
 };
 use vis_gateway_core::{
-    ApiError, Header, Request, Response,
+    ApiError, Header, QueryKey, Request, Response,
     services::{
         ApiFuture, FileAction, FileCall, FileContent, FileHost, FileReply, FileValue, MediaFile,
     },
@@ -165,7 +165,7 @@ impl FileGrant {
     /// Open a stream with this read grant and the client's range options.
     pub async fn content(self, request: &Request, call: FileContent) -> Result<Response, ApiError> {
         let range = request.headers.get(Header::Range).map(str::to_owned);
-        let download = request.query_raw("download").as_deref() == Some("1");
+        let download = request.query_raw(QueryKey::Download).as_deref() == Some("1");
         background(move || self.open_answer(call, range.as_deref(), download))
             .await
             .map(content::Answer::response)

@@ -3,7 +3,7 @@ use super::{
     sessions,
 };
 use crate::{
-    Gateway, Method, Params, Request, Response,
+    Gateway, Method, Param, Params, QueryKey, Request, Response,
     services::{ApiFuture, WorkCall},
 };
 
@@ -25,7 +25,7 @@ pub(super) const ROUTES: super::Area = &[
 
 fn work<'a>(g: &'a Gateway, p: Params<'a>, call: WorkCall) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         let session = sessions::lookup(g, &id)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
@@ -46,23 +46,23 @@ fn list<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Resp
     work(g, p, WorkCall::Tasks)
 }
 fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    let include_record = match req.query_str("include_record").as_deref() {
+    let include_record = match req.query_str(QueryKey::IncludeRecord).as_deref() {
         None | Some("false") => false,
         Some("true") => true,
         _ => return Box::pin(async { Err(invalid("include_record must be true or false")) }),
     };
-    let id = path_id(p, "task-id");
+    let id = path_id(p, Param::TaskId);
     work(g, p, WorkCall::Task { id, include_record })
 }
 fn logs<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    let id = path_id(p, "task-id");
+    let id = path_id(p, Param::TaskId);
     work(g, p, WorkCall::TaskLog(id))
 }
 fn cancel<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    let id = path_id(p, "task-id");
+    let id = path_id(p, Param::TaskId);
     work(g, p, WorkCall::TaskCancel(id))
 }
 fn acknowledge<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    let id = path_id(p, "task-id");
+    let id = path_id(p, Param::TaskId);
     work(g, p, WorkCall::TaskAcknowledge(id))
 }

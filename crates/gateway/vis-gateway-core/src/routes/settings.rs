@@ -1,6 +1,6 @@
 use super::common::*;
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Method, Param, Params, QueryKey, Request, Response,
     services::{ApiFuture, HostSettings, SettingTarget},
     store::{SettingChanges, SettingOwner, StoreError},
 };
@@ -266,14 +266,14 @@ pub(super) fn request_target<'a>(
         let place = Place::read(body);
         let scope = place
             .scope
-            .or_else(|| req.query_raw("scope").map(Cow::into_owned));
+            .or_else(|| req.query_raw(QueryKey::Scope).map(Cow::into_owned));
         let scope = scope.map_or(Some(SettingScope::Global), |scope| {
             SettingScope::from_wire(&scope).filter(|scope| settings::SCOPES.contains(scope))
         });
         let scope = scope
             .ok_or_else(|| setting_error(400, "invalid-scope", "Unknown settings scope", None))?;
         let id = place.target_id.as_str().map(str::to_owned);
-        let id = id.or_else(|| req.query_owned("target_id"));
+        let id = id.or_else(|| req.query_owned(QueryKey::TargetId));
         resolve_target(g, scope, id.as_deref(), Some(req)).await
     })
 }
@@ -1006,9 +1006,16 @@ async fn read_items(
             }
         }
     }
-    let context = context(g, req.query_str("context_session_id").as_deref(), false).await?;
-    let global_scope = req.query_str("target_id").is_none()
-        && req.query_raw("scope").is_none_or(|scope| scope == "global");
+    let context = context(
+        g,
+        req.query_str(QueryKey::ContextSessionId).as_deref(),
+        false,
+    )
+    .await?;
+    let global_scope = req.query_str(QueryKey::TargetId).is_none()
+        && req
+            .query_raw(QueryKey::Scope)
+            .is_none_or(|scope| scope == "global");
     let global = if global_ids.is_some() || (ids.is_some() && global_scope) {
         let t = target(g, SettingScope::Global, None).await?;
         Some(Resolved::read(g, t).await?)
@@ -1081,17 +1088,22 @@ enum SettingItem {
 
 fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let ids = req.query_raw("ids");
-        let global_ids = req.query_raw("global_ids");
+        let ids = req.query_raw(QueryKey::Ids);
+        let global_ids = req.query_raw(QueryKey::GlobalIds);
         if ids.is_some() || global_ids.is_some() {
             return read_items(g, req, ids.as_deref(), global_ids.as_deref()).await;
         }
-        let context = context(g, req.query_str("context_session_id").as_deref(), false).await?;
+        let context = context(
+            g,
+            req.query_str(QueryKey::ContextSessionId).as_deref(),
+            false,
+        )
+        .await?;
         let r = Resolved::read(g, request_target(g, req, &Value::Null).await?).await?;
         answer(
             200,
             r.catalog(
-                req.query_raw("channel").as_deref(),
+                req.query_raw(QueryKey::Channel).as_deref(),
                 context.as_ref(),
                 &BTreeMap::new(),
             ),
@@ -1512,8 +1524,10 @@ fn write<'a>(
 fn set<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let supplied = req.body_json().await?;
-        let asked = ["id", "action", "value", "is_locked"].into_iter();
-        let asked = asked.filter_map(|key| Some((key.to_owned(), req.query_raw(key)?.into())));
+        let asked = [QueryKey::Id, QueryKey::Action, QueryKey::Value];
+        let asked = asked.into_iter();
+        let asked =
+            asked.filter_map(|key| Some((key.name().to_owned(), req.query_raw(key)?.into())));
         let mut body: Map<String, Value> = asked.collect();
         // The body wins over the query.
         if let Value::Object(fields) = supplied {
@@ -1550,7 +1564,7 @@ fn batch<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
         let form = Batch::deserialize(&body)
             .map_err(|_| failure(400, "Supply a valid settings batch", None))?;
         let context_id = form.context_session_id;
-        let context_id = context_id.or_else(|| req.query_owned("context_session_id"));
+        let context_id = context_id.or_else(|| req.query_owned(QueryKey::ContextSessionId));
         let context = context(g, context_id.as_deref(), true).await?;
         let r = Resolved::read(g, request_target(g, req, &body).await?).await?;
         let mut ids = BTreeSet::new();
@@ -1571,7 +1585,7 @@ fn batch<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
         let (after, errors) = write(g, r, &edits, true).await?;
         let channel = form
             .channel
-            .or_else(|| req.query_raw("channel").map(Cow::into_owned));
+            .or_else(|| req.query_raw(QueryKey::Channel).map(Cow::into_owned));
         answer(
             200,
             after.catalog(channel.as_deref(), context.as_ref(), &errors),
@@ -1586,7 +1600,7 @@ fn preview<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         let form = form.filter(|_| validate_setting_value("setting_preview", &body));
         let SettingPreview { slot, value } =
             form.ok_or_else(|| ApiError::new(400, "invalid-preview", "Supply a slot and a value"))?;
-        let id = path_id(p, "id");
+        let id = path_id(p, Param::Id);
         if id == "sound_presets" && !settings::SOUND_SLOTS.contains(&slot.as_str()) {
             return Err(
                 ApiError::new(400, "invalid-preview", format!("Unknown sound: {slot}"))

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::store::SessionFacts;
 use crate::{
-    ApiError, Gateway, Header, Method, Params, Request, Response,
+    ApiError, Gateway, Header, Method, Param, Params, Request, Response,
     secrets::{SecretError, SecretRow, Source},
     services::ApiFuture,
     views::{Sent, fields},
@@ -49,7 +49,7 @@ fn refused(error: SecretError) -> ApiError {
 
 fn list<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = known(g, &path_id(p, "sid")).await?.session.id;
+        let sid = known(g, &path_id(p, Param::Sid)).await?.session.id;
         let secrets = g.with_secrets(&sid, |secrets| secrets.list(&sid)).await?;
         answer(200, SecretList { secrets })
     })
@@ -86,10 +86,10 @@ struct NewSecret {
 
 fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let facts = known(g, &path_id(p, "sid")).await?;
+        let facts = known(g, &path_id(p, Param::Sid)).await?;
         let is_member = facts.is_member();
         let sid = facts.session.id;
-        let name = path_id(p, "name");
+        let name = path_id(p, Param::Name);
         let body = req.body_json().await?;
         if !body.is_object() {
             return Err(invalid("The body must be an object."));
@@ -147,10 +147,10 @@ fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFutur
 
 fn drop_secret<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let facts = known(g, &path_id(p, "sid")).await?;
+        let facts = known(g, &path_id(p, Param::Sid)).await?;
         let is_member = facts.is_member();
         let sid = facts.session.id;
-        let name = path_id(p, "name");
+        let name = path_id(p, Param::Name);
         // A secret that this session stored for every session goes from here too.
         // The session of a member never stored one.
         let (own, global) = g
@@ -231,7 +231,7 @@ fn secret<'a>(
             )
             .public("A live named SDK client lease is required"));
         }
-        let handle = path_id(p, "name");
+        let handle = path_id(p, Param::Name);
         let host = &g.services().providers;
         let response = if reveal {
             let body = req.body_json().await?;

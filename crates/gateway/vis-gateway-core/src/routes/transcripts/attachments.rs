@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Header, HeaderText,
+    Header, HeaderText, QueryKey,
     coding::compressed_media_type,
     routes::tickets,
     rules::Shape,
@@ -49,9 +49,9 @@ pub(super) fn iteration_link<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p, "sid").to_ascii_lowercase();
-        let iid = path_id(p, "iid");
-        let idx = path_id(p, "idx").parse::<i64>().ok();
+        let sid = path_id(p, Param::Sid).to_ascii_lowercase();
+        let iid = path_id(p, Param::Iid);
+        let idx = path_id(p, Param::Idx).parse::<i64>().ok();
         if !valid_uuid(&sid) {
             return Err(not_found("session", &sid));
         }
@@ -124,13 +124,13 @@ pub(super) fn turn_link<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw_sid = path_id(p, "sid");
+        let raw_sid = path_id(p, Param::Sid);
         if !valid_uuid(&raw_sid) {
             return Err(not_found("session", &raw_sid));
         }
         let sid = raw_sid.to_ascii_lowercase();
-        let tid = path_id(p, "tid").to_ascii_lowercase();
-        let aid = path_id(p, "aid");
+        let tid = path_id(p, Param::Tid).to_ascii_lowercase();
+        let aid = path_id(p, Param::Aid);
         if !valid_uuid(&tid)
             || g.services()
                 .store
@@ -154,9 +154,9 @@ pub(super) fn iteration<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p, "sid");
-        let iid = path_id(p, "iid");
-        let idx = path_id(p, "idx").parse::<i64>().ok();
+        let sid = path_id(p, Param::Sid);
+        let iid = path_id(p, Param::Iid);
+        let idx = path_id(p, Param::Idx).parse::<i64>().ok();
         let index = idx.and_then(|n| u32::try_from(n).ok());
         let ticket = tickets::presented(req);
         if ticket {
@@ -217,19 +217,19 @@ pub(super) fn turn_list<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p, "sid");
-        let tid = path_id(p, "tid");
+        let sid = path_id(p, Param::Sid);
+        let tid = path_id(p, Param::Tid);
         if !valid_uuid(&sid) {
             return Err(not_found("session", &sid));
         }
-        let descriptors = req.query_str("transcription_only").as_deref() == Some("true");
+        let descriptors = req.query_str(QueryKey::TranscriptionOnly).as_deref() == Some("true");
         let found = g
             .services()
             .store
             .turn_attachments(
                 sid.to_ascii_lowercase(),
                 tid,
-                req.query_owned("id"),
+                req.query_owned(QueryKey::Id),
                 descriptors,
             )
             .await?;
@@ -248,9 +248,9 @@ pub(super) fn turn_bytes<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p, "sid");
-        let tid = path_id(p, "tid").to_ascii_lowercase();
-        let aid = path_id(p, "aid");
+        let sid = path_id(p, Param::Sid);
+        let tid = path_id(p, Param::Tid).to_ascii_lowercase();
+        let aid = path_id(p, Param::Aid);
         if tickets::presented(req) {
             if !valid_uuid(&sid) || !valid_uuid(&tid) {
                 return Err(tickets::invalid());
@@ -296,14 +296,14 @@ pub(super) fn visualization<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw_sid = path_id(p, "sid");
+        let raw_sid = path_id(p, Param::Sid);
         let id = sessions::lookup(g, &raw_sid)
             .await?
             .ok_or_else(|| not_found("session", &raw_sid))?
             .session
             .id;
-        let iid = path_id(p, "iid");
-        let idx = path_id(p, "idx").parse::<i64>().ok();
+        let iid = path_id(p, Param::Iid);
+        let idx = path_id(p, Param::Idx).parse::<i64>().ok();
         let store = &g.services().store;
         let index = idx.and_then(|n| u32::try_from(n).ok());
         let is_visualization = |file: &StoredFile| {
@@ -333,14 +333,14 @@ pub(super) fn agent_note<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw_sid = path_id(p, "sid");
+        let raw_sid = path_id(p, Param::Sid);
         let id = sessions::lookup(g, &raw_sid)
             .await?
             .ok_or_else(|| not_found("session", &raw_sid))?
             .session
             .id;
-        let iid = path_id(p, "iid");
-        let idx = path_id(p, "idx").parse::<i64>().ok();
+        let iid = path_id(p, Param::Iid);
+        let idx = path_id(p, Param::Idx).parse::<i64>().ok();
         let store = &g.services().store;
         let index = idx.and_then(|n| u32::try_from(n).ok());
         let is_page = |file: &StoredFile| {

@@ -1,6 +1,6 @@
 use super::common::*;
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Method, Param, Params, QueryKey, Request, Response,
     prompt::command_request,
     services::ApiFuture,
     store::SessionFacts,
@@ -35,7 +35,7 @@ pub(super) const ROUTES: super::Area = &[
 ];
 
 async fn session_id(g: &Gateway, p: Params<'_>) -> Result<String, ApiError> {
-    let id = path_id(p, "sid");
+    let id = path_id(p, Param::Sid);
     let session = super::sessions::lookup(g, &id).await?;
     Ok(session.ok_or_else(|| not_found("session", &id))?.session.id)
 }
@@ -72,7 +72,7 @@ route!(send_now, SendNow);
 
 fn list<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     // The list of all turns has no pages.
-    if r.member().is_some() && r.query_raw("status").as_deref() != Some("queued") {
+    if r.member().is_some() && r.query_raw(QueryKey::Status).as_deref() != Some("queued") {
         return Box::pin(async { Err(crate::member_closed()) });
     }
     if !g.services().turns.live_reads() {
@@ -83,8 +83,8 @@ fn list<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Resp
 
 fn get<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let wait_ms = wait_arg(r, "wait_ms")?;
-        let owner_wait = r.query_raw("owner_wait_ms").is_some();
+        let wait_ms = wait_arg(r, QueryKey::WaitMs)?;
+        let owner_wait = r.query_raw(QueryKey::OwnerWaitMs).is_some();
         if wait_ms.is_some() && owner_wait {
             return Err(invalid("Give wait_ms or owner_wait_ms, not both"));
         }
@@ -105,7 +105,7 @@ fn get<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Respo
     })
 }
 
-fn wait_arg(r: &Request, key: &str) -> Result<Option<u64>, ApiError> {
+fn wait_arg(r: &Request, key: QueryKey) -> Result<Option<u64>, ApiError> {
     r.query_raw(key)
         .map(|raw| {
             raw.parse::<u64>()
@@ -213,7 +213,7 @@ fn check_cd(r: &Request, body: &Value) -> Result<(), ApiError> {
 
 fn submit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p, "sid");
+        let sid = path_id(p, Param::Sid);
         let body = r.body_json().await?;
         if r.member().is_some() {
             check_member_message(&body)?;
@@ -256,7 +256,7 @@ fn submit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
 /// a submit does.
 fn edit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let (sid, tid) = (path_id(p, "sid"), path_id(p, "tid"));
+        let (sid, tid) = (path_id(p, Param::Sid), path_id(p, Param::Tid));
         let body = r.body_json().await?;
         check_cd(r, &body)?;
         let session = session(g, &sid, || ApiError::turn_not_found(&tid)).await?;
@@ -287,7 +287,7 @@ fn cancel_current<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFutur
         idempotency_key: Cow<'a, str>,
     }
     Box::pin(async move {
-        let sid = path_id(p, "sid");
+        let sid = path_id(p, Param::Sid);
         let body = r.body_json().await?;
         let session = session(g, &sid, || not_found("session", &sid)).await?;
         let Body { idempotency_key } = foreign::view(&body);
@@ -297,9 +297,9 @@ fn cancel_current<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFutur
 }
 
 async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Operation) -> Result<Response, ApiError> {
-    let (sid, tid) = (path_id(p, "sid"), path_id(p, "tid"));
+    let (sid, tid) = (path_id(p, Param::Sid), path_id(p, Param::Tid));
     let names_turn = match op {
-        Operation::Get => r.query_raw("owner_wait_ms").is_none(),
+        Operation::Get => r.query_raw(QueryKey::OwnerWaitMs).is_none(),
         Operation::Cancel | Operation::Delete => true,
         _ => false,
     };
@@ -324,9 +324,9 @@ async fn call(
     let is_get = op == Operation::Get;
     let wait = |key| if is_get { wait_arg(r, key) } else { Ok(None) };
     let query = Query {
-        queued_only: r.query_str("status").as_deref() == Some("queued"),
-        owner_wait_ms: wait("owner_wait_ms")?,
-        wait_ms: wait("wait_ms")?,
+        queued_only: r.query_str(QueryKey::Status).as_deref() == Some("queued"),
+        owner_wait_ms: wait(QueryKey::OwnerWaitMs)?,
+        wait_ms: wait(QueryKey::WaitMs)?,
         ..Query::for_request(r)
     };
     let call = Call {

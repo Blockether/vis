@@ -4,10 +4,10 @@ pub use extension::{ExtensionSignalOwner, SignalReply};
 
 use super::{
     super::common::{Empty, answer},
-    ByteStream, no_caller, raw_query,
+    ByteStream, no_caller,
 };
 use crate::{
-    ApiError, Gateway, Header, Params, Request, Response,
+    ApiError, Gateway, Header, Params, QueryKey, Request, Response,
     automation::AutomationSignal,
     services::ApiFuture,
     views::{Sent, strict},
@@ -255,11 +255,12 @@ pub(super) async fn stream(
     if !valid_topic(&topic, true) {
         return Err(invalid());
     }
-    let scope = raw_query(request, "scope")
+    let scope = request
+        .query_raw(QueryKey::Scope)
         .as_deref()
         .map(reach)
         .transpose()?;
-    let session = session(g, raw_query(request, "session").as_deref()).await?;
+    let session = session(g, request.query_raw(QueryKey::Session).as_deref()).await?;
     if session.is_none() && scope == Some(Reach::Session) {
         return Err(invalid());
     }

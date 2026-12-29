@@ -1,6 +1,6 @@
 use super::*;
-use crate::Header;
 use crate::contract_data::{MAX_AUDIO_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_VIDEO_BYTES};
+use crate::{Header, QueryKey};
 use std::collections::VecDeque;
 use vis_codec::lock::Lock;
 use vis_contract::{
@@ -172,7 +172,7 @@ pub(super) fn stage<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let sid = path_id(p, "sid");
+        let sid = path_id(p, Param::Sid);
         answer(201, g.stage_session_upload(&sid, req).await?)
     })
 }
@@ -223,9 +223,10 @@ impl Gateway {
         let session = sessions::lookup(self, sid)
             .await?
             .ok_or_else(|| not_found("session", sid))?;
-        let (Some(filename), Some(media)) =
-            (req.query_owned("filename"), req.query_owned("media_type"))
-        else {
+        let (Some(filename), Some(media)) = (
+            req.query_owned(QueryKey::Filename),
+            req.query_owned(QueryKey::MediaType),
+        ) else {
             return Err(invalid("filename and media_type are required"));
         };
         let limit = if req.member().is_some() {

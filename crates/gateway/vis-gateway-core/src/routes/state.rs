@@ -1,4 +1,4 @@
-use crate::{ApiError, Gateway, Header, Method, Params, Request, Response, turns::State};
+use crate::{ApiError, Gateway, Header, Method, Param, Params, Request, Response, turns::State};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use vis_contract::open::Object;
@@ -78,8 +78,8 @@ async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Op) -> Result<Response
         .get(Header::ClientId)
         .and_then(|id| g.leases.lock().owner(id, g.ports().clock.monotonic_ms()))
         .ok_or_else(|| denied("A live named SDK client lease is required"))?;
-    let owner = super::common::path_id(p, "owner");
-    let key = super::common::path_id(p, "key");
+    let owner = super::common::path_id(p, Param::Owner);
+    let key = super::common::path_id(p, Param::Key);
     let invalid = || {
         let message = "Check the SDK request arguments.";
         ApiError::new(400, "invalid-request", message).public(message)

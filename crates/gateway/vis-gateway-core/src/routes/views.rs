@@ -5,7 +5,7 @@ use super::{
     events::{self, no_caller, nonnegative_sdk_query},
 };
 use crate::{
-    ApiError, Gateway, Handler, Header, Method, Params, Request, Response,
+    ApiError, Gateway, Handler, Header, Method, Param, Params, QueryKey, Request, Response,
     events::ViewReader,
     rules::Shape,
     services::ApiFuture,
@@ -137,10 +137,10 @@ fn caller(gw: &Gateway, req: &Request) -> Result<Owner, ApiError> {
 }
 
 fn scope(p: Params<'_>) -> Result<Option<String>, ApiError> {
-    if p.get("sid").is_none() {
+    if p.get(Param::Sid).is_none() {
         return Ok(None);
     }
-    let raw = path_id(p, "sid");
+    let raw = path_id(p, Param::Sid);
     if valid_uuid(&raw) {
         Ok(Some(raw.to_ascii_lowercase()))
     } else {
@@ -172,18 +172,18 @@ pub(super) async fn owned_reader(
     let sid = sdk_scope(gw, p).await?;
     let entry = gw
         .views()
-        .load(gw, sid.as_deref(), &path_id(p, "view-id"))
+        .load(gw, sid.as_deref(), &path_id(p, Param::ViewId))
         .await?
         .filter(|e| e.is_owned(&owner))
         .ok_or_else(unknown_owner)?;
     Ok(ViewRegistry::reader(gw, entry))
 }
 
-fn list_flag(req: &Request, name: &str) -> Result<bool, ApiError> {
-    match req.query_str(name).as_deref() {
+fn list_flag(req: &Request, key: QueryKey) -> Result<bool, ApiError> {
+    match req.query_str(key).as_deref() {
         None | Some("false") => Ok(false),
         Some("true") => Ok(true),
-        _ => Err(bad(&format!("{name} must be true or false"))),
+        _ => Err(bad(&format!("{} must be true or false", key.name()))),
     }
 }
 
@@ -219,19 +219,21 @@ pub(super) fn live_filters(
     req: &Request,
     has_session: bool,
 ) -> Result<(Option<Placement>, bool, bool), ApiError> {
-    let word = has_session.then(|| req.query_str("placement")).flatten();
+    let word = has_session
+        .then(|| req.query_str(QueryKey::Placement))
+        .flatten();
     let placement = word.as_deref().and_then(Placement::from_wire);
     if word.is_some() && placement.is_none() {
         return Err(bad("placement must be one of attachment, inline, panel"));
     }
-    let archived = list_flag(req, "archived")?;
-    let summary = list_flag(req, "summary")?;
+    let archived = list_flag(req, QueryKey::Archived)?;
+    let summary = list_flag(req, QueryKey::Summary)?;
     Ok((placement, archived, summary))
 }
 
 async fn readable(gw: &Gateway, p: Params<'_>, action: bool) -> Result<EntryRef, ApiError> {
     let sid = scope(p)?;
-    let id = path_id(p, "view-id");
+    let id = path_id(p, Param::ViewId);
     if !(valid_uuid(&id) || (action && sid.is_some())) {
         return Err(unknown_view(&id));
     }
@@ -254,7 +256,7 @@ pub(super) fn read<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let entry = readable(gw, p, false).await?;
-        let since = match req.query_str("since") {
+        let since = match req.query_str(QueryKey::Since) {
             None => None,
             Some(s) if (1..=18).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()) => {
                 s.parse::<u64>().ok()
@@ -275,7 +277,7 @@ pub(super) fn action<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "view-id");
+        let id = path_id(p, Param::ViewId);
         let form = scope(p)?.and_then(|sid| gw.views().open_form_of(&sid, &id));
         if let Some(form) = form {
             let body = req.body_json().await?;
@@ -290,22 +292,25 @@ pub(super) fn action<'a>(
 fn log<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let sid = scope(p)?;
-        let id = path_id(p, "view-id");
+        let id = path_id(p, Param::ViewId);
         if !valid_uuid(&id) {
             return Err(unknown_view(&id));
         }
         let node = req
-            .query_str("node")
+            .query_str(QueryKey::Node)
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| bad("node must name a log node"))?;
         let max = log_page_size();
-        let limit = req.query::<i64>("limit").unwrap_or(max).clamp(1, max) as u64;
+        let limit = req
+            .query::<i64>(QueryKey::Limit)
+            .unwrap_or(max)
+            .clamp(1, max) as u64;
         let from = req
-            .query::<i64>("from")
+            .query::<i64>(QueryKey::From)
             .unwrap_or(0)
             .max(0)
             .min(i64::MAX - limit as i64) as u64;
-        let query = req.query_str("query").unwrap_or_default();
+        let query = req.query_str(QueryKey::Query).unwrap_or_default();
         let row = gw
             .views()
             .load(gw, sid.as_deref(), &id.to_ascii_lowercase())
@@ -353,7 +358,7 @@ async fn owned_form(gw: &Gateway, req: &Request, p: Params<'_>) -> Result<Arc<Fo
     let owner = caller(gw, req)?;
     let sid = sdk_scope(gw, p).await?.ok_or_else(sdk_session_not_found)?;
     gw.views()
-        .owned_form(&sid, &path_id(p, "view-id"), &owner)
+        .owned_form(&sid, &path_id(p, Param::ViewId), &owner)
         .ok_or_else(unknown_owner)
 }
 
@@ -380,7 +385,7 @@ fn cancel_input<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFutu
 }
 
 fn wait_ms(req: &Request) -> Result<u64, ApiError> {
-    Ok(nonnegative_sdk_query(req, "wait_ms")?.min(30_000))
+    Ok(nonnegative_sdk_query(req, QueryKey::WaitMs)?.min(30_000))
 }
 
 const ARGUMENTS: &str = "Check the SDK request arguments.";
@@ -463,7 +468,7 @@ impl Op {
             Self::Unwatch | Self::WatchResult => {
                 let is_cancelled = self == Self::Unwatch;
                 Command::WatchResult {
-                    id: path_id(p, "watch-id"),
+                    id: path_id(p, Param::WatchId),
                     wait_ms: if is_cancelled { 0 } else { wait_ms(req)? },
                     is_cancelled,
                 }
@@ -492,7 +497,7 @@ async fn producer(
     let sid = sdk_scope(gw, p).await?;
     let entry = gw
         .views()
-        .load(gw, sid.as_deref(), &path_id(p, "view-id"))
+        .load(gw, sid.as_deref(), &path_id(p, Param::ViewId))
         .await?
         .filter(|e| e.is_owned(&owner))
         .ok_or_else(unknown_owner)?;

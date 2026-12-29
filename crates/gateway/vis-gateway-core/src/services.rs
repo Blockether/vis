@@ -1,7 +1,7 @@
 //! Optional services supplied by slices that do not own HTTP admission.
 
 use crate::{
-    ApiError, Header, Request, Response,
+    ApiError, Header, QueryKey, Request, Response,
     events::Sources,
     ports::{BoxFuture, Inference, LiveReadiness},
     store::{ModelPin, NewSession, SessionFacts, Store, UnavailableStore},
@@ -563,14 +563,16 @@ impl ShellCall {
     pub fn route<'q>(
         method: &str,
         tail: &str,
-        query: impl Fn(&str) -> Option<Cow<'q, str>>,
+        query: impl Fn(QueryKey) -> Option<Cow<'q, str>>,
         body: impl FnOnce() -> Result<Value, ApiError>,
     ) -> Result<Self, ApiError> {
         let parts: Vec<&str> = tail.split('/').collect();
         match (method.to_ascii_uppercase().as_str(), parts.as_slice()) {
             ("POST", ["shell"]) => Self::start(body()?),
             ("GET", ["shell"]) => Ok(Self::List),
-            ("GET", ["shell", id]) => Ok(Self::read((*id).into(), query("wait_ms").as_deref())),
+            ("GET", ["shell", id]) => {
+                Ok(Self::read((*id).into(), query(QueryKey::WaitMs).as_deref()))
+            }
             ("GET", ["shell", id, "output"]) => Self::output((*id).into(), query),
             ("POST", ["shell", id, "input"]) => {
                 Self::input((*id).into(), &body()?).ok_or_else(shell_arguments)
@@ -583,12 +585,12 @@ impl ShellCall {
         }
     }
 
-    /// The value of `name` in a raw `a=1&b=2` query.
+    /// The value of `key` in a raw `a=1&b=2` query.
     #[must_use]
-    pub fn query<'q>(raw: &'q str, name: &str) -> Option<Cow<'q, str>> {
+    pub fn query<'q>(raw: &'q str, key: QueryKey) -> Option<Cow<'q, str>> {
         raw.split('&')
             .filter_map(|pair| pair.split_once('='))
-            .find_map(|(key, value)| (key == name).then_some(Cow::Borrowed(value)))
+            .find_map(|(name, value)| (name == key.name()).then_some(Cow::Borrowed(value)))
     }
 
     /// The body that starts a Shell process.
@@ -612,20 +614,20 @@ impl ShellCall {
     /// The part of a stream from the query: `stream`, `offset` and `limit`.
     pub fn output<'q>(
         id: String,
-        query: impl Fn(&str) -> Option<Cow<'q, str>>,
+        query: impl Fn(QueryKey) -> Option<Cow<'q, str>>,
     ) -> Result<Self, ApiError> {
-        let number = |name| {
-            let raw = query(name);
+        let number = |key| {
+            let raw = query(key);
             raw.map(|raw| raw.trim().parse::<u64>().map_err(|_| shell_arguments()))
                 .transpose()
         };
-        let stream = query("stream")
+        let stream = query(QueryKey::Stream)
             .and_then(|name| ShellStream::from_wire(&name))
             .ok_or_else(shell_arguments)?;
         let range = ShellRange {
             stream,
-            offset: number("offset")?,
-            limit: number("limit")?,
+            offset: number(QueryKey::Offset)?,
+            limit: number(QueryKey::Limit)?,
         };
         Ok(Self::Output { id, range })
     }

@@ -268,6 +268,7 @@ pub(in crate::host::extensions) fn sdk_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_gateway_core::QueryKey;
 
     fn call(frame: Value) -> GatewayCall {
         GatewayCall::read(frame).unwrap()
@@ -437,11 +438,11 @@ mod tests {
                                "content":"SGk="});
         let upload = call(frame.clone()).into_upload("own").unwrap();
         assert_eq!(
-            upload.query_str("filename").as_deref(),
+            upload.query_str(QueryKey::Filename).as_deref(),
             Some("brief note.txt")
         );
         assert_eq!(
-            upload.query_str("media_type").as_deref(),
+            upload.query_str(QueryKey::MediaType).as_deref(),
             Some("text/plain")
         );
         assert_eq!(status(call(frame.clone()).into_upload("other")), 403);

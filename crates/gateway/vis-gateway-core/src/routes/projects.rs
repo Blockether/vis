@@ -1,6 +1,6 @@
 use super::{common::*, sessions};
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Method, Param, Params, QueryKey, Request, Response,
     services::ApiFuture,
     store::{ArchiveFilter, NewProject, Project, ProjectPatch, SessionFacts, Space, StoreError},
     views::{Sent, fields},
@@ -92,7 +92,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         let member = req.member();
         let owner = member
             .map(str::to_owned)
-            .or_else(|| req.query_owned("owner"));
+            .or_else(|| req.query_owned(QueryKey::Owner));
         let mut projects = g
             .services()
             .store
@@ -105,7 +105,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 project.root = None;
             }
         }
-        let spaces = if req.query_raw("include").as_deref() == Some("spaces") {
+        let spaces = if req.query_raw(QueryKey::Include).as_deref() == Some("spaces") {
             let store = &g.services().store;
             Some(store.space_list(owner, ArchiveFilter::Include).await?)
         } else {
@@ -150,7 +150,7 @@ async fn project_root(g: &Gateway, req: &Request, root: String) -> Result<String
 
 fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let raw = path_id(p, "pid");
+        let raw = path_id(p, Param::Pid);
         if !valid_uuid(&raw) {
             return Err(not_found("project", &raw));
         }
@@ -191,8 +191,8 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
 
 fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "pid");
-        let recursive = req.query_raw("is_recursive").as_deref() == Some("true");
+        let id = path_id(p, Param::Pid);
+        let recursive = req.query_raw(QueryKey::IsRecursive).as_deref() == Some("true");
         if !valid_uuid(&id) {
             return if recursive {
                 Err(not_found("project", &id))
@@ -229,7 +229,7 @@ fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
 
 fn reorder<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "pid");
+        let id = path_id(p, Param::Pid);
         if !valid_uuid(&id) {
             return Err(not_found("project", &id));
         }
@@ -361,7 +361,7 @@ fn overview_handler<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let facts = g.services().store.session_list(Default::default()).await?;
-        let mut payload = overview(g, None, &facts, &sessions::ids(req, "dirty")).await?;
+        let mut payload = overview(g, None, &facts, &sessions::ids(req, QueryKey::Dirty)).await?;
         // The clock alone gives no new answer.
         let now = std::mem::take(&mut payload.server_time_ms);
         let tag = tag_of(&payload)?;

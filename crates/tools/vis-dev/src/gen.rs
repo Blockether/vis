@@ -16,6 +16,7 @@
     reason = "This developer tool must stop on a contract it cannot read"
 )]
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -242,7 +243,7 @@ fn variant(prefix: &str, name: &str) -> String {
     let mut out = String::from(prefix);
     let mut upper = true;
     for character in name.chars() {
-        if character == '_' {
+        if matches!(character, '_' | '-') {
             upper = true;
         } else if upper {
             out.extend(character.to_uppercase());
@@ -300,7 +301,56 @@ fn routes(schema: &Value) -> String {
         .expect("write to a string");
     }
     out.push_str("];\n");
+    route_parameters(schema, &table, &mut out);
     out
+}
+
+/// The parameters that the paths and the queries have, as enums.
+fn route_parameters(schema: &Value, table: &[openapi::Route], out: &mut String) {
+    let notes = openapi::path_parameters(schema);
+    let names = table
+        .iter()
+        .flat_map(|route| route.path.split('/'))
+        .filter_map(|segment| segment.strip_prefix([':', '*']))
+        .collect();
+    names_enum(
+        out,
+        "A parameter of a route path.",
+        "Param",
+        &names,
+        |name| Some(&notes[name]),
+    );
+    let names = openapi::query_parameters(table);
+    names_enum(out, "A parameter of a query.", "QueryKey", &names, |_| None);
+}
+
+/// An enum of `names`. Each variant gives its name, and a name gives its variant.
+fn names_enum<'a>(
+    out: &mut String,
+    note: &str,
+    title: &str,
+    names: &BTreeSet<&str>,
+    about: impl Fn(&str) -> Option<&'a String>,
+) {
+    let (mut variants, mut texts, mut words) = (String::new(), String::new(), String::new());
+    for name in names {
+        let variant = variant("", name);
+        if let Some(about) = about(name) {
+            writeln!(variants, "    /// {about}").expect("write to a string");
+        }
+        writeln!(variants, "    {variant},").expect("write to a string");
+        writeln!(texts, "            Self::{variant} => {name:?},").expect("write to a string");
+        writeln!(words, "            {name:?} => Self::{variant},").expect("write to a string");
+    }
+    writeln!(
+        out,
+        "\n/// {note}\n#[derive(Clone, Copy, Debug, Eq, PartialEq)]\npub enum {title} {{\n{variants}}}\n\n\
+         impl {title} {{\n    #[must_use]\n    pub const fn name(self) -> &'static str {{\n        \
+         match self {{\n{texts}        }}\n    }}\n\n    #[must_use]\n    \
+         pub fn of(name: &str) -> Option<Self> {{\n        Some(match name {{\n{words}            \
+         _ => return None,\n        }})\n    }}\n}}",
+    )
+    .expect("write to a string");
 }
 
 /// One generated constant: a limit that `schema` names.
@@ -379,11 +429,7 @@ fn contract_data(schema: &Value, voice: &Value) -> String {
          pub(crate) const MIN_GATEWAY: i64 = {};\n\
          pub(crate) const LEASE_TOUCH_MS: u64 = {};\n\
          pub(crate) const LEASE_TTL_MS: u64 = {};",
-        protocol.version,
-        protocol.min_client,
-        protocol.min_gateway,
-        lease.touch_ms,
-        lease.ttl_ms,
+        protocol.version, protocol.min_client, protocol.min_gateway, lease.touch_ms, lease.ttl_ms,
     )
     .unwrap();
     let limits = "/$defs/attachment_capabilities/properties";

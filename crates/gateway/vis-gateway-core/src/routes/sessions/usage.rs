@@ -1,12 +1,12 @@
 //! The usage of a session.
 
 use super::super::common::*;
-use crate::{ApiError, Gateway, Params, Request, Response, services::ApiFuture};
+use crate::{ApiError, Gateway, Param, Params, Request, Response, services::ApiFuture};
 use vis_contract::usage::SessionUsage;
 
 pub(super) fn usage<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
         }

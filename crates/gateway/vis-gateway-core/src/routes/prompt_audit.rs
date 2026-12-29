@@ -4,7 +4,7 @@
 use super::common::*;
 use super::sessions;
 use crate::{
-    ApiError, Body, Gateway, Method, Params, Request, Response,
+    ApiError, Body, Gateway, Method, Param, Params, Request, Response,
     http::unwritten,
     prompt_audit::{self as audit, ChangeRequest, Decision},
     services::{ApiFuture, AuditLedger, AuditWrite, PromptOptions},
@@ -141,14 +141,14 @@ fn ids<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<String>>, D::Err
 
 fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let audit = load(g, req, &path_id(p, "sid")).await?;
+        let audit = load(g, req, &path_id(p, Param::Sid)).await?;
         answer(200, audit.body())
     })
 }
 
 fn decide<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let audit = load(g, req, &path_id(p, "sid")).await?;
+        let audit = load(g, req, &path_id(p, Param::Sid)).await?;
         let b: Asked = foreign::view(req.body_json().await?);
         let verdict = b
             .verdict
@@ -186,8 +186,8 @@ fn line(row: &impl Serialize) -> Result<String, ApiError> {
 fn resolve<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         dev(g)?;
-        let id = path_id(p, "id");
-        let audit = load(g, req, &path_id(p, "sid")).await?;
+        let id = path_id(p, Param::Id);
+        let audit = load(g, req, &path_id(p, Param::Sid)).await?;
         let b: Asked = foreign::view(req.body_json().await?);
         let note = required(b.note, "note must say what closed the decision")?;
         let rows = audit.decisions().into_iter();
@@ -212,7 +212,7 @@ fn resolve<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
 
 fn accept<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let audit = load(g, req, &path_id(p, "sid")).await?;
+        let audit = load(g, req, &path_id(p, Param::Sid)).await?;
         let b: Asked = foreign::view(req.body_json().await?);
         let doc = audit::baseline(&audit.variants, now(g), &b.note);
         // A person can read and edit the file.
@@ -230,7 +230,7 @@ fn accept<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
 fn auditor<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         dev(g)?;
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         let session = sessions::lookup(g, &id)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
@@ -282,7 +282,7 @@ fn auditor<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
 
 fn send<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let audit = load(g, req, &path_id(p, "sid")).await?;
+        let audit = load(g, req, &path_id(p, Param::Sid)).await?;
         let b: Asked = foreign::view(req.body_json().await?);
         let is_asked = |id: &String| b.ids.as_ref().is_none_or(|ids| ids.contains(id));
         let decided = audit.decided().into_iter();

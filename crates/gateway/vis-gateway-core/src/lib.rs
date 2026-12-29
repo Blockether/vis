@@ -61,7 +61,10 @@ pub mod voice_session;
 pub use http::{ApiError, Body, Header, HeaderText, Headers, Peer, Request, Response, byte_range};
 // The generator uses the same gzip encoder as the gateway.
 pub use protocol::Verdict;
-pub use vis_contract::{Method, refs, relay, routes::Params};
+pub use vis_contract::{
+    Method, refs, relay,
+    routes::{Param, Params, QueryKey},
+};
 
 use ports::{BoxFuture, Clock, Random, Readiness, Spawner};
 use std::{
@@ -475,8 +478,7 @@ impl Gateway {
                 None | Some("Origin") => Some("Accept-Encoding, Origin".into()),
                 Some(vary) => (!vary
                     .split(',')
-                    .any(|v| v.trim()
-                        .eq_ignore_ascii_case(Header::AcceptEncoding.name())))
+                    .any(|v| v.trim().eq_ignore_ascii_case(Header::AcceptEncoding.name())))
                 .then(|| HeaderText::from(format!("Accept-Encoding, {vary}"))),
             };
             if let Some(vary) = vary {
@@ -616,7 +618,7 @@ impl Gateway {
                 return Err(member_closed());
             }
             if let Some(owner) = request.member()
-                && params.get("sid").is_some()
+                && params.get(Param::Sid).is_some()
             {
                 routes::sessions::check_owner(self, params, owner).await?;
             }

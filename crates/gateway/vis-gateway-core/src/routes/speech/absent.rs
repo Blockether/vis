@@ -2,7 +2,7 @@ use super::{
     Request, Response, SpeechDirection, SpeechEngine, SpeechModelState, SpeechModelStatus,
     SpeechVoices, answer, keyword, model_of, name, noun, public_engine,
 };
-use crate::ApiError;
+use crate::{ApiError, QueryKey};
 use std::collections::BTreeMap;
 use vis_contract::voice::SpeechVoice;
 
@@ -11,7 +11,7 @@ pub(super) fn engine(req: &Request, dir: SpeechDirection) -> Result<SpeechEngine
         SpeechDirection::Transcribe => &[("gigaam-local", "GigaAM (local)", false)],
         SpeechDirection::Synthesize => &[("pokka-local", "Pokka (local)", false)],
     };
-    let id = req.query_raw("engine");
+    let id = req.query_raw(QueryKey::Engine);
     let id = id
         .as_deref()
         .and_then(keyword)

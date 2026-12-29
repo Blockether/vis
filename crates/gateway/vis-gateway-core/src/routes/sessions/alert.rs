@@ -1,6 +1,6 @@
 use super::{answer, lookup, not_found, path_id};
 use crate::{
-    Gateway, Params, Request, Response,
+    Gateway, Param, Params, QueryKey, Request, Response,
     devices::{answer_banner, question_banner},
     services::ApiFuture,
     store::{TranscriptAttachments, TranscriptQuery},
@@ -9,11 +9,11 @@ use vis_contract::{content, sessions::SessionAlert, steps::StepLimit, turns::Req
 
 pub(super) fn route<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         let facts = lookup(g, &id)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
-        if r.query_str("reason").as_deref() == Some("question") {
+        if r.query_str(QueryKey::Reason).as_deref() == Some("question") {
             let forms = g.views().inputs(&facts.session.id);
             let form = forms.first();
             let (title, body) = question_banner(

@@ -6,7 +6,7 @@ use super::{
     settings,
 };
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Method, Param, Params, QueryKey, Request, Response,
     mcp::{self, Definition, Registry, Written, oauth::Action},
     services::ApiFuture,
     store::SettingOwner,
@@ -161,8 +161,8 @@ fn name(raw: &str) -> Result<String, ApiError> {
 
 fn global_only(request: &Request, body: &Value) -> Result<(), ApiError> {
     let place = settings::Place::read(body);
-    let scope = place.scope.or_else(|| request.query_owned("scope"));
-    let target = !place.target_id.is_null() || request.query_str("target_id").is_some();
+    let scope = place.scope.or_else(|| request.query_owned(QueryKey::Scope));
+    let target = !place.target_id.is_null() || request.query_str(QueryKey::TargetId).is_some();
     if scope.is_some_and(|s| s != "global") || target {
         return Err(mcp::fault(
             400,
@@ -282,8 +282,8 @@ fn manage<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
         let candidate = form.enabled.filter(|_| enable);
         let scope = Scope::read(g, r, &body).await?;
         let raw = p
-            .get("name")
-            .map(|_| path_id(p, "name"))
+            .get(Param::Name)
+            .map(|_| path_id(p, Param::Name))
             .or_else(|| form.name.clone());
         let name = name(raw.as_deref().unwrap_or_default())?;
         let registry = &g.services().mcp;
@@ -376,7 +376,7 @@ fn manage<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
 fn lifecycle<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         global_only(r, &r.body_json().await?)?;
-        let name = name(&path_id(p, "name"))?;
+        let name = name(&path_id(p, Param::Name))?;
         let registry = &g.services().mcp;
         let owner = SettingOwner::Global;
         let def = registry
@@ -427,7 +427,7 @@ fn authentication<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFutur
         let op = AuthOp::read(&r.path);
         if matches!(op, AuthOp::Start | AuthOp::Logout) {
             let s = Scope::read(g, r, &body).await?;
-            let name = name(&path_id(p, "name"))?;
+            let name = name(&path_id(p, Param::Name))?;
             let def = registry.effective(&s.owners).await?.remove(&name);
             if op == AuthOp::Logout {
                 let owner = if let Some((owner, _)) = def {
@@ -510,7 +510,7 @@ fn app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Respo
         let method = form.method.ok_or_else(missing)?;
         let result = async {
             mcp::require_method(&method, true)?;
-            let sid = path_id(p, "sid");
+            let sid = path_id(p, Param::Sid);
             let scope = settings::target(g, SettingScope::Session, Some(&sid)).await?;
             owner_only(&scope)?;
             g.services()

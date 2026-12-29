@@ -113,7 +113,7 @@ async fn document(g: &Gateway, id: &str, with_files: bool) -> Result<Option<Docu
 
 pub(super) fn md<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         let data = document(g, &id, false)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
@@ -127,7 +127,7 @@ pub(super) fn md<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture
 
 pub(super) fn html<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
         }

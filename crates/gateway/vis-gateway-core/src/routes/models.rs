@@ -3,7 +3,7 @@ use super::{
     providers, sessions,
 };
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Method, Param, Params, Request, Response,
     services::ApiFuture,
     store::ModelPin,
     views::{Sent, fields},
@@ -31,7 +31,7 @@ struct ModelBody {
 
 fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = path_id(p, "sid");
+        let id = path_id(p, Param::Sid);
         let found = sessions::lookup(g, &id)
             .await?
             .ok_or_else(|| not_found("session", &id))?;

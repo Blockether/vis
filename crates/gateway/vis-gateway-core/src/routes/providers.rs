@@ -1,6 +1,6 @@
 use super::common::{invalid, path_id};
 use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
+    ApiError, Gateway, Method, Param, Params, QueryKey, Request, Response,
     services::{
         ApiFuture, NewProvider, ProviderOp, ProviderTarget, ResetAsk, SignInConfirm, SignInStep,
         ThinkingEdit, ThinkingSetting,
@@ -118,12 +118,14 @@ route!(account_add, req => ProviderOp::AddAccount { label: label(&body(req).awai
 
 fn target(req: &Request, p: Params<'_>) -> Result<ProviderTarget, ApiError> {
     // A UUID needs no decoding; encoded text is never a UUID.
-    let account = p.get("account-id").map(account_id).transpose()?;
-    let context = req.query_owned("context_session_id");
+    let account = p.get(Param::AccountId).map(account_id).transpose()?;
+    let context = req.query_owned(QueryKey::ContextSessionId);
     Ok(ProviderTarget {
         account,
         context_session: context.filter(|id| !id.is_empty()),
-        provider: p.get("provider-id").map(|_| path_id(p, "provider-id")),
+        provider: p
+            .get(Param::ProviderId)
+            .map(|_| path_id(p, Param::ProviderId)),
     })
 }
 
@@ -218,7 +220,9 @@ fn auth_step(
     step: impl FnOnce(&Request, AuthBody) -> Result<SignInStep, ApiError>,
 ) -> Result<ProviderOp, ApiError> {
     let flow = std::mem::take(&mut body.flow_id);
-    let flow = flow.into_value().or_else(|| req.query_owned("flow_id"));
+    let flow = flow
+        .into_value()
+        .or_else(|| req.query_owned(QueryKey::FlowId));
     Ok(ProviderOp::AuthStep {
         flow_id: flow.as_deref().and_then(nonblank).map(str::to_owned),
         step: step(req, body)?,
@@ -230,7 +234,7 @@ fn complete(req: &Request, body: AuthBody) -> Result<SignInStep, ApiError> {
     let answer = [body.redirect_url, body.api_key, body.code]
         .into_iter()
         .find_map(Sent::into_value)
-        .or_else(|| req.query_owned("redirect_url"));
+        .or_else(|| req.query_owned(QueryKey::RedirectUrl));
     let confirm = match body.confirm {
         Sent::Absent | Sent::Null => None,
         Sent::Value(word) if word == "same" => Some(SignInConfirm::Same),

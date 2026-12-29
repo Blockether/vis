@@ -1,4 +1,5 @@
 use super::*;
+use crate::QueryKey;
 use crate::views::Sent;
 use std::collections::HashSet;
 use vis_contract::sessions::{AttachAnswer, AttachSelector};
@@ -51,8 +52,10 @@ pub(super) fn open<'a>(
         let registry = gw.views().clone();
         let mut stream = Sse::attach(attachment, clock).with_options(
             StreamOptions {
-                elide_app_patches: request.query_str("app_patches").as_deref() == Some("elided"),
-                summarize_app_opens: request.query_str("app_opens").as_deref() == Some("summary"),
+                elide_app_patches: request.query_str(QueryKey::AppPatches).as_deref()
+                    == Some("elided"),
+                summarize_app_opens: request.query_str(QueryKey::AppOpens).as_deref()
+                    == Some("summary"),
             },
             Arc::new(move |sid, id| {
                 registry.is_app(sid, id) || producers.as_ref().is_some_and(|p| p.is_app(sid, id))
@@ -79,7 +82,7 @@ fn stream_key(gw: &Gateway) -> Result<String, ApiError> {
 }
 
 fn fleet_param(request: &Request) -> Result<bool, ApiError> {
-    match request.query_str("fleet").as_deref() {
+    match request.query_str(QueryKey::Fleet).as_deref() {
         None | Some("false") => Ok(false),
         Some("true") => Ok(true),
         Some(_) => Err(ApiError::new(
@@ -150,7 +153,7 @@ pub(super) fn control<'a>(
         let hub = gw.events();
         let handle = hub
             .attach_handle(
-                params.get("stream_id").unwrap_or_default(),
+                params.get(Param::StreamId).unwrap_or_default(),
                 request.attach_owner()?.as_ref(),
             )
             // Reject before reading the body. Do not promise to reuse this socket.

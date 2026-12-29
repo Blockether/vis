@@ -6,7 +6,7 @@
 
 mod words;
 
-pub use crate::routes_gen::ROUTES;
+pub use crate::routes_gen::{Param, QueryKey, ROUTES};
 pub use words::{Audience, Method, RequestBody, ResponseKind, Security};
 
 /// One operation of the contract.
@@ -37,9 +37,9 @@ pub struct Params<'p> {
 }
 
 impl<'p> Params<'p> {
-    pub fn get(&self, name: &str) -> Option<&'p str> {
+    pub fn get(&self, param: Param) -> Option<&'p str> {
         self.iter()
-            .find_map(|(key, value)| (key == name).then_some(value))
+            .find_map(|(name, value)| (name == param.name()).then_some(value))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&'static str, &'p str)> + '_ {
@@ -201,9 +201,11 @@ mod tests {
             let params = match_path(pattern, path).unwrap();
             assert!(params.iter().eq(expected.iter().copied()), "{path}");
             for &(key, value) in expected {
-                assert_eq!(params.get(key), Some(value), "{path}: {key}");
+                let param = Param::of(key).unwrap();
+                assert_eq!(param.name(), key);
+                assert_eq!(params.get(param), Some(value), "{path}: {key}");
             }
-            assert_eq!(params.get("none"), None);
+            assert_eq!(params.get(Param::Cid), None);
         }
     }
 
