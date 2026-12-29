@@ -31,7 +31,6 @@ from queue import Empty, Full, Queue
 from types import TracebackType
 from typing import (
     TYPE_CHECKING,
-    Any,
     Literal,
     NamedTuple,
     TypeAlias,
@@ -48,21 +47,50 @@ from blockether.vis._local_shell import (
     stdin_bytes,
     stream_text,
 )
-from blockether.vis._wire import JSONValue, apply, to_wire
+from blockether.vis._wire import (
+    AuthorValue,
+    BuiltNode,
+    FrozenObject,
+    JSONObject,
+    JSONValue,
+    apply,
+    to_wire,
+)
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
     from blockether.vis._backend import Args
+    from blockether.vis._binding import CallRecord
+    from blockether.vis._local_shell import ShellInput
+    from blockether.vis.types import Catalog, TypeSpec
+
+Outcome: TypeAlias = dict[str, AuthorValue]
+"""The answer to a simulated human action: `is_accepted`, and `reason` or `errors` of a
+refusal. It is an open dict, so a test can read each key by index."""
 
 __all__ = ["LocalBackend", "LiveRecorder", "assert_tree", "assert_catalog", "bounds"]
 
 
-def _json_text(value: Any) -> str:
+def _json_text(value: object) -> str:
     return json.dumps(to_wire(value), allow_nan=False)
 
 
-def _json(value: Any) -> Any:
+def _json(value: object) -> AuthorValue:
     return json.loads(_json_text(value))
+
+
+class _Signal(TypedDict):
+    """A signal of the local event bus."""
+
+    topic: str
+    scope: str | None
+    data: JSONValue
+    published_at: int
+
+
+class _Attachment(NamedTuple):
+    row: dict[str, str | None]
+    content: bytes
 
 
 @dataclass(frozen=True)
@@ -70,7 +98,7 @@ class _Listener:
     owner: str
     session: str | None
     pattern: str
-    send: Callable[[dict[str, Any] | None], None]
+    send: Callable[[_Signal | None], None]
 
 
 @dataclass
@@ -83,8 +111,8 @@ class _Process:
     cwd: Path
     deadline: float | None
     timed_out: bool = False
-    lock: Any = field(default_factory=threading.Lock)
-    input: Any = None
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    input: ShellInput | None = None
     copier: threading.Thread | None = None
 
     def close_io(self) -> None:
@@ -99,7 +127,7 @@ class _Process:
 class _ShellWait(NamedTuple):
     request: Args
     binding: Binding
-    result: asyncio.Future[dict[str, Any]]
+    result: asyncio.Future[BuiltNode]
 
 
 class LocalBackend:
@@ -115,24 +143,24 @@ class LocalBackend:
         self.root: Path = Path(self._temp.name).resolve()
         self._lock = threading.RLock()
         self._closed = False
-        self._state: dict[str, dict[str, Any]] = {}
+        self._state: dict[str, JSONObject] = {}
         self._secrets: dict[str, str] = {}
-        self._answers: deque[dict[str, Any]] = deque()
+        self._answers: deque[BuiltNode] = deque()
         self._listeners: set[_Listener] = set()
-        self._sessions: dict[str, dict[str, Any]] = {}
+        self._sessions: dict[str, JSONObject] = {}
         self._views: dict[str, LiveRecorder] = {}
         self._view_keys: dict[tuple[str, str | None, str, str], LiveRecorder] = {}
         self._reload_hooks: dict[
-            str, tuple[Callable[[dict[str, Any]], object], Binding]
+            str, tuple[Callable[[JSONObject], object], Binding]
         ] = {}
         self._shells: dict[str, _Process] = {}
         self._shell_waits: dict[
             asyncio.AbstractEventLoop, dict[tuple[str, int], _ShellWait]
         ] = {}
-        self._attachments: dict[str, dict[str, Any]] = {}
-        self._tools: dict[str, Callable[..., Any]] = {}
-        self.notifications: list[dict[str, Any]] = []
-        self.activities: list[dict[str, Any]] = []
+        self._attachments: dict[str, _Attachment] = {}
+        self._tools: dict[str, Callable[..., object]] = {}
+        self.notifications: list[BuiltNode] = []
+        self.activities: list[BuiltNode] = []
 
     def __enter__(self) -> LocalBackend:
         self._check_open()
@@ -153,7 +181,7 @@ class LocalBackend:
         owner: str = "test",
         session_id: str | None = None,
         flavor: Flavor = "host",
-        call: Any = None,
+        call: CallRecord | None = None,
     ) -> AbstractContextManager[Binding]:
         """Bind this backend for a block, optionally as a callback or async client."""
         with self._lock:
@@ -175,7 +203,7 @@ class LocalBackend:
                 }
             )
 
-    def contract_problems(self, name: str, definition: str, value: Any) -> list[str]:
+    def contract_problems(self, name: str, definition: str, value: object) -> list[str]:
         """Check a contract with the same validator that scripts use."""
         binding = _binding.current.get()
         if binding is not None and binding.flavor == "host":
@@ -190,7 +218,7 @@ class LocalBackend:
             self._secrets[handle] = plaintext
         return handle
 
-    def add_tool(self, name: str, fn: Callable[..., Any]) -> None:
+    def add_tool(self, name: str, fn: Callable[..., object]) -> None:
         """Register a test tool. An async call can also use an async tool."""
         with self._lock:
             self._tools[name] = fn
@@ -235,17 +263,17 @@ class LocalBackend:
             self._listeners.add(listener)
         return listener
 
-    def stream(self, op: str, args: Args, binding: Binding) -> Iterator[Any]:
+    def stream(self, op: str, args: Args, binding: Binding) -> Iterator[_Signal]:
         """Read a stream of matching signals until closed."""
         if op in ("Session.events", "speech.events", "speech.transcription_events"):
             return
         if op != "events.subscribe":
             raise errors.VisError(f"{op} has no local stream")
-        queue: Queue[dict[str, Any] | None] = Queue(
+        queue: Queue[_Signal | None] = Queue(
             maxsize=_contracts.definition("gateway", "bus_backlog")["maximum"]
         )
 
-        def send(value: dict[str, Any] | None) -> None:
+        def send(value: _Signal | None) -> None:
             if value is None and queue.full():
                 # Closing must wake the reader even if the queue is full.
                 with suppress(Empty):
@@ -263,24 +291,24 @@ class LocalBackend:
 
     async def astream(
         self, op: str, args: Args, binding: Binding
-    ) -> AsyncIterator[Any]:
+    ) -> AsyncIterator[_Signal]:
         """Read a stream without a blocking thread. Cancellation ends the subscription."""
         if op in ("Session.events", "speech.events", "speech.transcription_events"):
             return
         if op != "events.subscribe":
             raise errors.VisError(f"{op} has no local stream")
-        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(
+        queue: asyncio.Queue[_Signal | None] = asyncio.Queue(
             maxsize=_contracts.definition("gateway", "bus_backlog")["maximum"]
         )
         loop = asyncio.get_running_loop()
 
-        def offer(value: dict[str, Any] | None) -> None:
+        def offer(value: _Signal | None) -> None:
             if value is None and queue.full():
                 queue.get_nowait()
             with suppress(asyncio.QueueFull):
                 queue.put_nowait(value)
 
-        def send(value: dict[str, Any] | None) -> None:
+        def send(value: _Signal | None) -> None:
             with suppress(RuntimeError):
                 loop.call_soon_threadsafe(offer, value)
 
@@ -299,7 +327,7 @@ class LocalBackend:
             raise errors.PermissionDenied("only Vis can publish topics below vis.")
         owner = _binding.owner(binding)
         session = _event_session(args["scope"], binding)
-        signal = {
+        signal: _Signal = {
             "topic": topic,
             "scope": args["scope"],
             "data": _json(args["data"]),
@@ -330,7 +358,7 @@ class LocalBackend:
             raise errors.PermissionDenied("path is outside the local session root")
         return path
 
-    def _fs(self, op: str, args: Args, session_id: str) -> Any:
+    def _fs(self, op: str, args: Args, session_id: str) -> object:
         if op in ("copy", "move"):
             src = self._path(session_id, args["src"])
             dst = self._path(session_id, args["dst"])
@@ -380,7 +408,7 @@ class LocalBackend:
             return True
         raise errors.NotSupported(f"fs.{op} has no local implementation")
 
-    def _state_call(self, op: str, args: Args, binding: Binding) -> Any:
+    def _state_call(self, op: str, args: Args, binding: Binding) -> object:
         store = self._state.setdefault(_binding.owner(binding), {})
         if op == "get":
             key = args["key"]
@@ -403,7 +431,7 @@ class LocalBackend:
             raise errors.NotSupported(f"state.{op} has no local implementation")
         return None
 
-    def _shell(self, op: str, args: Args, binding: Binding) -> Any:
+    def _shell(self, op: str, args: Args, binding: Binding) -> object:
         if op == "Shell":
             if args["is_jailed"]:
                 raise errors.PermissionDenied("LocalBackend cannot start jailed shells")
@@ -488,7 +516,11 @@ class LocalBackend:
                     "this shell has no terminal, and its stdin is closed; "
                     "start with is_tty=True or is_stdin_open=True"
                 )
-            pipe.send(args["text"], is_enter=args["is_enter"], is_last=args["is_last"])
+            pipe.send(
+                cast(str, args["text"]),
+                is_enter=args["is_enter"],
+                is_last=args["is_last"],
+            )
         if op == "Shell._text":
             return stream_text(record.output, args["stream"])
         return self._shell_status(shell_id, record)
@@ -507,7 +539,7 @@ class LocalBackend:
                     record.process.wait()
 
     @staticmethod
-    def _shell_status(shell_id: str, record: _Process) -> dict[str, Any]:
+    def _shell_status(shell_id: str, record: _Process) -> BuiltNode:
         code = record.process.poll()
         if code is not None:
             record.close_io()
@@ -530,7 +562,7 @@ class LocalBackend:
             "timed_out": record.timed_out,
         }
 
-    def _wait_shell(self, args: Args) -> dict[str, Any]:
+    def _wait_shell(self, args: Args) -> BuiltNode:
         shell_id = args["self"]["id"]
         with self._lock:
             self._check_open()
@@ -556,7 +588,7 @@ class LocalBackend:
                 record.process.wait()
         return self._shell_status(shell_id, record)
 
-    def _session(self, op: str, args: Args, binding: Binding) -> Any:
+    def _session(self, op: str, args: Args, binding: Binding) -> object:
         if op == "list":
             search = (args["search"] or "").casefold()
             found = [
@@ -650,7 +682,7 @@ class LocalBackend:
                             "a local app reload hook failed"
                         )
 
-    def _view(self, op: str, args: Args, binding: Binding) -> Any:
+    def _view(self, op: str, args: Args, binding: Binding) -> AuthorValue:
         from blockether.vis._entities.view import _EventRelay, _strip_validators
 
         session = args.get("session") or binding.session_id
@@ -847,10 +879,10 @@ class LocalBackend:
     @staticmethod
     def _open_local_view(
         recorder: LiveRecorder,
-        spec: dict[str, Any],
-        validators: Mapping[str, Any],
+        spec: Mapping[str, object],
+        validators: Mapping[str, object],
         listen: _WireListener,
-    ) -> dict[str, Any]:
+    ) -> BuiltNode:
         return json.loads(
             recorder.live(
                 _json_text(
@@ -866,7 +898,7 @@ class LocalBackend:
         )
 
     @staticmethod
-    def _view_info(recorder: LiveRecorder) -> dict[str, Any]:
+    def _view_info(recorder: LiveRecorder) -> BuiltNode:
         with recorder._condition:
             view = recorder._copy(recorder._open_view())
             placement = (
@@ -884,7 +916,7 @@ class LocalBackend:
                 "result": recorder._result,
             }
 
-    def _attachment(self, op: str, args: Args, binding: Binding) -> Any:
+    def _attachment(self, op: str, args: Args, binding: Binding) -> object:
         if op in ("publish", "upload"):
             if op == "publish":
                 _binding.call(binding)
@@ -904,37 +936,37 @@ class LocalBackend:
                 "label": args.get("label"),
                 "audience": args.get("audience"),
             }
-            self._attachments[attachment_id] = {
-                "row": row,
-                "content": bytes(cast(bytes, value)),
-            }
+            self._attachments[attachment_id] = _Attachment(
+                row, bytes(cast(bytes, value))
+            )
             return _json(row)
         if op == "list":
             return [
-                _json(item["row"])
+                _json(item.row)
                 for item in self._attachments.values()
-                if item["row"]["session_id"] == args["session"]
-                and (args["name"] is None or item["row"]["name"] == args["name"])
+                if item.row["session_id"] == args["session"]
+                and (args["name"] is None or item.row["name"] == args["name"])
             ]
         attachment_id = cast(str, args["target"]) if op == "get" else args["self"]["id"]
         item = self._attachments[attachment_id]
-        if op == "get" and args["session"] != item["row"]["session_id"]:
+        if op == "get" and args["session"] != item.row["session_id"]:
             raise KeyError(attachment_id)
-        return item["content"] if op == "read" else _json(item["row"])
+        return item.content if op == "read" else _json(item.row)
 
     def _poll_shells(
         self, requests: Sequence[_ShellWait]
-    ) -> list[dict[str, Any] | Exception | None]:
-        results = []
+    ) -> list[BuiltNode | Exception | None]:
+        results: list[BuiltNode | Exception | None] = []
         with self._lock:
             for request, binding, _ in requests:
                 try:
-                    results.append(self.call("Shell.poll", request, binding))
+                    status = self.call("Shell.poll", request, binding)
+                    results.append(cast("BuiltNode | None", status))
                 except Exception as error:
                     results.append(error)
         return results
 
-    def call(self, op: str, args: Args, binding: Binding) -> Any:
+    def call(self, op: str, args: Args, binding: Binding) -> object:
         """Run one operation against test data."""
         if op == "Shell.wait":
             return self._wait_shell(args)
@@ -982,7 +1014,7 @@ class LocalBackend:
                 return self._publish(args, binding)
             if op == "hitl.ask":
                 _binding.session_id(binding)
-                _check_form_nodes(cast("Sequence[Mapping[str, object]]", args["nodes"]))
+                _check_form_nodes(cast("Sequence[FrozenObject]", args["nodes"]))
                 reply = (
                     self._answers.popleft()
                     if self._answers
@@ -1011,7 +1043,7 @@ class LocalBackend:
                 return args["self"].get("default")
             return self._local(op, args, binding)
 
-    async def acall(self, op: str, args: Args, binding: Binding) -> Any:
+    async def acall(self, op: str, args: Args, binding: Binding) -> object:
         """Run a local operation without blocking the event loop."""
         if op == "tools.call":
             import inspect
@@ -1062,7 +1094,7 @@ class LocalBackend:
                 if not wait.result.done():
                     wait.result.cancel()
 
-    async def _await_shell(self, args: Args, binding: Binding) -> dict[str, Any]:
+    async def _await_shell(self, args: Args, binding: Binding) -> BuiltNode:
         loop = asyncio.get_running_loop()
         with self._lock:
             self._check_open()
@@ -1088,15 +1120,16 @@ class LocalBackend:
         except TimeoutError as error:
             raise errors.VisTimeout("timed out waiting for the local shell") from error
 
-    def _local(self, op: str, args: Args, binding: Binding) -> Any:
+    def _context_root(self, binding: Binding) -> Path:
+        if binding.session_id is None:
+            return self.root
+        return self._session_root(binding.session_id)
+
+    def _local(self, op: str, args: Args, binding: Binding) -> object:
         if op in ("context.session_root", "context.project_root"):
-            return (
-                self.root
-                if binding.session_id is None
-                else self._session_root(binding.session_id)
-            )
+            return self._context_root(binding)
         if op == "context.vc_files":
-            root = self._local("context.session_root", args, binding)
+            root = self._context_root(binding)
             return sorted(p.relative_to(root) for p in root.rglob("*") if p.is_file())
         if op == "context.env":
             return os.getenv(cast(str, args["name"]), args["default"])
@@ -1170,7 +1203,7 @@ def _matches(pattern: str, topic: str) -> bool:
     return len(parts) == len(words)
 
 
-def _check_form_nodes(nodes: Sequence[Mapping[str, Any]], path: str = "/nodes") -> None:
+def _check_form_nodes(nodes: Sequence[FrozenObject], path: str = "/nodes") -> None:
     for i, node in enumerate(nodes):
         at = f"{path}/{i}"
         kind = node.get("type")
@@ -1212,7 +1245,7 @@ class _LocalLiveWatches:
         self._watches = {}
         self._next_id = 0
 
-    def call(self, envelope: Mapping[str, Any]) -> _types.SdkViewWatchReply:
+    def call(self, envelope: FrozenObject) -> _types.SdkViewWatchReply:
         op = envelope["op"]
         if op == "watch":
             baseline = (envelope["after_seq"], envelope["after"])
@@ -1347,7 +1380,7 @@ class LiveRecorder:
 
     def __init__(
         self,
-        inner: Any = None,
+        inner: object = None,
         view_id: object = "test-live-view",
         extension: str | None = None,
     ) -> None:
@@ -1379,7 +1412,7 @@ class LiveRecorder:
         self._listener = None
         self._observers: list[_WireListener] = []
 
-    def __getattr__(self, name: str) -> Any:
+    def __getattr__(self, name: str) -> AuthorValue:
         return getattr(self._inner, name)
 
     @staticmethod
@@ -1389,7 +1422,7 @@ class LiveRecorder:
         return json.loads(json.dumps(value))
 
     @staticmethod
-    def _nodes(nodes: Iterable[dict[str, Any]] | None) -> Iterator[dict[str, Any]]:
+    def _nodes(nodes: Iterable[BuiltNode] | None) -> Iterator[BuiltNode]:
         for node in nodes or []:
             yield node
             yield from LiveRecorder._nodes(node.get("children"))
@@ -1416,13 +1449,13 @@ class LiveRecorder:
 
         return json.dumps(self._open_view(), indent=2, sort_keys=True)
 
-    def _open_view(self) -> dict[str, Any]:
+    def _open_view(self) -> BuiltNode:
         """Return the materialized view; a test must open one first."""
         if self._view is None:
             raise AssertionError("no test live view is open")
         return self._view
 
-    def node(self, node_id: str) -> dict[str, Any]:
+    def node(self, node_id: str) -> BuiltNode:
         """Return one materialized node by id, at any depth."""
         return next(
             node
@@ -1430,7 +1463,7 @@ class LiveRecorder:
             if node.get("id") == node_id
         )
 
-    def _materialize(self, view: dict[str, Any]) -> dict[str, Any]:
+    def _materialize(self, view: BuiltNode) -> BuiltNode:
         from blockether.vis import _contracts
 
         view = self._copy(view)
@@ -1464,7 +1497,7 @@ class LiveRecorder:
         return view
 
     @staticmethod
-    def _check_image(node: dict[str, Any]) -> None:
+    def _check_image(node: BuiltNode) -> None:
         # As the engine: the schema, then each picture, which takes its header size.
         # Vis raises VisToolError, a RuntimeError, so the recorder does too.
         from blockether.vis import _contracts
@@ -1482,7 +1515,7 @@ class LiveRecorder:
     def _check_pictures(self) -> None:
         from blockether.vis import _contracts
 
-        nodes = cast("list[dict[str, Any]]", self._open_view().get("nodes"))
+        nodes = cast("list[BuiltNode]", self._open_view().get("nodes"))
         complaint = _contracts.picture_budget_error(
             nodes
         ) or _contracts.media_budget_error(nodes)
@@ -1490,7 +1523,7 @@ class LiveRecorder:
             raise RuntimeError(complaint)
 
     @staticmethod
-    def _check_lanes(node: dict[str, Any]) -> None:
+    def _check_lanes(node: BuiltNode) -> None:
         from blockether.vis import _contracts
 
         # Vis raises VisToolError, a RuntimeError, so the recorder does too.
@@ -1499,11 +1532,11 @@ class LiveRecorder:
         except ValueError as error:
             raise RuntimeError(f"timeline {node.get('id')}: {error}") from None
 
-    def picture(self) -> dict[str, Any]:
+    def picture(self) -> BuiltNode:
         """Return the terminal, layout-free picture surfaces and the model read."""
         from blockether.vis import _contracts
 
-        picture = self._copy(cast("dict[str, Any]", self._view))
+        picture = self._copy(cast("BuiltNode", self._view))
         picture.pop("seq", None)
         leaves = []
         for node in self._nodes(picture.get("nodes")):
@@ -1550,8 +1583,8 @@ class LiveRecorder:
                 self._change_watches.notify()
             return answer
 
-    def _operator(self, raw: Any) -> dict[str, Any]:
-        action: dict[str, Any] = {"action": raw} if isinstance(raw, str) else dict(raw)
+    def _operator(self, raw: str | Mapping[str, object]) -> Outcome:
+        action: BuiltNode = {"action": raw} if isinstance(raw, str) else dict(raw)
         _contracts.validate("view", "operator_action", action)
         kind: str = action.pop("action")
         base = {"view_id": self.view_id, "action": kind}
@@ -1590,8 +1623,8 @@ class LiveRecorder:
         body: str,
         thread_id: str | None = None,
         item_id: str | None = None,
-        **fields: Any,
-    ) -> dict[str, Any]:
+        **fields: object,
+    ) -> Outcome:
         node = self.node(node_id)
         thread = self._app_thread(node, thread_id, item_id, fields.get("anchor"))
         thread["draft"] = body
@@ -1602,11 +1635,11 @@ class LiveRecorder:
 
     def _submit_app(
         self,
-        values: Mapping[str, Any],
+        values: Mapping[str, JSONValue],
         node_id: str | None = None,
         idempotency_key: str | None = None,
-        **fields: Any,
-    ) -> dict[str, Any]:
+        **fields: object,
+    ) -> Outcome:
         view = self._open_view()
         receipts = view.setdefault("submissions", [])
         token = idempotency_key or uuid.uuid4().hex
@@ -1621,8 +1654,11 @@ class LiveRecorder:
         return self._record_submission(node_id, values, token)
 
     def _record_submission(
-        self, node_id: str | None, values: Mapping[str, Any], token: str
-    ) -> dict[str, Any]:
+        self,
+        node_id: str | None,
+        values: Mapping[str, JSONValue],
+        token: str,
+    ) -> Outcome:
         receipts = self._open_view().setdefault("submissions", [])
         for receipt in receipts:
             if receipt["idempotency_key"] == token:
@@ -1635,7 +1671,7 @@ class LiveRecorder:
             "created_at": now,
             "updated_at": now,
             "values": [
-                {"node_id": key, "value": value}
+                {"node_id": key, "value": cast("_types.ViewInputValue", value)}
                 for key, value in values.items()
                 if not self.node(key).get("is_secret")
             ],
@@ -1658,8 +1694,8 @@ class LiveRecorder:
 
     @staticmethod
     def _app_thread(
-        node: dict[str, Any], thread_id: str | None, item_id: str | None, anchor: Any
-    ) -> dict[str, Any]:
+        node: BuiltNode, thread_id: str | None, item_id: str | None, anchor: object
+    ) -> BuiltNode:
         if node["type"] == "thread" and thread_id in (None, node["id"]):
             return node
         if node["type"] in {"diff", "canvas"}:
@@ -1678,7 +1714,7 @@ class LiveRecorder:
         raise KeyError(thread_id or node["id"])
 
     @staticmethod
-    def _receipt(view: dict[str, Any], submission_id: str) -> _types.ViewSubmission:
+    def _receipt(view: BuiltNode, submission_id: str) -> _types.ViewSubmission:
         for receipt in view.get("submissions", []):
             if receipt["id"] == submission_id:
                 return receipt
@@ -1700,7 +1736,7 @@ class LiveRecorder:
                 receipt["note"] = note
             _contracts.validate("view", "submission", receipt)
 
-    def _app_operation(self, op: str, args: Args) -> dict[str, Any]:
+    def _app_operation(self, op: str, args: Args) -> BuiltNode:
         with self._condition:
             view = self._open_view()
             if view["placement"] != "attachment":
@@ -1762,7 +1798,7 @@ class LiveRecorder:
                 self._change_watches.notify()
             return self._copy({**answer, "seq": self._seq})
 
-    def _dispatch_live(self, envelope: dict[str, Any]) -> str:
+    def _dispatch_live(self, envelope: BuiltNode) -> str:
         import json
 
         action = envelope.get("op")
@@ -1923,7 +1959,7 @@ class LiveRecorder:
         self.said.append(json.loads(envelope_json))
         return self.host_live(envelope_json)
 
-    def activate(self, node_id: str) -> dict[str, Any]:
+    def activate(self, node_id: str) -> Outcome:
         """Simulate an accepted operator press and wake state() waiters."""
 
         with self._condition:
@@ -1950,7 +1986,7 @@ class LiveRecorder:
             self._event("activate", node_id)
         return answer
 
-    def press_shortcut(self, key: str) -> dict[str, Any]:
+    def press_shortcut(self, key: str) -> Outcome:
         """Simulate a press of app shortcut `key`, as a surface sends it.
 
         An `action` shortcut queues a `shortcut` event with `action` and `key`. A
@@ -2046,12 +2082,12 @@ class LiveRecorder:
                 self._queue(observer, self._copy(event))
             self._change_watches.notify()
 
-    def _queue(self, listener: _WireListener, event: dict[str, Any]) -> None:
+    def _queue(self, listener: _WireListener, event: BuiltNode) -> None:
         """Keep `event` for `listener` in the outbox of this thread."""
         items = getattr(self._outbox, "items", None)
         if items is None:
             items = self._outbox.items = []
-        items.append((listener, event))
+        items.append((listener, cast("_types.SdkViewEvent", event)))
 
     def _deliver(self) -> None:
         """Give the events that this thread queued to the listener. The lock calls it
@@ -2068,7 +2104,7 @@ class LiveRecorder:
         if first is not None:
             raise first
 
-    def _patch_ops(self, ops: Sequence[Mapping[str, object]]) -> dict[str, Any]:
+    def _patch_ops(self, ops: Sequence[Mapping[str, object]]) -> Outcome:
         import json
 
         # A surface action has not committed until it queues its event. The
@@ -2079,7 +2115,7 @@ class LiveRecorder:
             )
         )
 
-    def change(self, node_id: str, value: JSONValue) -> dict[str, Any]:
+    def change(self, node_id: str, value: JSONValue) -> Outcome:
         """Simulate the human setting one input; queue its `change` event."""
         with self._condition:
             node = self.node(node_id)
@@ -2100,7 +2136,7 @@ class LiveRecorder:
         values: Mapping[str, JSONValue] | None = None,
         *,
         idempotency_key: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> Outcome:
         """Simulate a submit button: check its container and queue one `submit` event.
 
         A required input without a value gives field errors and changes nothing,
@@ -2170,13 +2206,13 @@ class LiveRecorder:
             self._event("submit", node_id, values=collected)
             return {"is_accepted": True, "node_id": str(node_id)}
 
-    def _scope(self, node_id: str) -> list[dict[str, Any]]:
+    def _scope(self, node_id: str) -> list[BuiltNode]:
         """The nodes that a submit button collects from its nearest layout."""
         from blockether.vis import _contracts
 
         def walk(
-            scope: list[dict[str, Any]] | None, nodes: Iterable[dict[str, Any]] | None
-        ) -> list[dict[str, Any]] | None:
+            scope: list[BuiltNode] | None, nodes: Iterable[BuiltNode] | None
+        ) -> list[BuiltNode] | None:
             for node in nodes or []:
                 if node.get("id") == node_id:
                     return scope
@@ -2193,7 +2229,7 @@ class LiveRecorder:
         nodes = self._open_view().get("nodes")
         return walk(nodes, nodes) or []
 
-    def select(self, node_id: object, selected_ids: Iterable[object]) -> dict[str, Any]:
+    def select(self, node_id: object, selected_ids: Iterable[object]) -> Outcome:
         """Simulate a surface selecting rows without recording extension output.
 
         An accepted selection queues a `select` event with `node_id` and `item_ids`.
@@ -2209,7 +2245,7 @@ class LiveRecorder:
 
     def close(
         self, reason: object = "interrupted", **ending: JSONValue
-    ) -> dict[str, Any] | str | None:
+    ) -> BuiltNode | str | None:
         """Simulate an external close and return its terminal result."""
         import json
 
@@ -2226,11 +2262,11 @@ class LiveRecorder:
         )
         return answer["result"]
 
-    def ops(self) -> list[dict[str, Any]]:
+    def ops(self) -> list[BuiltNode]:
         """Return recorded envelopes with their run-specific view id removed."""
         return [{k: v for k, v in one.items() if k != "view_id"} for one in self.said]
 
-    def patched(self) -> list[dict[str, Any]]:
+    def patched(self) -> list[BuiltNode]:
         """Return every patch op emitted by the extension, in order."""
         return [
             op
@@ -2258,7 +2294,7 @@ def assert_tree(actual: object, expected: object, path: str = "view") -> None:
 
 
 def assert_catalog(
-    catalog: Any, *, names: Sequence[str], mutations: Sequence[str] = ()
+    catalog: Catalog, *, names: Sequence[str], mutations: Sequence[str] = ()
 ) -> None:
     """Assert discovery parity and resolved types. Never invoke operations.
 
@@ -2266,12 +2302,14 @@ def assert_catalog(
     mutation names. Test invocation, validation, IO and cancellation separately. Any and
     opaque types are allowed. Unresolved annotations fail with their path.
     """
+    from blockether.vis.types import NamespaceSpec
+
     roots = catalog.spec()
     assert isinstance(roots, tuple), "Catalog.spec() lists the top-level specs"
     tools = tuple(
         tool
         for spec in roots
-        for tool in (spec.members if hasattr(spec, "members") else (spec,))
+        for tool in (spec.members if isinstance(spec, NamespaceSpec) else (spec,))
     )
     actual_names = [tool.name for tool in tools]
     assert sorted(actual_names) == sorted(names), (
@@ -2286,7 +2324,7 @@ def assert_catalog(
         list(mutations),
     )
 
-    def check_type(spec: Any, path: str) -> None:
+    def check_type(spec: TypeSpec, path: str) -> None:
         assert spec.kind != "unresolved", (path, "unresolved", spec.name)
         for argument in spec.arguments:
             check_type(argument, path + "[]")
