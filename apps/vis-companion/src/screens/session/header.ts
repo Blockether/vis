@@ -115,8 +115,8 @@ export function useHeaderActions({
     setLinkedAttachmentId(null);
     setArtifactsOpen((was) => !was);
   };
-  // The gateway gives a guest no verb of a session.
-  const headerCommands: SessionHeaderCommands = client.isMember ? {} : {
+  // Members can file their own sessions, but do not get the operator's session commands.
+  const headerCommands: SessionHeaderCommands = client.isMember ? { spaces } : {
     goals: () => client.sessionGoals(sid),
     jumpToGoalTurn: (id) => {
       if (turns.some((row) => row.turn_id === id)) return jumpToTurn(id, 0);

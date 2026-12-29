@@ -9,7 +9,13 @@ use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use vis_codec::id::SharedSpaceId;
 
-pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS space_chat (
+pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS space_private_pin (
+    space BLOB NOT NULL REFERENCES space(id) ON DELETE CASCADE,
+    author BLOB NOT NULL CHECK(length(author)=32),
+    session TEXT NOT NULL,
+    PRIMARY KEY(space, author, session)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS space_chat (
     space BLOB NOT NULL REFERENCES space(id),
     id INTEGER NOT NULL CHECK(id>0),
     request_key BLOB NOT NULL UNIQUE CHECK(length(request_key)=32),
@@ -125,6 +131,28 @@ fn receipt(
 }
 
 impl Spaces {
+    /// A private index, not chat history or a session grant. The caller checks both ends.
+    pub fn private_pins(
+        &mut self,
+        space: &SharedSpaceId,
+        author: &[u8; 32],
+        change: Option<(&str, bool)>,
+    ) -> Result<Vec<String>> {
+        let space = space.to_bytes();
+        if let Some((sid, attach)) = change {
+            let sql = if attach {
+                "INSERT OR IGNORE INTO space_private_pin SELECT id,?3,?4 FROM space WHERE gateway=?1 AND id=?2"
+            } else {
+                "DELETE FROM space_private_pin WHERE space IN (SELECT id FROM space WHERE gateway=?1 AND id=?2) AND author=?3 AND session=?4"
+            };
+            self.db
+                .execute(sql, params![self.gateway, space, author, sid])?;
+        }
+        let mut query=self.db.prepare("SELECT p.session FROM space_private_pin p JOIN space s ON s.id=p.space WHERE s.gateway=?1 AND p.space=?2 AND p.author=?3 ORDER BY p.session")?;
+        let rows = query.query_map(params![self.gateway, space, author], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Look up the accepted retry for the caller's current author stamp, even after withdrawal.
     /// The caller must first check current space access.
     pub fn chat_receipt(

@@ -628,10 +628,15 @@ export function useAppNavigation(launch: WebLaunch | null, dictation: Dictation 
     else leaveSession();
   }
   useSystemBack(settingsDestination, setSettingsDestination, !!(openTarget || spaceId), goBack);
-  const signedIn = useMemo(() => gateways.conns.some(conn => new GatewayClient(conn).isSignedIn), [gateways.conns]);
+  const chatConnection = useMemo(() => gateways.conns.find(conn => new GatewayClient(conn).isSignedIn), [gateways.conns]);
+  const signedIn = !!chatConnection;
+  const shortcuts = chatConnection && {
+    load: (signal: AbortSignal) => new GatewayClient(chatConnection).shortcutSessions(signal),
+    open: (sid: string) => { void history.openGatewaySession(chatConnection, sid); },
+  };
   const { spaces: sharedSpaces, refresh: refreshSpaces, checking: checkingSpace, generation: spaceGeneration } = useSharedSpaces(signedIn, Boolean(spaceId));
   const sessions = {
-    sharedSpaces, refreshSpaces, checkingSpace, spaceGeneration, signedIn, through: space?.through,
+    shortcuts, sharedSpaces, refreshSpaces, checkingSpace, spaceGeneration, signedIn, through: space?.through,
     ...history, ...keys, routeApplied, leaveSession, spaceId, openSpace, openTarget, setOpenTarget,
     pendingShare, discardShare, searchLanding, openSharedTarget, reportParent, parentSid,
     closeSearch, openSearch, query, setQuery, searching, isSidebarShown, toggleSidebar,

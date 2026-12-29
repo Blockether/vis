@@ -664,10 +664,16 @@ fn a_foreign_session_cannot_open_its_private_space_council() {
 
 /// The routes that are open for a member. Each one has an own test with the data of
 /// two owners before it comes here.
-const MEMBER: [(&str, &str); 16] = [
+const MEMBER: [(&str, &str); 22] = [
     ("GET", "/v1/attach"),
     ("POST", "/v1/attach/:stream_id"),
     ("GET", "/v1/projects"),
+    ("GET", "/v1/spaces"),
+    ("POST", "/v1/spaces"),
+    ("PATCH", "/v1/spaces/:gid"),
+    ("DELETE", "/v1/spaces/:gid"),
+    ("PUT", "/v1/sessions/:sid/spaces/:gid"),
+    ("DELETE", "/v1/sessions/:sid/spaces/:gid"),
     ("GET", "/v1/sessions"),
     ("POST", "/v1/sessions"),
     ("GET", "/v1/sessions/:sid"),

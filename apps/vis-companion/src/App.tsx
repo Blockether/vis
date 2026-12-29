@@ -625,7 +625,7 @@ function SpacePane({ sessions, navigation, canSplit }: { sessions: AppNavigation
     <div data-window-band className="flex h-[var(--rail-band)] shrink-0 items-center">{navigation}</div>
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto edge-start edge-end pb-(--layout-safe-bottom-plus-md)">
       {sessions.through !== undefined && <p role="status">File shared.</p>}
-      {space ? <SpaceConversation key={space.id} space={space} through={sessions.through} checking={sessions.checkingSpace} retryAccess={refreshSpaces} generation={sessions.spaceGeneration} /> : sharedSpaces === 'failed' ? (
+      {space ? <SpaceConversation shortcuts={sessions.shortcuts} key={space.id} space={space} through={sessions.through} checking={sessions.checkingSpace} retryAccess={refreshSpaces} generation={sessions.spaceGeneration} /> : sharedSpaces === 'failed' ? (
         <Button variant="outline" onClick={refreshSpaces}>Retry loading Shared Spaces</Button>
       ) : <p role="status">{sharedSpaces ? 'This Space is no longer available.' : 'Loading chat…'}</p>}
     </div>

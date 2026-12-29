@@ -1823,10 +1823,23 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
             .space_list(Some(&row), vis_store::ArchiveFilter::Include)
             .unwrap()
     };
-    let spaces = personal_spaces();
+    let mut spaces = personal_spaces();
     assert_eq!(spaces.len(), 1);
     assert_eq!(spaces[0].name, "Personal");
     assert_eq!(spaces[0].owner_id, row);
+    let space_id = spaces[0].id.clone();
+    // User changes to a default Space are not reset by later logins.
+    spaces[0] = open("main")
+        .space_update(
+            &space_id,
+            &vis_store::SpacePatch {
+                name: Some("Renamed".into()),
+                archived: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
     // A restart keeps the row. Another database never gets a new one.
     let stop = |store, worker: std::thread::JoinHandle<()>| {
         crate::server::identity::close();
@@ -1852,6 +1865,10 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
         if !is_other {
             assert_eq!(personal_spaces(), spaces);
             assert_eq!(projects(Some(&row)), [personal.clone()]);
+            if !spaces.is_empty() {
+                assert!(open("main").space_delete(&space_id).unwrap());
+                spaces.clear();
+            }
         }
         if is_other {
             stop(store, worker);
@@ -2956,6 +2973,33 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     let space = &direct["spaces"][0]["id"];
     assert_ne!(space, &local);
     let history = json!({"space":space});
+    let pin = json!({"space":space,"session":chat,"attached":true});
+    let pinned = post("chat/pins", &auth, pin.clone()).await.unwrap();
+    assert_eq!(pinned, json!({"sessions":[chat]}));
+    assert!(post("chat/pins", &bob_auth, pin.clone()).await.is_none());
+    assert_eq!(
+        post("chat/pins", &bob_auth, history.clone()).await.unwrap(),
+        json!({"sessions":[]})
+    );
+    let member_row = seat(&member).await.unwrap();
+    let private = store.call(move |mut requests| {
+        let db = requests.db();
+        let project = db.project_list(Some(&member_row), vis_store::ArchiveFilter::Exclude)?.remove(0);
+        let sid = db.session_create(&NewSession {
+            owner_id: Some(member_row), root: project.root.unwrap(), claimed: Some(true), ..Default::default()
+        })?;
+        db.session_set_project(&sid, Some(&project.id))?;
+        Ok(sid)
+    }).await.unwrap();
+    let own = json!({"space":space,"session":private,"attached":true});
+    assert_eq!(post("chat/pins", &bob_auth, own.clone()).await.unwrap(),json!({"sessions":[private]}));
+    assert!(post("chat/pins", &auth, own).await.is_none());
+    assert_eq!(post("chat/pins", &auth, history.clone()).await.unwrap(), pinned);
+    let unpin = json!({"space":space,"session":chat,"attached":false});
+    assert_eq!(
+        post("chat/pins", &auth, unpin).await.unwrap(),
+        json!({"sessions":[]})
+    );
     assert_eq!(
         post("chat/history", &bob_auth, history.clone())
             .await
@@ -2968,8 +3012,10 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
             .await
             .is_none()
     );
+    assert!(post("chat/pins", &bob_auth, history.clone()).await.is_none());
     let stale = post("chat/share", &auth, original).await;
     post("chat/share", &auth, grant().await).await.unwrap();
+    assert_eq!(post("chat/pins", &bob_auth, history.clone()).await.unwrap(),json!({"sessions":[]}));
     let page = post("chat/history", &bob_auth, history.clone())
         .await
         .unwrap();

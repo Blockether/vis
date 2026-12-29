@@ -62,7 +62,7 @@ export function useProjectSource(
   const { state: creating, start: onNewSession, importSnapshot } = creation;
   const client = getClient(conn);
   const { base } = client;
-  const canManageSpaces = !client.isMember;
+  const hasOwnerControls = !client.isMember;
   const pendingDeleteId =
     rowActions.deletion.target && machineKey(rowActions.deletion.target.conn) === machineKey(conn)
       ? rowActions.deletion.target.session.id
@@ -70,7 +70,7 @@ export function useProjectSource(
   return {
     isSpaces, project, root, sessions, tally, conn, getClient, drafts, needle, rowActions, openRow, previewId,
     preview, readFloors, pageSize, isVisible, revision, pageCheck, reads, creating, onNewSession,
-    importSnapshot, base, pendingDeleteId, canManageSpaces,
+    importSnapshot, base, pendingDeleteId, hasOwnerControls,
   };
 }
 

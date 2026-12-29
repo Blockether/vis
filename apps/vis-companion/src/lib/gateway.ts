@@ -4926,6 +4926,23 @@ export class GatewayClient {
    * overview, so an unchanged head is also the gateway's word that the count printed
    * under every project header is still true.
    */
+  async shortcutSessions(signal: AbortSignal) {
+    type Row = Pick<Session, 'id' | 'title'>;
+    const rows = new Map<string, Row>();
+    const seen = new Set<string>();
+    let cursor = '';
+    do {
+      seen.add(cursor);
+      const after = cursor ? `&after=${encodeURIComponent(cursor)}` : '';
+      const page = await this.request<{ sessions: Row[]; next_cursor?: string }>(
+        'GET', `/v1/sessions?order=recent&limit=100${after}`, undefined, signal,
+      );
+      for (const { id, title } of page.sessions) rows.set(id, { id, title });
+      cursor = page.next_cursor ?? '';
+    } while (!seen.has(cursor));
+    return [...rows.values()];
+  }
+
   async listSessions(signal?: AbortSignal, openSid?: string): Promise<Session[]> {
     // THE ONE FACT THE GATEWAY CANNOT KNOW (see `dirtySessionIds`).
     //

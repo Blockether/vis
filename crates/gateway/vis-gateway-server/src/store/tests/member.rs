@@ -5,6 +5,7 @@ use vis_gateway_core::{
     history::{Query, read, read_text},
     services::Snapshots as _,
 };
+use vis_store::{NavigationStore, SessionStore};
 use vis_store_sqlite::{SqliteStore, ownership::session::provision};
 
 #[tokio::test]
@@ -872,9 +873,10 @@ async fn the_owner_gets_no_project_or_session_in_the_folder_of_a_member() {
     let space = store.space_create(None, "Old".into(), None).await.unwrap();
     assert!(
         store
-            .space_add_session(space.id.clone(), listed_id.clone())
+            .space_membership("local".into(), space.id.clone(), listed_id.clone(), true)
             .await
             .unwrap()
+            .is_some()
     );
     let session = format!("/v1/sessions/{listed_id}");
     let space = format!("/v1/spaces/{}", space.id);
@@ -1002,6 +1004,183 @@ async fn a_repeated_request_opens_no_folder_that_became_a_members() {
     assert_eq!(listed.len(), 3);
     drop(g);
     drop(store);
+    worker.join().unwrap();
+}
+
+/// Private navigation does not grant rights to the other owner's data or agents.
+#[tokio::test]
+async fn member_private_spaces_are_owner_scoped_and_detach_only() {
+    let home = Shadow::new();
+    let path = home.0.join("main");
+    let db = SqliteStore::open(&path).unwrap();
+    let bob = provision(&db, "bob").unwrap();
+    let alice_space = db.space_create(None, "Alice space", None).unwrap();
+    let session = |owner_id| {
+        db.session_create(&db::NewSession {
+            root: home.0.to_string_lossy().into_owned(),
+            owner_id,
+            claimed: Some(true),
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    let alice = session(None);
+    let own = session(Some(bob.clone()));
+    drop(db);
+    let (store, opened, worker) =
+        NativeStore::start(path.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: Arc::new(store.clone()),
+            ..Default::default()
+        },
+    );
+    let ask = async |method, path: &str, body, is_member, expected| {
+        let req = request(method, path, body);
+        let req = if is_member {
+            req.with_member(&bob)
+        } else {
+            req
+        };
+        let reply = g.handle(req).await;
+        let Body::Bytes(bytes) = reply.body else {
+            panic!("expected JSON")
+        };
+        let text = String::from_utf8(bytes).unwrap();
+        assert_eq!(reply.status, expected, "{method} {path}: {text}");
+        text
+    };
+    const SPACES: &str = "/v1/spaces";
+    let made = ask("POST", SPACES, json!({"name": "Private"}), true, 201).await;
+    let made: Space = serde_json::from_str(&made).unwrap();
+    assert_eq!(made.owner_id, bob);
+    let gid = &made.id;
+    let foreign = &alice_space.id;
+    let space = |id| format!("{SPACES}/{id}");
+    let member = |sid, id| format!("/v1/sessions/{sid}/spaces/{id}");
+    let page = ask("GET", SPACES, Value::Null, true, 200).await;
+    assert!(page.contains(gid) && !page.contains(foreign));
+    let page = ask("GET", "/v1/spaces?owner=local", Value::Null, true, 200).await;
+    assert!(!page.contains(gid) && !page.contains(foreign));
+    let page = ask("GET", SPACES, Value::Null, false, 200).await;
+    assert!(page.contains(foreign) && !page.contains(gid));
+    ask(
+        "POST",
+        SPACES,
+        json!({"name": "Impersonation", "owner_id": "local"}),
+        true,
+        400,
+    )
+    .await;
+    for (other, is_member) in [(foreign, true), (gid, false)] {
+        ask(
+            "PATCH",
+            &space(other),
+            json!({"name": "Guessed"}),
+            is_member,
+            404,
+        )
+        .await;
+        ask("DELETE", &space(other), Value::Null, is_member, 404).await;
+    }
+    let missing = &"00000000-0000-4000-8000-000000000000".to_owned();
+    for (actor, id, sid) in [
+        (&bob, foreign, &own),
+        (&bob, gid, &alice),
+        (&bob, missing, &own),
+    ] {
+        assert_eq!(
+            store
+                .space_membership(actor.clone(), id.clone(), sid.clone(), true)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            store
+                .space_membership(actor.clone(), id.clone(), sid.clone(), false)
+                .await
+                .unwrap(),
+            None
+        );
+    }
+    assert!(
+        store
+            .space_delete(bob.clone(), gid.clone(), true)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    #[derive(serde::Deserialize)]
+    struct Membership {
+        space_ids: Vec<String>,
+    }
+    for method in ["PUT", "DELETE"] {
+        for (sid, id, is_member) in [
+            (&own, foreign, true),
+            (&alice, gid, true),
+            (&own, missing, true),
+            (missing, gid, true),
+            (&alice, gid, false),
+            (&own, foreign, false),
+        ] {
+            ask(method, &member(sid, id), Value::Null, is_member, 404).await;
+        }
+        for _ in 0..2 {
+            let response = ask(method, &member(&own, gid), Value::Null, true, 200).await;
+            let response: Membership = serde_json::from_str(&response).unwrap();
+            assert_eq!(response.space_ids.contains(gid), method == "PUT");
+        }
+        let row = store.session_record(own.clone()).await.unwrap().unwrap();
+        assert_eq!(row.session.space_ids.contains(gid), method == "PUT");
+    }
+    ask("PUT", &member(&own, gid), Value::Null, true, 200).await;
+    ask(
+        "PATCH",
+        &space(gid),
+        json!({"name": "Renamed", "archived": true}),
+        true,
+        200,
+    )
+    .await;
+    let page = ask("GET", "/v1/spaces?archived=only", Value::Null, true, 200).await;
+    assert!(page.contains("Renamed") && page.contains(gid));
+    ask(
+        "GET",
+        &format!("/v1/sessions/{own}/council/entries?space_id={gid}"),
+        Value::Null,
+        true,
+        403,
+    )
+    .await;
+    ask(
+        "DELETE",
+        &format!("{}?sessions=delete", space(gid)),
+        Value::Null,
+        true,
+        400,
+    )
+    .await;
+    let row = store.session_record(own.clone()).await.unwrap().unwrap();
+    assert_eq!(row.session.space_ids.as_slice(), std::slice::from_ref(gid));
+    ask("DELETE", &space(gid), Value::Null, true, 200).await;
+    for method in ["PUT", "DELETE"] {
+        ask(method, &member(&own, gid), Value::Null, true, 404).await;
+    }
+    ask("DELETE", &space(gid), Value::Null, true, 404).await;
+    ask("PATCH", &space(gid), json!({"name": "Gone"}), true, 404).await;
+    let row = store.session_record(own).await.unwrap().unwrap();
+    assert!(row.session.space_ids.is_empty());
+    assert!(store.session_record(alice).await.unwrap().is_some());
+    drop((g, store));
     worker.join().unwrap();
 }
 

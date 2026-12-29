@@ -70,6 +70,24 @@ function gateway(chat: (call: GatewayCall) => unknown) {
   });
 }
 
+it('keeps session shortcuts out of shared messages', async () => {
+  const requests: unknown[] = [];
+  gateway(({ params, body }) => {
+    if (params.action === 'history') return chatPage([]);
+    requests.push(body);
+    return { sessions: requests.length === 2 ? [session] : [] };
+  });
+  const open = vi.fn();
+  render(<SpaceConversation space={scope} shortcuts={{ load: async () => [{ id: session, title: 'Private draft' }], open }} />);
+  click('My sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Attach Private draft' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Open Private draft' }));
+  expect(open).toHaveBeenCalledWith(session);
+  click('Detach Private draft');
+  await screen.findByRole('button', { name: 'Attach Private draft' });
+  expect(requests).toEqual([{ space: scope.id }, { space: scope.id, session, attached: true }, { space: scope.id, session, attached: false }]);
+});
+
 async function openShare(sid = session) {
   const panel = render(<OpenSharedSpace.Provider value={(space, through) => {
     panel.rerender(<SpaceConversation space={space} through={through} />);

@@ -92,14 +92,14 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let body: SpaceCreate = req.body().await?;
         let filled = |text: String| Some(text).filter(|text| !text.trim().is_empty());
         let name = filled(body.name).ok_or_else(|| invalid("name must be a non-blank string"))?;
-        let owner = body.owner_id.and_then(filled);
-        if owner.as_deref().is_some_and(|owner| owner != "local") {
-            return Err(invalid("owner_id must be local"));
+        let owner = req.member().unwrap_or("local");
+        if body.owner_id.and_then(filled).is_some_and(|id| id != owner) {
+            return Err(invalid("owner_id must match the request owner"));
         }
         let space = g
             .services()
             .store
-            .space_create(owner, name, body.color)
+            .space_create(Some(owner.into()), name, body.color)
             .await?;
         answer(201, space)
     })
@@ -107,13 +107,17 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
 
 /// A member's private Space looks missing to a gateway-owner route.
 pub(super) async fn existing(g: &Gateway, id: &str) -> Result<String, ApiError> {
+    owned(g, "local", id).await
+}
+
+async fn owned(g: &Gateway, owner: &str, id: &str) -> Result<String, ApiError> {
     let normalized = id.to_ascii_lowercase();
     if valid_uuid(id)
         && g.services()
             .store
             .space_get(normalized.clone())
             .await?
-            .is_some_and(|space| space.owner_id == "local")
+            .is_some_and(|space| space.owner_id == owner)
     {
         Ok(normalized)
     } else {
@@ -129,7 +133,8 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             color,
             archived,
         } = req.body().await?;
-        let id = existing(g, &raw).await?;
+        let owner = req.member().unwrap_or("local");
+        let id = owned(g, owner, &raw).await?;
         if name.as_ref().is_some_and(|name| name.trim().is_empty()) {
             return Err(invalid("name must be a non-blank string"));
         }
@@ -137,7 +142,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             return Err(invalid("no Space fields to update"));
         }
         let members = if archived == Some(true) {
-            idle_members(g, &id).await?
+            idle_members(g, req.member(), &id).await?
         } else {
             Vec::new()
         };
@@ -145,6 +150,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             .services()
             .store
             .space_patch(
+                owner.into(),
                 id,
                 SpacePatch {
                     name,
@@ -163,13 +169,21 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
 
 /// The members that leave with a Space. A session in another open Space stays.
 /// A working member refuses the archive.
-async fn idle_members(g: &Gateway, id: &str) -> Result<Vec<String>, ApiError> {
+async fn idle_members(
+    g: &Gateway,
+    member: Option<&str>,
+    id: &str,
+) -> Result<Vec<String>, ApiError> {
     let store = &g.services().store;
-    let mut closed = sessions::archive_spaces(g, None).await?;
+    let mut closed = sessions::archive_spaces(g, member).await?;
     closed.insert(id.to_owned());
     let mut members = Vec::new();
-    for sid in store.space_members(id.to_owned()).await? {
+    for sid in store
+        .space_members(member.unwrap_or("local").into(), id.into())
+        .await?
+    {
         if let Some(facts) = store.session_record(sid.clone()).await?
+            && facts.session.owner_id.as_deref().unwrap_or("local") == member.unwrap_or("local")
             && facts
                 .session
                 .space_ids
@@ -187,17 +201,21 @@ async fn idle_members(g: &Gateway, id: &str) -> Result<Vec<String>, ApiError> {
 
 fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let id = existing(g, &path_id(p, Param::Gid)).await?;
+        let owner = req.member().unwrap_or("local");
+        let raw = path_id(p, Param::Gid);
+        let id = owned(g, owner, &raw).await?;
         let delete = match req.query_str(QueryKey::Sessions).as_deref() {
             None | Some("detach") => false,
-            Some("delete") => true,
+            Some("delete") if req.member().is_none() => true,
+            Some("delete") => return Err(invalid("a member can only detach sessions")),
             _ => return Err(invalid("sessions must be detach or delete")),
         };
         let store = &g.services().store;
         let (_fence, departing) = if delete {
             let mut roots = Vec::new();
-            for sid in store.space_members(id.clone()).await? {
+            for sid in store.space_members(owner.into(), id.clone()).await? {
                 if let Some(facts) = store.session_record(sid.clone()).await?
+                    && !facts.is_member()
                     && facts.session.space_ids.len() == 1
                 {
                     roots.push(sid);
@@ -210,7 +228,10 @@ fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         } else {
             (None, Vec::new())
         };
-        let removed = store.space_delete(id, delete).await?;
+        let removed = store
+            .space_delete(owner.into(), id, delete)
+            .await?
+            .ok_or_else(|| not_found("space", &raw))?;
         g.services()
             .events
             .deleted(&removed.deleted_session_ids)
@@ -223,27 +244,45 @@ fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
     })
 }
 
-fn join<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(member(g, p, true))
+fn join<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(membership(g, req, p, true))
 }
 
-fn leave<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(member(g, p, false))
+fn leave<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(membership(g, req, p, false))
 }
 
 /// Add a session to a Space or take it out. Both are safe to repeat.
-async fn member(g: &Gateway, p: Params<'_>, joins: bool) -> Result<Response, ApiError> {
-    let space = existing(g, &path_id(p, Param::Gid)).await?;
+async fn membership(
+    g: &Gateway,
+    req: &Request,
+    p: Params<'_>,
+    joins: bool,
+) -> Result<Response, ApiError> {
+    let member = req.member();
+    let owner = member.unwrap_or("local");
+    let raw = path_id(p, Param::Gid);
+    let space = owned(g, owner, &raw).await?;
     let id = path_id(p, Param::Sid);
-    let s = sessions::local_record(g, &id).await?;
-    let store = &g.services().store;
-    if joins {
-        store.space_add_session(space, s.session.id).await?;
+    let sid = if member.is_some() {
+        // The member route guard already checked the UUID and owner.
+        id.to_ascii_lowercase()
     } else {
-        store.space_remove_session(space, s.session.id).await?;
-    }
-    let updated = sessions::record(g, &id)
+        sessions::local_record(g, &id).await?.session.id
+    };
+    let store = &g.services().store;
+    if store
+        .space_membership(owner.into(), space, sid.clone(), joins)
         .await?
+        .is_none()
+    {
+        owned(g, owner, &raw).await?;
+        return Err(not_found("session", &id));
+    }
+    let updated = store
+        .session_record(sid)
+        .await?
+        .filter(|s| s.session.owner_id.as_deref().unwrap_or("local") == owner)
         .ok_or_else(|| not_found("session", &id))?;
-    answer(200, sessions::soul(g, &updated))
+    answer(200, sessions::for_reader(g, &updated, member))
 }

@@ -5,6 +5,7 @@ import {
 } from '../lib/identity-chat';
 import { randomUuid } from '../lib/uuid';
 import { AttachmentFileActions } from './AttachmentFileActions';
+import { SpaceShortcuts, type Shortcuts } from './SpaceShortcuts';
 import { Button } from './ui/button';
 import { SharedTranscriptMessage } from './ChatContent';
 import { transcriptColumnClass } from './transcript-column';
@@ -16,10 +17,11 @@ const MESSAGE_LIMIT = 4_096;
 const MENTION_LIMIT = 32;
 type History = SpaceAudience & { generation: number; messages: SpaceMessage[]; more: boolean };
 
-export function SpaceConversation({ space, through, checking = false, retryAccess, generation = 0 }: {
+export function SpaceConversation({ space, through, shortcuts, checking = false, retryAccess, generation = 0 }: {
   space: SharedSpace;
   through?: number;
   checking?: boolean;
+  shortcuts?: Shortcuts;
   retryAccess?: () => void;
   generation?: number;
 }) {
@@ -176,6 +178,7 @@ export function SpaceConversation({ space, through, checking = false, retryAcces
   return <section aria-label={checking ? 'Chat' : `Chat in ${space.name}`} className="flex min-h-0 min-w-0 flex-1 flex-col gap-(--layout-sm) wrap-anywhere">
     <div className="flex flex-wrap items-center justify-between gap-(--layout-sm)">
       <h3 ref={heading} tabIndex={-1} className="type-navigation-title"><bdi>{checking ? 'Chat' : space.name}</bdi></h3>
+      {shortcuts && !checking && <SpaceShortcuts key={generation} space={space.id} source={shortcuts} />}
       <Button variant="ghost" disabled={!checking && loading} onClick={checking ? retryAccess : () => requestHistory()}>Refresh chat</Button>
     </div>
     {unconfirmed && <div role="alert">

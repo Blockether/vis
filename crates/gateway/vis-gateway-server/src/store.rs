@@ -296,6 +296,12 @@ impl Worker {
 
 const MAIN_OWNER: &str = "local";
 
+fn owns_space(db: &dyn db::Store, owner: &str, id: &str) -> db::Result<bool> {
+    Ok(db
+        .space_get(id)?
+        .is_some_and(|space| space.owner_id == owner))
+}
+
 /// How many sessions a member can have.
 const MEMBER_SESSIONS: u64 = 1000;
 
@@ -1296,20 +1302,66 @@ impl Store for NativeStore {
     ) -> StoreFuture<'_, Space> {
         self.call(move |w| w.db.space_create(owner.as_deref(), &name, color))
     }
-    fn space_patch(&self, id: String, patch: SpacePatch) -> StoreFuture<'_, Option<Space>> {
-        changed(self.call(move |w| w.db.space_update(&id, &patch)))
-    }
-    fn space_members(&self, id: String) -> StoreFuture<'_, Vec<String>> {
-        self.read(move |r| r.db.space_session_ids(&id))
-    }
-    fn space_add_session(&self, id: String, session: String) -> StoreFuture<'_, bool> {
-        changed(self.call(move |w| w.db.space_add_session(&id, &session)))
-    }
-    fn space_remove_session(&self, id: String, session: String) -> StoreFuture<'_, bool> {
-        changed(self.call(move |w| w.db.space_remove_session(&id, &session)))
-    }
-    fn space_delete(&self, id: String, delete_sessions: bool) -> StoreFuture<'_, SpaceDeletion> {
+    fn space_patch(
+        &self,
+        owner: String,
+        id: String,
+        patch: SpacePatch,
+    ) -> StoreFuture<'_, Option<Space>> {
         changed(self.call(move |w| {
+            if !owns_space(&*w.db, &owner, &id)? {
+                return Ok(None);
+            }
+            w.db.space_update(&id, &patch)
+        }))
+    }
+    fn space_members(&self, owner: String, id: String) -> StoreFuture<'_, Vec<String>> {
+        self.read(move |r| {
+            if owns_space(r.db, &owner, &id)? {
+                r.db.space_session_ids(&id)
+            } else {
+                Ok(Vec::new())
+            }
+        })
+    }
+    fn space_membership(
+        &self,
+        owner: String,
+        id: String,
+        session: String,
+        joins: bool,
+    ) -> StoreFuture<'_, Option<()>> {
+        changed(self.call(move |w| {
+            if !owns_space(&*w.db, &owner, &id)? {
+                return Ok(None);
+            }
+            let owned_session = if owner == MAIN_OWNER {
+                w.db.session_get(&session)?
+                    .is_some_and(|row| row.owner_id.as_deref().unwrap_or(MAIN_OWNER) == MAIN_OWNER)
+            } else {
+                w.db.session_is_owned(&session, &owner)? && w.db.agent_info(&session)?.is_none()
+            };
+            if !owned_session {
+                return Ok(None);
+            }
+            if joins {
+                w.db.space_add_session(&id, &session)?;
+            } else {
+                w.db.space_remove_session(&id, &session)?;
+            }
+            Ok(Some(()))
+        }))
+    }
+    fn space_delete(
+        &self,
+        owner: String,
+        id: String,
+        delete_sessions: bool,
+    ) -> StoreFuture<'_, Option<SpaceDeletion>> {
+        changed(self.call(move |w| {
+            if !owns_space(&*w.db, &owner, &id)? || (delete_sessions && owner != MAIN_OWNER) {
+                return Ok(None);
+            }
             let members = w.db.space_session_ids(&id)?;
             let mut deletion = SpaceDeletion {
                 space_id: id.clone(),
@@ -1318,10 +1370,12 @@ impl Store for NativeStore {
             };
             for session in members {
                 // A session of another Space only leaves this one.
-                let is_shared = w
-                    .session_page(&session)?
-                    .is_some_and(|page| page.session.space_ids.len() > 1);
-                if delete_sessions && !is_shared {
+                if delete_sessions
+                    && w.session_page(&session)?.is_some_and(|page| {
+                        page.session.owner_id.as_deref().unwrap_or(MAIN_OWNER) == MAIN_OWNER
+                            && page.session.space_ids.len() == 1
+                    })
+                {
                     deletion
                         .deleted_session_ids
                         .extend(w.delete_session_tree(&session)?);
@@ -1329,8 +1383,7 @@ impl Store for NativeStore {
                     deletion.scattered_session_ids.push(session);
                 }
             }
-            w.db.space_delete(&id)?;
-            Ok(deletion)
+            Ok(w.db.space_delete(&id)?.then_some(deletion))
         }))
     }
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {

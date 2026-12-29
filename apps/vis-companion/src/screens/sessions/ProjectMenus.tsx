@@ -154,7 +154,7 @@ function SelectionMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
 }
 
 function SpaceListMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep, { kind: 'root' | 'new' }> }) {
-  const { conn, getClient } = view.projectSource;
+  const { conn, getClient, hasOwnerControls } = view.projectSource;
   const { isSpaceRevealed } = view.pageWindow;
   const { revealSpaces } = view.spacePages;
   const { setMenu, typed, setTyped, failure, isBusy, goTo, attempt } = view.spaceActionsMenu;
@@ -169,14 +169,14 @@ function SpaceListMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
             goTo({ kind: 'new' });
           }}
         />
-        <DropdownMenuItem
+        {hasOwnerControls && <DropdownMenuItem
           title={isSpaceRevealed ? 'Hide archived Spaces' : 'Show archived Spaces'}
           icon={<ArchiveIcon className="size-(--vis-icon-row)" />}
           onSelect={() => {
             revealSpaces(!isSpaceRevealed);
             setMenu(null);
           }}
-        />
+        />}
         {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
       </>
     );
@@ -421,7 +421,7 @@ function SpaceActionsMenu({ view, step, openSpaceShare }: {
   step: Extract<MenuStep, { kind: 'space' | 'delete' | 'colour' | 'pick-project' }>;
   openSpaceShare?: OpenSpaceShare;
 }) {
-  const { conn, getClient, creating, onNewSession, importSnapshot, base } = view.projectSource;
+  const { conn, getClient, creating, onNewSession, importSnapshot, base, hasOwnerControls } = view.projectSource;
   const { spacesRead, setSpaceArchive } = view.spacePages;
   const { setSpaces } = view.spacePages;
   const { bands } = view.spaceBands;
@@ -436,6 +436,15 @@ function SpaceActionsMenu({ view, step, openSpaceShare }: {
   if (!band) return <DropdownMenuNote>That Space is gone.</DropdownMenuNote>;
   const here: MenuStep = { kind: 'space', id: band.id };
   const bandArchived = band.archived;
+  const rename = <DropdownMenuItem
+    title="Rename Space"
+    icon={<PencilIcon className="size-(--vis-icon-row)" />}
+    onSelect={() => {
+      setMenu(null);
+      setRenamingSpaceId(band.id);
+    }}
+  />;
+  if (!hasOwnerControls) return step.kind === 'space' ? rename : null;
   // DELETING ASKS. A Space is a folder to some people and a batch of work to
   // others, so both answers are offered and the destructive one is second, in
   // the app's red behind the bin. Like the verbs this step was chosen from, it
@@ -541,14 +550,7 @@ function SpaceActionsMenu({ view, step, openSpaceShare }: {
         icon={<ShareIcon className="size-(--vis-icon-row)" />}
         onSelect={() => { setMenu(null); openSpaceShare(band.id); }}
       />}
-      <DropdownMenuItem
-        title="Rename Space"
-        icon={<PencilIcon className="size-(--vis-icon-row)" />}
-        onSelect={() => {
-          setMenu(null);
-          setRenamingSpaceId(band.id);
-        }}
-      />
+      {rename}
       <DropdownMenuItem
         title="Choose colour"
         icon={<PaletteIcon className="size-(--vis-icon-row)" />}
@@ -614,11 +616,11 @@ function ProjectMenuItems({ view, step, openSpaceShare }: {
 }
 
 export function ProjectActionsMenu({ view }: { view: ProjectView }) {
-  const { project, base } = view.projectSource;
+  const { project, base, hasOwnerControls } = view.projectSource;
   const { bands } = view.spaceBands;
   const { menu, setMenu, bulkMenu } = view.spaceActionsMenu;
   const reader = readerAt(base);
-  const owner = reader && localStorage.getItem(ROLE) === 'owner' ? reader : null;
+  const owner = hasOwnerControls && reader && localStorage.getItem(ROLE) === 'owner' ? reader : null;
   const [sharing, setSharing] = useState<{ local: string; owner: string }>();
   const openSpaceShare: OpenSpaceShare | undefined = owner
     ? (local) => setSharing({ local, owner }) : undefined;

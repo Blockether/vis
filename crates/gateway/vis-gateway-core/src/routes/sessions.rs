@@ -7,7 +7,7 @@ mod working_tree;
 
 pub(crate) use usage::session_usage;
 use view::open_session;
-pub(super) use view::{SessionView, soul};
+pub(super) use view::{SessionView, for_reader, soul};
 
 use super::events::Notice;
 use super::{common::*, extensions, models, projects, spaces, transcripts, views};
@@ -70,17 +70,6 @@ pub(crate) async fn lookup(g: &Gateway, id: &str) -> Result<Option<SessionFacts>
     Ok(g.services()
         .store
         .session_get(id.to_ascii_lowercase())
-        .await?)
-}
-
-/// Like `lookup`, for a change that does not open the folder of the session.
-pub(super) async fn record(g: &Gateway, id: &str) -> Result<Option<SessionFacts>, ApiError> {
-    if !valid_uuid(id) {
-        return Ok(None);
-    }
-    Ok(g.services()
-        .store
-        .session_record(id.to_ascii_lowercase())
         .await?)
 }
 
@@ -741,7 +730,7 @@ fn rows<'a>(
     marks: &BTreeMap<String, i64>,
 ) -> Vec<SessionView<'a>> {
     let row = |facts: &&'a SessionFacts| {
-        let mut row = view::for_reader(g, facts, req.member());
+        let mut row = for_reader(g, facts, req.member());
         let unread = unread_answers(facts, marks, row.live);
         row.unread_answers = Some(unread);
         row.is_unread = Some(unread > 0);

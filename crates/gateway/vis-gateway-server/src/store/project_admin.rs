@@ -98,17 +98,13 @@ impl Requests<'_> {
             .unwrap_or(Err(vis_store::Error::Closed))
     }
 
-    /// Ensure the member has a Personal project and a private Space, even on older accounts.
+    /// Seed navigation on first entry. The member cannot remove the Personal project,
+    /// so its presence means we must leave their Spaces alone on later entries.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn personal(&self, owner: &str, root: &str) -> vis_store::Result<()> {
         self.0.keep_apart(owner, Some(root))?;
-        if self.0.db.project_get_by_root(Some(owner), root)?.is_none() {
-            self.0.db.project_create(&vis_store::NewProject {
-                name: "Personal".into(),
-                owner_id: Some(owner.into()),
-                root: Some(root.into()),
-                ..Default::default()
-            })?;
+        if self.0.db.project_get_by_root(Some(owner), root)?.is_some() {
+            return Ok(());
         }
         let spaces = self
             .0
@@ -117,6 +113,13 @@ impl Requests<'_> {
         if !spaces.iter().any(|space| space.name == "Personal") {
             self.0.db.space_create(Some(owner), "Personal", None)?;
         }
+        // Write the project last so a failed seed can be retried.
+        self.0.db.project_create(&vis_store::NewProject {
+            name: "Personal".into(),
+            owner_id: Some(owner.into()),
+            root: Some(root.into()),
+            ..Default::default()
+        })?;
         Ok(())
     }
 

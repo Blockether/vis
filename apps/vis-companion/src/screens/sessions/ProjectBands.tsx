@@ -563,7 +563,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
 }
 
 export function ProjectBands({ view }: { view: ProjectView }) {
-  const { conn, getClient, creating, base, canManageSpaces } = view.projectSource;
+  const { conn, getClient, creating, base, hasOwnerControls } = view.projectSource;
   const { isSpaceRevealing, setShelfLimits } = view.pageWindow;
   const { setSpacesRead, setPresentedSpaces, setSpaces } = view.spacePages;
   const { bands } = view.spaceBands;
@@ -594,7 +594,7 @@ export function ProjectBands({ view }: { view: ProjectView }) {
         label="Spaces"
         isArchived={isSpaceRevealing}
         navigation={spacePager}
-        action={canManageSpaces ? {
+        action={hasOwnerControls ? {
           label: 'Actions for archived Spaces',
           expanded: menu?.step.kind === 'root',
           open: (anchor, point) => openMenu(anchor, { kind: 'root' }, point),
@@ -609,7 +609,7 @@ export function ProjectBands({ view }: { view: ProjectView }) {
           <SessionDropArea
             key={band.id}
             motionKey={`space:${band.id}`}
-            onDropSession={canManageSpaces && !isSpaceRevealing ? (ids) => void fileSessions(ids, band.id, true) : undefined}
+            onDropSession={hasOwnerControls && !isSpaceRevealing ? (ids) => void fileSessions(ids, band.id, true) : undefined}
           >
             <SpaceBand
               name={band.name}
@@ -617,18 +617,18 @@ export function ProjectBands({ view }: { view: ProjectView }) {
               onToggle={() => foldSpace(band.id, !isOpen)}
               color={band.color}
               status={filed.statuses.get(band.id)!}
-              create={canManageSpaces && !band.archived && !shelf.shown.length && !hidden && (
+              create={hasOwnerControls && !band.archived && !shelf.shown.length && !hidden && (
                 <Button size="icon" variant="ghost" aria-label={`New session in ${band.name}`}
                   disabled={busy} aria-busy={busy || undefined} aria-haspopup="dialog"
                   onClick={(event) => openMenu(event.currentTarget, { kind: 'pick-project', id: band.id, to: 'create' })}>
                   {busy ? <LoadingIcon className="size-(--vis-icon-action)" /> : <NewSessionIcon className="size-(--vis-icon-action)" />}
                 </Button>
               )}
-              isRenaming={canManageSpaces && renamingSpaceId === band.id}
+              isRenaming={renamingSpaceId === band.id}
               selection={selecting === band.id ? sectionSelection : undefined}
-              onActions={canManageSpaces ? (anchor, point) => openMenu(anchor, selecting === band.id
+              onActions={(anchor, point) => openMenu(anchor, selecting === band.id
                 ? { kind: 'bulk', section: band.id }
-                : { kind: 'space', id: band.id }, point) : undefined}
+                : { kind: 'space', id: band.id }, point)}
               onRename={async (name) => {
                 const changed = await getClient(conn).updateSpace(band.id, { name });
                 const rename = (rows: Space[]) =>

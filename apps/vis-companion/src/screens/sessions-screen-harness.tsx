@@ -369,7 +369,11 @@ export function renderSessionsScreen({
   const byOrigin = new Map(
     conns.map((conn, index) => [
       new URL(conn.url).origin,
-      { ...machines[index], sessions: machines[index].sessions?.map((row) => ({ ...row })) },
+      {
+        ...machines[index],
+        sessions: machines[index].sessions?.map((row) => ({ ...row })),
+        spaces: machines[index].spaces?.slice(),
+      },
     ]),
   );
 
@@ -498,6 +502,25 @@ export function renderSessionsScreen({
       const group = spaceRow({ id: `space-${++created}`, name: body.name ?? '' });
       machine.spaces = [...(machine.spaces ?? []), group];
       return answer(group);
+    }
+    if (route === 'updateSpace') {
+      const spaces = machine.spaces ?? [];
+      const index = spaces.findIndex(({ id }) => id === call.params.gid);
+      if (index < 0) return answer(new Response(null, { status: 404 }));
+      const change = call.body as { name?: string };
+      spaces[index] = { ...spaces[index], ...change };
+      return answer(spaces[index]);
+    }
+    if (route === 'addSessionToSpace' || route === 'removeSessionFromSpace') {
+      const rows = machine.sessions ?? [];
+      const index = rows.findIndex(({ id }) => id === call.params.sid);
+      if (index < 0 || !machine.spaces?.some(({ id }) => id === call.params.gid))
+        return answer(new Response(null, { status: 404 }));
+      const spaceIds = new Set(rows[index].space_ids);
+      if (route === 'addSessionToSpace') spaceIds.add(call.params.gid);
+      else spaceIds.delete(call.params.gid);
+      rows[index] = { ...rows[index], space_ids: [...spaceIds] };
+      return answer(rows[index]);
     }
     if (route === 'listSpaces' && machine.spaces) {
       const limit = Number(query.limit ?? machine.spaces.length);

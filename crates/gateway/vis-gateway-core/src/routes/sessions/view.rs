@@ -72,7 +72,7 @@ pub(in crate::routes) fn soul<'a>(g: &Gateway, facts: &'a SessionFacts) -> Sessi
     for_reader(g, facts, None)
 }
 
-pub(super) fn for_reader<'a>(
+pub(in crate::routes) fn for_reader<'a>(
     g: &Gateway,
     facts: &'a SessionFacts,
     reader: Option<&str>,

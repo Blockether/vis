@@ -46,6 +46,7 @@ impl<I: Installation> Site<I> {
                 empty(body)?;
                 Action::List
             }
+            "pins" => Action::Pins(read(body)?),
             "review" => Action::Review(read(body)?),
             "access" => Action::Access(read(body)?),
             "share" | "unshare" => Action::Grant(read(body)?, op == "share"),
@@ -79,7 +80,11 @@ impl<I: Installation> Site<I> {
             .filter_map(|(id, _)| state.name(id).map(|name| (*id.as_bytes(), name)))
             .collect();
         let owner = state.authority.registry(|r| r.person(target.human))?.role == Role::Owner;
-        let seat = if !owner && matches!(action, Action::Review(_) | Action::Send(_)) {
+        let seat = if !owner
+            && matches!(
+                action,
+                Action::Review(_) | Action::Send(_) | Action::Pins(_)
+            ) {
             Some(self.seat(target, &credential)?)
         } else {
             None

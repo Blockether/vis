@@ -281,6 +281,16 @@ describe('GatewayClient event-stream hard deadline', () => {
 
 // Regression: a cold-start client used to re-download the complete session list.
 describe('GatewayClient session-list validators', () => {
+  it('includes older private sessions in the Space shortcut picker', async () => {
+    const older = { id: 'older', title: 'Older' };
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ sessions, next_cursor: 'older/1' }))
+      .mockResolvedValueOnce(Response.json({ sessions: [older] }));
+    vi.stubGlobal('fetch', fetch);
+    const { GatewayClient } = await import('./gateway');
+    expect(await new GatewayClient(conn).shortcutSessions(new AbortController().signal)).toEqual([...sessions, older]);
+    expect(String(fetch.mock.calls[1][0])).toContain('after=older%2F1');
+  });
+
   it('revalidates a persisted session snapshot with its head ETag after a cold start', async () => {
     const firstFetch = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ sessions, total: 1, has_more: false }), {

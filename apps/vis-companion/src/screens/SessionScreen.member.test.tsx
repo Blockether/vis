@@ -39,12 +39,13 @@ async function open(isMember: boolean, isSignedIn = true) {
     remove: has('Delete queued message 1'),
     edit: has('Edit queued message 1'),
     fork: has(/fork/i),
+    spaces: has('Spaces…'),
     asked: Object.entries(asked).filter(([, call]) => call.mock.calls.length > 0).map(([name]) => name),
   };
 }
 
 it('offers a guest only what the gateway lets a guest do', async () => {
-  expect(await open(true)).toEqual({ attachments: true, model: false, remove: false, edit: false, fork: false, asked: [] });
+  expect(await open(true)).toEqual({ attachments: true, model: false, remove: false, edit: false, fork: false, spaces: true, asked: [] });
   expect(screen.getByRole('textbox', { name: /message/i })).toBeEnabled();
 });
 

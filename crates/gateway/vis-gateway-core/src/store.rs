@@ -473,11 +473,10 @@ pub trait Store: Send + Sync {
         space_get(id: String) -> Option<Space>;
         space_list(owner: Option<String>, archive: ArchiveFilter) -> Vec<Space>;
         space_create(owner: Option<String>, name: String, color: Option<SpaceColor>) -> Space;
-        space_patch(id: String, patch: SpacePatch) -> Option<Space>;
-        space_members(id: String) -> Vec<String>;
-        space_add_session(id: String, session: String) -> bool;
-        space_remove_session(id: String, session: String) -> bool;
-        space_delete(id: String, delete_sessions: bool) -> SpaceDeletion;
+        space_patch(owner: String, id: String, patch: SpacePatch) -> Option<Space>;
+        space_members(owner: String, id: String) -> Vec<String>;
+        space_membership(owner: String, id: String, session: String, joins: bool) -> Option<()>;
+        space_delete(owner: String, id: String, delete_sessions: bool) -> Option<SpaceDeletion>;
         session_get(id: String) -> Option<SessionFacts>;
         session_list(filter: SessionLookup) -> Vec<SessionFacts>;
         session_search(channel: Option<String>, query: String, scope: Option<Vec<String>>) -> BTreeMap<String, SessionMatch>;

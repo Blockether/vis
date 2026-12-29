@@ -5,6 +5,7 @@ use vis_store_sqlite::spaces::chat;
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(crate) enum Answer {
+    Pins { sessions: Vec<String> },
     Access(Access),
     Granted { ok: bool },
     Spaces { spaces: Vec<Space> },

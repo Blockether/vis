@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';
 
 import { useCommands } from '../lib/command-registry';
-import { isMemberAt, readerAt } from '../lib/identity-transport';
+import { isMemberAt, readerAt, ROLE } from '../lib/identity-transport';
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
 import { spaceRow } from '../test-wire';
 
@@ -19,7 +19,10 @@ vi.mock('../lib/pointer', async (original) => ({
 }));
 
 let restore = () => {};
-afterEach(() => restore());
+afterEach(() => {
+  restore();
+  localStorage.removeItem(ROLE);
+});
 
 const CHANGES = ['import-session', 'fork-session', 'archive-session', 'delete-session'];
 
@@ -48,43 +51,66 @@ it.each([
   await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', expanded));
 });
 
-it.each([false, true])('shows a member’s private Space without owner controls (filed session: %s)', async (filed) => {
-  vi.mocked(isMemberAt).mockReturnValue(true);
-  vi.mocked(readerAt).mockReturnValue('pin.bob');
-  const conn = { url: `http://bob-${filed}.example.com`, token: '', label: 'machine' };
-  const personal = spaceRow({ id: 'bob-personal', name: 'Personal' });
-  const loose = listSession({ id: 'loose', title: 'Loose session' });
-  const sessions = filed
-    ? [loose, listSession({ id: 'filed', title: 'Filed session', space_ids: [personal.id] })]
-    : [loose];
-  const view = renderSessionsScreen({
-    machines: [{ sessions, spaces: [personal] }],
-    at: [conn],
-  });
+it.each([
+  { role: 'owner', isMember: false },
+  { role: 'member', isMember: true },
+])('organizes private Spaces ($role)', async ({ isMember }) => {
+  vi.mocked(isMemberAt).mockReturnValue(isMember);
+  vi.mocked(readerAt).mockReturnValue(isMember ? 'pin.bob' : 'pin.alice');
+  localStorage.setItem(ROLE, 'owner');
+  const conn = { url: `http://spaces-${isMember}.example.com`, token: '', label: 'machine' };
+  const personal = spaceRow({ id: 'personal', name: 'Personal' });
+  const session = listSession({ id: 'session', title: 'Loose session' });
+  const view = renderSessionsScreen({ machines: [{ sessions: [session], spaces: [personal] }], at: [conn] });
   restore = view.restore;
 
   const spaces = within(await screen.findByRole('region', { name: 'Spaces' }));
-  const wall = spaces.getByRole('button', { name: 'Collapse Spaces' });
-  const band = await spaces.findByRole('button', { name: 'Space Personal' });
-  if (filed) {
-    const row = await spaces.findByText('Filed session');
-    expect(row.closest('[draggable="true"]')).toBeNull();
+  await spaces.findByRole('button', { name: 'Space Personal' });
+  const menu = () => within(screen.getByRole('dialog', { name: 'Spaces' }));
+  fireEvent.click(spaces.getByRole('button', { name: 'Actions for Personal' }));
+  expect(menu().getByRole('button', { name: 'Rename Space' })).toBeVisible();
+  if (isMember) expect(menu().queryByRole('button', { name: 'Share Space' })).toBeNull();
+  fireEvent.keyDown(screen.getByRole('dialog', { name: 'Spaces' }), { key: 'Escape' });
+
+  fireEvent.click(spaces.getByRole('button', { name: 'Actions for Spaces' }));
+  fireEvent.click(menu().getByRole('button', { name: 'New Space' }));
+  fireEvent.change(menu().getByRole('textbox', { name: 'Space name' }), { target: { value: 'Notes' } });
+  fireEvent.click(menu().getByRole('button', { name: 'Create' }));
+  const notesActions = await spaces.findByRole('button', { name: 'Actions for Notes' });
+  expect(view.requests).toContainEqual(expect.objectContaining({ route: 'createSpace', body: { name: 'Notes' } }));
+  fireEvent.click(notesActions);
+  if (isMember) {
+    expect(menu().queryAllByRole('button', { name: /Share|Delete|Archive|Import|New session|Select sessions|Choose colour/ })).toHaveLength(0);
+  } else {
+    expect(menu().getByRole('button', { name: 'Share Space' })).toBeVisible();
   }
-  expect(await screen.findByText('Loose session')).toBeInTheDocument();
-  expect(spaces.queryByText('Loose session')).not.toBeInTheDocument();
-  expect(spaces.queryByRole('button', { name: 'Actions for Spaces' })).not.toBeInTheDocument();
-  expect(spaces.queryByRole('button', { name: 'Actions for Personal' })).not.toBeInTheDocument();
-  expect(spaces.queryByRole('button', { name: 'New session in Personal' })).not.toBeInTheDocument();
-  expect(fireEvent.contextMenu(wall)).toBe(true);
-  expect(fireEvent.contextMenu(band)).toBe(true);
-  const dataTransfer = { getData: (type: string) => type === 'text/plain' ? loose.id : '' };
-  expect(fireEvent.dragOver(band, { dataTransfer })).toBe(true);
-  expect(fireEvent.drop(band, { dataTransfer })).toBe(true);
-  expect(view.requests.some(({ route }) => route === 'listSpaces')).toBe(false);
-  if (filed) {
-    fireEvent.click(spaces.getByRole('button', { name: 'Actions for Filed session' }));
-    const actions = within(await screen.findByRole('dialog', { name: 'Filed session actions' }));
+  fireEvent.click(menu().getByRole('button', { name: 'Rename Space' }));
+  const name = spaces.getByRole('textbox', { name: 'Rename Notes' });
+  fireEvent.change(name, { target: { value: 'Research' } });
+  fireEvent.keyDown(name, { key: 'Enter' });
+  await spaces.findByRole('button', { name: 'Space Research' });
+  expect(view.requests).toContainEqual(expect.objectContaining({ route: 'updateSpace', body: { name: 'Research' } }));
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for Loose session' }));
+  const actions = within(await screen.findByRole('dialog', { name: 'Loose session actions' }));
+  if (isMember) {
     expect(actions.getByRole('button', { name: 'Copy session id' })).toBeVisible();
-    expect(actions.queryByRole('button', { name: /Share|Space/ })).not.toBeInTheDocument();
+    expect(actions.queryByRole('button', { name: /Share|Delete|Archive|Rename|Fork|Pin|Select/ })).not.toBeInTheDocument();
   }
+  fireEvent.click(actions.getByRole('button', { name: 'Spaces…' }));
+  const filing = within(await screen.findByRole('dialog', { name: 'Spaces of Loose session' }));
+  const choice = await filing.findByRole('menuitemcheckbox', { name: 'Personal' });
+  expect(choice).toHaveAttribute('aria-checked', 'false');
+  fireEvent.click(choice);
+  await vi.waitFor(() => expect(choice).toHaveAttribute('aria-checked', 'true'));
+  expect(view.requests).toContainEqual(expect.objectContaining({ route: 'addSessionToSpace', params: { sid: session.id, gid: personal.id } }));
+  expect(await spaces.findByText('Loose session')).toBeVisible();
+  const filingDialog = screen.queryByRole('dialog', { name: 'Spaces of Loose session' });
+  if (filingDialog) fireEvent.keyDown(filingDialog, { key: 'Escape' });
+  fireEvent.click(spaces.getByRole('button', { name: 'Actions for Loose session' }));
+  const filedActions = within(await screen.findByRole('dialog', { name: 'Loose session actions' }));
+  fireEvent.click(filedActions.getByRole('button', { name: 'Remove from Space' }));
+  await vi.waitFor(() => expect(spaces.queryByText('Loose session')).not.toBeInTheDocument());
+  expect(view.requests).toContainEqual(expect.objectContaining({ route: 'removeSessionFromSpace', params: { sid: session.id, gid: personal.id } }));
+  expect(await screen.findByText('Loose session')).toBeVisible();
 });

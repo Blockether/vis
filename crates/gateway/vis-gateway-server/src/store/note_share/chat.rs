@@ -29,7 +29,15 @@ pub(crate) struct Source {
     turn: String,
     attachment: String,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Pins {
+    space: String,
+    session: Option<String>,
+    attached: Option<bool>,
+}
 pub(crate) enum Action {
+    Pins(Pins),
     List,
     Access(Local),
     Grant(Grant, bool),
@@ -177,8 +185,7 @@ impl Desk {
             generations: [g[2], g[0]],
         })
     }
-    fn selected_file(&self, row: &str, source: &Source) -> Result<File> {
-        let sid = &source.session;
+    fn check_session(&self, row: &str, sid: &str) -> Result<()> {
         if !self.main.session_is_owned(sid, row)? {
             return Err(Error::Closed);
         }
@@ -195,6 +202,11 @@ impl Desk {
         } else if row != "local" {
             return Err(Error::Closed);
         }
+        Ok(())
+    }
+    fn selected_file(&self, row: &str, source: &Source) -> Result<File> {
+        let sid = &source.session;
+        self.check_session(row, sid)?;
         let items = crate::store::transcript::turn_attachments(
             &self.main,
             sid,
@@ -248,6 +260,7 @@ impl Desk {
         let mut links = Vec::new();
         let wanted = match &action {
             Action::List | Action::Access(_) | Action::Grant(_, _) => None,
+            Action::Pins(input) => Some(&input.space),
             Action::Write(input) => Some(&input.space),
             Action::Review(source) => Some(&source.space),
             Action::Send(key) => self.chat.reviews.get(key).map(|r| &r.source.space),
@@ -440,6 +453,22 @@ impl Desk {
                 let closed = |_| Invalid;
                 match action {
                     Action::List | Action::Access(_) | Action::Grant(_, _) => return Err(Invalid),
+                    Action::Pins(input) => {
+                        let change = match (input.session.as_deref(), input.attached) {
+                            (None, None) => None,
+                            (Some(id), Some(on)) => {
+                                self.check_session(row, id).map_err(|_| Invalid)?;
+                                Some((id, on))
+                            }
+                            _ => return Err(Invalid),
+                        };
+                        let mut sessions = self
+                            .spaces
+                            .private_pins(space, &author, change)
+                            .map_err(|_| Invalid)?;
+                        sessions.retain(|sid| self.check_session(row, sid).is_ok());
+                        Answer::Pins { sessions }
+                    }
                     Action::Write(input) => {
                         if !publish
                             || input.audience != audience_id
