@@ -1,7 +1,7 @@
 //! Resolve typed setting rows without file or store access.
 
 use crate::{Config, Tier, validate_at, validate_setting_value};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
@@ -10,6 +10,7 @@ use std::{
 };
 use vis_codec::wire::{Ordered, canonical_json_str};
 use vis_contract::{
+    foreign,
     nullable::Nullable,
     settings::{
         PresetsOptions, Setting, SettingApplies, SettingEditor, SettingInheritance, SettingScope,
@@ -33,6 +34,13 @@ fn global() -> Vec<SettingScope> {
 fn vis() -> String {
     "vis".into()
 }
+/// A package cannot name another owner, so its word has no meaning.
+fn owner<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    Ok(foreign::string(from)?.unwrap_or_else(vis))
+}
+const fn boolean() -> SettingType {
+    SettingType::Boolean
+}
 const fn overridable() -> SettingInheritance {
     SettingInheritance::Override
 }
@@ -43,12 +51,12 @@ pub struct SettingSpec {
     pub id: String,
     pub label: String,
     pub description: Option<String>,
-    #[serde(rename = "type")]
+    #[serde(rename = "type", default = "boolean")]
     pub kind: SettingType,
     pub default: Value,
     #[serde(default = "global")]
     pub scopes: Vec<SettingScope>,
-    #[serde(default = "vis")]
+    #[serde(default = "vis", deserialize_with = "owner")]
     pub owner: String,
     #[serde(default = "overridable")]
     pub inheritance: SettingInheritance,
@@ -62,7 +70,8 @@ pub struct SettingSpec {
     pub is_experimental: bool,
     #[serde(default)]
     pub is_secret: bool,
-    #[serde(default)]
+    /// A row does not say it. The host knows which settings a package keeps itself.
+    #[serde(skip_deserializing)]
     pub is_external: bool,
     #[serde(default = "yes")]
     pub is_settings: bool,
@@ -103,11 +112,12 @@ impl SettingSpec {
     /// Read one row from a reviewed package. The package owns the setting;
     /// only its bound read and write callbacks can make it external.
     pub fn extension(row: &Value, owner: &str, external: bool) -> Option<Self> {
-        let mut fields = row.as_object()?.clone();
-        fields.entry("type").or_insert_with(|| "boolean".into());
-        fields.insert("owner".into(), owner.into());
-        fields.insert("is_external".into(), external.into());
-        serde_json::from_value(Value::Object(fields)).ok()
+        let spec = Self::deserialize(row).ok()?;
+        Some(Self {
+            owner: owner.into(),
+            is_external: external,
+            ..spec
+        })
     }
 
     pub fn allows(&self, scope: SettingScope) -> bool {
