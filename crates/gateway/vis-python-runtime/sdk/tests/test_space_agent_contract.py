@@ -6,13 +6,17 @@ from dataclasses import replace
 import pytest
 from blockether.vis._space_agent import (
     _Accepted,
+    _Access,
     _Ask,
+    _Catalog,
     _Change,
     _Changed,
     _Discovery,
     _Entry,
     _Listing,
     _Offer,
+    _Own,
+    _Room,
 )
 from jsonschema import Draft202012Validator
 from sdk_paths import CONTRACT
@@ -30,8 +34,37 @@ _RECORDS = {
 }
 
 
+def test_permission_never_names_a_private_session():
+    entry = {
+        "ticket": "1" * 64,
+        "alias": "Planner",
+        "human": "2" * 64,
+        "kind": "invited",
+    }
+    access = {"audience": "3" * 64, "rows": [entry]}
+    assert _Access.from_wire(access).to_wire() == access
+    with pytest.raises(ValueError):
+        _Access.from_wire({**access, "rows": [{**entry, "session": "private"}]})
+
+
+def test_private_catalog_rejects_repeated_or_exposed_handles():
+    own = {"session": "private", "handle": "1" * 64}
+    room = {"space": "space:" + "a" * 32}
+    catalog = {"own": [own], "peers": ["2" * 64], "audience": "3" * 64}
+    for record, value in [(_Own, own), (_Room, room), (_Catalog, catalog)]:
+        assert record.from_wire(value).to_wire() == value
+    for peers in [[own], [own["handle"]], ["2" * 64] * 2, ["../list"]]:
+        with pytest.raises(ValueError):
+            _Catalog.from_wire({**catalog, "peers": peers})
+
+
 def test_schema_has_only_the_agent_owned_flow_records():
     assert {key for key in _SCHEMA["$defs"] if key.startswith("space_agent_")} == {
+        "space_agent_access",
+        "space_agent_permission",
+        "space_agent_room",
+        "space_agent_catalog",
+        "space_agent_own",
         "space_agent_listing",
         "space_agent_change",
         "space_agent_changed",

@@ -19348,6 +19348,120 @@
         "thinking"
       ]
     },
+    "space_agent_room": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "space": {
+          "type": "string",
+          "pattern": "^space:[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "space"
+      ]
+    },
+    "space_agent_own": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string",
+          "minLength": 1
+        },
+        "handle": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "session",
+        "handle"
+      ]
+    },
+    "space_agent_catalog": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "audience": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "own": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/space_agent_own"
+          },
+          "uniqueItems": true
+        },
+        "peers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "audience",
+        "own",
+        "peers"
+      ]
+    },
+    "space_agent_permission": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ticket": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "alias": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$"
+        },
+        "human": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "propose",
+            "pending",
+            "granted",
+            "invited"
+          ]
+        }
+      },
+      "required": [
+        "ticket",
+        "alias",
+        "human",
+        "kind"
+      ]
+    },
+    "space_agent_access": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "audience": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/space_agent_permission"
+          }
+        }
+      },
+      "required": [
+        "audience",
+        "rows"
+      ]
+    },
     "space_agent_listing": {
       "type": "object",
       "additionalProperties": false,

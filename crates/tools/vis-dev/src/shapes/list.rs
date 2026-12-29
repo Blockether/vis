@@ -386,6 +386,23 @@ pub(super) const SHAPES: &[Shape] = &[
         "/$defs/space_agent_discovery",
         "SpaceAgentDiscovery",
     ),
+    gateway("space_agent", "/$defs/space_agent_room", "SpaceAgentRoom"),
+    gateway("space_agent", "/$defs/space_agent_own", "SpaceAgentOwn"),
+    gateway(
+        "space_agent",
+        "/$defs/space_agent_catalog",
+        "SpaceAgentCatalog",
+    ),
+    gateway(
+        "space_agent",
+        "/$defs/space_agent_permission",
+        "SpaceAgentPermission",
+    ),
+    gateway(
+        "space_agent",
+        "/$defs/space_agent_access",
+        "SpaceAgentAccess",
+    ),
     gateway("space_agent", "/$defs/space_agent_offer", "SpaceAgentOffer"),
     gateway("space_agent", "/$defs/space_agent_ask", "SpaceAgentAsk"),
     gateway(

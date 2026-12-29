@@ -150,6 +150,111 @@ _ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}")
 
 
 @dataclass(frozen=True, slots=True)
+class _Room(_Record):
+    space: str
+
+    @classmethod
+    def from_wire(cls, value: object) -> Self:
+        return cls(_id(_fields(value, ("space",))["space"], "space", _SPACE))
+
+
+@dataclass(frozen=True, slots=True)
+class _Own(_Record):
+    session: str
+    handle: str
+
+    @classmethod
+    def from_wire(cls, value: object) -> Self:
+        row = _fields(value, ("session", "handle"))
+        session = _text(row["session"], "session")
+        if not session:
+            raise ValueError("Missing session")
+        return cls(session, _id(row["handle"], "handle"))
+
+
+@dataclass(frozen=True, slots=True)
+class _Catalog(_Record):
+    audience: str
+    own: tuple[_Own, ...]
+    peers: tuple[str, ...]
+
+    @classmethod
+    def from_wire(cls, value: object) -> Self:
+        row = _fields(value, ("audience", "own", "peers"))
+        own, peers = row["own"], row["peers"]
+        if not isinstance(own, list) or not isinstance(peers, list):
+            raise ValueError("Invalid catalog")
+        entries = tuple(_Own.from_wire(item) for item in own)
+        remote = tuple(_id(item, "handle") for item in peers)
+        handles = [item.handle for item in entries] + list(remote)
+        if len(set(handles)) != len(handles) or len(
+            {e.session for e in entries}
+        ) != len(entries):
+            raise ValueError("Ambiguous catalog")
+        return cls(_id(row["audience"], "audience"), entries, remote)
+
+    def to_wire(self) -> dict[str, object]:
+        row = {
+            "audience": self.audience,
+            "own": [o.to_wire() for o in self.own],
+            "peers": list(self.peers),
+        }
+        self.from_wire(row)
+        return row
+
+
+@dataclass(frozen=True, slots=True)
+class _Permission(_Record):
+    ticket: str
+    alias: str
+    human: str
+    kind: Literal["propose", "pending", "granted", "invited"]
+
+    @classmethod
+    def from_wire(cls, value: object) -> Self:
+        row = _fields(value, ("ticket", "alias", "human", "kind"))
+        kind = row["kind"]
+        if (
+            kind != "propose"
+            and kind != "pending"
+            and kind != "granted"
+            and kind != "invited"
+        ):
+            raise ValueError("Invalid permission")
+        return cls(
+            _id(row["ticket"], "ticket"),
+            _id(row["alias"], "alias", _ALIAS),
+            _id(row["human"], "human"),
+            kind,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _Access(_Record):
+    audience: str
+    rows: tuple[_Permission, ...]
+
+    @classmethod
+    def from_wire(cls, value: object) -> Self:
+        row = _fields(value, ("audience", "rows"))
+        rows = row["rows"]
+        if not isinstance(rows, list):
+            raise ValueError("Invalid permissions")
+        return cls(
+            _id(row["audience"], "audience"),
+            tuple(_Permission.from_wire(item) for item in rows),
+        )
+
+    def to_wire(self) -> dict[str, object]:
+        row = {
+            "audience": self.audience,
+            "rows": [item.to_wire() for item in self.rows],
+        }
+        self.from_wire(row)
+        return row
+
+
+@dataclass(frozen=True, slots=True)
 class _Listing(_Record):
     ticket: str
     alias: str
