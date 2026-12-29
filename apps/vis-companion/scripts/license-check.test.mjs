@@ -43,8 +43,9 @@ test.each(Object.keys(fonts))('binds %s to the registry package and shipped byte
   assert.match(inputs.join(' '), /unapproved font input/);
   const issues = checkFonts(root, ['export.html', 'modified.woff2']);
   assert.equal(issues.filter((issue) => issue.includes('unapproved font bytes')).length, 2);
-  assert.match(issues.join(' '), /missing JetBrains Mono notice/);
-  assert.match(issues.join(' '), /missing Inter notice/);
+  for (const { label } of Object.values(fonts)) {
+    assert.ok(issues.includes(`export.html: missing ${label} notice`));
+  }
 });
 
 function fixture() {

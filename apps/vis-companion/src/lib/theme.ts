@@ -1,5 +1,5 @@
 import { currentBrand } from './brand';
-import { activeFont, type Appearance } from './appearance';
+import type { Appearance } from './appearance';
 import { loadAppearance, loadThemePrefSync } from './storage';
 import {
   AUTO_THEME_PREF,
@@ -101,7 +101,5 @@ export function paintStoredTheme(): ThemeChoice {
 
 
 export function paintAppearance(value: Appearance): void {
-  const { dataset } = document.documentElement;
-  dataset.style = value.style;
-  dataset.font = activeFont(value);
+  document.documentElement.dataset.style = value.style;
 }

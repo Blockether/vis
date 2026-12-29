@@ -48,9 +48,9 @@ const turn: HeldTurn = {
   ],
 };
 
-export function FontPreview({ font }: { font: string }) {
+export function FontPreview() {
   return (
-    <div data-transcript-preview data-font={font} className={`${TRANSCRIPT_SCROLLER_CLASS} mx-(--layout-gutter) mb-(--layout-sm) border border-edge-strong bg-ink face-app`} role="region" aria-label="Transcript preview">
+    <div data-transcript-preview className={`${TRANSCRIPT_SCROLLER_CLASS} mx-(--layout-gutter) mb-(--layout-sm) border border-edge-strong bg-ink face-app`} role="region" aria-label="Transcript preview">
       <div className={transcriptColumnClass({ empty: false })} role="feed" aria-label="Session turns">
         <StoredTurnRow turn={turn} feedPosition={1} feedSize={1} settled whole />
       </div>

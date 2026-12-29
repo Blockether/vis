@@ -14,58 +14,36 @@ afterEach(() => {
   paintStoredTheme();
 });
 
-it('groups theme and fonts in Application and restores them on launch', async () => {
+it('groups theme and style in Application and restores them on launch', async () => {
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   expect(screen.queryByRole('group', { name: 'Accent color' })).toBeNull();
   await user.click(screen.getByRole('combobox', { name: 'Theme' }));
   await user.click(await screen.findByRole('option', { name: 'Tokyo Night' }));
   expect(await screen.findByRole('status', { name: 'Theme: Saved' })).toBeVisible();
-  await user.click(screen.getByRole('combobox', { name: 'Fonts' }));
-  await user.click(await screen.findByRole('option', { name: /Terminal/ }));
-  expect(await screen.findByRole('status', { name: 'Fonts: Saved' })).toBeVisible();
+  expect(screen.queryByRole('combobox', { name: 'Fonts' })).toBeNull();
+  await user.click(screen.getByRole('radio', { name: 'Modern' }));
+  expect(await screen.findByRole('status', { name: 'Style: Saved' })).toBeVisible();
   const root = document.documentElement;
   await waitFor(() => expect(root.dataset.theme).toBe('tokyonight-night'));
-  expect(root.dataset.font).toBe('manrope');
-  delete root.dataset.font;
+  delete root.dataset.style;
   paintStoredTheme();
-  expect(root.dataset.font).toBe('manrope');
+  expect(root.dataset.style).toBe('modern');
   expect(root.dataset.accent).toBeUndefined();
 });
 
-it('uses Main by default and ignores the accent from old settings', () => {
-  expect(appearance('{"font":"dm-fira"}').font).toBe('dm-fira');
-  expect(appearance(null).font).toBe('jetbrains-fira');
-  expect(appearance('{"font":"dm-sans"}').font).toBe('dm-sans');
-  expect(appearance('{"font":"inter","codeFont":"mono","accent":"mint"}'))
-    .toEqual({ style: 'classic', font: 'jetbrains-fira', modernFont: 'geist' });
+it('ignores obsolete font overrides while keeping the selected style', () => {
+  expect(appearance(null)).toEqual({ style: 'classic' });
+  expect(appearance('{"font":"dm-fira"}')).toEqual({ style: 'classic' });
+  expect(appearance('{"style":"unknown"}')).toEqual({ style: 'classic' });
+  expect(appearance('{"style":"modern","modernFont":"geist"}')).toEqual({ style: 'modern' });
+  for (const query of ['fonts', 'modern', 'hanken grotesk', 'jetbrains mono', 'fira code']) {
+    expect(appearanceMatches(query, false).style).toBe(true);
+  }
+  expect(appearanceMatches('geist', false).style).toBe(false);
 });
 
-it('marks text spacing in the preset menu and finds fonts by family', async () => {
-  const user = userEvent.setup();
-  render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
-  const picker = screen.getByRole('combobox', { name: 'Fonts' });
-  expect(picker.textContent).toBe('Main');
-  await user.click(picker);
-  expect(screen.getAllByRole('option')).toHaveLength(16);
-  expect(screen.getAllByRole('option')[1]).toHaveAccessibleName(/^Braille Mono\s*\(Mono\)$/);
-  expect(screen.getByRole('option', { name: /Geist.*Sans/ })).toBeVisible();
-  expect(appearanceMatches('geist sans', false).font).toBe(true);
-  expect(screen.getByRole('option', { name: /Main.*Mono/, selected: true })).toBeVisible();
-  expect(screen.getAllByRole('option', { name: /\(Mono\)$/ })).toHaveLength(6);
-  expect(screen.getByRole('option', { name: /Ember.*Sans/ })).toBeVisible();
-  expect(screen.getByRole('option', { name: /Braille.*Sans/ })).toBeVisible();
-  expect(appearanceMatches('atkinson hyperlegible', false).font).toBe(true);
-  expect(appearanceMatches('atkinson hyperlegible mono', false).font).toBe(true);
-  expect(appearanceMatches('fira code', false).font).toBe(true);
-  expect(appearanceMatches('dm sans', false).font).toBe(true);
-  const option = screen.getByRole('option', { name: /Arcade/ });
-  expect(option.querySelector('[data-font="rubik"]')).toHaveTextContent('Arcade');
-  await user.click(option);
-  await waitFor(() => expect(picker).toHaveTextContent('Arcade'));
-});
-
-it('updates the inline transcript and keeps the selected font in Application', async () => {
+it('updates the inline transcript and switches presets in Application', async () => {
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   expect(screen.queryByRole('button', { name: 'Appearance' })).toBeNull();
@@ -81,7 +59,7 @@ it('updates the inline transcript and keeps the selected font in Application', a
   expect(preview).toContainElement(feed);
   const group = preview.closest('.settings-expanded');
   expect(group).toContainElement(screen.getByRole('combobox', { name: 'Theme' }));
-  expect(group).toContainElement(screen.getByRole('combobox', { name: 'Fonts' }));
+  expect(group).toContainElement(screen.getByRole('radiogroup', { name: 'Style' }));
   expect(page).toContainElement(preview);
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
   expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();
@@ -105,40 +83,16 @@ it('updates the inline transcript and keeps the selected font in Application', a
   } finally {
     style.remove();
   }
-  await user.click(screen.getByRole('combobox', { name: 'Fonts' }));
-  await user.click(await screen.findByRole('option', { name: /Journal/ }));
-  expect(feed.closest('[data-font]')).toHaveAttribute('data-font', 'nunito');
-  expect(document.documentElement.dataset.font).toBe('nunito');
+  for (const name of ['Modern', 'Classic']) {
+    await user.click(screen.getByRole('radio', { name }));
+    expect(document.documentElement.dataset.style).toBe(name.toLowerCase());
+    expect(screen.getByRole('region', { name: 'Transcript preview' })).toBe(preview);
+  }
 });
 
-it('switches presets, remembers each font and restores Modern on launch', async () => {
-  const user = userEvent.setup();
-  localStorage.setItem('vis.appearance', JSON.stringify({ font: 'dm-fira' }));
-  paintStoredTheme();
-  render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} />);
-  const root = document.documentElement;
-  const classic = screen.getByRole('radio', { name: 'Classic' });
-  const modern = screen.getByRole('radio', { name: 'Modern' });
-  expect(classic).toBeChecked();
-  expect(root.dataset.font).toBe('dm-fira');
-  const theme = root.dataset.theme;
-  await user.click(modern);
-  expect(modern).toBeChecked();
-  expect(root.dataset.style).toBe('modern');
-  expect(root.dataset.font).toBe('geist');
-  expect(root.dataset.theme).toBe(theme);
-  expect(screen.getByRole('region', { name: 'Transcript preview' })).toHaveAttribute('data-font', 'geist');
-  await user.click(screen.getByRole('combobox', { name: 'Fonts' }));
-  await user.click(await screen.findByRole('option', { name: /Journal/ }));
-  await user.click(classic);
-  expect(root.dataset.style).toBe('classic');
-  expect(root.dataset.font).toBe('dm-fira');
-  await user.click(modern);
-  delete root.dataset.style;
-  delete root.dataset.font;
-  paintStoredTheme();
-  expect(root.dataset.style).toBe('modern');
-  expect(root.dataset.font).toBe('nunito');
-  expect(appearanceMatches('modern', false).style).toBe(true);
-  expect(appearance('{"style":"unknown"}').style).toBe('classic');
+it('pairs the Vis website text and code faces in Modern', () => {
+  const css = readFileSync('src/typography.css', 'utf8');
+  const modern = css.match(/:root\[data-style='modern'\]\s*\{([^}]+)\}/)?.[1];
+  expect(modern).toContain("--font-sans: 'Hanken Grotesk Variable'");
+  expect(modern).toContain('--font-mono: var(--font-jetbrains)');
 });
