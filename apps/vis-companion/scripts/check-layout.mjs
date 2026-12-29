@@ -1,9 +1,10 @@
 // Check real controls, including portalled menus, at both density breakpoints.
 import assert from 'node:assert/strict';
+import { checkPhones } from './check-phones.mjs';
 import { resolve } from 'node:path';
 import { chromium, webkit } from 'playwright';
 import { createServer } from 'vite';
-import { checkControlIcons, checkModelIcons, checkSessionIcons } from './check-icons.mjs';
+import { checkControlIcons, checkModelIcons, checkSessionIcons, expectedScale } from './check-icons.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const server = await createServer({ root, logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false } });
@@ -149,7 +150,7 @@ async function checkControls(page, width, touch, modern) {
     };
   });
   const control = mouse ? 28 : 32;
-  const compact = mouse ? 24 : 44;
+  const { compact, mark } = expectedScale(width, mouse);
   const radius = modern ? 8 : 0;
   const initial = await read();
   const inset = width < 640 ? 10 : 12;
@@ -157,7 +158,7 @@ async function checkControls(page, width, touch, modern) {
     search: [compact, 12, radius], trigger: [compact, 12, radius],
     theme: [compact, 8, radius], mode: [compact, 0, radius],
     select: [control, 8, radius], field: [32, 12, radius], button: [control, inset, radius],
-    track: [20, 2, radius], thumb: [16, 0, radius], icon: [mouse ? 12 : 14, 0, 0],
+    track: [20, 2, radius], thumb: [16, 0, radius], icon: [mark, 0, 0],
   });
   const inline = page.getByRole('button', { name: 'Edit', exact: true });
   assert.equal(await inline.evaluate((el) => el.offsetHeight), mouse ? 20 : 24);
@@ -184,7 +185,10 @@ async function checkControls(page, width, touch, modern) {
   });
   if (!mouse) {
     await override(page, '--vis-control-height: 18px; --vis-field-height: 16px; --vis-compact-height: 20px;', async () => {
-      assert.deepEqual(await read(), initial);
+      const adjusted = await read();
+      const floor = width < 640 ? 32 : 44;
+      for (const name of ['search', 'trigger', 'theme', 'mode']) assert.equal(adjusted[name][0], floor);
+      for (const name of ['select', 'field', 'button']) assert.deepEqual(adjusted[name], initial[name]);
     });
   }
   const preview = page.locator('[data-transcript-preview]');
@@ -392,7 +396,7 @@ async function checkSession(page, width, touch) {
   const mouse = width >= 640 && !touch;
   const defaults = {
     session: touch ? 44 : 26, project: touch ? 44 : 28, settings: touch ? 44 : 32,
-    header: mouse ? 40 : 44, section: width < 640 ? 12 : 16, choice: mouse ? 28 : 44,
+    header: expectedScale(width, mouse).header, section: width < 640 ? 12 : 16, choice: mouse ? 28 : 44,
   };
   assert.deepEqual(await rows(), defaults);
   await override(page, `
@@ -404,10 +408,10 @@ async function checkSession(page, width, touch) {
   assert.deepEqual(await rows(), defaults);
 }
 
-async function checkModels(page, mouse) {
+async function checkModels(page, width, mouse) {
   await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=ModelPicker&state=balanced');
   await page.waitForSelector('body[data-look-ready=balanced]');
-  await checkModelIcons(page, mouse);
+  await checkModelIcons(page, width, mouse);
   const read = () => page.evaluate(() => {
     const model = getComputedStyle(document.querySelector('.picker-model'));
     return [model.minHeight, model.gap, model.paddingLeft,
@@ -428,14 +432,15 @@ try {
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch();
     try {
-      for (const [width, touch] of [[390, true], [768, true], [520, false], [1280, false]]) {
+      await checkPhones(browser, server.resolvedUrls.local[0]);
+      for (const [width, touch] of [[320, true], [390, true], [768, true], [520, false], [1280, false]]) {
         const page = await browser.newPage({ viewport: { width, height: 1250 }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce' });
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
         for (const modern of [false, true]) await checkControls(page, width, touch, modern);
-        if (width === 390 || width === 1280) await checkPalettes(page);
+        if (width === 320 || width === 390 || width === 1280) await checkPalettes(page);
         await checkSession(page, width, touch);
-        await checkModels(page, width >= 640 && !touch);
+        await checkModels(page, width, width >= 640 && !touch);
         if (width === 1280) await checkStates(page);
         assert.deepEqual(errors, []);
         await page.close();

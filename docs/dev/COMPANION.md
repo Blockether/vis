@@ -77,6 +77,32 @@ Keep component defaults at `initial` when they inherit a shared value. Resolve f
 
 Run `npm run test:layout` for the defaults, component overrides and reset in Chromium and WebKit.
 
+## Narrow windows
+
+Set the default scale and both phone widths in `src/tokens.css`. The breakpoint is the
+viewport width. A narrow desktop window gets the same visible controls as a phone.
+The list density still follows the pointer.
+
+| Width | Settings header | Search and picker | Action icon | Row icon | Small mark |
+|---|---:|---:|---:|---:|---:|
+| Below 360px | 36 | 32 | 16 | 14 | 12 |
+| 360 to 639px | 40 | 36 | 18 | 15 | 13 |
+| 640px and up, touch | 44 | 44 | 20 | 16 | 14 |
+| 640px and up, mouse | 40 | 24 | 16 | 14 | 12 |
+
+These are CSS pixels at the default root size. Keep 44px of vertical reach for touch.
+Reserve space between rows for the invisible part. Align Theme, Mode and Dark variant
+on the same column. A diagnostics row has no hit target.
+
+- Give each new shared UI file a named slot and a public variable for its role.
+  Bind the slot in `component-colors.css`. A wrapper can use its own marker on the
+  shared control. Register that marker in `tokens.test.ts`.
+- For a new size, inherit a shared role or give it a width rule. Record an intentional
+  fixed size in the size test with its group. `npm run lint` runs the token checks.
+- Run `npm run test:layout` for Chromium and WebKit. It checks the Settings dialog,
+  touch reach, menu bounds and both sides of each breakpoint. Include new phone
+  controls in `scripts/check-phones.mjs`.
+
 ## Shared dimensions and effects
 
 Group values by what should change together. Keep the public defaults in `src/tokens.css`.
@@ -110,7 +136,7 @@ Mark is a small indicator. Chip sits next to a short label. Text follows the loc
 The icon size and the hit target are independent.
 
 - Set `--vis-icon-action`, `--vis-icon-row`, `--vis-icon-mark`, `--vis-icon-chip` or `--vis-icon-text`
-  on the root. The narrow transcript and live status keep their smaller step.
+  on the root. The transcript and live status inherit the width scale once.
 - Use `--vis-<component>-icon-<role>` for an exact size. A nested control inherits the surrounding
   size by default. Keep the role bindings in `tokens.css`. Check the rendered glyph and its button.
 - Every named slot needs a colour control in `component-colors.css`. Use a foreground, background,

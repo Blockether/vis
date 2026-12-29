@@ -10,7 +10,7 @@ const results = await Promise.all(
     (check) =>
       new Promise((resolve) => {
         const args = check === 'design-lint'
-          ? ['node_modules/vitest/vitest.mjs', 'run', '--project', 'unit', 'src/layout.test.ts',
+          ? ['node_modules/vitest/vitest.mjs', 'run', '--project', 'unit', 'src/layout.test.ts', 'src/tokens.test.ts',
               'src/typography.test.ts', 'src/colors.test.ts', 'src/icon-controls.test.ts', 'src/theme-surfaces.test.ts',
               'src/components/ui/button.test.tsx']
           : [new URL(`./${check}.mjs`, import.meta.url).pathname];

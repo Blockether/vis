@@ -12,7 +12,7 @@ import { SettingsPanel } from './SettingsLayout';
 function DiagnosticFact({ label, value }: { label: string; value: string }) {
   return (
     <tr className="border-b border-edge last:border-b-0">
-      <th scope="row" className="h-(--layout-row) border-r border-edge bg-panel-2 px-(--layout-gutter) text-left type-description emphasis-strong text-dialog-hint">
+      <th scope="row" className="h-(--layout-diagnostics-row) border-r border-edge bg-panel-2 px-(--layout-gutter) text-left type-description emphasis-strong text-dialog-hint">
         {label}
       </th>
       <td className="px-(--layout-gutter) text-right text-white [overflow-wrap:anywhere]">

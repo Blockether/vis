@@ -122,8 +122,10 @@
     --vis-project-item-height: initial;
     --vis-session-row-height: initial;
     --vis-settings-row-height: initial;
+    --vis-diagnostics-row-height: initial;
     --vis-settings-header-height: initial;
     --vis-settings-gap: initial;
+    --vis-settings-picker-width: initial;
     --vis-footer-height: initial;
     --vis-control-height: --spacing(8);
     --vis-compact-height: --spacing(11);
@@ -574,6 +576,40 @@
     }
   }
 
+  /* Width controls the visible scale. Pointer density controls the hit area.
+     Small windows get the same scale on a phone and on a desktop. */
+  @media (width < 40rem) {
+    :root {
+      --vis-header-height: --spacing(10);
+      --vis-pane-header-height: --spacing(11);
+      --vis-compact-height: --spacing(9);
+      --vis-icon-action: --spacing(4.5);
+      --vis-icon-row: --spacing(3.75);
+      --vis-icon-mark: --spacing(3.25);
+      --vis-icon-chip: --spacing(3);
+      --vis-settings-close-icon: --spacing(4);
+      --vis-settings-picker-width: --spacing(44);
+      --vis-picker-inset: var(--vis-space-sm);
+      --vis-diagnostics-row-height: var(--vis-compact-height);
+      --vis-settings-gap: --spacing(1.5);
+    }
+  }
+
+  @media (width < 22.5rem) {
+    :root {
+      --vis-header-height: --spacing(9);
+      --vis-pane-header-height: --spacing(10);
+      --vis-compact-height: --spacing(8);
+      --vis-icon-action: --spacing(4);
+      --vis-icon-row: --spacing(3.5);
+      --vis-icon-mark: --spacing(3);
+      --vis-icon-chip: --spacing(2.75);
+      --vis-settings-close-icon: --spacing(3.5);
+      --vis-settings-picker-width: --spacing(40);
+      --vis-settings-gap: --spacing(1);
+    }
+  }
+
   :root[data-style='modern'] {
     --vis-control-radius: 0.5rem;
     --vis-surface-radius: 0.75rem;
@@ -583,38 +619,20 @@
     --vis-font-code: 'JetBrains Mono Variable', monospace;
   }
 
-  /* Capture the global roles before narrowing the transcript. A nested control
-     inherits the nearest size. Its own override follows it into a portal. */
-  :root {
-    --icon-base-action: var(--vis-icon-action);
-    --icon-base-row: var(--vis-icon-row);
-    --icon-base-mark: var(--vis-icon-mark);
-  }
-
-  /* A narrow window draws the transcript and its live status one step smaller.
-     Component overrides are exact and take priority over the shared density. */
+  /* A nested control inherits the responsive size once. A transcript override
+     follows it into a portal. */
   .transcript-column, [data-live-phase] {
-    --icon-prose-action: var(--vis-transcript-icon-action, inherit);
-    --icon-prose-row: var(--vis-transcript-icon-row, inherit);
-    --icon-prose-mark: var(--vis-transcript-icon-mark, inherit);
-
-    @variant max-sm {
-      --icon-prose-action: var(--vis-transcript-icon-action, max(1px, var(--icon-base-action) - --spacing(1)));
-      --icon-prose-row: var(--vis-transcript-icon-row, max(1px, var(--icon-base-row) - --spacing(0.5)));
-      --icon-prose-mark: var(--vis-transcript-icon-mark, max(1px, var(--icon-base-mark) - --spacing(0.5)));
-    }
-
-    --vis-icon-action: var(--icon-prose-action, inherit);
-    --vis-icon-row: var(--icon-prose-row, inherit);
-    --vis-icon-mark: var(--icon-prose-mark, inherit);
+    --vis-icon-action: var(--vis-transcript-icon-action, inherit);
+    --vis-icon-row: var(--vis-transcript-icon-row, inherit);
+    --vis-icon-mark: var(--vis-transcript-icon-mark, inherit);
     --vis-icon-chip: var(--vis-transcript-icon-chip, inherit);
     --vis-icon-text: var(--vis-transcript-icon-text, inherit);
   }
 
   [data-live-phase] {
-    --vis-icon-action: var(--vis-status-icon-action, var(--icon-prose-action, inherit));
-    --vis-icon-row: var(--vis-status-icon-row, var(--icon-prose-row, inherit));
-    --vis-icon-mark: var(--vis-status-icon-mark, var(--icon-prose-mark, inherit));
+    --vis-icon-action: var(--vis-status-icon-action, var(--vis-transcript-icon-action, inherit));
+    --vis-icon-row: var(--vis-status-icon-row, var(--vis-transcript-icon-row, inherit));
+    --vis-icon-mark: var(--vis-status-icon-mark, var(--vis-transcript-icon-mark, inherit));
   }
 
   [data-session-header], [data-slot="dialog-header"], [data-slot="dialog-pane-header"] {

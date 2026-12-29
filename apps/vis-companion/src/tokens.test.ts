@@ -152,6 +152,70 @@ it('gives the icon controls of every bar one size and one gap', () => {
   expect(ownGap).toEqual(['crop-tools']);
 });
 
+const componentRoles = new Map([
+  ['search-input', 'search'], ['color-picker', 'swatch-picker'],
+  ['color-editor', 'swatch-editor'], ['dictate-button', 'dictate'],
+]);
+
+// Wrappers keep the slot of the control they render. Check the marker used by their own rule.
+const wrapperMarkers = new Map([
+  ['level-slider', 'level-slider'], ['dictate-button', 'data-dictate'], ['save-status', 'data-save-status'],
+  ['setting-info', 'data-setting-info'], ['settings-search', '<SearchInput'], ['sheet', 'data-side'],
+]);
+
+function checkComponent(name: string, source: string, css: string) {
+  const role = componentRoles.get(name) ?? name;
+  const marker = wrapperMarkers.get(name);
+  if (marker ? !source.includes(marker) : !/(?:data-slot=|['"]data-slot['"]:\s*)['"][\w-]+['"]/.test(source)) {
+    return 'missing component marker';
+  }
+  if (!css.includes('var(--vis-' + role + '-')) return 'missing component variable';
+}
+
+it('requires a theme binding even when a new UI file forgets its slot', () => {
+  const css = readFileSync('src/component-colors.css', 'utf8');
+  expect(checkComponent('sample', '<div />', css)).toBe('missing component marker');
+  expect(checkComponent('sample', '<div data-slot="sample" />', css)).toBe('missing component variable');
+  for (const { file, source } of sources) {
+    if (!file.startsWith('src/components/ui/') || !file.endsWith('.tsx')) continue;
+    const name = file.split('/').at(-1)!.slice(0, -4);
+    expect(checkComponent(name, source, css), file).toBeUndefined();
+  }
+});
+
+// Every new dimension either inherits a role, responds to width or has an explicit
+// reason to stay fixed. A phone still needs the full touch target of a tablet.
+it('accounts for every component size at both phone widths', () => {
+  const [base, phone, narrow] = common.split(/@media \(width < (?:40|22\.5)rem\) \{/);
+  const sizes = (block: string) => new Map(Array.from(block.matchAll(/--vis-([\w-]+):\s*([^;]+);/g),
+    ([, key, value]) => [key, value]));
+  const defaults = sizes(base.split('@variant pointer-fine')[0]);
+  const regular = sizes(phone);
+  const small = sizes(narrow);
+  const fixed = new Set([
+    // Touch rows, fields and targets keep their pointer rules.
+    'row-height', 'control-height', 'inline-button-height', 'item-height', 'item-small-height',
+    'disclosure-height', 'action-row-height', 'radio-row-height', 'menu-row-height',
+    'model-picker-row-height', 'provider-row-height', 'slider-height', 'composer-min-height',
+    'textarea-height', 'small-action-size', 'touch-target',
+    // Marks, meters and image sizes stay independent of screen width.
+    'switch-height', 'switch-small-height', 'choice-mark-size', 'range-thumb-size', 'range-track-size',
+    'avatar-small-size', 'avatar-size', 'avatar-large-size', 'toast-meter-size', 'status-mark-size',
+    'focus-width', 'focus-thin-width', 'selection-rail-width', 'diff-add-rail-width',
+    'selection-edge-width', 'file-bar-edge-width',
+  ]);
+  const dimensions = [...defaults].filter(([key, value]) => value !== 'initial' &&
+    /(?:-(?:height|size|width)$|^icon-(?:action|row|mark|chip)$|^settings-close-icon$|^touch-target$)/.test(key));
+  const shared = dimensions.map(([name]) => name).filter((name) => !regular.has(name));
+  expect(shared.sort()).toEqual([...fixed].sort());
+  for (const name of small.keys()) expect(regular.has(name), name).toBe(true);
+  for (const name of ['header-height', 'pane-header-height', 'compact-height', 'icon-action', 'icon-row', 'icon-mark', 'icon-chip']) {
+    expect(regular.has(name), name).toBe(true);
+    expect(small.has(name), name).toBe(true);
+  }
+  for (const block of [regular, small]) expect(block.has('touch-target')).toBe(false);
+});
+
 it('gives every named component a public theme control', () => {
   const slots = new Set(sources.filter(({ file }) => file.endsWith('.tsx'))
     .flatMap(({ source }) => Array.from(source.matchAll(/(?:data-slot=|['"]data-slot['"]:\s*)['"]([a-z-]+)['"]/g), ([, slot]) => slot)));
@@ -159,7 +223,13 @@ it('gives every named component a public theme control', () => {
   const styled = new Set(Array.from(components.matchAll(/data-slot="([a-z-]+)"/g), ([, slot]) => slot));
   expect([...slots].filter((slot) => !styled.has(slot))).toEqual([]);
   expect([...styled].filter((slot) => !slots.has(slot))).toEqual([]);
-  for (const [, selector, body] of components.matchAll(/([^{}]+)\{([^{}]+)\}/g)) {
+  const bindings = [...components.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
+  for (const slot of slots) {
+    const role = componentRoles.get(slot) ?? slot;
+    expect(bindings.some(([, selector, body]) =>
+      selector.includes('data-slot="' + slot + '"') && body.includes('var(--vis-' + role + '-')), slot).toBe(true);
+  }
+  for (const [, selector, body] of bindings) {
     if (!selector.includes('data-slot=')) continue;
     expect(body, selector).toMatch(/var\(--vis-[\w-]+, (?:var\(--vis-[\w-]+, )?revert-layer\)/);
   }

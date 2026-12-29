@@ -67,3 +67,26 @@
 [data-transcript-preview] [data-transcript-message][data-search-side="request"] {
   margin-block: 0;
 }
+
+/* Both pickers share a column, including the optional Tokyo variant. */
+@media (width < 40rem) {
+  .appearance-choices {
+    display: grid;
+    grid-template-columns: minmax(max-content, 1fr) minmax(0, var(--layout-settings-picker-width));
+    gap: 0 var(--layout-sm);
+    padding-block-end: var(--layout-hairline);
+  }
+  .appearance-choice {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    min-height: var(--vis-touch-target);
+  }
+  .appearance-choice > .picker-height {
+    width: 100%;
+    min-width: 0;
+  }
+  .settings-view .settings-content {
+    padding-block-start: var(--layout-hairline);
+  }
+}

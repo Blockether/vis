@@ -68,6 +68,10 @@ export const SCENES: Record<string, Scene> = {
     states: ['running', 'completed', 'failed', 'hover', 'open'],
     load: async () => (await import('./council-reply')).CouncilReplyScene,
   },
+  Settings: {
+    states: ['navigation', 'application'],
+    load: async () => (await import('./settings')).SettingsScene,
+  },
   Typography: {
     states: ['controls', 'embedded'],
     load: async () => (await import('./typography')).TypographyScene,

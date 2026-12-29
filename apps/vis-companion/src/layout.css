@@ -108,7 +108,12 @@
     --layout-choice-height: max(var(--layout-compact-min), var(--vis-choice-height, var(--vis-control-height)));
     --layout-button-height: max(var(--layout-control-min), var(--vis-button-height, var(--vis-control-height)));
     --layout-select-height: max(var(--layout-control-min), var(--vis-picker-height, var(--vis-control-height)));
-    --layout-compact-height: max(var(--layout-compact-min), var(--vis-compact-height));
+    --layout-visible-min: var(--layout-compact-min);
+    @variant max-sm {
+      --layout-visible-min: var(--layout-control-min);
+    }
+    --layout-compact-height: max(var(--layout-visible-min), var(--vis-compact-height));
+    --layout-settings-picker-width: var(--vis-settings-picker-width, auto);
     --layout-inline-reach: max(0px, calc((var(--vis-touch-target) - var(--layout-inline-height)) / 2));
     --layout-control-width: max(var(--layout-compact-min), var(--vis-control-min-width, --spacing(7)));
     --layout-action-row: var(--vis-action-row-height);
@@ -313,7 +318,7 @@
   }
 
   &[data-slot="select-trigger"], &[data-slot="toggle-group"] {
-    height: max(var(--layout-compact-min), var(--vis-picker-height, var(--layout-compact-height)));
+    height: max(var(--layout-visible-min), var(--vis-picker-height, var(--layout-compact-height)));
   }
 }
 
@@ -321,7 +326,7 @@
   --layout-icon: var(--vis-icon-row);
   --layout-rail-inset: var(--vis-search-inset, var(--layout-gutter));
   --layout-rail-gap: var(--vis-search-gap, var(--layout-gap));
-  --layout-compact-height: max(var(--layout-compact-min), var(--vis-search-height, var(--vis-compact-height)));
+  --layout-compact-height: max(var(--layout-visible-min), var(--vis-search-height, var(--vis-compact-height)));
 
   background: var(--color-input);
 
@@ -518,6 +523,7 @@
 }
 
 @utility settings-content {
+  --layout-diagnostics-row: var(--vis-diagnostics-row-height, var(--layout-project-row));
   --layout-row: var(--layout-project-row);
   --layout-section: var(--vis-settings-gap, var(--layout-sm));
 }
@@ -599,4 +605,46 @@
 [data-slot='toggle-group-item']:last-child {
   border-start-end-radius: var(--layout-segment-radius);
   border-end-end-radius: var(--layout-segment-radius);
+}
+
+/* Compact faces have the same touch reach as a full row. The visible frame and
+   the hit area share a centre. A border sits outside the positioning box. */
+@media (width < 40rem) {
+  .search-band input {
+    height: max(100%, var(--vis-touch-target));
+  }
+  .picker-height[data-slot='toggle-group'] {
+    overflow: visible;
+  }
+  button.search-band,
+  .picker-height [data-slot='toggle-group-item'] {
+    position: relative;
+  }
+  button.search-band::after,
+  .picker-height[data-slot='select-trigger']::after,
+  .picker-height [data-slot='toggle-group-item']::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    inset-block: min(0px, calc((100% - var(--vis-touch-target)) / 2));
+  }
+  /* Reserve the rest of the header's target before the first field. Grow
+     downwards from the safe area, never into the notch or the first row. */
+  [data-slot='dialog-header'] {
+    --layout-header-reach: max(0px, calc(var(--vis-touch-target) - var(--layout-header)));
+    position: relative;
+    z-index: 1;
+    overflow: visible;
+    margin-block-end: var(--layout-header-reach);
+  }
+  [data-slot='dialog-header'] [data-slot='button'].icon-control::after {
+    top: calc(50% + (var(--layout-header-reach) + var(--layout-pixel)) / 2);
+  }
+  [data-slot='dialog-header'] [data-slot='close-button']::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: 0;
+    height: max(100%, var(--vis-touch-target));
+  }
 }

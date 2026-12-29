@@ -9,7 +9,7 @@ import { defaultFamily, families, modes, themeSelection } from '../../lib/appear
 
 export function GeneralRow({ label, hint, status, children, compact }: { compact?: boolean; status?: SaveStatus; label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className={`flex items-center gap-(--layout-sm) ${compact ? '' : 'min-h-(--layout-row) justify-between px-(--layout-gutter)'}`}>
+    <div className={`flex items-center gap-(--layout-sm) ${compact ? 'appearance-choice' : 'min-h-(--layout-row) justify-between px-(--layout-gutter)'}`}>
       <div className="flex min-w-0 items-center">
         <span className="type-appearance emphasis-label">{label}</span>
         <SaveIndicator status={status} label={label} />
@@ -29,7 +29,7 @@ export function AppearanceRows({ theme, status, onTheme }: {
   const saving = status === 'saving';
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-x-(--layout-xxl) gap-y-(--layout-xs) px-(--layout-gutter) pb-(--layout-sm)">
+      <div className="appearance-choices flex flex-wrap items-center justify-between gap-x-(--layout-xxl) gap-y-(--layout-xs) px-(--layout-gutter) pb-(--layout-sm)">
         <GeneralRow compact label="Theme" status={status}>
           <Select aria-label="Theme" className="picker-height type-appearance min-w-32 ring-1 ring-inset ring-field-edge"
             options={families.map((item) => ({
