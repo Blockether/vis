@@ -1,10 +1,8 @@
 //! Bind the local invoke router to the native session supervisor.
 
 use super::*;
-use vis_guest::{
-    native::session_peer::supervise::{Call, CallHandler, CallReply, EvalKey},
-    runtime::Fault,
-};
+use vis_contract::worker::Fault;
+use vis_guest::native::session_peer::supervise::{Call, CallHandler, CallReply, EvalKey};
 
 impl From<EvalKey> for Ticket {
     fn from(key: EvalKey) -> Self {

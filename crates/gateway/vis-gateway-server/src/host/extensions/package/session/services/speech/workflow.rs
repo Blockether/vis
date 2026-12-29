@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{future::pending, time::Duration};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
-use vis_codec::base64::base64_decode;
 use vis_contract::{
+    base64::base64_decode,
     nullable::Nullable,
     open::fields_of,
     voice::{
@@ -19,8 +19,7 @@ use vis_contract::{
     },
 };
 use vis_gateway_core::{Body, Gateway, Request, Response};
-use vis_guest::native::CallbackCancel;
-use vis_guest::{HostResult, HostValue};
+use vis_guest::{HostResult, HostValue, native::CallbackCancel};
 
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -416,8 +415,8 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::sync::Arc;
-    use vis_codec::{base64::base64_encode, lock::Lock};
-    use vis_contract::voice::SpeechDirection;
+    use vis_codec::lock::Lock;
+    use vis_contract::{base64::base64_encode, voice::SpeechDirection};
     use vis_gateway_core::{
         Config, Ports,
         ports::{

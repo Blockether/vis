@@ -113,7 +113,7 @@ fn invalid() -> io::Error {
 /// Returns the undeclared host grants.
 pub(super) fn check_bound(
     manifest: &Manifest,
-    requests: &[vis_guest::runtime::Object],
+    requests: &[vis_contract::open::Object],
     host_paths: bool,
 ) -> io::Result<Vec<Grant>> {
     if requests.is_empty() {

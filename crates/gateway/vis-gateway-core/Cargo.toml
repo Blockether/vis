@@ -15,7 +15,7 @@ vis-expr = { path = "../../wire/vis-expr" }
 vis-schema = { path = "../../wire/vis-schema" }
 vis-secrets-masking = { path = "../vis-secrets-masking" }
 serde_json = "=1.0.157"
-serde = { version = "=1.0.230", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive", "rc"] }
 crc32fast = "=1.5.6"
 miniz_oxide = { version = "=0.8.9", default-features = false, features = ["with-alloc"] }
 futures-core = { version = "=0.3.34", default-features = false }

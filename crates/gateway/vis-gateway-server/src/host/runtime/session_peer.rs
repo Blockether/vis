@@ -2,7 +2,7 @@
 
 use super::Package;
 use std::{io, path::Path};
-use vis_guest::runtime::{Descriptor, Role};
+use vis_contract::package::{Descriptor, Role};
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(super) mod live;
@@ -19,9 +19,7 @@ pub(super) fn available(descriptor: &Descriptor) -> bool {
                 .as_ref()
                 .and_then(|platforms| platforms.get(target.tag()))
                 .and_then(|platform| platform.unavailable.as_ref())
-                .is_some_and(|ops| {
-                    ops.contains(&vis_guest::runtime::package::PackageOperation::Session)
-                })
+                .is_some_and(|ops| ops.contains(&vis_contract::package::PackageOperation::Session))
         })
 }
 
@@ -46,7 +44,7 @@ fn validate_frame(definition: Option<&str>, frame: &serde_json::Value) -> Result
     } else {
         vis_testkit::validate_root_schema(SCHEMA, frame)?;
     }
-    vis_guest::runtime::session_peer::validate_frame_limits(frame).map_err(str::to_owned)
+    vis_contract::session_peer::validate_frame_limits(frame).map_err(str::to_owned)
 }
 
 /// Check the hello negotiation independently of the transport.
@@ -56,7 +54,7 @@ fn negotiate(
     offer: &serde_json::Value,
     peer: impl FnOnce(&serde_json::Value) -> serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    use vis_guest::runtime::package::State;
+    use vis_contract::package::State;
 
     let session = descriptor.session.as_ref().ok_or("Missing session role.")?;
     let State::Stored {

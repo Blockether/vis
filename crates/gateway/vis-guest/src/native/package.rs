@@ -4,13 +4,6 @@ use crate::native::{
     PackageEnvironment, PackageSha256, Target,
     review::{ManagedRelease, portable_sha256},
 };
-use crate::runtime::{
-    Descriptor,
-    package::{
-        Commands, DescriptorError, MAX_DESCRIPTOR_BYTES, PackageOperation, parse_descriptor,
-        segment, valid_id,
-    },
-};
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
@@ -18,6 +11,10 @@ use std::{
     path::{Component, Path, PathBuf},
     process::Command,
     sync::Arc,
+};
+use vis_contract::package::{
+    Commands, Descriptor, DescriptorError, MAX_DESCRIPTOR_BYTES, PackageOperation,
+    parse_descriptor, segment, valid_id,
 };
 
 pub(crate) const NAME: &str = "vis-runtime.json";

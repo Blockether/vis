@@ -1,10 +1,10 @@
 //! The services that a session calls: one declaration for a runtime, one typed call and one
 //! typed answer for the host. The name that a model writes is the name of the service.
 
-use super::{Object, ToolBinding};
+use crate::runtime::{ToolParameter, ToolParameterKind};
+use crate::{open::Object, runtime::ToolBinding};
 use serde::Deserialize;
 use serde_json::Value;
-use vis_contract::runtime::{ToolParameter, ToolParameterKind};
 
 mod answer;
 mod arguments;

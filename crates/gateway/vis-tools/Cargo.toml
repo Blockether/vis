@@ -19,8 +19,8 @@ native = [
 ]
 
 [dependencies]
+memchr = "=2.8.3"
 similar = "=2.7.0"
-base64 = "=0.22.1"
 regex-automata = { version = "=0.4.19", default-features = false, features = ["std", "meta", "unicode"] }
 regex-syntax = { version = "=0.8.12", default-features = false }
 serde = { version = "=1.0.230", features = ["derive"] }

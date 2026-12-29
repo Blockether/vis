@@ -4,14 +4,12 @@ use crate::host::{
     runtime::{bindings, catalog},
 };
 use serde_json::json;
-use vis_contract::runtime::ToolParameterKind;
-use vis_guest::{
-    CallId, Namespace,
-    runtime::{
-        ToolBinding,
-        services::discovery::{Apropos, Doc, Facts},
-    },
+use vis_contract::{
+    runtime::{ToolBinding, ToolParameterKind},
+    services::discovery::{Apropos, Doc, Facts},
+    worker::CallId,
 };
+use vis_guest::Namespace;
 
 /// A server with `count` tools of six fields, each with `prose` bytes of help.
 fn server(alias: &str, count: usize, prose: usize) -> Server {

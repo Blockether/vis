@@ -190,7 +190,7 @@ pub(super) fn builtin_names() -> Names {
     Names {
         symbols: [
             "py3",
-            vis_guest::runtime::services::SHELL,
+            vis_contract::services::SHELL,
             "council",
             "vis",
             "doc",
@@ -216,7 +216,7 @@ pub(super) async fn call(
     gw: &vis_gateway_core::Gateway,
     binding: Option<&extensions::client::Binding>,
     name: &str,
-    args: vis_guest::runtime::services::Arguments,
+    args: vis_contract::services::Arguments,
 ) -> Result<serde_json::Value, vis_gateway_core::ApiError> {
     call_observed(gw, binding, name, args, &|_| {}).await
 }
@@ -276,7 +276,7 @@ pub(super) async fn call_observed(
     gw: &vis_gateway_core::Gateway,
     binding: Option<&extensions::client::Binding>,
     name: &str,
-    args: vis_guest::runtime::services::Arguments,
+    args: vis_contract::services::Arguments,
     waiting: &(dyn Fn(bool) + Sync),
 ) -> Result<serde_json::Value, vis_gateway_core::ApiError> {
     use vis_gateway_core::ApiError;

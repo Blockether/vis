@@ -24,7 +24,6 @@ use vis_guest::native::{ControlPipes, exit};
 use vis_guest::native::{
     LaunchPurpose, LaunchStdio, StopScope, WorkerProcess, windows_python_jail_error,
 };
-use vis_guest::runtime::package_tool;
 use vis_policy::{Egress, Profile};
 
 /// The process drops before its jail. The jail context owns the native job.
@@ -474,7 +473,7 @@ pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_
             "The package tool output is too large",
         ));
     }
-    package_tool::read_reply(&bytes, status)
+    vis_guest::jail::read_reply(&bytes, status)
 }
 
 /// A jailed process with separate pipes. The host discards its error stream.
@@ -1987,7 +1986,7 @@ mod tests {
             &self,
             _: &Caller,
             _: &str,
-            _: &vis_guest::runtime::services::shell::EnvSource,
+            _: &vis_contract::services::shell::EnvSource,
         ) -> Result<String, String> {
             Err("no value".into())
         }

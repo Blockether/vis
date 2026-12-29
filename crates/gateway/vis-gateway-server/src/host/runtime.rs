@@ -63,9 +63,13 @@ use vis_contract::{
     context::{Environment, VersionControlKind},
     event::{NoticeLevel, Notification, Payload},
     extensions::ReloadedScope,
-    foreign, open,
-    runtime::{RuntimeDescriptor, RuntimeDescriptorPersistence},
+    foreign,
+    open::{self, Object},
+    package::{self, Descriptor, Role},
+    runtime::{RuntimeDescriptor, RuntimeDescriptorPersistence, ToolBinding},
+    services::shell::EnvSource,
     sessions::Reach,
+    worker::{Fault, Hello, PROTOCOL_VERSION},
 };
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use vis_engine::{
@@ -84,25 +88,25 @@ use vis_gateway_core::{
     services::{Configuration, ExtensionCounts},
     store::{Binding, ModelPin, NewSession, SessionFacts, Store},
 };
-use vis_guest::jail::files::{Authority, Identity};
 #[cfg(unix)]
 use vis_guest::jail::{Jail, Launcher};
-use vis_guest::native::{ChangedPackage, Package, Target, forget_review};
 use vis_guest::{
     Namespace,
-    runtime::{self, Descriptor, Hello, Object, PROTOCOL_VERSION, Role, package},
+    jail::files::{Authority, Identity},
+    native::{ChangedPackage, Package, Target, forget_review},
 };
 /// Windows loads one copy-in jail per spawn from these resources.
 #[cfg(windows)]
 type Jail = PathBuf;
-use vis_guest::runtime::services::shell::EnvSource;
+#[cfg(target_os = "linux")]
+use vis_guest::native::LaunchPurpose;
 use vis_llm_providers::{canonical::ToolDefinition, ports::BoxFuture};
 #[cfg(target_os = "linux")]
 use vis_policy::Egress;
+#[cfg(target_os = "linux")]
+use vis_policy::WorkerPaths;
 use vis_policy::{Access, Policy, Rule};
 use vis_tools::native::{RuntimeFactory, Scope, Session, ToolPorts};
-#[cfg(target_os = "linux")]
-use {vis_guest::native::LaunchPurpose, vis_policy::WorkerPaths};
 
 use crate::store::{
     BlockInputs, NativeStore,
@@ -2117,7 +2121,7 @@ fn failed(error: String) -> ToolResult {
 
 #[cold]
 #[inline(never)]
-fn start_fault(phase: &'static str, fault: runtime::Fault) -> io::Error {
+fn start_fault(phase: &'static str, fault: Fault) -> io::Error {
     let kind = if fault.code == "runtime-timeout" {
         io::ErrorKind::TimedOut
     } else {
@@ -3215,7 +3219,7 @@ fn state_reads(state: &Path) -> Vec<PathBuf> {
 /// the database. Unreadable names count as credentials.
 /// The first name of every binding but MCP, as a runtime binds it. A session
 /// service binds as its member and its domain, such as `ls` or `app`.
-fn bound_roots(rows: &[runtime::ToolBinding]) -> std::collections::BTreeSet<String> {
+fn bound_roots(rows: &[ToolBinding]) -> std::collections::BTreeSet<String> {
     rows.iter()
         .flat_map(|row| {
             let name = row.tool.replace('-', "_").replace('/', ".");
@@ -3986,10 +3990,13 @@ mod worker_settings_tests {
 #[cfg(test)]
 mod repair_tests {
     use super::*;
-    use vis_engine::driver::{Invocation, Run};
-    use vis_guest::runtime::{
-        Descriptor, Eval, Evaluation, Operation, Role, Runtime, RuntimeFuture, RuntimeWorker,
+    use vis_contract::{
+        package::{Descriptor, Role},
+        runtime::{Eval, Evaluation},
+        worker::Operation,
     };
+    use vis_engine::driver::{Invocation, Run};
+    use vis_guest::runtime::{Runtime, RuntimeFuture, RuntimeWorker};
 
     struct Worker;
     impl RuntimeWorker for Worker {

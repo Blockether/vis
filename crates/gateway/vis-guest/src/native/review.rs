@@ -1,7 +1,7 @@
 //! Verify a complete package, not only its executable or descriptor.
 
 use crate::native::{Package, package::NAME};
-use crate::runtime::package::MAX_DESCRIPTOR_BYTES;
+use vis_contract::package::MAX_DESCRIPTOR_BYTES;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod cache;

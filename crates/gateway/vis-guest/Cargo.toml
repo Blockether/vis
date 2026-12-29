@@ -1,6 +1,6 @@
 [package]
 name = "vis-guest"
-description = "Vis guest runtime wire with optional native package hosting and jail."
+description = "Port and framing of Vis extension workers, with optional native package hosting and jail."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,7 +17,6 @@ native = [
 
 [dependencies]
 semver = { version = "=1.0.28", optional = true }
-memchr = "=2.8.3"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 vis-codec = { path = "../../wire/vis-codec" }

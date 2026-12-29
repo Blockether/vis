@@ -66,7 +66,7 @@ impl Inline {
         if row.base64.len() > INLINE_LIMIT.div_ceil(3) * 4 {
             return None;
         }
-        let bytes = vis_codec::base64::base64_decode(&row.base64)?;
+        let bytes = vis_contract::base64::base64_decode(&row.base64)?;
         if bytes.is_empty() || bytes.len() > INLINE_LIMIT {
             return None;
         }

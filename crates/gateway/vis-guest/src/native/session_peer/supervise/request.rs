@@ -5,11 +5,10 @@ use super::{
     bulk::Seal,
     wire::{self, Codec, Limits},
 };
-use crate::runtime::{Fault, Role};
 use serde::Serialize;
 use serde_json::Value;
 use std::io;
-use vis_contract::runtime::SessionTool;
+use vis_contract::{package::Role, runtime::SessionTool, worker::Fault};
 
 /// The version of the frames in this module.
 pub(super) const PROTOCOL: u8 = 2;

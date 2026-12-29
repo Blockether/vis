@@ -26,8 +26,11 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
 };
-use vis_contract::foreign::{
-    count, flag, given, list, maybe, object, present, read, rows, text, values, view, word,
+use vis_contract::{
+    base64::base64_decode,
+    foreign::{
+        count, flag, given, list, maybe, object, present, read, rows, text, values, view, word,
+    },
 };
 
 type Object = Map<String, Value>;
@@ -655,8 +658,6 @@ impl Output {
     }
 
     fn image(&mut self, media: &str, data: &str, events: &mut Vec<StreamEvent>) {
-        use base64::{Engine as _, engine::general_purpose::STANDARD};
-
         let images = &mut self.data.generated_images;
         let pending: usize = images.iter().map(|image| image.data.len()).sum();
         if data.is_empty()
@@ -666,7 +667,7 @@ impl Output {
         {
             return;
         }
-        let Ok(bytes) = STANDARD.decode(data) else {
+        let Some(bytes) = base64_decode(data) else {
             return;
         };
         let kind = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {

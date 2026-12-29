@@ -20,9 +20,13 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::lock::Lock;
+use vis_contract::{
+    package::{Descriptor, PackageOperation, Role},
+    runtime::{BlockFault, Eval, Evaluation},
+    worker::{CallId, Fault, Operation},
+};
 use vis_gateway_core::store::SessionFacts;
 use vis_guest::{
-    CallId,
     native::{
         CommandPaths, LaunchPurpose, LaunchStdio, Launcher, SessionCalls, WorkerProcess,
         session_peer::{
@@ -34,10 +38,7 @@ use vis_guest::{
             wire::{Codec, Limits, Repair},
         },
     },
-    runtime::{
-        BlockFault, Descriptor, Eval, Evaluation, Fault, Operation, Role, Runtime, RuntimeFuture,
-        RuntimeWorker, package::PackageOperation,
-    },
+    runtime::{Runtime, RuntimeFuture, RuntimeWorker},
 };
 use vis_store::{CheckpointCodec, CheckpointIdentity};
 use vis_tools::native::RuntimeFactory;
@@ -243,7 +244,7 @@ pub(super) fn session_command(
 }
 
 pub(super) fn codec(descriptor: &Descriptor) -> io::Result<Codec> {
-    use vis_guest::runtime::package::State;
+    use vis_contract::package::State;
     if let Some(session) = &descriptor.session
         && let State::Stored {
             format_id,
@@ -320,8 +321,7 @@ impl Peer {
             native: self.native.clone(),
             view_owner: format!("{}-peer-{}", self.scope.namespace.0, self.generation),
         });
-        host.live
-            .replace(Some(session_prompt::sections(&catalog).capabilities));
+        host.live.replace(Some(session_prompt::tool_list(&catalog)));
         self.binding.replace(Some(Binding {
             scope,
             catalog,

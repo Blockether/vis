@@ -1,6 +1,7 @@
 //! One entry point per existing vis-codec decoder.
 
-use vis_codec::{attachment, base64, compression, etag, id, sse, wire};
+use vis_codec::{attachment, compression, etag, id, sse, wire};
+use vis_contract::base64;
 
 use crate::budget::{MAX_DECODED_BYTES, MAX_DEPTH};
 

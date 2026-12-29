@@ -238,7 +238,7 @@ pub(in crate::host) async fn read(
         return Ok(blob.split_ascii_whitespace().collect());
     }
     let text = content.text.unwrap_or_default();
-    Ok(vis_codec::base64::base64_encode(text.as_bytes()))
+    Ok(vis_contract::base64::base64_encode(text.as_bytes()))
 }
 
 #[cfg(test)]
@@ -363,7 +363,7 @@ mod tests {
             .unwrap();
         assert_eq!(templated.uri, "u://t/7");
         let text = read(&registry, &owners, &templated).await.unwrap();
-        assert_eq!(text, vis_codec::base64::base64_encode("żółw".as_bytes()));
+        assert_eq!(text, vis_contract::base64::base64_encode("żółw".as_bytes()));
         assert!(locate(&registry, &owners, "mcp:other:u://x").await.is_err());
 
         let bound = super::super::bindings::tool_bindings(

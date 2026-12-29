@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use vis_guest::runtime::{Role, package::parse_descriptor};
+use vis_contract::package::{Role, parse_descriptor};
 use vis_testkit::{load_fixture, validate_root_schema, validate_schema};
 
 #[test]

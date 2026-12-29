@@ -8,9 +8,9 @@ use vis_contract::{
         ContentShell, ContentShellOutput, ContentShellOutputStream, Evidence, Fallback,
         Presentation, Presenter, Projection, Resource, Row, Signal, State, Verdict,
     },
+    services::{self, Service},
     shell::{ShellResult, ShellStatus},
 };
-use vis_guest::runtime::services::{self, Service};
 
 /// Most output lines that a command row keeps, by the Activity schema.
 const OUTPUT_LINES: usize = 400;

@@ -9,7 +9,7 @@ use std::{
     fmt::{self, Write},
     ops::Range,
 };
-use vis_guest::runtime::services::{Extent, Grep};
+use vis_contract::services::{Extent, Grep};
 
 const MAX_FILE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_RESULT_BYTES: usize = 50 * 1024;

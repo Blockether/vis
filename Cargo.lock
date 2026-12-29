@@ -3844,6 +3844,7 @@ dependencies = [
 name = "vis-contract"
 version = "1.10.0"
 dependencies = [
+ "base64 0.22.1",
  "schemars",
  "serde",
  "serde_json",
@@ -4019,7 +4020,6 @@ name = "vis-guest"
 version = "1.10.0"
 dependencies = [
  "libc",
- "memchr",
  "rustix",
  "semver",
  "serde",
@@ -4290,7 +4290,6 @@ dependencies = [
 name = "vis-store-sqlite"
 version = "1.10.0"
 dependencies = [
- "base64 0.22.1",
  "memchr",
  "ring",
  "rusqlite",
@@ -4316,9 +4315,9 @@ dependencies = [
 name = "vis-tools"
 version = "1.10.0"
 dependencies = [
- "base64 0.22.1",
  "fff-search",
  "libc",
+ "memchr",
  "regex-automata",
  "regex-syntax",
  "rustix",

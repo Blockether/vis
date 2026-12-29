@@ -6,16 +6,16 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     nullable::Nullable,
     runtime::FileErrorKind,
+    services::{
+        self,
+        shell::{EnvValue, ShellHandle},
+    },
     shell::{
         Interpreter, ShellRange, ShellResult, ShellStage, ShellStart, ShellStatus, ShellStream,
         ShellText,
     },
 };
 use vis_gateway_core::ports::BoxFuture;
-use vis_guest::runtime::services::{
-    self,
-    shell::{EnvValue, ShellHandle},
-};
 use vis_testkit::assert_schema;
 
 struct Time(AtomicU64);

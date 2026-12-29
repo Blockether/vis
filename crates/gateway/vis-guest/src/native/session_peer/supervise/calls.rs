@@ -1,6 +1,6 @@
 use super::{request::Answer, *};
-use crate::runtime::services::Arguments;
 use serde::Serialize;
+use vis_contract::services::Arguments;
 
 #[derive(Debug)]
 pub struct Call {

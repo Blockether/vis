@@ -1,9 +1,9 @@
 use super::*;
 use crate::contract_data::{MAX_AUDIO_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_VIDEO_BYTES};
 use std::collections::VecDeque;
-use vis_codec::base64::base64_encode;
 use vis_codec::lock::Lock;
 use vis_contract::{
+    base64::base64_encode,
     event::TurnFile,
     turns::{AttachmentOrigin, RequestFile},
 };

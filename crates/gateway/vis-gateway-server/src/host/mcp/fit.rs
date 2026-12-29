@@ -7,11 +7,11 @@
 use crate::host::callbacks::{McpKind, McpTool, secrets::MARKER};
 use std::{cmp::Reverse, sync::Arc};
 use vis_codec::{lock::Lock, wire::json_len};
-use vis_contract::runtime::{SessionTool, ToolParameter};
-use vis_guest::{
-    native::{CallbackCancel, HostFailure, SessionCalls, SessionRequest},
-    runtime::services::{Answer, Error, SessionCall},
+use vis_contract::{
+    runtime::{SessionTool, ToolParameter},
+    services::{Answer, Error, SessionCall},
 };
+use vis_guest::native::{CallbackCancel, HostFailure, SessionCalls, SessionRequest};
 
 /// The tools and prompts of one server, each with a function of its own.
 pub(super) struct Server {

@@ -11,7 +11,7 @@ use std::{
     sync::Mutex,
 };
 use vis_codec::etag::sha256_hex;
-use vis_guest::runtime::DISCOVER_BYTES;
+use vis_contract::worker::DISCOVER_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Identity {

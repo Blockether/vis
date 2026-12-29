@@ -5,7 +5,7 @@ use super::{
     Result, Target, TextFormat, answer::Shared,
 };
 use serde::Deserialize;
-use vis_codec::base64::base64_encode;
+use vis_contract::base64::base64_encode;
 
 pub(crate) struct Browser {
     target: Target,

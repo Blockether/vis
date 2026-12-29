@@ -1,6 +1,5 @@
 //! Runtime package descriptor at the contract pin.
 
-use super::Sha256;
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{self, MapAccess, Visitor},
@@ -13,7 +12,31 @@ use std::{
 mod validate;
 pub use validate::{environment_name, valid_id};
 
-pub(crate) fn segment(value: &str) -> bool {
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "String")]
+pub struct Sha256(String);
+
+impl Sha256 {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for Sha256 {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        (value.len() == 64
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        .then_some(Self(value))
+        .ok_or("Use a lowercase SHA-256 digest.")
+    }
+}
+
+/// Whether the text can be one part of a path.
+pub fn segment(value: &str) -> bool {
     !matches!(value.trim(), "" | "." | "..")
         && !value.contains(['/', '\\', ':'])
         && !value.chars().any(char::is_control)
@@ -239,18 +262,16 @@ fn assets<'de, D: Deserializer<'de>>(input: D) -> Result<BTreeMap<String, Sha256
             let mut assets = BTreeMap::new();
             let mut folded = BTreeSet::new();
             while let Some((path, digest)) = map.next_entry::<String, Sha256>()? {
-                if assets.len() == 2048
-                    || !browser_path(&path)
-                    || !folded.insert(path.to_ascii_lowercase())
-                {
-                    return Err(de::Error::custom("Invalid or repeated package asset path."));
-                }
-                assets.insert(path, digest);
+                let valid = assets.len() < 2048
+                    && browser_path(&path)
+                    && folded.insert(path.to_ascii_lowercase());
+                valid
+                    .then(|| assets.insert(path, digest))
+                    .ok_or_else(|| de::Error::custom("Invalid or repeated package asset path."))?;
             }
-            if assets.is_empty() {
-                return Err(de::Error::custom("The asset table is empty."));
-            }
-            Ok(assets)
+            (!assets.is_empty())
+                .then_some(assets)
+                .ok_or_else(|| de::Error::custom("The asset table is empty."))
         }
     }
     input.deserialize_map(AssetTable)
@@ -270,9 +291,10 @@ fn platforms<'de, D: Deserializer<'de>>(
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
             let mut platforms = BTreeMap::new();
             while let Some((tag, platform)) = map.next_entry::<String, Platform>()? {
-                if platforms.insert(tag, platform).is_some() {
-                    return Err(de::Error::custom("Invalid or repeated platform."));
-                }
+                let repeated = platforms.insert(tag, platform).is_some();
+                (!repeated)
+                    .then_some(())
+                    .ok_or_else(|| de::Error::custom("Invalid or repeated platform."))?;
             }
             Ok(Some(platforms))
         }
@@ -307,14 +329,7 @@ impl Discovery {
             && valid_patterns(&self.include)
             && self.exclude.as_deref().is_none_or(valid_patterns)
             && self.directory_entries.as_deref().is_none_or(|entries| {
-                unique(entries, 16)
-                    && entries.iter().all(|entry| {
-                        entry.chars().count() <= 1024
-                            && entry.split('/').all(|part| {
-                                super::discovery_entry(part)
-                                    && !part.contains(['*', '?', '[', ']', '{', '}'])
-                            })
-                    })
+                unique(entries, 16) && entries.iter().all(|entry| plain_entry(entry))
             })
     }
 
@@ -328,6 +343,14 @@ impl Discovery {
                 .flatten()
                 .any(|pattern| name_matches(pattern, name))
     }
+}
+
+/// Whether the text names one entry of a directory, without a pattern.
+fn plain_entry(entry: &str) -> bool {
+    let plain = |part| {
+        crate::worker::discovery_entry(part) && !part.contains(['*', '?', '[', ']', '{', '}'])
+    };
+    entry.chars().count() <= 1024 && entry.split('/').all(plain)
 }
 
 fn unique<T: PartialEq>(values: &[T], max: usize) -> bool {

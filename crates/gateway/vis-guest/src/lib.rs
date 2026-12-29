@@ -1,6 +1,6 @@
-//! Portable guest wire. No system calls without the
-//! `native` feature, which adds the host side of installed runtime packages
-//! (`native`) and the process and file jail (`jail`).
+//! The port and the framing of extension workers. `vis_contract` has their types. No
+//! system calls without the `native` feature, which adds the host side of installed
+//! runtime packages (`native`) and the process and file jail (`jail`).
 
 #![cfg_attr(
     not(test),
@@ -23,18 +23,11 @@ pub mod runtime;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::num::NonZeroU64;
-
-/// The two peers have separate ID sequences. An ID is not a block call ID.
-pub type FrameId = NonZeroU64;
+use vis_contract::worker::FrameId;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
 #[serde(transparent)]
 pub struct Namespace(pub String);
-
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
-#[serde(transparent)]
-pub struct CallId(pub String);
 
 /// The value of a host answer. It stays its type until the frame is written.
 pub struct HostValue(Box<dyn Typed>);

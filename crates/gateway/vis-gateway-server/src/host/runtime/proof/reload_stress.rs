@@ -361,8 +361,7 @@ async fn a_session_reload_refreshes_the_automations() {
 #[ignore = "Needs the pinned runtime package and OS jail resources"]
 async fn a_loose_project_automation_runs_only_in_its_scope() {
     use crate::host::extensions::{AutomationCall, InstalledContext, run_automation};
-    use vis_contract::automations::AutomationOwner;
-    use vis_guest::CallId;
+    use vis_contract::{automations::AutomationOwner, worker::CallId};
 
     run(Box::pin(async {
         let rig = Rig::new().await;

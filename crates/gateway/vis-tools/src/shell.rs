@@ -3,21 +3,22 @@ use crate::{
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use vis_codec::{base64::base64_encode, lock::Lock, signal::Signal};
+use vis_codec::{lock::Lock, signal::Signal};
 use vis_contract::{
+    base64::base64_encode,
     nullable::Nullable,
     refs::Ref,
     runtime::FileErrorKind,
-    shell::{LaunchOp, ShellRange, ShellResult, ShellStage, ShellStatus, ShellStream, ShellText},
-};
-use vis_guest::runtime::services::{
-    self,
-    shell::{
-        Ask, ByteRange, EnvValue, HandleOperation, Input, Launch, ListRange, ListedShell,
-        ListedStatus, LostShell, LostStage, LostStatus, STREAM_CHUNK, Settled, ShellAnswer,
-        ShellHandle, ShellOperation, ShellState, ShellTask, Snapshot, Stream, StreamBytes,
-        bad_offset,
+    services::{
+        self,
+        shell::{
+            Ask, ByteRange, EnvValue, HandleOperation, Input, Launch, ListRange, ListedShell,
+            ListedStatus, LostShell, LostStage, LostStatus, STREAM_CHUNK, Settled, ShellAnswer,
+            ShellHandle, ShellOperation, ShellState, ShellTask, Snapshot, Stream, StreamBytes,
+            bad_offset,
+        },
     },
+    shell::{LaunchOp, ShellRange, ShellResult, ShellStage, ShellStatus, ShellStream, ShellText},
 };
 
 pub(crate) mod context;

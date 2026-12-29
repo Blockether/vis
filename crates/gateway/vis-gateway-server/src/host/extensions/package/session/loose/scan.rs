@@ -6,8 +6,11 @@ use crate::server::Canonical;
 use serde::Deserialize;
 use std::{borrow::Cow, io::Read, path::Component};
 use vis_config::Tier;
-use vis_contract::foreign;
-use vis_guest::runtime::{DISCOVER_BYTES, discovery_entry, package::Discovery};
+use vis_contract::{
+    foreign,
+    package::Discovery,
+    worker::{DISCOVER_BYTES, discovery_entry},
+};
 
 const MAX_SOURCES: usize = 256;
 const MAX_BYTES: usize = 32 * DISCOVER_BYTES;

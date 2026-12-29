@@ -124,7 +124,7 @@ impl Extensions {
 /// Without `limit`, a wait before the call holds the old workers.
 async fn bounded(
     hold: Hold,
-    call: impl Future<Output = Result<Value, vis_guest::runtime::Fault>>,
+    call: impl Future<Output = Result<Value, vis_contract::worker::Fault>>,
     limit: Duration,
 ) -> Result<Value, ApiError> {
     let _hold = hold;

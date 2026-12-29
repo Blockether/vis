@@ -5,7 +5,6 @@ mod leaf;
 use super::abi::{Jail, LaunchPolicy, Started, invalid};
 use super::tool::PackageTool;
 use crate::native::{ControlPipes, LaunchPurpose, LaunchStdio, StopScope, WorkerProcess, exit};
-use crate::runtime::package_tool;
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     io::Errno,
@@ -155,7 +154,7 @@ impl Launcher {
             tool.deadline,
             tool.output_limit,
         )?;
-        package_tool::read_reply(&bytes, status)
+        super::read_reply(&bytes, status)
     }
 
     fn start(

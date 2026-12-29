@@ -7,12 +7,11 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use vis_contract::foreign;
+use vis_contract::{foreign, open::Object, runtime::ToolBinding};
 use vis_gateway_core::{
     ApiError, Gateway,
     history::{History, Query},
 };
-use vis_guest::runtime::{Object, ToolBinding};
 
 pub(super) const TOOL: &str = "read_session";
 /// Hidden: `Text.read()` and large replies use it internally.
@@ -23,7 +22,7 @@ const KEPT_REPLIES: usize = 8;
 const KEEP: Duration = Duration::from_secs(600);
 
 pub(super) fn binding() -> ToolBinding {
-    vis_guest::runtime::services::binding(
+    vis_contract::services::binding(
         TOOL,
         &[],
         SELECTORS,
@@ -37,7 +36,7 @@ pub(super) fn binding() -> ToolBinding {
 }
 
 pub(super) fn text_binding() -> ToolBinding {
-    vis_guest::runtime::services::binding(
+    vis_contract::services::binding(
         TEXT_TOOL,
         &["ref"],
         &["from", "session_id"],

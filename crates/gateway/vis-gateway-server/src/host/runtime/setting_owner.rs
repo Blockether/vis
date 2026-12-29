@@ -3,8 +3,8 @@
 use super::*;
 use crate::host::extensions::{InstalledContext, setting_owner::Catalog};
 use vis_config::SettingSpec;
+use vis_contract::open::Object;
 use vis_gateway_core::services::{HostSettings, SettingTarget};
-use vis_guest::runtime::Object;
 
 /// The extension settings of one root. A scan reads every extension package,
 /// so it is kept until the packages or the configuration change.

@@ -3,12 +3,9 @@ use crate::ApiError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, error::Category};
 use std::collections::{BTreeMap, BTreeSet};
-use vis_codec::{
-    base64::{base64_decode, base64_encode},
-    compression,
-    etag::sha256_hex,
-};
+use vis_codec::{compression, etag::sha256_hex};
 use vis_contract::{
+    base64::{base64_decode, base64_encode},
     foreign,
     open::Object,
     snapshot::{Attachment, Row, Session, Tree, Turn},

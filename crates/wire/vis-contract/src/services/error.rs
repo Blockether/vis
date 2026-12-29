@@ -1,7 +1,7 @@
 //! Why a service gave no answer.
 
+use crate::runtime::FileErrorKind;
 use std::fmt;
-use vis_contract::runtime::FileErrorKind;
 
 /// A refused or failed call. A runtime raises a `kind` as the file error of its language.
 #[derive(Clone, Debug, Eq, PartialEq)]

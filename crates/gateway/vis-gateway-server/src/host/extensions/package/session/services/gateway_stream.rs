@@ -10,14 +10,13 @@ use std::{
     time::Duration,
 };
 use tokio::time::{Instant, sleep_until, timeout};
-use vis_codec::base64::base64_encode;
 use vis_codec::lock::Lock;
-use vis_contract::open::fields_of;
+use vis_contract::{base64::base64_encode, open::fields_of, worker::CallId};
 use vis_gateway_core::{
     events::{ByteStream, ExtensionSession},
     ports::BoxFuture,
 };
-use vis_guest::{CallId, HostResult};
+use vis_guest::HostResult;
 
 const MAX_STREAMS: usize = 4;
 const MAX_CHUNK: usize = 8192;
@@ -439,8 +438,10 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::collections::VecDeque;
-    use vis_codec::base64::base64_decode;
-    use vis_guest::runtime::{Capabilities, GATEWAY_STREAM, Operation, Reply, Request};
+    use vis_contract::{
+        base64::base64_decode,
+        worker::{Capabilities, GATEWAY_STREAM, Operation, Reply, Request},
+    };
 
     fn bytes(data: &Value) -> Vec<u8> {
         base64_decode(data.as_str().unwrap()).unwrap()

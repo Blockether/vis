@@ -6,8 +6,8 @@ use crate::transport::{Body, before};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
-use vis_codec::base64::{base64_decode, base64_encode};
 use vis_contract::{
+    base64::{base64_decode, base64_encode},
     foreign::{self, object, rows, text, word},
     voice::SpeechDirection,
 };

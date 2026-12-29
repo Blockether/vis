@@ -8,7 +8,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use vis_codec::base64::base64_encode;
+use vis_contract::base64::base64_encode;
 use vis_gateway_core::{Body, Gateway, Request, Response};
 use vis_guest::HostResult;
 

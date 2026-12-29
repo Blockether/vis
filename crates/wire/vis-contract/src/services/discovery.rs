@@ -1,10 +1,10 @@
 //! What a session can reach: the facts that its runtime sends to `doc` and `apropos`.
 
 use super::arguments::text;
-use crate::runtime::Object;
+use crate::foreign;
+use crate::open::Object;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use vis_contract::foreign;
 
 /// Read the page of one name, or the list of all names.
 #[derive(Clone, Debug, Default, Deserialize)]

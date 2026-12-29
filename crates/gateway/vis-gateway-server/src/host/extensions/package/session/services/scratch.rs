@@ -10,8 +10,8 @@ use std::{
     path::PathBuf,
     sync::Mutex,
 };
+use vis_contract::worker::CallId;
 use vis_gateway_core::ports::Random;
-use vis_guest::CallId;
 use vis_guest::native::{CallbackCancel, HostFailure};
 
 pub(super) struct Directories {

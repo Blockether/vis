@@ -180,7 +180,7 @@ fn create_secret<'a>(
                 "Cannot allocate a secret",
             ));
         }
-        let secret = format!("whsec_{}", vis_codec::base64::base64_encode(&bytes));
+        let secret = format!("whsec_{}", vis_contract::base64::base64_encode(&bytes));
         let kind = auto::secret_kind(&input)?;
         let place = match kind {
             SecretKind::Webhook => &mut row.webhook_secret,

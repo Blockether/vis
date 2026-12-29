@@ -16,8 +16,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use vis_codec::etag::Sha256Hex;
+use vis_contract::worker::STATE_BYTES;
 use vis_gateway_core::ports::Random;
-use vis_guest::runtime::STATE_BYTES;
 
 struct Temp(PathBuf);
 impl Drop for Temp {

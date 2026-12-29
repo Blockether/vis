@@ -16,14 +16,12 @@ use std::{
     io::{self, IsTerminal, Write},
     path::Path,
 };
+use vis_contract::package::{Descriptor, valid_id};
 use vis_gateway_server::{
     runtime_store::{self, Receipt},
     vis_cli::{self, Command, LocalCommand},
 };
-use vis_guest::{
-    native::{Package, Target},
-    runtime::{Descriptor, package::valid_id},
-};
+use vis_guest::native::{Package, Target};
 
 const ASSET: &str = "vis-runtime-release.json";
 const INSTALL: &str = "vis-agent runtime install LINK [--sha256 DIGEST] [--trust] [--allow-http]";

@@ -12,9 +12,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_contract::foreign;
+use vis_contract::{foreign, package::Interpreter};
 use vis_guest::native::{Package, PythonInterpreter, SystemInterpreter, exit};
-use vis_guest::runtime::package::Interpreter;
 pub(super) use vis_python_runtime::virtualenv;
 #[cfg(windows)]
 pub(super) use vis_python_runtime::windows::prepare_shell;
@@ -262,9 +261,9 @@ pub(super) const PORTABLE: &str = "micropython";
     clippy::expect_used,
     reason = "The build embeds this descriptor, and the interpreter tests parse it"
 )]
-pub(in crate::host) static LANGUAGE: LazyLock<vis_guest::runtime::Descriptor> =
+pub(in crate::host) static LANGUAGE: LazyLock<vis_contract::package::Descriptor> =
     LazyLock::new(|| {
-        vis_guest::runtime::package::parse_descriptor(include_bytes!(
+        vis_contract::package::parse_descriptor(include_bytes!(
             "../../../../vis-python-runtime/package/session/vis-runtime.json"
         ))
         .expect("built-in session descriptor")
@@ -1178,7 +1177,7 @@ fn main() {
         fs::create_dir_all(&id_dir).unwrap();
         let package = toy_package(&id_dir.join("1.0.0"));
         let mut descriptor = package.descriptor().clone();
-        let matches = |descriptor: &vis_guest::runtime::Descriptor| {
+        let matches = |descriptor: &vis_contract::package::Descriptor| {
             trusted_search(
                 &descriptor.id,
                 descriptor.interpreter.as_ref().unwrap(),

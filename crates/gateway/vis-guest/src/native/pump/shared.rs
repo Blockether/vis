@@ -4,8 +4,8 @@ use super::{
     frame::{Op, Route},
     *,
 };
-use crate::runtime::{Hello, PACKAGES};
 use std::sync::Weak;
+use vis_contract::worker::{Hello, PACKAGES};
 
 #[derive(Default)]
 pub(super) struct Lanes {

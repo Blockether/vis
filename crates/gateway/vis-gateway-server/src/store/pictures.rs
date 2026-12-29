@@ -37,7 +37,7 @@ impl Raw {
         let (sent, media_type) = scaled
             .as_ref()
             .map_or((bytes, media_type.as_str()), |s| (&s.bytes, s.media_type));
-        let data = vis_codec::base64::base64_encode(sent);
+        let data = vis_contract::base64::base64_encode(sent);
         Ok(std::sync::Arc::new(Picture {
             url: format!("data:{media_type};base64,{data}").into(),
             size: bytes.len(),

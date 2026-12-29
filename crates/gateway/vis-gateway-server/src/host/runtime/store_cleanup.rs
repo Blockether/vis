@@ -6,11 +6,9 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
+use vis_contract::package::{Descriptor, Role};
 use vis_gateway_core::ports::Random;
-use vis_guest::{
-    native::discover_installed_where,
-    runtime::{Descriptor, Role},
-};
+use vis_guest::native::discover_installed_where;
 
 const PRUNED: &str = ".pruned-runtime-";
 const CHOICE: &str = ".vis-agent-selection";

@@ -5,9 +5,8 @@ use super::{
     clock::Clock,
     wire::{self, Codec, Limits},
 };
-use crate::{
-    native::{ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, process::Process},
-    runtime::{Fault, Role},
+use crate::native::{
+    ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, process::Process,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,7 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::etag::Sha256;
-use vis_contract::runtime::SessionTool;
+use vis_contract::{package::Role, runtime::SessionTool, worker::Fault};
 
 mod calls;
 mod eval;

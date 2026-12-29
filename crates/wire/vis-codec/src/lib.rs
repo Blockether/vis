@@ -13,7 +13,6 @@
 )]
 
 pub mod attachment;
-pub mod base64;
 pub mod compression;
 pub mod etag;
 pub mod future;

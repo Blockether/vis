@@ -14,12 +14,14 @@ use std::{
     time::Duration,
 };
 use vis_codec::future::BoxFuture;
-use vis_contract::runtime::{ToolParameter, ToolParameterKind};
+use vis_contract::{
+    runtime::{ToolParameter, ToolParameterKind},
+    services::SHELL,
+};
 use vis_gateway_core::{
     mcp::{self, Registry, rpc::Page},
     store::SettingOwner,
 };
-use vis_guest::runtime::services::SHELL;
 
 /// A server without a cached catalog gets this long to list its tools.
 const DISCOVERY: Duration = Duration::from_secs(3);
@@ -97,7 +99,7 @@ fn properties<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<(String, Propert
         .collect())
 }
 
-fn keywords(session: Option<&vis_guest::runtime::package::Session>, taken: &mut Names) -> Names {
+fn keywords(session: Option<&vis_contract::package::Session>, taken: &mut Names) -> Names {
     taken.extend(["mcp", SHELL].map(str::to_owned));
     if let Some(session) = session {
         taken.extend(session.reserved_names.iter().flatten().cloned());
@@ -109,7 +111,7 @@ fn keywords(session: Option<&vis_guest::runtime::package::Session>, taken: &mut 
     }
 }
 
-fn member_keywords(session: Option<&vis_guest::runtime::package::Session>, words: &Names) -> Names {
+fn member_keywords(session: Option<&vis_contract::package::Session>, words: &Names) -> Names {
     session
         .and_then(|s| s.member_keywords.as_ref())
         .map_or_else(|| words.clone(), |names| names.iter().cloned().collect())
@@ -363,7 +365,7 @@ pub(in crate::host) async fn tool_bindings(
     registry: &Registry,
     owners: &[SettingOwner],
     mut taken: Names,
-    session: Option<&vis_guest::runtime::package::Session>,
+    session: Option<&vis_contract::package::Session>,
     room: usize,
 ) -> Bound {
     let servers: Vec<_> = registry

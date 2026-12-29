@@ -472,8 +472,8 @@ mod tests {
     use super::*;
     use crate::{Namespace, PathGrant};
     use std::{collections::BTreeMap, fs, path::PathBuf};
+    use vis_contract::services::shell::{EnvSource, EnvValue};
     use vis_guest::jail::files::Identity;
-    use vis_guest::runtime::services::shell::{EnvSource, EnvValue};
 
     struct Live(vis_policy::Policy);
     impl Authority for Live {

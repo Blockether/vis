@@ -3,8 +3,10 @@
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use vis_codec::base64::base64_encode;
-use vis_contract::foreign::{self, filled};
+use vis_contract::{
+    base64::base64_encode,
+    foreign::{self, filled},
+};
 use vis_llm_providers::ports::Headers;
 
 #[derive(Default)]

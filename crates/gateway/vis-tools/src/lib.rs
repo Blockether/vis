@@ -25,6 +25,7 @@ mod matcher;
 mod search;
 mod shell;
 mod shell_log;
+mod text;
 
 #[cfg(feature = "native")]
 pub mod native;
@@ -40,22 +41,23 @@ pub use shell::{
     ContextSnapshot, ProcessSnapshot, ProcessState, Processes, Removal, ShellDoor, ShellRequest,
     Started, StreamLog, powershell,
 };
-pub use vis_gateway_core::ports::{Clock, Random};
-pub use vis_guest::{
-    CallId, Namespace,
-    runtime::services::{
+pub use vis_contract::{
+    services::{
         Error,
         shell::{ShellEnvironment, ShellMode, ShellSession},
     },
+    worker::CallId,
 };
+pub use vis_gateway_core::ports::{Clock, Random};
+pub use vis_guest::Namespace;
 
 use std::borrow::Cow;
 use vis_codec::signal::Signal;
 use vis_contract::{
     activity::{Evidence, Row},
+    services::{Answer, Printed, Refused, Service, SessionCall},
     shell::ShellResult,
 };
-use vis_guest::runtime::services::{Answer, Printed, Refused, Service, SessionCall};
 
 /// The peer verifies the namespace and call before dispatch. Never use payload
 /// `session` as the caller. The application session can own several namespaces.

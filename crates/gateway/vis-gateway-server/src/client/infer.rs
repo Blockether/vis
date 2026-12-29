@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 use vis_cli::{Arguments, Output};
-use vis_codec::base64::base64_encode;
+use vis_contract::base64::base64_encode;
 
 // The SystemOne limit applies to JSON, including base64 and its padding.
 const REQUEST_LIMIT: usize = 8 * 1024 * 1024;

@@ -8,7 +8,8 @@ use crate::host::{
 #[cfg(unix)]
 use std::sync::atomic::Ordering;
 use vis_codec::lock::Lock;
-use vis_guest::runtime::{Fault, RuntimeFuture};
+use vis_contract::worker::Fault;
+use vis_guest::runtime::RuntimeFuture;
 
 pub(in super::super) struct WorkerLaunch {
     pub runtime: Arc<Package>,

@@ -16,9 +16,11 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use vis_contract::shell::{ShellResult, ShellStatus};
+use vis_contract::{
+    services::{self, files::WalkOptions},
+    shell::{ShellResult, ShellStatus},
+};
 use vis_gateway_core::ports::BoxFuture;
-use vis_guest::runtime::services::{self, files::WalkOptions};
 use vis_testkit::{assert_schema, heap};
 
 struct Scratch(PathBuf);

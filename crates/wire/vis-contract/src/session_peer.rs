@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-#[path = "session_peer_limits_gen.rs"]
+#[path = "session_peer_gen.rs"]
 mod limits;
 
 #[derive(Deserialize)]

@@ -49,7 +49,7 @@ pub fn signed_out(name: &str) -> McpTokenStatus {
 }
 
 pub fn base64url(bytes: &[u8]) -> String {
-    vis_codec::base64::base64_encode(bytes)
+    vis_contract::base64::base64_encode(bytes)
         .trim_end_matches('=')
         .replace('+', "-")
         .replace('/', "_")

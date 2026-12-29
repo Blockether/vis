@@ -1,6 +1,6 @@
 use crate::{ApiError, Gateway, Request, Response, secret_eq};
-use vis_codec::{base64::base64_encode, etag::hmac_sha256};
-use vis_contract::{routes::match_path, turns::AttachmentLink};
+use vis_codec::etag::hmac_sha256;
+use vis_contract::{base64::base64_encode, routes::match_path, turns::AttachmentLink};
 
 pub(super) const FILE: &str = "/v1/sessions/:sid/fs/file/content";
 pub(super) const ITERATION: &str = "/v1/sessions/:sid/iterations/:iid/attachments/:idx";

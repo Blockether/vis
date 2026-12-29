@@ -4,9 +4,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{borrow::Cow, collections::BTreeMap};
 use vis_codec::lock::Lock;
-use vis_contract::{foreign, ids::SessionId};
+use vis_contract::{foreign, ids::SessionId, open::Object};
 use vis_gateway_core::{ApiError, Gateway};
-use vis_guest::runtime::Object;
 
 const MAX_HANDLES: usize = 1024;
 

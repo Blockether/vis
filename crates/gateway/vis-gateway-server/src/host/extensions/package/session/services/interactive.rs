@@ -11,13 +11,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use tokio::sync::{mpsc, oneshot};
-use vis_contract::open::or_default;
+use vis_contract::{open::or_default, worker::CallId};
 use vis_gateway_core::{
     ApiError, Gateway,
     views::{ExtensionViewBinding, Owner},
 };
-use vis_guest::native::{CallbackCancel, HostFailure};
-use vis_guest::{CallId, HostResult, HostValue};
+use vis_guest::{
+    HostResult, HostValue,
+    native::{CallbackCancel, HostFailure},
+};
 
 /// The answer of `ask_service` in `extension-host.json`.
 #[derive(Serialize)]

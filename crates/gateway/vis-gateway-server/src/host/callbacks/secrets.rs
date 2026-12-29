@@ -4,9 +4,8 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vis_contract::{foreign, secrets::SecretList};
+use vis_contract::{foreign, open::Object, secrets::SecretList};
 use vis_gateway_core::{ApiError, Gateway, secrets::Secrets};
-use vis_guest::runtime::Object;
 
 use super::{GET_SECRET, LIST_SECRETS};
 
@@ -145,7 +144,7 @@ pub(in crate::host) async fn restore_value(
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use vis_guest::runtime::Object;
+    use vis_contract::open::Object;
 
     use serde_json::json;
     use vis_gateway_core::{

@@ -136,7 +136,7 @@ mod tests {
             .split_once(':')
             .unwrap()
             .0;
-        let key = vis_codec::base64::base64_encode(format!("{user}:vis").as_bytes());
+        let key = vis_contract::base64::base64_encode(format!("{user}:vis").as_bytes());
         let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, proxy.port))
             .await
             .unwrap();

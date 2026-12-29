@@ -16,11 +16,8 @@ use std::{
     sync::atomic::{AtomicBool, AtomicU8, Ordering},
 };
 use vis_codec::lock::Lock;
-use vis_guest::{
-    CallId,
-    jail::Jail,
-    runtime::{Call, CallKind},
-};
+use vis_contract::worker::{Call, CallId, CallKind};
+use vis_guest::jail::Jail;
 fn call(target: String) -> Call {
     Call {
         package: None,
@@ -405,9 +402,9 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
         policy.revoke_after.set(Some(0));
         for name in [
             "shell",
-            vis_guest::runtime::services::SHELL,
-            vis_guest::runtime::services::SHELL_OPERATION,
-            vis_guest::runtime::services::SHELL_WAIT,
+            vis_contract::services::SHELL,
+            vis_contract::services::SHELL_OPERATION,
+            vis_contract::services::SHELL_WAIT,
             "task.operation",
             "session.pool",
             "council",

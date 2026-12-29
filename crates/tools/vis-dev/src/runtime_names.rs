@@ -568,7 +568,7 @@ mod tests {
         for path in [
             "contract/schema/config.json",
             "crates/gateway/vis-gateway-server/src/host/runtime/interpreter.rs",
-            "crates/gateway/vis-guest/src/runtime/package.rs",
+            "crates/gateway/vis-guest/src/native/package.rs",
             "crates/wire/vis-contract/src/lib.rs",
         ] {
             assert!(host(path), "{path}");

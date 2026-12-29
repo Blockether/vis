@@ -1,5 +1,4 @@
 use crate::native::{Scope, file_image};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 #[cfg(windows)]
 #[path = "files/posix_windows.rs"]
 mod posix;
@@ -30,9 +29,12 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_contract::files::{
-    FileKind, FileOpened, FilePreview, FilePreviewImageMediaType, FileStat, FileStatus,
-    FileSuggestion, FolderEntry, FolderEntryAccess, FolderListing,
+use vis_contract::{
+    base64::{base64_decode, base64_encode},
+    files::{
+        FileKind, FileOpened, FilePreview, FilePreviewImageMediaType, FileStat, FileStatus,
+        FileSuggestion, FolderEntry, FolderEntryAccess, FolderListing,
+    },
 };
 use vis_gateway_core::{
     ApiError, Request, Response,
@@ -418,7 +420,7 @@ impl FileGrant {
                 let (file, _) = self.read(&read(&path)?)?;
                 let bytes = bounded(file, MAX_READ)?;
                 FileValue::Text(match encoding.as_deref() {
-                    None => STANDARD.encode(bytes),
+                    None => base64_encode(&bytes),
                     Some(name) => decode(name, &bytes)?,
                 })
             }
@@ -429,7 +431,7 @@ impl FileGrant {
                 append,
             } => {
                 let bytes = if base64 {
-                    STANDARD.decode(data).map_err(|_| invalid())?
+                    base64_decode(&data).ok_or_else(invalid)?
                 } else {
                     data.into_bytes()
                 };
@@ -649,7 +651,7 @@ impl FileGrant {
                 path: shown(&path),
                 media_type,
                 size_bytes: wide(data.len()),
-                data: STANDARD.encode(data),
+                data: base64_encode(&data),
             }));
         }
         if let Some(media_type) = content::media(data.get(..4096).unwrap_or(data.as_slice())) {

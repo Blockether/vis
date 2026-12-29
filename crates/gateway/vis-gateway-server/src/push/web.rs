@@ -9,8 +9,10 @@ use std::{
     path::Path,
     time::Duration,
 };
-use vis_codec::base64::{base64_decode, base64_encode};
-use vis_contract::push::WebPushStatus;
+use vis_contract::{
+    base64::{base64_decode, base64_encode},
+    push::WebPushStatus,
+};
 use vis_gateway_core::devices::{Alert, AlertData, Verdict};
 use vis_llm::native::NativeHttp;
 use vis_llm_providers::ports::{Headers, HttpRequest, Method, PortError};

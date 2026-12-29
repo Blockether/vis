@@ -5,13 +5,12 @@ use crate::host::extensions::{
     AutomationCall, InstalledContext, package::manifest::Declaration, run_automation,
 };
 use crate::turns::host_commands::SlashResult;
-use vis_contract::automations::AutomationOwner;
+use vis_contract::{automations::AutomationOwner, worker::CallId};
 use vis_gateway_core::{
     automation::{AutomationActivation, AutomationRunner, declared},
     services::ApiFuture,
     store::{SettingOwner, StoreError},
 };
-use vis_guest::CallId;
 
 type Owned = BTreeMap<(String, String), String>;
 pub(super) type RuntimeCatalog = BTreeMap<String, Owned>;

@@ -1,6 +1,6 @@
 use super::*;
 use tokio::sync::Notify;
-use vis_guest::runtime::services::{
+use vis_contract::services::{
     Answer as Said, Error, SHELL, SHELL_WAIT, SessionCall,
     shell::{Ask, Settled, ShellAnswer},
 };
@@ -460,7 +460,8 @@ async fn only_a_stop_ends_the_shell_that_the_block_awaits() {
 #[tokio::test]
 async fn a_tool_with_its_own_timeout_holds_the_block_clock() {
     use crate::host::extensions::Installed;
-    use vis_guest::runtime::{Operation, RuntimeFuture, RuntimeWorker};
+    use vis_contract::worker::Operation;
+    use vis_guest::runtime::{RuntimeFuture, RuntimeWorker};
     struct Runner(Arc<Notify>);
     impl RuntimeWorker for Runner {
         fn abort(&self) {}
@@ -890,7 +891,7 @@ async fn real_input_credits_park_and_closes_on_interrupt() {
         assert_eq!(answer["reason"], "timeout");
 
         // The form of the help page opens as written.
-        let help = vis_guest::runtime::services::ASK_FORM_DOC.lines().find_map(|line| line.strip_prefix("request: ")).unwrap();
+        let help = vis_contract::services::ASK_FORM_DOC.lines().find_map(|line| line.strip_prefix("request: ")).unwrap();
         let example: Value = serde_json::from_str(help).unwrap();
         send(&bridge, &tx, 3, "ask_form", json!({"request":example}));
         assert!(matches!(event(&mut rx).await, Event::Park(3, true)));

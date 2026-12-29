@@ -1123,7 +1123,7 @@ fn client_auth<'a>(
                 "authorization".into(),
                 format!(
                     "Basic {}",
-                    vis_codec::base64::base64_encode(credentials.as_bytes())
+                    vis_contract::base64::base64_encode(credentials.as_bytes())
                 ),
             );
         }

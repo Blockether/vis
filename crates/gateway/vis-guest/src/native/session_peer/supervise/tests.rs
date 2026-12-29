@@ -1,9 +1,9 @@
 use super::super::clock::FOREGROUND;
 use super::*;
-use crate::runtime::Object;
 use serde_json::json;
 use std::io::{BufRead, BufReader, PipeReader, PipeWriter, pipe};
 use std::sync::mpsc;
+use vis_contract::open::Object;
 
 struct Fake {
     read: BufReader<PipeReader>,
@@ -549,7 +549,7 @@ fn fold_spans_belong_to_one_invoke_and_match_eval_bytes() {
 
 #[test]
 fn an_invoke_brings_its_arguments_by_name_by_place_or_both() {
-    use crate::runtime::services::Arguments;
+    use vis_contract::services::Arguments;
     let (tx, rx) = mpsc::channel();
     let (session, fake) = make_session(Arc::new(Calls(tx)), |mut peer| {
         peer.hello(|_| {});

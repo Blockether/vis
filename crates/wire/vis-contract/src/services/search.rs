@@ -4,10 +4,10 @@ use super::{
     Error, Refused, Service,
     arguments::{Extent, into_text, switch, whole},
 };
-use crate::runtime::Object;
+use crate::foreign;
+use crate::open::Object;
 use serde::Deserialize;
 use serde_json::Value;
-use vis_contract::foreign;
 
 /// The page of `doc("grep")`. Each key that the search reads is listed.
 pub const GREP_DOC: &str = "Search text in the session root.

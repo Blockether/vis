@@ -31,7 +31,7 @@ enum Fact<'a> {
 impl<'a> Facts<'a> {
     fn get(self, name: &str) -> Fact<'a> {
         match name {
-            "shell" => Fact::Text(vis_guest::runtime::services::SHELL.into()),
+            "shell" => Fact::Text(vis_contract::services::SHELL.into()),
             "shell_setting" => Fact::Text(
                 if cfg!(windows) {
                     "PowerShell commands"

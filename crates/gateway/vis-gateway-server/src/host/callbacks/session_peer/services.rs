@@ -9,16 +9,19 @@ use crate::{
     turns::task_wait::Waited,
 };
 use std::{num::NonZeroU64, time::Instant};
-use vis_contract::{runtime::FileErrorEnvelope, turns::AttachmentAudience};
+use vis_contract::{
+    runtime::FileErrorEnvelope,
+    services::{
+        self as native, Lane, Refused, Service, SessionCall,
+        attachments::{Attach, Part, Reading, SessionFile, Source, Target, filename},
+        shell::{ShellAnswer, ShellWait},
+    },
+    turns::AttachmentAudience,
+};
 use vis_gateway_core::{
     agents::{GuestOutcome, GuestState},
     services::WorkCall,
     views::{Owner, ViewAnswer},
-};
-use vis_guest::runtime::services::{
-    self as native, Lane, Refused, Service, SessionCall,
-    attachments::{Attach, Part, Reading, SessionFile, Source, Target, filename},
-    shell::{ShellAnswer, ShellWait},
 };
 
 const WAIT_MAX: Duration = Duration::from_secs(1_800);

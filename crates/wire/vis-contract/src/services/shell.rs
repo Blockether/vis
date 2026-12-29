@@ -1,12 +1,9 @@
 //! The shell services: start a process, act on one and look which of them ended.
 
 use super::{Error, arguments::into_text};
-use crate::runtime::Object;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::Value;
-use std::{collections::BTreeMap, time::Duration};
-use vis_codec::base64::base64_decode;
-use vis_contract::{
+use crate::base64::base64_decode;
+use crate::open::Object;
+use crate::{
     foreign,
     runtime::FileErrorKind,
     shell::{
@@ -14,6 +11,9 @@ use vis_contract::{
         ShellStream, ShellText, Stdin,
     },
 };
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::{collections::BTreeMap, time::Duration};
 
 /// The most descriptors that a launch passes to its process.
 pub const MAX_PASS_FDS: usize = 64;
@@ -160,43 +160,18 @@ impl EnvValue {
                 .filter(|text| !text.trim().is_empty())
                 .ok_or_else(|| invalid(name))
         };
-        let from = match source {
-            SourceArguments {
-                literal: Some(value),
-                env: None,
-                dotenv: None,
-                keychain: None,
-                command: None,
-                account: None,
-            } => {
-                return scalar(value)
-                    .map(Self::Text)
-                    .ok_or_else(|| invalid("literal"));
-            }
-            SourceArguments {
-                env: Some(name),
-                dotenv: None,
-                keychain: None,
-                command: None,
-                literal: None,
-                account: None,
-            } => EnvSource::Env(word("env", name)?),
-            SourceArguments {
-                dotenv: Some(name),
-                env: None,
-                keychain: None,
-                command: None,
-                literal: None,
-                account: None,
-            } => EnvSource::Dotenv(word("dotenv", name)?),
-            SourceArguments {
-                keychain: Some(name),
-                account,
-                env: None,
-                dotenv: None,
-                command: None,
-                literal: None,
-            } => {
+        let SourceArguments {
+            env,
+            dotenv,
+            keychain,
+            command,
+            literal,
+            account,
+        } = source;
+        let from = match (env, dotenv, keychain, command, literal, account) {
+            (Some(name), None, None, None, None, None) => EnvSource::Env(word("env", name)?),
+            (None, Some(name), None, None, None, None) => EnvSource::Dotenv(word("dotenv", name)?),
+            (None, None, Some(name), None, None, account) => {
                 let account = account.filter(|account| !account.is_null()).map(into_text);
                 EnvSource::Keychain {
                     name: word("keychain", name)?,
@@ -205,15 +180,13 @@ impl EnvValue {
                         .transpose()?,
                 }
             }
-            SourceArguments {
-                command: Some(argv),
-                env: None,
-                dotenv: None,
-                keychain: None,
-                literal: None,
-                account: None,
-            } => EnvSource::Command(argv_of(argv)?),
-            SourceArguments { .. } => return Err(one.into()),
+            (None, None, None, Some(argv), None, None) => EnvSource::Command(argv_of(argv)?),
+            (None, None, None, None, Some(value), None) => {
+                return scalar(value)
+                    .map(Self::Text)
+                    .ok_or_else(|| invalid("literal"));
+            }
+            _ => return Err(one.into()),
         };
         Ok(Self::From(from))
     }

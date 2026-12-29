@@ -411,7 +411,7 @@ async fn a_direct_block_discards_output_that_finishes_with_an_old_project_genera
 
 #[test]
 fn startup_deadline_is_visible_in_the_tool_result() {
-    let cause = runtime::Fault {
+    let cause = Fault {
         code: "runtime-timeout".into(),
         message: "Internal worker failure.".into(),
         data: None,

@@ -14,21 +14,22 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use tokio::sync::{mpsc, oneshot};
-use vis_codec::{
-    base64::base64_decode,
-    signal::{Signal, WeakSignal, first},
-};
+use vis_codec::signal::{Signal, WeakSignal, first};
 use vis_contract::{
+    base64::base64_decode,
     provider::{CatalogModel, ModelsCatalog},
     turns::Upload as Staged,
+    worker::CallId,
 };
 use vis_gateway_core::{
     ApiError, Gateway,
     events::{ExtensionSignalOwner, Notice, SignalReply},
     services::{ExtensionShell, ProviderAnswer, ProviderOp, ProviderTarget, ShellCall, ShellReply},
 };
-use vis_guest::native::{CallbackCancel, HostFailure};
-use vis_guest::{CallId, HostResult, HostValue};
+use vis_guest::{
+    HostResult, HostValue,
+    native::{CallbackCancel, HostFailure},
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum Door {

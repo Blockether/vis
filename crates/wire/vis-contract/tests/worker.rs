@@ -1,7 +1,11 @@
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::process::ExitStatus;
-use vis_guest::runtime::{self, package_tool};
+use vis_contract::{
+    open::Object,
+    package::{Descriptor, Discovery},
+    package_tool,
+    worker::{Bound, Capabilities, FRAME_BYTES, Frame},
+};
 use vis_testkit::{assert_schema, load_fixture, validate_root_schema, validate_schema};
 
 fn round_trip<T: DeserializeOwned + Serialize>(name: &str, sample: &Value) -> Value {
@@ -18,15 +22,14 @@ fn package_descriptors_match_the_contract_pin() {
     for (name, sample) in samples["valid"].as_object().unwrap() {
         let value = &sample["value"];
         if sample["definition"] == "discovery" {
-            let discovery: runtime::package::Discovery =
-                serde_json::from_value(value.clone()).unwrap();
+            let discovery: Discovery = serde_json::from_value(value.clone()).unwrap();
             assert!(discovery.valid(), "{name}");
             let actual = serde_json::to_value(discovery).unwrap();
             assert_eq!(&actual, value, "{name}");
             assert_schema("runtime-package", "discovery", &actual);
         } else {
             assert!(sample["definition"].is_null(), "{name}");
-            let actual = round_trip::<runtime::Descriptor>(name, value);
+            let actual = round_trip::<Descriptor>(name, value);
             assert_eq!(
                 validate_root_schema("runtime-package", &actual),
                 Ok(()),
@@ -42,8 +45,7 @@ fn package_descriptors_match_the_contract_pin() {
         );
         assert!(result.is_err(), "{name}");
         if sample["definition"] == "discovery" {
-            let discovery: runtime::package::Discovery =
-                serde_json::from_value(value.clone()).unwrap();
+            let discovery: Discovery = serde_json::from_value(value.clone()).unwrap();
             assert!(!discovery.valid(), "{name}");
         }
     }
@@ -55,7 +57,7 @@ fn package_and_worker_messages_match_the_contract_pin() {
     for (name, sample) in samples["valid"].as_object().unwrap() {
         let value = &sample["value"];
         let Some(def) = sample["definition"].as_str() else {
-            let actual = round_trip::<runtime::Frame>(name, value);
+            let actual = round_trip::<Frame>(name, value);
             assert_eq!(
                 validate_root_schema("runtime-protocol", &actual),
                 Ok(()),
@@ -64,7 +66,7 @@ fn package_and_worker_messages_match_the_contract_pin() {
             continue;
         };
         let actual = match def {
-            "discover_result" => round_trip::<runtime::Object>(name, value),
+            "discover_result" => round_trip::<Object>(name, value),
             "inspect_request" => round_trip::<package_tool::Inspect>(name, value),
             "inspect_reply" => round_trip::<package_tool::InspectResult>(name, value),
             "files_request" => round_trip::<package_tool::Files>(name, value),
@@ -72,22 +74,16 @@ fn package_and_worker_messages_match_the_contract_pin() {
             "prepare_request" => round_trip::<package_tool::Prepare>(name, value),
             "prepare_reply" => round_trip::<package_tool::PrepareResult>(name, value),
             "prepared_artifact" => round_trip::<package_tool::PreparedArtifact>(name, value),
-            // The host reads only the message.
-            "package_error" => {
-                let refusal =
-                    package_tool::read_reply(value.to_string().as_bytes(), ExitStatus::default())
-                        .unwrap_err();
-                assert_eq!(value["error"]["message"], refusal.to_string(), "{name}");
-                value.clone()
-            }
-            "hello_result" => round_trip::<runtime::Capabilities>(name, value),
-            "bind_result" => round_trip::<runtime::Bound>(name, value),
+            // The host reads only the message: `vis_guest::jail::read_reply`.
+            "package_error" => value.clone(),
+            "hello_result" => round_trip::<Capabilities>(name, value),
+            "bind_result" => round_trip::<Bound>(name, value),
             "worker_frame_bytes" => {
-                assert_eq!(*value, json!(runtime::FRAME_BYTES));
+                assert_eq!(*value, json!(FRAME_BYTES));
                 value.clone()
             }
             _ if value.get("id").is_some() || value.get("event").is_some() => {
-                round_trip::<runtime::Frame>(name, value)
+                round_trip::<Frame>(name, value)
             }
             _ => panic!("Missing wire type: {def}"),
         };
@@ -100,34 +96,5 @@ fn package_and_worker_messages_match_the_contract_pin() {
             validate_root_schema("runtime-protocol", &sample["value"])
         };
         assert!(result.is_err(), "{name}");
-    }
-}
-
-#[test]
-fn a_package_tool_reply_gives_its_answer_or_its_refusal() {
-    let read = |reply: &str| package_tool::read_reply(reply.as_bytes(), ExitStatus::default());
-    assert_eq!(read(r#"{"ok":true,"id":7}"#).unwrap()["id"], 7);
-    let refused = "The package tool refused the operation. Check its error reply.";
-    for (reply, text) in [
-        (
-            r#"{"ok":false,"error":{"message":"No network."}}"#,
-            "No network.",
-        ),
-        (r#"{"ok":false,"error":{"message":" "}}"#, refused),
-        (r#"{"ok":false,"error":"broken"}"#, refused),
-        (r#"{"ok":false}"#, refused),
-        (
-            r#"{"ok":"yes"}"#,
-            "Set ok to true or false in the package tool reply.",
-        ),
-        ("{}", "Set ok to true or false in the package tool reply."),
-        // A derived reader takes a list as the fields in their order.
-        (
-            "[true,[]]",
-            "Set ok to true or false in the package tool reply.",
-        ),
-        (r#"{"ok":false,"error":["No network."]}"#, refused),
-    ] {
-        assert_eq!(read(reply).unwrap_err().to_string(), text, "{reply}");
     }
 }

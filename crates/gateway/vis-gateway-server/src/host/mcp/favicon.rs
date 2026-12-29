@@ -2,8 +2,8 @@
 use image::{ImageFormat, ImageReader, Limits};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io::Cursor, path::PathBuf, sync::Arc, time::Duration};
-use vis_codec::lock::Lock;
-use vis_codec::{base64::base64_encode, etag::sha256_hex};
+use vis_codec::{etag::sha256_hex, lock::Lock};
+use vis_contract::base64::base64_encode;
 use vis_llm::native::NativeHttp;
 use vis_llm_providers::ports::{Headers, HttpRequest, Method, header};
 

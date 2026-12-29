@@ -9,17 +9,20 @@ use std::sync::{
 };
 use tokio::sync::RwLock;
 use vis_codec::lock::Lock;
-use vis_contract::open::fields_of;
+use vis_contract::{
+    open::fields_of,
+    worker::{
+        CALL_OWNED_INPUT, Call, CallId, CallKind, Capabilities, Fault, INPUT_VALIDATORS, Operation,
+        VIEW_EVENTS,
+    },
+};
 use vis_gateway_core::{
     ApiError, Gateway,
     views::{WorkerListener, WorkerViews},
 };
 use vis_guest::{
-    CallId, HostValue,
-    runtime::{
-        CALL_OWNED_INPUT, Call, CallKind, Capabilities, Fault, INPUT_VALIDATORS, Operation,
-        RuntimeFuture, RuntimeWorker, VIEW_EVENTS,
-    },
+    HostValue,
+    runtime::{RuntimeFuture, RuntimeWorker},
 };
 
 pub(in super::super) struct WorkerPeer {
@@ -341,6 +344,7 @@ mod tests {
     };
     use vis_contract::{
         event::{Payload, TurnEnded, TurnStarted},
+        open::Object,
         turns::TurnSettledStatus,
     };
     use vis_gateway_core::views::Owner;
@@ -351,7 +355,6 @@ mod tests {
         store::{SessionFacts, Store, StoreFuture},
         testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
     };
-    use vis_guest::runtime::Object;
 
     struct Idle;
     impl RuntimeWorker for Idle {

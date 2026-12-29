@@ -2,9 +2,8 @@
 
 use serde::Deserialize;
 use serde_json::Value;
-use vis_contract::foreign;
+use vis_contract::{foreign, open::Object, services::ASK_FORM};
 use vis_gateway_core::ApiError;
-use vis_guest::runtime::{Object, services::ASK_FORM};
 
 pub(super) fn claims(name: &str) -> bool {
     name == ASK_FORM

@@ -41,19 +41,20 @@ use std::{
 use vis_contract::{
     activity::Projection,
     extensions::ExtensionLayer,
-    open::{fields_of, or_default},
-    runtime::{ToolParameter, ToolParameterKind},
+    open::{Object, fields_of, or_default},
+    runtime::{ToolBinding, ToolParameter, ToolParameterKind},
+    services::Arguments,
+    worker::{
+        Bind, BindOrigin, Bound, CALL_OWNED_BUS, Call, CallId, CallKind, GATEWAY_STREAM, Hello,
+        Operation as Frame, PROTOCOL_VERSION,
+    },
 };
 #[cfg(unix)]
 use vis_guest::native::LaunchPurpose;
-use vis_guest::native::PackageRuntime;
 use vis_guest::{
-    CallId, Namespace,
-    runtime::{
-        Bind, BindOrigin, Bound, CALL_OWNED_BUS, Call, CallKind, GATEWAY_STREAM, Hello, Object,
-        Operation as Frame, PROTOCOL_VERSION, Runtime, RuntimeWorker, ToolBinding,
-        services::Arguments,
-    },
+    Namespace,
+    native::PackageRuntime,
+    runtime::{Runtime, RuntimeWorker},
 };
 #[cfg(unix)]
 use vis_policy::WorkerPaths;
@@ -1532,7 +1533,7 @@ fn prepare(
 async fn finish(
     prepared: Prepared,
     peer: Box<dyn RuntimeWorker>,
-    hello: &vis_guest::runtime::Capabilities,
+    hello: &vis_contract::worker::Capabilities,
     bound: Option<Bound>,
     host: &HostContext,
 ) -> io::Result<(Worker, Bound, Declaration)> {
@@ -1687,7 +1688,7 @@ async fn installed_worker(
     prepared: &Prepared,
     pool: Option<Arc<pool::Pool>>,
     session: &str,
-) -> io::Result<(Box<dyn RuntimeWorker>, vis_guest::runtime::Capabilities)> {
+) -> io::Result<(Box<dyn RuntimeWorker>, vis_contract::worker::Capabilities)> {
     #[cfg(unix)]
     let mode = match &prepared.vis_home {
         Some(home) => jail_mode(home, prepared.relay_root.as_deref(), prepared.sources).await?,
@@ -1775,10 +1776,10 @@ async fn installed_worker(
 async fn greet(
     peer: PackageRuntime,
     native: bool,
-    descriptor: vis_guest::runtime::Descriptor,
+    descriptor: vis_contract::package::Descriptor,
     prepared: &Prepared,
     session: &str,
-) -> io::Result<(Box<dyn RuntimeWorker>, vis_guest::runtime::Capabilities)> {
+) -> io::Result<(Box<dyn RuntimeWorker>, vis_contract::worker::Capabilities)> {
     installed::start(
         move || {
             let peer = peer.clone();
@@ -2654,7 +2655,7 @@ mod tests {
 
     #[test]
     fn the_guide_is_the_same_for_each_language_and_follows_the_runtime() {
-        use vis_guest::runtime::services::binding;
+        use vis_contract::services::binding;
         let guide = |runtime, names: &[(&'static str, &str)]| {
             let tools = names
                 .iter()
@@ -2865,7 +2866,7 @@ mod tests {
             fn abort(&self) {}
             fn request(&self, _op: Frame) -> vis_guest::runtime::RuntimeFuture<'_, Value> {
                 Box::pin(async {
-                    Err(vis_guest::runtime::Fault {
+                    Err(vis_contract::worker::Fault {
                         code: "runtime-timeout".into(),
                         message: "5 s".into(),
                         data: None,

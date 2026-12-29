@@ -581,7 +581,7 @@ fn generation_dispatches_validated_requests_and_lists_models() {
     assert_eq!(catalog["models"][1]["available"], false);
     assert_eq!(catalog["backends"][1]["reason"], "Not installed");
     let post = |v: &Value| body(request("POST", "/v1/generate"), v);
-    use vis_codec::base64::{base64_decode, base64_encode};
+    use vis_contract::base64::{base64_decode, base64_encode};
     let url = |mime: &str, bytes: &[u8]| format!("data:{mime};base64,{}", base64_encode(bytes));
     let png_bytes = base64_decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR42mNgAAAAAgAB5Sfe/AAAAABJRU5ErkJggg==").unwrap();
     let jpeg_bytes = base64_decode("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP7//2Q==").unwrap();

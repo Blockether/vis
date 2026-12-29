@@ -1,12 +1,10 @@
 //! Verify a delivery before it can consume a rate limit or start a run.
 use crate::http::Headers;
 use serde_json::Value;
-use vis_codec::{
-    base64::{base64_decode, base64_encode},
-    etag::hmac_sha256,
-};
+use vis_codec::etag::hmac_sha256;
 use vis_contract::{
     automations::{WebhookFilter, WebhookTriggerSignature},
+    base64::{base64_decode, base64_encode},
     nullable::Nullable,
 };
 

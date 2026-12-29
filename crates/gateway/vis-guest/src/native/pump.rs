@@ -17,15 +17,10 @@ use crate::native::{
     Launcher, Package, StopScope, package::CommandPaths, process::Process,
 };
 use crate::{
-    CallId, FrameId, HostResult, HostValue, Namespace,
+    HostResult, HostValue, Namespace,
     codec::{Decoder, Framing, encode},
     native::session_peer::wire::fits,
-    runtime::{
-        BindOrigin, Bound, CALL_OWNED_BUS, Call, CallKind, Capabilities, DISCOVER, DISCOVER_BYTES,
-        Descriptor, FRAME_BYTES, Fault, GATEWAY_STREAM, MAX_PENDING_HOST_CALLS, Operation,
-        PROTOCOL_VERSION, Reply, Request, Role, Runtime, RuntimeFuture, RuntimeWorker, VIEW_EVENTS,
-        discovery_entry, package::PackageOperation,
-    },
+    runtime::{Runtime, RuntimeFuture, RuntimeWorker},
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -44,6 +39,14 @@ use std::{
     task::{Poll, Waker},
     thread,
     time::{Duration, Instant},
+};
+use vis_contract::{
+    package::{Descriptor, PackageOperation, Role},
+    worker::{
+        BindOrigin, Bound, CALL_OWNED_BUS, Call, CallId, CallKind, Capabilities, DISCOVER,
+        DISCOVER_BYTES, FRAME_BYTES, Fault, FrameId, GATEWAY_STREAM, MAX_PENDING_HOST_CALLS,
+        Operation, PROTOCOL_VERSION, Reply, Request, VIEW_EVENTS, discovery_entry,
+    },
 };
 
 const MAX_FRAME_BURST: u32 = 4096;
@@ -1251,9 +1254,9 @@ fn io_fault(error: io::Error) -> Fault {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::Hello;
     use serde_json::json;
     use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Write, pipe};
+    use vis_contract::worker::Hello;
 
     pub(super) struct Peer(pub(super) BufReader<PipeReader>, pub(super) PipeWriter);
 
@@ -1490,7 +1493,7 @@ mod tests {
 
     #[test]
     fn extension_hello_and_bind_have_a_startup_budget() {
-        use crate::runtime::Bind;
+        use vis_contract::worker::Bind;
         let (live, mut guest, _) = pipe_pair_for(Role::Extension);
         let before = Instant::now();
         let (_, _, answer, deadline) = live
@@ -1532,7 +1535,7 @@ mod tests {
 
     #[test]
     fn extension_binds_before_call_and_uses_only_admitted_services() {
-        use crate::runtime::{Bind, Call, CallKind};
+        use vis_contract::worker::{Bind, Call, CallKind};
         let (live, mut guest, callbacks) = pipe_pair_for(Role::Extension);
         handshake(&live, &mut guest);
         let bind = Operation::Bind(Bind {
@@ -1666,7 +1669,7 @@ mod tests {
             package: None,
             call: CallId("child".into()),
             target: "test".into(),
-            kind: crate::runtime::CallKind::Tool,
+            kind: vis_contract::worker::CallKind::Tool,
             arguments: Default::default(),
             context: Default::default(),
         };
@@ -1704,7 +1707,7 @@ mod tests {
 
     #[test]
     fn extension_call_cleans_streams_on_result_cancel_and_disconnect() {
-        use crate::runtime::{Bind, Call, CallKind};
+        use vis_contract::worker::{Bind, Call, CallKind};
         for capability in [Some(CALL_OWNED_BUS), Some(GATEWAY_STREAM), None] {
             let owns_calls = capability.is_some();
             let (send, close) = mpsc::channel();

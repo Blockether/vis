@@ -1,12 +1,12 @@
 //! The frames that a worker sends: the answer to a request, or a call to a service of the host.
 
 use super::{Fault, MAX_ID, Reply, protocol, valid_text};
-use crate::{CallId, FrameId};
 use serde::{
     Deserialize, Deserializer,
     de::{Error, IntoDeserializer, value::StrDeserializer},
 };
 use serde_json::{Map, Value};
+use vis_contract::worker::{CallId, FrameId};
 
 pub(super) enum WorkerFrame {
     Reply(Reply),

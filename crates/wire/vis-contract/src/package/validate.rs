@@ -1,8 +1,8 @@
 //! Field and combination checks shared by package hosts.
 
 use super::{
-    Browser, Commands, Descriptor, Manual, PackageOperation, Platform, Role, State, browser_path,
-    unique,
+    Browser, Commands, Descriptor, Guides, Manual, PackageOperation, Platform, Presentation, Role,
+    Sandbox, Session, State, browser_path, unique,
 };
 
 pub(super) fn descriptor(d: &Descriptor) -> bool {
@@ -26,7 +26,7 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
         || !non_blank(&d.language, 80)
         || !non_blank(&d.display_name, 128)
         || d.roles.is_empty()
-        || d.roles.len() != usize::from(session) + usize::from(extension)
+        || !unique(&d.roles, 2)
         || d.session.is_some() != session
         || session != (native_session || browser_session)
         || extension != (browser_extension || native_extension && native_tool)
@@ -48,7 +48,77 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
     {
         return false;
     }
-    let relative = |value: &str| {
+    d.session.as_ref().is_none_or(session_facts) && d.sandbox.as_ref().is_none_or(sandbox)
+}
+
+fn text_bytes(value: &str, max: usize) -> bool {
+    !value.trim().is_empty() && value.len() <= max
+}
+
+fn session_facts(session: &Session) -> bool {
+    let name = &session.tool.name;
+    let state = match &session.state {
+        State::Stored {
+            format_id,
+            format_version,
+        } => non_blank(format_id, 128) && (1..=9_007_199_254_740_991).contains(format_version),
+        State::Ephemeral { ephemeral } => non_blank(ephemeral, 1024),
+    };
+    state
+        && [
+            &session.reserved_names,
+            &session.keywords,
+            &session.member_keywords,
+        ]
+        .into_iter()
+        .flatten()
+        .all(|names| unique(names, 512) && names.iter().all(|name| is_identifier(name)))
+        && non_blank(&session.tool.source_parameter, 128)
+        && text_bytes(&session.tool.description, 4096)
+        && text_bytes(&session.prompts.core, 32_768)
+        && text_bytes(&session.prompts.capabilities, 32_768)
+        && session.presentation.as_ref().is_none_or(presentation)
+        && name.len() <= 32
+        && name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn presentation(p: &Presentation) -> bool {
+    let lines = [
+        '\r', '\n', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+    ];
+    p.context_intro
+        .as_ref()
+        .is_none_or(|intro| non_blank(intro, 512) && !intro.contains(lines))
+        && p.fold_call.as_ref().is_none_or(|call| {
+            call.chars().count() <= 1024
+                && !call.contains(lines)
+                && call.matches("{scope}").count() == 1
+        })
+        && p.guides.as_ref().is_none_or(guides)
+}
+
+fn guides(g: &Guides) -> bool {
+    g.project.as_ref().is_none_or(is_project_guide)
+        && [
+            &g.council_lead,
+            &g.council_child,
+            &g.parent_history_hint,
+            &g.shell,
+            &g.council_messages,
+            &g.council_reply,
+            &g.history,
+            &g.mcp,
+        ]
+        .into_iter()
+        .flatten()
+        .all(|text| non_blank(text, 4096))
+}
+
+fn sandbox(sandbox: &Sandbox) -> bool {
+    let relative = |value: &String| {
         !value.is_empty()
             && value.chars().count() <= 1024
             && !value.starts_with('/')
@@ -56,93 +126,20 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
             && !value.chars().any(char::is_control)
             && !value.split('/').any(|p| p == "..")
     };
-    let text_bytes = |v: &str, max| !v.trim().is_empty() && v.len() <= max;
-    if let Some(session) = &d.session {
-        let name = &session.tool.name;
-        let state = match &session.state {
-            State::Stored {
-                format_id,
-                format_version,
-            } => non_blank(format_id, 128) && (1..=9_007_199_254_740_991).contains(format_version),
-            State::Ephemeral { ephemeral } => non_blank(ephemeral, 1024),
-        };
-        if !state
-            || [
-                &session.reserved_names,
-                &session.keywords,
-                &session.member_keywords,
-            ]
-            .into_iter()
-            .flatten()
-            .any(|names| !unique(names, 512) || !names.iter().all(|name| is_identifier(name)))
-            || !non_blank(&session.tool.source_parameter, 128)
-            || !text_bytes(&session.tool.description, 4096)
-            || !text_bytes(&session.prompts.core, 32_768)
-            || !text_bytes(&session.prompts.capabilities, 32_768)
-            || session.presentation.as_ref().is_some_and(|p| {
-                let lines = [
-                    '\r', '\n', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
-                ];
-                p.context_intro
-                    .as_ref()
-                    .is_some_and(|intro| !non_blank(intro, 512) || intro.contains(lines))
-                    || p.fold_call.as_ref().is_some_and(|call| {
-                        call.chars().count() > 1024
-                            || call.contains(lines)
-                            || call.matches("{scope}").count() != 1
-                    })
-                    || p.guides.as_ref().is_some_and(|g| {
-                        !g.project.as_ref().is_none_or(is_project_guide)
-                            || [
-                                &g.council_lead,
-                                &g.council_child,
-                                &g.parent_history_hint,
-                                &g.shell,
-                                &g.council_messages,
-                                &g.council_reply,
-                                &g.history,
-                                &g.mcp,
-                            ]
-                            .into_iter()
-                            .flatten()
-                            .any(|text| !non_blank(text, 4096))
-                    })
-            })
-            || name.len() > 32
-            || !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        {
-            return false;
-        }
-    }
-    if let Some(sandbox) = &d.sandbox {
-        if sandbox.environment.as_ref().is_some_and(|requests| {
-            requests.len() > 16 || requests.iter().any(|r| !environment_name(&r.name))
-        }) {
-            return false;
-        }
-        if sandbox
-            .boot_read
-            .as_ref()
-            .is_some_and(|paths| !unique(paths, 256) || paths.iter().any(|p| !relative(p)))
-        {
-            return false;
-        }
-        if sandbox
+    sandbox.environment.as_ref().is_none_or(|requests| {
+        requests.len() <= 16 && requests.iter().all(|r| environment_name(&r.name))
+    }) && sandbox
+        .boot_read
+        .as_ref()
+        .is_none_or(|paths| unique(paths, 256) && paths.iter().all(relative))
+        && sandbox
             .allocations
             .as_ref()
-            .is_some_and(|names| !unique(names, 3))
-        {
-            return false;
-        }
-    }
-    true
+            .is_none_or(|names| unique(names, 3))
 }
 
 fn protocols(d: &Descriptor, extension: bool) -> bool {
-    use super::super::PROTOCOL_VERSION;
+    use crate::worker::PROTOCOL_VERSION;
     if d.descriptor_version != 3 {
         return d.protocol_version == Some(PROTOCOL_VERSION)
             && d.protocols.is_none()

@@ -1,7 +1,9 @@
 //! Text operations shared by the file services.
 
-use super::services::{Error, files::Change};
-use vis_contract::runtime::FileErrorKind;
+use vis_contract::{
+    runtime::FileErrorKind,
+    services::{Error, files::Change},
+};
 
 /// Keep the original line endings for unified diffs, including standalone CR.
 fn lines_inclusive(mut text: &str) -> impl Iterator<Item = &str> {
@@ -28,7 +30,7 @@ fn lines_inclusive(mut text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Count display lines without splitting an LF-only tail into slices.
-pub fn line_count(text: &str) -> usize {
+pub(crate) fn line_count(text: &str) -> usize {
     if text.contains('\r') {
         return lines_inclusive(text).count();
     }
@@ -37,12 +39,12 @@ pub fn line_count(text: &str) -> usize {
 }
 
 /// Keep the line endings for both sides of an edit.
-pub fn diff_lines(text: &str) -> Vec<&str> {
+pub(crate) fn diff_lines(text: &str) -> Vec<&str> {
     lines_inclusive(text).collect()
 }
 
 /// Iterate over display lines and their first byte offsets.
-pub fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+pub(crate) fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut at = 0;
     lines_inclusive(text).map(move |line| {
         let start = at;
@@ -64,13 +66,13 @@ struct Span<'a> {
 }
 
 #[derive(Debug)]
-pub struct EditedText {
+pub(crate) struct EditedText {
     pub text: String,
     /// Everything before this byte is identical in both strings.
     pub first_change: usize,
 }
 
-pub fn edit_text(before: &str, changes: &[Change]) -> Result<EditedText, Error> {
+pub(crate) fn edit_text(before: &str, changes: &[Change]) -> Result<EditedText, Error> {
     let mut spans = Vec::new();
     for (Change { old, new }, index) in changes.iter().zip(1..) {
         let Some(first) = old.chars().next() else {

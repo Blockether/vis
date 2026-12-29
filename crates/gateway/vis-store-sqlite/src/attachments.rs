@@ -3,22 +3,17 @@ use crate::types::*;
 use crate::{
     Result, SqliteStore, messages::REQUEST, new_id, one, payload, sql::TURN_JOIN, turns::CHAIN,
 };
-use base64::{
-    Engine as _, alphabet,
-    engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig, general_purpose::STANDARD},
-};
 use rusqlite::{Connection, named_params, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{borrow::Cow, collections::BTreeMap};
-use vis_contract::{nullable::Nullable, view::LiveOwner, voice::SpeechSegment};
+use vis_contract::{
+    base64::{base64_decode, base64_encode},
+    nullable::Nullable,
+    view::LiveOwner,
+    voice::SpeechSegment,
+};
 
 const MAX_BYTES: usize = 64 * 1024 * 1024;
-const DECODE: GeneralPurpose = GeneralPurpose::new(
-    &alphabet::STANDARD,
-    GeneralPurposeConfig::new()
-        .with_decode_padding_mode(DecodePaddingMode::Indifferent)
-        .with_decode_allow_trailing_bits(true),
-);
 
 pub(crate) const METADATA:&str="LEFT JOIN session_attachment_meta audio ON audio.attachment_id=a.id AND audio.key='audio' AND a.media_type GLOB 'audio/*'
  LEFT JOIN session_attachment_meta transcript ON transcript.attachment_id=a.id AND transcript.key='transcription'
@@ -119,7 +114,7 @@ fn bytes<'r>(cells: &mut Cells<'r>) -> rusqlite::Result<Option<Cow<'r, [u8]>>> {
 
 fn base64(cells: &mut Cells<'_>) -> rusqlite::Result<Nullable<String>> {
     let bytes = bytes(cells)?;
-    Ok(bytes.map(|bytes| STANDARD.encode(bytes)).into())
+    Ok(bytes.map(|bytes| base64_encode(&bytes)).into())
 }
 
 struct AttachmentTarget<'a> {
@@ -208,8 +203,8 @@ fn insert(
         if encoded.len() > MAX_BYTES.div_ceil(3) * 4 {
             return Ok(None);
         }
-        match DECODE.decode(encoded) {
-            Ok(bytes) if bytes.len() <= MAX_BYTES => Some(bytes),
+        match base64_decode(encoded) {
+            Some(bytes) if bytes.len() <= MAX_BYTES => Some(bytes),
             _ => return Ok(None),
         }
     } else {

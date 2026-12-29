@@ -1,10 +1,10 @@
 //! The arguments of a call, before a service reads them as its type.
 
 use super::Error;
-use crate::runtime::Object;
+use crate::open::Object;
+use crate::runtime::{FileErrorKind, ToolParameter, ToolParameterKind};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
-use vis_contract::runtime::{FileErrorKind, ToolParameter, ToolParameterKind};
 
 /// The arguments as a runtime sent them. It gives each one by its place, by its name, or some of
 /// them this and some of them that way.
@@ -129,7 +129,7 @@ pub(super) fn switch<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Erro
 
 /// A text, empty when it is absent or something else.
 pub(super) fn text<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
-    vis_contract::foreign::text(from).map(std::borrow::Cow::into_owned)
+    crate::foreign::text(from).map(std::borrow::Cow::into_owned)
 }
 
 /// The text of a value, when it is one.

@@ -157,7 +157,7 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
             asset("crates/gateway/vis-inference/injection-manifest.json")?,
         ),
         (
-            root.join("crates/gateway/vis-guest/src/runtime/session_peer_limits_gen.rs"),
+            root.join("crates/wire/vis-contract/src/session_peer_gen.rs"),
             session_peer_limits.into_bytes(),
         ),
         (

@@ -1477,7 +1477,7 @@ fn attach_input(user: &mut Message, row: &RequestFile) {
         };
         user.parts.push(content.into());
     } else if let Some(image) = data.filter(|data| image_bytes(media, data)) {
-        let bytes = vis_codec::base64::base64_decode(image).unwrap_or_default();
+        let bytes = vis_contract::base64::base64_decode(image).unwrap_or_default();
         let name = row.file.filename.as_deref();
         let url = match crate::image_fit::fit(&bytes) {
             Ok(None) => {
@@ -1494,7 +1494,7 @@ fn attach_input(user: &mut Message, row: &RequestFile) {
                     bytes.len(),
                     Some(&scaled.note()),
                 ));
-                let data = vis_codec::base64::base64_encode(&scaled.bytes);
+                let data = vis_contract::base64::base64_encode(&scaled.bytes);
                 format!("data:{};base64,{data}", scaled.media_type)
             }
             // A provider would refuse the whole turn for this picture.
@@ -1514,7 +1514,7 @@ fn image_bytes(media: &str, data: &str) -> bool {
     // Inspect only the first 12 decoded bytes; the store decodes the whole payload.
     let Some(head) = data
         .get(..data.len().min(16))
-        .and_then(vis_codec::base64::base64_decode)
+        .and_then(vis_contract::base64::base64_decode)
     else {
         return false;
     };
@@ -3802,7 +3802,7 @@ mod tests {
     fn upload_names_and_exact_sizes_reach_the_model() {
         let mut user = text_message(Role::User, "look");
         let bytes = crate::image_fit::tests::png(32, 32);
-        let row = serde_json::json!({"media_type":"image/png","base64":vis_codec::base64::base64_encode(&bytes),"filename":"shot.png"});
+        let row = serde_json::json!({"media_type":"image/png","base64":vis_contract::base64::base64_encode(&bytes),"filename":"shot.png"});
         attach(&mut user, &row);
         assert!(matches!(&user.parts[1].content,
             super::canonical::Content::Text{text} if text == &format!("Image shot.png: {} bytes",bytes.len())));
@@ -3815,7 +3815,7 @@ mod tests {
     #[test]
     fn a_tall_uploaded_screenshot_is_scaled_down_not_refused() {
         let mut user = text_message(Role::User, "look");
-        let data = vis_codec::base64::base64_encode(&crate::image_fit::tests::png(780, 14_000));
+        let data = vis_contract::base64::base64_encode(&crate::image_fit::tests::png(780, 14_000));
         let row = serde_json::json!({"media_type":"image/png","base64":data,"filename":"shot.png"});
         attach(&mut user, &row);
         assert!(matches!(&user.parts[1].content,
@@ -3823,9 +3823,10 @@ mod tests {
         let super::canonical::Content::Image { url, .. } = &user.parts[2].content else {
             panic!("no image part");
         };
-        let png =
-            vis_codec::base64::base64_decode(url.strip_prefix("data:image/png;base64,").unwrap())
-                .unwrap();
+        let png = vis_contract::base64::base64_decode(
+            url.strip_prefix("data:image/png;base64,").unwrap(),
+        )
+        .unwrap();
         assert_eq!(image::load_from_memory(&png).unwrap().height(), 2000);
     }
 

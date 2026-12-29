@@ -3,8 +3,8 @@ use std::fmt::{NumBuffer, Write};
 use vis_contract::{
     activity::{DiffLine, DiffLineKind, Evidence},
     runtime::FileErrorKind,
+    services::files::{Edit, Show},
 };
-use vis_guest::runtime::services::files::{Edit, Show};
 
 pub const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
@@ -53,7 +53,7 @@ fn decode<'a>(display: &str, bytes: &'a [u8]) -> Result<&'a str, Error> {
     })
 }
 
-pub(crate) use vis_guest::runtime::file_text::lines;
+pub(crate) use crate::text::lines;
 
 /// About the size of the break, the number and the mark before a line.
 const LINE_MARK_BYTES: usize = 12;
@@ -87,7 +87,7 @@ pub(crate) fn show(
     let shown = rows.by_ref().take(call.end.saturating_sub(before));
     let shown: Vec<_> = shown.map(|(_, row)| row).collect();
     let rest = rows.next().and_then(|(offset, _)| text.get(offset..));
-    let rest = rest.map_or(0, vis_guest::runtime::file_text::line_count);
+    let rest = rest.map_or(0, crate::text::line_count);
     let last = before.saturating_add(shown.len());
     let total = last.saturating_add(rest);
     // A long page can have a megabyte, so the text gets its block at once.
@@ -118,7 +118,7 @@ pub(crate) fn edit(
     let permit = policy.path(caller, Access::Write, &path)?;
     let file = files.open_edit(caller, &permit, MAX_TEXT_BYTES)?;
     let before = decode(&permit.display, file.bytes())?;
-    let edited = vis_guest::runtime::file_text::edit_text(before, &call.changes)?;
+    let edited = crate::text::edit_text(before, &call.changes)?;
     let after = edited.text;
     let preview = edit_preview(
         &call.path,
@@ -178,7 +178,7 @@ fn line_preview(
     {
         return None;
     }
-    let index = vis_guest::runtime::file_text::line_count(head);
+    let index = crate::text::line_count(head);
     let first = index.saturating_sub(3);
     let len = index - first + 1 + old.take(3).count();
     let header = UnifiedHunkHeader::new(&[DiffOp::Replace {
@@ -212,8 +212,8 @@ fn edit_preview(
     if !verbose && let Some((text, activity)) = line_preview(path, before, after, first_change) {
         return (text, Some(activity));
     }
-    let old = vis_guest::runtime::file_text::diff_lines(before);
-    let new = vis_guest::runtime::file_text::diff_lines(after);
+    let old = crate::text::diff_lines(before);
+    let new = crate::text::diff_lines(after);
     let timeout = Duration::from_millis(250);
     if verbose {
         let diff = similar::TextDiff::configure()

@@ -188,7 +188,7 @@ impl Plan {
         let turns = turns.collect::<Result<_>>()?;
         let mut files = BTreeMap::new();
         for (sha, data) in tree.blobs {
-            let bytes = vis_codec::base64::base64_decode(&data);
+            let bytes = vis_contract::base64::base64_decode(&data);
             let bytes = bytes.filter(|bytes| vis_codec::etag::sha256_hex(bytes) == sha);
             files.insert(sha, bytes.ok_or(INVALID)?);
         }

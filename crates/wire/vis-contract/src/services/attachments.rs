@@ -1,16 +1,16 @@
 //! The services of the files that a session attached.
 
 use super::{Error, Service, arguments::into_text};
-use crate::runtime::Object;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use vis_codec::base64::base64_decode;
-use vis_contract::{
+use crate::base64::base64_decode;
+use crate::open::Object;
+use crate::{
     foreign,
     runtime::FileErrorKind,
     steps::IterationAttachmentStorage,
     turns::{AttachmentAudience, TurnAttachmentSource},
 };
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// Attach a file or bytes to the reply.
 #[derive(Clone, Debug, Eq, PartialEq)]

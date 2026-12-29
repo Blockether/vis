@@ -1,10 +1,12 @@
 use super::tests::{Ids, TestFile, TestPolicy, asked, call, caller, refused};
 use super::*;
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use vis_codec::lock::Lock;
-use vis_contract::turns::TurnAttachmentSource;
-use vis_guest::runtime::services::attachments::{FileRow, PendingFile, SessionFile};
+use vis_contract::{
+    base64::{base64_decode, base64_encode},
+    services::attachments::{FileRow, PendingFile, SessionFile},
+    turns::TurnAttachmentSource,
+};
 use vis_testkit::load_fixture;
 
 #[derive(Default)]
@@ -78,7 +80,7 @@ impl Attachments for Store {
 }
 
 fn held(bytes: &[u8]) -> Value {
-    json!({"base64":STANDARD.encode(bytes)})
+    json!({"base64":base64_encode(bytes)})
 }
 
 /// The kind and the text of an error.
@@ -154,7 +156,7 @@ fn attachment_fixture_validates_normalization_and_readers() {
         assert_file(&row, &expected(i)["value"]);
     }
     let read = ask("read_attachment", json!(["n.txt", -2]));
-    let bytes = STANDARD.decode(read.as_str().unwrap()).unwrap();
+    let bytes = base64_decode(read.as_str().unwrap()).unwrap();
     assert_eq!(
         json!({"text":String::from_utf8(bytes).unwrap()}),
         expected(19)["value"]
@@ -226,7 +228,7 @@ fn a_model_only_table_stays_private_and_can_be_read() {
     assert_eq!(row["audience"], "model");
     assert!(row.get("media-type").is_none());
     let result = ask("read_attachment", json!(["private.csv"]));
-    assert_eq!(STANDARD.decode(result.as_str().unwrap()).unwrap(), bytes);
+    assert_eq!(base64_decode(result.as_str().unwrap()).unwrap(), bytes);
 }
 
 #[test]

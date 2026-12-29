@@ -1,7 +1,58 @@
 //! The words that a runtime gives to the wire. `vis-gen` writes the types from
 //! `contract/schema/runtime.json`.
 
+use crate::steps::SourceSpan;
+use serde::Deserialize;
+
 include!("runtime_gen.rs");
+
+/// A tool that a session can call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolBinding {
+    pub tool: String,
+    pub parameters: Vec<ToolParameter>,
+    pub summary: String,
+    /// The gateway answers this call itself, not an extension or an MCP server.
+    pub is_built_in: bool,
+}
+
+/// A block to run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Eval {
+    pub block: String,
+    pub source: String,
+}
+
+/// What a block gave.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Evaluation {
+    pub stdout: String,
+    pub error: Option<BlockFault>,
+    pub settled: bool,
+}
+
+/// Why a block failed, as its runtime reports it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct BlockFault {
+    pub code: String,
+    pub message: String,
+    /// The part of the source that failed.
+    pub span: Option<SourceSpan>,
+    /// The code outside the block that this part called.
+    pub outside: Option<OutsideCode>,
+}
+
+impl BlockFault {
+    /// A fault without a place.
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            span: None,
+            outside: None,
+        }
+    }
+}
 
 impl FileErrorEnvelope {
     pub fn new(kind: FileErrorKind, message: impl Into<String>) -> Self {

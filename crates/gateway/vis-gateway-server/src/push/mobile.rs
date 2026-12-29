@@ -9,9 +9,8 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use vis_codec::base64::base64_decode;
 use vis_codec::lock::Lock;
-use vis_contract::foreign;
+use vis_contract::{base64::base64_decode, foreign};
 use vis_llm_providers::ports::{BoxFuture, HttpPort, HttpRequest};
 
 /// The known keys of a credential file or of an answer. Other JSON gives the default.

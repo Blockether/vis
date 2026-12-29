@@ -6,7 +6,7 @@
 
 use crate::{Error, Guide, matcher};
 use std::borrow::Cow;
-use vis_guest::runtime::services::{
+use vis_contract::services::{
     Displayed,
     discovery::{Apropos, Doc, Facts, Hit},
 };
@@ -275,7 +275,7 @@ pub(crate) fn doc(call: &Doc, guides: &[Guide]) -> String {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
-    use vis_guest::runtime::services::{Service, SessionCall};
+    use vis_contract::services::{Service, SessionCall};
 
     fn call(service: Service, arguments: Value) -> SessionCall {
         let Value::Object(arguments) = arguments else {

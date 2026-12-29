@@ -6,7 +6,8 @@ use std::{
 };
 use tokio::sync::Mutex;
 use vis_codec::lock::Lock;
-use vis_guest::runtime::{Capabilities, Fault, RuntimeFuture};
+use vis_contract::worker::{Capabilities, Fault};
+use vis_guest::runtime::RuntimeFuture;
 
 type Opened = (Arc<dyn RuntimeWorker>, Capabilities);
 

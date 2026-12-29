@@ -10,10 +10,10 @@ use crate::host::extensions::loose_review::{self, worker};
 use crate::server::Canonical;
 use std::collections::VecDeque;
 use vis_codec::{etag::sha256_hex, lock::Lock};
-use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
+use vis_contract::worker::{Capabilities, DISCOVER, Discover};
 use vis_guest::{
     HostResult,
-    runtime::{Capabilities, DISCOVER, Discover},
+    native::{CallbackCancel, HostCalls, HostFailure, HostRequest},
 };
 
 #[derive(Clone, PartialEq, Eq)]

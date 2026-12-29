@@ -1,6 +1,6 @@
 //! Assemble gateway-owned bindings from the admitted ports.
 
-use vis_guest::runtime::{ToolBinding, services};
+use vis_contract::{runtime::ToolBinding, services};
 
 pub(in crate::host) const APP_OPEN: &str = "app.open";
 pub(in crate::host) const APP_OPERATION: &str = "app.operation";
@@ -42,7 +42,7 @@ pub(super) fn core_rules(runtime: &str) -> String {
 /// Additional service doors used only by session peers.
 #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 pub(in crate::host) fn session_services(subagents: bool) -> Vec<ToolBinding> {
-    use vis_guest::runtime::services::binding;
+    use vis_contract::services::binding;
     [
         binding(
             APP_OPEN,

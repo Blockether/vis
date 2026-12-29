@@ -6,11 +6,11 @@ use std::{
 };
 use tokio::sync::oneshot;
 use vis_codec::lock::Lock;
+use vis_contract::worker::CallId;
 use vis_gateway_core::{
     ApiError, Gateway,
     services::{ExtensionShell, ShellCall, ShellReply, WorkCall},
 };
-use vis_guest::CallId;
 
 /// How many ended calls to remember. A start can come in after the end of its call.
 const ENDED: usize = 32;
@@ -155,13 +155,14 @@ mod tests {
     use crate::host::extensions::package::session::Extensions;
     use serde_json::{Value, json};
     use tokio::sync::{Notify, mpsc};
+    use vis_contract::{services::Arguments, worker::Operation};
     use vis_gateway_core::{
         Config, Ports,
         ports::Readiness,
         services::{ApiFuture, Services, ShellHost, ShellProcess, ShellStart, WorkAnswer},
         testing::{CountedIds, InlineSpawner, ManualClock},
     };
-    use vis_guest::runtime::{Operation, RuntimeFuture, RuntimeWorker, services::Arguments};
+    use vis_guest::runtime::{RuntimeFuture, RuntimeWorker};
 
     /// A shell whose id is its command.
     struct Host {

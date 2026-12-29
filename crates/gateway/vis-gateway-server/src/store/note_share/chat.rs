@@ -506,7 +506,7 @@ impl Desk {
                     Action::Open(_, id) => {
                         let file = self.spaces.chat_open(space, &author, id).map_err(closed)?;
                         Answer::Opened {
-                            data: vis_codec::base64::base64_encode(&file.bytes),
+                            data: vis_contract::base64::base64_encode(&file.bytes),
                         }
                     }
                     Action::Withdraw(_, id) => {

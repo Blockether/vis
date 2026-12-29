@@ -59,7 +59,7 @@ fn mint<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 "Cannot allocate a web launch code.",
             ));
         }
-        let code = vis_codec::base64::base64_encode(&bytes)
+        let code = vis_contract::base64::base64_encode(&bytes)
             .trim_end_matches('=')
             .replace('+', "-")
             .replace('/', "_");

@@ -1,8 +1,6 @@
-use crate::{
-    native::{Package, Target},
-    runtime::Descriptor,
-};
+use crate::native::{Package, Target};
 use std::{fs, io, path::Path};
+use vis_contract::package::Descriptor;
 
 /// Read the installed runtime store. Do not start a package or search elsewhere.
 pub fn discover_installed(vis_home: &Path) -> io::Result<Vec<Package>> {

@@ -89,10 +89,9 @@ fn fake_peer_negotiates_exact_role_version_and_codec() {
     let frames = valid_frames();
     let offer = &frames["hello"]["frame"];
     let good = &frames["hello reply"]["frame"];
-    let descriptor = vis_guest::runtime::package::parse_descriptor(
-        &serde_json::to_vec(&peer_descriptor()).unwrap(),
-    )
-    .unwrap();
+    let descriptor =
+        vis_contract::package::parse_descriptor(&serde_json::to_vec(&peer_descriptor()).unwrap())
+            .unwrap();
     let exchange = |response: &Value| {
         negotiate(&descriptor, offer, |sent| {
             assert_eq!(sent, offer);
@@ -154,7 +153,7 @@ fn session_peer_respects_runtime_platform_exclusions() {
     };
     let mut value = peer_descriptor();
     let parse = |value: &Value| {
-        vis_guest::runtime::package::parse_descriptor(&serde_json::to_vec(value).unwrap()).unwrap()
+        vis_contract::package::parse_descriptor(&serde_json::to_vec(value).unwrap()).unwrap()
     };
     assert!(available(&parse(&value)));
     value["platforms"] = json!({(target.tag()): {"unavailable":["session"]}});

@@ -3,10 +3,8 @@
 use crate::client::refusal;
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
-use vis_codec::{
-    base64::{base64_decode, base64_encode},
-    wire::canonical_json_str,
-};
+use vis_codec::wire::canonical_json_str;
+use vis_contract::base64::{base64_decode, base64_encode};
 use vis_gateway_core::{ApiError, Body, Request, Response, services::ShellCall};
 
 /// A payload of a known shape. Serde also fills a struct from an array: refuse that.

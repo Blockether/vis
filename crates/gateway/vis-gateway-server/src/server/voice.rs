@@ -20,11 +20,13 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::watch, task::JoinSet, time::Instant};
-use vis_codec::lock::Lock;
-use vis_codec::{base64::base64_encode, id::is_uuid};
-use vis_contract::voice::{
-    VoiceLimits, VoiceLiveCapabilities, VoiceLiveStart, VoiceReceipt, VoiceSnapshot, VoiceState,
-    VoiceStateCapture, VoiceStateOutput, VoiceStateUtterance,
+use vis_codec::{id::is_uuid, lock::Lock};
+use vis_contract::{
+    base64::base64_encode,
+    voice::{
+        VoiceLimits, VoiceLiveCapabilities, VoiceLiveStart, VoiceReceipt, VoiceSnapshot,
+        VoiceState, VoiceStateCapture, VoiceStateOutput, VoiceStateUtterance,
+    },
 };
 use vis_gateway_core::{
     ApiError, Gateway,

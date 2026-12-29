@@ -5,8 +5,10 @@ use crate::host::extensions::package::gateway_call::given;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
-use vis_codec::base64::{base64_decode, base64_encode};
-use vis_contract::open::or_default;
+use vis_contract::{
+    base64::{base64_decode, base64_encode},
+    open::or_default,
+};
 
 /// The parts of `view.json` that describe pictures and media.
 #[derive(Deserialize)]

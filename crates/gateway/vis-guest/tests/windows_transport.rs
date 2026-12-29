@@ -10,10 +10,11 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_guest::{
-    codec::{Decoder, Framing, encode},
-    runtime::{Capabilities, Hello, Operation, PROTOCOL_VERSION, Reply, Request, Role},
+use vis_contract::{
+    package::Role,
+    worker::{Capabilities, Hello, Operation, PROTOCOL_VERSION, Reply, Request},
 };
+use vis_guest::codec::{Decoder, Framing, encode};
 
 const WAIT: Duration = Duration::from_secs(10);
 const PORT: &str = "VIS_TEST_WINDOWS_RUNTIME_PORT";

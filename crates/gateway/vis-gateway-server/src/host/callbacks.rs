@@ -22,7 +22,9 @@ use vis_contract::{
     council::CouncilTask,
     foreign,
     ids::{AgentRef, SessionId},
-    runtime::ToolParameter,
+    open::Object,
+    runtime::{ToolBinding, ToolParameter},
+    services,
 };
 use vis_gateway_core::{
     ApiError, Gateway,
@@ -34,10 +36,7 @@ use vis_gateway_core::{
 };
 #[cfg(test)]
 use vis_guest::native::HostFailure;
-use vis_guest::{
-    native::{CallbackCancel, SessionCalls, SessionRequest},
-    runtime::{Object, ToolBinding, services},
-};
+use vis_guest::native::{CallbackCancel, SessionCalls, SessionRequest};
 
 const GOAL: &str = "update_goal";
 const PACKAGE_FOLD: &str = "fold_session";

@@ -23,11 +23,14 @@ use serde::Deserialize;
 use serde_json::Value;
 use vis_codec::lock::Lock;
 use vis_config::{Config, ConfigError, ConfigFiles, ConfigPaths, ConfigSources, Sandboxes, Tier};
-use vis_contract::{foreign, open::Object};
+use vis_contract::{
+    foreign,
+    open::Object,
+    services::shell::{EnvSource, EnvValue},
+};
 use vis_guest::{
     jail::files::resolve_rule,
     native::{blocked_env, requestable_worker_env},
-    runtime::services::shell::{EnvSource, EnvValue},
 };
 
 use crate::{

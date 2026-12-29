@@ -4060,7 +4060,7 @@ async fn show_attachment_reinspection_survives_store_restart() {
     let caller = vis_tools::Caller {
         session: run.session_id.clone(),
         namespace: vis_guest::Namespace("session".into()),
-        call: Some(vis_guest::CallId("show".into())),
+        call: Some(vis_contract::worker::CallId("show".into())),
     };
     assert!(
         store

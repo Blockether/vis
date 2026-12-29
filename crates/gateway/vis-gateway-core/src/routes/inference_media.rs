@@ -35,5 +35,5 @@ fn decode(item: &Value) -> Option<(&str, Vec<u8>)> {
     if !payload.len().is_multiple_of(4) {
         return None;
     }
-    Some((mime, vis_codec::base64::base64_decode(payload)?))
+    Some((mime, vis_contract::base64::base64_decode(payload)?))
 }

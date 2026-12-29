@@ -1657,10 +1657,10 @@ mod tests {
     #[test]
     fn base64_budget_bounds_payload_and_keeps_the_newest_valid_image() {
         let (db, run) = setup();
-        let mut bytes = vis_codec::base64::base64_decode(PNG).unwrap();
+        let mut bytes = vis_contract::base64::base64_decode(PNG).unwrap();
         bytes.resize(4 * 1024 * 1024, 0);
         let large = |name| db::NewAttachment {
-            base64: Some(vis_codec::base64::base64_encode(&bytes)),
+            base64: Some(vis_contract::base64::base64_encode(&bytes)),
             ..image(name)
         };
         append(&db, &run, vec![large("old")]);
@@ -1676,7 +1676,7 @@ mod tests {
     fn a_picture_over_the_provider_side_limit_is_scaled_down() {
         let (db, run) = setup();
         let tall = db::NewAttachment {
-            base64: Some(vis_codec::base64::base64_encode(
+            base64: Some(vis_contract::base64::base64_encode(
                 &crate::image_fit::tests::png(780, 14_000),
             )),
             ..image("tall")
@@ -1693,7 +1693,7 @@ mod tests {
             })
             .unwrap();
         let data = url.strip_prefix("data:image/png;base64,").unwrap();
-        let bytes = vis_codec::base64::base64_decode(data).unwrap();
+        let bytes = vis_contract::base64::base64_decode(data).unwrap();
         let side = image::load_from_memory(&bytes).unwrap();
         assert_eq!((side.width(), side.height()), (111, 2000));
     }

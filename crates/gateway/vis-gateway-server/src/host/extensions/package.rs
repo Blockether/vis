@@ -49,16 +49,15 @@ use vis_config::{Config, ConfigPaths, ConfigSources};
 use vis_contract::{
     foreign,
     open::{Object, fields_of},
+    package::{PackageOperation, Role},
+    package_tool::{self, PreparedArtifact},
 };
 use vis_gateway_core::ports::Random;
-use vis_guest::jail::PackageTool;
 #[cfg(unix)]
 use vis_guest::jail::{Jail, Launcher};
-use vis_guest::native::{CommandPaths, Package, PackageToolCommand};
-use vis_guest::runtime::{
-    Role,
-    package::PackageOperation,
-    package_tool::{self, PreparedArtifact},
+use vis_guest::{
+    jail::PackageTool,
+    native::{CommandPaths, Package, PackageToolCommand},
 };
 use vis_policy::{Egress, Policy, Rule};
 #[cfg(windows)]

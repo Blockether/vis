@@ -9,11 +9,11 @@ use super::{
 };
 use serde_json::{Map, Value};
 use std::{io, path::Path, sync::Arc};
+use vis_contract::worker::CallId;
 use vis_gateway_core::extensions::{
     capabilities::{Boundary, typed},
     packages::Scope,
 };
-use vis_guest::CallId;
 
 pub(in super::super) struct Target<'a> {
     /// Verified host principal, never a request field.

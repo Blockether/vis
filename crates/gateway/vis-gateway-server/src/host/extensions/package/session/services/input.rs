@@ -9,11 +9,11 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 use vis_codec::lock::Lock;
+use vis_contract::worker::CallId;
 use vis_gateway_core::{
     ApiError, Gateway,
     views::{InputDelivery, InputNews, Owner, WorkerReceipt},
 };
-use vis_guest::CallId;
 use vis_guest::native::CallbackCancel;
 
 struct Owned {

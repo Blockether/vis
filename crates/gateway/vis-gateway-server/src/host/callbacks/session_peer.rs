@@ -11,9 +11,10 @@ use std::{
     sync::{Mutex as SyncMutex, PoisonError},
 };
 use vis_codec::lock::Lock;
+use vis_contract::{services::Arguments, worker::CallId};
+use vis_guest::Namespace;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use vis_guest::native::session_peer::supervise::{PreparedReply, ReplyEncoder};
-use vis_guest::{CallId, Namespace, runtime::services::Arguments};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::host) struct Ticket {

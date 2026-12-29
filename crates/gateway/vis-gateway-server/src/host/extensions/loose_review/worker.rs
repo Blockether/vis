@@ -308,15 +308,15 @@ impl HostCalls for Services {
         handles_service(name) || self.inner.allows_extension_service(name)
     }
 
-    fn close_extension_signals(&self, call: Option<&vis_guest::CallId>) {
+    fn close_extension_signals(&self, call: Option<&vis_contract::worker::CallId>) {
         self.inner.close_extension_signals(call);
     }
 
-    fn close_extension_call(&self, call: Option<&vis_guest::CallId>) {
+    fn close_extension_call(&self, call: Option<&vis_contract::worker::CallId>) {
         self.inner.close_extension_call(call);
     }
 
-    fn close_extension_inputs(&self, call: Option<&vis_guest::CallId>) {
+    fn close_extension_inputs(&self, call: Option<&vis_contract::worker::CallId>) {
         self.inner.close_extension_inputs(call);
     }
 
@@ -324,7 +324,11 @@ impl HostCalls for Services {
         self.inner.close_extension_lane();
     }
 
-    fn extension_reply_is_masked(&self, call: &vis_guest::CallId, value: &Value) -> bool {
+    fn extension_reply_is_masked(
+        &self,
+        call: &vis_contract::worker::CallId,
+        value: &Value,
+    ) -> bool {
         self.inner.extension_reply_is_masked(call, value)
     }
 

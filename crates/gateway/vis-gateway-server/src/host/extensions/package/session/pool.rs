@@ -18,10 +18,10 @@ mod unix {
     use super::super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
     use tokio::sync::Mutex;
+    use vis_contract::worker::{Capabilities, Fault};
     use vis_guest::native::{
         CallbackCancel, HostCalls, HostFailure, HostRequest, SharedExtension, SharedPackage,
     };
-    use vis_guest::runtime::{Capabilities, Fault};
 
     #[derive(Default)]
     enum Process {

@@ -12,13 +12,18 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use vis_codec::base64::base64_decode;
-use vis_contract::{foreign, turns::AttachmentAudience};
-use vis_guest::HostResult;
-use vis_guest::native::{CallbackCancel, HostFailure, HostRequest};
-use vis_guest::runtime::services::{
-    Answer, Error, SessionCall,
-    attachments::{Attach, Source, Target},
+use vis_contract::{
+    base64::base64_decode,
+    foreign,
+    services::{
+        Answer, Error, SessionCall,
+        attachments::{Attach, Source, Target},
+    },
+    turns::AttachmentAudience,
+};
+use vis_guest::{
+    HostResult,
+    native::{CallbackCancel, HostFailure, HostRequest},
 };
 use vis_policy::{Access, Policy};
 use vis_tools::native::{FileAuthority, Scope};

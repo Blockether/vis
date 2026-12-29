@@ -2,12 +2,12 @@
 use super::{NativeStore, Worker, db, run_state};
 use crate::server::NativeRandom;
 use std::sync::{Arc, Mutex, PoisonError};
-use vis_contract::turns::TurnAttachmentSource;
+use vis_contract::{
+    services::attachments::{FileRow, MadeBy, PendingFile, Reference, SessionFile, StoredFile},
+    turns::TurnAttachmentSource,
+};
 use vis_engine::driver::{Invocation, Run};
 use vis_gateway_core::ports::Random;
-use vis_guest::runtime::services::attachments::{
-    FileRow, MadeBy, PendingFile, Reference, SessionFile, StoredFile,
-};
 use vis_tools::{AttachmentData, AttachmentDraft, Attachments, Caller, Error, MediaInfo};
 
 #[derive(Clone)]
@@ -156,7 +156,7 @@ impl Worker {
                     return Err(db::Error::Invalid("The pending attachments are too large."));
                 }
                 Bytes {
-                    base64: Some(vis_codec::base64::base64_encode(&bytes)),
+                    base64: Some(vis_contract::base64::base64_encode(&bytes)),
                     storage_uri: None,
                     size: i64::try_from(bytes.len()).unwrap_or(i64::MAX),
                     path: None,
@@ -423,7 +423,7 @@ impl Attachments for GuestFiles {
                         .input
                         .base64
                         .as_deref()
-                        .and_then(vis_codec::base64::base64_decode));
+                        .and_then(vis_contract::base64::base64_decode));
                 }
                 if w.db
                     .session_attachments_meta(&owner.run.session_id)?

@@ -48,7 +48,7 @@ mod tool;
     any(target_os = "macos", target_os = "linux", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
-pub use tool::PackageTool;
+pub use tool::{PackageTool, read_reply};
 #[cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")

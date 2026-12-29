@@ -633,7 +633,7 @@ impl<I: Installation> Site<I> {
                         FileReply::Names(paths, more) => json!({"paths": paths, "more": more}),
                         FileReply::Text(text) => json!({"text": text}),
                         FileReply::Bytes(bytes) => {
-                            json!({"base64": vis_codec::base64::base64_encode(&bytes)})
+                            json!({"base64": vis_contract::base64::base64_encode(&bytes)})
                         }
                     };
                     Ok((value, permit))

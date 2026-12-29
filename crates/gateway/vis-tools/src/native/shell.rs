@@ -1,8 +1,10 @@
 use crate::{Caller, Error};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
-use vis_contract::runtime::FileErrorKind;
-use vis_guest::runtime::services::shell::{EnvSource, EnvValue};
+use vis_contract::{
+    runtime::FileErrorKind,
+    services::shell::{EnvSource, EnvValue},
+};
 
 /// The host resolves configured environment values and secrets. Never put
 /// source results in Activity, errors or the turn transcript.

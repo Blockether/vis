@@ -2,7 +2,7 @@
 use super::{Package, Target, digest, store_cleanup};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io, path::Path};
-use vis_guest::runtime::{Role, package::valid_id};
+use vis_contract::package::{Role, valid_id};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -84,7 +84,7 @@ pub fn tree_sha256(package: &Package) -> io::Result<String> {
 pub fn supports_protocol_range(min: u8, max: u8) -> bool {
     min > 0
         && [
-            vis_guest::runtime::PROTOCOL_VERSION,
+            vis_contract::worker::PROTOCOL_VERSION,
             super::session_peer::PEER_PROTOCOL,
         ]
         .into_iter()

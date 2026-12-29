@@ -1,8 +1,7 @@
 //! PowerShell 7 commands for the Windows jail: the executable, the script and the
 //! shell argv.
 
-use base64::Engine as _;
-use vis_contract::shell::Interpreter;
+use vis_contract::{base64::base64_encode, shell::Interpreter};
 
 /// The interpreter name carried by a shell result.
 pub(super) const INTERPRETER: Interpreter = if cfg!(windows) {
@@ -117,7 +116,7 @@ fn encoded(executable: &str, command: &str, interactive: bool) -> Vec<String> {
     std::iter::once(executable)
         .chain(flags.iter().copied())
         .map(str::to_owned)
-        .chain([base64::engine::general_purpose::STANDARD.encode(utf16)])
+        .chain([base64_encode(&utf16)])
         .collect()
 }
 
@@ -142,9 +141,7 @@ mod tests {
                 "-EncodedCommand"
             ]
         );
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(&argv[7])
-            .unwrap();
+        let bytes = vis_contract::base64::base64_decode(&argv[7]).unwrap();
         let units: Vec<u16> = bytes
             .as_chunks::<2>()
             .0

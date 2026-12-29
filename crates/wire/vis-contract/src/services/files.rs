@@ -4,10 +4,10 @@ use super::{
     Error, Refused, Service,
     arguments::{Extent, into_text, literal, whole},
 };
-use crate::runtime::Object;
+use crate::open::Object;
+use crate::{foreign, runtime::FileErrorKind};
 use serde::Deserialize;
 use serde_json::Value;
-use vis_contract::{foreign, runtime::FileErrorKind};
 
 /// Lines that `show` gives without a limit.
 const LINES: usize = 250;

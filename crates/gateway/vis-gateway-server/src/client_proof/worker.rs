@@ -13,10 +13,12 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::etag::sha256;
-use vis_guest::{
-    jail::Jail,
-    runtime::{Call, CallKind, ToolBinding, services::binding},
+use vis_contract::{
+    runtime::ToolBinding,
+    services::binding,
+    worker::{Call, CallKind},
 };
+use vis_guest::jail::Jail;
 use zeroize::Zeroizing;
 
 /// The host establishes the source, never the runtime call. A delegated

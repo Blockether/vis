@@ -10,7 +10,7 @@
 | `vis-contract` | Typed language results for Activity presentation | Already in the gateway; no new dependencies. |
 | `vis-gateway-core` | Clock and random ports. SDK shell route port needs `native` | The gateway already links it. |
 | `vis-guest` | Host arguments and results. The worker port, the callback peer check, the file checks and the confined workers need `native` (`vis-guest/native`) | The gateway already links it. |
-| `base64` | Attachment bytes. SDK bytes and images need `native` | Small table and codec. |
+| `memchr` | Count line breaks and find edit matches in UTF-8 files. | Already in the gateway through regex-automata. No new transitive crates. |
 | `regex-automata` | Smart-case content and glob tests with shared Unicode and UTF-8 rules | Shared through `regex` and `globset`. Direct calls trim wrapper code |
 | `regex-syntax` | Escape literal glob characters | Shared through `regex-automata` |
 | `vis-testkit` | Replay shared fixtures. Turn checks against contract schemas and fixtures need `native` | None in releases. |

@@ -1,11 +1,11 @@
 use super::*;
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use vis_codec::lock::Lock;
-use vis_contract::runtime::FileErrorKind;
-use vis_guest::runtime::services::{
-    Arguments, Refused, Service, SessionCall, bindings, files::WalkOptions,
+use vis_contract::{
+    base64::base64_decode,
+    runtime::FileErrorKind,
+    services::{Arguments, Refused, Service, SessionCall, bindings, files::WalkOptions},
 };
 use vis_testkit::{heap, load_fixture};
 
@@ -79,7 +79,7 @@ fn file(spec: &Value, error: Option<Error>) -> TestFile {
             .get("text")
             .and_then(Value::as_str)
             .map(|s| s.as_bytes().to_vec())
-            .or_else(|| spec["base64"].as_str().map(|s| STANDARD.decode(s).unwrap()))
+            .or_else(|| spec["base64"].as_str().map(|s| base64_decode(s).unwrap()))
             .unwrap_or_default(),
     };
     TestFile(Lock::new(data), error)

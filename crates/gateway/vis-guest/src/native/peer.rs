@@ -1,11 +1,12 @@
 //! Host callbacks admitted by the package peer.
 
-use crate::{
-    CallId, FrameId, HostResult, Namespace,
-    runtime::services::{self, Answer, Refused, SessionCall},
-};
+use crate::{HostResult, Namespace};
 use serde_json::Value;
 use vis_codec::signal::{Signal, Wait, WeakSignal};
+use vis_contract::{
+    services::{self, Answer, Refused, SessionCall},
+    worker::{CallId, FrameId},
+};
 
 /// Tells the host that the guest no longer waits for its callback.
 #[derive(Clone, Debug, Default)]

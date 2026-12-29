@@ -148,7 +148,7 @@ fn a_message_sent_into_a_turn_stays_in_every_later_request() {
         let first = h.submit(&sid, json!({"request":"work"})).await;
         let first = first["turn_id"].as_str().unwrap().to_owned();
         h.until(async || script.calls.lock().len() == 1).await;
-        let png = vis_codec::base64::base64_encode(&crate::image_fit::tests::png(4, 4));
+        let png = vis_contract::base64::base64_encode(&crate::image_fit::tests::png(4, 4));
         send_now(
             &h,
             &sid,
@@ -272,7 +272,7 @@ fn a_restart_keeps_the_message_of_the_step_that_did_not_finish() {
         let turn = h.submit(&sid, json!({"request":"work"})).await;
         let tid = turn["turn_id"].as_str().unwrap().to_owned();
         h.until(async || script.calls.lock().len() == 1).await;
-        let png = vis_codec::base64::base64_encode(&crate::image_fit::tests::png(4, 4));
+        let png = vis_contract::base64::base64_encode(&crate::image_fit::tests::png(4, 4));
         send_now(
             &h,
             &sid,

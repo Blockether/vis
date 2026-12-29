@@ -336,9 +336,13 @@ impl DerefMut for Worker {
 mod tests {
     use super::*;
     use std::sync::{Arc, atomic::Ordering};
+    use vis_contract::{
+        package::{Descriptor, Role},
+        worker::Operation,
+    };
     use vis_guest::{
         Namespace,
-        runtime::{Descriptor, Operation, Role, Runtime, RuntimeFuture, RuntimeWorker},
+        runtime::{Runtime, RuntimeFuture, RuntimeWorker},
     };
 
     #[test]
@@ -435,7 +439,7 @@ mod tests {
                 version: "0.1.0".into(),
                 display_name: "Fixture".into(),
                 language: "fixture".into(),
-                protocol_version: Some(vis_guest::runtime::PROTOCOL_VERSION),
+                protocol_version: Some(vis_contract::worker::PROTOCOL_VERSION),
                 protocols: None,
                 roles: vec![Role::Session],
                 commands: None,

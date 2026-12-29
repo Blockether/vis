@@ -1,16 +1,189 @@
-//! What an extension worker answers to the gateway: `contract/schema/runtime-protocol.json`.
+//! The frames between the gateway and an extension worker:
+//! `contract/schema/runtime-protocol.json`.
 //!
 //! These types are written by hand: they refuse unknown keys, which the generated types let
 //! through.
 
-use crate::open::Object;
+use crate::{open::Object, package::Role};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{collections::BTreeMap, num::NonZeroU64};
 
 pub const PROTOCOL_VERSION: u8 = 1;
 /// The worker takes the arguments of a call as its own.
 pub const CALL_OWNED_INPUT: &str = "call_owned_input";
 /// The worker names the call that each host call belongs to.
 pub const CALL_OWNED_BUS: &str = "call_owned_bus";
+
+/// Concurrent requests from one extension worker to the host.
+pub const MAX_PENDING_HOST_CALLS: usize = 128;
+pub const PACKAGES: &str = "packages";
+pub const GATEWAY_STREAM: &str = "gateway-stream";
+pub const DISCOVER: &str = "discover";
+pub const VIEW_EVENTS: &str = "view_events";
+pub const INPUT_VALIDATORS: &str = "input_validators";
+pub const DISCOVER_BYTES: usize = 1024 * 1024;
+pub const FRAME_BYTES: usize = 20 * 1024 * 1024;
+pub const STATE_BYTES: u32 = 256 * 1024 * 1024;
+
+/// The two peers have separate ID sequences. An ID is not a block call ID.
+pub type FrameId = NonZeroU64;
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct CallId(pub String);
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Request {
+    pub id: FrameId,
+    #[serde(flatten)]
+    pub op: Operation,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Operation {
+    Hello(Hello),
+    Cancel {
+        call: CallId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        package: Option<String>,
+    },
+    Stop {},
+    HostCall {
+        call: CallId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        package: Option<String>,
+        service: String,
+        payload: Value,
+    },
+    Discover(Discover),
+    Bind(Bind),
+    Call(Call),
+}
+
+impl Operation {
+    pub fn from_host(&self, role: Role) -> bool {
+        match self {
+            Self::HostCall { .. } => false,
+            Self::Hello(_) | Self::Cancel { .. } | Self::Stop {} => true,
+            Self::Discover(_) | Self::Bind(_) | Self::Call(_) => role == Role::Extension,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Frame {
+    Request(Request),
+    Reply(Reply),
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Reply {
+    Value { id: FrameId, value: Value },
+    Error { id: FrameId, error: Fault },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallKind {
+    Tool,
+    Callback,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Problem {
+    Message(String),
+    Fault(Fault),
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hello {
+    pub protocol_version: u8,
+    pub role: Role,
+    pub limits: Object,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Discover {
+    pub package_dir: String,
+    pub entry: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_dir: Option<String>,
+}
+
+pub fn discovery_entry(entry: &str) -> bool {
+    !matches!(entry, "" | "." | "..")
+        && entry.chars().count() <= 255
+        && !entry.contains(['/', '\\', ':', '#'])
+        && !entry.bytes().any(|b| b.is_ascii_control())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BindOrigin {
+    Discovered,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bind {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<BTreeMap<String, String>>,
+    pub package_dir: String,
+    pub declaration: Object,
+    pub implementation: String,
+    pub prepared: Object,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<BindOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_requests: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Call {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    pub call: CallId,
+    pub target: String,
+    pub kind: CallKind,
+    pub arguments: Object,
+    pub context: Object,
+}
+
+/// Why a runtime request or a host call failed. The worker protocol and the session
+/// protocol send this same object; `data` is `None` when there are no more details.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fault {
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+}
+
+impl Fault {
+    /// A fault without data.
+    #[cold]
+    #[inline(never)]
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            data: None,
+        }
+    }
+}
 
 /// The answer to `hello`.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]

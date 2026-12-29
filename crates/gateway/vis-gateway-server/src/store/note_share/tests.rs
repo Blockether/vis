@@ -917,7 +917,7 @@ fn record_answer<'a>(
     sid: &'a str,
     opened: &desk::Opened,
 ) -> impl FnOnce() + 'a {
-    use vis_codec::base64::base64_encode;
+    use vis_contract::base64::base64_encode;
     use vis_store::{AttachmentOrigin, FinishTurn, NewAttachment, NewTurn, TurnStatus, TurnStore};
     let origin = AttachmentOrigin {
         author: "label".into(),

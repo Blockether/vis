@@ -4,11 +4,11 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
+use vis_contract::package::PackageOperation;
 use vis_guest::native::{
     CommandPaths, Package, PackageToolCommand, PythonInterpreter, SystemInterpreter, Target,
     discover_installed,
 };
-use vis_guest::runtime::package::PackageOperation;
 use vis_testkit::{load_fixture, validate_root_schema};
 
 struct Temp(PathBuf);
@@ -190,8 +190,7 @@ fn versions_are_single_directory_names() {
     for version in ["..", " . ", "a/b", "a:b", "a\u{80}b"] {
         value["version"] = version.into();
         assert!(
-            vis_guest::runtime::package::parse_descriptor(&serde_json::to_vec(&value).unwrap())
-                .is_err(),
+            vis_contract::package::parse_descriptor(&serde_json::to_vec(&value).unwrap()).is_err(),
             "{version:?}"
         );
     }
@@ -536,8 +535,7 @@ printf 'hello %s' "$name"
     ] {
         value["interpreter"] = invalid;
         assert!(
-            vis_guest::runtime::package::parse_descriptor(&serde_json::to_vec(&value).unwrap())
-                .is_err()
+            vis_contract::package::parse_descriptor(&serde_json::to_vec(&value).unwrap()).is_err()
         );
         assert!(validate_root_schema("runtime-package", &value).is_err());
         write_descriptor(&home.0, &value);

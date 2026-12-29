@@ -15,8 +15,9 @@ use rusqlite::{
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
-use vis_codec::{base64::base64_encode, etag::sha256_hex};
+use vis_codec::etag::sha256_hex;
 use vis_contract::{
+    base64::base64_encode,
     open::fields_of,
     snapshot::{Attachment, Council, Row, Session, Setting, Step, Tree, Turn},
 };

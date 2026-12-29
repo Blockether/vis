@@ -8,7 +8,7 @@ use ring::{
     },
 };
 use serde::Serialize;
-use vis_codec::base64::{base64_decode, base64_encode};
+use vis_contract::base64::{base64_decode, base64_encode};
 use vis_gateway_core::mcp::oauth::base64url;
 
 /// A P-256 key that binds tokens. The token file keeps it as Vis does:

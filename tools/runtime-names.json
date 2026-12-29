@@ -202,10 +202,10 @@
     "crates/gateway/vis-guest/src/native/pump.rs": {
       "3d7ba0025e4d901ad13e5bb6f5a8d596c7746f870cf03df53364188fb9b93368": 1
     },
-    "crates/gateway/vis-guest/src/runtime/package.rs": {
+    "crates/wire/vis-contract/src/package.rs": {
       "d7d63d149de705084f2267d288d9b285ddc60cf6ae0f11ebe8df39eba6293bfd": 1
     },
-    "crates/gateway/vis-guest/src/runtime/visualize.md": {
+    "crates/wire/vis-contract/src/visualize.md": {
       "f9350f9e504215e4cd066d589bea1747d4efa20262463a2edb8304e7d22f96fb": 1
     },
     "crates/gateway/vis-guest/tests/installed.rs": {

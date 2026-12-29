@@ -5,9 +5,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
 };
-use vis_codec::base64::base64_encode;
 use vis_contract::{
-    agents::Agent, sessions::ModelPref, steps::StepBlock, turns::TurnAttachment, usage::UsageTotals,
+    agents::Agent, base64::base64_encode, sessions::ModelPref, steps::StepBlock,
+    turns::TurnAttachment, usage::UsageTotals,
 };
 
 const DATA: &str = "<script id=\"vis-transcript-data\" type=\"application/json\">null</script>";
@@ -473,7 +473,7 @@ mod tests {
                 .split_once("</script>")
                 .unwrap()
                 .0;
-            vis_codec::base64::base64_decode(chunk).expect("a base64 chunk")
+            vis_contract::base64::base64_decode(chunk).expect("a base64 chunk")
         };
         let compressed = read(&doc["turns"][0]["steps_chunk"]);
         let raw = miniz_oxide::inflate::decompress_to_vec(&compressed).unwrap();

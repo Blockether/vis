@@ -3,8 +3,7 @@
 use super::*;
 use crate::host::extensions::package::session::grants::Grant;
 use serde::Deserialize;
-use vis_contract::open::or_default;
-use vis_guest::runtime::package_tool::PreparedArtifact;
+use vis_contract::{open::or_default, package_tool::PreparedArtifact};
 
 /// The package files and the runtime that an approval is for.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

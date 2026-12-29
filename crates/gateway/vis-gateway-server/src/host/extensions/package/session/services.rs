@@ -33,9 +33,12 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+use vis_contract::worker::CallId;
 use vis_gateway_core::{ApiError, extensions::AuthPrint, turns::State};
-use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
-use vis_guest::{CallId, HostResult};
+use vis_guest::{
+    HostResult,
+    native::{CallbackCancel, HostCalls, HostFailure, HostRequest},
+};
 
 /// The refusal of the gateway as the answer of a service.
 pub(super) fn refusal(error: &ApiError) -> HostResult {
@@ -188,7 +191,7 @@ impl Service {
             "hook-env" => Self::HookEnv,
             "provider-auth-print" => Self::ProviderAuthPrint,
             "tool-call" => Self::ToolCall,
-            vis_guest::runtime::services::ACTIVITY_PUBLISH => {
+            vis_contract::services::ACTIVITY_PUBLISH => {
                 Self::Interactive(interactive::Door::Activity)
             }
             "live" => Self::Interactive(interactive::Door::Live),

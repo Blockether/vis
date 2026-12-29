@@ -1,10 +1,13 @@
 use crate::{Access, Caller, Error, PathGrant};
 use serde_json::Value;
-use vis_codec::base64::base64_encode;
-use vis_contract::{runtime::FileErrorKind, turns::AttachmentAudience};
-use vis_guest::runtime::services::{
-    Printed,
-    attachments::{Attach, FileRow, Reference, SessionFile, ShownFile, Source, Target},
+use vis_contract::{
+    base64::base64_encode,
+    runtime::FileErrorKind,
+    services::{
+        Printed,
+        attachments::{Attach, FileRow, Reference, SessionFile, ShownFile, Source, Target},
+    },
+    turns::AttachmentAudience,
 };
 
 pub const ATTACHMENT_LIMIT: usize = 32 * 1024 * 1024;

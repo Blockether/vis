@@ -8,10 +8,11 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     activity::{self, Presentation, Presenter, Projection, Signal, State},
     open::or_default,
+    worker::CallId,
 };
 use vis_engine::driver::Run;
 use vis_gateway_core::{ApiError, Gateway, services::BlockActivity};
-use vis_guest::{CallId, HostValue};
+use vis_guest::HostValue;
 
 pub(in super::super) struct Activity {
     gateway: Weak<Gateway>,
@@ -50,7 +51,7 @@ pub(in super::super) struct Scope<'a>(&'a Activity, &'a CallId);
 
 impl Scope<'_> {
     /// Show the selection before the worker starts. A worker's own card always wins.
-    pub(in super::super) async fn show_tests(&self, args: &vis_guest::runtime::Object) {
+    pub(in super::super) async fn show_tests(&self, args: &vis_contract::open::Object) {
         {
             let mut slot = self.0.block.lock();
             let Some(row) = slot
@@ -96,7 +97,7 @@ impl Row {
         self.presentation.as_ref().or(self.preview.as_ref())
     }
 
-    fn test_label(&self, args: &vis_guest::runtime::Object) -> Option<String> {
+    fn test_label(&self, args: &vis_contract::open::Object) -> Option<String> {
         if self.presenter != Presenter::Tests {
             return None;
         }
@@ -214,7 +215,7 @@ impl Finding<'_> {
 
 /// A card that keeps the limits of the contract, and its size.
 fn read_card(card: Value) -> Option<(Presentation, usize)> {
-    if !vis_guest::runtime::services::activity_presentation(&card) {
+    if !vis_contract::services::activity_presentation(&card) {
         return None;
     }
     let bytes = vis_codec::wire::canonical_json_str(&card).len();
@@ -615,7 +616,7 @@ mod tests {
             let rows = &slot.as_ref().unwrap().rows;
             assert_eq!(rows[0].shown().unwrap().headline, "Rust · vis-lang");
             assert_eq!(rows[1].shown().unwrap().headline, "Clojure · project");
-            assert!(vis_guest::runtime::services::activity_presentation(&json!(
+            assert!(vis_contract::services::activity_presentation(&json!(
                 rows[0].shown()
             )));
         }
@@ -629,13 +630,13 @@ mod tests {
         };
         let result = json!({"language":"js","passed":3,"total":3,"failed":0,"skipped":0,"failures":[],"duration_ms":10,"is_passed":true});
         let started = run_tests();
-        started.show_tests(&vis_guest::runtime::Object::new()).await;
+        started.show_tests(&vis_contract::open::Object::new()).await;
         started.finish(State::Succeeded, Some(&result)).await;
         let mut only = None;
         activity.finish(&mut only);
         assert_eq!(only.unwrap().rows[0].id, "tests");
         let started = run_tests();
-        started.show_tests(&vis_guest::runtime::Object::new()).await;
+        started.show_tests(&vis_contract::open::Object::new()).await;
         started.finish(State::Succeeded, Some(&result)).await;
         let mut receipt = Some(native_call(
             "patch",
@@ -665,9 +666,7 @@ mod tests {
         let activity = Activity::new(Weak::new(), Active::default(), run.session_id.clone());
         let presentation = json!({"headline":"Working", "summary":"Waiting for input",
             "content":[{"type":"progress","label":"Waiting"}]});
-        assert!(vis_guest::runtime::services::activity_presentation(
-            &presentation
-        ));
+        assert!(vis_contract::services::activity_presentation(&presentation));
         let row = |id: &str, state| Row {
             call: CallId(id.into()),
             operation: "tool".into(),
@@ -703,7 +702,7 @@ mod tests {
         assert_eq!(after["rows"][1]["state"], "succeeded");
         assert_eq!(after["rows"][1]["sequence"], 2);
         assert!(activity.cancel(&run, 1, 0).is_none());
-        assert!(!vis_guest::runtime::services::activity_presentation(
+        assert!(!vis_contract::services::activity_presentation(
             &json!({"headline":"Working", "summary":"Waiting", "content":[], "turn_id":"forged"})
         ));
     }

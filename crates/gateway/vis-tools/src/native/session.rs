@@ -20,9 +20,13 @@ use std::{
 use vis_codec::{future::BoxFuture, lock::Lock, signal::Signal};
 use vis_contract::{
     activity::{Presenter, Projection, Row, State},
+    package::{Descriptor, Role},
+    runtime::{BlockFault, Eval, Evaluation},
+    services::{Answer, Lane, Refused, SessionCall, attachments::SessionFile},
     shell::ShellResult,
     steps::FaultDetail,
     turns::AttachmentAudience,
+    worker::{CallId, Fault},
 };
 use vis_engine::{
     driver::{self, Invocation, Tools as _},
@@ -32,14 +36,10 @@ use vis_gateway_core::{
     ApiError,
     services::{ShellCall, ShellReply, WorkAnswer, WorkCall},
 };
-use vis_guest::jail::files::Authority;
-use vis_guest::native::{CallbackCancel, HostFailure, SessionCalls, SessionRequest};
 use vis_guest::{
-    CallId,
-    runtime::{
-        BlockFault, Descriptor, Eval, Evaluation, Fault, Role, Runtime, RuntimeWorker,
-        services::{Answer, Lane, Refused, SessionCall, attachments::SessionFile},
-    },
+    jail::files::Authority,
+    native::{CallbackCancel, HostFailure, SessionCalls, SessionRequest},
+    runtime::{Runtime, RuntimeWorker},
 };
 
 mod shell_context;
@@ -1276,7 +1276,8 @@ mod evaluation_tests {
 mod tests {
     use super::*;
     use std::{path::Path, time::Duration};
-    use vis_guest::{FrameId, Namespace, jail::files::Identity, runtime::services::files::Show};
+    use vis_contract::{services::files::Show, worker::FrameId};
+    use vis_guest::{Namespace, jail::files::Identity};
 
     struct Slow;
     impl Authority for Slow {
@@ -1330,7 +1331,7 @@ mod tests {
         fn abort(&self) {}
         fn request(
             &self,
-            _: vis_guest::runtime::Operation,
+            _: vis_contract::worker::Operation,
         ) -> vis_guest::runtime::RuntimeFuture<'_, Value> {
             Box::pin(std::future::pending())
         }

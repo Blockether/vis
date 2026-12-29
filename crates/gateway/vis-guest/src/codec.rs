@@ -160,9 +160,10 @@ fn blank(bytes: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::{codec, runtime::Reply};
+    use crate::codec;
     use serde::{Serialize, de::DeserializeOwned};
     use serde_json::{Value, json};
+    use vis_contract::worker::Reply;
 
     fn replay<T: DeserializeOwned + Serialize>(expected: &Value, framing: codec::Framing) {
         let mut bytes = codec::encode(expected, framing).unwrap();

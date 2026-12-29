@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 use vis_codec::lock::Lock;
-use vis_guest::runtime::services::files::WalkOptions;
+use vis_contract::services::files::WalkOptions;
 
 #[cfg(unix)]
 use super::file_port::{open_dir, path_error};

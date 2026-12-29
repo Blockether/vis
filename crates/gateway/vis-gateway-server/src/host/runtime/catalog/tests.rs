@@ -1,7 +1,6 @@
 use super::*;
 use serde_json::{Value, json};
-use vis_contract::runtime::ToolParameter;
-use vis_guest::runtime::services::binding;
+use vis_contract::{runtime::ToolParameter, services::binding};
 
 fn named(args: Value) -> Arguments {
     let Value::Object(args) = args else {

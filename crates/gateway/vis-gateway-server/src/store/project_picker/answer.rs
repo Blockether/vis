@@ -1,7 +1,7 @@
 //! What the picker answers one tab.
 use super::TextFormat;
 use serde::Serialize;
-use vis_codec::base64::base64_encode;
+use vis_contract::base64::base64_encode;
 
 /// One key names the answer.
 #[derive(Debug, PartialEq, Serialize)]

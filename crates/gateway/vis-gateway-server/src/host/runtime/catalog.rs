@@ -5,10 +5,13 @@ use crate::host::callbacks::Bindings;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use vis_codec::wire::json_len;
-use vis_contract::runtime::SessionTool;
+use vis_contract::{
+    open::Object,
+    runtime::{SessionTool, ToolBinding},
+    services::Arguments,
+};
 use vis_gateway_core::ApiError;
 use vis_guest::native::session_peer::wire::Limits;
-use vis_guest::runtime::{Object, ToolBinding, services::Arguments};
 
 /// The same immutable snapshot supplies the peer's stubs and validates invokes.
 #[derive(Debug)]

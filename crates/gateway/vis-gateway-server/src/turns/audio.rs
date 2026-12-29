@@ -151,7 +151,7 @@ async fn load(policy: &TurnPolicy, messages: &[Message]) -> BTreeMap<String, Arc
         } else {
             let bytes = policy.host.0.store.recording_bytes(id.clone()).await;
             let bytes = bytes.ok().flatten().filter(|bytes| !bytes.is_empty());
-            let sound = bytes.map(|bytes| vis_codec::base64::base64_encode(&bytes).into());
+            let sound = bytes.map(|bytes| vis_contract::base64::base64_encode(&bytes).into());
             policy.sounds.lock().insert(id.clone(), sound.clone());
             sound
         };

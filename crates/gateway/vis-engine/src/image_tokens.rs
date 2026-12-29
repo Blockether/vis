@@ -29,7 +29,7 @@ fn dimensions(url: &str) -> Option<(u32, u32)> {
     let payload = url.strip_prefix("data:")?.split_once(";base64,")?.1;
     // Whole groups only. A JPEG can have metadata before the frame header.
     let end = payload.len().min(HEADER_BYTES / 3 * 4) & !3;
-    let header = vis_codec::base64::base64_decode(payload.get(..end)?)?;
+    let header = vis_contract::base64::base64_decode(payload.get(..end)?)?;
     header_dimensions(&header)
 }
 
@@ -132,7 +132,7 @@ mod tests {
     fn url(bytes: &[u8]) -> String {
         format!(
             "data:image/png;base64,{}",
-            vis_codec::base64::base64_encode(bytes)
+            vis_contract::base64::base64_encode(bytes)
         )
     }
 

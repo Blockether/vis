@@ -1,7 +1,7 @@
 use crate::{Access, Caller, Error, PathGrant, Policy};
 use serde_json::Value;
 use std::{borrow::Cow, collections::BTreeMap, ops::Range};
-use vis_guest::runtime::services::{
+use vis_contract::services::{
     Answer, Extent,
     files::{Ls, WalkOptions},
 };
