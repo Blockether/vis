@@ -1171,13 +1171,18 @@ pub(super) async fn exercise<'a>(
     let row = sessions.members.owner(user.target.gateway, person).unwrap();
     Box::pin(executor::exercise(
         &mut fresh,
+        |rotate| {
+            if rotate {
+                executor.set(executor.get().checked_add(1).unwrap());
+            }
+            reopen()
+        },
         [&owner, &user, &phone],
-        policy,
         Send {
             origin: &space,
             ..new
         },
-        (generation, publish),
+        (policy, generation, publish),
         &row,
         &dir.join("fail-advance"),
     ))

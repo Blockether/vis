@@ -36,12 +36,12 @@ function gateway(executable: string) {
       return JSON.parse(line.value.slice(prefix.length));
     }
   }
-  function send(packet: object, ack: string) {
+  function send(packet: object | 'withdraw send' | 'restart' | 'logout', ack: string) {
     child.stdin.write(`${JSON.stringify(packet)}\n`);
     return next(ack);
   }
-  return { next, send, async finish() {
-    child.stdin.end();
+  return { next, send, disconnect() { child.stdin.end(); }, async finish() {
+    if (!child.stdin.writableEnded) child.stdin.end();
     expect(await closed, errors).toBe(0);
   }, async stop() {
     if (child.exitCode === null) child.kill();
@@ -53,17 +53,18 @@ function gateway(executable: string) {
 // role is accepted from a UI action. Only the expected turn can write.
 function panel(io: ReturnType<typeof gateway>, initial: SpaceAgentSnapshot, message?: number) {
   let current = initial;
+  let connected = true;
   const listeners = new Set<() => void>();
   const channel: AuthenticatedSpaceAgentChannel = {
     // Bind each view to its own role throughout this exchange.
-    current: () => current,
+    current: () => connected ? current : null,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async ask(request, pin) {
-      if (current !== pin || pin.role !== 'member') throw new Error('Not the sender');
+      if (!connected || current !== pin || pin.role !== 'member') throw new Error('Not the sender');
       return io.send(request, 'asked');
     },
     async decide(request, pin) {
-      if (current !== pin || pin.role !== 'owner') throw new Error('Not the reviewer');
+      if (!connected || current !== pin || pin.role !== 'owner') throw new Error('Not the reviewer');
       return io.send(request, 'decided');
     },
   };
@@ -71,7 +72,13 @@ function panel(io: ReturnType<typeof gateway>, initial: SpaceAgentSnapshot, mess
   const file = message === undefined ? undefined : { space, scope, message, label: 'notes.txt' };
   const view = render(<SpaceAgentPanel channel={channel} labels={new Map()} file={file} />);
   const ui = within(view.container);
-  return { ui, close: view.unmount, async history(approved: boolean) {
+  return { ui, close: view.unmount, retire() {
+    act(() => {
+      connected = false;
+      for (const listener of listeners) listener();
+    });
+    expect(view.container).toBeEmptyDOMElement();
+  }, async history(approved: boolean) {
     const entries = await io.next(`${initial.role}-history`);
     if (!Array.isArray(entries) || !entries.every(spaceAgentWire.entry)) throw new Error('Invalid history');
     expect(entries).toHaveLength(approved ? 1 : 0);
@@ -93,7 +100,8 @@ it.skipIf(!binary)('exchanges reviewed Space replies with the isolated Rust gate
   const io = gateway(binary);
   const user = userEvent.setup();
   try {
-    for (const approve of [true, false]) {
+    // EOF must come last. The read side remains available for the test assertions.
+    for (const question of ['chat file', 'reject reply', 'withdraw send', 'restart', 'logout', 'disconnect'] as const) {
       const selected = await io.next('selected');
       if (typeof selected !== 'number' || !Number.isSafeInteger(selected) || selected < 1) throw new Error('Invalid selection');
       const frame = await io.next('offer');
@@ -103,12 +111,26 @@ it.skipIf(!binary)('exchanges reviewed Space replies with the isolated Rust gate
       const member = panel(io, { role: 'member', binding, frame }, selected);
       expect(member.ui.queryByRole('textbox')).toBeNull();
       await user.click(member.ui.getByRole('button', { name: 'Address agent' }));
-      await user.type(member.ui.getByRole('textbox'), approve ? 'chat file' : 'reject reply');
+      await user.type(member.ui.getByRole('textbox'), question);
       const send = member.ui.getByRole('button', { name: 'Send question' });
       expect(send).toBeDisabled();
       await user.click(member.ui.getByRole('checkbox', { name: 'Include reviewed file: notes.txt' }));
       await user.click(send);
       await member.ui.findByText('Question accepted.');
+      if (question !== 'chat file' && question !== 'reject reply') {
+        expect(await io.next('streaming')).toBe(question);
+        member.retire();
+        if (question === 'disconnect') {
+          io.disconnect();
+          expect(await io.next('member-history')).toEqual([]);
+        } else {
+          expect(await io.send(question, 'member-history')).toEqual([]);
+        }
+        expect(await io.next('owner-history')).toEqual([]);
+        member.close();
+        continue;
+      }
+      const approve = question === 'chat file';
       const review = await io.next('review');
       if (!spaceAgentWire.review(review)) throw new Error('Expected owner review');
       expect(review.scope).not.toBe(frame.scope);

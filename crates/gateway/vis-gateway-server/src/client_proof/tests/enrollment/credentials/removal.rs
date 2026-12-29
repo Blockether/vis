@@ -288,6 +288,9 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         &publish,
     )
     .await;
+    // The stream interruption case explicitly logged out the second device.
+    assert!(auth.dispatch(&second, p, &phone, || Ok(|| Ok(()))).is_err());
+    let second = restart::login(&auth, &phone, 7, 0, None);
     steering::share(&mut desk, &admin(), &user(), Origin::Direct, &Right::SHARED);
     desk.check(&user(), &alice_id, &Origin::Direct, Right::Read)
         .unwrap();
