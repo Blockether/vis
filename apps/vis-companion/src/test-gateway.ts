@@ -12,7 +12,6 @@ export const ROUTES = {
   archiveSessions: 'POST /v1/sessions/actions/archive',
   attachment: 'GET /v1/sessions/:sid/iterations/:iid/attachments/:idx',
   attachmentLink: 'GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/link',
-  automations: 'GET /v1/automations',
   browse: 'GET /v1/fs',
   cancelAccountAuth: 'POST /v1/providers/:provider-id/accounts/:account-id/auth/cancel',
   cancelCurrentTurn: 'POST /v1/sessions/:sid/cancel-current',

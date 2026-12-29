@@ -55,7 +55,6 @@ export const PREFIX_LABEL: string = keymapSchema['x-vis-prefix'];
 export const PALETTE_ONLY_VERBS: readonly KeymapVerb[] = [
   { id: 'settings', key: null, group: null, title: 'settings', description: 'Open the settings of this device and its machines' },
   { id: 'session-settings', key: null, group: null, title: 'session settings', description: 'Settings for this session only' },
-  { id: 'automations', key: null, group: null, title: 'automations', description: 'Run prompts on a schedule or a webhook' },
 ];
 
 /** Where a chord stands: null before C-x, `{ group: null }` after C-x, or inside a group. */

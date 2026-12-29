@@ -20,7 +20,6 @@ import {
   ExpandAllIcon,
   LoadingIcon,
   NewSessionIcon,
-  PlusIcon,
   DropdownChevronIcon,
   FolderIcon,
   FolderPlusIcon,
@@ -692,58 +691,6 @@ export function MachineTab({
       )}
       {hasUnread && <span className="sr-only">{unread} unread</span>}
       {note && <span className={isNoteError ? 'text-err' : 'opacity-(--vis-note-opacity)'}>{note}</span>}
-    </Button>
-  );
-}
-
-/**
- * The verb of one project: start a session in it.
- *
- * Repeated project actions use neutral ink without a border or a circular fill.
- * The compact 32px layout box keeps a 44px touch target through `IconButton`.
- * `where` stays in the tooltip and `machine` in the accessible name, unless the
- * button belongs to a `group`: a band's plus is named for the band it starts in, so the
- * plus on the loose set's own header stays a different control. Creation replaces the
- * plus with a spinner without changing the header's width.
- *
- * It shares the list's trailing rail: before the menu on a group's band, or at the
- * right edge of the Sessions strip after its page controls. The layout box stays the
- * same in both places.
- */
-export function NewSessionButton({
-  machine,
-  where,
-  group,
-  disabled,
-  isBusy = false,
-  onPress,
-}: {
-  machine: string;
-  where?: string | null;
-  /** The session group this plus starts INSIDE, when it stands on a group's band. */
-  group?: string;
-  disabled?: boolean;
-  isBusy?: boolean;
-  onPress: (anchor: HTMLElement) => void;
-}) {
-  const label = group ? `New session in ${group}` : `New session on ${machine}`;
-  const title = group
-    ? `${label}, on ${machine}`
-    : where
-      ? `New session on ${machine}, in ${where}`
-      : label;
-  return (
-    <Button
-      size="icon"
-      variant="outline"
-      disabled={disabled || isBusy}
-      aria-busy={isBusy || undefined}
-      aria-live="polite"
-      aria-label={label}
-      title={title}
-      onClick={(event) => onPress(event.currentTarget)}
-    >
-      {isBusy ? <LoadingIcon className="size-(--vis-icon-action)" /> : <PlusIcon className="size-(--vis-icon-action)" />}
     </Button>
   );
 }

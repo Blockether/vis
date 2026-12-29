@@ -46,8 +46,8 @@ A run that asks for input fails with `The run asked for input. An automation can
 
 ### Runs and results
 
-Except with `temporary`, answers appear as session turns. Find the last 200 runs under
-[**Runs**](#manage-automations) or [read them from code](automations-api.md#read-runs).
+Except with `temporary`, answers appear as session turns.
+[Read the last 200 runs from code](automations-api.md#read-runs).
 
 | Delivery | Behavior |
 |---|---|
@@ -72,45 +72,11 @@ Schedules and webhooks need a running gateway. If your computer sleeps,
 
 ## Create an automation
 
-Use the app or [API](automations-api.md#create-an-automation). Chat has no automation controls.
-
-1. In **Settings**, open the machine and select **+** under **Automations**.
-2. Set the trigger, time, task, target, and delivery, one step at a time.
-3. Check **Review** and select **Create automation**.
-
-To edit, open the automation and select **Edit**, then **Change** on the step in **Review**.
-
-### Add payload filters in the app
-
-Open **Payload filters → Add filter** on a webhook trigger. Enter a dot path such as
-`pull_request.base.ref`, choose a test, and enter a value.
-
-| Test | Value |
-|---|---|
-| **Equals** | Reads `12`, `true`, `false`, and `null` as JSON. Quote text, as in `"12"`. |
-| **Contains** | Text to find. |
-| **Is one of** | Comma-separated values, such as `main, develop`. Same JSON rules as **Equals**. |
-
-Use the trash button to remove a filter. [Matching rules](#filter-events)
+Write one [JSON automation](automations-api.md#create-an-automation) to a file, then run
+`vis-agent automations create <file>`. The [API](automations-api.md#create-an-automation) takes the same JSON.
+The app and chat have no automation controls. The app shows the answers of the runs as sessions.
 
 ## Manage automations
-
-In the app, open the machine in **Settings**.
-**Automations** appears if the machine answers the automations request. Select an automation.
-
-| Control | Effect |
-|---|---|
-| **Details** | Shows automation settings. The app shows triggers, next run, target, delivery, webhook address, and recent runs. |
-| **Run now** | Starts a manual run. |
-| **Pause** or **Resume** | Stops or restarts triggers. |
-| **Runs** | Shows recent runs. |
-| **Delete** | Deletes the automation and its runs. |
-| **Create webhook secret** or **Create callback secret** | Available with a webhook or callback, respectively. |
-| **Replace webhook secret** or **Replace callback secret** | Invalidates the old secret at once. Update the other service right away. |
-
-[Extension automations](#automations-from-extensions) have no **Edit** control.
-
-## Manage automations from the command line
 
 `vis-agent automations` starts the local gateway if needed. Use a full ID or unique prefix from `list`.
 
@@ -144,8 +110,8 @@ Add only trusted projects. Vis loads their extensions in the background on add. 
 it loads global and project extensions in the background, including archived projects.
 Vis registers each declared automation when its extension loads.
 
-The app shows **From extension**, its name, and the automation key. Edit the extension
-to change it. The usual run, pause, resume, and delete controls still apply.
+Edit the extension to change its automation. The [commands](#manage-automations) `run`, `pause`,
+`resume`, and `delete` still apply.
 
 | Change | Effect |
 |---|---|
@@ -196,7 +162,7 @@ Add an `http` or `https` delivery URL. Vis sends a JSON `POST` per run event.
 | Option | Behavior |
 |---|---|
 | `events` | Filters `type`. By default, sends all five: `run.completed`, `run.failed`, `run.cancelled`, `run.skipped`, `run.unknown`. |
-| [Callback secret](#manage-automations) | Unsigned by default. Signed requests use [Standard Webhooks](https://www.standardwebhooks.com/) headers `webhook-id`, `webhook-timestamp`, and `webhook-signature`. Verify against the original body. |
+| [Callback secret](automations-api.md#create-a-secret) | Unsigned by default. Signed requests use [Standard Webhooks](https://www.standardwebhooks.com/) headers `webhook-id`, `webhook-timestamp`, and `webhook-signature`. Verify against the original body. |
 
 ```python
 import base64
@@ -220,10 +186,11 @@ Return `2xx` within 10 seconds. Vis retries failures after 30 seconds, 2 minutes
 
 The sender must reach the gateway. If it can't reach your laptop, [use a server](gateway-service.md).
 
-1. [Create an automation](#create-an-automation) with a **Webhook** trigger. Pick the sender's
-   signature and events, such as `pull_request`. Narrow them with [payload filters](#add-payload-filters-in-the-app).
-2. Select [**Create webhook secret**](#manage-automations) and copy the secret. Vis shows it once.
-3. Copy **Webhook address** from the app. It adds `/v1/hooks/<automation-id>` to the gateway address.
+1. [Create an automation](#create-an-automation) with a `webhook` trigger. Set the sender's
+   `signature` and `events`, such as `pull_request`. Narrow them with [filters](#filter-events).
+2. [Create a webhook secret](automations-api.md#create-a-secret) and copy it. Vis shows it once.
+   A new secret makes the old one invalid at once.
+3. The webhook address is the gateway address with `/v1/hooks/<automation-id>`.
 4. Set the address, `application/json` content type, and secret in the sender.
 
 ### Signatures

@@ -11,12 +11,10 @@ import {
   LetterA,
   PenTool,
   TextCursor,
-  CornerDownLeft,
   MousePointer2,
   PenLine,
   Pipette,
   Redo2,
-  Shapes,
   Type,
   Brain,
   Coffee,
@@ -31,7 +29,6 @@ import {
   ListTree,
   ScanSearch,
   ScanQrCode,
-  Monitor,
   MonitorSmartphone,
   Minimize2,
   FolderOpen,
@@ -94,7 +91,6 @@ import {
   ArrowRight,
   ArrowUp,
   ArrowUpRight,
-  CalendarClock,
   CalendarDays,
   Camera,
   ChartNoAxesColumn,
@@ -169,7 +165,6 @@ import {
   SquarePen,
   SquareSplitHorizontal,
   SwatchBook,
-  Target,
   Trash2,
   TriangleAlert,
   Undo2,
@@ -248,10 +243,6 @@ export function DeviceIcon({ className }: { className?: string }) {
   return <Mark icon={MonitorSmartphone} className={className} />;
 }
 
-export function MachineIcon({ className }: { className?: string }) {
-  return <Mark icon={Monitor} className={className} />;
-}
-
 export function InfoIcon({ className }: { className?: string }) {
   return <Mark icon={Info} className={className} />;
 }
@@ -281,10 +272,6 @@ export function PasteIcon({ className }: { className?: string }) {
   return <Mark icon={ClipboardPaste} className={className} />;
 }
 
-export function EnterIcon({ className }: { className?: string }) {
-  return <Mark icon={CornerDownLeft} className={className} />;
-}
-
 /** The way out of a dialog. Two strokes, not a `✕` set in the body font. */
 export function CloseIcon({ className }: { className?: string }) {
   return <Mark icon={X} className={className} />;
@@ -306,15 +293,6 @@ export function SearchIcon({ className }: { className?: string }) {
 
 export function SearchResultIcon({ kind, className }: { kind: 'user' | 'vis'; className?: string }) {
   return <Mark icon={kind === 'user' ? User : Sparkle} className={className} />;
-}
-
-export function GoalIcon({ className }: { className?: string }) {
-  return <Mark icon={Target} className={className} />;
-}
-
-/** Prompts that run on a schedule or a webhook. */
-export function AutomationsIcon({ className }: { className?: string }) {
-  return <Mark icon={CalendarClock} className={className} />;
 }
 
 /** A field that opens a calendar to choose a day. */
@@ -561,10 +539,6 @@ export function PreviewBarIcon({ name }: { name: keyof typeof PREVIEW_GLYPHS }) 
   return <EditorGlyph {...PREVIEW_GLYPHS[name]} className="size-(--vis-icon-action) shrink-0" />;
 }
 
-export function EditorAdjustmentsIcon({ className }: { className?: string }) {
-  return <EditorGlyph icon={SlidersHorizontal} span={18} className={className} />;
-}
-
 export function SelectToolIcon({ className }: { className?: string }) {
   return <EditorGlyph icon={MousePointer2} span={17} center={12.5} className={className} />;
 }
@@ -591,19 +565,9 @@ export function RedrawStrokeIcon({ className }: { className?: string }) {
   return <Mark icon={PenTool} className={className} />;
 }
 
-/** The editor tool that draws a rectangle. */
-export function ShapeToolIcon({ className }: { className?: string }) {
-  return <Mark icon={Shapes} className={className} />;
-}
-
 /** The editor tool that removes the marks it touches. */
 export function EraserToolIcon({ className }: { className?: string }) {
   return <Mark icon={Eraser} className={className} />;
-}
-
-/** Draw directly on a picture. */
-export function DrawIcon({ className }: { className?: string }) {
-  return <Mark icon={Pencil} className={className} />;
 }
 
 export function SaveIcon({ className }: { className?: string }) {

@@ -108,16 +108,12 @@ export const LIVE_NODE_TYPES = LIVE_COMPONENTS.map((node) => node.properties.typ
 export const LIVE_INPUT_TYPES = HUMAN_INPUT_FIELD_TYPES;
 export const LIVE_OPS = DEFS.live_op.oneOf.map((patch) => patch.properties.op.const);
 export const APP_ATTACHMENT_MEDIA = DEFS.app_attachment.contentMediaType;
-
-export const LIVE_TONES = LIVE_VOCABULARY.tone;
 export const LIVE_IMAGE_MEDIA = LIVE_VOCABULARY.image_media;
 export const LIVE_LOG_LEVELS = LIVE_VOCABULARY.log_level;
 export const LIVE_PLACEMENTS = LIVE_VOCABULARY.placement;
 export const LIVE_SUBMISSION_STATUSES = LIVE_VOCABULARY.submission_status;
 export const LIVE_LINK_TARGETS = LIVE_VOCABULARY.link_target;
-export const LIVE_ALIGNS = LIVE_VOCABULARY.alignment;
 export const LIVE_ORDERS = LIVE_VOCABULARY.table_order;
-export const LIVE_SORT_DIRS = LIVE_VOCABULARY.sort_direction;
 
 const MEDIA_FIELDS = DEFS.media.properties;
 const MEDIA_URL = DEFS.canvas_media.properties.url;
@@ -879,23 +875,6 @@ function cutLogTexts(op: WireObject): WireObject {
       : {}),
     ...(typeof detail === 'string' ? { detail: clipDetail(detail, LIVE_LOG_DETAIL_MAX) } : {}),
   };
-}
-
-/** The threads a node holds: every thread of a diff or a canvas, or the thread node itself. */
-export function liveThreads(node: LiveNode): ViewThread[] {
-  if (node.type === 'diff' || node.type === 'canvas') return node.threads;
-  if (node.type === 'thread') {
-    return [
-      {
-        id: node.id,
-        messages: node.messages,
-        ...(node.anchor ? { anchor: node.anchor } : {}),
-        ...(node.draft === undefined ? {} : { draft: node.draft }),
-        ...(node.is_resolved === undefined ? {} : { is_resolved: node.is_resolved }),
-      },
-    ];
-  }
-  return [];
 }
 
 /** `thread` upserted into a diff or a canvas by id, or put in place of a thread node's thread. */

@@ -42,14 +42,6 @@ import type {
   AttachRequest,
   AttachResponse,
   AttachmentLink,
-  AutomationsAutomation,
-  AutomationsInput,
-  AutomationsList,
-  AutomationsPatch,
-  AutomationsRun,
-  AutomationsRunList,
-  AutomationsSecretCreated,
-  AutomationsSecretKind,
   Capabilities,
   CapabilitySpeechVoice,
   ConfigMcpServer,
@@ -3605,43 +3597,6 @@ export class GatewayClient {
         writeSnapshot(this.settingsKey('setting', target, setting.id), setting);
       }
     }
-  }
-
-  // ── Automations: prompts that run on a schedule or a webhook ────
-
-  automations(signal?: AbortSignal): Promise<AutomationsList> {
-    return this.request('GET', '/v1/automations', undefined, signal);
-  }
-
-  createAutomation(input: AutomationsInput): Promise<AutomationsAutomation> {
-    return this.request('POST', '/v1/automations', input);
-  }
-
-  automationRuns(automationId: string, signal?: AbortSignal): Promise<AutomationsRunList> {
-    const query = new URLSearchParams({ automation_id: automationId, limit: '20' });
-    return this.request('GET', `/v1/automations/runs?${query}`, undefined, signal);
-  }
-
-  updateAutomation(automationId: string, changes: AutomationsPatch): Promise<AutomationsAutomation> {
-    return this.request('PATCH', `/v1/automations/${encodeURIComponent(automationId)}`, changes);
-  }
-
-  runAutomation(automationId: string): Promise<AutomationsRun> {
-    return this.request('POST', `/v1/automations/${encodeURIComponent(automationId)}/run`, {});
-  }
-
-  /** The only answer that carries a secret value. No other route reads it back. */
-  createAutomationSecret(
-    automationId: string,
-    kind: AutomationsSecretKind,
-  ): Promise<AutomationsSecretCreated> {
-    return this.request('POST', `/v1/automations/${encodeURIComponent(automationId)}/secrets`, {
-      kind,
-    });
-  }
-
-  deleteAutomation(automationId: string): Promise<unknown> {
-    return this.request('DELETE', `/v1/automations/${encodeURIComponent(automationId)}`);
   }
 
   // ── Gateway-owned MCP servers ───────────────────────────────────

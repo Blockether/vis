@@ -49,7 +49,6 @@
     background-color: var(--vis-checkbox-background, revert-layer);
     border-color: var(--vis-checkbox-border, revert-layer);
   }
-  [data-slot="field"] { color: var(--vis-field-foreground, revert-layer); }
   [data-slot="input-wrapper"] { color: var(--vis-input-wrapper-foreground, revert-layer); }
   [data-slot="input"] {
     color: var(--vis-input-foreground, revert-layer);

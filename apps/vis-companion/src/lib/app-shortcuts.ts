@@ -80,13 +80,6 @@ const GLYPHS: Record<string, string> = {
   PageDown: 'PgDn',
 };
 
-const ARROWS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' } as const;
-
-/** The direction of an arrow key, which a key cap draws as an icon, or null for any other key. */
-export function shortcutArrow(key: string): (typeof ARROWS)[keyof typeof ARROWS] | null {
-  return key in ARROWS ? ARROWS[key as keyof typeof ARROWS] : null;
-}
-
 /** The short text of a key cap: a name for a named key, the character for a character. */
 export function shortcutGlyph(key: string): string {
   return GLYPHS[key] ?? key;

@@ -158,11 +158,6 @@ export function anchorKey(anchor: ViewAnchor): string {
   return `${anchor.side}:${anchor.line}:${anchor.path}`;
 }
 
-/** True when two anchors name the same lines. */
-export function sameAnchor(a: ViewAnchor | undefined, b: ViewAnchor | undefined): boolean {
-  return Boolean(a && b && anchorKey(a) === anchorKey(b) && anchorKey(startOf(a)) === anchorKey(startOf(b)));
-}
-
 /** The first line of an anchor, on its own side: `start_side` and `start_line`, or the line itself. */
 export function startOf(anchor: ViewAnchor): ViewAnchor {
   return { path: anchor.path, side: anchor.start_side ?? anchor.side, line: anchor.start_line ?? anchor.line };

@@ -39,9 +39,6 @@ const THREAD_BOUNDS = (CANVAS_BRANCH as unknown as CanvasThreadBounds).propertie
   (part) => part.properties,
 )?.properties;
 if (!THREAD_BOUNDS) throw new Error('view.json has no bounds for a canvas thread');
-
-/** The longest message or draft of a thread on a board (`view.json` canvas `threads`). */
-export const CANVAS_MESSAGE_CHARS = THREAD_BOUNDS.messages.items.properties.body.maxLength;
 /** The default manual zoom limit. A large board can zoom out farther to fit. */
 const MANUAL_MIN_ZOOM = 0.1;
 /** Below this scale the text of a card is too small to read: a card shows its title only. */

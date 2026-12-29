@@ -1054,9 +1054,8 @@ For schedules and webhooks, see [Automations](automations.md).
 | **Providers** | Accounts, subagent models, and model request options, including fallback |
 | **Permissions** | Files, network, process access, and sandbox tools |
 | **Tools** | MCP servers and extensions |
-| **Automations** | Scheduled and webhook prompts |
 
-Companion alone offers **Automations**, notifications, and speech engines.
+Companion alone offers notifications and speech engines.
 
 In the terminal **Providers** header, choose **Add provider**. **Configured providers**
 lists accounts. **Configuration** holds options. For MCP, choose **Tools** > **MCP servers** > **Add**.

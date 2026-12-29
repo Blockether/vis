@@ -33,22 +33,6 @@ export function isProviderAvailable(provider: RouterProvider, now: number): bool
     !isQuotaSpent(account.limits ?? (account.is_primary ? provider.limits : null), now));
 }
 
-/**
- * The verb that signs a signed-out provider in, from the auth kind the gateway reports.
- * OAuth and API keys need a person; a managed or local credential has no such
- * step, so it gets null.
- */
-export function providerSignInVerb(provider: RouterProvider): string | null {
-  switch (provider.auth_kind) {
-    case 'oauth':
-      return 'Sign in';
-    case 'api-key':
-      return 'Enter API key';
-    default:
-      return null;
-  }
-}
-
 /** Present the explicit router default first without mutating the gateway fleet. */
 export function defaultFirstProviders(providers: RouterProvider[]): RouterProvider[] {
   return [

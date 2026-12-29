@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mockGateway, reply } from '../test-gateway';
 import { pointing } from '../test-pointer';
-import { GatewayClient } from '../lib/gateway';
 import { SettingsDialog } from './SettingsScreen';
 import type { GatewayConn } from '../lib/types';
 
@@ -16,7 +15,6 @@ const QUIET = {
   settings: { revision: 'quiet-1', groups: [] },
   router: { providers: [] },
   mcpServers: { servers: [] },
-  automations: { automations: [] },
   capabilities: {},
   health: {},
 };
@@ -101,7 +99,6 @@ describe('machine settings disclosures', () => {
   });
 
   it('toggles machine sections without leaving the current page', async () => {
-    const automations = vi.spyOn(GatewayClient.prototype, 'automations');
     open([{ url: URL_A, token: 't', label: 'tower' }]);
 
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
@@ -123,7 +120,6 @@ describe('machine settings disclosures', () => {
     expect(within(machines).getByRole('button', { name: 'Models' }).closest('.settings-expanded')).toBeInTheDocument();
     expect(within(machines).getByRole('button', { name: 'Models' })).toHaveClass('session-row-height', 'type-navigation-detail');
     expect(band()).toHaveTextContent('Settings / tower / General');
-    expect(automations).not.toHaveBeenCalled();
     expect(screen.queryByText('Extensions')).toBeNull();
     fireEvent.click(tower);
     expect(within(machines).queryByText('Models')).toBeNull();
@@ -253,7 +249,6 @@ describe('machine settings disclosures', () => {
     );
     expect(screen.queryByText('Models')).toBeNull();
     expect(gateway.to('mcpServers')).toEqual([]);
-    expect(gateway.to('automations')).toEqual([]);
     view.unmount();
   });
 
