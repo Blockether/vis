@@ -13,6 +13,7 @@ Before you touch it, read it:
 
 Always:
 - Work in ~/vis on `main`. No worktree, clone or second gateway. Never undo edits of others.
+- Rust -> plain `cargo` of the rustup toolchain `vis-dev`. Never Homebrew Cargo, never `rustup run <version> cargo`.
 - User-visible bug -> failing test first.
 - Types first. Known shape, word or name (status, header, query key, environment variable) -> struct or enum.
   Never `row["status"]`, never `json!({...})` for a known answer, never a bare string for a known name.

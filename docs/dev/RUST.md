@@ -57,6 +57,9 @@ Use these tools, not `cargo test` or `npm test` in the shell. Use named argument
 - Clippy in the shell: `cargo clippy -p <crate> --all-targets`. No `--no-deps` and nothing after `--`: each other
   form makes the next one check all crates again (13-22 s, not 0.2 s). To fail on warnings, set `CARGO_BUILD_WARNINGS=deny`.
 - Name the crate with `-p` in each `cargo` command.
+- Use only the `vis-dev` toolchain through rustup: plain `cargo` in this checkout. Homebrew Cargo is an error, and so is
+  `rustup run <version> cargo`: both skip `cargo-gc`, and another compiler breaks the shared `target/` (`E0514`).
+  Check it with `rustup which cargo` and `cargo --version`: a path in `toolchains/vis-dev` and no `(Homebrew)`.
 - On a dev machine run `.github/scripts/dev-cargo` once, and again when `rust-toolchain.toml` changes. It sets a nightly
   Cargo with the stable compiler for this checkout, so each `-p` uses the same library features. Stable Cargo builds all
   crates again for each set of features and keeps the old ones: `target/` grew to 235 GB in a day.
