@@ -10,6 +10,7 @@ export function RangeSlider({ className = '', ...props }: InputHTMLAttributes<HT
   return (
     <span className={cn('flex min-h-(--layout-choice-height) min-w-0 items-center mouse:min-h-(--layout-choice-height)', className)}>
       <input
+        data-slot="range-slider"
         type="range"
         className={cn(
           'w-full min-w-0 cursor-pointer appearance-none self-stretch rounded-none bg-transparent accent-accent disabled:cursor-not-allowed [&::-webkit-slider-runnable-track]:bg-edge-strong [&::-webkit-slider-runnable-track]:[background-image:var(--range-gradient,none)] [&::-moz-range-track]:bg-edge-strong [&::-moz-range-track]:[background-image:var(--range-gradient,none)] [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-none [&::-webkit-slider-thumb]:border-0 [&::-webkit-slider-thumb]:bg-accent [&::-moz-range-thumb]:size-3 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-none [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-accent',

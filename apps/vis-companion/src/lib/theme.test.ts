@@ -114,11 +114,11 @@ describe('the auto theme', () => {
       localStorage.setItem(THEME_PREF_KEY, 'tokyo');
       expect(paintStoredTheme().id).toBe('tokyonight-day');
       system.set(true);
-      expect(document.documentElement.dataset.theme).toBe('tokyonight-night');
+      expect(document.documentElement.dataset.theme).toBe('tokyonight-moon');
       const inline = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
       delete document.documentElement.dataset.theme;
       new Function('document', 'localStorage', inline)(document, localStorage);
-      expect(document.documentElement.dataset.theme).toBe('tokyonight-night');
+      expect(document.documentElement.dataset.theme).toBe('tokyonight-moon');
     } finally {
       stop();
     }

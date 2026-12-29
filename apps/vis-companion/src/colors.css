@@ -4,8 +4,8 @@
 
 /* Monochrome pages keep their own two inks in a diff: the bar and the words tell
    an addition from a removal, not a hue. */
-[data-theme='paper'],
-[data-theme='high-contrast-dark'] {
+[data-theme^='paper'],
+[data-theme^='high-contrast-'] {
   --color-diff-add: var(--vis-color-ok);
   --color-diff-del: var(--vis-color-err);
   --color-diff-add-ink: var(--vis-color-fg);
@@ -338,7 +338,7 @@
 }
 /* A page with one ink has no hues: a colour is the ink, and a solid fill is the ink
    with the words in the colour of the page. */
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) :is([data-canvas-color], [data-canvas-tone]) {
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) :is([data-canvas-color], [data-canvas-tone]) {
   --cv: var(--vis-color-fg);
 }
 :is(
@@ -357,7 +357,7 @@
   --cv-on: #12141a;
   --cv-glow: color-mix(in oklab, var(--cv) 70%, transparent);
 }
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) :is([data-canvas-color], [data-canvas-tone]) {
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) :is([data-canvas-color], [data-canvas-tone]) {
   --cv-on: var(--vis-color-bg);
 }
 /* A card that waits stands back: the paper of the page and a quiet edge. */

@@ -39,23 +39,6 @@ export const fonts = {
       'index.css': '51a85c682740907af9af3c411ebc673211b91e66d2bf03032ec01f98798f57a6',
     },
   },
-  'node_modules/@fontsource-variable/hanken-grotesk': {
-    label: 'Hanken Grotesk', version: '5.3.1',
-    integrity: 'sha512-ySeVPck2WO9F12RQchVM102SIfKWVR7mnP0cMBMO9XN2hKduqluDJkZ3mCVKRcWP9YaZj4ZZ9gKNitzGc9izFA==',
-    pins: {
-      'LICENSE': 'f45f60ca871850c58d8dc9c973bd6fcad40c137e9d037172b961e8ca68c87ef7',
-      'files/hanken-grotesk-cyrillic-ext-wght-italic.woff2': '39b6cc87d1b7b49f9d6e7b07cd33c1f5de92887327ac8952f95984ce91e24a76',
-      'files/hanken-grotesk-cyrillic-ext-wght-normal.woff2': '7ba47c78279dc529afe577dc2476bc8fd3c0e32f78efa26dca9f9382d49a157d',
-      'files/hanken-grotesk-latin-ext-wght-italic.woff2': '8f7c62f4f329d4f4316da96983f72c65a8aab99387f98d2efc0871f24580ba04',
-      'files/hanken-grotesk-latin-ext-wght-normal.woff2': '768af2923e0ab1549f1dfba0a5c8ea749c4c01f01d8e77ffaf7fcd12f57a0a24',
-      'files/hanken-grotesk-latin-wght-italic.woff2': 'bb432642d7e97d11bd8f7adbcb79dc69b772211c9b6eae5251a969496674d299',
-      'files/hanken-grotesk-latin-wght-normal.woff2': 'e9201eddf1d41d0b62253295d869ce3cf65768f7102b797f02c7f8c876b4a9d5',
-      'files/hanken-grotesk-vietnamese-wght-italic.woff2': '9cc0e526c305581eea460a98792973c3161c30051ca704a1eb7788906a2b330f',
-      'files/hanken-grotesk-vietnamese-wght-normal.woff2': '992b5d147edde9d637ce22e7bb9cc9e6909c05410226b36a2e581ada9877eb4a',
-      'index.css': 'd450d5dacc8088361bdab96394844a50606ad645af769cbfd1758c2cccd97400',
-      'wght-italic.css': 'ed37ab91bc8673118da62e05fe4ed7dc660321e48c28117c9b1b7c00aa4f6a2f',
-    },
-  },
   'node_modules/@fontsource-variable/jetbrains-mono': {
     label: 'JetBrains Mono', version: '5.3.0', integrity, pins,
   },

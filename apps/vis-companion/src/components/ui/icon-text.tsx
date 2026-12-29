@@ -5,5 +5,5 @@ export function IconText({ as: Tag = 'span', className, ...props }: HTMLAttribut
   as?: 'span' | 'time';
 }) {
   // The text gives the baseline, so a row that aligns on baselines keeps the icon from lifting it.
-  return <Tag {...props} className={cn('inline-flex shrink-0 items-baseline gap-(--layout-xs) whitespace-nowrap figures-table [&>svg]:self-center', className)} />;
+  return <Tag data-slot="icon-text" {...props} className={cn('inline-flex shrink-0 items-baseline gap-(--layout-xs) whitespace-nowrap figures-table [&>svg]:self-center', className)} />;
 }

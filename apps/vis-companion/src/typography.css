@@ -2,8 +2,6 @@
 @import '@fontsource-variable/jetbrains-mono';
 @import '@fontsource-variable/jetbrains-mono/wght-italic.css';
 @import '@fontsource-variable/fira-code';
-@import '@fontsource-variable/hanken-grotesk';
-@import '@fontsource-variable/hanken-grotesk/wght-italic.css';
 /* Translate the public scale into Tailwind roles. */
 @theme {
   --font-sans: var(--vis-font-app);
@@ -312,8 +310,10 @@ code.bg-result-path:not(pre code) { font: inherit; }
 
 /* Native controls, diffs and editor surfaces. */
 @layer base {
+  :where(pre, code, kbd, samp, .face-code, .katex) { font-size-adjust: none; }
   body {
     @apply font-sans text-body font-normal antialiased;
+    font-size-adjust: var(--vis-font-size-adjust);
     font-synthesis: none;
     text-rendering: optimizeLegibility;
     -moz-osx-font-smoothing: grayscale;

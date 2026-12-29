@@ -37,6 +37,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
           id={`${id}-${index}`}
           type="button"
           role="tab"
+          data-slot="tab"
           aria-selected={index === selectedAt}
           aria-controls={index === selectedAt ? id : undefined}
           tabIndex={index === selectedAt ? 0 : -1}

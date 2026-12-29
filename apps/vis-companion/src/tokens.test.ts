@@ -16,7 +16,7 @@ const [touch, fine, mouse] = common.split(':root {')[1].split(/@variant (?:point
 
 it('sets each public variable in tokens.css or a theme, and uses each one', () => {
   const known = new Set([...names(tokens), ...names(palettes)]);
-  const used = new Set<string>();
+  const used = new Set(Array.from(tokens.matchAll(/var\((--vis-[\w-]+)/g), ([, name]) => name));
   const wrong: string[] = [];
   for (const { file, source } of sources) {
     if (file === 'src/tokens.css' || file === 'src/lib/themes.generated.css') continue;
@@ -27,6 +27,7 @@ it('sets each public variable in tokens.css or a theme, and uses each one', () =
     }
   }
   expect(wrong).toEqual([]);
+  expect([...used].filter((name) => !known.has(name))).toEqual([]);
   expect([...known].filter((name) => !used.has(name))).toEqual([]);
 });
 
@@ -148,4 +149,17 @@ it('gives the icon controls of every bar one size and one gap', () => {
   // User report: the left icons of the preview bar stood further apart than the right ones.
   const ownGap = css.split('@utility ').slice(1).filter((rule) => rule.includes('--layout-icon-gap:')).map((rule) => rule.split(' ')[0]);
   expect(ownGap).toEqual(['crop-tools']);
+});
+
+it('gives every named component a public theme control', () => {
+  const slots = new Set(sources.filter(({ file }) => file.endsWith('.tsx'))
+    .flatMap(({ source }) => Array.from(source.matchAll(/(?:data-slot=|['"]data-slot['"]:\s*)['"]([a-z-]+)['"]/g), ([, slot]) => slot)));
+  const components = readFileSync('src/component-colors.css', 'utf8');
+  const styled = new Set(Array.from(components.matchAll(/data-slot="([a-z-]+)"/g), ([, slot]) => slot));
+  expect([...slots].filter((slot) => !styled.has(slot))).toEqual([]);
+  expect([...styled].filter((slot) => !slots.has(slot))).toEqual([]);
+  for (const [, selector, body] of components.matchAll(/([^{}]+)\{([^{}]+)\}/g)) {
+    if (!selector.includes('data-slot=')) continue;
+    expect(body, selector).toMatch(/var\(--vis-[\w-]+, (?:var\(--vis-[\w-]+, )?revert-layer\)/);
+  }
 });

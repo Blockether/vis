@@ -3,6 +3,7 @@
 @import './layout.css';
 @import './typography.css';
 @import './colors.css';
+@import './component-colors.css';
 @import './level-slider.css';
 /* The app does not use the `container` class. Tailwind finds the word in comments and
    makes the class, with media queries at 80rem and 96rem. In Blink, each change of a
@@ -127,11 +128,11 @@
 /* A monochrome page has one ink, so a fill on a track of that ink read as a full
    bar: 60% of progress looked like 100%. There the track is a hairline and the fill
    keeps its whole height. */
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) .meter-track,
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) progress.meter-track::-webkit-progress-bar {
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) .meter-track,
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) progress.meter-track::-webkit-progress-bar {
   background: linear-gradient(var(--vis-color-fg), var(--vis-color-fg)) center / 100% 1px no-repeat;
 }
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) rect.meter-track {
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) rect.meter-track {
   transform: scaleY(0.25);
   transform-box: fill-box;
   transform-origin: center;
@@ -140,35 +141,35 @@
    page that has no third ink, and an off button looked like an on button. A dashed
    edge says that the control is off, and a line through the word of a button. The
    value of a field keeps its plain words. */
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) :is(button, input, select, textarea):disabled,
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) [aria-disabled='true'] {
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) :is(button, input, select, textarea):disabled,
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) [aria-disabled='true'] {
   border-style: dashed;
   opacity: 1;
 }
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) button:disabled,
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) [aria-disabled='true'] {
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) button:disabled,
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) [aria-disabled='true'] {
   text-decoration-line: line-through;
 }
 /* The part of a recording that is not played yet is hollow there. */
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) rect.meter-rest {
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) rect.meter-rest {
   fill: var(--vis-color-bg);
   stroke: var(--vis-color-fg);
   stroke-width: 1px;
   vector-effect: non-scaling-stroke;
 }
 /* The series of a bar chart differ by pattern there: solid, hatched, hollow. */
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) .chart-series-1 {
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) .chart-series-1 {
   background: repeating-linear-gradient(135deg, var(--vis-color-fg) 0 2px, var(--vis-color-bg) 2px 4px);
 }
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) .chart-series-2 {
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) .chart-series-2 {
   background: var(--vis-color-bg);
   box-shadow: inset 0 0 0 1px var(--vis-color-fg);
 }
 /* Monochrome pages change in place. This removes CSS motion, not streamed DOM
    updates or hardware ghosting; those need a separate reader/display policy. */
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) *,
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) *::before,
-:where([data-theme='paper'], [data-theme='high-contrast-dark']) *::after {
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) *,
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) *::before,
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) *::after {
   animation: none !important;
   transition: none !important;
   scroll-behavior: auto !important;

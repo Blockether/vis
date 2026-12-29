@@ -2459,7 +2459,7 @@ function DeliveredMessage({
 }
 
 const requestBand = 'min-w-0 rounded-none bleed-band py-(--layout-sm) text-you-message-foreground';
-const requestArticle = `${requestBand} bg-code mt-(--layout-lg)`;
+const requestArticle = `${requestBand} bg-you-message mt-(--layout-lg)`;
 // One line high, also with the taller time button of a phone, so the text of each message begins at the same place.
 const requestHeader = 'mb-(--layout-sm) flex h-[1lh] items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong text-code-syntax-number';
 const requestText = `block break-words type-request ${PROSE}`;

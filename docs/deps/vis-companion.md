@@ -34,7 +34,6 @@ The markdown renderer (`apps/vis-companion/src/lib/markdown-render.ts`) uses the
 | Package | Reason | Size cost |
 | --- | --- | --- |
 | `@fontsource-variable/fira-code@5.3.1` | Classic code offline | 108 KiB of WOFF2 files |
-| `@fontsource-variable/hanken-grotesk@5.3.1` | Modern interface and prose offline | 130 KiB of WOFF2 files |
 | `@fontsource-variable/jetbrains-mono@5.3.0` | Classic interface and Modern code offline | 175 KiB of WOFF2 files |
 
 ## Build

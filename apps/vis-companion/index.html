@@ -31,24 +31,24 @@
       }
       pref = pref ? pref.trim() : '';
       // Match the theme picker before the first frame, including automatic shades.
-      var modern = pref === 'modern' || pref === 'modern-light' || pref === 'modern-dark';
-      var tokyo = pref === 'tokyo' || /^tokyonight-(day|night|moon|storm)$/.test(pref);
-      var paper = pref === 'paper' || pref === 'paper-auto' || pref === 'high-contrast-dark';
       var darkSystem = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      document.documentElement.dataset.style = modern ? 'modern' : 'classic';
-      var chrome;
-      if (paper) {
-        if (pref === 'paper-auto') pref = darkSystem ? 'high-contrast-dark' : 'paper';
-        chrome = pref === 'paper' ? '#ffffff' : '#000000';
-      } else if (tokyo) {
-        if (pref === 'tokyo') pref = darkSystem ? 'tokyonight-night' : 'tokyonight-day';
-        if (pref !== 'tokyonight-day') pref = 'tokyonight-night';
-        chrome = pref === 'tokyonight-day' ? '#e1e2e7' : '#1a1b26';
-      } else {
-        var isDark = /^(modern|blockether)-(light|dark)$/.test(pref) ? pref.endsWith('-dark') : darkSystem;
-        pref = (modern ? 'modern-' : 'blockether-') + (isDark ? 'dark' : 'light');
-        chrome = modern ? (isDark ? '#212121' : '#ffffff') : (isDark ? '#0f1117' : '#faf3eb');
-      }
+      var palettes = [
+        { auto: 'auto', light: 'blockether-light', dark: 'blockether-dark', dayColor: '#faf3eb', nightColor: '#0f1117' },
+        { auto: 'modern', light: 'modern-light', dark: 'modern-dark', dayColor: '#ffffff', nightColor: '#212121' },
+        { auto: 'tokyo', light: 'tokyonight-day', dark: 'tokyonight-moon', dayColor: '#faf9f7', nightColor: '#222436' },
+        { auto: 'tokyo-night', light: 'tokyo-night-light', day: 'tokyonight-day', dark: 'tokyonight-night', dayColor: '#faf9f7', nightColor: '#1a1b26' },
+        { auto: 'tokyo-storm', light: 'tokyo-storm-light', day: 'tokyonight-day', dark: 'tokyonight-storm', dayColor: '#faf9f7', nightColor: '#24283b' },
+        { auto: 'solarized', light: 'solarized-light', dark: 'solarized-dark', dayColor: '#fdf6e3', nightColor: '#002b36' },
+        { auto: 'paper-auto', light: 'paper', dark: 'paper-dark', dayColor: '#ffffff', nightColor: '#202020' },
+        { auto: 'high-contrast', light: 'high-contrast-light', dark: 'high-contrast-dark', dayColor: '#ffffff', nightColor: '#000000' },
+      ];
+      var family = palettes.find(function (item) {
+        return pref === item.auto || pref === item.light || pref === item.dark;
+      }) || palettes[0];
+      var dark = pref === family.dark || (pref !== family.light && darkSystem);
+      document.documentElement.dataset.style = family.auto === 'modern' ? 'modern' : 'classic';
+      var chrome = dark ? family.nightColor : family.dayColor;
+      pref = dark ? family.dark : family.day || family.light;
       document.documentElement.dataset.theme = pref;
       // The theme of a white label is the only palette. The gateway brand (the
       // saved copy, `brand.ts`) comes before the build brand (`window.__VIS_BRAND__`).

@@ -19,7 +19,7 @@ export const BRAND_THEMES: readonly ThemeChoice[] = [
   { id: 'paper', label: 'Paper', mode: 'light', chrome: '#ffffff' },
   { id: 'solarized-dark', label: 'Solarized Dark', mode: 'dark', chrome: '#002b36' },
   { id: 'solarized-light', label: 'Solarized Light', mode: 'light', chrome: '#fdf6e3' },
-  { id: 'tokyonight-day', label: 'Tokyo Day', mode: 'light', chrome: '#e1e2e7' },
+  { id: 'tokyonight-day', label: 'Tokyo Day', mode: 'light', chrome: '#faf9f7' },
   { id: 'tokyonight-moon', label: 'Tokyo Moon', mode: 'dark', chrome: '#222436' },
   { id: 'tokyonight-night', label: 'Tokyo Night', mode: 'dark', chrome: '#1a1b26' },
   { id: 'tokyonight-storm', label: 'Tokyo Storm', mode: 'dark', chrome: '#24283b' },
@@ -29,6 +29,8 @@ export const BRAND_THEMES: readonly ThemeChoice[] = [
 
 export const THEMES: readonly ThemeChoice[] = [
   ...BRAND_THEMES,
+  { id: 'paper-dark', label: 'Paper Dark', mode: 'dark', chrome: '#202020' },
+  { id: 'high-contrast-light', label: 'High Contrast Light', mode: 'light', chrome: '#ffffff' },
   { id: 'modern-light', label: 'Modern Light', mode: 'light', chrome: '#ffffff' },
   { id: 'modern-dark', label: 'Modern Dark', mode: 'dark', chrome: '#212121' },
 ];

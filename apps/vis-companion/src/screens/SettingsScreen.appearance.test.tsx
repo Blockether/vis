@@ -8,6 +8,8 @@ import { SettingsDialog } from './SettingsScreen';
 import { appearanceMatches } from '../lib/appearance';
 import { paintStoredTheme } from '../lib/theme';
 
+const choices = ['Modern', 'Blockether', 'Tokyo', 'Solarized', 'Paper', 'High Contrast'];
+
 afterEach(() => {
   cleanup();
   localStorage.clear();
@@ -19,11 +21,13 @@ it('restores Modern from the single theme picker', async () => {
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   expect(screen.queryByRole('group', { name: 'Accent color' })).toBeNull();
   await user.click(screen.getByRole('combobox', { name: 'Theme' }));
-  expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual(['Modern', 'Blockether', 'Tokyo', 'Paper']);
+  expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual(choices);
   await user.click(await screen.findByRole('option', { name: 'Tokyo' }));
   await user.click(screen.getByRole('radio', { name: 'Dark' }));
   const root = document.documentElement;
-  await waitFor(() => expect(root.dataset.theme).toBe('tokyonight-night'));
+  await waitFor(() => expect(root.dataset.theme).toBe('tokyonight-moon'));
+  expect(screen.getByRole('combobox', { name: 'Theme' })).toHaveTextContent('Tokyo');
+  expect(appearanceMatches('tokyo', false)).toBe(true);
   expect(screen.queryByRole('radiogroup', { name: 'Style' })).toBeNull();
   expect(screen.queryByRole('combobox', { name: 'Fonts' })).toBeNull();
   await user.click(screen.getByRole('combobox', { name: 'Theme' }));
@@ -45,7 +49,52 @@ it('restores Modern from the single theme picker', async () => {
   await waitFor(() => expect(root.dataset.theme).toBe('paper'));
   expect(root.dataset.style).toBe('classic');
   await user.click(screen.getByRole('radio', { name: 'Dark' }));
-  expect(paintStoredTheme().id).toBe('high-contrast-dark');
+  expect(paintStoredTheme().id).toBe('paper-dark');
+});
+
+it('keeps the selected Tokyo night palette through Day, Auto and reload', async () => {
+  const user = userEvent.setup();
+  render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
+  const picker = screen.getByRole('combobox', { name: 'Theme' });
+  const choose = async (label: string) => {
+    await user.click(picker);
+    await user.click(screen.getByRole('option', { name: label }));
+  };
+  const mode = async (name: string) => user.click(screen.getByRole('radio', { name }));
+  await choose('Tokyo');
+  for (const variant of ['Night', 'Storm', 'Moon']) {
+    await mode('Auto');
+    await user.click(screen.getByRole('radio', { name: variant }));
+    await mode('Light');
+    expect(paintStoredTheme().id).toBe('tokyonight-day');
+    expect(screen.queryByRole('radiogroup', { name: 'Dark variant' })).toBeNull();
+    await user.click(picker);
+    expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual(choices);
+    await user.keyboard('{Escape}');
+    await mode('Dark');
+    expect(paintStoredTheme().id).toBe('tokyonight-' + variant.toLowerCase());
+    expect(screen.getByRole('radio', { name: variant })).toHaveAttribute('aria-checked', 'true');
+    expect(picker).toHaveTextContent('Tokyo');
+  }
+  await choose('Solarized');
+  expect(paintStoredTheme().id).toBe('solarized-dark');
+  expect(screen.queryByRole('radiogroup', { name: 'Dark variant' })).toBeNull();
+  await mode('Light');
+  expect(paintStoredTheme().id).toBe('solarized-light');
+  for (const [label, light, dark] of [
+    ['Paper', 'paper', 'paper-dark'],
+    ['High Contrast', 'high-contrast-light', 'high-contrast-dark'],
+  ]) {
+    await choose(label);
+    expect(paintStoredTheme().id).toBe(light);
+    await mode('Dark');
+    expect(picker).toHaveTextContent(label);
+    expect(paintStoredTheme().id).toBe(dark);
+    await mode('Light');
+  }
+  for (const label of ['tokyo day', 'tokyo moon', 'tokyo storm', 'tokyo night', 'solarized', 'high contrast', 'paper']) {
+    expect(appearanceMatches(label, false), label).toBe(true);
+  }
 });
 
 it('uses the search height and a single frame with full-height mode dividers', async () => {
@@ -65,7 +114,7 @@ it('uses the search height and a single frame with full-height mode dividers', a
 });
 
 it('finds the theme by font name', () => {
-  for (const query of ['fonts', 'modern', 'hanken grotesk', 'jetbrains mono', 'fira code']) {
+  for (const query of ['fonts', 'modern', 'system font', 'jetbrains mono', 'fira code']) {
     expect(appearanceMatches(query, false)).toBe(true);
   }
   expect(appearanceMatches('geist', false)).toBe(false);
@@ -124,9 +173,10 @@ it('updates the inline transcript and switches presets in Application', async ()
   }
 });
 
-it('pairs the Vis website text and code faces in Modern', () => {
+it('uses the Codex desktop font and the shared type scale in Modern', () => {
   const css = readFileSync('src/tokens.css', 'utf8');
   const modern = css.match(/:root\[data-style='modern'\]\s*\{([^}]+)\}/)?.[1];
-  expect(modern).toContain("--vis-font-app: 'Hanken Grotesk Variable'");
+  expect(modern).toContain('--vis-font-app: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;');
+  expect(modern).not.toMatch(/--vis-(text|leading)-/);
   expect(modern).toContain("--vis-font-code: 'JetBrains Mono Variable', monospace");
 });

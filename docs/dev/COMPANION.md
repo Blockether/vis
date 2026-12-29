@@ -21,7 +21,8 @@ Set public names on `:root` in an unlayered rule or on the root style. Remove an
 the active theme. `src/tokens.css` holds the defaults in `@layer base`, including Modern.
 `src/typography.css` maps them to the existing type roles.
 
-- Set `--vis-font-app` and `--vis-font-code` to font stacks.
+- Set `--vis-font-app` and `--vis-font-code` to font stacks. Modern uses the desktop system font.
+  Set `--vis-font-size-adjust` to the x-height ratio or `none`. Modern matches JetBrains Mono at 0.55.
 - Pair `--vis-text-<step>` with `--vis-leading-<step>`. Use lengths for both. Layout uses the line
   heights in calculations. The steps are chip, meta, ui, body, title, message, subhead, head and display.
 - Set `--vis-weight-<role>` for regular, label, heading, strong, brand and display.
@@ -42,8 +43,8 @@ For example, set the body size for the app and use a larger draft. Keep the tran
 }
 ```
 
-Component overrides start at `initial`. Resolve their fallback locally. Setting a public name on a
-descendant hides a root override. Keep the phone input minimum and touch targets intact.
+Component overrides start at `initial`. Resolve their fallback locally. Keep the phone input minimum
+and touch targets intact.
 Run `npm run test:typography` and `npm run test:spacing` in `apps/vis-companion` to check the cascade,
 component isolation, reset and layout on phone, tablet and desktop.
 
@@ -75,8 +76,36 @@ Keep component defaults at `initial` when they inherit a shared value. Resolve f
 ```
 
 Run `npm run test:layout` for the defaults, component overrides and reset in Chromium and WebKit.
-The phone transcript still sets icon sizes locally. The editor format, storage and brand precedence
-remain open.
+
+## Theme icons and colours
+
+Use the five icon roles in `components/ui/classes.ts`. Action is a toolbar glyph. Row leads an item.
+Mark is a small indicator. Chip sits next to a short label. Text follows the local font size.
+The icon size and the hit target are independent.
+
+- Set `--vis-icon-action`, `--vis-icon-row`, `--vis-icon-mark`, `--vis-icon-chip` or `--vis-icon-text`
+  on the root. The narrow transcript and live status keep their smaller step.
+- Use `--vis-<component>-icon-<role>` for an exact size. A nested control inherits the surrounding
+  size by default. Keep the role bindings in `tokens.css`. Check the rendered glyph and its button.
+- Every named slot needs a colour control in `component-colors.css`. Use a foreground, background,
+  border or accent that the component paints. Leave the default at `initial` in `tokens.css`.
+  Use `revert-layer` to restore the palette and state. Icon buttons keep their bare faces.
+  Only the shared palette uses the gateway prefix `--vis-color-*`.
+- Run `npm run test:layout` for component isolation, nested icons, hit targets and reset.
+  Tokyo shares Day across Moon, Night and Storm. Remember the dark choice in Light mode.
+  Keep all families in every mode. Match the first frame in `index.html` to the catalog.
+
+```css
+:root {
+  --vis-icon-row: 16px;
+  --vis-search-icon-row: 18px;
+  --vis-composer-icon-action: 20px;
+  --vis-select-trigger-foreground: var(--vis-color-fg);
+  --vis-search-background: var(--vis-color-surface);
+}
+```
+
+The theme editor format, storage and brand precedence remain open.
 
 ## Tests
 - Companion tests mock only the edges: browser, Capacitor and network. Never mock our own modules to skip them.

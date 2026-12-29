@@ -12,9 +12,9 @@ export function TimeLabel({ clock, divided, transcript, inheritTypography, child
   const style = cn('figures-table whitespace-nowrap',
     !inheritTypography && ['face-app emphasis-regular', transcript ? 'type-turn-meta' : 'type-trace-detail'],
     className);
-  if (!clock) return <span {...props} className={style}>{children}</span>;
+  if (!clock) return <span data-slot="time-label" {...props} className={style}>{children}</span>;
   return (
-    <IconText as="time" {...props} className={cn(style, 'text-code-duration',
+    <IconText as="time" data-slot="time-label" {...props} className={cn(style, 'text-code-duration',
       divided && 'border-l border-code-duration/40 pl-(--layout-sm)')}>
       <Clock aria-hidden="true" className="size-(--vis-icon-row)" />
       {children}

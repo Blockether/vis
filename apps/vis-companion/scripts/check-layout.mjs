@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { chromium, webkit } from 'playwright';
 import { createServer } from 'vite';
+import { checkControlIcons, checkModelIcons, checkSessionIcons } from './check-icons.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const server = await createServer({ root, logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false } });
@@ -17,12 +18,73 @@ async function override(page, declarations, check) {
   }
 }
 
+async function checkColors(page) {
+  const read = () => page.evaluate(() => {
+    const paint = (selector) => {
+      const css = getComputedStyle(document.querySelector(selector));
+      return [css.color, css.backgroundColor, parseFloat(css.borderTopWidth) ? css.borderTopColor : null];
+    };
+    return {
+      search: paint('[data-slot=search-input]'),
+      trigger: paint('button.search-band'),
+      field: paint('[aria-label=Address]'),
+      button: paint('button[data-shaped]'),
+      active: paint('[aria-checked=true].type-picker-value'),
+      inactive: paint('[aria-checked=false].type-picker-value'),
+      thumb: paint('[data-slot=switch-thumb]'),
+    };
+  });
+  const initial = await read();
+  await override(page, `
+    --vis-search-background: rgb(8 15 38);
+    --vis-input-foreground: rgb(188 230 245);
+    --vis-button-border: rgb(60 127 200);
+    --vis-toggle-group-item-selected-background: rgb(18 38 66);
+    --vis-switch-thumb-background: rgb(229 239 200);
+  `, async () => {
+    const expected = structuredClone(initial);
+    expected.search[1] = 'rgb(8, 15, 38)';
+    expected.trigger[1] = expected.search[1];
+    expected.field[0] = 'rgb(188, 230, 245)';
+    expected.button[2] = 'rgb(60, 127, 200)';
+    expected.active[1] = 'rgb(18, 38, 66)';
+    expected.thumb[1] = 'rgb(229, 239, 200)';
+    assert.deepEqual(await read(), expected);
+  });
+  assert.deepEqual(await read(), initial);
+}
+
+// Measure the glyph and shortcut themselves. Equal container padding can hide an extra icon inset.
+async function checkSearchInsets(page, mouse) {
+  const edges = () => page.locator('.search-band').evaluateAll((bars) => bars.map((bar) => {
+    const rect = bar.getBoundingClientRect();
+    const glass = bar.querySelector('.lucide-search').getBoundingClientRect();
+    const last = bar.querySelector('kbd') ?? [...bar.querySelectorAll('.search-actions svg')].at(-1);
+    const right = last?.getBoundingClientRect();
+    const css = getComputedStyle(bar);
+    const inset = parseFloat(css.paddingLeft) + parseFloat(css.borderLeftWidth);
+    return [glass.left - rect.left - inset, right?.width ? rect.right - right.right - inset : 0];
+  }));
+  const aligned = async () => {
+    for (const [left, right] of await edges()) {
+      assert.ok(Math.abs(left) < 0.1 && Math.abs(right) < 0.1, 'Search inset error in px ' + JSON.stringify({ left, right }));
+    }
+  };
+  await aligned();
+  await page.getByRole('button', { name: 'Clear settings search' }).click();
+  assert.equal(await page.locator('.settings-view kbd').isVisible(), mouse);
+  await aligned();
+  await override(page, '--vis-search-inset: 9px; --vis-search-icon-row: 13px;', aligned);
+}
+
 async function checkControls(page, width, touch, modern) {
   const mouse = width >= 640 && !touch;
   const theme = modern ? 'modern-dark' : 'blockether-light';
   await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=Typography&state=embedded&theme=' + theme);
   await page.waitForSelector('body[data-look-ready=embedded]');
   await page.evaluate(() => document.fonts.ready);
+  await checkControlIcons(page, width, mouse);
+  await checkColors(page);
   const read = () => page.evaluate(() => {
     const box = (selector) => {
       const node = document.querySelector(selector);
@@ -126,11 +188,105 @@ async function checkControls(page, width, touch, modern) {
       track: [24, 2, 9], thumb: [20, 0, 9] });
   });
   assert.deepEqual(await read(), initial);
+  await checkSearchInsets(page, mouse);
+}
+
+async function checkPalettes(page) {
+  const picker = page.getByRole('combobox', { name: 'Theme' });
+  const mode = (name) => page.getByRole('radio', { name }).click();
+  const confirm = async (label, palette) => {
+    assert.equal(await picker.textContent(), label);
+    assert.equal(await page.locator('html').getAttribute('data-theme'), palette);
+    assert.ok(await picker.locator(':scope > span').first().evaluate((el) => el.scrollWidth <= el.clientWidth + 1), label);
+  };
+  await mode('Dark');
+  for (const [label, palette, light] of [
+    ['Tokyo', 'tokyonight-moon', 'tokyonight-day'],
+    ['Solarized', 'solarized-dark', 'solarized-light'],
+    ['Paper', 'paper-dark', 'paper'],
+    ['High Contrast', 'high-contrast-dark', 'high-contrast-light'],
+  ]) {
+    await picker.click();
+    const option = page.getByRole('option', { name: label, exact: true });
+    assert.ok(await option.locator('span').first().evaluate((el) => el.scrollWidth <= el.clientWidth + 1), label);
+    await option.click();
+    await confirm(label, palette);
+    await mode('Light');
+    await confirm(label, light);
+    if (label === 'Tokyo') {
+      const shades = await page.evaluate(() => {
+        const ctx = document.createElement('canvas').getContext('2d');
+        return ['[data-transcript-preview]', '[data-search-side=request]', '.search-band'].map((selector) => {
+          ctx.fillStyle = getComputedStyle(document.querySelector(selector)).backgroundColor;
+          ctx.fillRect(0, 0, 1, 1);
+          return Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3);
+        });
+      });
+      for (const rgb of shades) assert.ok(Math.max(...rgb) - Math.min(...rgb) <= 4 && rgb[0] >= rgb[2], 'Tokyo light ' + rgb);
+    }
+    if (label === 'Paper' || label === 'High Contrast') {
+      const shade = await page.locator('[data-transcript-preview] [data-search-side=request]').first().evaluate((el) => {
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.fillStyle = getComputedStyle(el).backgroundColor;
+        ctx.fillRect(0, 0, 1, 1);
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+      });
+      const [red, green, blue, alpha] = shade;
+      assert.ok(red >= 200 && red <= 235 && red === green && red === blue && alpha === 255, label + ' request ' + shade);
+    }
+    await mode('Dark');
+    await confirm(label, palette);
+    if (label === 'Tokyo') {
+      const seen = new Set();
+      for (const choice of ['Moon', 'Night', 'Storm']) {
+        await mode(choice);
+        await confirm('Tokyo', 'tokyonight-' + choice.toLowerCase());
+        const variant = page.getByRole('radiogroup', { name: 'Dark variant' });
+        assert.ok(await variant.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        seen.add(await page.locator('[data-transcript-preview]').evaluate(el => getComputedStyle(el).backgroundColor));
+      }
+      assert.equal(seen.size, 3);
+    }
+  }
+}
+
+async function checkStates(page) {
+  const background = (selector) => page.locator(selector).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+  const scene = async (name, state) => {
+    await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=' + name + '&state=' + state);
+    await page.waitForSelector('body[data-look-ready=' + state + ']');
+  };
+  await scene('RunCases', 'open');
+  const current = '[role=tab][aria-selected=true]';
+  const rest = '[role=tab][aria-selected=false]';
+  const active = await background(current);
+  await override(page, '--vis-tab-background: rgb(4 5 6);', async () => {
+    assert.equal(await background(rest), 'rgb(4, 5, 6)');
+    assert.equal(await background(current), active);
+    await override(page, '--vis-tab-selected-background: rgb(7 8 9);', async () => {
+      assert.equal(await background(current), 'rgb(7, 8, 9)');
+    });
+  });
+  assert.equal(await background(current), active);
+  await scene('SessionStatus', 'rows');
+  const row = '[data-session-row]';
+  const base = await background(row);
+  await override(page, '--vis-session-background: rgb(11 22 33);', async () => {
+    assert.equal(await background(row), 'rgb(11, 22, 33)');
+    for (const state of ['current', 'selected']) {
+      await page.locator(row).first().evaluate((el, name) => { el.dataset.sessionState = name; }, state);
+      assert.equal(await background(row), base);
+      await override(page, '--vis-session-' + state + '-background: rgb(33 22 11);', async () => {
+        assert.equal(await background(row), 'rgb(33, 22, 11)');
+      });
+    }
+  });
 }
 
 async function checkSession(page, width, touch) {
   await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=SessionFooter&state=queued&theme=blockether-dark');
   await page.waitForSelector('body[data-look-ready=queued]');
+  await checkSessionIcons(page, width, touch);
   const session = () => page.evaluate(() => {
     const css = (selector) => getComputedStyle(document.querySelector(selector));
     const draft = css('[data-composer-card] .type-composer');
@@ -195,6 +351,7 @@ async function checkSession(page, width, touch) {
 async function checkModels(page, mouse) {
   await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=ModelPicker&state=balanced');
   await page.waitForSelector('body[data-look-ready=balanced]');
+  await checkModelIcons(page, mouse);
   const read = () => page.evaluate(() => {
     const model = getComputedStyle(document.querySelector('.picker-model'));
     return [model.minHeight, model.gap, model.paddingLeft,
@@ -220,8 +377,10 @@ try {
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
         for (const modern of [false, true]) await checkControls(page, width, touch, modern);
+        if (width === 390 || width === 1280) await checkPalettes(page);
         await checkSession(page, width, touch);
         await checkModels(page, width >= 640 && !touch);
+        if (width === 1280) await checkStates(page);
         assert.deepEqual(errors, []);
         await page.close();
         console.log(engine.name(), width, 'classic and Modern passed');

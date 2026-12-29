@@ -47,11 +47,11 @@ export function resolveTheme(pref: string): ThemeChoice {
   const selection = themeSelection(pref);
   let id = brand?.base ?? DEFAULT_THEME.id;
   if (!brand && selection) {
-    const { family, mode } = selection;
+    const { family, mode, variant } = selection;
     const shade = mode === 'Auto'
       ? (globalThis.matchMedia?.(DARK_SCHEME).matches ? 'Dark' : 'Light')
       : mode;
-    id = family[shade];
+    id = shade === 'Dark' ? variant.Dark : family.Light;
   }
   const theme = THEMES.find((choice) => choice.id === id) ?? DEFAULT_THEME;
   return brand?.label ? { ...theme, label: brand.label } : theme;
@@ -60,7 +60,7 @@ export function resolveTheme(pref: string): ThemeChoice {
 export function paintThemePref(pref: string): ThemeChoice {
   const selection = themeSelection(pref);
   automaticPref = selection?.mode === 'Auto' ? pref : null;
-  document.documentElement.dataset.style = selection?.family.label === 'Modern' && !currentBrand().theme ? 'modern' : 'classic';
+  document.documentElement.dataset.style = selection?.family.style === 'modern' && !currentBrand().theme ? 'modern' : 'classic';
   const theme = resolveTheme(pref);
   applyTheme(theme);
   return theme;

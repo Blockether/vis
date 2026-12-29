@@ -583,6 +583,7 @@ export const SessionRow = memo(function SessionRow({
     <div
       ref={rowRef}
       data-session-row={session.id}
+      data-session-state={isSelected ? 'selected' : isOpen || isPreviewed ? 'current' : undefined}
       draggable={isDraggable}
       onDragStart={
         isDraggable

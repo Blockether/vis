@@ -153,7 +153,7 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     expect(requestHeader).toHaveTextContent(/^YouT28/);
     expect(answer.firstElementChild).toHaveTextContent(/^VisT28/);
     // User report: the band indented its text. It bleeds to the column edge, so its text keeps the line of the answer.
-    expect(request).toHaveClass('bg-code', 'rounded-none', 'bleed-band');
+    expect(request).toHaveClass('bg-you-message', 'rounded-none', 'bleed-band');
     expect(request).not.toHaveClass('border');
     // The answer can skip its paint, which clips at its box: that box reaches the same edge.
     expect(answer).toHaveClass('bleed');
@@ -511,7 +511,7 @@ it('keeps a request with an image in the same square column as a named reply', (
     <AssistantMessage agentName="Ada" turn={{ turn_id: 'reply', ...storyTrace() }} />
   </>);
   const [request, reply] = view.container.querySelectorAll('article[data-transcript-message]');
-  expect(request).toHaveClass('bg-code', 'rounded-none');
+  expect(request).toHaveClass('bg-you-message', 'rounded-none');
   expect(request.firstElementChild).toHaveTextContent('You');
   expect(request.querySelector('[data-search-text] .ml-auto, .rounded-2xl')).toBeNull();
   expect(request.querySelector('[data-image] [data-slot="inline-button"]')).toHaveClass('bg-accent-surface');

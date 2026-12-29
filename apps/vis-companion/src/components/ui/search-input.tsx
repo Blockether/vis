@@ -68,7 +68,7 @@ export function SearchInput({
         {...props}
       />
       {(value || onCloseSearch || actions) && (
-        <div className={cn('search-actions', onCloseSearch ? 'search-ends-close' : !actions && 'search-ends-clear')}>
+        <div className="search-actions">
           {value && (
             <Button variant="ghost" size="icon" className="[&_svg]:size-(--vis-icon-mark)" aria-label={clearLabel} title={clearLabel} onClick={() => {
               onClear();

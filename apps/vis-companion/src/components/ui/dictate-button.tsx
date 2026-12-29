@@ -105,6 +105,7 @@ export function DictateButton({ client, sid, onText, onError, onBusy, onWaiting,
   if (window.isSecureContext === false) return null;
   return (
     <Button
+      data-dictate=""
       nativeClick
       type="button"
       variant="ghost"

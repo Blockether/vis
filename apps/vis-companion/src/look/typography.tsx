@@ -4,6 +4,7 @@ import { Switch } from '../components/ui/switch';
 import { Input } from '../components/ui/input';
 import { Select } from '../components/ui/select';
 import { SearchInput, SearchTrigger } from '../components/ui/search-input';
+import { SettingsSearch } from '../components/ui/settings-search';
 import { paintThemePref } from '../lib/theme';
 import { AppearanceRows } from '../screens/settings/AppearanceRows';
 import { ComposerScene } from './composer';
@@ -12,12 +13,13 @@ const noop = () => {};
 
 /** Keep the same controls on screen while the theme and type scale change. */
 export function TypographyScene({ state, ready }: { state: string; ready: () => void }) {
+  const [query, setQuery] = useState('Theme');
   const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? 'auto');
   useLayoutEffect(() => { paintThemePref(theme); }, [theme]);
   return (
     <main className="mx-auto max-w-3xl bg-ink text-dialog-foreground">
       <div className="settings-view">
-        <SearchInput value="Theme" onClear={noop} readOnly aria-label="Settings" />
+        <SettingsSearch shortcut inputRef={null} value={query} onChange={setQuery} onClear={() => setQuery('')} />
         <AppearanceRows theme={theme} status="idle" onTheme={setTheme} />
       </div>
       <SearchTrigger label="Search" onPress={noop} />

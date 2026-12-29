@@ -12,7 +12,7 @@
   --vis-color-box-bg: var(--vis-color-bg);
   --vis-color-answer-bg: var(--vis-color-bg);
   --vis-color-ai-bubble-bg: var(--vis-color-bg);
-  --vis-color-user-bubble-bg: var(--vis-color-bg);
+  --vis-color-user-bubble-bg: var(--vis-color-code-bg);
   --vis-color-code-bg: color-mix(in oklab, var(--vis-color-surface), var(--vis-color-fg) 1%);
   --vis-color-result-bg: var(--vis-color-code-bg);
   --vis-color-cancelled-bg: var(--vis-color-code-bg);
@@ -204,7 +204,7 @@
   --vis-color-warning: #ffffff;
   --vis-color-link-fg: #ffffff;
 
-  --vis-color-user-bubble-bg: color-mix(in oklab, var(--vis-color-bg), #ececec 24%);
+  --vis-color-user-bubble-bg: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 16%);
   --vis-color-code-bg: color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 22.6%);
   --vis-color-cancelled-bg: var(--vis-color-bg);
   --vis-color-hover: var(--vis-color-bg);
@@ -244,7 +244,7 @@
   --vis-color-warning: #000000;
   --vis-color-link-fg: #000000;
 
-  --vis-color-user-bubble-bg: color-mix(in oklab, var(--vis-color-bg), #000000 4%);
+  --vis-color-user-bubble-bg: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 10%);
   --vis-color-code-bg: color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 3.9%);
   --vis-color-cancelled-bg: var(--vis-color-bg);
   --vis-color-turn-separator-bg: var(--vis-color-bg);
@@ -263,6 +263,85 @@
   --vis-color-answer-sep-fg: var(--vis-color-fg);
   --vis-color-button-bg: var(--vis-color-bg);
   --vis-color-button-fg: var(--vis-color-fg);
+  --vis-color-dialog-title-bg: var(--vis-color-bg);
+  --vis-color-dialog-title-fg: var(--vis-color-fg);
+  --vis-color-err-edge: var(--vis-color-err);
+  --vis-color-err-surface: var(--vis-color-bg);
+  --vis-color-level-machine: var(--vis-color-bg);
+  --vis-color-level-project: var(--vis-color-bg);
+  --vis-color-ok-surface: var(--vis-color-ok);
+  --vis-color-page: var(--vis-color-bg);
+}
+
+[data-theme='paper-dark'] {
+  color-scheme: dark;
+  --vis-color-bg: #202020;
+  --vis-color-surface: #202020;
+  --vis-color-fg: #ededed;
+  --vis-color-primary: #ededed;
+  --vis-color-primary-fg: #202020;
+  --vis-color-ok: #ededed;
+  --vis-color-err: #ededed;
+  --vis-color-warning: #ededed;
+  --vis-color-link-fg: #ededed;
+
+  --vis-color-user-bubble-bg: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 16%);
+  --vis-color-code-bg: color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 22.6%);
+  --vis-color-cancelled-bg: var(--vis-color-bg);
+  --vis-color-hover: var(--vis-color-bg);
+  --vis-color-code-ok-bg: var(--vis-color-bg);
+  --vis-color-code-err-bg: var(--vis-color-bg);
+  --vis-color-warning-bg: var(--vis-color-bg);
+  --vis-color-result-path-bg: var(--vis-color-bg);
+  --vis-color-dim: var(--vis-color-fg);
+  --vis-color-line: color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 30%);
+  --vis-color-line2: color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 53%);
+  --vis-color-field-edge: var(--vis-color-fg);
+  --vis-color-code-border: var(--vis-color-fg);
+  --vis-color-dialog-border: var(--vis-color-fg);
+  --vis-color-turn-separator-fg: var(--vis-color-fg);
+  --vis-color-answer-sep-fg: var(--vis-color-fg);
+  --vis-color-button-bg: var(--vis-color-bg);
+  --vis-color-button-fg: var(--vis-color-fg);
+  --vis-color-dialog-title-bg: var(--vis-color-bg);
+  --vis-color-dialog-title-fg: var(--vis-color-fg);
+  --vis-color-err-edge: var(--vis-color-err);
+  --vis-color-err-surface: var(--vis-color-bg);
+  --vis-color-level-machine: var(--vis-color-bg);
+  --vis-color-level-project: var(--vis-color-bg);
+  --vis-color-ok-surface: var(--vis-color-ok);
+  --vis-color-page: var(--vis-color-bg);
+}
+
+[data-theme='high-contrast-light'] {
+  color-scheme: light;
+  --vis-color-bg: #ffffff;
+  --vis-color-surface: #ffffff;
+  --vis-color-fg: #000000;
+  --vis-color-primary: #000000;
+  --vis-color-primary-fg: #ffffff;
+  --vis-color-ok: #000000;
+  --vis-color-err: #000000;
+  --vis-color-warning: #000000;
+  --vis-color-link-fg: #000000;
+
+  --vis-color-user-bubble-bg: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 16%);
+  --vis-color-code-bg: var(--vis-color-bg);
+  --vis-color-cancelled-bg: var(--vis-color-bg);
+  --vis-color-turn-separator-bg: var(--vis-color-bg);
+  --vis-color-hover: var(--vis-color-bg);
+  --vis-color-code-ok-bg: var(--vis-color-bg);
+  --vis-color-code-err-bg: var(--vis-color-bg);
+  --vis-color-warning-bg: var(--vis-color-bg);
+  --vis-color-result-path-bg: var(--vis-color-bg);
+  --vis-color-dim: var(--vis-color-fg);
+  --vis-color-line: var(--vis-color-fg);
+  --vis-color-line2: var(--vis-color-fg);
+  --vis-color-field-edge: var(--vis-color-fg);
+  --vis-color-code-border: var(--vis-color-fg);
+  --vis-color-dialog-border: var(--vis-color-fg);
+  --vis-color-turn-separator-fg: var(--vis-color-fg);
+  --vis-color-answer-sep-fg: var(--vis-color-fg);
   --vis-color-dialog-title-bg: var(--vis-color-bg);
   --vis-color-dialog-title-fg: var(--vis-color-fg);
   --vis-color-err-edge: var(--vis-color-err);
@@ -380,44 +459,25 @@
   --vis-color-code-syntax-string: oklab(from var(--vis-color-err) calc(l + 0.0282) calc(a - 0.0355) calc(b + 0.0213));
 }
 
+/* Warm neutral paper keeps Tokyo's plum, moss and rust accents in the code and controls. */
 [data-theme='tokyonight-day'] {
   color-scheme: light;
-  --vis-color-bg: #e1e2e7;
-  --vis-color-surface: #d0d5e3;
-  --vis-color-fg: #243b73;
-  --vis-color-primary: #243b73;
-  --vis-color-primary-fg: #e1e2e7;
+  --vis-color-bg: #faf9f7;
+  --vis-color-surface: #eeedea;
+  --vis-color-fg: #343238;
+  --vis-color-primary: #694477;
+  --vis-color-primary-fg: #ffffff;
   --vis-color-ok: #405a1e;
   --vis-color-err: #91303f;
-  --vis-color-warning: #64461e;
-  --vis-color-link-fg: #00627f;
+  --vis-color-warning: #744120;
+  --vis-color-link-fg: #654380;
 
   --vis-color-code-bg: var(--vis-color-surface);
-  --vis-color-cancelled-bg: oklab(from color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 14.3%) l calc(a + 0.0031) calc(b - 0.0052));
-  --vis-color-input-field-bg: color-mix(in oklab, var(--vis-color-surface), #86a4b2 4%);
-  --vis-color-turn-separator-bg: oklab(from color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 14.3%) l calc(a + 0.0031) calc(b - 0.0052));
-  --vis-color-hover: oklab(from color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 4.5%) l calc(a + 0.0001) calc(b + 0.0012));
-  --vis-color-code-ok-bg: color-mix(in oklab, var(--vis-color-surface), #23094f 6%);
-  --vis-color-code-err-bg: color-mix(in oklab, var(--vis-color-surface), #23094f 6%);
-  --vis-color-warning-bg: color-mix(in oklab, var(--vis-color-surface), #23094f 6%);
-  --vis-color-result-path-bg: var(--vis-color-bg);
-  --vis-color-dim: oklab(from color-mix(in oklab, var(--vis-color-fg), var(--vis-color-bg) 14.7%) l calc(a - 0.0065) calc(b - 0.046));
-  --vis-color-footer-fg: var(--vis-color-fg);
-  --vis-color-md-h2-fg: color-mix(in oklab, var(--vis-color-fg), #b62cfc 50%);
-  --vis-color-md-h3-fg: oklab(from color-mix(in oklab, var(--vis-color-fg), var(--vis-color-bg) 12.2%) l calc(a - 0.0507) calc(b + 0.1596));
-  --vis-color-line: oklab(from color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 10.1%) l calc(a + 0.0002) calc(b - 0.0039));
-  --vis-color-line2: oklab(from color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 19.2%) l calc(a + 0.0008) calc(b - 0.0075));
-  --vis-color-field-edge: oklab(from color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 85.3%) l calc(a - 0.0065) calc(b - 0.046));
-  --vis-color-code-border: oklab(from color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 85.3%) l calc(a - 0.0065) calc(b - 0.046));
-  --vis-color-dialog-border: oklab(from color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 85.3%) l calc(a - 0.0065) calc(b - 0.046));
-  --vis-color-turn-separator-fg: oklab(from color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 85.3%) l calc(a - 0.0065) calc(b - 0.046));
-  --vis-color-answer-sep-fg: oklab(from color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 85.3%) l calc(a - 0.0065) calc(b - 0.046));
-  --vis-color-accent: oklab(from var(--vis-color-link-fg) calc(l + 0.1373) calc(a + 0.0221) calc(b - 0.1112));
-  --vis-color-warning-border: oklab(from var(--vis-color-warning) calc(l + 0.0623) calc(a + 0.0459) calc(b + 0.0321));
+  --vis-color-input-field-bg: var(--vis-color-surface);
   --vis-color-code-syntax-keyword: var(--vis-color-link-fg);
   --vis-color-code-syntax-number: var(--vis-color-primary);
-  --vis-color-code-syntax-special: color-mix(in oklab, var(--vis-color-primary), #b62cfc 50%);
-  --vis-color-code-syntax-string: oklab(from var(--vis-color-warning) calc(l + 0.0623) calc(a + 0.0459) calc(b + 0.0321));
+  --vis-color-code-syntax-special: color-mix(in oklab, var(--vis-color-primary), var(--vis-color-err) 45%);
+  --vis-color-code-syntax-string: var(--vis-color-warning);
 }
 
 [data-theme='tokyonight-moon'] {
@@ -662,12 +722,11 @@
   --vis-color-dim: color-mix(in srgb, var(--vis-color-fg), var(--vis-color-bg) 32%);
   --vis-color-line: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 9%);
   --vis-color-line2: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 15%);
-  --vis-color-user-bubble-bg: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 6%);
+  --vis-color-standing: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 6%);
   --vis-color-code-bg: var(--vis-color-panel2);
   --vis-color-code-border: var(--vis-color-line);
   --vis-color-dialog-border: var(--vis-color-line2);
   --vis-color-ai-role-fg: var(--vis-color-fg);
-  --vis-color-standing: var(--vis-color-user-bubble-bg);
 }
 
 [data-theme='modern-dark'] {
@@ -686,13 +745,12 @@
   --vis-color-dim: color-mix(in srgb, var(--vis-color-fg), var(--vis-color-bg) 32%);
   --vis-color-line: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 10%);
   --vis-color-line2: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 16%);
-  --vis-color-user-bubble-bg: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 9%);
+  --vis-color-standing: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 9%);
   --vis-color-input-field-bg: color-mix(in srgb, var(--vis-color-bg), var(--vis-color-fg) 6%);
   --vis-color-code-bg: var(--vis-color-panel2);
   --vis-color-code-border: var(--vis-color-line);
   --vis-color-dialog-border: var(--vis-color-line2);
   --vis-color-ai-role-fg: var(--vis-color-fg);
-  --vis-color-standing: var(--vis-color-user-bubble-bg);
 }
 
 /* Space hues, one per token of the gateway's closed palette. They sit

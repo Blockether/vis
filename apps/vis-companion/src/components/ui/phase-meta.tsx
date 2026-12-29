@@ -16,7 +16,7 @@ export function PhaseMeta({ iteration, time, queue }: { iteration?: number; time
   );
   if (!queue) return meta;
   return (
-    <span className="ml-auto flex shrink-0 items-center gap-(--layout-gap)">
+    <span data-slot="phase-meta" className="ml-auto flex shrink-0 items-center gap-(--layout-gap)">
       {queue}
       {(iteration || time) && (
         <span className="flex items-center gap-(--layout-gap) border-l border-code-duration/40 pl-(--layout-sm)">{meta}</span>

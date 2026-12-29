@@ -27,7 +27,7 @@ async function check(page, width, modern) {
       meta: type('.transcript-column .type-turn-meta'),
       draft: type('.type-composer'),
       address: type('[aria-label="Address"]'),
-      settings: type('[aria-label="Settings"]'),
+      settings: type('[aria-label="Search settings"]'),
       search: type('[aria-label="Sessions"]'),
       trigger: type('button.search-band'),
       theme: type('[role=combobox] .type-picker-value'),
@@ -36,10 +36,20 @@ async function check(page, width, modern) {
     };
   });
   const initial = await read();
-  const family = modern ? 'Hanken Grotesk Variable' : 'JetBrains Mono Variable';
-  const base = modern ? ['13px', '20px'] : ['12px', '18px'];
-  const small = modern ? ['12px', '18px'] : ['11px', '16px'];
-  const title = modern ? ['14px', '22px'] : ['13px', '20px'];
+  // Equal font sizes still left the system face smaller than JetBrains Mono.
+  const xHeight = await page.locator('.transcript-column .type-answer').first().evaluate((node) => {
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position: absolute; height: 1ex;';
+    node.append(probe);
+    const height = probe.getBoundingClientRect().height;
+    probe.remove();
+    return height;
+  });
+  assert.ok(Math.abs(xHeight - 6.6) < 0.1, 'Transcript x-height ' + xHeight);
+  const family = modern ? '-apple-system' : 'JetBrains Mono Variable';
+  const base = ['12px', '18px'];
+  const small = ['11px', '16px'];
+  const title = ['13px', '20px'];
   const regular = [...base, '400', family];
   const strong = [...base, '700', family];
   assert.deepEqual(initial, {
