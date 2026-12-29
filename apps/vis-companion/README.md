@@ -120,8 +120,8 @@ overhead, so compare readings with the overlay on.
 
 | Where | Turn it on and off |
 | --- | --- |
-| Any app | In **Settings** → **Diagnostics**, select **Show memory overlay** to reload with it on, or **Hide memory overlay** to turn it off. |
-| Web | Open `?perf=1`. The browser remembers until you use `?perf=0` or hide it in Settings. |
+| Builds with `VITE_VIS_MEMORY_OVERLAY=1` | In **Settings** → **Application** → **Diagnostics**, select **Show memory overlay** to reload with it on, or **Hide memory overlay** to turn it off. |
+| Web | Open `?perf=1`. The browser remembers until you use `?perf=0` or turn it off in the overlay. |
 | From this directory | Serve a web build with the overlay always on. |
 
 ```sh

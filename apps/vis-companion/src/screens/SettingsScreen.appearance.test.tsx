@@ -50,7 +50,7 @@ it('updates the inline transcript and switches presets in Application', async ()
   expect(screen.queryByText('Appearance')).toBeNull();
   const page = screen.getByRole('main', { name: 'Application' });
   expect(page).toContainElement(screen.getByRole('heading', { name: 'Diagnostics' }));
-  expect(page).toContainElement(screen.getByRole('button', { name: 'Show memory overlay' }));
+  expect(page).toContainElement(screen.getByRole('table', { name: 'Application diagnostics' }));
   expect(screen.queryByText(/sample conversation/i)).toBeNull();
   const preview = screen.getByRole('region', { name: 'Transcript preview' });
   expect(preview).toHaveClass('border', 'border-edge-strong', 'bg-ink', 'mx-(--layout-gutter)');

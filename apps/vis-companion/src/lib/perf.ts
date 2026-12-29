@@ -2,8 +2,8 @@
  * Opt-in memory instrumentation for finding out what keeps the app's memory alive.
  *
  * Off by default, and inert while off: nothing is patched and no cache registers a
- * reporter. One remembered flag turns it on: Settings → Diagnostics → Show memory
- * overlay, or `?perf=1` in the address; Hide memory overlay or `?perf=0` turns it off.
+ * reporter. Use `?perf=1` to enable it or `?perf=0` to disable it. Builds with
+ * VITE_VIS_MEMORY_OVERLAY=1 also expose the switch in Application diagnostics.
  * The probes install at startup, so a switch applies when the page loads. The `perf`
  * build (`npm run perf`) always has it on. It answers
  * two questions with live numbers instead of guesses:
