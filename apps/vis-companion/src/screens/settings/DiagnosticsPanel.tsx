@@ -12,8 +12,8 @@ import { SettingsPanel } from './SettingsLayout';
 function DiagnosticFact({ label, value }: { label: string; value: string }) {
   return (
     <tr>
-      <th scope="row" className="h-(--layout-row) border border-edge bg-panel-2 px-(--layout-gutter) text-left">
-        <Text variant="description">{label}</Text>
+      <th scope="row" className="h-(--layout-row) border border-edge bg-panel-2 px-(--layout-gutter) text-left type-description emphasis-strong text-dialog-hint">
+        {label}
       </th>
       <td className="border border-edge px-(--layout-gutter) text-right text-white [overflow-wrap:anywhere]">
         <Text variant="setting-value" ink="inherit">{value}</Text>

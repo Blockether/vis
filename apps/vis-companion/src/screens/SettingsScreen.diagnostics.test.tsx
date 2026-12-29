@@ -34,6 +34,9 @@ it('shows a complete diagnostics table without log export or memory controls by 
   expect(table.getAllByRole('rowheader').map((header) => header.textContent)).toEqual([
     'Version', 'Build', 'Commit', 'Gateway protocol', 'Client protocol', 'Retention',
   ]);
+  for (const header of table.getAllByRole('rowheader')) {
+    expect(header).toHaveClass('emphasis-strong');
+  }
   expect(table.getAllByRole('cell')).toHaveLength(6);
   expect(screen.queryByText(/memory overlay/i)).toBeNull();
   expect(screen.queryByText(/export app logs/i)).toBeNull();
