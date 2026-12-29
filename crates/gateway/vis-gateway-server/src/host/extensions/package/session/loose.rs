@@ -139,7 +139,7 @@ fn staged(source: scan::Source, session_root: Option<&Path>) -> io::Result<Snaps
     let scratch = Scratch(path);
     let root = scratch.0.join("snapshot");
     fs::create_dir(&root)?;
-    fs::create_dir(scratch.0.join("run"))?;
+    fs::create_dir(scratch.0.join(crate::host::runtime::scratch::RUN))?;
     fs::write(root.join(&source.entry), &source.bytes)?;
     let policy = Policy {
         enabled: true,
@@ -182,7 +182,7 @@ async fn declaration(
     struct Answer {
         declaration: Value,
     }
-    let run = snapshot.scratch.0.join("run");
+    let run = snapshot.scratch.0.join(crate::host::runtime::scratch::RUN);
     let mut boot = runtime.boot_paths();
     boot.push(snapshot.root.clone());
     let programs = interpreter::programs(runtime);
