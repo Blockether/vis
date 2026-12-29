@@ -74,7 +74,7 @@ pub enum Code {
 
 /// The JSON of `value` on one line.
 fn line(value: &impl Serialize, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.write_str(&serde_json::to_string(value).map_err(|_| fmt::Error)?)
+    f.write_str(&vis_codec::json::to_string(value).map_err(|_| fmt::Error)?)
 }
 
 impl fmt::Display for Event {
