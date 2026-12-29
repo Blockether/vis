@@ -184,6 +184,8 @@ pub(crate) struct Routes<'a> {
     bound: Vec<BoundRoute<'a>>,
 }
 impl Routes<'_> {
+    /// Match an already queued send against standing host routes, not a
+    /// per-request owner decision. Never consume a Space publication grant here.
     pub(crate) fn authorize<'a, R: Admissions>(
         &'a self,
         desk: &mut Desk<'_, R>,

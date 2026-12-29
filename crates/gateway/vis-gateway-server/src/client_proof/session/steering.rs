@@ -364,6 +364,9 @@ impl<'a, R: Admissions> Desk<'a, R> {
             state.operation(nonce).ok_or(Invalid)
         })
     }
+    /// Both direct input and a structured Space mention require an explicit
+    /// Send grant for this exact origin. Pending means queued for execution,
+    /// not awaiting owner approval. Publication is a separate decision.
     pub(crate) fn accept(
         &mut self,
         client: &Client<'_, R>,
