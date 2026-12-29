@@ -1,5 +1,7 @@
 """Send typed access requests for supported loose-extension operations."""
 
+from __future__ import annotations
+
 import ipaddress
 import os
 import re
@@ -11,12 +13,20 @@ from weakref import WeakSet
 
 from vis_extension_dependencies import Fault
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from contextlib import AbstractContextManager
+    from typing import ClassVar
+
+    from vis_extension_peer import CallId, HostCall
+
 _EXEC_EVENTS = frozenset({"subprocess.Popen", "os.exec", "os.posix_spawn"})
 _EXEC = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}")
 _DNS = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
-def executable_name(value):
+def executable_name(value: object) -> str | None:
     if type(value) is bytes:
         value = os.fsdecode(value)
     if type(value) is str:
@@ -26,7 +36,7 @@ def executable_name(value):
     return None
 
 
-def connection_name(address):
+def connection_name(address: object) -> str | None:
     if type(address) is not tuple or len(address) not in (2, 4):
         return None
     host, port = address[:2]
@@ -51,7 +61,7 @@ def connection_name(address):
     return f"{host}:{port}"
 
 
-def requested_name(kind, name):
+def requested_name(kind: object, name: object) -> str | None:
     if type(kind) is not str or type(name) is not str:
         return None
     if kind == "exec":
@@ -77,25 +87,28 @@ class AccessRequests:
     hook routes each operation to the extension whose call runs on this thread.
     """
 
-    _all = WeakSet()
-    _hooked = False
+    _all: ClassVar[WeakSet[AccessRequests]] = WeakSet()
+    _hooked: ClassVar[bool] = False
 
-    def __init__(self):
-        self._active = None
+    def __init__(self) -> None:
+        # The thread of the running call, its extension, its ID and its host call.
+        self._active: tuple[int, str, CallId, HostCall] | None = None
         AccessRequests._all.add(self)
         if not AccessRequests._hooked:
             sys.addaudithook(AccessRequests._audit)
             AccessRequests._hooked = True
 
     @contextmanager
-    def activate(self, extension, call, exchange):
+    def activate(
+        self, extension: str, call: CallId, exchange: HostCall
+    ) -> Iterator[None]:
         from blockether.vis.access import _handler
 
         parent = self._active
         active = (get_ident(), extension, call, exchange)
         self._active = active
 
-        def request(kind, name):
+        def request(kind: str, name: str) -> None:
             if self._active is not active:
                 raise Fault(
                     "access-denied",
@@ -111,7 +124,7 @@ class AccessRequests:
             self._active = parent
 
     @staticmethod
-    def _audit(event, args):
+    def _audit(event: str, args: tuple[object, ...]) -> None:
         if event in _EXEC_EVENTS:
             kind = "exec"
             name = executable_name(args[0]) if args else None
@@ -134,7 +147,7 @@ class AccessRequests:
             "This operation needs an active call and a valid access identity.",
         )
 
-    def _request(self, kind, name):
+    def _request(self, kind: str, name: str | None) -> None:
         active = self._active
         if name is None or active is None or active[0] != get_ident():
             raise Fault(
@@ -152,7 +165,9 @@ class AccessRequests:
             )
 
 
-def active_access(requests, extension, call, exchange):
+def active_access(
+    requests: AccessRequests | None, extension: str, call: CallId, exchange: HostCall
+) -> AbstractContextManager[None]:
     if requests is None:
         return nullcontext()
     return requests.activate(extension, call, exchange)

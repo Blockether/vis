@@ -1,5 +1,7 @@
 """Run install-time package operations and the extension role of vis-runtime/1."""
 
+from __future__ import annotations
+
 import ast
 import asyncio
 import inspect
@@ -18,7 +20,38 @@ from threading import Condition, Lock, Thread, get_ident
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
+    from collections.abc import (
+        Awaitable,
+        Callable,
+        Collection,
+        Iterable,
+        Iterator,
+        Mapping,
+    )
+    from io import BufferedReader
+    from types import ModuleType
+    from typing import Protocol, TypeAlias
+
+    from blockether.vis import _types_generated as _types
     from blockether.vis._backend._extension_services import ServiceBackend
+    from blockether.vis._extension_bindings import PackageBindings
+    from blockether.vis._wire import AuthorValue, JSONValue
+    from vis_extension_discovery import LooseExtension
+
+    Handler: TypeAlias = Callable[..., AuthorValue]
+    Request: TypeAlias = _types.RuntimeProtocolRequest
+    CallRequest: TypeAlias = _types.RuntimeProtocolCallRequest
+    BindRequest: TypeAlias = _types.RuntimeProtocolBindRequest
+    CallId: TypeAlias = _types.RuntimeProtocolCallId
+    Answer: TypeAlias = _types.RuntimeProtocolReply | _types.RuntimeProtocolError
+
+    class HostCall(Protocol):
+        """Ask the host and block the thread of the call until it answers."""
+
+        def __call__(
+            self, call: CallId, service: str, payload: JSONValue
+        ) -> JSONValue: ...
+
 
 # Isolated mode excludes the script directory. Import only from the verified runtime.
 _runtime = Path(__file__).resolve().parent
@@ -41,35 +74,35 @@ finally:
 install_bytecode(_guest, _runtime / "sdk")
 
 
-def configure_tls(request):
+def configure_tls(request: _types.RuntimeProtocolHelloRequest) -> None:
     sys.path.insert(0, str(_guest))
     try:
         import tls_policy
     finally:
         sys.path.pop(0)
-    tls_policy.configure(
-        request.get("limits", {}).get("settings", {}).get("tls_strict") is not False
-    )
+    settings = request.get("limits", {}).get("settings")
+    strict = settings.get("tls_strict") if isinstance(settings, dict) else None
+    tls_policy.configure(strict is not False)
 
 
 MAX_SOURCE = 1024 * 1024
 MAX_FRAME = 48 * 1024 * 1024
 
 
-def entry_file(root, implementation):
-    root = existing(root)
+def entry_file(root: str | Path, implementation: str) -> Path:
+    base = existing(root)
     locator = Path(implementation)
     if "#" in implementation or locator.suffix != ".py":
         raise Fault("invalid-entry", "Select a .py entry without a fragment.")
     if locator.is_absolute() or ".." in locator.parts:
         raise Fault("invalid-entry", "Select a file inside the extension package.")
-    path = (root / locator).resolve()
-    if not path.is_relative_to(root) or not path.is_file():
+    path = (base / locator).resolve()
+    if not path.is_relative_to(base) or not path.is_file():
         raise Fault("invalid-entry", "Add the entry file inside the extension package.")
     return path
 
 
-def source(path):
+def source(path: Path) -> bytes:
     with path.open("rb") as stream:
         code = stream.read(MAX_SOURCE + 1)
     if len(code) > MAX_SOURCE:
@@ -77,11 +110,18 @@ def source(path):
     return code
 
 
-def declared_tools(declaration):
+def declaration_of(
+    request: BindRequest | _types.RuntimeProtocolInspectRequest,
+) -> _types.Extension:
+    """The declaration of a request. The host checked it before it sent it."""
+    return request["declaration"]  # pyright: ignore[reportReturnType]
+
+
+def declared_tools(declaration: _types.Extension) -> dict[str, _types.ExtensionTool]:
     return {tool["id"]: tool for tool in declaration.get("tools", [])}
 
 
-def check_source(path, declaration):
+def check_source(path: Path, declaration: _types.Extension) -> list[str]:
     # Imports can supply an SDK declaration or a factory. Only check the simple
     # function case here; bind checks every actual handler before publication.
     tree = ast.parse(source(path), filename=str(path))
@@ -99,7 +139,7 @@ def check_source(path, declaration):
     ][:256]
 
 
-def source_paths(root):
+def source_paths(root: Path) -> list[str]:
     project = root / "pyproject.toml"
     if not os.path.lexists(project):
         return []
@@ -138,51 +178,65 @@ def source_paths(root):
     return paths
 
 
-async def await_result(value):
+async def await_result(value: Awaitable[object]) -> object:
     return await value
 
 
-def require_async_tool(name, handler):
+def require_async_tool(name: str, handler: object) -> None:
     if not inspect.iscoroutinefunction(handler):
         raise Fault("invalid-tool", f"Define tool {name!r} with async def.")
 
 
-def settle_callback(value):
+def settle_callback(value: object) -> object:
     if inspect.isawaitable(value):
         return asyncio.run(await_result(value))
     return value
 
 
-def package_operation(operation, request):
+def inspect_package(
+    request: _types.RuntimeProtocolInspectRequest,
+) -> _types.RuntimeProtocolInspectReply:
+    problems: list[str | _types.RuntimeProtocolFault]
+    try:
+        path = entry_file(request["root"], request["implementation"])
+        problems = [*check_source(path, declaration_of(request))]
+        source_paths(existing(request["root"]))
+        dependency_inputs(request["root"])
+    except (Fault, OSError, SyntaxError, ValueError) as error:
+        problems = [error_message(error)]
+    return {"ok": True, "problems": problems}
+
+
+def package_files(
+    request: _types.RuntimeProtocolFilesRequest,
+) -> _types.RuntimeProtocolFilesReply:
     implementation = request["implementation"]
-    if operation == "inspect":
-        try:
-            path = entry_file(request["root"], implementation)
-            problems = check_source(path, request["declaration"])
-            source_paths(existing(request["root"]))
-            dependency_inputs(request["root"])
-        except (Fault, OSError, SyntaxError, ValueError) as error:
-            problems = [error_message(error)]
-        return {"problems": problems}
-    if operation == "files":
-        entry_file(request["root"], implementation)
-        paths = source_paths(existing(request["root"]))
-        files = (
-            [implementation, "pyproject.toml", *paths] if paths else [implementation]
-        )
-        dependencies, _, _ = dependency_inputs(request["root"])
-        return {"paths": list(dict.fromkeys([*files, *dependencies]))}
-    if operation == "prepare":
-        entry_file(request["snapshot"], implementation)
-        return prepare_dependencies(request)
-    raise Fault("unknown-operation", "Select inspect, files, or prepare.")
+    entry_file(request["root"], implementation)
+    paths = source_paths(existing(request["root"]))
+    files = [implementation, "pyproject.toml", *paths] if paths else [implementation]
+    dependencies, _, _ = dependency_inputs(request["root"])
+    return {"ok": True, "paths": list(dict.fromkeys([*files, *dependencies]))}
 
 
-def error_message(error):
+def prepare_package(
+    request: _types.RuntimeProtocolPrepareRequest,
+) -> _types.RuntimeProtocolPrepareReply:
+    entry_file(request["snapshot"], request["implementation"])
+    return prepare_dependencies(request)
+
+
+PACKAGE_OPERATIONS = {
+    "inspect": inspect_package,
+    "files": package_files,
+    "prepare": prepare_package,
+}
+
+
+def error_message(error: BaseException) -> str:
     return (str(error).strip() or type(error).__name__)[:4096]
 
 
-def log_call_trace(error):
+def log_call_trace(error: BaseException) -> None:
     # Source lines, arguments, full paths and exception messages can contain credentials.
     frames = deque(maxlen=16)
     tb = error.__traceback__
@@ -202,7 +256,9 @@ def log_call_trace(error):
         pass
 
 
-def error_reply(error, *, calling=False):
+def error_reply(
+    error: BaseException, *, calling: bool = False
+) -> _types.RuntimeProtocolFault:
     if calling:
         log_call_trace(error)
     code = getattr(error, "code", None)
@@ -214,7 +270,7 @@ def error_reply(error, *, calling=False):
     }
 
 
-def _loose_build_globals():
+def _loose_build_globals() -> dict[str, str | None]:
     host = json.loads(os.environ.get("VIS_HOST_BUILD", "{}"))
     descriptor = _runtime.parent / "vis-runtime.json"
     runtime = json.loads(descriptor.read_bytes())
@@ -226,7 +282,9 @@ def _loose_build_globals():
     }
 
 
-def load_module(path, display_path=None, *, name="__vis_extension__"):
+def load_module(
+    path: Path, display_path: Path | None = None, *, name: str = "__vis_extension__"
+) -> ModuleType:
     filename = display_path or path
     spec = spec_from_file_location(name, filename)
     assert spec is not None  # The entry is a .py file.
@@ -234,26 +292,30 @@ def load_module(path, display_path=None, *, name="__vis_extension__"):
     if display_path is not None:
         vars(module).update(_loose_build_globals())
     sys.modules[spec.name] = module
-    exec(compile(source(path), str(filename), "exec"), vars(module))
+    # The author chooses the `__future__` features of the module, not this file.
+    code = compile(source(path), str(filename), "exec", dont_inherit=True)
+    exec(code, vars(module))
     return module
 
 
 class Extension:
-    def __init__(self, module_name="__vis_extension__"):
+    def __init__(self, module_name: str = "__vis_extension__") -> None:
         self.module_name = module_name
         self.ready = False
         self.bind_started = False
         # bind() sets the backend and the owner before the first call.
         self.backend: ServiceBackend = None  # pyright: ignore[reportAttributeAccessIssue]
         self.owner: str = None  # pyright: ignore[reportAttributeAccessIssue]
-        self.tools: dict | None = None
-        self.callbacks = {}
-        self.package = None
-        self.discovered = None
-        self.access_requests = None
+        # The names of the bound tools, and the tools that are plain functions.
+        self.tools: Collection[str] | None = None
+        self.functions: dict[str, tuple[Handler, list[_types.ExtensionParameter]]] = {}
+        self.callbacks: Mapping[str, Handler] = {}
+        self.package: PackageBindings | None = None
+        self.discovered: LooseExtension | None = None
+        self.access_requests: AccessRequests | None = None
 
-    def bind(self, request):
-        declaration = request["declaration"]
+    def bind(self, request: BindRequest) -> _types.RuntimeProtocolBindResult:
+        declaration = declaration_of(request)
         if request.get("origin") == "discovered":
             if request.get("access_requests") is True:
                 self.access_requests = AccessRequests()
@@ -321,7 +383,7 @@ class Extension:
                 )
             _, handlers = sdk_extension._declaration()
             reply = sdk_extension._bind_reply()
-            tools = dict.fromkeys(package.tool_targets())
+            tools = package.tool_targets()
             for cid, target in package.targets.items():
                 if target in tools:
                     require_async_tool(target, handlers[cid])
@@ -337,7 +399,6 @@ class Extension:
             raise Fault(
                 "missing-tool", "Expose the declared tool groups with Extension()."
             )
-        tools = {}
         for name, tool in declared_tools(declaration).items():
             handler = vars(module).get(name)
             if not callable(handler):
@@ -345,11 +406,11 @@ class Extension:
                     "missing-tool", f"Bind the declared tool {name} to a callable."
                 )
             require_async_tool(name, handler)
-            tools[name] = (handler, tool.get("parameters", []))
-        self.tools = tools
-        return {"bound": list(tools)}
+            self.functions[name] = (handler, tool.get("parameters", []))
+        self.tools = self.functions
+        return {"bound": list(self.functions)}
 
-    def call(self, request, host_call):
+    def call(self, request: CallRequest, host_call: HostCall) -> object:
         name = request["target"]
         if request["kind"] == "callback":
             if name == "view_event":
@@ -361,7 +422,7 @@ class Extension:
                 settle_callback(self.backend.view_action(name, request["arguments"]))
                 return None
             return invoke_callback(self.callbacks[name], request, host_call)
-        if request["kind"] != "tool" or name not in self.tools:
+        if request["kind"] != "tool" or name not in (self.tools or ()):
             raise Fault("unknown-target", "Select a bound tool.")
         from blockether.vis._extension_bindings import tool_arguments
         from blockether.vis._records import encode
@@ -372,14 +433,12 @@ class Extension:
         if self.package is not None:
             # Keep records, so the session gets objects, as from a loose extension.
             return encode(asyncio.run(self.package.invoke_tool(name, arguments)))
-        # dispatch() calls only when bind() has set the tools.
-        handler, parameters = self.tools[name]  # pyright: ignore[reportOptionalSubscript]
+        handler, parameters = self.functions[name]
         args, kwargs = tool_arguments(name, parameters, arguments)
         return asyncio.run(handler(*args, **kwargs))
 
-    def dispatch(self, request, lane):
-        operation = request["op"]
-        if operation == "hello":
+    def dispatch(self, request: Request, lane: PackageLane | None) -> object:
+        if request["op"] == "hello":
             if (
                 self.ready
                 or request["protocol_version"] != 1
@@ -401,11 +460,11 @@ class Extension:
                     "packages",
                 ],
             }
-        if operation in {"cancel", "stop"}:
+        if request["op"] == "cancel" or request["op"] == "stop":
             return None
         if (
             self.ready
-            and operation == "discover"
+            and request["op"] == "discover"
             and not self.bind_started
             and self.discovered is None
         ):
@@ -414,10 +473,10 @@ class Extension:
                 path, load_module, request.get("source_dir"), name=self.module_name
             )
             return {"declaration": self.discovered.declaration}
-        if self.ready and operation == "bind" and not self.bind_started:
+        if self.ready and request["op"] == "bind" and not self.bind_started:
             self.bind_started = True
             return self.bind(request)
-        if self.tools is not None and operation == "call":
+        if self.tools is not None and request["op"] == "call" and lane is not None:
             with (
                 self.backend.activate(
                     self.owner, request, lane.host_call, lane.wait_call
@@ -425,7 +484,7 @@ class Extension:
                 active_access(
                     self.access_requests,
                     self.owner,
-                    request.get("call"),
+                    request["call"],
                     lane.host_call,
                 ),
             ):
@@ -433,11 +492,13 @@ class Extension:
         raise unsupported()
 
 
-def unsupported():
+def unsupported() -> Fault:
     return Fault("unsupported", "This operation is not available in this worker state.")
 
 
-def invoke_callback(handler, request, host_call):
+def invoke_callback(
+    handler: Handler, request: CallRequest, host_call: HostCall
+) -> AuthorValue:
     """Adapt a declared callback's object payload to the SDK signature."""
     from blockether.vis._records import encode_plain
     from blockether.vis._symbols import _call_arguments
@@ -449,7 +510,7 @@ def invoke_callback(handler, request, host_call):
     active = True
     owner = get_ident()
 
-    def printer(message):
+    def printer(message: object) -> object:
         if not active or get_ident() != owner:
             raise Fault(
                 "inactive-call", "Provider output needs an active sign-in call."
@@ -457,7 +518,11 @@ def invoke_callback(handler, request, host_call):
         return host_call(request["call"], "provider-auth-print", str(message))
 
     if section == "providers":
-        args = [printer] if slot == "auth_fn" else payload["args"]
+        args = [printer]
+        if slot != "auth_fn":
+            given = payload["args"]
+            assert isinstance(given, list)  # The host sends the arguments in a list.
+            args = given
     elif section == "settings":
         fields = {
             "read": ("root",),
@@ -474,21 +539,21 @@ def invoke_callback(handler, request, host_call):
         active = False
 
 
-def encode(value):
+def encode(value: object) -> bytes:
     frame = json.dumps(value, allow_nan=False).encode("utf-8") + b"\n"
     if len(frame) > MAX_FRAME:
         raise Fault("frame-limit", "Reduce the result size.")
     return frame
 
 
-def read_frame(stream):
+def read_frame(stream: BufferedReader) -> Request | Answer | None:
     line = stream.readline(MAX_FRAME + 1)
     if len(line) > MAX_FRAME or not line.endswith(b"\n"):
         return None
     return json.loads(line)
 
 
-def send_cancelled(send, frame_id):
+def send_cancelled(send: Callable[[object], None], frame_id: int) -> None:
     send(
         {
             "id": frame_id,
@@ -497,7 +562,7 @@ def send_cancelled(send, frame_id):
     )
 
 
-def send_unknown_package(send, request):
+def send_unknown_package(send: Callable[[object], None], request: Request) -> None:
     send(
         {
             "id": request["id"],
@@ -506,16 +571,18 @@ def send_unknown_package(send, request):
     )
 
 
-_package_environment = ContextVar("vis_package_environment", default=None)
+_package_environment: ContextVar[dict[str, str | None] | None] = ContextVar(
+    "vis_package_environment", default=None
+)
 
 
-class PackageEnvironment(MutableMapping):
+class PackageEnvironment(MutableMapping[str, str]):
     """Overlay Python environment access without changing the native environment."""
 
-    def __init__(self):
-        self.process = os.environ
+    def __init__(self) -> None:
+        self.process: MutableMapping[str, str] = os.environ
 
-    def __getitem__(self, key):
+    def __getitem__(self, key: str) -> str:
         overlay = _package_environment.get()
         if overlay is None or key not in overlay:
             return self.process[key]
@@ -523,7 +590,7 @@ class PackageEnvironment(MutableMapping):
             raise KeyError(key)
         return value
 
-    def __setitem__(self, key, value):
+    def __setitem__(self, key: str, value: str) -> None:
         overlay = _package_environment.get()
         if overlay is None:
             self.process[key] = value
@@ -532,7 +599,7 @@ class PackageEnvironment(MutableMapping):
                 raise TypeError("Environment names and values must be strings.")
             overlay[key] = value
 
-    def __delitem__(self, key):
+    def __delitem__(self, key: str) -> None:
         overlay = _package_environment.get()
         if overlay is None:
             del self.process[key]
@@ -540,26 +607,28 @@ class PackageEnvironment(MutableMapping):
             self[key]  # Match os.environ: deleting an absent name raises KeyError.
             overlay[key] = None
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[str]:
         overlay = _package_environment.get()
         if overlay is None:
             return iter(self.process)
         values = {**self.process, **overlay}
         return (key for key, value in values.items() if value is not None)
 
-    def __len__(self):
+    def __len__(self) -> int:
         return sum(1 for _ in self)
 
-    def copy(self):
+    def copy(self) -> dict[str, str]:
         return dict(self)
 
-    def __or__(self, other):
-        return self.copy() | other
+    def __or__(self, other: Mapping[str, str]) -> dict[str, str]:
+        return {**self, **other}
 
-    def __ror__(self, other):
-        return other | self.copy()
+    def __ror__(self, other: Mapping[str, str]) -> dict[str, str]:
+        return {**other, **self}
 
-    def __ior__(self, other):
+    def __ior__(
+        self, other: Mapping[str, str] | Iterable[tuple[str, str]]
+    ) -> PackageEnvironment:
         self.update(other)
         return self
 
@@ -567,17 +636,23 @@ class PackageEnvironment(MutableMapping):
 class PackageLane:
     """One extension and its mailbox; only the connection reader admits work."""
 
-    def __init__(self, worker, name, extension, environment):
+    def __init__(
+        self,
+        worker: PackageWorker,
+        name: str | None,
+        extension: Extension,
+        environment: dict[str, str | None] | None,
+    ) -> None:
         self.worker = worker
         self.name = name
         self.environment = environment
         self.extension = extension
-        self.requests = deque()
-        self.active = []
-        self.cancelled = set()
+        self.requests: deque[Request] = deque()
+        self.active: list[CallId] = []
+        self.cancelled: set[CallId] = set()
         Thread(target=self.run, name="vis-extension", daemon=True).start()
 
-    def run(self):
+    def run(self) -> None:
         changed = self.worker.changed
         while True:
             with changed:
@@ -589,7 +664,7 @@ class PackageLane:
                     self.active.append(request["call"])
             self.dispatch(request)
 
-    def dispatch(self, request):
+    def dispatch(self, request: Request) -> None:
         from blockether.vis._backend._runtime_extension_calls import Cancelled
 
         frame_id = request["id"]
@@ -619,7 +694,7 @@ class PackageLane:
                     self.active.pop()
                     self.cancelled.discard(call)
 
-    def check_cancelled(self):
+    def check_cancelled(self) -> None:
         from blockether.vis._backend._runtime_extension_calls import Cancelled
 
         with self.worker.changed:
@@ -628,11 +703,13 @@ class PackageLane:
                     raise Cancelled(call)
 
     @contextmanager
-    def asking(self, call, service, payload):
+    def asking(
+        self, call: CallId, service: str, payload: JSONValue
+    ) -> Iterator[Callable[[bool], Answer | None]]:
         """Send a host call. Give the function that takes its reply, if it is there."""
         worker = self.worker
         frame_id = next(worker.ids)
-        frame = {
+        frame: _types.RuntimeProtocolHostCallRequest = {
             "id": frame_id,
             "op": "host_call",
             "call": call,
@@ -652,7 +729,7 @@ class PackageLane:
             with worker.changed:
                 del worker.replies[frame_id]
 
-    def take(self, frame_id, is_parked):
+    def take(self, frame_id: int, is_parked: bool) -> Answer | None:
         """Return the reply. Without one, a parked lane waits and another gets None."""
         from blockether.vis._backend._runtime_extension_calls import (
             MAX_CALL_DEPTH,
@@ -670,6 +747,7 @@ class PackageLane:
                 # The host admits only causal nested calls while a host call is open.
                 if self.active and self.requests and len(self.active) < MAX_CALL_DEPTH:
                     nested = self.requests.popleft()
+                    assert nested["op"] == "call"
                     self.active.append(nested["call"])
                 elif is_parked:
                     worker.changed.wait()
@@ -678,17 +756,19 @@ class PackageLane:
                     return None
             nested_call(self.dispatch, nested)
 
-    def host_call(self, call, service, payload):
+    def host_call(self, call: CallId, service: str, payload: JSONValue) -> JSONValue:
         """Ask the host and block this thread until it answers."""
         with self.asking(call, service, payload) as take:
             return reply_value(take(True))
 
-    async def wait_call(self, call, service, payload):
+    async def wait_call(
+        self, call: CallId, service: str, payload: JSONValue
+    ) -> JSONValue:
         """Ask the host. The other tasks of the handler run until it answers."""
         loop = asyncio.get_running_loop()
         news = asyncio.Event()
 
-        def wake():
+        def wake() -> None:
             # A handler can leave its loop closed with a task in it.
             with suppress(RuntimeError):
                 loop.call_soon_threadsafe(news.set)
@@ -700,35 +780,38 @@ class PackageLane:
         return reply_value(reply)
 
 
-def reply_value(reply):
-    if error := reply.get("error"):
-        raise Fault(error["code"], error["message"])
-    if "value" in reply:
-        return reply["value"]
+def reply_value(reply: Answer | None) -> JSONValue:
+    if reply is not None:
+        if "error" in reply:
+            raise Fault(reply["error"]["code"], reply["error"]["message"])
+        if "value" in reply:
+            return reply["value"]
     raise Fault("protocol-mismatch", "Expected a reply to the host service call.")
 
 
 class PackageWorker:
     """The lanes of one connection: one extension alone, or one for each package."""
 
-    def __init__(self, send, ids, extension):
+    def __init__(
+        self, send: Callable[[object], None], ids: Iterator[int], extension: Extension
+    ) -> None:
         self.send = send
         self.ids = ids
         self.extension = extension
         self.changed = Condition()
-        self.waiting = set()
-        self.lanes = {}
-        self.replies = {}
+        self.waiting: set[Callable[[], None]] = set()
+        self.lanes: dict[str | None, PackageLane] = {}
+        self.replies: dict[int, Answer | None] = {}
         self.stopped = False
 
-    def announce(self):
+    def announce(self) -> None:
         """Wake each lane. The caller holds `changed`."""
         self.changed.notify_all()
         for wake in self.waiting:
             wake()
 
     @contextmanager
-    def waking(self, wake):
+    def waking(self, wake: Callable[[], None]) -> Iterator[None]:
         with self.changed:
             self.waiting.add(wake)
         try:
@@ -737,12 +820,12 @@ class PackageWorker:
             with self.changed:
                 self.waiting.discard(wake)
 
-    def close(self):
+    def close(self) -> None:
         with self.changed:
             self.stopped = True
             self.announce()
 
-    def open_package(self, name, request):
+    def open_package(self, name: object, request: BindRequest) -> None:
         if not isinstance(name, str) or not 1 <= len(name) <= 128:
             raise Fault("invalid-entry", "Give a package name of 1 to 128 characters.")
         if name in self.lanes:
@@ -759,37 +842,38 @@ class PackageWorker:
             os.environ = PackageEnvironment()  # noqa: B003
         extension = Extension(f"__vis_extension_{len(self.lanes) + 1}__")
         extension.ready = True
-        self.lanes[name] = PackageLane(self, name, extension, environment)
+        overlay: dict[str, str | None] = {**environment}
+        self.lanes[name] = PackageLane(self, name, extension, overlay)
 
-    def lane(self, op, request):
+    def lane(self, request: Request) -> PackageLane | None:
         """The lane of a request. A discovery or a bind opens it."""
         name = request.get("package")
+        op = request["op"]
         if op in {"discover", "bind"} and None not in self.lanes:
             if not self.lanes and "package" not in request:
                 # Without a name, the connection has one extension. It keeps the
                 # native environment.
                 self.lanes[None] = PackageLane(self, None, self.extension, None)
-            elif op == "bind":
+            elif request["op"] == "bind":
                 self.open_package(name, request)
             else:
                 raise unsupported()
         return self.lanes.get(name) if name is None or isinstance(name, str) else None
 
-    def receive(self, request):
+    def receive(self, request: Request | Answer) -> None:
         frame_id = request["id"]
-        op = request.get("op")
-        if op is None:
+        if "op" not in request:
             with self.changed:
                 if frame_id in self.replies:
                     self.replies[frame_id] = request
                     self.announce()
             return
 
-        if op not in {"discover", "bind", "call", "cancel"}:
+        if request["op"] not in {"discover", "bind", "call", "cancel"}:
             raise unsupported()
-        if (lane := self.lane(op, request)) is None:
+        if (lane := self.lane(request)) is None:
             send_unknown_package(self.send, request)
-        elif op == "cancel":
+        elif request["op"] == "cancel":
             call = request["call"]
             with self.changed:
                 self.send({"id": frame_id, "value": None})
@@ -804,7 +888,7 @@ class PackageWorker:
                 self.announce()
 
 
-def serve():
+def serve() -> None:
     sys.path.insert(0, str(Path(__file__).resolve().with_name("sdk")))
     try:
         # Preload the bundled SDK before any package adds import roots.
@@ -817,7 +901,7 @@ def serve():
     reader, writer = control_pipes()
     with reader, writer:
 
-        def send(frame):
+        def send(frame: object) -> None:
             data = encode(frame)
             with send_lock:
                 writer.write(data)
@@ -838,6 +922,8 @@ def serve():
                         or "package" in request
                     ):
                         worker.receive(request)
+                    elif "op" not in request:
+                        raise unsupported()
                     else:
                         send(
                             {"id": frame_id, "value": extension.dispatch(request, None)}
@@ -848,15 +934,15 @@ def serve():
             worker.close()
 
 
-def main():
-    operation = sys.argv[1]
-    if operation == "worker":
+def main() -> None:
+    name = sys.argv[1]
+    if name == "worker":
         serve()
         return
     try:
-        reply = encode(
-            {"ok": True, **package_operation(operation, json.load(sys.stdin))}
-        )
+        if (operation := PACKAGE_OPERATIONS.get(name)) is None:
+            raise Fault("unknown-operation", "Select inspect, files, or prepare.")
+        reply = encode(operation(json.load(sys.stdin)))
     except Exception as error:
         reply = encode({"ok": False, "error": error_reply(error)})
     sys.stdout.buffer.write(reply)

@@ -1,13 +1,35 @@
 """Discover and bind a loose SDK extension inside its package worker."""
 
+from __future__ import annotations
+
 import inspect
 import sys
 from pathlib import Path
 
 from vis_extension_dependencies import Fault
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+    from types import ModuleType
+    from typing import Protocol
 
-def loose_entry(root, entry, entry_file):
+    from blockether.vis import _types_generated as _types
+    from blockether.vis._extension_contract import Callbacks, SettingSpec
+    from blockether.vis._wire import AuthorValue, JSONObject
+    from vis_extension_peer import Extension, Handler
+
+    class LoadModule(Protocol):
+        """Run the file of an extension as a module."""
+
+        def __call__(
+            self, path: Path, display_path: Path | None = None, *, name: str = ...
+        ) -> ModuleType: ...
+
+
+def loose_entry(
+    root: str, entry: object, entry_file: Callable[[str, str], Path]
+) -> Path:
     if (
         not isinstance(entry, str)
         or not 1 <= len(entry) <= 255
@@ -17,7 +39,12 @@ def loose_entry(root, entry, entry_file):
     return entry_file(root, entry)
 
 
-def discover_loose(path, load_module, source_dir=None, name="__vis_extension__"):
+def discover_loose(
+    path: Path,
+    load_module: LoadModule,
+    source_dir: str | None = None,
+    name: str = "__vis_extension__",
+) -> LooseExtension:
     origin = path.parent if source_dir is None else Path(source_dir)
     if not origin.is_absolute() or not origin.is_dir():
         raise Fault(
@@ -51,22 +78,31 @@ def discover_loose(path, load_module, source_dir=None, name="__vis_extension__")
     return LooseExtension(path, source_dir, declaration, handlers, apps)
 
 
-def setting_rows(rows):
+def setting_rows(rows: Sequence[SettingSpec]) -> list[SettingSpec]:
     # The host validates the full declaration before bind. Add the defaults that
     # legacy registrations need without importing an external validator in the jail.
-    from blockether.vis._contracts import rule
+    from blockether.vis._contracts import setting_scopes
     from blockether.vis._declare import _validate_setting_default
 
-    scopes = rule("toggle", "contribution", "properties", "scopes", "default")
-    normalized = []
+    scopes = setting_scopes()
+    normalized: list[SettingSpec] = []
     for row in rows:
         _validate_setting_default(row["type"], row["default"], row.get("choices", ()))
-        normalized.append({"scopes": scopes, **row})
+        full = row.copy()
+        full.setdefault("scopes", scopes)
+        normalized.append(full)
     return normalized
 
 
 class LooseExtension:
-    def __init__(self, path, source_dir, declaration, handlers, apps):
+    def __init__(
+        self,
+        path: Path,
+        source_dir: str | None,
+        declaration: _types.Extension,
+        handlers: Callbacks,
+        apps: Mapping[str, Handler],
+    ) -> None:
         self.path = path
         self.source_dir = source_dir
         self.declaration = declaration
@@ -77,7 +113,7 @@ class LooseExtension:
         }
         self.callbacks = callback_targets(declaration, handlers, apps)
 
-    def bind(self, worker):
+    def bind(self, worker: Extension) -> _types.RuntimeProtocolBindResult:
         from blockether.vis._backend._extension_services import ServiceBackend
 
         worker.owner = self.declaration["name"]
@@ -88,7 +124,7 @@ class LooseExtension:
         worker.callbacks = self.callbacks
         return {"bound": sorted({*self.tools, *self.callbacks})}
 
-    def call(self, target, arguments):
+    def call(self, target: str, arguments: JSONObject) -> AuthorValue:
         from blockether.vis._symbols import _call_arguments, _inert_signature
 
         handler = self.tools[target]
@@ -102,7 +138,11 @@ class LooseExtension:
         return handler(*args, **kwargs)
 
 
-def callback_targets(declaration, handlers, apps):
+def callback_targets(
+    declaration: _types.Extension,
+    handlers: Callbacks,
+    apps: Mapping[str, Handler],
+) -> dict[str, Handler]:
     """Use canonical RPC paths, not the SDK's private registration handles."""
     targets = dict(apps)
     for kind in ("prompt", "activation", "context"):
@@ -122,15 +162,19 @@ def callback_targets(declaration, handlers, apps):
                 targets[f"{kind}/{name}"] = handlers[row["handler"]]
     for row in declaration.get("settings", ()):
         for slot in ("read", "write", "on_change"):
-            if slot in row:
-                targets[f"settings/{row['id']}/{slot}"] = handlers[row[slot]]
+            if (handle := row.get(slot)) is not None:
+                targets[f"settings/{row['id']}/{slot}"] = handlers[handle]
     for row in declaration.get("providers", ()):
-        for slot, handle in row["callbacks"].items():
-            targets[f"providers/{row['id']}/{slot}"] = handlers[handle]
+        for slot, handle in row.get("callbacks", {}).items():
+            targets[f"providers/{row['id']}/{slot}"] = handlers[str(handle)]
     return targets
 
 
-def loose_arguments(target, parameters, arguments):
+def loose_arguments(
+    target: str,
+    parameters: Sequence[inspect.Parameter],
+    arguments: dict[str, AuthorValue],
+) -> tuple[list[AuthorValue], dict[str, AuthorValue]]:
     """Use the registered signature, including positional-only and keyword-only keys."""
     if not isinstance(arguments, dict):
         raise TypeError(f"Tool {target!r}: give an object of arguments")
@@ -140,7 +184,8 @@ def loose_arguments(target, parameters, arguments):
         (arguments.get(p.name, ()) for p in parameters if p.kind is p.VAR_POSITIONAL),
         (),
     )
-    args, kwargs = [], {}
+    args: list[AuthorValue] = []
+    kwargs: dict[str, AuthorValue] = {}
     for p in parameters:
         if p.kind is p.VAR_POSITIONAL:
             args.extend(varargs)

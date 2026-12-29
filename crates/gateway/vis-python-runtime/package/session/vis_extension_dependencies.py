@@ -1,5 +1,7 @@
 """Prepare private dependency artifacts for an installed extension."""
 
+from __future__ import annotations
+
 import csv
 import os
 import platform
@@ -13,6 +15,10 @@ from importlib.util import find_spec
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
+
 MAX_SOURCE = 1024 * 1024
 LOCK = "requirements.lock"
 WHEELS = "wheelhouse"
@@ -25,12 +31,12 @@ LOCK_ROW = re.compile(
 
 
 class Fault(Exception):
-    def __init__(self, code, message):
+    def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
 
 
-def existing(path):
+def existing(path: str | Path) -> Path:
     """Resolve a path that must exist, also in a Windows LPAC jail."""
     path = Path(path)
     try:
@@ -43,7 +49,7 @@ def existing(path):
         return resolved
 
 
-def index_url(file):
+def index_url(file: Path) -> str:
     if file.is_symlink() or not file.is_file():
         raise Fault(
             "invalid-index", f"Use a regular {INDEX} file inside the extension."
@@ -67,7 +73,7 @@ def index_url(file):
     )
 
 
-def dependency_inputs(root):
+def dependency_inputs(root: str | Path) -> tuple[list[str], list[str], str | None]:
     root = existing(root)
     lock = root / LOCK
     wheels = root / WHEELS
@@ -115,7 +121,7 @@ def dependency_inputs(root):
     return sorted(paths), rows, None
 
 
-def dependency_site():
+def dependency_site() -> str:
     """Keep wheels tied to the ABI, OS and architecture that their pip selected."""
     version = sys.version_info
     abi = f"cp{version.major}{version.minor}"
@@ -131,7 +137,7 @@ def dependency_site():
     return f"deps-{abi}-{host}"
 
 
-def prune_records(site, dropped):
+def prune_records(site: Path, dropped: list[str]) -> None:
     """Keep hashes only for what the import artifact ships."""
     removed = {path.removeprefix(site.name + "/") for path in dropped}
     for record in site.glob("*.dist-info/RECORD"):
@@ -154,15 +160,17 @@ def prune_records(site, dropped):
                 csv.writer(stream, lineterminator="\n").writerows(kept)
 
 
-def prepare_dependencies(request):
+def prepare_dependencies(
+    request: _types.RuntimeProtocolPrepareRequest,
+) -> _types.RuntimeProtocolPrepareReply:
     snapshot = existing(request["snapshot"])
     _, rows, index = dependency_inputs(snapshot)
     if not rows:
-        return {"prepared": {}, "artifacts": []}
+        return {"ok": True, "prepared": {}, "artifacts": []}
     site = dependency_site()
     target = existing(request["out_dir"]) / site
     cache = existing(request["cache_dir"])
-    dropped = []
+    dropped: list[str] = []
     with tempfile.TemporaryDirectory(dir=cache) as work:
         # Do not read user configuration, inherited index settings or a shared cache.
         environment = {
@@ -257,13 +265,17 @@ def prepare_dependencies(request):
                 "wheel-install",
                 "Supply compatible wheels with the hashes in requirements.lock.",
             ) from error
-    result = {"prepared": {"site": site}, "artifacts": [site]}
+    result: _types.RuntimeProtocolPrepareReply = {
+        "ok": True,
+        "prepared": {"site": site},
+        "artifacts": [site],
+    }
     if dropped:
         result["dropped_files"] = sorted(dropped)
     return result
 
 
-def activate_dependencies(request):
+def activate_dependencies(request: _types.RuntimeProtocolBindRequest) -> None:
     prepared = request.get("prepared", {})
     root = existing(request["package_dir"])
     if prepared == {} and not (root / LOCK).exists():
