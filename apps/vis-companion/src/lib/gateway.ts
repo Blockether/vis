@@ -6798,9 +6798,8 @@ export class GatewayClient {
   /**
    * The correlation id each session's last submission from THIS client carried.
    *
-   * A session is shared, so the gateway refuses a tid-less cancel that cannot name
-   * the turn it means (409 `:not-owner`): `cancel-current` proves ownership with
-   * the very `idempotency_key` the submit sent, and nothing else.
+   * A session is shared. With this key, `cancel-current` stops only the turn that this
+   * client started: another running turn gives a 409 `:not-owner`.
    */
   private readonly submissionKeys = new Map<string, string>();
 
@@ -7141,9 +7140,9 @@ export class GatewayClient {
   }
 
   /**
-   * Stop the turn we submitted here without knowing its id yet (Stop pressed before
-   * `turn.started` landed). It names itself with the submission's correlation id;
-   * without one the gateway would have to guess, and refuses.
+   * Stop the running turn without its id: Stop pressed before `turn.started` landed.
+   * The correlation id of the submission names the turn. Without one, as after a reload,
+   * the gateway stops the turn that runs.
    */
   cancelCurrentTurn(sid: string): Promise<TurnCancel> {
     return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/cancel-current`, {

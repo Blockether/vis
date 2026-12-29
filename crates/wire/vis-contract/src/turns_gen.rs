@@ -214,10 +214,12 @@ impl AttachmentPreview {
 }
 
 /// `gateway.json` `/$defs/turn_cancel_current`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CancelCurrent {
-    pub idempotency_key: String,
+    /// The key of the submission that started the turn. With one, the gateway stops no other turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
 }
 
 /// The speed of Codex, before `service_tier` of the request. True is fast.

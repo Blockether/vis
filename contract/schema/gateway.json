@@ -4830,8 +4830,8 @@
           },
           "request_schema": "turn_cancel_current",
           "tag": "mutation",
-          "summary": "Cancel the current turn by request key",
-          "description": "Request cancellation of the running turn by its submission `idempotency_key`. A key that does not own the active turn returns 409. To stop a subagent, cancel its leader’s turn.",
+          "summary": "Cancel the running turn",
+          "description": "Request cancellation of the turn that runs now. With an `idempotency_key`, only the submission with this key can lose its turn: another running turn returns 409. To stop a subagent, cancel its leader’s turn.",
           "section": "Turns"
         }
       },
@@ -11300,12 +11300,10 @@
       "additionalProperties": false,
       "properties": {
         "idempotency_key": {
-          "type": "string"
+          "type": "string",
+          "description": "The key of the submission that started the turn. With one, the gateway stops no other turn."
         }
-      },
-      "required": [
-        "idempotency_key"
-      ]
+      }
     },
     "session_fork": {
       "type": "object",

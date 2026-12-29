@@ -968,8 +968,13 @@ impl SessionQueue {
         })
     }
 
-    /// Mark a stop for the current turn if the submit key owns that turn.
-    pub fn cancel_current(&mut self, owner: &str, now: u64) -> Result<Cancellation, QueueError> {
+    /// Mark a stop for the running turn. An `owner` stops only the turn that its submit key
+    /// started.
+    pub fn cancel_current(
+        &mut self,
+        owner: Option<&str>,
+        now: u64,
+    ) -> Result<Cancellation, QueueError> {
         let Some(id) = self.running().map(str::to_owned) else {
             return Ok(Cancellation {
                 http_status: 200,
@@ -978,12 +983,11 @@ impl SessionQueue {
                 events: Vec::new(),
             });
         };
-        if self
+        let key = self
             .turns
             .get(&id)
-            .and_then(|turn| turn.presentation.idempotency_key.as_deref())
-            != Some(owner)
-        {
+            .and_then(|turn| turn.presentation.idempotency_key.as_deref());
+        if owner.is_some() && owner != key {
             return Err(QueueError::NotOwner);
         }
         self.cancel_turn(&id, now)

@@ -368,7 +368,7 @@ class Session(Entity[_Record]):
 
     @operation("Session.cancel", kind="method")
     def cancel(self, *, idempotency_key: str | None = None) -> TurnCancel:
-        """Cancel the active work in this session."""
+        """Stop the turn that runs now. With a key, stop only the turn of that submission."""
         ...
 
     @operation("Session.turn", kind="method")

@@ -140,7 +140,7 @@ Agent requests return HTTP 403.
 | List the files that the agent attached | `Attachment.list(...)` | `client.routes.get_session_artifacts(session_id)` |
 | Download one file | `attachment.read()`, `Attachment.get(...)` | `client.routes.get_session_iteration_attachments(session_id, iteration_id, index)` |
 | Cancel a turn | `turn.cancel()` | `client.routes.post_session_turn_cancel(session_id, turn_id)` |
-| Cancel the running turn without its ID | No typed call | `client.routes.post_session_cancel_current(session_id, body=...)` |
+| Cancel the running turn without its ID | `session.cancel()` | `client.routes.post_session_cancel_current(session_id, body={})` |
 | Start the oldest queued message | No typed call | `client.routes.post_session_drain_queue(session_id)` |
 | Resume a paused queue | No typed call | `client.routes.post_session_resume_queue(session_id)` |
 | Search sessions | `Session.list(search, ...)` | `client.routes.get_sessions_search(query=...)` |
@@ -591,7 +591,7 @@ Omit `status="queued"` for all turns and full content. Editing or removing a mes
 | Edit the request | `client.routes.patch_session_turn(session_id, turn_id, body={"request": "New text"})` |
 | Remove a queued message | `client.routes.delete_session_turn(session_id, turn_id)` |
 | Cancel a turn | `turn.cancel()` or `client.routes.post_session_turn_cancel(session_id, turn_id)` |
-| Cancel the running turn without its ID | `client.routes.post_session_cancel_current(session_id, body={"idempotency_key": key})`. Reuse the key from the message that started it. |
+| Cancel the running turn without its ID | `session.cancel()`, or `session.cancel(idempotency_key=key)` with the key of the message that started it. The second one stops no other turn. |
 | Resume after failure and start the next message | `client.routes.post_session_resume_queue(session_id)` |
 | Start the oldest message while idle | `client.routes.post_session_drain_queue(session_id)` |
 
@@ -883,7 +883,8 @@ View.get(view_id, session=session).action({"action": "interrupt", "note": "Stop 
 | Method | Result |
 |---|---|
 | `Session.read`, `Session.update` | New handle with current or updated fields. |
-| `Session.goal`, `Session.cancel` | Start a goal or cancel active work. |
+| `Session.goal` | Start a goal. |
+| `Session.cancel` | Stop the turn that runs now, whoever started it. With `idempotency_key=...`, stop only the turn of that message: while another turn runs, the call raises `GatewayError` with status 409. |
 | `Session.control_goal`, `Session.goals` | [Pause or clear the goal, or list the goals](project-instructions-api.md#pause-resume-or-clear-a-goal). |
 | `Session.turns`, `Session.history` | List turns or read the history index with text handles. |
 | `Session.fork`, `Session.delete` | Copy through a saved turn or delete the session. |

@@ -2350,7 +2350,7 @@ impl NativeTurns {
                         return Ok(Response::json(200, &TurnCancel::no_running_turn()));
                     }
                     Operation::CancelActiveChild => queue.cancel_turn(&actual, now),
-                    Operation::CancelCurrent(key) => queue.cancel_current(key, now),
+                    Operation::CancelCurrent(key) => queue.cancel_current(key.as_deref(), now),
                     _ => queue.cancel_turn(&tid, now),
                 };
                 let result = match result {

@@ -687,7 +687,8 @@ export interface RouterEdit {
 }
 
 export interface TurnCancelCurrent {
-  idempotency_key: string;
+  /** The key of the submission that started the turn. */
+  idempotency_key?: string;
 }
 
 export interface SessionFork {

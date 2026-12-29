@@ -297,7 +297,7 @@ fn dispatch_checks_automation_and_resume_before_command_and_template() {
 #[test]
 fn cancel_handler_has_distinct_refusal_and_accepted_wire_forms() {
     let mut queue = SessionQueue::new("s".into());
-    let absent = queue.cancel_current("key", 100).unwrap();
+    let absent = queue.cancel_current(Some("key"), 100).unwrap();
     assert_eq!(absent.http_status, 200);
     assert_schema("gateway", "turn_cancel_refusal", &json!(absent.response));
     let submit = |id: &str| queue::Admission {
@@ -314,19 +314,40 @@ fn cancel_handler_has_distinct_refusal_and_accepted_wire_forms() {
     queue.submit(submit("r")).unwrap();
     queue.submit(submit("q")).unwrap();
     assert_eq!(
-        queue.cancel_current("other", 100),
+        queue.cancel_current(Some("other"), 100),
         Err(queue::QueueError::NotOwner)
     );
     let refused = queue.cancel_turn("q", 100).unwrap();
     assert_schema("gateway", "turn_cancel_refusal", &json!(refused.response));
-    let accepted = queue.cancel_current("r", 100).unwrap();
+    let accepted = queue.cancel_current(Some("r"), 100).unwrap();
     assert_eq!(accepted.http_status, 202);
     assert_eq!(queue.get("r").unwrap().cancelling_at, Some(100));
-    queue.cancel_current("r", 101).unwrap();
+    queue.cancel_current(None, 101).unwrap();
     assert_eq!(queue.get("r").unwrap().cancelling_at, Some(100));
     assert_eq!(accepted.turn_to_signal.as_deref(), Some("r"));
     assert_schema("gateway", "turn_cancel_success", &json!(accepted.response));
     assert_eq!(json!(accepted.events[0])["reason"], "cancelled");
+}
+
+#[test]
+fn a_cancel_without_a_key_stops_the_turn_that_runs() {
+    let mut queue = SessionQueue::new("s".into());
+    assert_eq!(queue.cancel_current(None, 100).unwrap().http_status, 200);
+    let turn = queue::Admission {
+        turn_id: "r".into(),
+        now: 42,
+        previews: Default::default(),
+        input: Submission::try_from(TurnRequest {
+            request: Nullable::Value("Hello".into()),
+            idempotency_key: Some("of another client".into()),
+            ..TurnRequest::default()
+        })
+        .unwrap(),
+    };
+    queue.submit(turn).unwrap();
+    let stopped = queue.cancel_current(None, 100).unwrap();
+    assert_eq!(stopped.http_status, 202);
+    assert_eq!(stopped.turn_to_signal.as_deref(), Some("r"));
 }
 
 #[test]

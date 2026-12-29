@@ -1502,6 +1502,18 @@ describe('GatewayClient turn cancellation', () => {
     expect(cancel?.body).toMatchObject({ idempotency_key: key });
   });
 
+  // Regression: after a reload, Stop showed "idempotency_key is missing.".
+  it('cancels the running turn when it submitted none', async () => {
+    const gateway = mockGateway({ cancelCurrentTurn: { turn_id: 'turn-1' } });
+    const { GatewayClient } = await import('./gateway');
+
+    await new GatewayClient(conn).cancelCurrentTurn('session-1');
+
+    expect(gateway.calls).toEqual([
+      expect.objectContaining({ route: 'cancelCurrentTurn', params: { sid: 'session-1' }, body: {} }),
+    ]);
+  });
+
   // Regression #299: non-loopback HTTP has getRandomValues but no randomUUID.
   it('submits and cancels turns over non-secure HTTP', async () => {
     vi.stubGlobal('crypto', {

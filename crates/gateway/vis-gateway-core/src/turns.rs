@@ -25,8 +25,8 @@ pub enum Operation {
     Submit(Box<Submission>),
     Get,
     Cancel,
-    /// Cancel the running turn that this idempotency key started.
-    CancelCurrent(String),
+    /// Cancel the running turn. With an idempotency key, only the turn that it started.
+    CancelCurrent(Option<String>),
     /// Cancel a child after the team controller checks its parent.
     CancelActiveChild,
     Edit(Box<QueueEdit>),
