@@ -91,7 +91,7 @@ impl Peer {
     }
 
     fn ask(&mut self, eval: &Value, id: u64) {
-        self.send(json!({"id":id,"op":"invoke","eval":eval,"revision":1,"tool":"session.ask_form","args":{
+        self.send(json!({"id":id,"op":"invoke","eval":eval,"revision":1,"tool":"ask_form","args":{
             "request":{"title":"Transport question","nodes":[{"id":"answer","type":"plaintext","label":"Answer"}],"timeout_ms":100}
         }}));
     }
@@ -110,7 +110,9 @@ fn peer_process() {
     peer.send(json!({"id":config["id"],"value":{}}));
     let eval = peer.recv("eval")["id"].clone();
     peer.ask(&eval, 1);
-    peer.send(json!({"id":2,"op":"invoke","eval":eval,"revision":1,"tool":"session.show","args":{"path":"fast"}}));
+    peer.send(
+        json!({"id":2,"op":"invoke","eval":eval,"revision":1,"tool":"show","args":{"path":"fast"}}),
+    );
     assert_eq!(peer.frame(), json!({"id":2,"value":"fast"}));
     peer.send(json!({"id":3,"op":"invoke","eval":eval,"revision":1,"tool":"unknown","args":{}}));
     let denial = peer.frame();

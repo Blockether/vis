@@ -525,7 +525,10 @@ async fn a_stop_in_a_block_keeps_its_output_so_far() {
             out.unfinished,
             Some(vis_contract::calls::Unfinished::Interrupted)
         );
-        assert_eq!(out.stdout.as_deref().map(str::trim), Some("half done"));
+        assert_eq!(
+            out.stdout.as_deref().map(str::trim),
+            Some("half done\n\n[Output incomplete.]")
+        );
         assert_eq!(out.error, None);
     }))
     .await;

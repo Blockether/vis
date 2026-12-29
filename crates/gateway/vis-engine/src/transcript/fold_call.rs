@@ -79,10 +79,7 @@ pub(super) fn call(s: &str) -> Option<&str> {
         .and_then(|s| s.trim_start().strip_prefix('('));
     let s = trivia(printed.unwrap_or(s)).strip_prefix("await")?;
     let s = s.strip_prefix(char::is_whitespace)?.trim_start();
-    let s = s
-        .strip_prefix("session.")
-        .unwrap_or(s)
-        .strip_prefix("fold_session")?;
+    let s = s.strip_prefix("fold_session")?;
     let mut s = s.trim_start().strip_prefix('(')?;
     loop {
         s = trivia(s);

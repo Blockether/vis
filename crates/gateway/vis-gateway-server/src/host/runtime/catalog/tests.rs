@@ -11,7 +11,7 @@ fn named(args: Value) -> Arguments {
 }
 
 #[test]
-fn configure_uses_the_same_declarations_as_legacy() {
+fn a_built_in_tool_has_the_name_that_a_model_writes() {
     let rows = crate::host::runtime::bindings::with_session_services(vec![], true);
     let catalog = Catalog::new(rows.clone()).unwrap();
     let frame = json!({"id":7,"op":"configure","revision":3,"context":vis_testkit::load_fixture("session-context"),"tools":catalog.tools()});
@@ -21,36 +21,29 @@ fn configure_uses_the_same_declarations_as_legacy() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|row| row["id"] == "session.ask_form")
+        .find(|row| row["id"] == "ask_form")
         .unwrap();
-    assert_eq!(ask["path"], json!(["session", "ask_form"]));
+    assert_eq!(ask["path"], json!(["ask_form"]));
+    assert_eq!(ask["is_built_in"], json!(true));
     assert_eq!(
         ask["params"],
         json!([{"name":"request","kind":"positional_or_keyword","required":true}])
     );
     assert!(
         catalog
-            .admit("session.ask_form", named(json!({"request":{}})))
+            .admit("ask_form", named(json!({"request":{}})))
             .is_ok()
     );
-    assert!(
-        catalog
-            .admit("session.ask_form", Arguments::default())
-            .is_err()
-    );
+    assert!(catalog.admit("ask_form", Arguments::default()).is_err());
     assert!(
         catalog
             .admit(
-                "session.ask_form",
+                "ask_form",
                 named(json!({"request":{},"session_id":"smuggled"}))
             )
             .is_err()
     );
-    assert!(
-        catalog
-            .admit("session.grep", named(json!({"query":"foo"})))
-            .is_ok()
-    );
+    assert!(catalog.admit("grep", named(json!({"query":"foo"}))).is_ok());
     assert!(catalog.admit("unknown", Arguments::default()).is_err());
 }
 
@@ -58,9 +51,7 @@ fn configure_uses_the_same_declarations_as_legacy() {
 fn a_refused_admit_names_the_argument_and_the_ones_it_takes() {
     let catalog = Catalog::new(crate::host::runtime::bindings::session_services(true)).unwrap();
     let message = |args: Value| {
-        let error = catalog
-            .admit("session.task_operation", named(args))
-            .unwrap_err();
+        let error = catalog.admit("task.operation", named(args)).unwrap_err();
         let envelope = error.envelope();
         envelope["error"]["message"]
             .as_str()
@@ -79,7 +70,7 @@ fn a_refused_admit_names_the_argument_and_the_ones_it_takes() {
     assert!(
         catalog
             .admit(
-                "session.task_operation",
+                "task.operation",
                 named(json!({"handle":{"id":"a18","token":"t"},"operation":"snapshot"}))
             )
             .is_ok()
@@ -100,7 +91,7 @@ fn a_call_has_the_same_arguments_by_place_by_name_and_mixed() {
         vec![handle, json!("snapshot")].into(),
         mixed,
     ] {
-        let bound = catalog.admit("session.task_operation", args).unwrap();
+        let bound = catalog.admit("task.operation", args).unwrap();
         assert_eq!(json!(bound), whole);
     }
 }

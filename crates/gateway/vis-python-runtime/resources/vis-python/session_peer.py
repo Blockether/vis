@@ -266,7 +266,7 @@ def validate(frame, limits):
             return
         require(type(frame["tools"]) is list)
         for tool in frame["tools"]:
-            shape(tool, {"id", "path", "params"}, {"doc"})
+            shape(tool, {"id", "path", "params", "is_built_in"}, {"doc"})
             string(tool["id"], 128)
             require(
                 type(tool["path"]) is list
@@ -693,11 +693,9 @@ class Peer:
         try:
             raw = invoke_args(args, limits)
         except (ValueError, TypeError, RecursionError) as error:
-            raise Fault(
-                "invalid-args", f"{tool.removeprefix('session.')}: {error}."
-            ) from error
+            raise Fault("invalid-args", f"{tool}: {error}.") from error
         call = Call(active.loop, tool)
-        if tool == "session.fold_session" and caller is not None:
+        if tool == "fold_session" and caller is not None:
             installed = self.injected.get("fold_session")
             if (
                 installed is not None
@@ -1022,9 +1020,9 @@ class Peer:
             if shell
             else None,
         )
-        reader = "session.read_text" in ids
+        reader = "read_text" in ids
         bindings.history.install(
-            (lambda args: self.invoke(self.revision, "session.read_text", args))
+            (lambda args: self.invoke(self.revision, "read_text", args))
             if reader
             else None
         )

@@ -1,7 +1,7 @@
 use super::*;
 use tokio::sync::Notify;
 use vis_guest::runtime::services::{
-    Answer as Said, Error, SessionCall,
+    Answer as Said, Error, SHELL, SHELL_WAIT, SessionCall,
     shell::{Ask, Settled, ShellAnswer},
 };
 
@@ -261,7 +261,7 @@ async fn a_removal_waits_for_a_callback_reply() {
         Invoke {
             ticket: TICKET,
             id: 1,
-            tool: "session.show".into(),
+            tool: "show".into(),
             args: arguments(json!({"path":"fast"})),
             fold_span: None,
         },
@@ -351,7 +351,7 @@ async fn steering_returns_pending_shells_without_cancelling_or_restarting_them()
         let bridge = worker(&gw, Arc::new(PendingShell), Arc::new(AtomicBool::new(true)));
         let (tx, mut rx) = mpsc::unbounded_channel();
         let args = json!({"handles":[{"id":"p1", "token":"own"}],"timeout":30,"steerable":true});
-        send(&bridge, &tx, 1, "session.shell_wait", args.clone());
+        send(&bridge, &tx, 1, SHELL_WAIT, args.clone());
         loop {
             match event(&mut rx).await {
                 Event::Park(1, true) => break,
@@ -371,7 +371,7 @@ async fn steering_returns_pending_shells_without_cancelling_or_restarting_them()
         let mut strict = args;
         strict.as_object_mut().unwrap().remove("steerable");
         strict["timeout"] = json!(0.08);
-        send(&bridge, &tx, 2, "session.shell_wait", strict);
+        send(&bridge, &tx, 2, SHELL_WAIT, strict);
         assert_eq!(
             finish(&mut rx).await.1.unwrap(),
             json!({"done":[],"pending":[0],"finished":[]})
@@ -420,7 +420,7 @@ async fn only_a_stop_ends_the_shell_that_the_block_awaits() {
             .map(|id| json!({"id":id,"token":"own"}))
             .collect();
         let args = json!({"handles":handles,"timeout":600,"steerable":true});
-        send(&bridge, &tx, id, "session.shell_wait", args);
+        send(&bridge, &tx, id, SHELL_WAIT, args);
     };
 
     let settled = async || {
@@ -549,7 +549,7 @@ async fn attachment_chunks_fit_the_wire_and_read_the_file_once() {
                 &bridge,
                 &tx,
                 id,
-                "session.read_attachment",
+                "read_attachment",
                 json!({"target":target}),
             );
             let result = finish(&mut rx).await.1.unwrap();
@@ -568,7 +568,7 @@ async fn attachment_chunks_fit_the_wire_and_read_the_file_once() {
             &bridge,
             &tx,
             10,
-            "session.read_attachment",
+            "read_attachment",
             json!({"target":target}),
         );
         assert!(finish(&mut rx).await.1.is_err());
@@ -592,9 +592,9 @@ async fn fake_peer_replies_out_of_order_and_rechecks_lost_grants() {
             active.clone(),
         );
         let (tx, mut rx) = mpsc::unbounded_channel();
-        send(&bridge, &tx, 1, "session.show", json!(["slow"]));
+        send(&bridge, &tx, 1, "show", json!(["slow"]));
         assert_eq!(running.recv().await.as_deref(), Some("slow"));
-        send(&bridge, &tx, 2, "session.show", json!({"path":"fast"}));
+        send(&bridge, &tx, 2, "show", json!({"path":"fast"}));
         let (id, result) = finish(&mut rx).await;
         assert_eq!((id, result.unwrap()), (2, json!("fast")));
         assert_eq!(running.recv().await.as_deref(), Some("fast"));
@@ -602,7 +602,7 @@ async fn fake_peer_replies_out_of_order_and_rechecks_lost_grants() {
         release.send(()).unwrap();
         let (id, result) = finish(&mut rx).await;
         assert_eq!((id, result.unwrap_err().status), (1, 409));
-        send(&bridge, &tx, 3, "session.show", json!({"path":"third"}));
+        send(&bridge, &tx, 3, "show", json!({"path":"third"}));
         let (id, result) = finish(&mut rx).await;
         assert_eq!((id, result.unwrap_err().status), (3, 409));
         assert!(running.try_recv().is_err());
@@ -634,13 +634,13 @@ async fn replacing_eval_scope_does_not_adopt_an_in_flight_result() {
         };
         install("first");
         let (tx, mut rx) = mpsc::unbounded_channel();
-        send(&bridge, &tx, 1, "session.show", json!({"path":"slow"}));
+        send(&bridge, &tx, 1, "show", json!({"path":"slow"}));
         assert_eq!(running.recv().await.as_deref(), Some("slow"));
         install("second");
         release.send(()).unwrap();
         let (id, result) = finish(&mut rx).await;
         assert_eq!((id, result.unwrap_err().status), (1, 409));
-        send(&bridge, &tx, 2, "session.show", json!({"path":"fast"}));
+        send(&bridge, &tx, 2, "show", json!({"path":"fast"}));
         assert_eq!(finish(&mut rx).await.1.unwrap(), json!("fast"));
     }
     .await;
@@ -696,7 +696,7 @@ async fn native_mutations_follow_arrival_order_without_blocking_independent_read
             &bridge,
             &tx,
             1,
-            "session.edit",
+            "edit",
             json!({"path":"slow","old":"a","new":"b"}),
         );
         assert_eq!(running.recv().await.as_deref(), Some("slow"));
@@ -704,24 +704,24 @@ async fn native_mutations_follow_arrival_order_without_blocking_independent_read
             &bridge,
             &tx,
             2,
-            "session.edit",
+            "edit",
             json!({"path":"second","old":"b","new":"c"}),
         );
         send(
             &bridge,
             &tx,
             3,
-            "session.edit",
+            "edit",
             json!({"path":"third","old":"c","new":"d"}),
         );
-        send(&bridge, &tx, 4, "session.show", json!({"path":"read"}));
+        send(&bridge, &tx, 4, "show", json!({"path":"read"}));
         assert_eq!(finish(&mut rx).await.0, 4);
         assert_eq!(running.try_recv().unwrap(), "read");
         send(
             &bridge,
             &tx,
             5,
-            "session.shell",
+            SHELL,
             json!({"options":{"command":"shell"}}),
         );
         assert_eq!(finish(&mut rx).await.0, 5);
@@ -748,7 +748,7 @@ async fn full_admission_does_not_open_wait_credit() {
     };
     let (tx, mut rx) = mpsc::unbounded_channel();
     for id in 1..=IN_FLIGHT as u64 + 1 {
-        send(&bridge, &tx, id, "session.ask_form", json!({"request":{}}));
+        send(&bridge, &tx, id, "ask_form", json!({"request":{}}));
     }
     let Event::End(id, result) = event(&mut rx).await else {
         panic!("a queue is not an external wait")
@@ -770,9 +770,9 @@ async fn steering_returns_the_open_app_without_consuming_events() {
         let (started, _) = mpsc::unbounded_channel();
         let bridge = worker(&gw, Arc::new(Echo { release: SyncMutex::new(held), started }), Arc::new(AtomicBool::new(true)));
         let (tx, mut rx) = mpsc::unbounded_channel();
-        send(&bridge, &tx, 1, "session.app_open", json!({"view":{"title":"Watcher","placement":"attachment","nodes":[{"id":"label","type":"heading","text":"Hello"}]}}));
+        send(&bridge, &tx, 1, "app.open", json!({"view":{"title":"Watcher","placement":"attachment","nodes":[{"id":"label","type":"heading","text":"Hello"}]}}));
         let opened = finish(&mut rx).await.1.unwrap();
-        send(&bridge, &tx, 2, "session.app_operation", json!({"view_id":opened["view_id"],"operation":"watch","options":{"after_seq":opened["view"]["seq"]}}));
+        send(&bridge, &tx, 2, "app.operation", json!({"view_id":opened["view_id"],"operation":"watch","options":{"after_seq":opened["view"]["seq"]}}));
         assert!(matches!(event(&mut rx).await, Event::Park(2,true)));
         turn.0.notify_one();
         assert!(matches!(event(&mut rx).await, Event::Park(2,false)));
@@ -790,22 +790,22 @@ async fn apps_are_generation_owned_and_media_uses_the_view_port() {
         let (started, _) = mpsc::unbounded_channel();
         let bridge = worker(&gw, Arc::new(Echo { release: SyncMutex::new(held), started }), Arc::new(AtomicBool::new(true)));
         let (tx, mut rx) = mpsc::unbounded_channel();
-        send(&bridge, &tx, 1, "session.app_open", json!({"view":{"title":"A session app","placement":"attachment","nodes":[{"id":"label","type":"heading","text":"Hello"}]}}));
+        send(&bridge, &tx, 1, "app.open", json!({"view":{"title":"A session app","placement":"attachment","nodes":[{"id":"label","type":"heading","text":"Hello"}]}}));
         let opened = finish(&mut rx).await.1.unwrap();
         let id = opened["view_id"].as_str().unwrap();
         let read = json!({"view_id":id,"operation":"events"});
         assert_eq!(gw.views().guest_app_operation(&gw, ("session", "activation"), "other", read.clone(), &|_| {}, &|| Ok(())).await.unwrap_err().status, 404);
-        send(&bridge, &tx, 2, "session.app_operation", read);
+        send(&bridge, &tx, 2, "app.operation", read);
         let events = finish(&mut rx).await.1.unwrap();
         assert_eq!(events["events"], json!([]));
         assert_eq!(events["is_open"], true);
 
         let body = json!({"url":"https://example.com/image.png", "kind":"image"});
-        send(&bridge, &tx, 3, "session.view_media", json!({"operation":"media","request":body}));
+        send(&bridge, &tx, 3, "view.media", json!({"operation":"media","request":body}));
         let media = crate::host::extensions::media::Request::read(&body);
         let fields = crate::host::extensions::media::fields("media", media).unwrap();
         assert_eq!(finish(&mut rx).await.1.unwrap(), json!({"fields":fields}));
-        send(&bridge, &tx, 4, "session.view_media", json!({"operation":"media","request":{"url":"https://example.com/image.png","path":"foo"}}));
+        send(&bridge, &tx, 4, "view.media", json!({"operation":"media","request":{"url":"https://example.com/image.png","path":"foo"}}));
         assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 400);
     }.await;
 }
@@ -855,7 +855,7 @@ async fn a_revoked_callback_cannot_close_a_view_after_loading_it() {
         store.gate.replace(Some(gate));
         let (tx, mut rx) = mpsc::unbounded_channel();
         let close = json!({"view_id":id,"operation":"close","options":{"ending":{"model_result":"Done."}}});
-        send(&bridge, &tx, 1, "session.app_operation", close.clone());
+        send(&bridge, &tx, 1, "app.operation", close.clone());
         tokio::time::timeout(Duration::from_secs(2), store.entered.notified()).await.unwrap();
         active.store(false, Ordering::SeqCst);
         release.send(()).unwrap();
@@ -877,11 +877,11 @@ async fn real_input_credits_park_and_closes_on_interrupt() {
         let bridge = worker(&gw, Arc::new(Echo { release: SyncMutex::new(held), started }), Arc::new(AtomicBool::new(true)));
         let (tx, mut rx) = mpsc::unbounded_channel();
         let request = json!({"request":{"title":"A private question", "nodes":[{"id":"answer","type":"plaintext","label":"Answer"}], "timeout_ms":100}});
-        send(&bridge, &tx, 1, "session.ask_form", json!({"request":{"title":false}}));
+        send(&bridge, &tx, 1, "ask_form", json!({"request":{"title":false}}));
         let Event::Park(1, false) = event(&mut rx).await else { panic!("invalid input opened park credit") };
         assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 400);
         assert!(views.1.lock().is_empty());
-        send(&bridge, &tx, 2, "session.ask_form", request.clone());
+        send(&bridge, &tx, 2, "ask_form", request.clone());
         let Event::Park(2, true) = event(&mut rx).await else { panic!("the opened form did not start a wait") };
         assert_eq!(views.1.lock().len(), 1);
         tokio::task::yield_now().await;
@@ -892,7 +892,7 @@ async fn real_input_credits_park_and_closes_on_interrupt() {
         // The form of the help page opens as written.
         let help = vis_guest::runtime::services::ASK_FORM_DOC.lines().find_map(|line| line.strip_prefix("request: ")).unwrap();
         let example: Value = serde_json::from_str(help).unwrap();
-        send(&bridge, &tx, 3, "session.ask_form", json!({"request":example}));
+        send(&bridge, &tx, 3, "ask_form", json!({"request":example}));
         assert!(matches!(event(&mut rx).await, Event::Park(3, true)));
         drop(bridge);
         tokio::time::timeout(Duration::from_secs(3), async {

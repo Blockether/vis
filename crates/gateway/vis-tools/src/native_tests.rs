@@ -18,7 +18,7 @@ use std::{
 };
 use vis_contract::shell::{ShellResult, ShellStatus};
 use vis_gateway_core::ports::BoxFuture;
-use vis_guest::runtime::services::files::WalkOptions;
+use vis_guest::runtime::services::{self, files::WalkOptions};
 use vis_testkit::{assert_schema, heap};
 
 struct Scratch(PathBuf);
@@ -42,7 +42,7 @@ impl Drop for Scratch {
     }
 }
 impl Policy for Scratch {
-    fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
+    fn admit(&self, _: &Caller) -> Result<(), Error> {
         Ok(())
     }
     fn path(&self, _: &Caller, _: Access, requested: &str) -> Result<PathGrant, Error> {
@@ -109,7 +109,7 @@ fn native_files_detect_edit_races_and_never_follow_links() {
     let edit = call(
         &mut tools,
         &client,
-        "session.edit",
+        "edit",
         json!(["old", "beta", "result"]),
         Value::Null,
     );
@@ -143,20 +143,14 @@ fn file_tools_shorten_home_headers_without_changing_content_or_paths() {
     assert!(result.contains("\nlocal.txt  (1)"), "{result}");
     assert!(result.contains(line.trim_end()), "{result}");
 
-    let shown = call(
-        &mut tools,
-        &client,
-        "session.show",
-        json!([file]),
-        Value::Null,
-    );
+    let shown = call(&mut tools, &client, "show", json!([file]), Value::Null);
     let shown = shown.as_str().unwrap();
     assert!(shown.starts_with("~/other/file.txt  "), "{shown}");
     assert!(shown.contains(line.trim_end()), "{shown}");
 
     let mut ls = |options| {
         let request = json!([sibling, options]);
-        call(&mut tools, &client, "session.ls", request, Value::Null)
+        call(&mut tools, &client, "ls", request, Value::Null)
     };
     let listed = ls(json!({}));
     assert!(
@@ -196,7 +190,7 @@ fn show_reads_a_large_file_into_one_block() {
     let id = Ids::default();
     let files = NativeFiles::new(&root, &id);
     let tools = Tools::new(&files, &root, &id);
-    let request = asked("session.show", json!(["large.txt"]), Value::Null);
+    let request = asked("show", json!(["large.txt"]), Value::Null);
     let (answer, used) = heap::used(|| tools.call(&caller("native"), request));
     let answer = json!(answer.unwrap());
     let shown = answer.as_str().unwrap();
@@ -307,7 +301,7 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     assert_eq!(updates[1].1, home);
 }
 
-const OPERATION: &str = "session.shell_operation";
+const OPERATION: &str = services::SHELL_OPERATION;
 
 /// Act on a task by its id.
 fn by_id(tools: &mut Tools<'_>, owner: &Caller, operation: &str, options: Value) -> Value {
@@ -317,7 +311,7 @@ fn by_id(tools: &mut Tools<'_>, owner: &Caller, operation: &str, options: Value)
 
 /// The text of a search.
 fn grep(tools: &mut Tools<'_>, client: &Caller, spec: Value) -> String {
-    let text = call(tools, client, "session.grep", json!([]), spec);
+    let text = call(tools, client, "grep", json!([]), spec);
     text.as_str().unwrap().to_owned()
 }
 
@@ -757,7 +751,7 @@ fn the_index_follows_new_files_and_tool_writes() {
     call(
         &mut tools,
         &caller("native"),
-        "session.edit",
+        "edit",
         json!([
             repo.join("main.rs").to_str().unwrap(),
             "fn main",
@@ -813,7 +807,7 @@ fn opened_files_rank_first_in_the_file_index() {
         call(
             &mut tools,
             &caller("native"),
-            "session.show",
+            "show",
             json!([repo.join(target).to_str().unwrap()]),
             Value::Null,
         );
@@ -884,11 +878,11 @@ fn process_argv_is_literal_and_identical_starts_are_independent() {
     let a = call(
         &mut tools,
         &owner,
-        "session.shell",
+        services::SHELL,
         json!([]),
         start.clone(),
     );
-    let b = call(&mut tools, &owner, "session.shell", json!([]), start);
+    let b = call(&mut tools, &owner, services::SHELL, json!([]), start);
     assert_ne!(a["id"], b["id"]);
     for task in [a, b] {
         operate(&mut tools, &owner, &task, "cancel", json!({}));

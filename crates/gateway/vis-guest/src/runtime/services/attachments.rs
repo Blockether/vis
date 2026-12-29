@@ -333,7 +333,7 @@ struct Row {
 }
 
 /// A whole number, also as another JSON type that means one.
-fn version(verb: &str, value: &Value) -> Result<Option<i64>, Error> {
+fn version(name: &str, value: &Value) -> Result<Option<i64>, Error> {
     let version = match value {
         Value::Null => return Ok(None),
         Value::Bool(flag) => Some(i64::from(*flag)),
@@ -362,7 +362,7 @@ fn version(verb: &str, value: &Value) -> Result<Option<i64>, Error> {
         };
         Error::file(
             kind,
-            format!("{verb}: version must be an integer, got {value}"),
+            format!("{name}: version must be an integer, got {value}"),
         )
     })
 }
@@ -388,7 +388,7 @@ impl Target {
         };
         Ok(Self {
             name: name.unwrap_or_default(),
-            version: self::version(service.verb(), &version)?,
+            version: self::version(service.name(), &version)?,
         })
     }
 }

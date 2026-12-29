@@ -260,7 +260,7 @@ mod tests {
     }
 
     impl Policy for Scratch {
-        fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
+        fn admit(&self, _: &Caller) -> Result<(), Error> {
             Ok(())
         }
 

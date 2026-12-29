@@ -164,11 +164,8 @@ def summary(value, tool, own=None):
 
 
 def name(tool):
-    """The renderer name of a tool ID: its last dotted segment, past `session.`."""
-    tool = tool.lower()
-    if tool.startswith("session."):
-        tool = tool[len("session.") :]
-    return tool.rsplit(".", 1)[-1]
+    """The renderer name of a tool ID: its last dotted segment."""
+    return tool.lower().rsplit(".", 1)[-1]
 
 
 def render(tool, value, own=None):
@@ -244,7 +241,7 @@ def result(tool, value):
         value, (dict, list)
     ):
         return value
-    if not tool.startswith("session.") and language_result(tool, value):
+    if language_result(tool, value):
         fields = value.copy()
         # language_result() accepts only a dict.
         display = fields.pop("text")  # pyright: ignore[reportArgumentType]
@@ -747,7 +744,7 @@ def wrapped_rows(rows, tool, item_tool):
 def outcome_row(row):
     if not isinstance(row, dict):
         return row
-    result = Printed(row, "session.task_operation")
+    result = Printed(row, "task.operation")
     for field in ("value", "snapshot"):
         if is_agent(row.get(field)):
             result[field] = Printed(row[field], "agent_result")
@@ -756,7 +753,7 @@ def outcome_row(row):
 
 def wrap_result(tool, value):
     # A list comprehension keeps the rows but discards the outer list's renderer.
-    if tool == "session.task_operation":
+    if tool == "task.operation":
         return outcome_row(value)
     if tool in ("council.run", "council.members") and isinstance(value, list):
         return wrapped_rows(
@@ -765,7 +762,7 @@ def wrap_result(tool, value):
     if isinstance(value, list):
         return Rows(value, tool)
     result = Printed(value, tool)
-    if tool == "session.task_wait" and isinstance(value.get("outcomes"), list):
+    if tool == "task.wait" and isinstance(value.get("outcomes"), list):
         result["outcomes"] = Rows(
             [outcome_row(row) for row in value["outcomes"]], "outcome_rows"
         )
@@ -1034,12 +1031,13 @@ def mcp_prompt(value):
 OPS = {"mcp/call": mcp_call, "mcp/prompt": mcp_prompt}
 
 
-DETAILS = {"session.task_operation": "task_detail", "agent_result": "agent_detail"}
+DETAILS = {"task.operation": "task_detail", "agent_result": "agent_detail"}
 
 
 # Match full IDs so unrelated tools called run, read or get keep their own output.
 EXACT = {
-    "session.task_operation": lambda row: task_line(None, row),
+    "task.operation": lambda row: task_line(None, row),
+    "task.wait": waited,
     "task_detail": lambda row: task_line(None, row, detailed=True),
     "agent_result": agent_summary,
     "agent_detail": lambda row: agent_summary(row, detailed=True),
@@ -1081,7 +1079,6 @@ RENDERERS = {
     "members": members,
     "record": records,
     "publish": published,
-    "task_wait": waited,
     "list_attachments": stored,
     "attachments": stored,
     "get_attachment": one_attachment,

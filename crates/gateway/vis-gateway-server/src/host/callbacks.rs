@@ -9,7 +9,7 @@ mod tasks;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    sync::{Arc, Weak},
+    sync::{Arc, LazyLock, Weak},
     time::Duration,
 };
 
@@ -40,7 +40,7 @@ use vis_guest::{
 };
 
 const GOAL: &str = "update_goal";
-const PACKAGE_FOLD: &str = "session.fold_session";
+const PACKAGE_FOLD: &str = "fold_session";
 const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.run",
@@ -134,6 +134,7 @@ fn secret_bindings() -> Vec<ToolBinding> {
             .find(|(call, _, _)| *call == tool)
             .map_or("", |(_, _, summary)| *summary)
             .into(),
+        is_built_in: false,
     };
     vec![
         binding(LIST_SECRETS, vec![]),
@@ -177,20 +178,30 @@ pub(super) fn same_binding(left: &str, right: &str) -> bool {
     flat(left).eq(flat(right))
 }
 
+/// Each name that the gateway binds. No other tool can have one of them, or be inside one.
+static OWN: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let calls = SECRET_CALLS.iter().chain(CALLS).map(|(call, _, _)| *call);
+    let calls = calls.chain([GOAL, PACKAGE_FOLD, history::TOOL, history::TEXT_TOOL]);
+    let services = super::runtime::bindings::with_session_services(Vec::new(), true);
+    let services = services
+        .into_iter()
+        .chain(super::runtime::bindings::session_services(true));
+    calls
+        .map(str::to_owned)
+        .chain(services.map(|binding| binding.tool))
+        .collect()
+});
+
 pub(super) fn reserved(name: &str) -> bool {
-    [
-        GOAL,
-        history::TOOL,
-        history::TEXT_TOOL,
-        PACKAGE_FOLD,
-        services::SESSION_ASK_FORM,
-    ]
-    .iter()
-    .chain(SECRET_CALLS.iter().map(|(call, _, _)| call))
-    .chain(CALLS.iter().map(|(call, _, _)| call))
-    .any(|call| same_binding(name, call))
-        || name.starts_with("session.")
-        || name.starts_with("session/")
+    let path = |name: &str| name.replace('-', "_").replace('/', ".");
+    let within = |inner: &str, outer: &str| {
+        inner
+            .strip_prefix(outer)
+            .is_some_and(|rest| rest.starts_with('.'))
+    };
+    let asked = path(name);
+    OWN.iter()
+        .any(|own| same_binding(own, name) || within(&asked, own) || within(own, &asked))
 }
 
 #[derive(Default)]
@@ -252,6 +263,7 @@ impl McpTool {
             tool: self.id.clone(),
             parameters: self.params.clone(),
             summary: format!("{}\n\n{}", self.summary, self.detail),
+            is_built_in: false,
         }
     }
 
@@ -327,6 +339,7 @@ impl Bindings {
                     tool,
                     parameters: symbol.contract.parameters,
                     summary: symbol.doc.unwrap_or_default(),
+                    is_built_in: false,
                 });
             }
         }
@@ -391,6 +404,7 @@ impl Bindings {
                     tool: name.into(),
                     parameters,
                     summary: summary.into(),
+                    is_built_in: name == PACKAGE_FOLD,
                 }
             })
             .chain(secret_bindings())

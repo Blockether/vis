@@ -405,10 +405,10 @@ fn exercise_pair(resources: Option<&Path>, shared_project: bool) {
         policy.revoke_after.set(Some(0));
         for name in [
             "shell",
-            "session.shell",
-            "session.shell_operation",
-            "session.shell_wait",
-            "session.task_operation",
+            vis_guest::runtime::services::SHELL,
+            vis_guest::runtime::services::SHELL_OPERATION,
+            vis_guest::runtime::services::SHELL_WAIT,
+            "task.operation",
             "session.pool",
             "council",
             "extension",

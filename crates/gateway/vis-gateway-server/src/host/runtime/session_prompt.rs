@@ -6,10 +6,6 @@ use vis_guest::runtime::PromptSections;
 pub(super) fn sections(catalog: &Catalog) -> PromptSections {
     let mut capabilities = String::new();
     for (id, doc) in catalog.documented() {
-        // The runtime documents its bindings for private gateway services.
-        if id.starts_with("session.") {
-            continue;
-        }
         let first = doc.lines().next().unwrap_or_default();
         let bytes = capabilities
             .len()
@@ -33,16 +29,19 @@ pub(super) fn sections(catalog: &Catalog) -> PromptSections {
 
 #[cfg(test)]
 #[test]
-fn live_catalog_keeps_domain_tools_and_hides_internal_service_ids() {
-    use vis_guest::runtime::services::binding;
+fn the_live_catalog_leaves_out_the_built_in_tools() {
+    use vis_guest::runtime::{ToolBinding, services::binding};
     let catalog = Catalog::new([
-        binding("session.show", &["path"], &[], "Read a file."),
-        binding("council.run", &["tasks"], &[], "Start tasks."),
+        binding("show", &["path"], &[], "Read a file."),
+        ToolBinding {
+            is_built_in: false,
+            ..binding("council.run", &["tasks"], &[], "Start tasks.")
+        },
     ])
     .unwrap();
     let body = sections(&catalog).capabilities;
     assert!(body.contains("council.run"));
-    assert!(!body.contains("session."));
+    assert!(!body.contains("show"));
 }
 
 #[cfg(test)]
@@ -65,7 +64,7 @@ fn first_system_message_teaches_bound_verbs_before_worker_start() {
         let body = &sections.first().unwrap().content;
         assert!(body.contains("Use the runtime."));
         for binding in super::bindings::with_session_services(Vec::new(), false) {
-            let verb = binding.tool.strip_prefix("session.").unwrap();
+            let verb = binding.tool;
             let prefix = format!("- `{verb}`: ");
             assert_eq!(body.matches(&prefix).count(), 1, "{verb}: {body}");
         }

@@ -111,6 +111,7 @@ fn size(tools: &[McpTool]) -> usize {
             id: tool.id.clone(),
             path: tool.id.split('.').map(str::to_owned).collect(),
             params: tool.params.clone(),
+            is_built_in: false,
             doc: Some(format!("{}\n\n{}", tool.summary, tool.detail)),
         };
         // One byte is the comma to the next row.

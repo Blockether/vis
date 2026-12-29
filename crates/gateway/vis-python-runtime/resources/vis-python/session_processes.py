@@ -14,11 +14,6 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     from typing import Any
 
-SHELL, WAIT, OPERATION = (
-    "session.shell",
-    "session.shell_wait",
-    "session.shell_operation",
-)
 WAIT_STEP = 600
 PIPE_CHUNK = 64 * 1024
 TEXT_CHUNK = 256 * 1024
@@ -27,7 +22,9 @@ TEXT_HEAD, TEXT_TAIL = 4_000_000, 12_000_000
 DEFAULT_WAIT = 10
 _DEFAULT: "Any" = object()
 _native_run = subprocess.run
-SHELL_NAME = "powershell" if os.name == "nt" else "bash"
+# The name that the model calls, and the two calls that its methods make.
+SHELL = "powershell" if os.name == "nt" else "bash"
+WAIT, OPERATION = f"{SHELL}_wait", f"{SHELL}_operation"
 SERVICES = {SHELL, WAIT, OPERATION}
 OFF = (
     "vis sandbox: shell commands are off in this session, so subprocess, "

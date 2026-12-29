@@ -4,10 +4,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use vis_contract::foreign;
 use vis_gateway_core::ApiError;
-use vis_guest::runtime::{Object, services::SESSION_ASK_FORM};
+use vis_guest::runtime::{Object, services::ASK_FORM};
 
 pub(super) fn claims(name: &str) -> bool {
-    name == SESSION_ASK_FORM
+    name == ASK_FORM
 }
 
 /// The form that the block asks to show. The host sets where it goes.

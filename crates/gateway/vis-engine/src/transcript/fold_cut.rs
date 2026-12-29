@@ -81,7 +81,6 @@ fn lisp(code: &str, span: &Range<usize>) -> Option<String> {
             .strip_suffix(')')
     });
     let form = printed.unwrap_or(form);
-    let form = form.strip_prefix("session/").unwrap_or(form);
     let arguments = form.strip_prefix("fold-session")?;
     let gist = span.start.checked_sub(at)?;
     let gist_end = span.end.checked_sub(at)?;
@@ -198,7 +197,7 @@ mod tests {
                 "work()",
             ),
             (
-                "await session.fold_session(\n  't1',\n  gist='Łódź; ok',\n); more()",
+                "await fold_session(\n  't1',\n  gist='Łódź; ok',\n); more()",
                 "more()",
             ),
             ("await fold_session('t1', 'Łódź; ok');\nmore()", "more()"),
@@ -221,7 +220,7 @@ mod tests {
                 "(work)\n(more)",
             ),
             (
-                "(work \\( \"(\") ; (\n(session/fold-session [\"t1\"] \"Łódź; ok\") (more)",
+                "(work \\( \"(\") ; (\n(fold-session [\"t1\"] \"Łódź; ok\") (more)",
                 "(work \\( \"(\") ; (\n(more)",
             ),
             ("(println (fold-session \"t1\" \"Łódź; ok\"))", ""),

@@ -344,9 +344,10 @@
                 "minItems": 1
               },
               "params": {"type": "array", "items": {"$ref": "#/$defs/param"}},
+              "is_built_in": {"type": "boolean", "description": "The gateway answers this call itself. A runtime can wait for the answer in place."},
               "doc": {"type": "string", "minLength": 0, "maxLength": 65536, "x-vis-max-bytes": 65536}
             },
-            "required": ["id", "path", "params"]
+            "required": ["id", "path", "params", "is_built_in"]
           }
         }
       },
@@ -456,7 +457,7 @@
         },
         "fold_span": {
           "$ref": "#/$defs/span",
-          "description": "Only for session.fold_session. The peer verified this exact direct call in the current eval. The range in the original eval source contains only the verbatim gist inside its quotes. Omit for helpers, variables, computed values, repairs or uncertain attribution."
+          "description": "Only for fold_session. The peer verified this exact direct call in the current eval. The range in the original eval source contains only the verbatim gist inside its quotes. Omit for helpers, variables, computed values, repairs or uncertain attribution."
         }
       },
       "required": ["id", "op", "eval", "revision", "tool"],

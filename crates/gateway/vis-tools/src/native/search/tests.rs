@@ -34,7 +34,7 @@ impl Project {
         let search =
             NativeSearch::new(self.0.clone(), self, &files, &TestClock).with_global_excludes(None);
         let mut tools = Tools::new(&files, self, &ids).with_search(&search, &TestClock);
-        let service = "session.grep";
+        let service = "grep";
         let text = call(&mut tools, &caller("search"), service, json!([]), spec);
         text.as_str().unwrap().to_owned()
     }
@@ -47,7 +47,7 @@ impl Drop for Project {
 }
 
 impl Policy for Project {
-    fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
+    fn admit(&self, _: &Caller) -> Result<(), Error> {
         Ok(())
     }
     fn path(&self, _: &Caller, _: Access, requested: &str) -> Result<PathGrant, Error> {

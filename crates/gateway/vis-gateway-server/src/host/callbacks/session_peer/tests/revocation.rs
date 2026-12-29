@@ -48,7 +48,7 @@ async fn replay(trace: Trace, cancel: bool) {
         match step {
             Step::Queue => {
                 assert_eq!(scope.get(TICKET).is_ok(), expected == Outcome::Allow);
-                send(&bridge, &tx, 1, "session.show", json!({"path":"slow"}));
+                send(&bridge, &tx, 1, "show", json!({"path":"slow"}));
             }
             Step::Dispatch if expected == Outcome::Allow => {
                 flag = Some(running.recv().await.unwrap());

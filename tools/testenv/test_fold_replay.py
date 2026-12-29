@@ -103,7 +103,7 @@ class FoldReplayTest(unittest.TestCase):
             f'async def save():\n    return await fold_session("t1/i1", "{gist}")\n'
             'class Client:\n    async def fold_session(self, key, text):\n'
             '        return len(text)\nsession = Client()',
-            f'print(await save())\nprint(await session.fold_session("t1/i1", "{gist}"))',
+            f'print(await save())\nprint(await fold_session("t1/i1", "{gist}"))',
         ]
         with gateway(scripted=False, chat=script(requests, blocks)) as client:
             sid = client.prompt("Keep the method intact.")["session_id"]
@@ -157,7 +157,7 @@ class FoldReplayTest(unittest.TestCase):
         else:
             self.assertEqual(tool, "py3")
             example = package["session"].get("presentation", {}).get("fold_call", "")
-            fold = "fold_session" if "await fold_session(" in example else "session.fold_session"
+            fold = "fold_session" if "await fold_session(" in example else "fold_session"
             duplicate = f'print(await {fold}("t1/i11", "{repeat}"))'
             detail = "Gdańsk; 'ok'\n# line two"
             note = 'second "check"'

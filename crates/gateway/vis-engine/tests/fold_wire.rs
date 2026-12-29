@@ -54,7 +54,7 @@ fn a_mixed_fold_leaves_the_replayed_call_and_its_result_says_so() {
         ),
         (
             "py3",
-            "await session.fold_session('t1/i1', 'Łódź checked')\nmore()",
+            "await fold_session('t1/i1', 'Łódź checked')\nmore()",
             "more()",
         ),
         (
@@ -64,7 +64,7 @@ fn a_mixed_fold_leaves_the_replayed_call_and_its_result_says_so() {
         ),
         (
             "py3",
-            r#"work(); print(await session.fold_session("t1/i1", """Łódź checked""")); more()"#,
+            r#"work(); print(await fold_session("t1/i1", """Łódź checked""")); more()"#,
             "work(); more()",
         ),
         (

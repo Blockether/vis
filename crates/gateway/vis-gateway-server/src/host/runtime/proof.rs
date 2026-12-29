@@ -561,7 +561,12 @@ async fn restored_session_loads_providers_from_its_new_root() {
         testing::{CountedIds, InlineSpawner, ManualClock},
     };
     let path = |name| PathBuf::from(env::var_os(name).expect("Set the session proof paths"));
-    let temp = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
+    let temp = Scratch(
+        env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(NativeRandom.uuid().unwrap()),
+    );
     let home = temp.0.join("state");
     let project = temp.0.join("project");
     let package = installed_package(&path("VIS_TEST_SESSION_PACKAGE"), &home);

@@ -184,9 +184,9 @@ class HistoryTest(unittest.TestCase):
         self.assertTrue(asyncio.run(m[0].source.read()).endswith("END"))
 
     def test_read_text_has_no_public_name(self):
-        tool = {"id": "session.read_text", "params": [], "doc": ""}
+        tool = {"id": "read_text", "params": [], "doc": ""}
         catalog = session_bindings.prepare([tool])
-        self.assertIn("session.read_text", catalog.ids)
+        self.assertIn("read_text", catalog.ids)
         self.assertEqual(session_bindings.build(catalog, 1, None, {}), {})
 
 

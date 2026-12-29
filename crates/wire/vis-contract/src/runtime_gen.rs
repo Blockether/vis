@@ -180,6 +180,8 @@ pub struct SessionTool {
     /// Bounds: `minItems` 1.
     pub path: Vec<String>,
     pub params: Vec<ToolParameter>,
+    /// The gateway answers this call itself. A runtime can wait for the answer in place.
+    pub is_built_in: bool,
     /// Bounds: `minLength` 0, `maxLength` 65536.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub doc: Option<String>,
@@ -188,11 +190,17 @@ pub struct SessionTool {
 impl SessionTool {
     /// The required fields. Each other field is absent.
     #[must_use]
-    pub const fn new(id: String, path: Vec<String>, params: Vec<ToolParameter>) -> Self {
+    pub const fn new(
+        id: String,
+        path: Vec<String>,
+        params: Vec<ToolParameter>,
+        is_built_in: bool,
+    ) -> Self {
         Self {
             id,
             path,
             params,
+            is_built_in,
             doc: None,
         }
     }

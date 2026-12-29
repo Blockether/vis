@@ -188,6 +188,8 @@ pub struct ToolBinding {
     pub tool: String,
     pub parameters: Vec<ToolParameter>,
     pub summary: String,
+    /// The gateway answers this call itself, not an extension or an MCP server.
+    pub is_built_in: bool,
 }
 
 /// A block to run.

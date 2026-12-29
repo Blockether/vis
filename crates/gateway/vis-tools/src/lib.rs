@@ -84,7 +84,8 @@ pub struct PathGrant {
 }
 
 pub trait Policy {
-    fn tool(&self, caller: &Caller, name: &str) -> Result<(), Error>;
+    /// Refuse a caller that is not of this session.
+    fn admit(&self, caller: &Caller) -> Result<(), Error>;
     fn path(&self, caller: &Caller, access: Access, requested: &str) -> Result<PathGrant, Error>;
 }
 
@@ -255,16 +256,13 @@ impl<'a> Tools<'a> {
         let answer = match call {
             Ok(call) => self
                 .policy
-                .tool(caller, call.service().verb())
+                .admit(caller)
                 .and_then(|()| self.run(caller, call)),
-            Err(refused) => self
-                .policy
-                .tool(caller, refused.service.verb())
-                .and_then(|()| {
-                    let subject = refused.subject.unwrap_or_default();
-                    self.report(caller, refused.service, subject, Err(&refused.error));
-                    Err(refused.error)
-                }),
+            Err(refused) => self.policy.admit(caller).and_then(|()| {
+                let subject = refused.subject.unwrap_or_default();
+                self.report(caller, refused.service, subject, Err(&refused.error));
+                Err(refused.error)
+            }),
         };
         answer.map_err(|error| home::with_tilde(error, self.display_home))
     }

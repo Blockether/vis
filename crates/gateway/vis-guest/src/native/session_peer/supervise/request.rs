@@ -152,7 +152,12 @@ mod tests {
             version: 1,
         };
         let context = json!({"cwd":"/work"});
-        let tools = [SessionTool::new("a.b".into(), vec!["a".into()], Vec::new())];
+        let tools = [SessionTool::new(
+            "a.b".into(),
+            vec!["a".into()],
+            Vec::new(),
+            false,
+        )];
         let requests = [
             (
                 Request::Hello {
@@ -171,7 +176,7 @@ mod tests {
                     tools: Some(&tools),
                 },
                 json!({"id":7,"op":"configure","revision":2,"context":context,
-                    "tools":[{"id":"a.b","path":["a"],"params":[]}]}),
+                    "tools":[{"id":"a.b","path":["a"],"params":[],"is_built_in":false}]}),
             ),
             (
                 Request::Configure {

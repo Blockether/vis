@@ -108,12 +108,12 @@ fn a_session_door_answers_a_wrong_call_with_its_error() {
     let mut error =
         |door: &str, args| told(&refused(&mut tools, &session, door, args, Value::Null));
     assert_eq!(
-        error("session.attach", json!([{"base64":"!"}])),
+        error("attach", json!([{"base64":"!"}])),
         json!({"kind":"ValueError","message":"attach: invalid base64."})
     );
     for verb in ["get_attachment", "read_attachment", "show_attachment"] {
         assert_eq!(
-            error(&format!("session.{verb}"), json!(["a", [1]])),
+            error(verb, json!(["a", [1]])),
             json!({"kind":"TypeError","message":format!("{verb}: version must be an integer, got [1]")})
         );
     }
@@ -130,14 +130,14 @@ fn attachment_fixture_validates_normalization_and_readers() {
     let session = caller("attach");
     let options = json!({"filename":"totals.csv","label":"Totals"});
     let request = json!([held(b"a,b\n1,2\n"), options]);
-    let result = call(&mut tools, &session, "session.attach", request, Value::Null);
+    let result = call(&mut tools, &session, "attach", request, Value::Null);
     assert_file(&result["value"], &expected(0)["value"]);
     for (i, options) in [
         (3, json!({"filename":"n.bin","media_type":5})),
         (5, json!({"filename":"n.txt","name":"m.txt"})),
     ] {
         let request = json!([held(b"x\n"), options]);
-        let error = refused(&mut tools, &session, "session.attach", request, Value::Null);
+        let error = refused(&mut tools, &session, "attach", request, Value::Null);
         assert_eq!(
             told(&error),
             json!({"kind":expected(i)["error"],"message":expected(i)["message"]})
@@ -147,19 +147,19 @@ fn attachment_fixture_validates_normalization_and_readers() {
     let mut ask = |service: &str, places| call(&mut tools, &fresh, service, places, Value::Null);
     for bytes in [b"one\n".as_slice(), b"two!\n"] {
         let request = json!([held(bytes), {"filename":"n.txt"}]);
-        ask("session.attach", request);
+        ask("attach", request);
     }
     for (i, v) in [(10, 1), (11, -2)] {
-        let row = ask("session.get_attachment", json!(["n.txt", v]));
+        let row = ask("get_attachment", json!(["n.txt", v]));
         assert_file(&row, &expected(i)["value"]);
     }
-    let read = ask("session.read_attachment", json!(["n.txt", -2]));
+    let read = ask("read_attachment", json!(["n.txt", -2]));
     let bytes = STANDARD.decode(read.as_str().unwrap()).unwrap();
     assert_eq!(
         json!({"text":String::from_utf8(bytes).unwrap()}),
         expected(19)["value"]
     );
-    let listed = ask("session.list_attachments", json!([]));
+    let listed = ask("list_attachments", json!([]));
     let rows = listed
         .as_array()
         .unwrap()
@@ -167,7 +167,7 @@ fn attachment_fixture_validates_normalization_and_readers() {
         .map(|r| json!([r["filename"], r["version"], r["size"]]))
         .collect::<Vec<_>>();
     assert_eq!(json!({"rows":rows}), expected(23)["value"]);
-    let show = "session.show_attachment";
+    let show = "show_attachment";
     let error = refused(&mut tools, &fresh, show, json!(["n.txt"]), Value::Null);
     assert_eq!(error.message, expected(21)["message"].as_str().unwrap());
 }
@@ -181,7 +181,7 @@ fn attach_takes_each_keyword_once_under_any_spelling() {
     let mut attach = |options: Value| {
         let request = json!([held(b"x"), options]);
         let (tools, session) = (&mut tools, caller("spelled"));
-        match tools.call(&session, asked("session.attach", request, Value::Null)) {
+        match tools.call(&session, asked("attach", request, Value::Null)) {
             Ok(answer) => (json!(answer)["value"]["filename"].take(), Value::Null),
             Err(error) => (Value::Null, json!(error.message)),
         }
@@ -217,15 +217,15 @@ fn a_model_only_table_stays_private_and_can_be_read() {
     let bytes = b"a,b\n1,2\n";
     let options =
         json!({"filename":"private.csv","audience":"model","media_type":"Text/CSV; charset=utf-8"});
-    let captured = ask("session.attach", json!([held(bytes), options]));
+    let captured = ask("attach", json!([held(bytes), options]));
     assert!(captured["__vis_print__"].is_null());
     assert_eq!(captured["value"]["audience"], "model");
-    let row = ask("session.get_attachment", json!(["private.csv"]));
+    let row = ask("get_attachment", json!(["private.csv"]));
     assert_eq!(row["media_type"], "Text/CSV; charset=utf-8");
     assert_eq!(row["is_pending"], true);
     assert_eq!(row["audience"], "model");
     assert!(row.get("media-type").is_none());
-    let result = ask("session.read_attachment", json!(["private.csv"]));
+    let result = ask("read_attachment", json!(["private.csv"]));
     assert_eq!(STANDARD.decode(result.as_str().unwrap()).unwrap(), bytes);
 }
 
@@ -238,13 +238,7 @@ fn visualize_stores_user_only_versions_through_the_attachment_door() {
     let owner = caller("visualize");
     for version in 1..=2 {
         let html = format!("<p>Próba {version}</p>");
-        let reply = call(
-            &mut tools,
-            &owner,
-            "session.visualize",
-            json!([html]),
-            Value::Null,
-        );
+        let reply = call(&mut tools, &owner, "visualize", json!([html]), Value::Null);
         let row = &reply["value"];
         assert_eq!(row["filename"], "preview.visualize.html");
         assert_eq!(row["audience"], "user");

@@ -10,10 +10,14 @@ use vis_contract::{
     runtime::FileErrorKind,
     shell::{LaunchOp, ShellRange, ShellResult, ShellStage, ShellStatus, ShellStream, ShellText},
 };
-use vis_guest::runtime::services::shell::{
-    Ask, ByteRange, EnvValue, HandleOperation, Input, Launch, ListRange, ListedShell, ListedStatus,
-    LostShell, LostStage, LostStatus, STREAM_CHUNK, Settled, ShellAnswer, ShellHandle,
-    ShellOperation, ShellState, ShellTask, Snapshot, Stream, StreamBytes, bad_offset,
+use vis_guest::runtime::services::{
+    self,
+    shell::{
+        Ask, ByteRange, EnvValue, HandleOperation, Input, Launch, ListRange, ListedShell,
+        ListedStatus, LostShell, LostStage, LostStatus, STREAM_CHUNK, Settled, ShellAnswer,
+        ShellHandle, ShellOperation, ShellState, ShellTask, Snapshot, Stream, StreamBytes,
+        bad_offset,
+    },
 };
 
 pub(crate) mod context;
@@ -443,7 +447,7 @@ fn stage(
 
 fn title(task: &Task) -> String {
     let command = command_label(&task.request.command, 72);
-    format!("{}({})", powershell::VERB, Value::from(command))
+    format!("{}({})", services::SHELL, Value::from(command))
 }
 
 fn wall_and_processes<'a>(

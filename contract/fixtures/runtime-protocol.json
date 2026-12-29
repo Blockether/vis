@@ -106,19 +106,6 @@
         "error": {"code": "not_bound", "message": "No tool matches the target.", "data": {"target": "echo"}}
       }
     },
-    "Look up shared help by public name": {
-      "definition": "host_call_request",
-      "value": {
-        "id": 27,
-        "op": "host_call",
-        "call": "block-8",
-        "service": "session.doc",
-        "payload": {
-          "target": "example/show",
-          "facts": {"names": ["example/show"], "service_names": {"session.show": "example/show"}}
-        }
-      }
-    },
     "Report a typed host fault": {
       "definition": "error",
       "value": {"id": 28, "error": {"code": "ValueError", "message": "Give a positive limit."}}
@@ -132,11 +119,6 @@
     },
     "Discover only a file name": {"definition": "discover_request", "rule": "pattern", "value": {"id": 2, "op": "discover", "package_dir": "/snapshot/example", "entry": "../extension.ex"}},
     "Refuse a frame above twenty MiB": {"definition": "worker_frame_bytes", "rule": "maximum", "value": 20971521},
-    "A discovery public name must be text": {
-      "definition": "host_call_request",
-      "rule": "type",
-      "value": {"id": 27, "op": "host_call", "call": "block-8", "service": "session.apropos", "payload": {"facts": {"service_names": {"session.show": 1}}, "pattern": "show"}}
-    },
     "Inspect requires a declaration": {
       "definition": "inspect_request",
       "rule": "required",

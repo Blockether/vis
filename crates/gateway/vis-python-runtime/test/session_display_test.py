@@ -408,7 +408,7 @@ class PrintedTest(unittest.TestCase):
 
     def test_flat_text_does_not_change_other_tools(self):
         cases = [
-            ("session.check", {"language": "python"}),
+            ("show", {"language": "python"}),
             ("extension.show", {"language": "python"}),
             ("extension.check", {"status": "ready"}),
             ("extension.workspace", {"packages": []}),
@@ -475,7 +475,7 @@ class PrintedTest(unittest.TestCase):
     def test_other_tools_answer_their_value_untouched(self):
         value = {"path": "src/a.py", "is_clean": True}
         self.assertIs(value, session_bindings.result("py.repl_status", value))
-        self.assertIs(value, session_bindings.result("session.show", value))
+        self.assertIs(value, session_bindings.result("show", value))
         rows = ["not", "a", "map"]
         self.assertIs(rows, session_display.result("py.run_tests", rows))
         headless = {"passed": "many"}
@@ -676,7 +676,7 @@ class ToolSummaryTest(unittest.TestCase):
             "pending": [1],
             "outcomes": [{"state": "done", "value": agent}],
         }
-        wait = session_bindings.result("session.task_wait", raw)
+        wait = session_bindings.result("task.wait", raw)
         row = wait["outcomes"][0]
         self.assertIn("✓ A1 · First line…", str(wait))
         self.assertIn("#1 running", str(wait))
@@ -694,13 +694,13 @@ class ToolSummaryTest(unittest.TestCase):
 
     def test_task_operations_preserve_failure_and_snapshot(self):
         result = session_bindings.result
-        self.assertIs(result("session.task_operation", True), True)
+        self.assertIs(result("task.operation", True), True)
         bad = result(
-            "session.task_operation", {"state": "failed", "error": {"message": "boom"}}
+            "task.operation", {"state": "failed", "error": {"message": "boom"}}
         )
         self.assertIn("failed · boom", str(bad))
         live = result(
-            "session.task_operation",
+            "task.operation",
             {
                 "state": "running",
                 "snapshot": {"id": "a4", "status": "running", "title": "Review"},
@@ -753,12 +753,12 @@ class ToolSummaryTest(unittest.TestCase):
         }
         self.assertEqual(
             ["2 done · 1 running", "#0 done · 42", "#1 failed · boom", "#2 running"],
-            repr(session_bindings.result("session.task_wait", value)).splitlines(),
+            repr(session_bindings.result("task.wait", value)).splitlines(),
         )
 
     def test_reused_catalog_keeps_aliases_and_facts_local_to_each_revision(self):
         tool = {"id": "echo", "path": ["demo", "echo"], "params": []}
-        doc = {"id": "session.doc", "path": ["session", "doc"], "params": []}
+        doc = {"id": "doc", "path": ["doc"], "params": []}
         catalog = session_bindings.prepare([tool, doc])
         calls = []
 
@@ -791,8 +791,8 @@ class ToolSummaryTest(unittest.TestCase):
             return {"name": name, "kind": kind, "required": required}
 
         tool = {
-            "id": "session.task_wait",
-            "path": ["session", "task_wait"],
+            "id": "task.wait",
+            "path": ["task", "wait"],
             "params": [param("handles"), param("mode"), param("timeout", False)],
         }
         calls = []
@@ -802,7 +802,7 @@ class ToolSummaryTest(unittest.TestCase):
         kids = [{"id": "a1", "token": "x"}, {"id": "a2", "token": "y"}]
         wait(kids, timeout=30, mode="all")
         args = {"handles": kids, "mode": "all", "timeout": 30}
-        self.assertEqual([(1, "session.task_wait", args)], calls)
+        self.assertEqual([(1, "task.wait", args)], calls)
         for old in ("timeout_ms", "timeout_s"):
             with self.assertRaisesRegex(TypeError, f"'{old}'; use timeout=<seconds>"):
                 wait(kids, mode="all", **{old: 1})

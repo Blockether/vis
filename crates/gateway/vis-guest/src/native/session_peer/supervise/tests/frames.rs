@@ -339,7 +339,7 @@ fn a_configure_request_has_its_own_byte_limit() {
         peer.recv("shutdown");
     });
     let tools = |size: usize| {
-        let tool = SessionTool::new("a".into(), vec!["a".into()], Vec::new());
+        let tool = SessionTool::new("a".into(), vec!["a".into()], Vec::new(), false);
         [SessionTool {
             doc: Some("x".repeat(size)),
             ..tool

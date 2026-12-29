@@ -12,7 +12,10 @@ use vis_contract::{
     },
 };
 use vis_gateway_core::ports::BoxFuture;
-use vis_guest::runtime::services::shell::{EnvValue, ShellHandle};
+use vis_guest::runtime::services::{
+    self,
+    shell::{EnvValue, ShellHandle},
+};
 use vis_testkit::assert_schema;
 
 struct Time(AtomicU64);
@@ -173,7 +176,7 @@ pub(super) fn bash(
     mut options: Value,
 ) -> Value {
     options["command"] = command.into();
-    let service = "session.shell";
+    let service = services::SHELL;
     call(tools, owner, service, json!([options]), Value::Null)
 }
 
@@ -186,7 +189,7 @@ pub(super) fn operate(
     options: Value,
 ) -> Value {
     let request = json!([task, operation, options]);
-    let service = "session.shell_operation";
+    let service = services::SHELL_OPERATION;
     call(tools, owner, service, request, Value::Null)
 }
 
@@ -195,7 +198,7 @@ pub(super) fn waited(tools: &mut Tools<'_>, owner: &Caller, task: &Value, second
     let handle: ShellHandle = serde_json::from_value(task.clone()).unwrap();
     let millis = (seconds * 1000.0) as u64;
     crate::shell::await_first(tools, owner, &[handle], millis).unwrap();
-    let service = "session.shell_wait";
+    let service = services::SHELL_WAIT;
     call(tools, owner, service, json!([[task], 0]), Value::Null)
 }
 
@@ -354,7 +357,7 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
         assert_eq!(start["snapshot"]["attach"], Value::Null);
         assert_schema("shell-result", "shell_result", &start["snapshot"]);
         let look = json!([start, "snapshot", {}]);
-        let service = "session.shell_operation";
+        let service = services::SHELL_OPERATION;
         refused(&mut tools, &other, service, look, Value::Null);
         // The look gives the output of an ended process only, so a running one is not read.
         let before = processes.snapshots.load(Ordering::SeqCst);
@@ -363,7 +366,7 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
         assert_eq!(processes.snapshots.load(Ordering::SeqCst), before);
         assert!(!processes.stop.load(Ordering::SeqCst));
         let join = json!([{"op":"attach","id":start["snapshot"]["id"]}]);
-        let again = call(&mut tools, &owner, "session.shell", join, Value::Null);
+        let again = call(&mut tools, &owner, services::SHELL, join, Value::Null);
         assert_eq!(again["snapshot"]["already_running"], true);
         assert_eq!(again["id"], start["id"]);
         // A wait polls the state and reads the logs once, not on every poll.
@@ -425,7 +428,7 @@ fn private_binary_shell_operations() {
     let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
     let started = bash(&mut tools, &owner, "test", json!({"is_stdin_open":true}));
-    let service = "session.shell_operation";
+    let service = services::SHELL_OPERATION;
     let read = json!({"stream":"stdout","offset":0});
     let foreign = json!([started, "read_bytes", read]);
     refused(&mut tools, &caller("other"), service, foreign, Value::Null);
@@ -487,7 +490,7 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
     let file = TestFile(Lock::new(Vec::new()), None);
     let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
     let refused = |tools: &mut Tools<'_>, options: Value| {
-        let service = "session.shell";
+        let service = services::SHELL;
         refused(tools, &owner, service, json!([options]), Value::Null).message
     };
     let cat = |mut options: Value| {
@@ -531,7 +534,7 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
     assert_eq!(request.session, ShellSession::New);
     assert!(!request.tty);
     let send = asked(
-        "session.shell_operation",
+        services::SHELL_OPERATION,
         json!([started, "send", {"text": "y"}]),
         Value::Null,
     );
@@ -585,7 +588,7 @@ fn bash_checks_launch_ops_and_pass_fds() {
     ] {
         let mut options = bad.clone();
         options["command"] = "cat".into();
-        let service = "session.shell";
+        let service = services::SHELL;
         refused(&mut tools, &owner, service, json!([options]), Value::Null);
         assert!(process.request.lock().is_none(), "{bad}");
     }
@@ -687,7 +690,7 @@ fn sdk_shell_missing_cwd_is_public() {
     use vis_gateway_core::services::ShellCall;
     struct MissingCwd;
     impl Policy for MissingCwd {
-        fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
+        fn admit(&self, _: &Caller) -> Result<(), Error> {
             Ok(())
         }
         fn path(&self, _: &Caller, _: Access, _: &str) -> Result<PathGrant, Error> {
@@ -1032,13 +1035,13 @@ fn shell_context_reports_a_long_exit_even_if_never_listed() {
 
 fn answered(tools: &mut Tools<'_>, who: &Caller, operation: &str, options: Value) -> Value {
     let request = json!({"operation":operation,"options":options});
-    let service = "session.shell_operation";
+    let service = services::SHELL_OPERATION;
     call(tools, who, service, json!([]), request)
 }
 
 fn is_refused(tools: &mut Tools<'_>, who: &Caller, operation: &str, options: Value) -> bool {
     let request = json!({"operation":operation,"options":options});
-    let service = "session.shell_operation";
+    let service = services::SHELL_OPERATION;
     tools.call(who, asked(service, json!([]), request)).is_err()
 }
 
@@ -1207,7 +1210,7 @@ fn removing_a_shell_is_explicit_and_reports_retention() {
     assert!(is_refused(&mut tools, &owner, "remove", json!({"id":"p1"})));
     // An old handle dies with the record.
     let look = json!([handle, "snapshot", {}]);
-    let service = "session.shell_operation";
+    let service = services::SHELL_OPERATION;
     refused(&mut tools, &owner, service, look, Value::Null);
     // Retention keeps the log: the answer is false and the record is gone.
     bash(&mut tools, &owner, "second", json!({}));
@@ -1246,7 +1249,7 @@ fn alias_checks_ignore_oversized_logs_and_pending_deletions() {
     bash(&mut tools, &owner, "first", opts.clone());
     processes.unreadable_log.store(true, Ordering::SeqCst);
     let second = json!([{"command":"second","id":"build"}]);
-    let error = refused(&mut tools, &owner, "session.shell", second, Value::Null);
+    let error = refused(&mut tools, &owner, services::SHELL, second, Value::Null);
     assert!(error.message.contains("already running"));
     clock.0.store(processes.exits_at, Ordering::SeqCst);
     processes.removal.set(Removal::Partial);
@@ -1278,7 +1281,7 @@ fn a_shell_the_host_dropped_is_unavailable_and_still_removable() {
     assert!(!text.contains("tail"), "{text}");
     // The stale record never becomes a handle to a new process.
     let look = json!([handle, "wait", {}]);
-    let service = "session.shell_operation";
+    let service = services::SHELL_OPERATION;
     refused(&mut tools, &owner, service, look, Value::Null);
     // A retained log is reported, and the record goes anyway.
     processes.removal.set(Removal::Retained);

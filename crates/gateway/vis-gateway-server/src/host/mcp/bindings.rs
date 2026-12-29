@@ -5,10 +5,7 @@ use super::{
     fit::{Bound, Server, fit, rest_note},
     foreign::{loose, rows},
 };
-use crate::host::{
-    callbacks::{McpKind, McpTool},
-    extensions::SHELL_VERB,
-};
+use crate::host::callbacks::{McpKind, McpTool};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use std::{
@@ -22,6 +19,7 @@ use vis_gateway_core::{
     mcp::{self, Registry, rpc::Page},
     store::SettingOwner,
 };
+use vis_guest::runtime::services::SHELL;
 
 /// A server without a cached catalog gets this long to list its tools.
 const DISCOVERY: Duration = Duration::from_secs(3);
@@ -100,7 +98,7 @@ fn properties<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<(String, Propert
 }
 
 fn keywords(session: Option<&vis_guest::runtime::package::Session>, taken: &mut Names) -> Names {
-    taken.extend(["mcp", "session", SHELL_VERB].map(str::to_owned));
+    taken.extend(["mcp", SHELL].map(str::to_owned));
     if let Some(session) = session {
         taken.extend(session.reserved_names.iter().flatten().cloned());
         let words: Names = session.keywords.iter().flatten().cloned().collect();
@@ -505,8 +503,7 @@ mod tests {
             "ctx",
             "gather",
             "mcp",
-            "session",
-            SHELL_VERB,
+            SHELL,
         ] {
             assert_eq!(server_alias(name, &taken), Some(format!("mcp_{name}")));
         }

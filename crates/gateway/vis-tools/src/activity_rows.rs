@@ -10,7 +10,7 @@ use vis_contract::{
     },
     shell::{ShellResult, ShellStatus},
 };
-use vis_guest::runtime::services::Service;
+use vis_guest::runtime::services::{self, Service};
 
 /// Most output lines that a command row keeps, by the Activity schema.
 const OUTPUT_LINES: usize = 400;
@@ -60,7 +60,7 @@ pub(crate) fn listing(listings: &[Listing]) -> Row {
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
 pub(crate) fn shell(result: &ShellResult, output: &str) -> Row {
     let command = result.command.trim();
-    let verb = crate::shell::powershell::VERB;
+    let verb = services::SHELL;
     let head = command.lines().next().unwrap_or(verb);
     let omitted = output.lines().count().saturating_sub(OUTPUT_LINES);
     let shown: Vec<String> = output.lines().skip(omitted).map(clean).collect();

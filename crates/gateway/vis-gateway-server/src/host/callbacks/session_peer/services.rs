@@ -1,7 +1,11 @@
 use super::super::tasks::{Handle, old_handle};
 use super::*;
 use crate::{
-    host::{extensions::media, mcp::resources as mcp_resources},
+    host::{
+        extensions::media,
+        mcp::resources as mcp_resources,
+        runtime::bindings::{APP_OPEN, APP_OPERATION, TASK_OPERATION, TASK_WAIT, VIEW_MEDIA},
+    },
     turns::task_wait::Waited,
 };
 use std::{num::NonZeroU64, time::Instant};
@@ -127,7 +131,7 @@ struct AppCall<'a> {
     operation: std::borrow::Cow<'a, str>,
 }
 
-/// The arguments of `session.app_open`.
+/// The arguments of `app.open`.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct AppOpen {
@@ -190,24 +194,22 @@ impl Services {
             ..
         } = &self.dispatch;
         let result = match tool {
-            "session.view_media" => Box::pin(self.view_media(&request, args)).await,
-            "session.task_wait" => {
+            VIEW_MEDIA => Box::pin(self.view_media(&request, args)).await,
+            TASK_WAIT => {
                 interruptible(
                     cancel,
                     wait_tasks(request, sid, activation, &bindings.handles, args),
                 )
                 .await
             }
-            "session.task_operation" => {
+            TASK_OPERATION => {
                 interruptible(
                     cancel,
                     task_operation(request, sid, activation, &bindings.handles, args),
                 )
                 .await
             }
-            "session.app_open" | "session.app_operation" => {
-                interruptible(cancel, self.app(request, tool, args)).await
-            }
+            APP_OPEN | APP_OPERATION => interruptible(cancel, self.app(request, tool, args)).await,
             _ if bindings.tools.iter().any(|row| row.tool == tool) => {
                 if !gw.services().turns.active_activation(sid, activation) {
                     return Err(stale());
@@ -631,7 +633,7 @@ impl Services {
         self.scope.recheck(request.scope)?;
         let views = request.gw.views();
         let sid = &self.dispatch.sid;
-        if tool == "session.app_open" {
+        if tool == APP_OPEN {
             let AppOpen { view } = foreign::view(args);
             let opened = views.guest_app_open(request.gw, sid, &self.view_owner, view);
             return Ok(ViewAnswer::from(opened.await?).into_json());

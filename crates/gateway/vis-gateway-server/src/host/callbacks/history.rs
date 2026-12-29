@@ -14,9 +14,9 @@ use vis_gateway_core::{
 };
 use vis_guest::runtime::{Object, ToolBinding};
 
-pub(super) const TOOL: &str = "session.read_session";
+pub(super) const TOOL: &str = "read_session";
 /// Hidden: `Text.read()` and large replies use it internally.
-pub(super) const TEXT_TOOL: &str = "session.read_text";
+pub(super) const TEXT_TOOL: &str = "read_text";
 const SELECTORS: &[&str] = &["session_id", "turn", "from_turn", "to_turn", "search"];
 /// Replies larger than one tool result wait here for `read_text`.
 const KEPT_REPLIES: usize = 8;

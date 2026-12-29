@@ -522,7 +522,7 @@ fn edit_rechecks_bytes_after_preparing_the_replacement() {
 
     struct Local;
     impl Policy for Local {
-        fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
+        fn admit(&self, _: &Caller) -> Result<(), Error> {
             Ok(())
         }
         fn path(&self, _: &Caller, _: Access, requested: &str) -> Result<PathGrant, Error> {

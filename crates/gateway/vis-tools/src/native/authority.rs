@@ -56,7 +56,7 @@ impl files::Authority for Live<'_> {
 }
 
 impl Policy for FileAuthority<'_> {
-    fn tool(&self, caller: &Caller, _name: &str) -> Result<(), Error> {
+    fn admit(&self, caller: &Caller) -> Result<(), Error> {
         if self.scope.accepts(caller) {
             Ok(())
         } else {
@@ -67,7 +67,7 @@ impl Policy for FileAuthority<'_> {
     }
 
     fn path(&self, caller: &Caller, access: Access, requested: &str) -> Result<PathGrant, Error> {
-        self.tool(caller, "")?;
+        self.admit(caller)?;
         let door = FileDoor {
             scope: self.scope.file_scope(),
             home: &self.scope.home,

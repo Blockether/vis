@@ -138,7 +138,7 @@ configuration, calls the tool, reports output, and sends a final eval reply. The
 lines 1, 3, and 5; the peer sends the rest.
 
 ```jsonl
-{"id":2,"op":"configure","revision":1,"context":{},"tools":[{"id":"echo_text","path":["echo_text"],"params":[{"name":"text","kind":"positional_or_keyword","required":true}]}]}
+{"id":2,"op":"configure","revision":1,"context":{},"tools":[{"id":"echo_text","path":["echo_text"],"is_built_in":false,"params":[{"name":"text","kind":"positional_or_keyword","required":true}]}]}
 {"id":2,"value":{}}
 {"id":3,"op":"eval","revision":1,"source":{"text":"print(await echo_text('Hello, Vis!'))"}}
 {"id":1,"op":"invoke","eval":3,"revision":1,"tool":"echo_text","args":{"text":"Hello, Vis!"}}
@@ -152,6 +152,11 @@ lines 1, 3, and 5; the peer sends the rest.
 - `context.session` holds the session ID, runtime and optional project root ID. Resolve each
   live grant in `context.access.filesystem` by ID in `context.filesystem`. A path or cached
   session snapshot grants no access.
+- Bind each tool at its `path`: `["task","wait"]` is `task.wait`. Its `id` is the same name; send it
+  as `tool`. The gateway answers a tool with `is_built_in: true` itself, such as `show` or `grep`,
+  so a call can wait for its value. For another tool a call can return a handle.
+- The shell has three tools: `bash`, `bash_wait` and `bash_operation`, or `powershell…` on Windows.
+  Bind only the first name, with the other two behind its methods. Keep `read_text` hidden too.
 - Send `args` as an object by name or as a list by position. With a list, `kwargs` can hold the
   rest by name. `params` gives the order. These three calls are equal: `"args":{"path":"a","start":5}`,
   `"args":["a",5]` and `"args":["a"],"kwargs":{"start":5}`.

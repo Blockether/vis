@@ -11,7 +11,7 @@ Status: built.
   in the transcript.
 - A shell process belongs to the block that started it: `Block.shells`.
 - Routing failures belong to their iteration: `Iteration.routing`.
-- `session.read_text` stays hidden. The model knows only `await x.read()`.
+- `read_text` stays hidden. The model knows only `await x.read()`.
 - `read_session()` lists turns without blocks. Blocks come with `turn=N`, or with
   `from_turn` and `to_turn` for at most 10 turns. Measured on a 46-turn session
   with 3574 iterations: the full index took 0.6 to 1.8 s and 3 MB, almost all of
@@ -131,7 +131,7 @@ A `Text` holds `ref`, a short address within its session:
 tool result, kept for ten minutes). The reply names its session once
 (`session.id`, or `session_id` for search), and each handle keeps it.
 
-`read()` calls the binding `session.read_text(ref, from, session_id)`. The model does not call that
+`read()` calls the binding `read_text(ref, from, session_id)`. The model does not call that
 binding itself, and `apropos` does not list it. It exists only so that `Text.read()`
 can work. A model-facing `read_text(ref)` would bring offsets back.
 
@@ -233,7 +233,7 @@ flowchart LR
 | `vis-gateway-core/src/history.rs` (new) | `Session`, `Turn`, `Iteration`, `Block`, `Shell`, `Routing`, text handles; `index`, `search`, `read_text`. |
 | `vis-store`, `vis-store-sqlite` | `turns_block_counts`: block and failed-block counts per turn, one SQL query, no `tool_calls` unpacking. `turns_history_steps`: a narrow read of position, status, duration, model, code and `tool_calls`. No schema change. |
 | `vis-gateway-server/src/store/transcript.rs` | `history(sid, offset, limit, steps)`: turn rows with counts, and steps only when asked. |
-| `vis-gateway-server/src/host/callbacks/history.rs` | Arguments `id, turn, from_turn, to_turn, search`; binding `session.read_text`. Delete `window`, `slice`, limit halving and `text_offset`. |
+| `vis-gateway-server/src/host/callbacks/history.rs` | Arguments `id, turn, from_turn, to_turn, search`; binding `read_text`. Delete `window`, `slice`, limit halving and `text_offset`. |
 | `vis-gateway-server/src/host/runtime/sdk_shell.rs` | Name the process log by the block's lease id. `processes.rs` writes `<log>.exit`. |
 | `vis-gateway-server/src/session_logs.rs` | Routing failures by iteration; runtime and shell files by block. |
 | Runtime `session_history.py` | `Session`, `Turn`, `Iteration`, `Block`, `Text`, `Matches`: dot access, `read()`, renderers. |

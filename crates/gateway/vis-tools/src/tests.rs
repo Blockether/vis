@@ -27,7 +27,7 @@ impl Random for Ids {
 
 pub(crate) struct TestPolicy;
 impl Policy for TestPolicy {
-    fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
+    fn admit(&self, _: &Caller) -> Result<(), Error> {
         Ok(())
     }
     fn path(&self, _: &Caller, _: Access, requested: &str) -> Result<PathGrant, Error> {
@@ -119,7 +119,7 @@ pub(crate) fn call(
 
 /// The text of a search.
 fn grep(tools: &mut Tools<'_>, spec: Value) -> String {
-    let text = call(tools, &caller("session"), "session.grep", json!([]), spec);
+    let text = call(tools, &caller("session"), "grep", json!([]), spec);
     text.as_str().unwrap().to_owned()
 }
 
@@ -151,13 +151,7 @@ fn edit_reports_only_this_write_and_sends_the_patch_even_when_quiet() {
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_activity(&log);
     let caller = caller("session");
     let mut replace = |old: &str, new: &str, opts| {
-        call(
-            &mut tools,
-            &caller,
-            "session.edit",
-            json!(["./x", old, new]),
-            opts,
-        )
+        call(&mut tools, &caller, "edit", json!(["./x", old, new]), opts)
     };
     let summary = "./x | 2 +-\n@@ -2,7 +2,7 @@";
     assert_eq!(replace("old", "first", Value::Null)["value"], summary);
@@ -196,7 +190,7 @@ fn verbose_edit_preserves_wide_utf8_lines_and_crlf() {
     let result = call(
         &mut tools,
         &caller("session"),
-        "session.edit",
+        "edit",
         json!(["x", "x", wide, true]),
         Value::Null,
     );
@@ -211,7 +205,7 @@ fn verbose_edit_preserves_wide_utf8_lines_and_crlf() {
 fn show_ranks_the_granted_path_without_resolving_it_again() {
     struct Count(AtomicUsize);
     impl Policy for Count {
-        fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
+        fn admit(&self, _: &Caller) -> Result<(), Error> {
             Ok(())
         }
         fn path(
@@ -231,7 +225,7 @@ fn show_ranks_the_granted_path_without_resolving_it_again() {
     let result = call(
         &mut tools,
         &caller("reader"),
-        "session.show",
+        "show",
         json!(["source"]),
         Value::Null,
     );
@@ -260,7 +254,7 @@ fn show_counts_the_unseen_tail_with_mixed_line_endings() {
             let result = call(
                 &mut tools,
                 &caller("reader"),
-                "session.show",
+                "show",
                 json!(["a", start]),
                 json!({"limit":1}),
             );
@@ -321,10 +315,10 @@ fn file_verb_fixture() {
                 .into_iter()
                 .filter_map(|k| request.get(k).map(|v| (k.into(), v.clone())))
                 .collect();
-            ("session.show", json!([path]), json!(opts))
+            ("show", json!([path]), json!(opts))
         } else {
             let values = json!([path, request["old"], request["new"]]);
-            ("session.edit", values, Value::Null)
+            ("edit", values, Value::Null)
         };
         if !expect["error_type"].is_null() {
             let error = refused(&mut tools, &caller, service, values, opts);
@@ -505,7 +499,7 @@ fn grep_without_case_does_not_copy_each_line() {
         let file = TestFile(Lock::new(text.into_bytes()), None);
         let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
         let spec = json!({"query": "needle", "is_literal": true});
-        let (text, used) = measured(&mut tools, "session.grep", spec);
+        let (text, used) = measured(&mut tools, "grep", spec);
         assert!(text.ends_with(&format!("\n{}│ the NEEDLE", count + 1)));
         used.requests
     };
@@ -687,7 +681,7 @@ fn grep_refuses_is_regex_and_names_is_literal() {
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
     let spec = json!({"query":"x","is_regex":true});
     let who = caller("session");
-    let error = refused(&mut tools, &who, "session.grep", json!([]), spec);
+    let error = refused(&mut tools, &who, "grep", json!([]), spec);
     assert!(error.message.contains("is_literal"), "{error:?}");
 }
 
@@ -726,7 +720,7 @@ fn ls_needs_heap_only_for_the_policy_and_the_rows_that_it_shows() {
     let who = caller("session");
     let check = || TestPolicy.path(&who, Access::Read, "<root>/file00000.txt");
     let (_, check) = heap::used(check);
-    let (text, used) = measured(&mut tools, "session.ls", json!({"paths":"."}));
+    let (text, used) = measured(&mut tools, "ls", json!({"paths":"."}));
     assert!(text.contains("  0d 10000f  1-250 of 10000\nfile00000.txt  file00001.txt  "));
     assert!(text.ends_with("  file00249.txt  +9750 more (9750 .txt)"));
     let limit = 10_000 * check.requests + 200;
@@ -738,7 +732,7 @@ fn ls_leaves_out_an_entry_that_leads_to_another_place() {
     /// The entry `moved` became a link after the listing.
     struct Moved;
     impl Policy for Moved {
-        fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
+        fn admit(&self, _: &Caller) -> Result<(), Error> {
             Ok(())
         }
         fn path(&self, who: &Caller, access: Access, path: &str) -> Result<PathGrant, Error> {
@@ -752,7 +746,7 @@ fn ls_leaves_out_an_entry_that_leads_to_another_place() {
     let mut tools = Tools::new(&file, &Moved, &ids).with_search(&folder, &TestClock);
     let paths = json!(["src", {"as_paths":true}]);
     let who = caller("session");
-    let names = call(&mut tools, &who, "session.ls", paths, Value::Null);
+    let names = call(&mut tools, &who, "ls", paths, Value::Null);
     assert_eq!(names, json!(["src/here"]));
 }
 
@@ -781,7 +775,7 @@ fn ls_tells_a_null_from_an_absent_option() {
     let walks = Walks(Lock::new(Vec::new()));
     let tools = Tools::new(&file, &TestPolicy, &ids).with_search(&walks, &TestClock);
     let ls = |paths: Value, options: Value| {
-        let request = asked("session.ls", json!([paths, options]), Value::Null);
+        let request = asked("ls", json!([paths, options]), Value::Null);
         let reply = tools.call(&caller("session"), request);
         reply.err().map_or_else(String::new, |error| error.message)
     };
@@ -816,13 +810,7 @@ fn ls_reopens_parent_on_next_page_and_preserves_input_root_for_paths() {
     let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
     let mut ls = |path: &str, options: Value| {
         let request = json!([path, options]);
-        call(
-            &mut tools,
-            &caller("session"),
-            "session.ls",
-            request,
-            Value::Null,
-        )
+        call(&mut tools, &caller("session"), "ls", request, Value::Null)
     };
     let first = ls(".", json!({"limit":2,"depth":2}));
     assert_eq!(first, ".  1d 1f  1-2 of 3\nsrc/ 1  row.txt");

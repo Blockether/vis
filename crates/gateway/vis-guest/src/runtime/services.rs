@@ -1,5 +1,5 @@
 //! The services that a session calls: one declaration for a runtime, one typed call and one
-//! typed answer for the host. A model writes `grep(…)`; the runtime calls `session.grep`.
+//! typed answer for the host. The name that a model writes is the name of the service.
 
 use super::{Object, ToolBinding};
 use serde::Deserialize;
@@ -25,7 +25,21 @@ use discovery::{Apropos, Doc};
 use files::{Edit, Ls, Show};
 use shell::{Ask, ShellHandle, ShellOperation, ShellWait};
 
-pub const SESSION_ASK_FORM: &str = "session.ask_form";
+pub const ASK_FORM: &str = "ask_form";
+
+/// The shell of the system. A model calls it by name; a runtime makes the other two calls
+/// for the methods of its shell object.
+pub const SHELL: &str = if cfg!(windows) { "powershell" } else { "bash" };
+pub const SHELL_OPERATION: &str = if cfg!(windows) {
+    "powershell_operation"
+} else {
+    "bash_operation"
+};
+pub const SHELL_WAIT: &str = if cfg!(windows) {
+    "powershell_wait"
+} else {
+    "bash_wait"
+};
 
 /// A service that the native host of a session answers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -98,91 +112,91 @@ struct Declaration {
 const DECLARATIONS: [Declaration; 15] = [
     Declaration {
         service: Service::Ls,
-        name: "session.ls",
+        name: "ls",
         parameters: &[may("paths"), may("options")],
         summary: "List files and folders at the given path.",
     },
     Declaration {
         service: Service::Show,
-        name: "session.show",
+        name: "show",
         parameters: &[needs("path"), may("start"), may("end"), may("limit")],
         summary: "Read numbered lines from path. Optional start and end are 1-based and inclusive; limit defaults to 250.",
     },
     Declaration {
         service: Service::Edit,
-        name: "session.edit",
+        name: "edit",
         parameters: &[needs("path"), needs("old"), may("new"), may("verbose")],
         summary: "Edit an existing file. Pass path, old, new or path and a list of (old, new) pairs. Returns a diffstat and @@ hunk ranges. Set verbose to true for a full unified diff with three context lines. Each old text must be nonempty and match exactly once.",
     },
     Declaration {
         service: Service::Doc,
-        name: "session.doc",
+        name: "doc",
         parameters: &[needs("facts"), needs("target"), may("live")],
         summary: "Read a tool, guide or skill by name.",
     },
     Declaration {
         service: Service::Apropos,
-        name: "session.apropos",
+        name: "apropos",
         parameters: &[needs("facts"), needs("pattern")],
         summary: "Search tools, guides and skills by regex.",
     },
     Declaration {
         service: Service::Attach,
-        name: "session.attach",
+        name: "attach",
         parameters: &[needs("source"), may("options")],
         summary: "Attach a file, bytes or a figure to the reply.",
     },
     Declaration {
         service: Service::Visualize,
-        name: "session.visualize",
+        name: "visualize",
         parameters: &[needs("html"), may("name")],
         summary: include_str!("visualize.md"),
     },
     Declaration {
         service: Service::ListAttachments,
-        name: "session.list_attachments",
+        name: "list_attachments",
         parameters: &[may("filename")],
         summary: "List the attachments of this session.",
     },
     Declaration {
         service: Service::GetAttachment,
-        name: "session.get_attachment",
+        name: "get_attachment",
         parameters: &[needs("target"), may("version")],
         summary: "Read the metadata of one attachment.",
     },
     Declaration {
         service: Service::ReadAttachment,
-        name: "session.read_attachment",
+        name: "read_attachment",
         parameters: &[needs("target"), may("version")],
         summary: "Read the bytes of one attachment.",
     },
     Declaration {
         service: Service::ShowAttachment,
-        name: "session.show_attachment",
+        name: "show_attachment",
         parameters: &[needs("target"), may("version")],
         summary: "Read the id, name, media type and size of one attachment.",
     },
     Declaration {
         service: Service::Grep,
-        name: "session.grep",
+        name: "grep",
         parameters: &[may("query"), others("spec")],
         summary: GREP_DOC,
     },
     Declaration {
         service: Service::Shell,
-        name: "session.shell",
+        name: SHELL,
         parameters: &[needs("options")],
         summary: "Start a confined shell process or attach to a live alias.",
     },
     Declaration {
         service: Service::ShellOperation,
-        name: "session.shell_operation",
+        name: SHELL_OPERATION,
         parameters: &[may("handle"), needs("operation"), needs("options")],
         summary: "List, get, remove, read, cancel or send to a shell task. Only a started task takes a handle.",
     },
     Declaration {
         service: Service::ShellWait,
-        name: "session.shell_wait",
+        name: SHELL_WAIT,
         parameters: &[needs("handles"), needs("timeout"), may("steerable")],
         summary: "Wait for the first shell to exit. Do not stop pending shells.",
     },
@@ -199,6 +213,7 @@ impl Declaration {
             tool: self.name.into(),
             parameters: self.parameters.iter().map(parameter).collect(),
             summary: self.summary.into(),
+            is_built_in: true,
         }
     }
 }
@@ -210,23 +225,10 @@ impl Service {
         DECLARATIONS.iter().find(named).map(|row| row.service)
     }
 
-    /// The name that a model writes. A policy and a message use it.
-    pub const fn verb(self) -> &'static str {
-        match self {
-            Self::Ls => "ls",
-            Self::Show => "show",
-            Self::Edit => "edit",
-            Self::Grep => "grep",
-            Self::Doc => "doc",
-            Self::Apropos => "apropos",
-            Self::Attach => "attach",
-            Self::Visualize => "visualize",
-            Self::ListAttachments => "list_attachments",
-            Self::GetAttachment => "get_attachment",
-            Self::ReadAttachment => "read_attachment",
-            Self::ShowAttachment => "show_attachment",
-            Self::Shell | Self::ShellOperation | Self::ShellWait => "bash",
-        }
+    /// The name in a frame and in the code of a model.
+    pub fn name(self) -> &'static str {
+        let own = |row: &&Declaration| row.service == self;
+        DECLARATIONS.iter().find(own).map_or("", |row| row.name)
     }
 
     pub const fn lane(self) -> Lane {
@@ -348,7 +350,7 @@ impl SessionCall {
     }
 }
 
-/// The declaration of a tool whose arguments go by place or by name.
+/// The declaration of a built-in tool whose arguments go by place or by name.
 pub fn binding(tool: &str, required: &[&str], optional: &[&str], summary: &str) -> ToolBinding {
     let required = required.iter().map(|name| ToolParameter::new(*name, true));
     let optional = optional.iter().map(|name| ToolParameter::new(*name, false));
@@ -356,11 +358,12 @@ pub fn binding(tool: &str, required: &[&str], optional: &[&str], summary: &str) 
         tool: tool.into(),
         parameters: required.chain(optional).collect(),
         summary: summary.into(),
+        is_built_in: true,
     }
 }
 
 pub fn input_binding() -> ToolBinding {
-    binding(SESSION_ASK_FORM, &["request"], &[], ASK_FORM_DOC)
+    binding(ASK_FORM, &["request"], &[], ASK_FORM_DOC)
 }
 
 /// The page of `doc("ask_form")`. A model cannot guess the shape of a form.
@@ -447,20 +450,13 @@ mod tests {
             .iter()
             .filter(|name| !names(false).contains(name))
             .collect();
-        assert_eq!(
-            left,
-            [
-                "session.shell",
-                "session.shell_operation",
-                "session.shell_wait"
-            ]
-        );
-        assert_eq!(Service::named("session.ask_form"), None);
+        assert_eq!(left, [SHELL, SHELL_OPERATION, SHELL_WAIT]);
+        assert_eq!(Service::named(ASK_FORM), None);
     }
 
     #[test]
     fn a_page_of_visualize_shows_what_a_block_can_have() {
-        let page = bindings(false).find(|row| row.tool == "session.visualize");
+        let page = bindings(false).find(|row| row.tool == "visualize");
         assert!(page.unwrap().summary.contains("data-variant"));
     }
 }

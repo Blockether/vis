@@ -186,28 +186,18 @@ impl extensions::Host for NativeExtensions {
     }
 }
 
-// Other targets build without the native tool crate. The verb stays the same.
-#[cfg(any(
-    all(
-        any(target_os = "macos", target_os = "linux"),
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
-pub(super) const SHELL_VERB: &str = vis_tools::powershell::VERB;
-#[cfg(not(any(
-    all(
-        any(target_os = "macos", target_os = "linux"),
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-)))]
-pub(super) const SHELL_VERB: &str = if cfg!(windows) { "powershell" } else { "bash" };
-
 pub(super) fn builtin_names() -> Names {
     Names {
         symbols: [
-            "py3", SHELL_VERB, "council", "vis", "doc", "apropos", "ls", "grep", "attach",
+            "py3",
+            vis_guest::runtime::services::SHELL,
+            "council",
+            "vis",
+            "doc",
+            "apropos",
+            "ls",
+            "grep",
+            "attach",
         ]
         .map(str::to_owned)
         .into(),

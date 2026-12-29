@@ -23,6 +23,7 @@ FIXTURES = CONTRACT / "fixtures/runtime-session"
 CODEC = {"id": "vis-python-data", "version": 1}
 PEER_METADATA_BYTES = 64 << 10
 SOCKET_TMP = None if os.name == "nt" else "/tmp"
+SHELL = "powershell" if os.name == "nt" else "bash"
 
 
 def fixtures(kind):
@@ -288,7 +289,7 @@ assert loop_type() is before, loop_type()
         ):
             invoke.return_value.done.side_effect = [False, True]
             invoke.return_value.result.return_value = 42
-            self.assertEqual(peer.call_sync("session.shell_wait", {}, False), 42)
+            self.assertEqual(peer.call_sync("bash_wait", {}, False), 42)
 
     def test_writer_releases_payload_before_waiting(self):
         class Payload(bytearray):
@@ -545,19 +546,20 @@ print(*result)
         )
         host = self.host()
         calls = [
-            ("session.ls", ["paths", "options"], "files"),
-            ("session.grep", ["query"], "hits"),
-            ("session.read_session", [], HISTORY),
-            ("session.read_text", ["ref", "from"], {"text": "hello", "next": None}),
+            ("ls", ["paths", "options"], "files"),
+            ("grep", ["query"], "hits"),
+            ("read_session", [], HISTORY),
+            ("read_text", ["ref", "from"], {"text": "hello", "next": None}),
             ("council.run", ["tasks"], [{"id": "child"}]),
             ("council.changed", [], {"id": "watch"}),
-            ("session.task_wait", ["handles", "mode"], {"done": [0]}),
-            ("session.task_operation", ["handle", "operation"], True),
+            ("task.wait", ["handles", "mode"], {"done": [0]}),
+            ("task.operation", ["handle", "operation"], True),
         ]
         tools = [
             {
                 "id": name,
                 "path": name.split("."),
+                "is_built_in": True,
                 "params": [
                     {"name": p, "kind": "positional_or_keyword", "required": True}
                     for p in params
@@ -572,11 +574,11 @@ print(*result)
             request = host.read()
             assert request is not None
             self.assertEqual(request.get("tool"), name, request)
-            if name == "session.ls":
+            if name == "ls":
                 self.assertEqual(
                     request["args"], {"paths": "src", "options": {"depth": 2}}
                 )
-            if name == "session.grep":
+            if name == "grep":
                 self.assertEqual(
                     request["args"],
                     {
@@ -587,7 +589,7 @@ print(*result)
                         "limit": 30,
                     },
                 )
-            if name == "session.task_wait":
+            if name == "task.wait":
                 self.assertEqual(
                     request["args"],
                     {"handles": [{"id": "child"}, {"id": "watch"}], "mode": "first"},
@@ -595,7 +597,7 @@ print(*result)
             host.send({"id": request["id"], "value": reply})
         counts = host.read()
         assert counts is not None
-        self.assertEqual(counts["tool"], "session.grep")
+        self.assertEqual(counts["tool"], "grep")
         self.assertEqual(
             counts["args"], {"query": ["TODO", "FIXME"], "is_files_only": True}
         )
@@ -618,6 +620,7 @@ print(*result)
             {
                 "id": f"imcp.tool_{n}",
                 "path": ["imcp", f"tool_{n}"],
+                "is_built_in": False,
                 "params": [],
                 "doc": doc,
             }
@@ -627,6 +630,7 @@ print(*result)
             {
                 "id": "imcp.messages_fetch",
                 "path": ["imcp", "messages_fetch"],
+                "is_built_in": False,
                 "params": [
                     {"name": "chat", "kind": "positional_or_keyword", "required": True},
                     {"name": "limit", "kind": "keyword_only", "required": False},
@@ -637,8 +641,9 @@ print(*result)
         )
         tools.append(
             {
-                "id": "session.apropos",
-                "path": ["session", "apropos"],
+                "id": "apropos",
+                "path": ["apropos"],
+                "is_built_in": True,
                 "params": [
                     {"name": n, "kind": "positional_or_keyword", "required": True}
                     for n in ("facts", "pattern")
@@ -659,7 +664,7 @@ print(*result)
         self.assertEqual(output, "ok\n", result)
         self.evaluate(host, 6, "await apropos('messages')", revision=2)
         request = host.read()
-        self.assertEqual(request["tool"], "session.apropos")
+        self.assertEqual(request["tool"], "apropos")
         facts = json.loads(host.read_bulk(request["id"]))["facts"]
         self.assertIn("imcp.messages_fetch", facts["names"])
         self.assertTrue(
@@ -835,7 +840,7 @@ except PermissionError:
     def test_shell_lists_gets_and_removes_by_id(self):
         nl = chr(10)
         host = self.shell_host()
-        name = "powershell" if os.name == "nt" else "bash"
+        name = SHELL
         self.evaluate(
             host,
             5,
@@ -850,7 +855,7 @@ except PermissionError:
             revision=2,
         )
         listed = host.read()
-        self.assertEqual(listed["tool"], "session.shell_operation")
+        self.assertEqual(listed["tool"], f"{SHELL}_operation")
         self.assertEqual(listed["args"], {"operation": "list", "options": {}})
         host.send({"id": listed["id"], "value": ["t7", "t9"]})
         got = host.read()
@@ -890,7 +895,7 @@ except PermissionError:
 
     def test_shell_list_forwards_options_and_preserves_summary_objects(self):
         host = self.shell_host()
-        name = "powershell" if os.name == "nt" else "bash"
+        name = SHELL
         code = f"""
 print(json.dumps(await {name}.list(summary=True, status="running", limit=2, offset=3)))
 print(await {name}.list(status="finished", limit=1, offset=0))
@@ -906,7 +911,7 @@ print(await {name}.list(status="finished", limit=1, offset=0))
             ({"status": "finished", "limit": 1, "offset": 0}, ["t7"]),
         ):
             listed = self.read_past_output(host, 5, outputs)
-            self.assertEqual(listed["tool"], "session.shell_operation")
+            self.assertEqual(listed["tool"], f"{SHELL}_operation")
             self.assertEqual(listed["args"], {"operation": "list", "options": options})
             host.send({"id": listed["id"], "value": rows})
         summary, ids = self.terminal(host, 5, outputs)[1].splitlines()
@@ -915,7 +920,7 @@ print(await {name}.list(status="finished", limit=1, offset=0))
 
     def test_shell_list_leaves_option_validation_to_host(self):
         host = self.shell_host()
-        name = "powershell" if os.name == "nt" else "bash"
+        name = SHELL
         options = {"status": "unknown", "limit": 0, "offset": -1}
         self.evaluate(host, 5, f"await {name}.list(**{options!r})", revision=2)
         listed = host.read()
@@ -927,7 +932,7 @@ print(await {name}.list(status="finished", limit=1, offset=0))
 
     def test_shell_list_rejects_ids_in_summary_mode(self):
         host = self.shell_host()
-        name = "powershell" if os.name == "nt" else "bash"
+        name = SHELL
         self.evaluate(host, 5, f"await {name}.list(summary=True)", revision=2)
         listed = host.read()
         host.send({"id": listed["id"], "value": ["t7"]})
@@ -936,7 +941,7 @@ print(await {name}.list(status="finished", limit=1, offset=0))
 
     def test_shell_refuses_a_service_that_answers_the_wrong_type(self):
         host = self.shell_host()
-        name = "powershell" if os.name == "nt" else "bash"
+        name = SHELL
         self.evaluate(host, 5, f"await {name}.list()", revision=2)
         listed = host.read()
         host.send({"id": listed["id"], "value": ["t7", 9]})
@@ -1150,7 +1155,12 @@ sys.addaudithook(deny_socket)
 
     def test_language_result_prints_sdk_text_and_exposes_flat_fields(self):
         host = self.host()
-        tool = {"id": "py.repl_status", "path": ["py", "repl_status"], "params": []}
+        tool = {
+            "id": "py.repl_status",
+            "path": ["py", "repl_status"],
+            "is_built_in": False,
+            "params": [],
+        }
         host.send(dict(self.valid["configure"], id=4, revision=2, tools=[tool]))
         self.assertEqual(host.read(), {"id": 4, "value": {}})
         self.evaluate(
@@ -1631,13 +1641,15 @@ except asyncio.CancelledError:
 
         shell = [
             {
-                "id": "session.shell",
-                "path": ["session", "shell"],
+                "id": SHELL,
+                "path": [SHELL],
+                "is_built_in": True,
                 "params": [param("options")],
             },
             {
-                "id": "session.shell_wait",
-                "path": ["session", "shell_wait"],
+                "id": f"{SHELL}_wait",
+                "path": [f"{SHELL}_wait"],
+                "is_built_in": True,
                 "params": [
                     param("handles"),
                     param("timeout"),
@@ -1645,8 +1657,9 @@ except asyncio.CancelledError:
                 ],
             },
             {
-                "id": "session.shell_operation",
-                "path": ["session", "shell_operation"],
+                "id": f"{SHELL}_operation",
+                "path": [f"{SHELL}_operation"],
+                "is_built_in": True,
                 "params": [param("handle"), param("operation"), param("options")],
             },
         ]
@@ -1658,8 +1671,9 @@ except asyncio.CancelledError:
     def fold_host(self):
         host = self.host()
         fold = {
-            "id": "session.fold_session",
-            "path": ["session", "fold_session"],
+            "id": "fold_session",
+            "path": ["fold_session"],
+            "is_built_in": True,
             "params": [
                 {"name": name, "kind": "positional_or_keyword", "required": True}
                 for name in ("key", "gist")
@@ -1771,13 +1785,14 @@ except asyncio.CancelledError:
             ("fold_session", ["key", "gist"]),
             ("show", ["path"]),
             ("read_session", ["session_id"]),
-            ("app_open", ["view"]),
+            ("app.open", ["view"]),
             ("apropos", ["facts", "pattern"]),
         ]:
             tools.append(
                 {
-                    "id": "session." + name,
-                    "path": ["session", name],
+                    "id": name,
+                    "path": name.split("."),
+                    "is_built_in": True,
                     "params": [
                         {"name": k, "kind": "positional_or_keyword", "required": True}
                         for k in params
@@ -1818,9 +1833,9 @@ print(a,b,c,d,sep=chr(10))""",
         ):
             frame = host.read()
             self.assertEqual(frame["tool"], tool["id"])
-            if frame["tool"] == "session.show":
+            if frame["tool"] == "show":
                 self.assertEqual(frame["args"], {"path": "foo"})
-            if frame["tool"] == "session.apropos":
+            if frame["tool"] == "apropos":
                 self.assertIn("app.open", frame["args"]["facts"]["names"])
                 self.assertEqual(frame["args"]["pattern"], "show")
             host.send({"id": frame["id"], "value": reply})
@@ -1830,8 +1845,9 @@ print(a,b,c,d,sep=chr(10))""",
     def test_attachment_chunks_return_bytes_that_print_short(self):
         host = self.host()
         tool = {
-            "id": "session.read_attachment",
-            "path": ["session", "read_attachment"],
+            "id": "read_attachment",
+            "path": ["read_attachment"],
+            "is_built_in": True,
             "params": [
                 {"name": "target", "kind": "positional_or_keyword", "required": True}
             ],
@@ -1850,7 +1866,7 @@ print(a,b,c,d,sep=chr(10))""",
 
     def test_public_shell_yields_a_live_task(self):
         host = self.shell_host()
-        name = "powershell" if os.name == "nt" else "bash"
+        name = SHELL
         self.evaluate(
             host,
             5,
@@ -1865,7 +1881,7 @@ print(job.returncode,job.stdout)
             revision=2,
         )
         start = host.read()
-        self.assertEqual(start.get("tool"), "session.shell", start)
+        self.assertEqual(start.get("tool"), SHELL, start)
         host.send(
             {
                 "id": start["id"],
@@ -1904,7 +1920,7 @@ print(job.returncode,job.stdout)
 
     def test_shell_steering_returns_pending_tasks_without_cancelling(self):
         host = self.shell_host()
-        name = "powershell" if os.name == "nt" else "bash"
+        name = SHELL
         self.evaluate(
             host,
             5,
@@ -1922,12 +1938,12 @@ print(a.stdout, b.stdout)
 
         def start(task):
             call = host.read()
-            self.assertEqual(call.get("tool"), "session.shell", call)
+            self.assertEqual(call.get("tool"), SHELL, call)
             host.send({"id": call["id"], "value": {"id": task}})
 
         def wait(ids, *, steered=False, finished=None):
             call = host.read()
-            self.assertEqual(call.get("tool"), "session.shell_wait", call)
+            self.assertEqual(call.get("tool"), f"{SHELL}_wait", call)
             self.assertIs(call["args"]["steerable"], True)
             self.assertEqual(call["args"]["handles"], [{"id": i} for i in ids])
             pending = list(range(len(ids)))
@@ -1960,7 +1976,7 @@ print(a.stdout, b.stdout)
         )
         for stream, text in streams:
             request = host.read()
-            self.assertEqual(request["tool"], "session.shell_operation")
+            self.assertEqual(request["tool"], f"{SHELL}_operation")
             self.assertEqual(
                 request["args"],
                 {
@@ -2078,7 +2094,7 @@ print(a.stdout, b.stdout)
             revision=2,
         )
         start = host.read()
-        self.assertEqual(start["tool"], "session.shell")
+        self.assertEqual(start["tool"], SHELL)
         self.assertEqual(
             start["args"],
             {"options": {"argv": ["echo", "it s"], "cwd": "w", "is_stdin_open": True}},
@@ -2087,7 +2103,7 @@ print(a.stdout, b.stdout)
             {"id": start["id"], "value": dict(handle, snapshot={"status": "running"})}
         )
         send = host.read()
-        self.assertEqual(send["tool"], "session.shell_operation")
+        self.assertEqual(send["tool"], f"{SHELL}_operation")
         self.assertEqual(
             send["args"],
             {
@@ -2101,7 +2117,7 @@ print(a.stdout, b.stdout)
         )
         host.send({"id": send["id"], "value": {}})
         wait = host.read()
-        self.assertEqual(wait["tool"], "session.shell_wait")
+        self.assertEqual(wait["tool"], f"{SHELL}_wait")
         self.assertIs(wait["args"]["steerable"], True)
         self.assertEqual(wait["args"]["handles"], [handle])
         host.send(
@@ -2136,11 +2152,11 @@ print(a.stdout, b.stdout)
             {"id": start["id"], "value": dict(handle, snapshot={"status": "running"})}
         )
         wait = host.read()
-        self.assertEqual(wait["tool"], "session.shell_wait")
+        self.assertEqual(wait["tool"], f"{SHELL}_wait")
         host.send(dict(self.valid["interrupt"], id=8, eval=7))
         self.assertEqual(host.read(), {"id": 8, "value": "accepted"})
         stop = host.read()
-        self.assertEqual(stop["tool"], "session.shell_operation")
+        self.assertEqual(stop["tool"], f"{SHELL}_operation")
         self.assertEqual(stop["args"]["operation"], "cancel")
         host.send({"id": stop["id"], "value": {}})
         cancel = host.read()
@@ -2195,7 +2211,7 @@ print(a.stdout, b.stdout)
             )
             host.send({"id": send["id"], "value": {}})
         wait = host.read()
-        self.assertEqual(wait["tool"], "session.shell_wait")
+        self.assertEqual(wait["tool"], f"{SHELL}_wait")
         self.assertNotIn("steerable", wait["args"])
         done = {
             "status": "exited",
@@ -2312,7 +2328,7 @@ print(a.stdout, b.stdout)
         )
         for command in [["echo", "it s"], "kill me"]:
             start = host.read()
-            self.assertEqual(start["tool"], "session.shell")
+            self.assertEqual(start["tool"], SHELL)
             self.assertEqual(
                 start["args"]["options"][
                     "command" if isinstance(command, str) else "argv"
@@ -2326,7 +2342,7 @@ print(a.stdout, b.stdout)
                 }
             )
             wait = host.read()
-            self.assertEqual(wait["tool"], "session.shell_wait")
+            self.assertEqual(wait["tool"], f"{SHELL}_wait")
             self.assertNotIn("steerable", wait["args"])
             if command == "kill me":
                 stop = host.read()
@@ -2372,7 +2388,9 @@ print(a.stdout, b.stdout)
     def test_refresh_preserves_a_helper_shadowing_an_existing_tool(self):
         host = self.host()
         configure = self.valid["configure"]
-        tools = configure["tools"] + [{"path": ["edit"], "id": "edit", "params": []}]
+        tools = configure["tools"] + [
+            {"path": ["edit"], "id": "edit", "is_built_in": True, "params": []}
+        ]
 
         def refresh(ident, revision):
             host.send(dict(configure, id=ident, revision=revision, tools=tools))
@@ -2411,7 +2429,9 @@ print(a.stdout, b.stdout)
         self.assertEqual(receive(host), {"id": 3, "value": {}})
         self.evaluate(host, 4, "alias = demo.say; demo.say = None; taken = 1")
         self.terminal(host, 4)
-        collision = [{"id": "test", "path": ["taken"], "params": []}]
+        collision = [
+            {"id": "test", "path": ["taken"], "is_built_in": True, "params": []}
+        ]
         host.send(dict(update, id=5, tools=collision))
         self.assertEqual(receive(host)["error"]["code"], "configure")
         host.send(dict(update, id=6))
@@ -2443,6 +2463,7 @@ print(a.stdout, b.stdout)
                     {
                         "path": ["test_name"],
                         "id": "collision",
+                        "is_built_in": True,
                         "params": [],
                     }
                 ],

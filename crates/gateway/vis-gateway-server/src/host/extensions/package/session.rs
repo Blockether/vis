@@ -2111,6 +2111,7 @@ impl Extensions {
                 tool: export.bound_name(name).to_owned(),
                 parameters,
                 summary: export.declaration.doc.clone(),
+                is_built_in: false,
             }
         })
     }
@@ -3124,8 +3125,14 @@ mod tests {
         use crate::host::callbacks::reserved;
         for (name, expected) in [
             ("update_goal", true),
-            ("session.edit", true),
-            ("session/edit", true),
+            ("edit", true),
+            ("edit.lines", true),
+            ("bash", !cfg!(windows)),
+            ("app", true),
+            ("app/open", true),
+            ("app/close", false),
+            ("task_wait", true),
+            ("read_text", true),
             ("update/goal", true),
             ("editor.edit", false),
             ("greeter/greet", false),

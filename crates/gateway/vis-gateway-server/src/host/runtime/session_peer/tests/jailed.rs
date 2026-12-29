@@ -177,6 +177,7 @@ fn launch_at(
             "test.echo".into(),
             vec!["test_echo".into()],
             vec![ToolParameter::new("name", true)],
+            false,
         )]),
         Instant::now() + Duration::from_secs(8),
     )

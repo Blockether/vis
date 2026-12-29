@@ -4,10 +4,6 @@
 use base64::Engine as _;
 use vis_contract::shell::Interpreter;
 
-/// The model verb of the shell: `powershell` on native Windows, else `bash`.
-/// The toggle ID stays `bash`.
-pub const VERB: &str = if cfg!(windows) { "powershell" } else { "bash" };
-
 /// The interpreter name carried by a shell result.
 pub(super) const INTERPRETER: Interpreter = if cfg!(windows) {
     Interpreter::Pwsh

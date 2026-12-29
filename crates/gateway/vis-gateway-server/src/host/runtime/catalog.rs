@@ -140,9 +140,12 @@ impl Catalog {
         self.0.values().cloned().collect()
     }
 
+    /// The tools of extensions, MCP servers and the Council. The guide of the runtime has
+    /// the built-in ones.
     pub(in crate::host) fn documented(&self) -> impl Iterator<Item = (&str, &str)> {
         self.0
             .values()
+            .filter(|tool| !tool.is_built_in)
             .map(|tool| (tool.id.as_str(), tool.doc.as_deref().unwrap_or_default()))
     }
 
@@ -179,6 +182,7 @@ fn tool(row: ToolBinding) -> Result<SessionTool, ApiError> {
         id: row.tool,
         path,
         params: row.parameters,
+        is_built_in: row.is_built_in,
         doc: Some(doc),
     })
 }

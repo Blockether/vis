@@ -526,7 +526,7 @@ fn fold_spans_belong_to_one_invoke_and_match_eval_bytes() {
             (6, 3, 10, json!(["Łódź"])),
         ] {
             peer.send(json!({"id":id,"op":"invoke","eval":eval,"revision":1,
-                "tool":"session.fold_session","args":args,
+                "tool":"fold_session","args":args,
                 "fold_span":{"start":start,"end":end}}));
             assert_eq!(peer.frame()["id"], id);
         }
@@ -614,7 +614,7 @@ fn a_reverse_invoke_stream_keeps_control_live_and_returns_a_blob() {
         peer.configure();
         let eval = peer.recv("eval")["id"].clone();
         let args = serde_json::to_vec(&json!({"key":"a".repeat(70_000),"gist":"fact"})).unwrap();
-        peer.send(json!({"id":1,"op":"invoke","eval":eval,"revision":1,"tool":"session.fold_session","args_blob":bulk::seal(&args),"fold_span":{"start":1,"end":5}}));
+        peer.send(json!({"id":1,"op":"invoke","eval":eval,"revision":1,"tool":"fold_session","args_blob":bulk::seal(&args),"fold_span":{"start":1,"end":5}}));
         bulk::write_chunk(&mut peer.write, 1, &args[..bulk::CHUNK_BYTES]).unwrap();
         peer.output(&eval, 1, "routed between chunks");
         bulk::write_chunk(&mut peer.write, 1, &args[bulk::CHUNK_BYTES..]).unwrap();

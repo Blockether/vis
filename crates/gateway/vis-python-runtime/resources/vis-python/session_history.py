@@ -1,6 +1,6 @@
 """read_session results: an index whose long texts are handles.
 
-`await text.read()` fetches a text through the hidden binding session.read_text.
+`await text.read()` fetches a text through the hidden binding read_text.
 Every object is a dict too, so `json.dumps` and key access still work.
 """
 

@@ -19,7 +19,7 @@ from session_contract import PARAM_KINDS
 
 RESERVED = {"gather", "ctx", "__builtins__", "__name__"}
 # Bindings Python calls for the model; they get no name of their own.
-HIDDEN = {"session.read_text"}
+HIDDEN = {"read_text"}
 KINDS = {key: getattr(inspect.Parameter, key.upper()) for key in PARAM_KINDS}
 
 
@@ -87,21 +87,6 @@ def name(part):
 # Time limits are `timeout` in seconds; these names fail with that hint.
 OLD_TIMEOUTS = frozenset({"timeout_ms", "timeout_s"})
 
-DOMAINS = {
-    "app_open": ("app", "open"),
-    "app_operation": ("app", "operation"),
-    "task_wait": ("task", "wait"),
-    "task_operation": ("task", "operation"),
-    "view_media": ("view", "media"),
-}
-
-
-def public_path(tool):
-    if tool["id"].startswith("session."):
-        member = tool["id"].split(".", 1)[1]
-        return DOMAINS.get(member, (member,))
-    return tool["path"]
-
 
 def checked(value):
     """Decode the contract envelopes at any depth; keep a plain value as it is."""
@@ -140,19 +125,13 @@ def checked(value):
 
 
 def result(tool, value):
-    value = checked(value)
-    if not tool.startswith("session."):
-        # Keep language fields on the mapping and use the SDK text for display.
-        return session_display.result(tool, value)
-    # A session tool answers a summary too, so a page of members or attachments
-    # prints as rows and still reads as the list it is.
-    return session_display.result(tool, value)
+    return session_display.result(tool, checked(value))
 
 
 async def read_attachment(invoke, revision, args):
     parts = []
     while True:
-        value = await invoke(revision, "session.read_attachment", args)
+        value = await invoke(revision, "read_attachment", args)
         if not isinstance(value, dict) or "__vis_attachment_next__" not in value:
             # The host sends each page after the first as text.
             encoded = "".join([*parts, value]) if parts else value  # pyright: ignore[reportCallIssue, reportArgumentType]
@@ -202,7 +181,7 @@ def declaration(tool):
     params = []
     wire_names = {}
     tool_id = tool["id"]
-    discovery = tool_id in {"session.doc", "session.apropos"}
+    discovery = tool_id in {"doc", "apropos"}
     for spec in tool["params"]:
         if discovery and spec["name"] == "facts":
             continue
@@ -213,7 +192,7 @@ def declaration(tool):
             default = None
         params.append(inspect.Parameter(python_name, kind, default=default))
         wire_names[python_name] = spec["name"]
-    path = tuple(name(part) for part in public_path(tool))
+    path = tuple(name(part) for part in tool["path"])
     signature = inspect.Signature(params)
     doc = tool.get("doc") or f"{'.'.join(path)}{signature}"
     return Binding(
@@ -228,10 +207,10 @@ def declaration(tool):
 
 def stub(binding, revision, invoke, facts):
     tool_id, path, signature, wire_names, _, code = binding
-    discovery = tool_id in {"session.doc", "session.apropos"}
+    discovery = tool_id in {"doc", "apropos"}
 
     def call(*args, **kwargs):
-        if tool_id == "session.grep":
+        if tool_id == "grep":
             if len(args) > 1:
                 raise TypeError("grep takes one query or search map")
             if args:
@@ -254,12 +233,12 @@ def stub(binding, revision, invoke, facts):
         if discovery:
             return invoke(revision, tool_id, dict(bound.arguments, facts=facts))
         payload = {wire_names[k]: v for k, v in bound.arguments.items()}
-        if tool_id == "session.fold_session":
+        if tool_id == "fold_session":
             # The generated public stub is the only frame between us and its caller.
             return invoke(revision, tool_id, payload, caller=sys._getframe(1).f_back)
-        if tool_id == "session.read_attachment":
+        if tool_id == "read_attachment":
             return read_attachment(invoke, revision, payload)
-        if tool_id == "session.read_session":
+        if tool_id == "read_session":
             return history.read(invoke(revision, tool_id, payload))
         return invoke(revision, tool_id, payload)
 
@@ -295,7 +274,7 @@ def prepare(tools):
         facts["docs"][key] = spec.doc.replace("[secret:", "[secret ")
         facts["sigs"][key] = str(spec.signature)
     if processes.SERVICES <= ids:
-        key = processes.SHELL_NAME
+        key = processes.SHELL
         facts["names"].append(key)
         facts["docs"][key] = processes.shell.__call__.__doc__
         facts["sigs"][key] = str(inspect.signature(processes.shell))
@@ -325,7 +304,7 @@ def build(catalog, revision, invoke, existing):
             raise ValueError(f"Binding collides with {path[-1]!r}.")
         scope[path[-1]] = stub(spec, revision, invoke, facts)
     if processes.SERVICES <= catalog.ids:
-        key = processes.SHELL_NAME
+        key = processes.SHELL
         if key in roots or key in existing:
             raise ValueError(f"Binding collides with {key!r}.")
         roots[key] = processes.shell
