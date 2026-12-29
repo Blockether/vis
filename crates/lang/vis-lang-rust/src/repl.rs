@@ -122,6 +122,9 @@ async fn directories(cx: &CallContext, cwd: &str) -> Result<(String, PathBuf), E
     Ok((owner.to_string(), project_dir(&dir)))
 }
 
+/// The first part of the name of each REPL and of its folder in the session scratch.
+pub const PREFIX: &str = "vis-lang-rust-";
+
 /// The id of the REPL of `dir` in the session `owner`.
 #[must_use]
 pub fn id_of(owner: &str, dir: &Path) -> String {
@@ -133,7 +136,7 @@ pub fn id_of(owner: &str, dir: &Path) -> String {
         hash = hash.wrapping_mul(0x100_0000_01b3);
     }
     let digest: String = format!("{hash:016x}").chars().take(12).collect();
-    format!("vis-lang-rust-{digest}")
+    format!("{PREFIX}{digest}")
 }
 
 /// The private scratch directory for this driver.

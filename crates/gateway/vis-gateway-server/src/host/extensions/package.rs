@@ -1162,7 +1162,7 @@ fn copy_paths(
 struct Scratch(PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        crate::host::runtime::scratch::remove(&self.0);
     }
 }
 

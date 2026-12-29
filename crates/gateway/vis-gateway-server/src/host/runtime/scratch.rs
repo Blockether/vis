@@ -48,6 +48,39 @@ fn create_in(temp: &Path, family: &str) -> io::Result<(String, PathBuf)> {
     Ok((id, path))
 }
 
+/// The directory in the scratch of an extension that its programs can write.
+pub(crate) const RUN: &str = "run";
+
+/// How long macOS can still read a program or a library after its start. When the file goes
+/// away in this time, the system service `syspolicyd` crashes and new programs hang.
+#[cfg(target_os = "macos")]
+const CHECK: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Delete the scratch of an extension. The end of a session kills its live Rust driver, so the
+/// driver cannot wait for macOS before its libraries go. The scratch waits instead. A gateway
+/// that ends in this time leaves it to the next one.
+pub(crate) fn remove(path: &Path) {
+    #[cfg(target_os = "macos")]
+    if has_rust_driver(path) {
+        let path = path.to_owned();
+        std::thread::spawn(move || {
+            std::thread::sleep(CHECK);
+            fs::remove_dir_all(path)
+        });
+        return;
+    }
+    let _ = fs::remove_dir_all(path);
+}
+
+#[cfg(target_os = "macos")]
+fn has_rust_driver(path: &Path) -> bool {
+    let entries = fs::read_dir(path.join(RUN)).into_iter().flatten().flatten();
+    entries.map(|entry| entry.file_name()).any(|name| {
+        name.to_string_lossy()
+            .starts_with(vis_lang_rust::REPL_PREFIX)
+    })
+}
+
 /// The gateway that made scratch `name`, or `None` for another name.
 fn owner(name: &str) -> Option<u32> {
     let rest = FAMILIES
@@ -125,6 +158,9 @@ pub(crate) fn sweep_at_startup() {
     let started = std::thread::Builder::new()
         .name("vis-scratch-sweep".into())
         .spawn(|| {
+            // The gateway before this one can have ended just now.
+            #[cfg(target_os = "macos")]
+            std::thread::sleep(CHECK);
             if let Ok(temp) = env::temp_dir().canonicalize() {
                 sweep(&temp, running);
             }
@@ -147,6 +183,20 @@ mod tests {
         let canonical = path.canonical();
         fs::remove_dir(&path).unwrap();
         assert_eq!(canonical.unwrap(), path);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_scratch_of_a_rust_driver_stays_while_macos_reads_its_libraries() {
+        let stays = [vis_lang_rust::REPL_PREFIX, "other-"].map(|name| {
+            let (_, path) = create("vis-ext-").unwrap();
+            fs::create_dir_all(path.join(RUN).join(format!("{name}1"))).unwrap();
+            remove(&path);
+            let is_there = path.exists();
+            let _ = fs::remove_dir_all(&path);
+            is_there
+        });
+        assert_eq!(stays, [true, false]);
     }
 
     #[test]

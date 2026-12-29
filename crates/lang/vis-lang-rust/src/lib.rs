@@ -31,6 +31,8 @@ mod tools;
 pub mod wire;
 mod workspace;
 
+pub use repl::PREFIX as REPL_PREFIX;
+
 use serde_json::{Map, Value};
 
 use vis_extension::Extension;
