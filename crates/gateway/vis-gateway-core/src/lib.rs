@@ -58,7 +58,9 @@ pub mod views;
 pub mod voice_pcm;
 pub mod voice_session;
 
-pub use http::{ApiError, Body, Header, HeaderText, Headers, Peer, Request, Response, byte_range};
+pub use http::{
+    ApiError, Body, Header, HeaderText, Headers, Peer, QueryText, Request, Response, byte_range,
+};
 // The generator uses the same gzip encoder as the gateway.
 pub use protocol::Verdict;
 pub use vis_contract::{
