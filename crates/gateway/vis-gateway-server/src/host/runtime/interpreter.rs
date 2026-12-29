@@ -323,6 +323,8 @@ pub(super) async fn bind_session(
     if package.descriptor().interpreter.is_none() || package.interpreter().is_some() {
         return Ok(package);
     }
+    // A blocking worker cannot be cancelled while it waits for the login PATH.
+    vis_contract::env::login::ready().await;
     let raw = machine_config(home).await?;
     crate::host::spawn_blocking(move || bind_new(package.as_ref().clone(), &raw, portable))
         .await

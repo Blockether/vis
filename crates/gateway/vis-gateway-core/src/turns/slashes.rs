@@ -70,6 +70,11 @@ pub async fn catalog(
             command("/reload", "Reload configuration and context, and the extensions that changed; --all loads every extension again."),
         ]);
     }
+    // Discovery may resolve interpreters through the login PATH. List built-ins
+    // immediately and leave discovery to the next catalog request.
+    if vis_contract::env::login::is_pending() {
+        return Ok(SlashCatalog { commands });
+    }
     // A skill read fault must not hide the other commands.
     let skills = crate::skills::available(g, facts).await.unwrap_or_default();
     let skills = crate::skills::slash_rows(&skills);

@@ -81,6 +81,11 @@ impl Installed {
         if let Some(rows) = self.setting_catalogs.kept(&key) {
             return rows;
         }
+        // Resolving package interpreters needs the login PATH. Serve the core
+        // settings now and leave the cache empty for the first complete scan.
+        if vis_contract::env::login::is_pending() {
+            return HostSettings::default();
+        }
         let rows = self
             .settings_catalog(target, resources)
             .await
@@ -97,6 +102,9 @@ impl Installed {
         slot: &str,
         args: Object,
     ) -> Result<(), ApiError> {
+        if vis_contract::env::login::is_pending() {
+            return Err(crate::host::extensions::setting_owner::unavailable());
+        }
         let resources = self
             .resources
             .as_deref()
