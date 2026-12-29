@@ -44,6 +44,7 @@ pub mod prompt;
 pub mod prompt_audit;
 mod protocol;
 mod routes;
+mod rules;
 pub mod secrets;
 pub mod services;
 mod signal;

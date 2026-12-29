@@ -13724,7 +13724,7 @@
                       "maxLength": 32768
                     },
                     "contract": {
-                      "type": "object"
+                      "$ref": "symbol.json#/$defs/callable"
                     },
                     "params": {
                       "type": "array",
@@ -13739,7 +13739,7 @@
                       "type": "boolean"
                     },
                     "activity": {
-                      "type": "object"
+                      "$ref": "activity.json#/$defs/declaration"
                     }
                   },
                   "required": [

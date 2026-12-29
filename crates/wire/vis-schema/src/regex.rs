@@ -1,8 +1,9 @@
 use regex_automata::meta::Regex as Automaton;
-use std::ops::Range;
+use std::{ops::Range, sync::OnceLock};
 
 /// A compiled pattern. A pattern with a lookaround, which the linear engine cannot
 /// run, uses a backtracking engine with a step limit, as the schema contract accepts it.
+#[derive(Debug)]
 pub(crate) enum Regex {
     Linear(Automaton),
     Backtracking(fancy_regex::Regex),
@@ -93,6 +94,30 @@ impl FindRegex {
                 .filter(|range| !range.is_empty())
                 .collect(),
         }
+    }
+}
+
+/// A pattern of a contract, compiled at its first use.
+#[derive(Debug)]
+pub struct Pattern {
+    text: Box<str>,
+    compiled: OnceLock<Option<Regex>>,
+}
+
+impl Pattern {
+    #[must_use]
+    pub fn new(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            compiled: OnceLock::new(),
+        }
+    }
+
+    /// Whether the pattern is in `text`. Nothing fits a pattern that does not compile.
+    #[must_use]
+    pub fn is_in(&self, text: &str) -> bool {
+        let compiled = self.compiled.get_or_init(|| compile(&self.text).ok());
+        compiled.as_ref().is_some_and(|regex| regex.is_match(text))
     }
 }
 

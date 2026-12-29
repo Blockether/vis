@@ -125,8 +125,11 @@ fn brand<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
                     Some(site) => site.brand().await?,
                     None => WebBrand::default(),
                 };
-                let is_valid = brand_fault(&brand).is_none();
-                let mut response = answer(200, is_valid.then_some(brand).unwrap_or_default())?;
+                let brand = match brand_fault(&brand) {
+                    Some(_) => WebBrand::default(),
+                    None => brand,
+                };
+                let mut response = answer(200, brand)?;
                 response.headers.insert("cache-control", "no-cache");
                 Ok(response)
             }

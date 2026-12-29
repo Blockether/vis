@@ -4,8 +4,8 @@
 //! operator, an unbounded expression or a path that the view state does not declare.
 
 use super::{
+    catalog::component_fields,
     node::{Kind, Node, Sort, find},
-    rules::component_fields,
 };
 use serde_json::{Map, Value};
 use vis_contract::view::{EachCopy, ViewEvent, ViewEventKind, ViewRefusal};

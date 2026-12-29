@@ -3957,6 +3957,7 @@ dependencies = [
  "vis-contract",
  "vis-events",
  "vis-expr",
+ "vis-schema",
  "vis-secrets-masking",
  "vis-testkit",
 ]

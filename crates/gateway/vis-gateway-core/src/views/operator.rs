@@ -8,10 +8,9 @@ use super::{
     node::{Kind, Node, find, flatten, submit_scope},
     nonblank,
     ops::{Op, Verb},
-    rules::Shape,
     sent::{Sent, fields},
 };
-use crate::{ApiError, Gateway};
+use crate::{ApiError, Gateway, rules::Shape};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

@@ -17,8 +17,6 @@
 //   gateway.json/$defs/client_call_result/oneOf/0/properties/result
 //   gateway.json/$defs/client_calls/properties/calls/items/properties/args/items
 //   gateway.json/$defs/client_calls/properties/calls/items/properties/kwargs
-//   gateway.json/$defs/client_extensions/properties/extensions/items/properties/symbols/items/properties/activity
-//   gateway.json/$defs/client_extensions/properties/extensions/items/properties/symbols/items/properties/contract
 //   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/0/properties/instructions
 //   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/0/properties/instructions/items
 //   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/1/properties/instructions
@@ -1389,10 +1387,10 @@ export interface ClientExtensions {
       tag: 'observation' | 'mutation' | 'verification' | 'external';
       hidden: boolean;
       doc: string;
-      contract: { [key: string]: JsonValue };
+      contract: SymbolCallable;
       params: string[];
       varargs: boolean;
-      activity?: { [key: string]: JsonValue };
+      activity?: ActivityDeclaration;
     }[];
     gates?: {
       op: string;
@@ -7305,6 +7303,73 @@ export interface ShellResultShellText {
   /** The bytes of the whole stream so far. */
   size: number;
 }
+
+export type Symbol = SymbolDeclaration;
+
+export interface SymbolType {
+  kind:
+    | 'any'
+    | 'null'
+    | 'scalar'
+    | 'opaque'
+    | 'unresolved'
+    | 'union'
+    | 'literal'
+    | 'generic'
+    | 'record'
+    | 'reference';
+  name: string;
+  description?: string;
+  /** Public dataclass field containing the received sequence items; grants local iteration, length, truth testing, integer indexing and slicing. */
+  sequence_field?: string;
+  /** For tuple[T, ...], true with exactly one item type in arguments. */
+  variadic?: true;
+  arguments?: SymbolType[];
+  fields?: SymbolField[];
+  values?: (string | number | boolean | null)[];
+}
+
+export interface SymbolField {
+  name: string;
+  type: SymbolType;
+  required: boolean;
+  has_default: boolean;
+  default_is_none: boolean;
+}
+
+export interface SymbolParameter {
+  name: string;
+  type: SymbolType;
+  required: boolean;
+  has_default: boolean;
+  default_is_none: boolean;
+  /** Inert source text for a representable declared default; null for required parameters or defaults that cannot be rendered within the inspection budget. */
+  default_source: string | null;
+  kind:
+    | 'positional_only'
+    | 'positional_or_keyword'
+    | 'var_positional'
+    | 'keyword_only'
+    | 'var_keyword';
+}
+
+export interface SymbolCallable {
+  version: 1;
+  name: string;
+  tag: 'observation' | 'mutation' | 'verification' | 'external';
+  description: string;
+  signature: string;
+  parameters: SymbolParameter[];
+  returns: SymbolType;
+}
+
+export interface SymbolNamespace {
+  version: 1;
+  name: string;
+  members: SymbolCallable[];
+}
+
+export type SymbolDeclaration = SymbolCallable | SymbolNamespace;
 
 export interface Task {
   /** A short ref: a2 for a subagent task, w1 for a Council watch, p19 for a shell process. */

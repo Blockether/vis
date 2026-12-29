@@ -1,0 +1,166 @@
+//! Keep only the contract rules that the gateway checks itself.
+
+use serde_json::{Map, Value};
+use std::path::Path;
+use vis_dev::openapi;
+
+/// The documents and the definitions that the gateway names. Each brings the ones it refers to.
+const ROOTS: [(&str, &[&str]); 3] = [
+    ("activity", &["presentation"]),
+    ("gateway", &["client_call_result", "client_extensions"]),
+    (
+        "view",
+        &[
+            "anchor",
+            "component",
+            "input_view",
+            "live_op",
+            "live_view",
+            "operator_action",
+        ],
+    ),
+];
+
+pub(crate) fn generate(root: &Path) -> Vec<u8> {
+    let mut kept = Kept {
+        root,
+        documents: Map::new(),
+        rules: Map::new(),
+    };
+    for (document, names) in ROOTS {
+        for name in names {
+            kept.keep(document, name);
+        }
+    }
+    // The fault line templates of the contract, for the node refusal text.
+    let mut messages = kept
+        .document("common")
+        .get("x-vis-error-messages")
+        .cloned()
+        .unwrap_or_default();
+    if let Some(table) = messages.as_object_mut() {
+        table.remove("description");
+        table.remove("rules");
+    }
+    let mut rules = kept.rules;
+    rules.insert("$messages".into(), messages);
+    let mut compact = Value::Object(rules);
+    compact.sort_all_objects();
+    serde_json::to_vec(&compact).expect("encode contract rules")
+}
+
+struct Kept<'a> {
+    root: &'a Path,
+    documents: Map<String, Value>,
+    /// Each rule under `document/definition`.
+    rules: Map<String, Value>,
+}
+
+/// A keyword that no check of the gateway needs.
+fn is_left_out(document: &str, key: &str) -> bool {
+    // The gateway leaves these rules of a View to its readers.
+    let of_view = [
+        "contentEncoding",
+        "exclusiveMinimum",
+        "format",
+        "pattern",
+        "propertyNames",
+    ];
+    let checked = [
+        "x-vis-fill",
+        "x-vis-max-line-length",
+        "x-vis-max-lines",
+        "x-vis-patch-targets",
+    ];
+    matches!(key, "description" | "readOnly" | "title")
+        || document == "view" && of_view.contains(&key)
+        || key.starts_with("x-vis-") && !checked.contains(&key)
+}
+
+impl Kept<'_> {
+    fn document(&mut self, name: &str) -> &Value {
+        let root = self.root;
+        let read = || openapi::read_schema(root, name);
+        self.documents.entry(name).or_insert_with(read)
+    }
+
+    fn keep(&mut self, document: &str, name: &str) {
+        let place = format!("{document}/{name}");
+        if self.rules.contains_key(&place) {
+            return;
+        }
+        self.rules.insert(place.clone(), Value::Null);
+        let rule = self.document(document).pointer(&format!("/$defs/{name}"));
+        let rule = rule.expect("a contract definition").clone();
+        let compact = self.rule(document, &rule);
+        self.rules.insert(place, compact);
+    }
+
+    /// `document/definition`, or `document/definition/field`, of a reference.
+    fn target(&mut self, document: &str, path: &str) -> String {
+        let (file, place) = path.split_once("#/$defs/").expect("a named reference");
+        let document = file.strip_suffix(".json").unwrap_or(document);
+        if (document, place) == ("common", "non_blank_string") {
+            return "common/non_blank_string".into();
+        }
+        let (name, field) = match place.split_once("/properties/") {
+            Some((name, field)) => (name, format!("/{field}")),
+            None => (place, String::new()),
+        };
+        let is_plain = |name: &str| !name.contains(['/', '~']);
+        let is_known = is_plain(name) && is_plain(field.trim_start_matches('/'));
+        assert!(is_known, "a deep reference {path}");
+        self.keep(document, name);
+        format!("{document}/{name}{field}")
+    }
+
+    fn rule(&mut self, document: &str, rule: &Value) -> Value {
+        let Some(fields) = rule.as_object() else {
+            return rule.clone();
+        };
+        let mut kept = Map::new();
+        for (key, value) in fields.iter().filter(|(key, _)| !is_left_out(document, key)) {
+            let value = match key.as_str() {
+                "$ref" => self
+                    .target(document, value.as_str().expect("a path"))
+                    .into(),
+                "allOf" | "oneOf" => {
+                    let rules = value.as_array().expect("a list of rules").iter();
+                    rules.map(|rule| self.rule(document, rule)).collect()
+                }
+                "properties" => {
+                    let rules = value.as_object().expect("the rules of fields").iter();
+                    let rules = rules.map(|(key, rule)| (key.clone(), self.rule(document, rule)));
+                    Value::Object(rules.collect())
+                }
+                "additionalProperties" | "else" | "if" | "items" | "not" | "then" => {
+                    self.rule(document, value)
+                }
+                "const"
+                | "default"
+                | "dependentRequired"
+                | "enum"
+                | "exclusiveMinimum"
+                | "maxItems"
+                | "maximum"
+                | "maxLength"
+                | "maxProperties"
+                | "minItems"
+                | "minimum"
+                | "minLength"
+                | "minProperties"
+                | "pattern"
+                | "required"
+                | "type"
+                | "uniqueItems"
+                | "x-vis-fill"
+                | "x-vis-max-line-length"
+                | "x-vis-max-lines"
+                | "x-vis-patch-targets" => value.clone(),
+                _ => panic!("the gateway does not check {key} of {document}.json"),
+            };
+            kept.insert(key.clone(), value);
+        }
+        Value::Object(kept)
+    }
+}

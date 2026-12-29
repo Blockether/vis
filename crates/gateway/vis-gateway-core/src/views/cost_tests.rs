@@ -4,10 +4,11 @@ use serde_json::{Value, json};
 use vis_contract::view::LiveView;
 use vis_testkit::heap::used;
 
+use crate::rules::{CALLS, Shape};
+
 use super::{
     materialize::{apply, normalize_nodes},
     ops::Op,
-    rules::{CALLS, Shape},
 };
 
 fn tree(n: usize) -> LiveView {

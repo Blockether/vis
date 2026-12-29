@@ -6,10 +6,9 @@ use super::{
     invalid_patch,
     node::Node,
     nonblank,
-    rules::Shape,
     sent::Sent,
 };
-use crate::ApiError;
+use crate::{ApiError, rules::Shape};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use vis_contract::{

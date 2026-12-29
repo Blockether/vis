@@ -12,6 +12,7 @@ vis-codec = { path = "../../wire/vis-codec" }
 vis-contract = { path = "../../wire/vis-contract" }
 vis-events = { path = "../vis-events" }
 vis-expr = { path = "../../wire/vis-expr" }
+vis-schema = { path = "../../wire/vis-schema" }
 vis-secrets-masking = { path = "../vis-secrets-masking" }
 serde_json = "=1.0.157"
 serde = { version = "=1.0.230", features = ["derive"] }

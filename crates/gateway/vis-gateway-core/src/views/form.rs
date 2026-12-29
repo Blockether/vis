@@ -6,13 +6,13 @@ use super::{
     id, invalid_patch, logic, materialize,
     node::{Node, find, flatten, submit_scope},
     operator::{Asked, Step, given_values, is_missing, read_action, submit_key},
-    rules::Shape,
     sent::{Sent, fields},
     worker_input::Input,
 };
 use crate::{
     ApiError, Gateway,
     ports::{BoxFuture, Clock},
+    rules::Shape,
     services::ApiFuture,
     signal::Signal,
 };

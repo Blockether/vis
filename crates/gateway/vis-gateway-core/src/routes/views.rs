@@ -7,10 +7,11 @@ use super::{
 use crate::{
     ApiError, Gateway, Handler, Method, Params, Request, Response,
     events::ViewReader,
+    rules::Shape,
     services::ApiFuture,
     views::{
         Answer, Command, Ending, EntryRef, Envelope, Exact, Form, FormOpening, Listed, Opening,
-        Owner, Patch, PatchBody, Reply, Sent, Shape, ViewAnswer, ViewRegistry, empty_page, fields,
+        Owner, Patch, PatchBody, Reply, Sent, ViewAnswer, ViewRegistry, empty_page, fields,
         invalid_patch, invalid_view, log_page_size,
     },
 };

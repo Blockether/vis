@@ -1,6 +1,6 @@
-//! The rules of the contract for views, read once into types, and the check of a value against them.
+//! The rules of the contract for values from outside, read once into types, and the check of a
+//! value against them.
 
-use super::{faults::Fault, ops::Verb};
 use serde::{
     Deserialize, Deserializer,
     de::{Error, MapAccess, Visitor, value::MapAccessDeserializer},
@@ -12,130 +12,117 @@ use std::{
     iter,
     sync::OnceLock,
 };
+use vis_schema::Pattern;
 
 /// A value that the contract names.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Shape {
+    ActivityPresentation,
     Anchor,
-    BadgeItem,
-    CodeMarks,
-    CodeStartLine,
-    CompareRows,
+    ClientCallResult,
+    ClientExtensions,
     Component,
     InputView,
     LiveOp,
     LiveView,
     OperatorAction,
-    Step,
     Submission,
-    TallySegments,
-    TallyTotal,
 }
 
 impl Shape {
     const fn name(self) -> &'static str {
         match self {
-            Self::Anchor => "anchor",
-            Self::BadgeItem => "badge_item",
-            Self::CodeMarks => "code_marks",
-            Self::CodeStartLine => "code_start_line",
-            Self::CompareRows => "compare_rows",
-            Self::Component => "component",
-            Self::InputView => "input_view",
-            Self::LiveOp => "live_op",
-            Self::LiveView => "live_view",
-            Self::OperatorAction => "operator_action",
-            Self::Step => "step",
-            Self::Submission => "submission",
-            Self::TallySegments => "tally_segments",
-            Self::TallyTotal => "tally_total",
+            Self::ActivityPresentation => "activity/presentation",
+            Self::Anchor => "view/anchor",
+            Self::ClientCallResult => "gateway/client_call_result",
+            Self::ClientExtensions => "gateway/client_extensions",
+            Self::Component => "view/component",
+            Self::InputView => "view/input_view",
+            Self::LiveOp => "view/live_op",
+            Self::LiveView => "view/live_view",
+            Self::OperatorAction => "view/operator_action",
+            Self::Submission => "view/submission",
         }
     }
 
-    fn form(self) -> Option<&'static Form> {
-        rules().named.get(self.name())?.form()
+    fn rule(self) -> &'static Rule {
+        rules().named.get(self.name()).unwrap_or(&NONE)
+    }
+
+    pub(crate) fn form(self) -> Option<&'static Form> {
+        self.rule().form()
     }
 
     /// True when `value` keeps the rules of the contract.
     pub(crate) fn fits(self, value: &Value) -> bool {
-        let rule = rules().named.get(self.name());
-        rule.is_some_and(|rule| fits(rule, value))
+        fits(self.rule(), value)
+    }
+
+    /// The first rule that `value` breaks.
+    pub(crate) fn fault(self, value: &Value) -> Option<Fault> {
+        faults(self.rule(), value).into_iter().next()
     }
 }
 
+/// The rule of a name that the contract does not know: no value fits.
+static NONE: Rule = Rule::All(false);
+
+/// One broken rule: the path in the value, the keyword and the words for its message.
+pub(crate) struct Fault {
+    pub(crate) path: String,
+    pub(crate) keyword: &'static str,
+    pub(crate) values: Vec<(&'static str, String)>,
+}
+
 #[derive(Deserialize)]
-pub(super) struct Rules {
+pub(crate) struct Rules {
     #[serde(rename = "$messages")]
-    pub(super) messages: Messages,
+    pub(crate) messages: Messages,
     #[serde(flatten)]
     named: HashMap<String, Rule>,
 }
 
 /// The message table of the contract, `x-vis-error-messages` in `common.json`.
 #[derive(Deserialize)]
-pub(super) struct Messages {
-    pub(super) most_shown: usize,
-    pub(super) most_name_chars: usize,
-    pub(super) line: String,
-    pub(super) node: String,
-    pub(super) more: String,
-    pub(super) blank: String,
-    pub(super) default: String,
-    pub(super) keywords: HashMap<String, String>,
+pub(crate) struct Messages {
+    pub(crate) most_shown: usize,
+    pub(crate) most_name_chars: usize,
+    pub(crate) line: String,
+    pub(crate) node: String,
+    pub(crate) more: String,
+    pub(crate) blank: String,
+    pub(crate) default: String,
+    pub(crate) keywords: HashMap<String, String>,
 }
 
 #[expect(
     clippy::expect_used,
-    reason = "the View rules are embedded at build time"
+    reason = "the contract rules are embedded at build time"
 )]
-pub(super) fn rules() -> &'static Rules {
+pub(crate) fn rules() -> &'static Rules {
     static RULES: OnceLock<Rules> = OnceLock::new();
     RULES.get_or_init(|| {
         let bytes =
             vis_codec::compression::decompress(include_bytes!("rules.gen.json.zst"), 128 * 1024)
-                .expect("compressed View rules");
-        serde_json::from_slice(&bytes).expect("generated View rules")
+                .expect("compressed contract rules");
+        serde_json::from_slice(&bytes).expect("generated contract rules")
     })
-}
-
-/// The form of the nodes of the type `kind`.
-pub(super) fn component(kind: &str) -> Option<&'static Rule> {
-    Shape::Component.form()?.one_of.of_type(kind)
-}
-
-/// The fields of such a node.
-pub(super) fn component_fields(kind: &str) -> Option<&'static Fields> {
-    Some(&component(kind)?.form()?.properties)
-}
-
-/// The keys of a node of the type `kind` that the contract lets an operation change.
-pub(super) fn patch_targets(op: Verb, kind: &str) -> Option<&'static [String]> {
-    let targets = Shape::LiveOp.form()?.targets.as_ref()?;
-    let kinds = match op {
-        Verb::Set => &targets.set,
-        Verb::SetValue => &targets.set_value,
-        Verb::Append => &targets.append,
-        Verb::Remove => &targets.remove,
-        Verb::Clear => &targets.clear,
-        Verb::Replace => &targets.replace,
-    };
-    kinds.get(kind).map(Vec::as_slice)
 }
 
 /// For each operation: the types of the nodes that it changes, and their keys.
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
-struct Targets {
-    set: HashMap<String, Vec<String>>,
-    set_value: HashMap<String, Vec<String>>,
-    append: HashMap<String, Vec<String>>,
-    remove: HashMap<String, Vec<String>>,
-    clear: HashMap<String, Vec<String>>,
-    replace: HashMap<String, Vec<String>>,
+pub(crate) struct Targets {
+    pub(crate) set: HashMap<String, Vec<String>>,
+    pub(crate) set_value: HashMap<String, Vec<String>>,
+    pub(crate) append: HashMap<String, Vec<String>>,
+    pub(crate) remove: HashMap<String, Vec<String>>,
+    pub(crate) clear: HashMap<String, Vec<String>>,
+    pub(crate) replace: HashMap<String, Vec<String>>,
 }
 
 /// One rule of the contract.
-pub(super) enum Rule {
+pub(crate) enum Rule {
     /// Each value fits, or none.
     All(bool),
     Of(Box<Form>),
@@ -144,17 +131,17 @@ pub(super) enum Rule {
 /// The keywords that the contract uses. A new one needs its own check here.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Form {
+pub(crate) struct Form {
     /// The rule that decides instead of this one.
     #[serde(rename = "$ref")]
     target: Option<Target>,
     #[serde(rename = "type", deserialize_with = "one_or_more")]
     types: Vec<Type>,
     #[serde(rename = "const")]
-    pub(super) constant: Option<Box<Value>>,
+    pub(crate) constant: Option<Box<Value>>,
     #[serde(rename = "enum")]
     allowed: Vec<Value>,
-    one_of: Choices,
+    pub(crate) one_of: Choices,
     all_of: Vec<Rule>,
     not: Option<Rule>,
     #[serde(rename = "if")]
@@ -165,27 +152,37 @@ pub(super) struct Form {
     properties: Fields,
     additional_properties: Option<Rule>,
     required: Vec<String>,
+    dependent_required: HashMap<String, Vec<String>>,
     min_properties: Option<usize>,
     max_properties: Option<usize>,
     items: Option<Rule>,
     min_items: Option<usize>,
     max_items: Option<usize>,
     unique_items: bool,
+    /// The most lines in the texts of all items together.
+    #[serde(rename = "x-vis-max-lines")]
+    max_lines: Option<usize>,
+    /// The most characters in one of these lines.
+    #[serde(rename = "x-vis-max-line-length")]
+    max_line_length: Option<usize>,
     min_length: Option<usize>,
     max_length: Option<usize>,
+    #[serde(deserialize_with = "pattern")]
+    pattern: Option<Pattern>,
     minimum: Option<f64>,
+    exclusive_minimum: Option<f64>,
     maximum: Option<f64>,
-    pub(super) default: Option<Box<Value>>,
+    pub(crate) default: Option<Box<Value>>,
     #[serde(rename = "x-vis-fill")]
-    pub(super) fill: Option<Fill>,
+    pub(crate) fill: Option<Fill>,
     #[serde(rename = "x-vis-patch-targets")]
-    targets: Option<Box<Targets>>,
+    pub(crate) targets: Option<Box<Targets>>,
 }
 
 /// Where a key that is left out gets its value.
 #[derive(Deserialize)]
 #[serde(untagged)]
-pub(super) enum Fill {
+pub(crate) enum Fill {
     /// `true`: from the default of its rule.
     Default(bool),
     /// From another key of the same item.
@@ -204,6 +201,11 @@ fn one_or_more<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Type>, D::Error
         OneOrMore::One(one) => vec![one],
         OneOrMore::More(more) => more,
     })
+}
+
+fn pattern<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Pattern>, D::Error> {
+    let text = String::deserialize(from)?;
+    Ok(Some(Pattern::new(&text)))
 }
 
 /// A JSON Schema type.
@@ -268,39 +270,33 @@ enum Target {
 impl<'de> Deserialize<'de> for Target {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
         let path = String::deserialize(from)?;
-        if path == "common.json#/$defs/non_blank_string" {
+        if path == "common/non_blank_string" {
             return Ok(Self::NotBlank);
         }
-        let place = path.strip_prefix("#/$defs/");
-        let place = place.map(|place| match place.split_once("/properties/") {
-            Some((name, field)) => (name, Some(field)),
-            None => (place, None),
-        });
-        let is_plain = |name: &str| !name.contains(['/', '~']);
-        match place {
-            Some((name, field)) if is_plain(name) && field.is_none_or(is_plain) => {
-                Ok(Self::Named {
-                    name: name.to_owned(),
-                    field: field.map(str::to_owned),
-                    rule: OnceLock::new(),
-                })
-            }
-            Some(_) | None => Err(D::Error::custom(format!("unknown View rule {path}"))),
-        }
+        let field = path.match_indices('/').nth(1);
+        let (name, field) = match field.and_then(|(at, _)| path.split_at_checked(at)) {
+            Some((name, field)) => (name, field.strip_prefix('/')),
+            None => (path.as_str(), None),
+        };
+        Ok(Self::Named {
+            name: name.to_owned(),
+            field: field.map(str::to_owned),
+            rule: OnceLock::new(),
+        })
     }
 }
 
 /// The rules of the fields of an object, in the order of the contract.
 #[derive(Default)]
-pub(super) struct Fields(Vec<(Box<str>, Rule)>);
+pub(crate) struct Fields(Vec<(Box<str>, Rule)>);
 
 impl Fields {
-    pub(super) fn get(&self, key: &str) -> Option<&Rule> {
+    pub(crate) fn get(&self, key: &str) -> Option<&Rule> {
         let field = self.0.iter().find(|(name, _)| **name == *key);
         field.map(|(_, rule)| rule)
     }
 
-    pub(super) fn iter(&self) -> impl Iterator<Item = (&str, &Rule)> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &Rule)> {
         self.0.iter().map(|(name, rule)| (&**name, rule))
     }
 }
@@ -325,7 +321,7 @@ impl<'de> Deserialize<'de> for Fields {
 /// The rules of which exactly one must hold.
 #[derive(Default, Deserialize)]
 #[serde(from = "Vec<Rule>")]
-struct Choices {
+pub(crate) struct Choices {
     rules: Vec<Rule>,
     /// The place of the choice for each `type`, when each choice has its own one.
     types: HashMap<String, usize>,
@@ -349,7 +345,7 @@ impl From<Vec<Rule>> for Choices {
 }
 
 impl Choices {
-    fn of_type(&self, kind: &str) -> Option<&Rule> {
+    pub(crate) fn of_type(&self, kind: &str) -> Option<&Rule> {
         self.rules.get(*self.types.get(kind)?)
     }
 
@@ -383,30 +379,30 @@ impl<'de> Deserialize<'de> for Rule {
 }
 
 impl Rule {
-    pub(super) fn form(&self) -> Option<&Form> {
+    pub(crate) fn form(&self) -> Option<&Form> {
         match self {
             Self::All(_) => None,
             Self::Of(form) => Some(form),
         }
     }
 
-    pub(super) fn default(&self) -> Option<&Value> {
+    pub(crate) fn default(&self) -> Option<&Value> {
         self.form()?.default.as_deref()
     }
 
     /// The named form of the items of a list.
-    pub(super) fn item_form(&'static self) -> Option<&'static Form> {
+    pub(crate) fn item_form(&'static self) -> Option<&'static Form> {
         let item = self.form()?.items.as_ref()?.form()?;
         item.target.as_ref()?.rule()?.form()
     }
 }
 
 impl Form {
-    pub(super) const fn fields(&self) -> &Fields {
+    pub(crate) const fn fields(&self) -> &Fields {
         &self.properties
     }
 
-    pub(super) fn required(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn required(&self) -> impl Iterator<Item = &str> {
         self.required.iter().map(String::as_str)
     }
 }
@@ -414,7 +410,6 @@ impl Form {
 impl Target {
     /// The named rule. No value fits a name without one.
     fn rule(&'static self) -> Option<&'static Rule> {
-        static NONE: Rule = Rule::All(false);
         let Self::Named { name, field, rule } = self else {
             return None;
         };
@@ -465,7 +460,7 @@ fn fits(rule: &'static Rule, value: &Value) -> bool {
 }
 
 /// The rules that `value` breaks.
-pub(super) fn faults(rule: &'static Rule, value: &Value) -> Vec<Fault> {
+pub(crate) fn faults(rule: &'static Rule, value: &Value) -> Vec<Fault> {
     let faults = Some(Vec::new());
     let mut check = Check { faults };
     match check.rule(rule, value, At::Root) {
@@ -476,7 +471,7 @@ pub(super) fn faults(rule: &'static Rule, value: &Value) -> Vec<Fault> {
 // One count per thread: each test counts only its own calls.
 #[cfg(test)]
 thread_local! {
-    pub(super) static CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    pub(crate) static CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 impl Check {
@@ -621,6 +616,12 @@ impl Check {
         for key in form.required().filter(|key| !fields.contains_key(*key)) {
             self.broken(at, "required", || vec![("property", key.to_owned())])?;
         }
+        for (key, needed) in &form.dependent_required {
+            let mut needed = needed.iter().filter(|_| fields.contains_key(key));
+            if let Some(key) = needed.find(|key| !fields.contains_key(*key)) {
+                self.broken(at, "dependentRequired", || vec![("property", key.clone())])?;
+            }
+        }
         for (key, value) in fields {
             if let Some(rule) = form.properties.get(key) {
                 self.rule(rule, value, At::Key(&at, key))?;
@@ -646,6 +647,7 @@ impl Check {
                 self.rule(rule, item, At::Item(&at, place))?;
             }
         }
+        self.lines(form, items, at)?;
         let mut rows = items.iter().enumerate();
         let is_twice = |(place, item)| items.iter().take(place).any(|seen| seen == item);
         if form.unique_items && rows.any(is_twice) {
@@ -654,7 +656,31 @@ impl Check {
         Ok(())
     }
 
+    /// The lines in the texts of all items together.
+    fn lines(&mut self, form: &Form, items: &[Value], at: At<'_>) -> Checked {
+        if form.max_lines.is_none() && form.max_line_length.is_none() {
+            return Ok(());
+        }
+        let texts = items.iter().filter_map(|item| item.get("text")?.as_str());
+        let lines = texts.flat_map(|text| text.split('\n'));
+        // One line past the limit is enough for the answer.
+        let read = form
+            .max_lines
+            .map_or(usize::MAX, |most| most.saturating_add(1));
+        let lengths = lines.take(read).map(|line| line.chars().count());
+        let (count, longest) = lengths.fold((0_usize, 0), |(count, longest), length| {
+            (count.saturating_add(1), length.max(longest))
+        });
+        self.most("x-vis-max-lines", form.max_lines, count, at)?;
+        self.most("x-vis-max-line-length", form.max_line_length, longest, at)
+    }
+
     fn text(&mut self, form: &Form, text: &str, at: At<'_>) -> Checked {
+        if let Some(pattern) = &form.pattern
+            && !pattern.is_in(text)
+        {
+            self.broken(at, "pattern", Vec::new)?;
+        }
         if form.min_length.is_none() && form.max_length.is_none() {
             return Ok(());
         }
@@ -664,7 +690,7 @@ impl Check {
     }
 
     fn number(&mut self, form: &Form, number: &serde_json::Number, at: At<'_>) -> Checked {
-        if form.minimum.is_none() && form.maximum.is_none() {
+        if form.minimum.is_none() && form.maximum.is_none() && form.exclusive_minimum.is_none() {
             return Ok(());
         }
         let Some(number) = number.as_f64() else {
@@ -672,6 +698,11 @@ impl Check {
         };
         if let Some(limit) = form.minimum.filter(|limit| number < *limit) {
             self.broken(at, "minimum", || vec![("limit", limit.to_string())])?;
+        }
+        if let Some(limit) = form.exclusive_minimum.filter(|limit| number <= *limit) {
+            self.broken(at, "exclusiveMinimum", || {
+                vec![("limit", limit.to_string())]
+            })?;
         }
         if let Some(limit) = form.maximum.filter(|limit| number > *limit) {
             self.broken(at, "maximum", || vec![("limit", limit.to_string())])?;
@@ -709,5 +740,51 @@ fn shown(word: &Value) -> String {
         Value::Null => String::new(),
         Value::String(text) => text.clone(),
         Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => word.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Shape;
+    use serde_json::json;
+
+    fn is_shell_output(output: &serde_json::Value) -> bool {
+        let shell = json!({"type": "shell", "command": ["ls"], "output": output});
+        let activity = json!({"headline": "Shell", "summary": "", "content": [shell]});
+        Shape::ActivityPresentation.fits(&activity)
+    }
+
+    // JSON Schema cannot say that the limit of lines is for all parts together.
+    #[test]
+    fn the_parts_of_a_shell_output_share_one_limit_of_lines() {
+        let lines = |count: usize| vec!["x"; count].join("\n");
+        let output = |first: usize, second: usize| json!([{"stream": "stdout", "text": lines(first)}, {"stream": "stderr", "text": lines(second)}]);
+        assert!(is_shell_output(&json!([])));
+        assert!(is_shell_output(&output(399, 1)));
+        assert!(!is_shell_output(&output(400, 1)));
+        let long = |chars: usize| json!([{"stream": "stdout", "text": "x".repeat(chars)}]);
+        assert!(is_shell_output(&long(4096)));
+        assert!(!is_shell_output(&long(4097)));
+        assert!(!is_shell_output(
+            &json!([{"stream": "stdout", "text": "a\rb"}])
+        ));
+    }
+
+    #[test]
+    fn a_progress_has_a_value_and_a_total_or_neither() {
+        let is_ok = |progress: serde_json::Value| {
+            let activity = json!({"headline": "Load", "summary": "", "content": [progress]});
+            Shape::ActivityPresentation.fits(&activity)
+        };
+        assert!(is_ok(json!({"type": "progress", "label": "a"})));
+        assert!(is_ok(
+            json!({"type": "progress", "label": "a", "value": 0, "total": 2})
+        ));
+        assert!(!is_ok(
+            json!({"type": "progress", "label": "a", "value": 0})
+        ));
+        assert!(!is_ok(
+            json!({"type": "progress", "label": "a", "value": 0, "total": 0})
+        ));
     }
 }

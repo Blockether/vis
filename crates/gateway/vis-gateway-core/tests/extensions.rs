@@ -457,6 +457,11 @@ fn manifest_refusals_do_not_echo_input() {
     let mut manifest = declaration();
     manifest["extensions"][0]["symbols"][0]["contract"]["name"] = json!("private-value");
     let bad = call(&g, "PUT", &path, &a, manifest, 400);
+    assert_eq!(bad["error"]["manifest_field"], "contract");
+    assert!(!bad.to_string().contains("private-value"));
+    let mut manifest = declaration();
+    manifest["extensions"][0]["private-value"] = json!(1);
+    let bad = call(&g, "PUT", &path, &a, manifest, 400);
     assert_eq!(
         bad["error"]["message"],
         "Check the client extension declaration."
@@ -551,7 +556,7 @@ fn session_reload_keeps_its_target_even_without_a_project_root() {
 /// Callback requests in order: method, path, client lease, body, status, reply.
 const CALLBACK_CASES: &str = r#"[
     ["GET", "/v1/sessions/${session}/client-calls", "", null, 403, {"error": {"is_public": true, "message": "A live client lease is required", "type": "client_extension_owner"}}],
-    ["PUT", "/v1/sessions/${session}/client-extensions", "a", {"extensions": [{"alias": "fixture", "description": "A fixture.", "name": "fixture-client", "symbols": [{"activity": {"label": "Echo", "presenter": "observation", "show_start": false}, "contract": {}, "doc": "Return text.", "hidden": false, "name": "fixture.echo", "params": [], "tag": "observation", "varargs": true}]}]}, 400, {"error": {"is_public": true, "message": "Check the client extension declaration.", "type": "invalid_client_extension"}}],
+    ["PUT", "/v1/sessions/${session}/client-extensions", "a", {"extensions": [{"alias": "fixture", "description": "A fixture.", "name": "fixture-client", "symbols": [{"activity": {"label": "Echo", "presenter": "observation", "show_start": false}, "contract": {}, "doc": "Return text.", "hidden": false, "name": "fixture.echo", "params": [], "tag": "observation", "varargs": true}]}]}, 400, {"error": {"is_public": true, "manifest_field": "contract", "message": "Invalid client extension field: contract.", "type": "invalid_client_extension"}}],
     ["PUT", "/v1/sessions/${session}/client-extensions", "a", {"extensions": [{"alias": "fixture", "description": "A fixture.", "name": "fixture-client", "symbols": [{"activity": {"label": "Echo", "presenter": "observation", "show_start": false}, "contract": {"description": "Return text.", "name": "fixture.echo", "parameters": [], "returns": {"kind": "any", "name": "Any"}, "signature": "(*args, **kwargs)", "tag": "observation", "version": 1}, "doc": "Return text.", "hidden": false, "name": "fixture.echo", "params": [], "tag": "observation", "varargs": true}]}]}, 200, {}],
     ["GET", "/v1/sessions/${session}/client-calls", "a", null, 200, {"calls": []}],
     ["GET", "/v1/sessions/${session}/client-calls", "b", null, 403, {"error": {"is_public": true, "message": "The client does not own these session extensions", "type": "client_extension_owner"}}],

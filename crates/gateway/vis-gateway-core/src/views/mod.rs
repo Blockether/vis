@@ -1,6 +1,7 @@
 //! Session Views and global Apps. The host supplies storage and guest calls.
 
 mod answer;
+mod catalog;
 mod comments;
 #[cfg(test)]
 mod cost_tests;
@@ -16,7 +17,6 @@ mod node;
 mod operator;
 mod ops;
 mod owner;
-mod rules;
 mod sent;
 mod session_guest;
 mod surfaces;
@@ -26,17 +26,16 @@ mod worker_input;
 pub use worker::{WorkerListener, WorkerViews};
 pub use worker_input::{InputDelivery, WorkerReceipt};
 
+pub use crate::rules::json_type;
 pub use answer::ViewAnswer;
 pub use delivery::Delivery;
 pub use extension::{ExtensionViewBinding, ViewReload};
-pub use rules::json_type;
 
 pub(crate) use doors::{Command, Ending, Envelope, Opening, Reply};
 pub(crate) use form::{Form, FormOpening};
 pub(crate) use logs::empty_page;
 pub(crate) use materialize::{invalid, invalid_patch, invalid_view, log_page_size, nonblank};
 pub(crate) use ops::{Patch, PatchBody};
-pub(crate) use rules::Shape;
 pub(crate) use sent::{Exact, Sent, fields, strict};
 
 use crate::{

@@ -2,15 +2,9 @@
 //! the contract message table. A line names a path, a rule and schema limits,
 //! never a value that a person wrote.
 
-use super::rules::{self, Messages, component, rules};
+use super::catalog::component;
+use crate::rules::{self, Fault, Messages, rules};
 use serde_json::Value;
-
-/// One broken rule: the path in the value, the keyword and the words for its message.
-pub(super) struct Fault {
-    pub(super) path: String,
-    pub(super) keyword: &'static str,
-    pub(super) values: Vec<(&'static str, String)>,
-}
 
 /// The sorted, distinct lines of node `node` against the form of its type. The
 /// faults of a child belong to the child, which the caller checks on its own.
@@ -176,7 +170,7 @@ mod fixture {
             serde_json::json!({"id":"sp","type":"steps","steps":[{"id":"a","label":"One"},{"id":"b","label":"Two"}]}),
         ] {
             super::super::materialize::live_defaults(&mut node);
-            assert!(super::super::rules::Shape::Component.fits(&node), "{node}");
+            assert!(crate::rules::Shape::Component.fits(&node), "{node}");
         }
     }
 }

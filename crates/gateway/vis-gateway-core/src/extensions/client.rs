@@ -1,9 +1,10 @@
 //! Session callbacks owned by a live client lease. No executable code is stored.
 
 mod validate;
+pub(super) use validate::Refused;
 
 use super::Names;
-use crate::ApiError;
+use crate::{ApiError, rules::Shape};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -137,20 +138,18 @@ pub(crate) fn public(status: u16, code: &'static str, message: &'static str) -> 
     ApiError::new(status, code, message).public(message)
 }
 
-pub(super) fn invalid_manifest(field: Option<(&'static str, bool)>) -> ApiError {
+pub(super) fn invalid_manifest(refused: Refused<'_>) -> ApiError {
     let code = "invalid_client_extension";
-    if let Some((name, allowed)) = field {
-        let message = if allowed {
-            format!("Invalid client extension field: {name}.")
-        } else {
-            format!("A client extension cannot declare {name}.")
-        };
-        ApiError::new(400, code, &message)
-            .public(&message)
-            .extra("manifest_field", name)
-    } else {
-        public(400, code, "Check the client extension declaration.")
-    }
+    let (name, message) = match refused {
+        Refused::Forbidden(name) => (name, format!("A client extension cannot declare {name}.")),
+        Refused::Wrong(name) => (name, format!("Invalid client extension field: {name}.")),
+        Refused::Unknown => {
+            return public(400, code, "Check the client extension declaration.");
+        }
+    };
+    ApiError::new(400, code, &message)
+        .public(&message)
+        .extra("manifest_field", name)
 }
 
 fn gone() -> ApiError {
@@ -209,6 +208,22 @@ impl Manifest {
     }
 }
 
+/// The declarations of one client.
+#[derive(Deserialize)]
+#[serde(default, bound(deserialize = "T: Deserialize<'de> + Default"))]
+struct ClientExtensions<T> {
+    #[serde(deserialize_with = "foreign::rows")]
+    extensions: Vec<T>,
+}
+
+impl<T> Default for ClientExtensions<T> {
+    fn default() -> Self {
+        Self {
+            extensions: Vec::new(),
+        }
+    }
+}
+
 /// The names in a client extension. The gateway checks them and serves the extension as it came.
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -228,8 +243,28 @@ struct Declared<'a> {
 struct DeclaredTool<'a> {
     #[serde(borrow, deserialize_with = "foreign::text")]
     name: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    tag: Cow<'a, str>,
     #[serde(borrow, deserialize_with = "foreign::texts")]
     params: Vec<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::object")]
+    contract: DeclaredContract<'a>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DeclaredContract<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    name: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    tag: Cow<'a, str>,
+}
+
+impl DeclaredTool<'_> {
+    /// Whether its contract is about this tool.
+    fn has_own_contract(&self) -> bool {
+        self.contract.name == self.name && self.contract.tag == self.tag
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -260,7 +295,6 @@ fn by_name(specs: &[Value]) -> ByName<'_> {
 }
 
 fn check_names(specs: &[Value], by_name: &ByName<'_>, existing: &Names) -> Result<(), ApiError> {
-    validate::symbol_metadata(specs)?;
     let declared: Vec<_> = specs.iter().map(Declared::read).collect();
     let aliases: BTreeSet<_> = declared.iter().map(|spec| &spec.alias).collect();
     let tools = declared.iter().flat_map(|spec| &spec.symbols);
@@ -447,7 +481,7 @@ impl Registry {
     }
 
     pub fn activity(&self, sid: &str, owner: &str, id: &str, value: Value) -> Result<(), ApiError> {
-        if !validate::activity(&value) {
+        if !Shape::ActivityPresentation.fits(&value) {
             return Err(ApiError::new(
                 400,
                 "invalid_client_activity",

@@ -1,13 +1,16 @@
 //! Normalize the View picture and apply a complete patch before publication.
 
 use super::{
+    catalog::{component_fields, patch_targets},
     logic,
     node::{Kind, Node, children_mut, find, locate},
     ops::{LogOp, NodeOp, Op, Verb},
-    rules::{Fields, Fill, Form, Rule, Shape, component_fields, patch_targets},
     table,
 };
-use crate::ApiError;
+use crate::{
+    ApiError,
+    rules::{Fields, Fill, Form, Rule, Shape},
+};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use vis_contract::view::{LiveView, LogEntry, LogSource, Submission, Thread};

@@ -213,7 +213,7 @@ pub trait Host: Send + Sync {
             if ids.is_empty() {
                 Ok(vec![])
             } else {
-                Err(client::invalid_manifest(None))
+                Err(client::invalid_manifest(client::Refused::Unknown))
             }
         })
     }

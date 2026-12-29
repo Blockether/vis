@@ -26,10 +26,10 @@ use vis_dev::route_words::{Audience, Method};
 
 mod attach;
 mod config_schema;
+mod contract_rules;
 mod shapes;
 mod speech_catalog;
 mod time_names;
-mod view_rules;
 
 fn main() -> std::io::Result<()> {
     vis_dev::run(|root, args| match args {
@@ -173,11 +173,8 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
             etag.into_bytes(),
         ),
         (
-            root.join("crates/gateway/vis-gateway-core/src/views/rules.gen.json.zst"),
-            view_rules::generate(
-                &openapi::read_schema(root, "view"),
-                &openapi::read_schema(root, "common"),
-            ),
+            root.join("crates/gateway/vis-gateway-core/src/rules.gen.json.zst"),
+            contract_rules::generate(root),
         ),
         (
             root.join(
