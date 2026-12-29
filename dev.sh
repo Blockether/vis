@@ -36,6 +36,8 @@ fi
 
 # Cargo compiles only what changed. The old gateway serves until the new one is built.
 cargo build -p vis-gateway-server --bin vis
+# macOS checks a new binary for more than a second at its first run. The old gateway still serves.
+target/debug/vis --version >/dev/null
 
 # Follow the logs from here, so an old line cannot count as a start.
 exec 3< <(exec tail -q -n 0 -F "$dev/gateway.log" "$dev/web.log" 2>/dev/null)
