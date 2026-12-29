@@ -1,8 +1,21 @@
-import { useId, type ButtonHTMLAttributes, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
+import { useId, useState, type ButtonHTMLAttributes, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
 import { cn } from '@/lib/utils';
 import { ButtonBase } from './button';
 
 type Choice = { id: string; label: string; icon?: ReactNode; hint?: string; after?: ReactNode; events?: ButtonHTMLAttributes<HTMLButtonElement> };
+
+// Keep the label and close button under one pointer state, independent of WebKit's CSS hover updates.
+export function TabPair(props: ComponentPropsWithRef<'span'>) {
+  const [inside, setInside] = useState(false);
+  return <span {...props} data-hovered={inside || undefined}
+    onPointerEnter={() => setInside(true)}
+    onPointerLeave={event => {
+      const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+      if (event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom) return;
+      setInside(false);
+    }}
+    onPointerCancel={() => setInside(false)} />;
+}
 
 /** Tab strips can also contain close buttons and other actions. */
 export function TabList({ onActivate, ...props }: Omit<ComponentPropsWithRef<'div'>, 'onKeyDown' | 'role'> & {
@@ -94,7 +107,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
           {digest ? <span className="inline-flex items-center">{choice.label}</span> : bar?.compact && choice.icon && index !== selectedAt
             ? <span className="@max-sm:sr-only">{choice.label}</span> : choice.label}
         </ButtonBase>;
-        return choice.after ? <span key={choice.id} className="flex shrink-0">{tab}{choice.after}</span> : tab;
+        return choice.after ? <TabPair key={choice.id} className="flex shrink-0">{tab}{choice.after}</TabPair> : tab;
       })}
     </TabList>
   );

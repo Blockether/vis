@@ -7,6 +7,7 @@ import { CloseIcon } from '../icons';
 import { Button } from './button';
 import { iconSize } from './classes';
 import { inlineChip } from './inline-chip-variants';
+import { TabPair } from './tabs';
 
 type Face = 'tab' | 'chip';
 type Action = ButtonHTMLAttributes<HTMLButtonElement> & { nativeClick?: boolean };
@@ -84,15 +85,16 @@ export function Closable({ face, icon, label, selected = false, open, close, ref
   close: Action & { 'aria-label': string };
   ref?: Ref<HTMLSpanElement>;
 }) {
+  const Wrapper = face === 'tab' ? TabPair : 'span';
   const tab = face === 'tab' ? { role: 'tab', 'aria-selected': selected, tabIndex: selected ? 0 : -1 } : {};
   return (
-    <span ref={ref} data-slot="closable" className={box({ face, selected })}>
+    <Wrapper ref={ref} data-slot="closable" className={box({ face, selected })}>
       <Button variant="plain" {...tab} {...open} className={cn(name({ face, selected }), open.className)}>
         <span aria-hidden="true" className={cn('contents [&_svg]:shrink-0', face === 'tab'
           ? '[&_svg]:size-(--vis-icon-row)' : '[&_svg]:size-(--vis-icon-chip)')}>{icon}</span>
         <span className={cn('truncate', face === 'tab' ? 'min-w-0' : 'max-w-[46vw]')}>{label}</span>
       </Button>
       <CloseAction face={face} selected={selected} {...close} />
-    </span>
+    </Wrapper>
   );
 }

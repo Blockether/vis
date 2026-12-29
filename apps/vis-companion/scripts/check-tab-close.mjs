@@ -4,10 +4,7 @@ import { expectedScale } from './check-icons.mjs';
 // The cross keeps its place even when its ink is hidden.
 export async function checkTabClose(page, strip, touch) {
   const close = (selected) => strip.locator('[role="tab"][aria-selected="' + selected + '"] + * svg.lucide-x').first();
-  const opacity = (selected) => close(selected).evaluate(async icon => {
-    await Promise.all(icon.getAnimations().map(anim => anim.finished));
-    return getComputedStyle(icon).opacity;
-  });
+  const opacity = (selected) => close(selected).evaluate(icon => getComputedStyle(icon).opacity);
   // Measure the rendered SVG viewBox independently of the button's hit area.
   const size = (icon) => icon.evaluate(node => Math.round(node.getScreenCTM().a * node.viewBox.baseVal.width));
   const panelClose = strip.locator('xpath=ancestor::*[.//button[@aria-label="Close files" or @aria-label="Close right sidebar"]][1]').getByRole('button', { name: /^Close (files|right sidebar)$/i });
