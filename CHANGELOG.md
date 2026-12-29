@@ -1,9 +1,13 @@
 # Changelog
 
-All notable changes to Vis are in this file. `cargo run -p xtask -- changelog release <version>`
+All notable changes to Vis are in this file. `cargo run --bin vis-changelog -- release <version>`
 writes each section from the `Changelog:` and `Breaking:` commit trailers.
 
 ## [Unreleased]
+
+**Breaking, API:** `GET /v1/sessions/:sid/activity/:aid` and `GET /v1/sessions/:sid/activity/:aid/export` are gone. In the SDK these
+were `get_session_activity` and `get_session_activity_export`. Read `GET /v1/sessions/:sid/turns/:tid/steps`, in the SDK
+`client.routes.get_session_turn_steps`. Each block has its `activity` there. <!-- 6dd4dae85 -->
 
 ## [v1.10.0] - 2026-12-18
 
