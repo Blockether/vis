@@ -30,6 +30,8 @@ const HIDDEN = 'reveal-hidden';
 /** The steps of the fade, newest letters first. Colors: `::highlight(reveal-*)`. */
 const FADES = ['reveal-1', 'reveal-2', 'reveal-3', 'reveal-4', 'reveal-5'];
 
+/** The attribute of an element with letters that fade in or wait: only these take the colors of the fade. */
+const REVEAL = 'data-reveal';
 /** The attribute of an element that waits for its first letter. */
 const WAIT = 'data-reveal-wait';
 /** Highlights color letters only. These also paint a marker, a line, a tint or a picture. */
@@ -104,6 +106,7 @@ export class TextReveal {
   private trail: { time: number; point: number }[] = [];
   private readonly shownMarks = new WeakSet<Element>();
   private readonly tinted = new Set<HTMLElement>();
+  private readonly written = new Set<Element>();
   private readonly hidden = document.createRange();
   private readonly fades = FADES.map(() => document.createRange());
   private readonly observer = new MutationObserver(() => this.changed());
@@ -226,6 +229,7 @@ export class TextReveal {
       this.release();
       return;
     }
+    this.write(this.trail[0].point);
     this.place(this.hidden, point, this.text.length);
     const step = REVEAL_FADE_MS / FADES.length;
     this.fades.forEach((range, index) =>
@@ -286,6 +290,16 @@ export class TextReveal {
     return low;
   }
 
+  /** Let the elements of the letters after `from` take the colors of the fade. */
+  private write(from: number): void {
+    for (let index = this.nodeAt(from); index < this.texts.length; index += 1) {
+      const element = this.texts[index].parentElement;
+      if (!element || element.hasAttribute(REVEAL)) continue;
+      element.setAttribute(REVEAL, '');
+      this.written.add(element);
+    }
+  }
+
   /** In a highlight, `currentColor` is not the color of the text. Give each element its own. */
   private tint(from: number, to: number): void {
     if (from >= to) return;
@@ -303,6 +317,8 @@ export class TextReveal {
   private release(): void {
     for (const element of this.tinted) element.style.removeProperty('--reveal-ink');
     this.tinted.clear();
+    for (const element of this.written) element.removeAttribute(REVEAL);
+    this.written.clear();
     if (!this.isPainted) return;
     this.isPainted = false;
     setHighlight(HIDDEN, this.hidden, false);

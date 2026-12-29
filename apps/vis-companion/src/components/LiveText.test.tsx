@@ -43,12 +43,16 @@ describe('LiveText', () => {
     const view = render(<LiveText live enters>{LONG}</LiveText>);
     // Before the first paint: the text is in the page, but no letter shows.
     expect(hidden()).toBe(LONG);
+    // The colors of the fade apply only there.
+    const written = view.container.querySelector('[data-reveal]');
+    expect(written).toHaveTextContent(LONG);
     await run(10);
     expect(hidden().length).toBeLessThan(LONG.length);
     expect(LONG.endsWith(hidden())).toBe(true);
     await run(200);
     expect(highlights.size).toBe(0);
     expect(view.container.querySelector('[style*="reveal"]')).toBeNull();
+    expect(written).not.toHaveAttribute('data-reveal');
   });
 
   it('shows a line of the stream in a quarter of a second', async () => {
