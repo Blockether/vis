@@ -993,10 +993,8 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                             identity::attach(opening, &startup_store, addresses, &gateway).await?;
                         }
                         let abandoned = startup_store.recover_turns(false).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned turns: {error:?}")))?;
-                        if !abandoned.owners.is_empty() {
-                            // An updated gateway can start while the old one still exits.
-                            event_tasks.spawn(settle_old_owners(startup_store.clone(), events.clone()));
-                        }
+                        // An updated gateway can start while the old one still exits.
+                        event_tasks.spawn(settle_old_owners(startup_store.clone(), events.clone(), abandoned.owners));
                         gateway.services().turns.restore().await.map_err(|error| io::Error::other(format!("Cannot restore pending turns: {error:?}")))?;
                         let at = gateway.ports().clock.wall_ms();
                         let runs = startup_store.recover_automations(at).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned automations: {error:?}")))?;
@@ -1069,9 +1067,9 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                 }
             }
             _ = reaper.tick() => {
-                if let Some((pid, started)) = options.owner
-                    && !discovery::owner_alive(pid, started) {
-                    glog!("Gateway owner {pid} exited. Shutting down.");
+                if let Some(owner) = options.owner
+                    && !discovery::has_live_owner(owner) {
+                    glog!("Gateway owner {} exited. Shutting down.", owner.owner_pid.unwrap_or_default());
                     break;
                 }
                 // SQLite keeps an open handle after unlink. Count only confirmed missing files.
@@ -1171,10 +1169,23 @@ impl StoreWatch {
 }
 
 /// Interrupt the running turns of an old gateway once it exits, for at most 24 seconds.
-async fn settle_old_owners(store: Arc<NativeStore>, events: Arc<NativeEvents>) {
-    let mut left = Vec::new();
-    for _ in 0..12 {
-        tokio::time::sleep(Duration::from_secs(2)).await;
+async fn settle_old_owners(
+    store: Arc<NativeStore>,
+    events: Arc<NativeEvents>,
+    mut owners: Vec<vis_store::PendingOwner>,
+) {
+    let limit = Duration::from_secs(24);
+    let end = tokio::time::sleep(limit);
+    tokio::pin!(end);
+    while !owners.is_empty() {
+        tokio::select! {
+            () = discovery::owners_end(owners.clone()) => {}
+            () = &mut end => {
+                let left: Vec<_> = owners.iter().filter_map(|owner| owner.owner_pid).collect();
+                glog!("Turns of gateway processes {left:?} stay running: they did not exit within {} seconds.", limit.as_secs());
+                return;
+            }
+        }
         let abandoned = match store.recover_turns(false).await {
             Ok(abandoned) => abandoned,
             Err(error) => {
@@ -1183,12 +1194,8 @@ async fn settle_old_owners(store: Arc<NativeStore>, events: Arc<NativeEvents>) {
             }
         };
         events.end_dead_turns(abandoned.closed).await;
-        left = abandoned.owners;
-        if left.is_empty() {
-            return;
-        }
+        owners = abandoned.owners;
     }
-    glog!("Turns of gateway processes {left:?} stay running: they did not exit within 24 seconds.");
 }
 
 async fn accept(

@@ -1,7 +1,9 @@
 use super::{restart, *};
 #[path = "authors.rs"]
 pub(crate) mod authors;
+use crate::discovery::{has_live_owner, this_owner};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use vis_contract::{
     calls::StoredCall,
     content::Block,
@@ -105,18 +107,24 @@ struct StoredTurn {
 /// Name this process as the owner of the turn in a receipt.
 fn own(row: &mut db::NewAggregate<'_>) {
     let index = row.index.get_or_insert_default();
-    index.owner_pid = Some(i64::from(std::process::id()));
+    let this = this_owner();
+    index.owner_pid = this.owner_pid;
+    index.owner_started_at = this.owner_started_at;
 }
 
 /// The owner and the run of a launched-turn receipt.
-fn launched(row: db::Aggregate) -> Option<(i64, db::AbandonedRun)> {
-    let pid = row.index?.owner_pid?;
+fn launched(row: db::Aggregate) -> Option<(db::PendingOwner, db::AbandonedRun)> {
+    let index = row.index?;
+    let owner = db::PendingOwner {
+        owner_pid: Some(index.owner_pid?),
+        owner_started_at: index.owner_started_at,
+    };
     let run = db::AbandonedRun {
         turn_id: row.key.text()?.to_owned(),
         session_id: row.session?,
         state_id: row.turn_state?,
     };
-    Some((pid, run))
+    Some((owner, run))
 }
 
 /// What a check of the running turns found.
@@ -125,7 +133,7 @@ pub(crate) struct Abandoned {
     /// The runs that the store closed now, because their gateway is gone.
     pub(crate) closed: Vec<db::AbandonedRun>,
     /// The other gateway processes that still run a turn.
-    pub(crate) owners: Vec<i64>,
+    pub(crate) owners: Vec<db::PendingOwner>,
 }
 
 /// The turn and its input of a stored queued payload.
@@ -879,17 +887,18 @@ impl NativeStore {
                 without_content: true,
                 ..db::AggregateFilter::of(db::AggregateKind::LaunchedTurn)
             })?;
-            let this = i64::from(std::process::id());
             let mut abandoned = Vec::new();
             let mut owners = Vec::new();
             let mut kept = Vec::new();
-            for (pid, run) in active.into_iter().filter_map(launched) {
-                let live = pid != this && crate::discovery::pid_alive(pid);
-                // Most receipts are of finished turns; a reused PID must not hold the wait.
-                if live && !owners.contains(&pid) && running(&*w.db, &run)? {
-                    owners.push(pid);
+            // A gateway leaves many receipts. Ask the system once for each.
+            let mut known = HashMap::new();
+            for (owner, run) in active.into_iter().filter_map(launched) {
+                let live = *known.entry(owner).or_insert_with(|| has_live_owner(owner));
+                // Most receipts are of finished turns, and nobody waits for their owner.
+                if live && !owners.contains(&owner) && running(&*w.db, &run)? {
+                    owners.push(owner);
                 }
-                if live || (pid == this && !include_this_process) {
+                if live || (owner == this_owner() && !include_this_process) {
                     kept.push(run.state_id);
                     continue;
                 }
@@ -914,25 +923,28 @@ impl NativeStore {
             else {
                 return Ok(None);
             };
-            let this = i64::from(std::process::id());
             let receipts = r.db.extension_aggregate_list(&db::AggregateFilter {
                 key: Some(&tid),
                 without_content: true,
                 ..db::AggregateFilter::of(db::AggregateKind::LaunchedTurn)
             })?;
-            let owned_elsewhere = receipts.into_iter().filter_map(launched).any(|(pid, run)| {
-                run.turn_id == tid
-                    && run.state_id == state.state_id
-                    && pid != this
-                    && crate::discovery::pid_alive(pid)
-            });
+            let owned_elsewhere = receipts
+                .into_iter()
+                .filter_map(launched)
+                .any(|(owner, run)| {
+                    run.turn_id == tid && run.state_id == state.state_id && has_live_owner(owner)
+                });
             Ok((!owned_elsewhere).then_some(state.state_id))
         })
     }
 
     /// A running turn of `sid` whose launch receipt names `owner`, as a run left it.
     #[cfg(test)]
-    pub(crate) fn running_turn(&self, sid: String, owner: i64) -> StoreFuture<'_, String> {
+    pub(crate) fn running_turn(
+        &self,
+        sid: String,
+        owner: db::PendingOwner,
+    ) -> StoreFuture<'_, String> {
         self.call(move |w| {
             let tid = w.db.turn_create(&db::NewTurn {
                 session_id: sid.clone(),
@@ -944,7 +956,8 @@ impl NativeStore {
                 kind: db::AggregateKind::LaunchedTurn,
                 key: db::AggregateKey::Text(tid.clone()),
                 index: Some(db::AggregateIndex {
-                    owner_pid: Some(owner),
+                    owner_pid: owner.owner_pid,
+                    owner_started_at: owner.owner_started_at,
                     ..Default::default()
                 }),
                 content: None,
@@ -1417,10 +1430,12 @@ mod tests {
             idempotency_key: Some("key".into()),
             ..Default::default()
         };
-        assert_eq!(index(None), format!(r#"{{"owner_pid":{pid}}}"#));
+        let at = this_owner().owner_started_at.unwrap();
+        let owner = format!(r#""owner_pid":{pid},"owner_started_at":{at}}}"#);
+        assert_eq!(index(None), format!("{{{owner}"));
         assert_eq!(
             index(Some(sent)),
-            format!(r#"{{"idempotency_key":"key","owner_pid":{pid}}}"#)
+            format!(r#"{{"idempotency_key":"key",{owner}"#)
         );
     }
 
@@ -1467,34 +1482,12 @@ mod tests {
             .arg("30")
             .spawn()
             .unwrap();
-        let owner = i64::from(old.id());
-        let tid = store
-            .call(move |w| {
-                let sid = w.db.session_create(&db::NewSession {
-                    root: "/tmp".into(),
-                    ..Default::default()
-                })?;
-                let tid = w.db.turn_create(&db::NewTurn {
-                    session_id: sid.clone(),
-                    status: Some(db::TurnStatus::Running),
-                    ..Default::default()
-                })?;
-                let state = w.db.turn_states(&tid)?.remove(0).state_id;
-                w.db.extension_aggregate_put(&db::NewAggregate {
-                    kind: db::AggregateKind::LaunchedTurn,
-                    key: db::AggregateKey::Text(tid.clone()),
-                    index: Some(db::AggregateIndex {
-                        owner_pid: Some(owner),
-                        ..Default::default()
-                    }),
-                    content: None,
-                    session: Some(sid),
-                    turn_state: Some(state),
-                })?;
-                Ok(tid)
-            })
-            .await
-            .unwrap();
+        let owner = db::PendingOwner {
+            owner_pid: Some(i64::from(old.id())),
+            owner_started_at: None,
+        };
+        let sid = new_session(&store).await;
+        let tid = store.running_turn(sid, owner).await.unwrap();
         let held = store.recover_turns(false).await.unwrap();
         assert_eq!((held.closed, held.owners), (Vec::new(), vec![owner]));
         assert_eq!(status(&store, &tid).await.unwrap(), db::TurnStatus::Running);
@@ -1507,6 +1500,50 @@ mod tests {
             status(&store, &tid).await.unwrap(),
             db::TurnStatus::Interrupted
         );
+        drop(store);
+        worker.join().unwrap();
+    }
+
+    async fn new_session(store: &NativeStore) -> String {
+        let row = db::NewSession {
+            root: "/tmp".into(),
+            ..Default::default()
+        };
+        store
+            .call(move |w| w.db.session_create(&row))
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_reused_process_id_does_not_keep_a_dead_turn_running() {
+        let home = super::super::tests::Shadow::new();
+        let (store, opened, worker) =
+            NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        // Another program got the ID after a boot. In a container each gateway has the same ID.
+        let mut other = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let before = |pid| db::PendingOwner {
+            owner_pid: Some(i64::from(pid)),
+            owner_started_at: Some(1),
+        };
+        let mut turns = Vec::new();
+        for owner in [before(other.id()), before(std::process::id()), this_owner()] {
+            let sid = new_session(&store).await;
+            turns.push(store.running_turn(sid, owner).await.unwrap());
+        }
+        let found = store.recover_turns(false).await.unwrap();
+        let mut left = Vec::new();
+        for turn in &turns {
+            left.push(status(&store, turn).await.unwrap() == db::TurnStatus::Running);
+        }
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!((left, found.owners), (vec![false, false, true], vec![]));
+        assert_eq!(found.closed.len(), 2);
         drop(store);
         worker.join().unwrap();
     }
@@ -1660,23 +1697,13 @@ mod tests {
             .arg("30")
             .spawn()
             .unwrap();
-        let sid = store
-            .call(|w| {
-                w.db.session_create(&db::NewSession {
-                    root: "/tmp".into(),
-                    ..Default::default()
-                })
-            })
-            .await
-            .unwrap();
-        let held = store
-            .running_turn(sid.clone(), i64::from(other.id()))
-            .await
-            .unwrap();
-        let mine = store
-            .running_turn(sid, i64::from(std::process::id()))
-            .await
-            .unwrap();
+        let sid = new_session(&store).await;
+        let owner = db::PendingOwner {
+            owner_pid: Some(i64::from(other.id())),
+            owner_started_at: None,
+        };
+        let held = store.running_turn(sid.clone(), owner).await.unwrap();
+        let mine = store.running_turn(sid, this_owner()).await.unwrap();
         let held_run = store.lost_run(held).await.unwrap();
         let mine_run = store.lost_run(mine).await.unwrap();
         other.kill().unwrap();

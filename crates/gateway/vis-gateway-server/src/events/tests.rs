@@ -671,7 +671,10 @@ async fn a_dead_turn_ends_with_its_closed_steps() {
     opened.await.unwrap().unwrap();
     let facts = store.session_create(NewSession::default()).await.unwrap();
     let sid = facts.facts.session.id;
-    let dead = i64::from(i32::MAX);
+    let dead = vis_store::PendingOwner {
+        owner_pid: Some(i64::from(i32::MAX)),
+        owner_started_at: None,
+    };
     let tid = store.running_turn(sid.clone(), dead).await.unwrap();
     store.dead_step(tid.clone(), false).await.unwrap();
     let native = NativeEvents::new(Arc::new(store.clone()), Arc::new(ManualClock::new(900)));

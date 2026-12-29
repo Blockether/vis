@@ -3799,7 +3799,7 @@ fn a_broken_fold_ledger_stops_before_the_provider() {
         let sid = h.session(Some("Broken folds")).await;
         let turn_id = h
             .store
-            .running_turn(sid.clone(), i64::from(std::process::id()))
+            .running_turn(sid.clone(), crate::discovery::this_owner())
             .await
             .unwrap();
         let run_id = h.store.lost_run(turn_id.clone()).await.unwrap().unwrap();
@@ -4187,7 +4187,7 @@ fn cancel_ends_a_turn_that_its_run_left_running() {
         // The run stopped on a full disk, so its end was never saved.
         let tid = h
             .store
-            .running_turn(sid.clone(), i64::from(std::process::id()))
+            .running_turn(sid.clone(), crate::discovery::this_owner())
             .await
             .unwrap();
         assert_eq!(status(&h, &sid, &tid).await, "streaming");

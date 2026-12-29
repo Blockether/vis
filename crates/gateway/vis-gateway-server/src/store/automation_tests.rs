@@ -607,8 +607,13 @@ async fn automation_recovery_keeps_live_owners_and_marks_abandoned_runs_once() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
+    let mut other = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let live = i64::from(other.id());
     store
-        .call(|w| {
+        .call(move |w| {
             let mut task = Definition::new(
                 "Fixture".into(),
                 Vec::new(),
@@ -620,11 +625,13 @@ async fn automation_recovery_keeps_live_owners_and_marks_abandoned_runs_once() {
             for (id, status, pid) in [
                 ("queued", RunStatus::Queued, None),
                 ("running", RunStatus::Running, Some(i64::MAX)),
+                // This gateway recovers before it claims a run, so its own ID is an old one.
                 (
-                    "live",
+                    "same-id",
                     RunStatus::Running,
                     Some(i64::from(std::process::id())),
                 ),
+                ("live", RunStatus::Running, Some(live)),
             ] {
                 let run = claimed(id, "automation", status, pid);
                 assert!(w.db.automation_claim_run(&run)?.is_some());
@@ -640,7 +647,7 @@ async fn automation_recovery_keeps_live_owners_and_marks_abandoned_runs_once() {
             .iter()
             .map(|(_, r)| r.id.as_str())
             .collect::<Vec<_>>(),
-        ["queued", "running"]
+        ["queued", "running", "same-id"]
     );
     for (automation, run) in recovered {
         assert_eq!(automation.id, run.automation_id);
@@ -661,7 +668,10 @@ async fn automation_recovery_keeps_live_owners_and_marks_abandoned_runs_once() {
             .status,
         RunStatus::Running
     );
-    assert!(store.recover_automations(43).await.unwrap().is_empty());
+    let again = store.recover_automations(43).await.unwrap();
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert!(again.is_empty());
     drop(store);
     worker.join().unwrap();
 }

@@ -1,5 +1,6 @@
 //! The automations of the store, on its worker.
 use super::{NativeStore, db};
+use crate::discovery::{has_live_owner, this_owner};
 use std::collections::BTreeMap;
 use vis_contract::{
     automations::{
@@ -29,7 +30,7 @@ impl NativeStore {
             })?;
             let mut changed = Vec::new();
             for RunRecord { mut run, owner, .. } in runs {
-                if owner.is_some_and(is_alive) {
+                if owner.is_some_and(is_elsewhere) {
                     continue;
                 }
                 let automation = w.db.automation_get(&run.automation_id)?;
@@ -179,10 +180,10 @@ impl NativeStore {
     }
     pub(super) fn auto_claim(&self, mut row: RunRecord) -> StoreFuture<'_, Option<RunRecord>> {
         self.call(move |w| {
-            let pid = i64::from(std::process::id());
-            row.owner = Some(RunOwner {
+            let this = this_owner();
+            row.owner = this.owner_pid.map(|pid| RunOwner {
                 pid,
-                started_at: crate::discovery::pid_started_ms(pid),
+                started_at: this.owner_started_at,
             });
             w.db.automation_claim_run(&row)
         })
@@ -211,7 +212,10 @@ impl NativeStore {
     }
 }
 
-/// The process that claimed the run still runs: same process ID, same start time.
-fn is_alive(owner: RunOwner) -> bool {
-    crate::discovery::owner_alive(owner.pid, owner.started_at)
+/// Another gateway claimed the run and still runs.
+fn is_elsewhere(owner: RunOwner) -> bool {
+    has_live_owner(db::PendingOwner {
+        owner_pid: Some(owner.pid),
+        owner_started_at: owner.started_at,
+    })
 }

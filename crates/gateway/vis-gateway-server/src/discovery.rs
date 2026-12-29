@@ -7,11 +7,13 @@ use std::{
     io::{self, Write},
     net::{TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::Duration,
 };
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
 use vis_gateway_core::ports::Random;
 use vis_store::PendingOwner;
+use vis_tools::worker::host::exit;
 
 fn parent(path: &Path) -> &Path {
     path.parent()
@@ -266,17 +268,16 @@ pub(crate) fn pid_started_ms(_pid: i64) -> Option<i64> {
     None
 }
 
-/// Is the process that claimed work still the same running process? As in Vis
-/// (`owner-alive?`), an unknown start time on either side does not count against it.
-pub(crate) fn owner_alive(pid: i64, started_at: Option<i64>) -> bool {
-    pid_alive(pid)
-        && match (started_at, pid_started_ms(pid)) {
-            (Some(saved), Some(now)) => saved == now,
-            _ => true,
-        }
+/// This process, as its receipts and its automation runs name it.
+pub(crate) fn this_owner() -> PendingOwner {
+    static THIS: OnceLock<PendingOwner> = OnceLock::new();
+    *THIS.get_or_init(|| PendingOwner {
+        owner_pid: Some(i64::from(std::process::id())),
+        owner_started_at: i64::try_from(crate::server::wall_ms()).ok(),
+    })
 }
 
-/// Whether another gateway still has the work that `owner` saved. The system can give the ID of
+/// Whether another process still has the work that `owner` saved. The system can give the ID of
 /// a gateway that ended to a new process, after a boot or in a container also to this one. An
 /// owner saves after its start, so a process that started later is not it.
 pub(crate) fn has_live_owner(owner: PendingOwner) -> bool {
@@ -285,8 +286,30 @@ pub(crate) fn has_live_owner(owner: PendingOwner) -> bool {
     owner.owner_pid.is_some_and(|pid| {
         let times = owner.owner_started_at.zip(pid_started_ms(pid));
         let is_newer = |(saved, started): (i64, i64)| started > saved.saturating_add(INEXACT);
-        pid != i64::from(std::process::id()) && pid_alive(pid) && !times.is_some_and(is_newer)
+        pid != i64::from(std::process::id()) && !has_ended(pid) && !times.is_some_and(is_newer)
     })
+}
+
+/// Whether process `pid` ended. A process whose parent did not read its status yet ended too.
+fn has_ended(pid: i64) -> bool {
+    let ended = u32::try_from(pid).map(|pid| exit::wait(pid, Duration::ZERO));
+    matches!(ended, Ok(Ok(true))) || !pid_alive(pid)
+}
+
+/// Wait until no other process has the work of `owners`.
+pub(crate) async fn owners_end(owners: Vec<PendingOwner>) {
+    for owner in owners {
+        while has_live_owner(owner) {
+            let pid = owner.owner_pid.and_then(|pid| u32::try_from(pid).ok());
+            if let Some(Ok(ended)) = pid.map(exit::watch) {
+                ended.wait().await;
+            }
+            // Only where the system does not tell the end of this process.
+            if has_live_owner(owner) {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -449,15 +472,36 @@ mod owner_tests {
         let found = [Some(started + 100), None, Some(started - 60_000)]
             .map(|saved| has_live_owner(owner(pid, saved)));
         other.kill().unwrap();
+        assert!(exit::wait(other.id(), Duration::from_secs(60)).unwrap());
+        // Its parent did not read its status yet.
+        let is_left = has_live_owner(owner(pid, Some(started)));
         other.wait().unwrap();
-        assert_eq!(found, [true, true, false]);
+        assert_eq!((found, is_left), ([true, true, false], false));
         assert!(!has_live_owner(owner(pid, None)));
         let own = i64::from(std::process::id());
         assert!(!has_live_owner(owner(own, Some(i64::MAX))));
     }
 
+    #[tokio::test]
+    async fn the_end_of_an_owner_wakes_its_wait() {
+        let mut other = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let owner = PendingOwner {
+            owner_pid: Some(i64::from(other.id())),
+            owner_started_at: i64::try_from(crate::server::wall_ms()).ok(),
+        };
+        let mut ends = std::pin::pin!(owners_end(vec![owner, this_owner()]));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(ends.as_mut().poll(&mut context).is_pending());
+        other.kill().unwrap();
+        ends.await;
+        other.wait().unwrap();
+    }
+
     #[test]
-    fn a_reused_process_id_is_not_the_owner() {
+    fn the_system_tells_the_start_of_a_process() {
         let pid = i64::from(std::process::id());
         let started = pid_started_ms(pid).expect("own start time");
         assert_eq!(pid_started_ms(pid), Some(started));
@@ -472,8 +516,5 @@ mod owner_tests {
             started <= now && started > now - 86_400_000,
             "{started} {now}"
         );
-        assert!(owner_alive(pid, Some(started)));
-        assert!(owner_alive(pid, None));
-        assert!(!owner_alive(pid, Some(started - 1000)));
     }
 }

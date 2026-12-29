@@ -96,6 +96,9 @@ pub struct AggregateIndex {
     /// The process that runs a launched turn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_pid: Option<i64>,
+    /// A time in Unix milliseconds at which that process ran. Another one can get its ID later.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_started_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice_session_id: Option<String>,
 }

@@ -1,9 +1,10 @@
 use crate::prelude::*;
 use vis_contract::turns::QueueHold;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub struct PendingOwner {
     pub owner_pid: Option<i64>,
+    /// A time in Unix milliseconds at which this process ran.
     pub owner_started_at: Option<i64>,
 }
 

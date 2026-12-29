@@ -305,7 +305,10 @@ fn every_read_shows_a_turn_of_a_stopped_gateway_as_interrupted() {
         let home = Home::on_disk();
         let h = harness(&home, Arc::default()).await;
         let sid = h.session(Some("Stopped")).await;
-        let gone = i64::from(i32::MAX);
+        let gone = vis_store::PendingOwner {
+            owner_pid: Some(i64::from(i32::MAX)),
+            owner_started_at: None,
+        };
         let tid = h.store.running_turn(sid.clone(), gone).await.unwrap();
         h.store.recover_turns(false).await.unwrap();
         assert_status(&h, &sid, &tid, "interrupted").await;

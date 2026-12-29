@@ -106,7 +106,7 @@ struct Options {
         )
     )]
     detached: bool,
-    owner: Option<(i64, Option<i64>)>,
+    owner: Option<vis_store::PendingOwner>,
     pair: bool,
     advertise: Option<String>,
 }
@@ -188,7 +188,10 @@ impl Options {
                     .parse::<i64>()
                     .ok()
                     .filter(|pid| *pid > 0)
-                    .map(|pid| (pid, discovery::pid_started_ms(pid)))
+                    .map(|pid| vis_store::PendingOwner {
+                        owner_pid: Some(pid),
+                        owner_started_at: discovery::pid_started_ms(pid),
+                    })
                     .ok_or_else(|| argument("Invalid VIS_GATEWAY_OWNER_PID"))
             })
             .transpose()?;
