@@ -206,6 +206,7 @@ describe('a provider that cannot run a turn now', () => {
     expect(within(rail).getAllByRole('button').at(-1)).toBe(plus);
     // Reported: it was as tall as a provider and scrolled away with them.
     expect(plus.parentElement).toBe(rail);
+    expect(rail).toHaveClass('border-r', 'border-dialog-edge');
     expect(plus).not.toHaveClass('picker-provider');
     fireEvent.click(plus);
     expect(onClose).toHaveBeenCalledOnce();

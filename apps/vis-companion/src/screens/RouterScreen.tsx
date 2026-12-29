@@ -284,7 +284,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
           closeLabel="Close model picker"
         />
         <div className="picker-body">
-          <nav aria-label="Providers" className="picker-column">
+          <nav aria-label="Providers" className="picker-column border-r border-dialog-edge">
             <div className="picker-providers">{rows.map(columnItem)}</div>
             {onManageProvider && (
               <ButtonBase
