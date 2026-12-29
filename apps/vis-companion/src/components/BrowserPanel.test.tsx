@@ -172,7 +172,8 @@ it('keeps pages mounted across nested splits and scopes address shortcuts', () =
   render(<Sidebar sid="workspace" />);
   enter('localhost:5173/first');
   const first = page();
-  click('Split right');
+  click('Group actions');
+  fireEvent.click(screen.getByText('Split right'));
   expect(screen.getAllByRole('textbox', { name: 'Address' })).toHaveLength(2);
   fireEvent.keyDown(window, { key: 'l', metaKey: true });
   expect(screen.getAllByRole('textbox', { name: 'Address' })[1]).toHaveFocus();
@@ -186,7 +187,8 @@ it('moves a tab to another header without recreating its page', () => {
   render(<Sidebar sid="move" />);
   enter('localhost:5173/move');
   const first = page();
-  click('Split right');
+  click('Group actions');
+  fireEvent.click(screen.getByText('Split right'));
   const [source, target] = screen.getAllByRole('tab', { name: 'Browser' });
   source.setPointerCapture = vi.fn();
   const hit = document.elementFromPoint;
@@ -209,7 +211,8 @@ it('opens two native views and targets only the second when closing it', async (
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 400, 300));
   render(<Sidebar sid="two-native" />);
   enter('localhost:5173/first');
-  click('Split right');
+  click('Group actions');
+  fireEvent.click(screen.getByText('Split right'));
   const second = screen.getAllByRole('textbox', { name: 'Address' })[1];
   fireEvent.change(second, { target: { value: 'localhost:5173/second' } });
   fireEvent.submit(second.closest('form')!);

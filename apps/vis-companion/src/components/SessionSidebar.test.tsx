@@ -28,7 +28,10 @@ it('keeps the dock position of a temporarily unavailable Live tab', () => {
     sid="conditional" selected="files" onSelect={vi.fn()} onOpen={vi.fn()} onClose={vi.fn()}
     files={null} review={null} processes={null} live={live && <div>Session view</div>} />;
   const view = render(sidebar(true));
-  fireEvent.click(screen.getByRole('button', { name: 'Split right' }));
+  // User request: no split button in the bar. A tab splits by a drag or from the menu.
+  expect(screen.queryByRole('button', { name: 'Split right' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Group actions' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Split right' }));
   fireEvent.click(screen.getAllByRole('button', { name: 'Group actions' })[1]);
   fireEvent.click(screen.getByRole('menuitem', { name: 'Live' }));
   view.rerender(sidebar(false));

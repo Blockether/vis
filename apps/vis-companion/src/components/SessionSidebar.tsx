@@ -8,10 +8,10 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { EDGE_EASING, EDGE_PARALLAX, EDGE_SETTLE_MS } from '../lib/edge-back';
 import type { GatewayClient } from '../lib/gateway';
 import { cn } from '../lib/utils';
-import { SideBySideIcon, MoreIcon, SidebarTabIcon } from './icons';
+import { MoreIcon, SidebarTabIcon } from './icons';
 import { BrowserPanel } from './BrowserPanel';
 import { FileFinder } from './FileFinder';
-import { Button, CloseButton } from './ui/button';
+import { CloseButton } from './ui/button';
 import { sessionBarClass } from './session-bar';
 import { BandActionsContext } from './ui/band-slot';
 import { Tabs } from './ui/tabs';
@@ -216,7 +216,6 @@ function Workspace({ compact, fileGroup, storage, scope, sid, kinds, selected, o
             tabClassName: 'touch-pan-x select-none picker-height px-(--layout-tab) first:pl-(--layout-edge) gap-(--layout-xs) rhythm-tab',
             actions: <div className="flex shrink-0 items-center gap-(--layout-icon-gap) edge-end">
               {current.kind === 'review' && <div className="contents" ref={setActions} />}
-              {!compact && <Button size="icon" variant="ghost" aria-label="Split right" title="Split right" onClick={() => split('right')}><SideBySideIcon /></Button>}
               <DropdownMenu label="Group actions" icon={<MoreIcon />} align="end" items={[
                 ...kinds.map(kind => ({ id: kind, label: kind === 'browser' ? 'New browser' : kind === 'files' && fileGroup ? 'New files view' : titles[kind], icon: <SidebarTabIcon tab={kind} /> })),
                 { id: 'right', label: 'Split right' },
