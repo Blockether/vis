@@ -79,8 +79,13 @@
   }
 }
 
-/* Both pickers share a column. */
-@media (width < 40rem) {
+.appearance-choice > .picker-height {
+  width: var(--layout-settings-picker-width);
+  min-width: 0;
+}
+
+/* The navigation rail can leave the same space as a phone. */
+@container appearance (width < 32rem) {
   .appearance-choices {
     display: grid;
     grid-template-columns: minmax(max-content, 1fr) minmax(0, var(--layout-settings-picker-width));
@@ -93,8 +98,10 @@
   }
   .appearance-choice > .picker-height {
     width: 100%;
-    min-width: 0;
   }
+}
+
+@media (width < 40rem) {
   .settings-view .settings-content {
     padding-block-start: var(--layout-hairline);
   }

@@ -29,10 +29,10 @@ export function AppearanceRows({ theme, status, onTheme }: {
   const { family, mode } = themeSelection(theme) ?? { family: defaultFamily, mode: 'Auto' };
   const saving = status === 'saving';
   return (
-    <div>
+    <div className="@container/appearance">
       <div className="appearance-choices flex flex-wrap items-center justify-between gap-x-(--layout-xxl) gap-y-(--layout-xs) px-(--layout-gutter) pb-(--layout-sm)">
         <GeneralRow compact label="Theme" status={status}>
-          <Select aria-label="Theme" className={`${pickerFrame} type-appearance min-w-32`}
+          <Select aria-label="Theme" className={`${pickerFrame} type-appearance`}
             options={families.map((item) => ({
               value: item[mode],
               label: item.label,

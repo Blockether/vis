@@ -124,7 +124,7 @@
     --layout-input-reach: max(0px, calc((var(--vis-touch-target) - var(--layout-input-height)) / 2));
     --layout-input-gap: max(var(--layout-sm), calc(2 * var(--layout-input-reach)));
     --layout-picker-height: max(var(--layout-visible-min), var(--vis-picker-height, var(--layout-compact-height)));
-    --layout-settings-picker-width: var(--vis-settings-picker-width, auto);
+    --layout-settings-picker-width: var(--vis-settings-picker-width, --spacing(44));
     --layout-inline-reach: max(0px, calc((var(--vis-touch-target) - var(--layout-inline-height)) / 2));
     --layout-control-width: max(var(--layout-compact-min), var(--vis-control-min-width, --spacing(7)));
     --layout-action-row: var(--vis-action-row-height);
@@ -624,6 +624,19 @@
   & nav {
     --layout-gap: var(--layout-icon-gap);
     --layout-field: var(--layout-project-row);
+  }
+}
+
+/* Search and the open section share a height when both are visible. */
+@utility settings-split {
+  &:has(.appearance-choices) nav .search-band {
+    --layout-compact-height: var(--vis-search-height, var(--layout-application-row));
+    /* Keep the search centre and the rows below it fixed across sections. */
+    margin-block: calc(var(--layout-search-margin) + max(0px, (var(--vis-compact-height) - var(--layout-compact-height)) / 2));
+
+    & input {
+      min-height: var(--layout-stacked-min);
+    }
   }
 }
 

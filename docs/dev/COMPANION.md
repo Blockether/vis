@@ -103,9 +103,11 @@ touch conversation also uses the phone step.
 These are CSS pixels at the default root size. Keep 44px of vertical reach for touch.
 Reserve space between rows for the invisible part. In Application, Theme, Mode and
 Diagnostics share `--vis-application-row-height` (28px) at every viewport size.
+Search settings shares it when the appearance controls are visible.
 An explicit `--vis-picker-height` overrides this height. Use `--vis-diagnostics-row-height`
-to override only the table. Align Theme and Mode on the same column on phones.
-A diagnostics row has no hit target.
+or `--vis-search-height` to override only the table or search. A diagnostics row has no hit target.
+Theme and Mode share `--vis-settings-picker-width` (176px, 160px below 360px).
+They stack in one column when their panel is narrower than 32rem.
 
 The composer actions and status line use the conversation's compact height.
 Override them separately with `--vis-composer-action-height` and `--vis-footer-height`.

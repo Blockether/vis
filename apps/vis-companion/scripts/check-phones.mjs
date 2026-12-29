@@ -7,12 +7,15 @@ async function checkApplicationRows(page, height, diagnostics = height) {
     return request.getBoundingClientRect().top - preview.getBoundingClientRect().top - preview.clientTop;
   });
   assert.equal(gap, 0, 'The first message starts at the top inside the preview border');
-  const { frames, rows, type } = await page.evaluate(() => {
+  const { frames, edges, rows, search, type } = await page.evaluate(() => {
     const table = document.querySelector('[aria-label="Application diagnostics"]');
-    const frames = ['Theme', 'Mode'].map((name) => {
-      const el = document.querySelector('[aria-label="' + name + '"]');
-      return [el.offsetHeight, el.clientHeight, getComputedStyle(el).borderTopWidth];
+    const controls = ['Theme', 'Mode'].map((name) => document.querySelector('[aria-label="' + name + '"]'));
+    const frames = controls.map((el) => [el.offsetHeight, el.clientHeight, getComputedStyle(el).borderTopWidth]);
+    const edges = controls.map((el) => {
+      const { left, right, top, width } = el.getBoundingClientRect();
+      return { left, right, top, width };
     });
+    const search = document.querySelector('.settings-view nav .search-band').offsetHeight;
     const rows = Array.from(table.rows, (row) => row.getBoundingClientRect().height);
     const text = [...document.querySelectorAll('.appearance-choices .type-picker-value'),
       ...Array.from(table.querySelectorAll('th, td'), (cell) => cell.firstElementChild ?? cell)];
@@ -20,8 +23,14 @@ async function checkApplicationRows(page, height, diagnostics = height) {
       const css = getComputedStyle(node);
       return css.fontSize + '/' + css.lineHeight;
     })));
-    return { frames, rows, type };
+    return { frames, edges, rows, search, type };
   });
+  const [theme, mode] = edges;
+  if (theme.top !== mode.top) {
+    assert.deepEqual([theme.left, theme.right], [mode.left, mode.right], 'Stacked Theme and Mode share both edges');
+  }
+  assert.equal(theme.width, mode.width, 'Theme and Mode share a width');
+  if (search) assert.equal(search, height, 'Visible Settings search matches the Application controls');
   const frame = [height, height - 2, '1px'];
   assert.deepEqual(frames, [frame, frame], 'Theme and Mode share a frame');
   assert.deepEqual(rows, Array(6).fill(diagnostics), 'All diagnostic rows follow the same height');
@@ -49,6 +58,10 @@ export async function checkPhones(browser, base) {
     const search = page.getByRole('searchbox', { name: 'Search settings' });
     await hitArea(search);
     await search.fill('Theme');
+    await page.getByRole('combobox', { name: 'Theme' }).waitFor();
+    assert.deepEqual(await page.locator('.settings-view .picker-height:visible').evaluateAll((controls) =>
+      controls.map((el) => el.offsetHeight)), [28, 28, 28], 'Search, Theme and Mode in phone search results');
+    await hitArea(search);
     await hitArea(page.getByRole('button', { name: 'Clear settings search' }));
     await page.getByRole('button', { name: 'Clear settings search' }).click();
     await page.getByRole('button', { name: 'Application', exact: true }).click();
@@ -59,6 +72,7 @@ export async function checkPhones(browser, base) {
       [568, 320], [639, 640], [640, 640], [740, 716], [844, 390], [768, 1024], [320, 640]]) {
       await page.setViewportSize({ width, height });
       await checkApplicationRows(page, 28);
+      if (width >= 640) await hitArea(search);
       await hitArea(theme);
       const buttons = await page.getByRole('radio').all();
       assert.equal(buttons.length, 3);
@@ -67,17 +81,14 @@ export async function checkPhones(browser, base) {
       const { action, row, header } = expectedScale(width, false);
       const result = await page.evaluate(() => {
         const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
-        const trigger = rect('[aria-label=Theme]');
-        const mode = rect('[data-slot=toggle-group]');
         const content = document.querySelector('.settings-content');
         return {
           sizes: [rect('[data-slot=dialog-header]').height, rect('[aria-label="All settings"] svg').height,
             rect('[aria-label=Theme] svg').height],
-          aligned: trigger.left === mode.left && trigger.right === mode.right,
           overflow: content.scrollWidth - content.clientWidth,
         };
       });
-      assert.deepEqual(result, { sizes: [header, action, row], aligned: true, overflow: 0 }, 'Settings at ' + width);
+      assert.deepEqual(result, { sizes: [header, action, row], overflow: 0 }, 'Settings at ' + width);
       for (const selector of ['[aria-label="All settings"]', '[data-slot="close-button"]']) {
         assert.ok(await page.locator(selector).first().evaluate((node) => {
           const box = node.getBoundingClientRect();
@@ -96,9 +107,11 @@ export async function checkPhones(browser, base) {
     await page.getByRole('radio', { name: 'Dark', exact: true }).click();
     await page.locator('html[data-theme=tokyonight-moon]').waitFor({ state: 'attached' });
     // At the two-column breakpoint the commit suffix must fit in the value cell.
-    await page.setViewportSize({ width: 640, height: 480 });
     await page.evaluate(() => document.fonts.ready);
-    await checkApplicationRows(page, 28);
+    for (const [width, height] of [[640, 480], [740, 716], [832, 720], [833, 720]]) {
+      await page.setViewportSize({ width, height });
+      await checkApplicationRows(page, 28);
+    }
     await page.setViewportSize({ width: 320, height: 640 });
     assert.equal(await page.getByRole('radiogroup', { name: 'Dark variant' }).count(), 0);
     const mode = page.getByRole('radiogroup', { name: 'Mode' });
@@ -117,6 +130,16 @@ export async function checkPhones(browser, base) {
     await desktop.locator('th[scope=row]').first().waitFor();
     await desktop.evaluate(() => document.fonts.ready);
     await checkApplicationRows(desktop, 28);
+    const narrow = await desktop.addStyleTag({ content: `
+      :root { --vis-settings-picker-width: 192px; }
+      .settings-content > div { max-width: 419px; }
+    ` });
+    await checkApplicationRows(desktop, 28);
+    assert.deepEqual(await desktop.locator('.appearance-choices .picker-height').evaluateAll((controls) => {
+      const [theme, mode] = controls.map((el) => el.getBoundingClientRect());
+      return [theme.width, mode.width, mode.top > theme.top];
+    }), [192, 192, true], 'A narrow panel stacks both controls on a wide desktop');
+    await narrow.evaluate((el) => el.remove());
     const override = await desktop.addStyleTag({ content: ':root { --vis-picker-height: 38px; }' });
     await checkApplicationRows(desktop, 38);
     const table = await desktop.addStyleTag({ content: ':root { --vis-diagnostics-row-height: 28px; }' });

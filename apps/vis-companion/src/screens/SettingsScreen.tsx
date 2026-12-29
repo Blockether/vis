@@ -870,7 +870,7 @@ function SettingsView(props: SettingsDialogProps) {
             {notice}
           </Alert>
         )}
-        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+        <div className={cn('flex min-h-0 flex-1 flex-col sm:flex-row', needle ? 'settings-split' : 'sm:settings-split')}>
           <SettingsNavigation model={model} showPage={showPage} />
           <main
             aria-label={needle ? 'Search results' : title}

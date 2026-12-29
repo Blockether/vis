@@ -38,8 +38,8 @@ export async function checkSidebars(browser, base) {
       await scene('Settings', 'navigation');
       for (const width of widths) {
         await resize(width);
-        settings.set(width, await search(page.locator('.settings-view nav .search-band')));
         const nav = page.locator('.settings-view nav');
+        const field = nav.locator('.search-band');
         assert.equal(await nav.evaluate((el) => el.scrollWidth - el.clientWidth), 0, 'Settings scroll at ' + width);
         const add = nav.getByRole('button', { name: 'Add machine', exact: true });
         if (touch) assert.ok(await add.evaluate((el) => {
@@ -50,6 +50,19 @@ export async function checkSidebars(browser, base) {
         }), 'Add machine reach at ' + width);
         const application = page.getByRole('button', { name: 'Application', exact: true });
         assert.equal(await application.evaluate((el) => el.offsetHeight), rowHeight);
+        if (width >= 640) {
+          // Application has compact controls. Switching to standard fields must not move the rail.
+          const position = await application.boundingBox();
+          const compact = await search(field);
+          await add.click();
+          const standard = await search(field);
+          assert.deepEqual(compact, { ...standard, height: 28 }, 'Application search at ' + width);
+          assert.deepEqual(await application.boundingBox(), position, 'Settings rail moved at ' + width);
+          settings.set(width, standard);
+          await nav.getByRole('button', { name: 'Cancel adding a machine' }).click();
+        } else {
+          settings.set(width, await search(field));
+        }
         const close = page.locator('.settings-view > [data-slot=dialog-header] [data-slot=close-button] svg');
         assert.equal(await close.evaluate((el) => el.getBoundingClientRect().width), expectedScale(width, !touch && width >= 640).action);
       }
