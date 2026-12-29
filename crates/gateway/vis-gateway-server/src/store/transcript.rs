@@ -6,7 +6,7 @@ use vis_contract::{
     steps::{IterationAttachment, IterationAttachmentStorage, SessionArtifact},
     turns::{
         AttachmentAudience, MessageAuthor, RequestFile, TranscriptTurn, TranscriptTurnStatus,
-        TranscriptTurnType, TranscriptionStatus, TurnAttachment, TurnCouncil,
+        TranscriptTurnType, TurnAttachment, TurnCouncil,
     },
     voice::SpeechSegment,
 };
@@ -316,9 +316,7 @@ fn descriptor(iteration: &str, index: u64, info: db::AttachmentInfo) -> Iteratio
         storage: reference.map(|_| IterationAttachmentStorage::Reference),
         path: reference.map(str::to_owned),
         transcription: info.transcription.filter(|text| !text.is_empty()),
-        transcription_status: info
-            .transcription_status
-            .and_then(|status| TranscriptionStatus::from_wire(&status)),
+        transcription_status: info.transcription_status,
         transcription_segments: info.transcription_segments.filter(|rows| !rows.is_empty()),
         duration_ms: info.duration_ms.map(natural),
         peaks: info.peaks.filter(|rows| !rows.is_empty()),
@@ -346,9 +344,7 @@ pub(super) fn turn_file(row: db::Attachment) -> TurnAttachment {
         queued_turn_id: info.queued_turn_id.map(Into::into),
         base64: row.base64,
         transcription: info.transcription,
-        transcription_status: info
-            .transcription_status
-            .and_then(|status| TranscriptionStatus::from_wire(&status)),
+        transcription_status: info.transcription_status,
         transcription_segments: info.transcription_segments.filter(|rows| !rows.is_empty()),
         duration_ms: info.duration_ms.map(natural),
         peaks: info.peaks.filter(|rows| !rows.is_empty()),

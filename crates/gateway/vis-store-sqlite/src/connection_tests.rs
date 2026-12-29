@@ -3,7 +3,7 @@ use crate::columns::Cells;
 use vis_contract::{
     calls::StoredCall,
     folds::Intent,
-    turns::{VisualizationEdit, VisualizationState},
+    turns::{TranscriptionStatus, VisualizationEdit, VisualizationState},
 };
 use vis_store::{AttachmentStore as _, SessionStore as _, Store as _, TurnStore as _};
 
@@ -1123,7 +1123,7 @@ fn audio_metadata_survives_transcription_and_forks() {
     let row = &store.turn_attachments(&tid).unwrap()[0].info;
     assert_eq!(row.duration_ms, Some(2250));
     assert_eq!(row.peaks, Some(vec![0.0, 100.0, 16.0]));
-    assert_eq!(row.transcription_status.as_deref(), Some("silent"));
+    assert_eq!(row.transcription_status, Some(TranscriptionStatus::Silent));
     assert_eq!(saved(&aid, "transcription"), Some(silent));
     store
         .save_transcription(&run, &aid, Some("words"), None)
@@ -1134,10 +1134,13 @@ fn audio_metadata_survives_transcription_and_forks() {
         .unwrap();
     store.turn_finish(&tid, &Default::default()).unwrap();
     let rows = store.turn_attachments(&tid).unwrap();
-    assert_eq!(rows[0].info.transcription_status.as_deref(), Some("silent"));
     assert_eq!(
-        rows[1].info.transcription_status.as_deref(),
-        Some("unavailable")
+        rows[0].info.transcription_status,
+        Some(TranscriptionStatus::Silent)
+    );
+    assert_eq!(
+        rows[1].info.transcription_status,
+        Some(TranscriptionStatus::Unavailable)
     );
     let state = VisualizationState::default();
     store.save_visualization(&sid, &aid, &state).unwrap();
@@ -1148,7 +1151,10 @@ fn audio_metadata_survives_transcription_and_forks() {
     let copied = &store.session_attachments_meta(&fork).unwrap()[0]
         .attachment
         .info;
-    assert_eq!(copied.transcription_status.as_deref(), Some("silent"));
+    assert_eq!(
+        copied.transcription_status,
+        Some(TranscriptionStatus::Silent)
+    );
     assert_eq!(saved(&copied.id, "audio"), Some(audio));
     assert_eq!(store.visualization(&fork, &copied.id).unwrap(), None);
 }

@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, future::poll_fn, sync::Arc, time::Duration};
 use vis_codec::lock::Lock;
 use vis_contract::{
     event::TurnFile,
+    turns::TranscriptionStatus,
     voice::{SpeechDirection, SpeechJob, SpeechPhase},
 };
 use vis_engine::media::{Media, Recording, Skipped};
@@ -43,7 +44,7 @@ async fn recognize(host: &NativeTurns, run: &Run, info: &vis_store::AttachmentIn
     if let Some(text) = &info.transcription {
         return Recording::Words(text.clone());
     }
-    if info.transcription_status.as_deref() == Some("silent") {
+    if info.transcription_status == Some(TranscriptionStatus::Silent) {
         return Recording::Silent;
     }
     let store = &host.0.store;

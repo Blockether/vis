@@ -2,7 +2,12 @@
 
 use super::*;
 use db::ReplayIteration;
-use vis_contract::{ids::TurnId, open::or_default, steps::StepUserInput, turns::AttachmentPreview};
+use vis_contract::{
+    ids::TurnId,
+    open::or_default,
+    steps::StepUserInput,
+    turns::{AttachmentPreview, TranscriptionStatus},
+};
 use vis_engine::{
     media::{Media, Recording, Skipped},
     transcript::text_message,
@@ -193,9 +198,9 @@ pub(super) fn attach_recordings(rows: Vec<db::Attachment>, message: &mut Message
             continue;
         }
         let label = info.filename.unwrap_or_else(|| "recording".into());
-        let recording = match (info.transcription, info.transcription_status.as_deref()) {
+        let recording = match (info.transcription, info.transcription_status) {
             (Some(words), _) => Recording::Words(words),
-            (None, Some("silent")) => Recording::Silent,
+            (None, Some(TranscriptionStatus::Silent)) => Recording::Silent,
             (None, _) => {
                 message.parts.push(
                     Content::Audio {

@@ -81,10 +81,10 @@ fn transcription(cells: &mut Cells<'_>) -> rusqlite::Result<Option<String>> {
 }
 
 /// Why a recording has no words. Absent when it has some.
-fn transcription_status(cells: &mut Cells<'_>) -> rusqlite::Result<Option<String>> {
+fn transcription_status(cells: &mut Cells<'_>) -> rusqlite::Result<Option<TranscriptionStatus>> {
     let has_words = cells.text()?.is_some_and(|text| !text.trim().is_empty());
-    let status = cells.text()?.filter(|_| !has_words);
-    Ok(status.map(str::to_owned))
+    let status = cells.word(TranscriptionStatus::from_wire)?;
+    Ok(status.filter(|_| !has_words))
 }
 
 fn owner(cells: &mut Cells<'_>) -> rusqlite::Result<Option<LiveOwner>> {
@@ -120,7 +120,7 @@ struct AttachmentTarget<'a> {
 fn transcription_value(
     text: Option<&str>,
     segments: Option<&[SpeechSegment]>,
-    status: Option<&str>,
+    status: Option<TranscriptionStatus>,
 ) -> Result<String> {
     #[derive(serde::Serialize)]
     struct Transcription<'a> {
@@ -129,7 +129,7 @@ fn transcription_value(
         #[serde(skip_serializing_if = "Option::is_none")]
         segments: Option<&'a [SpeechSegment]>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        status: Option<&'a str>,
+        status: Option<TranscriptionStatus>,
     }
     Ok(vis_codec::json::to_string(&Transcription {
         text,
@@ -167,10 +167,8 @@ pub(crate) fn insert_metadata(db: &Connection, id: &str, input: &NewAttachment) 
         )?;
     }
     let text = input.transcription.as_deref().filter(|s| !s.is_empty());
-    let status = input.transcription_status.as_deref().filter(|s| {
-        input.media_type.starts_with("audio/")
-            && text.is_none_or(|t| t.trim().is_empty())
-            && matches!(*s, "silent" | "unavailable")
+    let status = input.transcription_status.filter(|_| {
+        input.media_type.starts_with("audio/") && text.is_none_or(|t| t.trim().is_empty())
     });
     if text.is_some() || input.transcription_segments.is_some() || status.is_some() {
         let value = transcription_value(text, input.transcription_segments.as_deref(), status)?;
@@ -710,9 +708,9 @@ impl AttachmentStore for SqliteStore {
     ) -> vis_store::Result<()> {
         let words = text.filter(|s| !s.trim().is_empty());
         let status = words.is_none().then_some(if text.is_some() {
-            "silent"
+            TranscriptionStatus::Silent
         } else {
-            "unavailable"
+            TranscriptionStatus::Unavailable
         });
         let value = transcription_value(words, words.and(segments), status)?;
         self.write(|db| {

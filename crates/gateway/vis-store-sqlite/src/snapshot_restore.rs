@@ -4,7 +4,9 @@
 //! still has, and gives its own value to a column that names something of this gateway.
 use crate::{
     Error, Result, execute_cached, navigation, new_id, now_ms, one, roots,
-    types::{LiveOwner, NewAttachment, PackedJson, RestoreSnapshot, TurnStatus},
+    types::{
+        LiveOwner, NewAttachment, PackedJson, RestoreSnapshot, TranscriptionStatus, TurnStatus,
+    },
 };
 use rusqlite::{
     Connection, ToSql, params, params_from_iter,
@@ -119,7 +121,7 @@ struct FileCells<'a> {
     transcription: Option<&'a str>,
     /// The JSON of the segments.
     transcription_segments: Option<&'a str>,
-    transcription_status: Option<&'a str>,
+    transcription_status: Option<TranscriptionStatus>,
 }
 
 impl FileCells<'_> {
@@ -134,7 +136,7 @@ impl FileCells<'_> {
             }),
             transcription: self.transcription.map(str::to_owned),
             transcription_segments: segments.transpose().map_err(|_| INVALID)?,
-            transcription_status: self.transcription_status.map(str::to_owned),
+            transcription_status: self.transcription_status,
             ..NewAttachment::default()
         })
     }
