@@ -1271,14 +1271,16 @@ impl Processes for NativeProcesses<'_> {
 
 impl Drop for NativeProcesses<'_> {
     fn drop(&mut self) {
-        let active = self
-            .active
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let active = self.active.get_mut();
+        let active = std::mem::take(active.unwrap_or_else(std::sync::PoisonError::into_inner));
+        // No agent is left to read an end, so each row leaves together with the event of its end.
+        for process in active.keys() {
+            self.read_end(process);
+        }
         for entry in active.values() {
             let _ = request_stop(entry, || ());
         }
-        for (process, entry) in std::mem::take(active) {
+        for (process, entry) in active {
             retire(entry);
             self.forget_task(&process);
         }
@@ -1439,29 +1441,9 @@ mod wait_tests {
         assert_eq!(stopped(ignores, short), (Some(137), String::new(), false));
     }
 
-    // A short command under load could end before its start time was read, and then it took 0 ms.
+    /// Start a command in `logs`. The launcher of the test decides what runs.
     #[cfg(unix)]
-    #[test]
-    fn a_process_starts_before_its_launcher_runs_it() {
-        struct Slow(Mutex<u64>);
-        impl Launcher for Slow {
-            fn launch(&self, _: &Caller, _: &ShellRequest, _: Output) -> Result<ShellChild, Error> {
-                use std::os::unix::process::CommandExt as _;
-                *self.0.lock().unwrap() = now();
-                let child = std::process::Command::new("/bin/sh")
-                    .args(["-c", "exit 0"])
-                    .process_group(0)
-                    .spawn()
-                    .unwrap();
-                let child = ShellChild::from_group(child)?;
-                thread::sleep(Duration::from_millis(100));
-                Ok(child)
-            }
-        }
-        let logs = std::env::temp_dir().join(format!("vis-start-{}", std::process::id()));
-        std::fs::create_dir_all(&logs).unwrap();
-        let launcher = Slow(Mutex::new(0));
-        let processes = NativeProcesses::new(&launcher, logs.clone());
+    fn start(processes: &NativeProcesses<'_>, logs: &std::path::Path) -> Started {
         let caller = Caller {
             session: "s".into(),
             namespace: vis_contract::worker::Namespace("ns".into()),
@@ -1488,7 +1470,33 @@ mod wait_tests {
             launch_ops: Vec::new(),
             pass_fds: Vec::new(),
         };
-        let started = processes.start(&caller, &request).unwrap();
+        processes.start(&caller, &request).unwrap()
+    }
+
+    // A short command under load could end before its start time was read, and then it took 0 ms.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_starts_before_its_launcher_runs_it() {
+        struct Slow(Mutex<u64>);
+        impl Launcher for Slow {
+            fn launch(&self, _: &Caller, _: &ShellRequest, _: Output) -> Result<ShellChild, Error> {
+                use std::os::unix::process::CommandExt as _;
+                *self.0.lock().unwrap() = now();
+                let child = std::process::Command::new("/bin/sh")
+                    .args(["-c", "exit 0"])
+                    .process_group(0)
+                    .spawn()
+                    .unwrap();
+                let child = ShellChild::from_group(child)?;
+                thread::sleep(Duration::from_millis(100));
+                Ok(child)
+            }
+        }
+        let logs = std::env::temp_dir().join(format!("vis-start-{}", std::process::id()));
+        std::fs::create_dir_all(&logs).unwrap();
+        let launcher = Slow(Mutex::new(0));
+        let processes = NativeProcesses::new(&launcher, logs.clone());
+        let started = start(&processes, &logs);
         let launched = *launcher.0.lock().unwrap();
         drop(processes);
         std::fs::remove_dir_all(logs).unwrap();
@@ -1497,6 +1505,51 @@ mod wait_tests {
             "started {} ms after the launch",
             started.started_at - launched
         );
+    }
+
+    // A client that read the tasks right after the event still got the shells of a closed agent.
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_agent_leaves_no_row_when_a_client_hears_the_end() {
+        struct Sleeper;
+        impl Launcher for Sleeper {
+            fn launch(&self, _: &Caller, _: &ShellRequest, _: Output) -> Result<ShellChild, Error> {
+                use std::os::unix::process::CommandExt as _;
+                let child = std::process::Command::new("/bin/sleep")
+                    .arg("90")
+                    .process_group(0)
+                    .spawn()
+                    .unwrap();
+                ShellChild::from_group(child)
+            }
+        }
+        /// Reads the tasks at each news, like a client.
+        #[derive(Default)]
+        struct Host(std::sync::OnceLock<ResourceRegistry>, Mutex<Vec<usize>>);
+        impl ShellWatcher for Host {
+            fn process_ended(&self) {}
+            fn tasks_changed(&self) {
+                let count = self.0.get().unwrap().tasks("s").len();
+                self.1.lock().unwrap().push(count);
+            }
+        }
+        let logs = std::env::temp_dir().join(format!("vis-close-{}", std::process::id()));
+        std::fs::create_dir_all(&logs).unwrap();
+        let host = Arc::new(Host::default());
+        let registry = ResourceRegistry::watched(host.clone(), Duration::ZERO);
+        host.0.set(registry.clone()).unwrap();
+        let processes =
+            NativeProcesses::new(&Sleeper, logs.clone()).with_resources(Some(registry.clone()));
+        let started = start(&processes, &logs);
+        assert!(
+            registry
+                .publish(&started.process, task("s", "p1"))
+                .is_none()
+        );
+        drop(processes);
+        std::fs::remove_dir_all(logs).unwrap();
+        // One row at the start, and none when the end comes.
+        assert_eq!(*host.1.lock().unwrap(), [1, 0]);
     }
 
     #[test]
