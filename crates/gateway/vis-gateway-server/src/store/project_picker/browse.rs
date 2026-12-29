@@ -176,7 +176,7 @@ mod tests {
             project_admin::{ProjectAdmin, Right},
         },
     };
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::{fs, os::unix::fs::DirBuilderExt};
 
     #[tokio::test]
