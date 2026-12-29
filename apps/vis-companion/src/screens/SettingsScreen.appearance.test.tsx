@@ -14,7 +14,7 @@ afterEach(() => {
   paintStoredTheme();
 });
 
-it('groups theme and fonts in General and restores them on launch', async () => {
+it('groups theme and fonts in Application and restores them on launch', async () => {
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   expect(screen.queryByRole('group', { name: 'Accent color' })).toBeNull();
@@ -65,14 +65,13 @@ it('marks text spacing in the preset menu and finds fonts by family', async () =
   await waitFor(() => expect(picker).toHaveTextContent('Arcade'));
 });
 
-it('updates the inline transcript and keeps the selected font in General', async () => {
+it('updates the inline transcript and keeps the selected font in Application', async () => {
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   expect(screen.queryByRole('button', { name: 'Appearance' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Diagnostics' })).toBeNull();
-  const heading = screen.getByRole('heading', { name: 'Appearance', level: 4 });
-  const page = screen.getByRole('main', { name: 'General' });
-  expect(page).toContainElement(heading);
+  expect(screen.queryByText('Appearance')).toBeNull();
+  const page = screen.getByRole('main', { name: 'Application' });
   expect(page).toContainElement(screen.getByRole('heading', { name: 'Diagnostics' }));
   expect(page).toContainElement(screen.getByRole('button', { name: 'Show memory overlay' }));
   expect(screen.queryByText(/sample conversation/i)).toBeNull();
@@ -83,7 +82,7 @@ it('updates the inline transcript and keeps the selected font in General', async
   const group = preview.closest('.settings-expanded');
   expect(group).toContainElement(screen.getByRole('combobox', { name: 'Theme' }));
   expect(group).toContainElement(screen.getByRole('combobox', { name: 'Fonts' }));
-  expect(group).not.toContainElement(heading);
+  expect(page).toContainElement(preview);
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
   expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();
   openStepDigests(feed);

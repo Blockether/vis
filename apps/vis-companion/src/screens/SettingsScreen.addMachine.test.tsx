@@ -3,7 +3,7 @@
 // band's ＋ opened `Add machine` as its own modal ON TOP of Settings — a dialog
 // inside a dialog, with two close marks, two Escape targets and the fleet greyed
 // out behind the form that joins it. Pairing uses the settings content pane.
-import { cleanup, screen, within } from '@testing-library/react';
+import { cleanup, screen } from '@testing-library/react';
 import { renderOpenBands } from '../test-settings';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -57,7 +57,7 @@ describe('adding a machine from the settings dialog', () => {
     gateway.answer({ settings: reply(401, { error: { type: 'unauthorized', message: 'Token refused' } }) });
     renderOpenBands(<SettingsDialog gateways={[MACHINE]} machineUrl={MACHINE.url} onAddMachine={async () => {}} />);
     await screen.findByText('Connect to tower');
-    await userEvent.click(screen.getByRole('button', { name: 'General' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Application' }));
     expect(field()).toBeNull();
     const machine = screen.getByRole('button', { name: 'tower' });
     expect(machine).not.toHaveAttribute('aria-expanded');
@@ -95,14 +95,14 @@ describe('adding a machine from the settings dialog', () => {
 
   it('returns to the previous settings page when adding is cancelled', async () => {
     open();
-    const general = within(screen.getByRole('group', { name: 'Application' })).getByRole('button', { name: 'General' });
-    await userEvent.click(general);
+    const application = screen.getByRole('button', { name: 'Application' });
+    await userEvent.click(application);
     await userEvent.click(screen.getByRole('button', { name: 'Add machine' }));
     expect(screen.getByRole('main', { name: 'Add machine' })).toContainElement(field());
-    expect(general).not.toHaveAttribute('aria-current');
+    expect(application).not.toHaveAttribute('aria-current');
     expect(screen.getByRole('button', { name: 'Cancel adding a machine' })).toHaveClass('text-cancel');
     await userEvent.click(screen.getByRole('button', { name: 'Cancel adding a machine' }));
-    expect(screen.getByRole('main', { name: 'General' })).toBeVisible();
+    expect(screen.getByRole('main', { name: 'Application' })).toBeVisible();
   });
 
   it('gives Escape to the form first and to Settings after it', async () => {

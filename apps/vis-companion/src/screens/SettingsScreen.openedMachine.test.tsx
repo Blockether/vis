@@ -110,8 +110,9 @@ describe('machine settings disclosures', () => {
     expect(within(machines).getByRole('heading', { name: 'Machines' }).nextElementSibling)
       .toBe(within(machines).getByRole('button', { name: 'Add machine' }));
     expect(within(machines).getByRole('heading', { name: 'Machines' })).toHaveClass('type-navigation-section');
-    const app = within(nav).getByRole('group', { name: 'Application' });
-    expect(within(app).getByRole('button', { name: 'General' })).toHaveClass('session-row-height', 'type-navigation-detail');
+    const app = within(nav).getByRole('button', { name: 'Application' });
+    expect(app).toHaveClass('type-navigation-section');
+    expect(within(nav).queryByRole('button', { name: 'General' })).toBeNull();
     const tower = within(machines).getByRole('button', { name: 'tower', expanded: false });
     expect(within(machines).queryByText('Models')).toBeNull();
     fireEvent.click(tower);
@@ -256,7 +257,7 @@ describe('machine settings disclosures', () => {
     view.unmount();
   });
 
-  it('hides offline machine General and keeps application General available', async () => {
+  it('hides offline machine General and keeps Application available', async () => {
     const laptop = { url: 'http://10.0.0.9:7891', label: 'laptop', alts: [URL_B] };
     globalThis.fetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Load failed'));
     render(<SettingsDialog gateways={[laptop]} machineUrl={laptop.url}
@@ -265,7 +266,7 @@ describe('machine settings disclosures', () => {
     await nav.findByRole('button', { name: 'Retry connection to laptop' });
     expect(nav.queryByRole('button', { name: 'laptop' })).toBeNull();
     expect(within(nav.getByRole('group', { name: 'Machines' })).queryByText('General')).toBeNull();
-    expect(nav.getByRole('button', { name: 'General' })).toHaveAttribute('aria-current', 'page');
+    expect(nav.getByRole('button', { name: 'Application' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('button', { name: 'Rename laptop' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Bind to another address' })).toBeNull();
   });

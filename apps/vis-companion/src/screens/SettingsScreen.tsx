@@ -64,7 +64,7 @@ import { SettingsBandsOpen } from './settings/settings-layout-context';
 import { ConnectionPanel } from './settings/SettingsLayout';
 import { SettingsPage } from './settings/settings-page';
 
-type Page = 'app:general' | MachineSection;
+type Page = 'application' | MachineSection;
 
 /** A machine's identity across an address change: a URL is a property of it, not it. */
 /** Icon for one settings page in the section list. */
@@ -77,7 +77,6 @@ function pageIcon(id: Page) {
     skills: ProjectsIcon,
     mcp: McpIcon,
     extensions: AppsIcon,
-    'app:general': SettingsIcon,
   };
   return icons[id] ?? SettingsIcon;
 }
@@ -321,15 +320,13 @@ function useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl }
   const [expandedId, setExpandedId] = useState(providerMachineUrl || machineUrl ? selectedId : undefined);
   const expanded = gateways.find((conn) => machineId(conn) === expandedId);
   const [requestedPage, setPage] = useState<Page>(() =>
-    providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'app:general');
+    providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'application');
   const [isPageShown, setIsPageShown] = useState(Boolean(providerMachineUrl || machineUrl));
   return {
     selected, setSelectedId, expanded, expandedId, setExpandedId,
     requestedPage, setPage, isPageShown, setIsPageShown,
   };
 }
-
-const APP_PAGE_TITLES: Partial<Record<Page, string>> = { 'app:general': 'General' };
 
 function useSettingsDialog({
   gateways,
@@ -420,8 +417,8 @@ function useSettingsDialog({
     health, retry, hiddenMachines, shownMachines,
   } = useMachineCatalogs({ gateways, recovery, contextSession }, selected, expanded, search, needle);
 
-  const offline = selected && health[selected.url]?.state === 'offline' && !requestedPage.startsWith('app:');
-  const page = offline || (!selected && !requestedPage.startsWith('app:')) ? 'app:general' : requestedPage;
+  const offline = selected && health[selected.url]?.state === 'offline' && requestedPage !== 'application';
+  const page = offline || !selected ? 'application' : requestedPage;
 
   const { thinkingSave, appRows } = useThinkingPreferences(gateways, primaryUrl, health, hit, setErr);
   const isEngineShown = hit('Vis on this computer', 'update');
@@ -431,9 +428,9 @@ function useSettingsDialog({
   const isAppFound = Boolean(local.engine && isEngineShown) || appRows.length > 0 || hasAppearance || isDiagnosticsShown;
   const isAppEmpty = Boolean(needle) && !isAppFound;
 
-  const unavailable = selected && !page.startsWith('app:') && (failedUrl === selected.url || health[selected.url]?.state === 'auth');
+  const unavailable = selected && page !== 'application' && (failedUrl === selected.url || health[selected.url]?.state === 'auth');
   const sectionTitle = (id: Page) =>
-    APP_PAGE_TITLES[id] ?? sections.find((section) => section.id === id)?.title ?? 'General';
+    id === 'application' ? 'Application' : sections.find((section) => section.id === id)?.title ?? 'General';
   const choose = (next: Page) => {
     setIsAdding(false);
     setPage(next);
@@ -452,9 +449,14 @@ function useSettingsDialog({
           if (machine) setSelectedId(machineId(machine));
           choose(id);
         }}
-        className="rail-list-row session-row-height w-full min-w-0 text-left type-navigation-detail emphasis-label text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:text-foreground"
+        className={cn(
+          'rail-list-row w-full min-w-0 text-left text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:text-foreground',
+          id === 'application'
+            ? 'min-h-10 type-navigation-section emphasis-heading mouse:min-h-8'
+            : 'session-row-height type-navigation-detail emphasis-label',
+        )}
       >
-        <Icon className="size-(--vis-icon-row) shrink-0" />
+        {machine && <Icon className="size-(--vis-icon-row) shrink-0" />}
         <span className="truncate">{label}</span>
       </Button>
     );
@@ -591,15 +593,6 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
       </>
     );
   };
-  const navGroup = (title: string, children: ReactNode, action?: ReactNode) => (
-    <div role="group" aria-label={title} className="pb-(--layout-xs)">
-      <div className="flex min-h-10 items-center justify-between px-(--layout-gutter) mouse:min-h-8">
-        <h3 className="type-navigation-section emphasis-heading">{title}</h3>
-        {action}
-      </div>
-      {children}
-    </div>
-  );
   const addLabel = isAdding ? 'Cancel adding a machine' : 'Add machine';
   const AddIcon = isAdding ? MinusIcon : PlusIcon;
   const machineList = (
@@ -631,16 +624,20 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
       </div>
       {!needle && (
         <>
-          {navGroup('Machines', machineList, (
-            <Button size="icon" variant={isAdding ? 'cancel' : 'ghost'} aria-label={addLabel} title={addLabel} aria-expanded={isAdding}
-              onClick={() => {
-                setIsAdding((open) => !open);
-                clearSearchText();
-              }}>
-              <AddIcon className="size-(--vis-icon-row)" />
-            </Button>
-          ))}
-          {navGroup('Application', navItem('app:general'))}
+          <div role="group" aria-label="Machines" className="pb-(--layout-xs)">
+            <div className="flex min-h-10 items-center justify-between px-(--layout-gutter) mouse:min-h-8">
+              <h3 className="type-navigation-section emphasis-heading">Machines</h3>
+              <Button size="icon" variant={isAdding ? 'cancel' : 'ghost'} aria-label={addLabel} title={addLabel} aria-expanded={isAdding}
+                onClick={() => {
+                  setIsAdding((open) => !open);
+                  clearSearchText();
+                }}>
+                <AddIcon className="size-(--vis-icon-row)" />
+              </Button>
+            </div>
+            {machineList}
+          </div>
+          {navItem('application')}
         </>
       )}
     </nav>
@@ -795,7 +792,7 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
   ) : (
     <SettingsBandsOpen.Provider key={page} value>
       <SettingsPage.Provider value={pageHeader}>
-        {page === 'app:general' || !selected ? application
+        {page === 'application' || !selected ? application
           : (
             <>
               {showIdentity && <MachineIdentity key={`identity:${selected.url}`} conn={selected}
@@ -822,7 +819,7 @@ function SettingsBreadcrumb({ model, title, showPage }: { model: SettingsDialogM
       )}
       <Text as="p" variant="label" className="flex min-w-0 overflow-hidden whitespace-pre rhythm-row">
         <span className="shrink-0 text-dialog-hint">{'Settings / '}</span>
-        {!needle && !model.isAdding && selected && !model.unavailable && !page.startsWith('app:') && (
+        {!needle && !model.isAdding && selected && !model.unavailable && page !== 'application' && (
           <>
             <span className="truncate text-dialog-hint">{machineLabel(selected)}</span>
             <span className="shrink-0 text-dialog-hint">{' / '}</span>
@@ -840,7 +837,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
     notice, onDismissNotice, onClose, needle, selected, page, isPageShown, health, sectionTitle,
     hasIdentity,
   } = model;
-  const machineAvailable = !selected || page.startsWith('app:') || health[selected.url]?.state === 'online' || health[selected.url]?.state === 'auth';
+  const machineAvailable = !selected || page === 'application' || health[selected.url]?.state === 'online' || health[selected.url]?.state === 'auth';
   const showIdentity = page === 'general' && hasIdentity;
   const showPage = model.isAdding || (isPageShown && (machineAvailable || showIdentity));
   const [actions, setActions] = useState<HTMLDivElement | null>(null);

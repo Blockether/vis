@@ -4,7 +4,6 @@ import type { ReactNode } from 'react';
 import { SettingInfo } from '@/components/ui/setting-info';
 import { Select } from '@/components/ui/select';
 import { FONT_PAIRS } from '@/lib/fonts';
-import { SettingsPanel } from './SettingsLayout';
 import { FontPreview } from './FontPreview';
 import type { Appearance, appearanceMatches } from '../../lib/appearance';
 import { AUTO_THEME_PREF, THEMES } from '../../lib/themes.generated';
@@ -57,22 +56,20 @@ export function AppearanceRows({ show, theme, value, status, onTheme, onFont }: 
   onFont: (font: string) => void;
 }) {
   return (
-    <SettingsPanel title="Appearance">
-      <div className="settings-expanded pb-(--layout-sm)">
-        <FontPreview font={value.font} />
-        {show.theme && (
-          <GeneralRow label="Theme" status={status.theme}>
-            <Select aria-label="Theme" className={`w-44 ${picker}`} options={palettes} value={theme}
-              disabled={status.theme === 'saving'} onValueChange={onTheme} />
-          </GeneralRow>
-        )}
-        {show.font && (
-          <GeneralRow label="Fonts" status={status.font}>
-            <Select aria-label="Fonts" className={`w-44 ${picker}`} options={fonts} value={value.font}
-              disabled={status.font === 'saving'} onValueChange={onFont} />
-          </GeneralRow>
-        )}
-      </div>
-    </SettingsPanel>
+    <div className="settings-expanded bg-panel pb-(--layout-sm)">
+      <FontPreview font={value.font} />
+      {show.theme && (
+        <GeneralRow label="Theme" status={status.theme}>
+          <Select aria-label="Theme" className={`w-44 ${picker}`} options={palettes} value={theme}
+            disabled={status.theme === 'saving'} onValueChange={onTheme} />
+        </GeneralRow>
+      )}
+      {show.font && (
+        <GeneralRow label="Fonts" status={status.font}>
+          <Select aria-label="Fonts" className={`w-44 ${picker}`} options={fonts} value={value.font}
+            disabled={status.font === 'saving'} onValueChange={onFont} />
+        </GeneralRow>
+      )}
+    </div>
   );
 }
