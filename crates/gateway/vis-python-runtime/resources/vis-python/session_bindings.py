@@ -4,10 +4,12 @@ import asyncio
 import base64
 import builtins
 import inspect
+import io
 import keyword
 import sys
 import unicodedata
 from itertools import count
+from pathlib import PurePath
 from types import CodeType, MappingProxyType, SimpleNamespace
 from typing import NamedTuple
 
@@ -144,6 +146,32 @@ async def read_attachment(invoke, revision, args):
         args = {"target": {"__vis_attachment_next__": value["__vis_attachment_next__"]}}
 
 
+def attachment(source, options):
+    """The wire form of a source that only Python knows: bytes, a figure or an image."""
+    if hasattr(source, "savefig"):
+        name = "figure.png"
+        data = io.BytesIO()
+        source.savefig(data, format="png")
+    elif (
+        hasattr(source, "save") and hasattr(source, "mode") and hasattr(source, "size")
+    ):
+        name = str(options.get("filename") or options.get("name") or "image.png")
+        data = io.BytesIO()
+        if PurePath(name).suffix:
+            data.name = name  # Pillow takes the format from the suffix.
+            source.save(data)
+        else:
+            source.save(data, format="PNG")
+    elif isinstance(source, (bytes, bytearray, memoryview)):
+        return {"base64": base64.b64encode(source).decode("ascii")}
+    else:
+        return source
+    return {
+        "base64": base64.b64encode(data.getbuffer()).decode("ascii"),
+        "filename": name,
+    }
+
+
 class Binding(NamedTuple):
     tool_id: str
     path: tuple
@@ -236,6 +264,11 @@ def stub(binding, revision, invoke, facts):
         if tool_id == "fold_session":
             # The generated public stub is the only frame between us and its caller.
             return invoke(revision, tool_id, payload, caller=sys._getframe(1).f_back)
+        if tool_id == "attach" and "source" in payload:
+            options = payload.get("options")
+            options = {**(options if isinstance(options, dict) else {}), **payload}
+            source = attachment(payload["source"], options)
+            return invoke(revision, tool_id, {**payload, "source": source})
         if tool_id == "read_attachment":
             return read_attachment(invoke, revision, payload)
         if tool_id == "read_session":

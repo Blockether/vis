@@ -47,6 +47,9 @@ impl std::fmt::Debug for Source {
 struct AttachArguments {
     source: Option<Value>,
     options: Option<Value>,
+    /// The options beside the map, each by its name.
+    #[serde(flatten)]
+    named: Object,
 }
 
 /// The options by their own names.
@@ -102,7 +105,10 @@ impl Options {
     }
 
     /// Put each option under its own name. `source` is what the call gives beside them.
-    fn read(source: Option<Value>, options: Object) -> Result<Self, Error> {
+    fn read(
+        source: Option<Value>,
+        options: impl IntoIterator<Item = (String, Value)>,
+    ) -> Result<Self, Error> {
         let mut read = Self {
             source,
             ..Self::default()
@@ -222,7 +228,11 @@ impl Attach {
     }
 
     pub(super) fn read(arguments: Object) -> Result<Self, Error> {
-        let AttachArguments { source, options } = foreign::view(arguments);
+        let AttachArguments {
+            source,
+            options,
+            named,
+        } = foreign::view(arguments);
         let options = match options {
             None => Object::new(),
             Some(Value::Object(options)) => options,
@@ -236,7 +246,7 @@ impl Attach {
                 return Err(wrong("attach: options must be a map."));
             }
         };
-        let options = Options::read(source, options)?;
+        let options = Options::read(source, options.into_iter().chain(named))?;
         let media_type_hint = word("media_type_hint", options.media_type_hint)?;
         let filename = word("filename", options.filename)?;
         let kind = word("kind", options.kind)?;
@@ -556,6 +566,41 @@ mod tests {
         assert_eq!(renamed.filename.as_deref(), Some("b"));
         let by_option = Attach::read(object(json!({"options":{"file":"a.png"}}))).unwrap();
         assert_eq!(by_option.source, Source::Path("a.png".into()));
+    }
+
+    #[test]
+    fn an_option_goes_by_its_name_or_in_the_map() {
+        let declared = crate::services::bindings(true).find(|row| row.tool == "attach");
+        let parameters = declared.unwrap().parameters;
+        let call = |positional: Vec<Value>, named: Value| {
+            let named = object(named);
+            let arguments = crate::services::Arguments { positional, named };
+            Attach::read(arguments.bind(&parameters).unwrap())
+        };
+        let options = json!({
+            "filename":"b.md","kind":"doc","media_type":"text/markdown","label":"B","audience":"user"
+        });
+        let by_name = call(vec![json!("a.md")], options.clone()).unwrap();
+        let by_map = call(vec![json!("a.md"), options], json!({})).unwrap();
+        assert_eq!(by_name, by_map);
+        assert_eq!(by_name.filename.as_deref(), Some("b.md"));
+        assert_eq!(by_name.audience, AttachmentAudience::User);
+        let both = call(
+            vec![json!("a.md"), json!({"name":"b"})],
+            json!({"filename":"c"}),
+        );
+        assert_eq!(
+            both.unwrap_err().message,
+            "attach: filename named twice, as 'name' and as 'filename' - pass one."
+        );
+        let same = call(
+            vec![json!("a.md"), json!({"label":"b"})],
+            json!({"label":"c"}),
+        );
+        assert_eq!(
+            same.unwrap_err().message,
+            "attach: label named twice - pass one."
+        );
     }
 
     #[test]

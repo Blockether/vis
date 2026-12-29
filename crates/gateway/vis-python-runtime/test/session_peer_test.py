@@ -1842,6 +1842,111 @@ print(a,b,c,d,sep=chr(10))""",
         result, output = self.terminal(host, 5)
         self.assertEqual(output, "file\nhistory\nopened\n['show']\n", result)
 
+    def test_attach_takes_named_options_and_what_python_holds(self):
+        host = self.host()
+        param = {"kind": "positional_or_keyword", "required": True}
+        named = {"kind": "keyword_only", "required": False}
+        tool = {
+            "id": "attach",
+            "path": ["attach"],
+            "is_built_in": True,
+            "params": [
+                {"name": "source", **param},
+                {"name": "options", **param, "required": False},
+                *(
+                    {"name": name, **named}
+                    for name in ("filename", "kind", "media_type")
+                ),
+            ],
+        }
+        host.send(dict(self.valid["configure"], id=4, revision=2, tools=[tool]))
+        self.assertEqual(host.read(), {"id": 4, "value": {}})
+        manual = (ROOT.parents[2] / "resources/vis-docs/python-sandbox.md").read_text()
+        example = (
+            manual.split("## Attachments")[1].split("```python\n")[1].split("```")[0]
+        )
+        encoded = {"base64": "eA=="}
+        markdown = {
+            "filename": "IMPLEMENTATION-search.md",
+            "kind": "doc",
+            "media_type": "text/markdown",
+        }
+        calls = [
+            (example, {"source": encoded, **markdown}),
+            (
+                "await attach(Path('a.png'), filename='b.png')",
+                {"source": "a.png", "filename": "b.png"},
+            ),
+            (
+                "await attach(bytearray(b'x'), {'name': 'b.csv'})",
+                {"source": encoded, "options": {"name": "b.csv"}},
+            ),
+            (
+                "await attach(memoryview(b'x'))",
+                {"source": encoded},
+            ),
+            (
+                "await attach(Figure())",
+                {"source": {"base64": "cG5n", "filename": "figure.png"}},
+            ),
+            (
+                "await attach(Image())",
+                {"source": {"base64": "aW1hZ2UucG5nIE5vbmU=", "filename": "image.png"}},
+            ),
+            (
+                "await attach(Image(), filename='photo.jpg')",
+                {
+                    "source": {
+                        "base64": "cGhvdG8uanBnIE5vbmU=",
+                        "filename": "photo.jpg",
+                    },
+                    "filename": "photo.jpg",
+                },
+            ),
+            (
+                "await attach(Image(), {'name': 'photo'})",
+                {
+                    "source": {"base64": "cGhvdG8gUE5H", "filename": "photo"},
+                    "options": {"name": "photo"},
+                },
+            ),
+        ]
+        setup = """report = "x"
+from pathlib import Path
+class Figure:
+    def savefig(self, file, *, format): file.write(format.encode())
+class Image:
+    mode, size = "RGB", (1, 1)
+    def save(self, file, format=None): file.write(f"{getattr(file, 'name', 'photo')} {format}".encode())
+"""
+        source = setup + "\n".join(code for code, _ in calls)
+        self.evaluate(host, 5, source, revision=2)
+        for code, args in calls:
+            frame = host.read()
+            self.assertEqual(frame.get("args"), args, code)
+            host.send({"id": frame["id"], "value": {}})
+        result, output = self.terminal(host, 5)
+        self.assertEqual(result["status"], "ok", output)
+
+    def test_attach_names_the_way_out_for_large_bytes(self):
+        host = self.host()
+        tool = {
+            "id": "attach",
+            "path": ["attach"],
+            "is_built_in": True,
+            "params": [
+                {"name": "source", "kind": "positional_or_keyword", "required": True}
+            ],
+        }
+        host.send(dict(self.valid["configure"], id=4, revision=2, tools=[tool]))
+        self.assertEqual(host.read(), {"id": 4, "value": {}})
+        self.evaluate(host, 5, "await attach(bytes(1 << 20))", revision=2)
+        result, output = self.terminal(host, 5)
+        self.assertEqual(result["status"], "error")
+        self.assertIn(
+            "save large data to a file and pass its path", json.dumps(result) + output
+        )
+
     def test_attachment_chunks_return_bytes_that_print_short(self):
         host = self.host()
         tool = {

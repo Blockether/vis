@@ -922,7 +922,7 @@ The terminal puts header nodes at the top.
 `View.attach(...)` opens an app and returns a `View` with `app.id`. If the extension already has
 the same `key` open in that session, it returns the existing app with state intact. Patch it to
 make changes.
-In `py3`, run `from blockether.vis import ui` and call `attach(ui.app(...))`.
+In a session, call [`app.open`](python-sandbox.md#open-an-app).
 
 ### Answer a Send
 
@@ -1106,7 +1106,7 @@ shortcuts fail with `disconnected` and leave state intact. People can still save
 |---|---|
 | Any | Reopen the same `key` as the same owner to get waiting Sends and new events. Other past events stay out of the queue. |
 | Extension | Reopen on load. Extensions have no separate start hook. Declare a [session app](extension-api.md#session-apps) to show it before the extension runs. |
-| Extension with [`on_reload`](#after-a-reload-of-your-extension) | Clients hide the disconnected label. Opening the app starts the session's Python sandbox and calls the hook. |
+| Extension with [`on_reload`](#after-a-reload-of-your-extension) | Clients hide the disconnected label. Opening the app starts the session's sandbox and calls the hook. |
 | Program with `on_event` | Waits for the gateway and reopens a keyed app automatically. Without a key, Vis logs an error and stops delivering events. |
 
 ### After a reload of your extension
@@ -1155,7 +1155,7 @@ The Asteroids example starts a new game with only the saved best score.
 
 - Use `View.list(placement="attachment", session=session)` and `View.get(view_id, session=session)`
   to read apps. [Sessions API](sessions-api.md#watch-live-views).
-- In a later `py3` block, pass a row from `list_attachments()` to `attach(row)`.
+- In a later `py3` block, pass the same `view_id` to `app.operation`.
 - `app.close()` leaves the app readable and disables comments and Send.
 - `app.archive()` ends it and moves it to the session's archive.
 - Close or archive apps you no longer need. They keep the extension active even while the session is idle.

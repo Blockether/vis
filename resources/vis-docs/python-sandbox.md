@@ -9,7 +9,7 @@ Install Python 3.12 or newer on the gateway machine. Vis uses that Python; it do
 See [which Python Vis uses](configuration.md#python-interpreter) to choose one and check it with
 `vis-agent doctor`.
 
-Each session has its own Python state. Trusted extensions use a separate namespace. The agent finds
+Each session has its own state. Trusted extensions use a separate namespace. The agent finds
 functions such as `grep`, `ls`, and `bash` with `apropos` and reads their docs with `doc`.
 
 ### Unbalanced quotes and brackets
@@ -318,18 +318,40 @@ reload. Keep sources inside allowed roots. Installation grants no access. Check 
 
 ## Attachments
 
-`attach(...)` returns a file descriptor and adds a new version for an existing name. Attachment
-functions need no import. Find or use attachments by name or ID with `list_attachments()`,
-`get_attachment(...)`, `read_attachment(...)`, and `show_attachment(...)`.
+`attach(...)` adds a file to the reply and returns its descriptor. An existing name gets a new
+version. The functions need no import.
 
 ```python
-attach(report.encode("utf-8"), filename="IMPLEMENTATION-search.md", kind="doc",
-       media_type="text/markdown")
+await attach(report.encode("utf-8"), filename="IMPLEMENTATION-search.md", kind="doc",
+             media_type="text/markdown")
 ```
 
-For an app that stays open after the block, use `from blockether.vis import ui` and
-`attach(ui.app(...))`. To wait in the block, call `wait(app.changed())`, then `app.events()`.
-[App components and Send](live-views.md#apps)
+- The source is a path, bytes, a Matplotlib figure or a Pillow image. Bytes, figures and images
+  can have 786,000 bytes. Save a larger one to a file and attach the path.
+- The options are `filename`, `kind`, `media_type`, `label` (a caption) and `audience` (`both`,
+  `user` or `model`).
+
+Find or use attachments by name or ID with `await list_attachments()`, `await get_attachment(...)`,
+`await read_attachment(...)` and `await show_attachment(...)`.
+
+### Open an app
+
+`app.open` shows an app that stays open after the block. A session has no Vis SDK, so give the view as
+a map. [App components and Send](live-views.md#apps)
+
+```python
+opened = await app.open({
+    "title": "Review", "placement": "attachment",
+    "nodes": [{"id": "go", "type": "button", "label": "Go"}],
+})
+view_id, seen = opened["view_id"], {"after": opened["events_cursor"], "after_seq": opened["view"]["seq"]}
+await app.operation(view_id, "watch", seen)
+page = await app.operation(view_id, "events", {"after": seen["after"]})
+```
+
+`watch` returns when the person or the view changes, on a new message, or after 30 seconds. `events`
+returns the new events and the next `cursor`. `patch` changes the app and `close` ends it. A later
+block can use the same `view_id`.
 
 ### Visualize in Companion
 

@@ -87,6 +87,14 @@ const fn may(name: &'static str) -> Parameter {
     }
 }
 
+/// An argument that a call can give by its name only.
+const fn named(name: &'static str) -> Parameter {
+    Parameter {
+        kind: ParameterKind::KeywordOnly,
+        ..may(name)
+    }
+}
+
 /// The arguments with names of their own.
 const fn others(name: &'static str) -> Parameter {
     Parameter {
@@ -143,8 +151,16 @@ const DECLARATIONS: [Declaration; 15] = [
     Declaration {
         service: Service::Attach,
         name: "attach",
-        parameters: &[needs("source"), may("options")],
-        summary: "Attach a file, bytes or a figure to the reply.",
+        parameters: &[
+            needs("source"),
+            may("options"),
+            named("filename"),
+            named("kind"),
+            named("media_type"),
+            named("label"),
+            named("audience"),
+        ],
+        summary: "Attach a file, bytes or a figure to the reply.\n\nGive each option by its name or in the options map. label is a caption. audience is both, user or model.",
     },
     Declaration {
         service: Service::Visualize,

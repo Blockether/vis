@@ -148,6 +148,13 @@ def depth(value, maximum):
         require(value is None or type(value) in (bool, float, int))
 
 
+def too_large(maximum):
+    return ValueError(
+        f"arguments exceed the {maximum} byte JSON limit;"
+        " save large data to a file and pass its path"
+    )
+
+
 def invoke_args(args, limits):
     maximum = limits["args_bytes"]
     remaining = maximum
@@ -156,7 +163,7 @@ def invoke_args(args, limits):
         nonlocal remaining
         remaining -= size
         if remaining < 0:
-            raise ValueError(f"arguments exceed the {maximum} byte JSON limit")
+            raise too_large(maximum)
 
     def normalize(value, levels):
         # Bound the copy even for repeated references to the same container. A
@@ -195,7 +202,7 @@ def invoke_args(args, limits):
     if maximum - remaining <= 4096:
         raw = encode(normalized)
         if len(raw) > maximum:
-            raise ValueError(f"arguments exceed the {maximum} byte JSON limit")
+            raise too_large(maximum)
         return raw
     encoder = json.JSONEncoder(
         ensure_ascii=False, allow_nan=False, separators=(",", ":")
