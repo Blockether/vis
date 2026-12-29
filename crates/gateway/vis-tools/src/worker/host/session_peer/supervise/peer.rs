@@ -446,14 +446,15 @@ fn eval_bounds(answer: &EvalAnswer, source: &str, limits: Limits, sent: usize) -
         return Err(wire::invalid("eval result exceeds limit"));
     }
     let span = answer.fault.as_ref().and_then(|fault| fault.span.as_ref());
-    let mut repaired = None;
-    if let Some(Repair { start, end, text }) = &answer.repair {
+    let repaired = if let Some(Repair { start, end, text }) = &answer.repair {
         let [head, old, tail] = split(source, *start..*end)?;
         if source.len() - old.len() + text.len() > limits.source_bytes {
             return Err(wire::invalid("repaired source exceeds limit"));
         }
-        repaired = span.map(|_| [head, text, tail].concat());
-    }
+        span.map(|_| [head, text, tail].concat())
+    } else {
+        None
+    };
     if let Some(span) = span {
         // The fault has its place in the source that ran.
         let [start, end] =

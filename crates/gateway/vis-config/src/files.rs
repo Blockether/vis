@@ -735,10 +735,9 @@ fn claude_server(entry: &Value) -> Option<McpServer> {
     let server: ClaudeServer = foreign::view(entry);
     let transport = match server.kind.as_deref() {
         Some("stdio") => server.stdio(),
-        Some("http") => server.remote().map(McpTransport::StreamableHttp),
         Some("sse") => server.remote().map(McpTransport::Sse),
         None if server.command.is_some() => server.stdio(),
-        None => server.remote().map(McpTransport::StreamableHttp),
+        Some("http") | None => server.remote().map(McpTransport::StreamableHttp),
         Some(_) => None,
     };
     Some(McpServer {
