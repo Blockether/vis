@@ -17,6 +17,7 @@ Always:
 - User-visible bug -> failing test first.
 - Types first. Known shape, word or name (status, header, query key, environment variable) -> struct or enum.
   Never `row["status"]`, never `json!({...})` for a known answer, never a bare string for a known name.
+  Companion and SDK too: generated types, never `dict[str, Any]`, `Record<string, unknown>` or `as unknown as`.
 - Shared types live only in `vis-contract`, generated from `contract/schema/`. Code that uses them lives in its own crate.
 - Replace the old way in the same change. No shims, no versions in names.
 - Wire change -> gateway, Companion and SDK together, then `cargo run --bin vis-gen`.
