@@ -78,7 +78,10 @@ use std::{
 use vis_codec::{etag::Sha256, lock::Lock};
 use vis_contract::{
     Route,
-    gateway::{GatewayState, GatewayStatus, KeepAwake, LoadedModels, ProtocolInfo},
+    gateway::{
+        GatewayState, GatewayStatus, KeepAwake, LoadedModels, ProtocolInfo, PublicHealth,
+        PublicHealthStatus,
+    },
     routes::{self as contract_routes, Audience, Security, match_path},
 };
 
@@ -668,18 +671,44 @@ impl Gateway {
         self.awake.set(status);
     }
 
-    async fn status(&self) -> GatewayStatus {
+    /// Whether the request may read what only the owner of the gateway reads. An open route asks,
+    /// because `admit` checks only the others.
+    fn is_owner(&self, request: &Request) -> Result<bool, ApiError> {
+        let proof = self.gateway_proof(request)?;
+        let is_person =
+            request.member().is_some() || (names_person(request) && !request.is_owner_login());
+        Ok(!is_person && self.protected_admission(request, proof).is_ok())
+    }
+
+    async fn machine_name(&self) -> Option<String> {
         let service = &self.services.configuration;
         let mut paths = service.paths.clone();
         paths.root = None;
-        let name = vis_config::Config::read(
+        let config = vis_config::Config::read(
             service.files.clone(),
             paths,
             vis_config::ConfigSources::default(),
-        )
-        .await
-        .ok()
-        .and_then(|config| vis_config::settings::effective_machine_name(&config));
+        );
+        let config = config.await.ok();
+        config
+            .and_then(|config| vis_config::settings::effective_machine_name(&config))
+            .or_else(|| self.config.machine_name.clone())
+    }
+
+    /// What anyone can read who reaches the address.
+    async fn public_health(&self) -> PublicHealth {
+        PublicHealth {
+            status: PublicHealthStatus::Ok,
+            id: self.id.clone(),
+            protocol: self.protocol(),
+            machine_name: self.machine_name().await,
+            require_token: self.requires_token(),
+            secret_match: false,
+        }
+    }
+
+    async fn status(&self) -> GatewayStatus {
+        let machine_name = self.machine_name().await;
         let (sse, _) = self.services.events.hub().activity_counts();
         let running_turns = self.services.turns.status_running_count();
         let leases = self.leases.lock();
@@ -711,7 +740,7 @@ impl Gateway {
                     bytes: 0,
                     limit_bytes: 1 << 32,
                 }),
-            machine_name: name.or_else(|| self.config.machine_name.clone()),
+            machine_name,
             secret_match: None,
         }
     }

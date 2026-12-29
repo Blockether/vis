@@ -2470,6 +2470,39 @@ fn unanswered_gateway_is_an_error() {
     }
 }
 
+/// Without its token a gateway tells only who it is. The command line shows the refusal, not a
+/// parse error.
+#[test]
+fn a_gateway_that_asks_for_a_token_refuses_the_command_line_without_it() {
+    let mut home = TestHome::new("token");
+    let (daemon, port) = start_with_auth(cli(&home.root), &home.root, &home.root, true);
+    home.daemon = Some(daemon);
+    let status = |token: Option<&str>| {
+        let token = token
+            .into_iter()
+            .flat_map(|token| ["--gateway-token", token]);
+        cli(&home.root)
+            .args(["--gateway", &format!("127.0.0.1:{port}")])
+            .args(token)
+            .args(["gateway", "status"])
+            .output()
+            .unwrap()
+    };
+    for token in [None, Some("wrong")] {
+        let output = status(token);
+        assert_eq!(output.status.code(), Some(2), "{token:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "vis-agent: Gateway HTTP 401 Unauthorized: missing or invalid bearer token\n",
+            "{token:?}"
+        );
+    }
+    let token = fs::read_to_string(home.root.join("vis-home/gateway.token")).unwrap();
+    let output = status(Some(token.trim()));
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(report.starts_with("gateway running pid="), "{report}");
+}
+
 #[test]
 fn invalid_configuration_stops_print_and_desktop_with_status_2_and_doctor_names_it() {
     let home = TestHome::new("config-refusal");

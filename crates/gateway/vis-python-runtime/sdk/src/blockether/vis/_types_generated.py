@@ -1881,18 +1881,55 @@ class ProtocolInfo(TypedDict):
     dev: bool
 
 
-ConfigMachineName: TypeAlias = str
+KeepAwake: TypeAlias = Literal["active", "inactive", "unavailable"]
 
 
-class Health(TypedDict):
-    """The gateway ID, protocol and optional machine name."""
+class SpeechModels(TypedDict):
+    """The speech models in memory."""
+
+    models: list[str]
+    bytes: int
+    limit_bytes: int
+
+
+class GatewayStatus(TypedDict):
+    """The state of the gateway."""
+
+    status: Literal["ok", "running", "stopped"]
+    id: str
+    protocol: ProtocolInfo
+    pid: int | None
+    host: str
+    port: int
+    db: str | None
+    require_token: bool
+    managed: bool
+    clients: int
+    client_leases: int
+    sse_clients: int
+    client_registrations_total: int
+    client_releases_total: int
+    client_replacements_total: int
+    client_leases_reaped_total: int
+    keep_awake: KeepAwake
+    running_turns: int
+    speech_models: SpeechModels
+    machine_name: NotRequired[str]
+    secret_match: NotRequired[bool]
+
+
+class PublicHealth(TypedDict):
+    """What a client needs before it has the token of the gateway."""
 
     status: Literal["ok"]
     id: str
     protocol: ProtocolInfo
-    machine_name: NotRequired[ConfigMachineName]
-    require_token: NotRequired[bool]
-    secret_match: NotRequired[bool]
+    machine_name: NotRequired[str]
+    require_token: bool
+    secret_match: bool
+
+
+Health: TypeAlias = GatewayStatus | PublicHealth
 
 
 class GatewayMetricsPerSessionValue(TypedDict):
@@ -1956,43 +1993,6 @@ OpenapiDocument = TypedDict(
         "x-vis-protocol": "NotRequired[OpenapiDocumentXVisProtocol]",
     },
 )
-
-
-KeepAwake: TypeAlias = Literal["active", "inactive", "unavailable"]
-
-
-class SpeechModels(TypedDict):
-    """The speech models in memory."""
-
-    models: list[str]
-    bytes: int
-    limit_bytes: int
-
-
-class GatewayStatus(TypedDict):
-    """The state of the gateway."""
-
-    status: Literal["ok", "running", "stopped"]
-    id: str
-    protocol: ProtocolInfo
-    pid: int | None
-    host: str
-    port: int
-    db: str | None
-    require_token: bool
-    managed: bool
-    clients: int
-    client_leases: int
-    sse_clients: int
-    client_registrations_total: int
-    client_releases_total: int
-    client_replacements_total: int
-    client_leases_reaped_total: int
-    keep_awake: KeepAwake
-    running_turns: int
-    speech_models: SpeechModels
-    machine_name: NotRequired[str]
-    secret_match: NotRequired[bool]
 
 
 class GatewayStop(TypedDict):
@@ -6825,6 +6825,9 @@ class WebLaunch(TypedDict):
     gateway_id: str
 
 
+ConfigMachineName: TypeAlias = str
+
+
 class WebLaunchGrant(TypedDict):
     """What a redeemed launch code gives the browser: the gateway it reached and the
     token for its API.
@@ -7439,6 +7442,90 @@ class SdkShellRequest(TypedDict):
     id: NotRequired[str | None]
     allow_read_write: NotRequired[list[str]]
     timeout: NotRequired[float | None]
+
+
+class SpaceAgentAccepted(TypedDict):
+    scope: str
+    space: str
+    accepted: Literal[True]
+
+
+class SpaceAgentPermission(TypedDict):
+    ticket: str
+    alias: str
+    human: str
+    kind: Literal["propose", "pending", "granted", "invited"]
+
+
+class SpaceAgentAccess(TypedDict):
+    audience: str
+    rows: list[SpaceAgentPermission]
+
+
+class SpaceAgentAsk(TypedDict):
+    scope: str
+    space: str
+    agent: str
+    question: str
+    message: NotRequired[int]
+
+
+class SpaceAgentOwn(TypedDict):
+    session: str
+    handle: str
+
+
+class SpaceAgentCatalog(TypedDict):
+    audience: str
+    own: list[SpaceAgentOwn]
+    peers: list[str]
+
+
+class SpaceAgentChange(TypedDict):
+    ticket: str
+
+
+class SpaceAgentChanged(TypedDict):
+    accepted: Literal[True]
+
+
+class SpaceAgentOffer(TypedDict):
+    scope: str
+    space: str
+    agent: str
+    audience: list[str]
+    message: NotRequired[int]
+
+
+class SpaceAgentDiscovery(TypedDict):
+    alias: str
+    human: str
+    offer: SpaceAgentOffer
+    audience: str
+
+
+class SpaceAgentFile(TypedDict):
+    name: str
+    media_type: str
+    size: int
+
+
+class SpaceAgentEntry(TypedDict):
+    agent: str
+    id: int
+    body: str
+    files: NotRequired[list[SpaceAgentFile]]
+
+
+class SpaceAgentListing(TypedDict):
+    ticket: str
+    alias: str
+    attached: bool
+    audience: str
+
+
+class SpaceAgentRoom(TypedDict):
+    space: str
 
 
 class SubscriptionReady(TypedDict):
@@ -8599,6 +8686,17 @@ class RuntimeSessionInvokeBlobReply(TypedDict):
 
     id: RuntimeSessionId
     value_blob: RuntimeSessionInvokeBlob
+
+
+class RuntimeSessionInvokeCancel(TypedDict):
+    """Peer to host. Cancel the named invoke without undoing effects; the invoke still
+    has exactly one terminal reply.
+    """
+
+    id: RuntimeSessionId
+    op: Literal["invoke_cancel"]
+    eval: RuntimeSessionId
+    call: RuntimeSessionId
 
 
 class RuntimeSessionOutput(TypedDict):
@@ -10014,7 +10112,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "DELETE /v1/voice/jobs/:job-id": "Forgotten",
     "GET /healthz": "Health",
     "GET /openapi.json": "OpenapiDocument",
-    "GET /readyz": "Health",
+    "GET /readyz": "GatewayStatus",
     "GET /v1/admin/status": "GatewayStatus",
     "GET /v1/apps": "AppList",
     "GET /v1/apps/:view-id": "AppView",

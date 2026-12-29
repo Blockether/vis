@@ -1242,6 +1242,7 @@ pub(super) const SHAPES: &[Shape] = &[
     ),
     gateway("gateway", "/$defs/keep_awake", "KeepAwake"),
     gateway("gateway", "/$defs/gateway_status", "GatewayStatus"),
+    gateway("gateway", "/$defs/public_health", "PublicHealth"),
     gateway("gateway", "/$defs/gateway_stop", "GatewayStop"),
     gateway("gateway", "/$defs/client_lease", "ClientLease"),
     gateway("gateway", "/$defs/client_release", "ClientRelease"),

@@ -30,7 +30,7 @@ use vis_tools::worker::host::exit;
 mod media;
 mod peer;
 
-use peer::{Lease, Peer, Stopping, build_label};
+use peer::{Health, Lease, Peer, Stopping, build_label};
 
 /// The wire protocol of this client. It is the protocol of the gateway in this binary.
 pub(crate) const PROTOCOL: i64 = 26;
@@ -238,7 +238,11 @@ impl Endpoint {
     }
 
     fn health(&self) -> io::Result<Peer> {
-        let peer: Peer = self.get("/healthz")?;
+        let peer = match self.get("/healthz")? {
+            Health::Full(peer) => *peer,
+            // The next route refuses the missing token in the words of the gateway.
+            Health::Public {} => self.status()?,
+        };
         let is_expected = self.local_pid.is_none()
             || (peer.pid == self.local_pid && peer.secret_match == Some(true));
         if peer.status != GatewayState::Ok || !is_expected {

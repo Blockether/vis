@@ -20,6 +20,9 @@ pub(super) fn health<'a>(
                 "The gateway is starting.",
             ));
         }
+        if !gateway.is_owner(request)? {
+            return answer(200, gateway.public_health().await);
+        }
         let mut status = gateway.status().await;
         status.status = GatewayState::Ok;
         let secret = request.headers.get(Header::GatewaySecret);

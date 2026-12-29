@@ -316,6 +316,11 @@ or wrong token. For `HTTP 401`, pair again or check the client's token against t
 Enter the token in the desktop app when adding a local gateway that requires it.
 Keep remote authentication on.
 
+`GET /healthz` also answers without the token, so that a client can find the gateway and check
+its version. If the gateway requires a token, this answer has only `status`, `id`, `protocol`,
+`machine_name`, `require_token` and `secret_match`. Send the token to also read the process
+ID, the address, the database path and the counters. `GET /readyz` requires the token.
+
 ## Collect evidence when work stops progressing
 
 Vis writes a JSON report before stopping an unresponsive worker.

@@ -1199,14 +1199,18 @@ export interface WebLaunchGrant {
   machine_name?: ConfigMachineName;
 }
 
-/** The gateway ID, protocol and optional machine name. */
-export interface Health {
+/** Who the gateway is and how it does. */
+export type Health = GatewayStatus | PublicHealth;
+
+/** What a client needs before it has the token of the gateway. */
+export interface PublicHealth {
   status: 'ok';
   id: string;
   protocol: ProtocolInfo;
-  machine_name?: ConfigMachineName;
-  require_token?: boolean;
-  secret_match?: boolean;
+  machine_name?: string;
+  require_token: boolean;
+  /** The token of the request is the token of the gateway. */
+  secret_match: boolean;
 }
 
 /** The white label of the web app that this gateway serves. */

@@ -35,6 +35,10 @@ crate::vocab::vocabulary! {
         ClientTooOld => "client-too-old",
         GatewayTooOld => "gateway-too-old",
     }
+    /// `gateway.json` `/$defs/public_health/properties/status`.
+    PublicHealthStatus {
+        Ok => "ok",
+    }
 }
 
 /// `gateway.json` `/$defs/attachment_capabilities`.
@@ -283,6 +287,41 @@ pub struct ProxyStatus {
     pub allowed_domains: Vec<String>,
     pub denied_domains: Vec<String>,
     pub ports: Vec<i64>,
+}
+
+/// What a client needs before it has the token of the gateway.
+/// `gateway.json` `/$defs/public_health`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PublicHealth {
+    pub status: PublicHealthStatus,
+    pub id: String,
+    pub protocol: ProtocolInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine_name: Option<String>,
+    pub require_token: bool,
+    /// The token of the request is the token of the gateway.
+    pub secret_match: bool,
+}
+
+impl PublicHealth {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        status: PublicHealthStatus,
+        id: String,
+        protocol: ProtocolInfo,
+        require_token: bool,
+        secret_match: bool,
+    ) -> Self {
+        Self {
+            status,
+            id,
+            protocol,
+            machine_name: None,
+            require_token,
+            secret_match,
+        }
+    }
 }
 
 /// `gateway.json` `/$defs/session_metrics`.

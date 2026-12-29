@@ -7,7 +7,15 @@ use serde::Deserialize;
 use std::borrow::Cow;
 use vis_contract::gateway::GatewayState;
 
-/// The answer of `/healthz` and of `/v1/admin/status`.
+/// The answer of `/healthz`. A gateway that asks for a token does not tell its state without it.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum Health {
+    Full(Box<Peer>),
+    Public {},
+}
+
+/// The state of a gateway, from `/healthz` or `/v1/admin/status`.
 #[derive(Deserialize)]
 pub(super) struct Peer {
     pub status: GatewayState,

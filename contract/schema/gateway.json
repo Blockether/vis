@@ -1901,11 +1901,11 @@
           "tag": "observation",
           "protocol_exempt": true,
           "summary": "Check that the gateway runs",
-          "description": "Read the gateway status and protocol handshake. The probe can succeed before extensions finish loading. This route does not require the gateway token.",
+          "description": "Read the gateway status and protocol handshake. The probe can succeed before extensions finish loading. This route does not require the gateway token. When the gateway asks for a token, a request without it gets only the fields of `public_health`: the process, the address, the database and the counters stay private.",
           "section": "Health",
           "statuses": {
             "200": {
-              "description": "The gateway status, instance ID, protocol and token match."
+              "description": "The gateway status, or only what a client needs to connect."
             }
           },
           "parameters": [
@@ -1991,7 +1991,7 @@
         "get": {
           "request": "none",
           "response": "json",
-          "response_schema": "health",
+          "response_schema": "gateway_status",
           "tag": "observation",
           "protocol_exempt": true,
           "summary": "Read the gateway readiness probe",
@@ -12975,33 +12975,47 @@
       }
     },
     "health": {
-      "description": "The gateway ID, protocol and optional machine name.",
+      "description": "Who the gateway is and how it does. A gateway that asks for a token tells the rest only to a request with that token.",
+      "oneOf": [
+        {
+          "title": "full",
+          "$ref": "#/$defs/gateway_status"
+        },
+        {
+          "title": "public",
+          "$ref": "#/$defs/public_health"
+        }
+      ]
+    },
+    "public_health": {
+      "description": "What a client needs before it has the token of the gateway.",
       "type": "object",
+      "additionalProperties": false,
       "required": [
         "status",
         "id",
-        "protocol"
+        "protocol",
+        "require_token",
+        "secret_match"
       ],
       "properties": {
         "status": {
-          "enum": [
-            "ok"
-          ]
+          "const": "ok"
         },
         "id": {
-          "type": "string",
-          "minLength": 1
+          "type": "string"
         },
         "protocol": {
           "$ref": "#/$defs/protocol_info"
         },
         "machine_name": {
-          "$ref": "config.json#/$defs/machineName"
+          "type": "string"
         },
         "require_token": {
           "type": "boolean"
         },
         "secret_match": {
+          "description": "The token of the request is the token of the gateway.",
           "type": "boolean"
         }
       }

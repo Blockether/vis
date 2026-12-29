@@ -445,6 +445,63 @@ fn auth_and_cors_run_in_order() {
 }
 
 #[test]
+fn a_health_answer_without_the_token_tells_only_who_the_gateway_is() {
+    let config = |force_token| Config {
+        token: TOKEN.into(),
+        force_token,
+        pid: Some(4711),
+        db: Some("/home/person/vis.mdb".into()),
+        machine_name: Some("Fixture".into()),
+        ..Config::default()
+    };
+    let probe = |gateway: &Gateway, path: &str, headers: &[(&str, &str)]| {
+        let request = Request::new("GET", path);
+        let add = |request, (name, value): &(&str, &str)| header(request, name, value);
+        ready(gateway.handle(headers.iter().fold(request, add)))
+    };
+    let bearer = ("Authorization", "Bearer sekret");
+    let secret = ("X-Vis-Gateway-Secret", TOKEN);
+    let person = ("Authorization", "Vis-Identity someone");
+    let (closed, _) = fixture(config(true), Readiness::Ready);
+    for headers in [
+        &[][..],
+        &[("Authorization", "Bearer wrong")],
+        &[("X-Vis-Gateway-Secret", "wrong")],
+        &[person],
+    ] {
+        let answer = data(&probe(&closed, "/healthz", headers));
+        let expected = json!({"status":"ok", "id":answer["id"], "machine_name":"Fixture",
+            "protocol":closed.protocol(), "require_token":true, "secret_match":false});
+        assert_eq!(answer, expected, "{headers:?}");
+        vis_testkit::assert_schema("gateway", "public_health", &answer);
+        assert_eq!(
+            probe(&closed, "/readyz", headers).status,
+            401,
+            "{headers:?}"
+        );
+    }
+    // A gateway that asks for no token still does not take a person for its owner.
+    let (open, _) = fixture(config(false), Readiness::Ready);
+    let answer = data(&probe(&open, "/healthz", &[person]));
+    assert_eq!(answer.get("db"), None, "{answer}");
+    for (gateway, headers) in [
+        (&closed, &[bearer][..]),
+        (&closed, &[secret]),
+        (&closed, &[bearer, secret]),
+        (&open, &[]),
+    ] {
+        for path in ["/healthz", "/readyz"] {
+            let answer = data(&probe(gateway, path, headers));
+            assert_eq!(answer["pid"], 4711, "{path} {headers:?}");
+            assert_eq!(answer["db"], "/home/person/vis.mdb", "{path} {headers:?}");
+            assert_eq!(answer["running_turns"], 0, "{path} {headers:?}");
+            assert_eq!(answer["secret_match"], headers.contains(&secret));
+            vis_testkit::assert_schema("gateway", "gateway_status", &answer);
+        }
+    }
+}
+
+#[test]
 fn protocol_verdict_reports_both_versions_and_release_order() {
     let (gateway, _) = fixture(
         Config {
