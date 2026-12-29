@@ -8,10 +8,10 @@ use crate::{
     package_fetch::{self, Asset, Format, MANIFEST_BYTES, MAX_ARCHIVE, Source, Stage},
     ui::Ctx,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::IgnoredAny};
 use std::{
     fs,
-    io::{self, IsTerminal},
+    io::{self, BufReader, IsTerminal, Read},
     path::Path,
 };
 use vis_gateway_server::{
@@ -47,8 +47,36 @@ fn catalog(args: &vis_cli::Arguments, link: &str, home: &Path) -> Option<Approve
     declares_native(&path).then_some(approved)
 }
 
+/// What tells a release index and a package declaration apart.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Kind {
+    #[serde(deserialize_with = "is_there")]
+    packages: bool,
+    #[serde(deserialize_with = "is_there")]
+    protocol: bool,
+    implementations: Implementations,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Implementations {
+    #[serde(deserialize_with = "is_there")]
+    native: bool,
+}
+
+fn is_there<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
+    IgnoredAny::deserialize(from).map(|_| true)
+}
+
+impl Kind {
+    /// JSON of another shape is of no kind.
+    fn read(file: impl Read) -> Self {
+        serde_json::from_reader(BufReader::new(file)).unwrap_or_default()
+    }
+}
+
 fn declares_native(path: &Path) -> bool {
-    use std::io::Read;
     if !path
         .metadata()
         .is_ok_and(|meta| meta.is_file() && meta.len() <= MANIFEST_BYTES)
@@ -56,11 +84,7 @@ fn declares_native(path: &Path) -> bool {
         return false;
     }
     fs::File::open(path)
-        .ok()
-        .and_then(|file| {
-            serde_json::from_reader::<_, serde_json::Value>(file.take(MANIFEST_BYTES)).ok()
-        })
-        .is_some_and(|doc| doc.pointer("/implementations/native").is_some())
+        .is_ok_and(|file| Kind::read(file.take(MANIFEST_BYTES)).implementations.native)
 }
 
 fn candidate(link: &str, home: Option<&Path>) -> Option<Candidate> {
@@ -399,23 +423,18 @@ fn inspect_bare_archive(
 }
 
 fn read_index(path: &Path, is_release: bool) -> io::Result<Option<Manifest>> {
-    let doc = serde_json::from_reader::<_, serde_json::Value>(fs::File::open(path)?);
-    if !is_release
-        && !doc
-            .as_ref()
-            .is_ok_and(|doc| doc.get("packages").is_some() && doc.get("protocol").is_some())
-    {
-        if doc
-            .as_ref()
-            .is_ok_and(|doc| doc.pointer("/implementations/native").is_some())
-        {
-            return Err(invalid(
-                "Use an archive or release index for a remote native declaration.",
-            ));
+    if !is_release {
+        let kind = Kind::read(fs::File::open(path)?);
+        if !kind.packages || !kind.protocol {
+            if kind.implementations.native {
+                return Err(invalid(
+                    "Use an archive or release index for a remote native declaration.",
+                ));
+            }
+            return Ok(None);
         }
-        return Ok(None);
     }
-    doc.and_then(serde_json::from_value)
+    serde_json::from_reader(BufReader::new(fs::File::open(path)?))
         .map(Some)
         .map_err(|_| invalid("Invalid native release manifest; signature is not supported."))
 }

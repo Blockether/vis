@@ -3,7 +3,7 @@
 //! A gateway reads its jail and runtimes from the folder of its own program, so
 //! an install or update must keep that bundle until the gateway stops.
 use crate::paths::Layout;
-use serde_json::Value;
+use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -33,6 +33,12 @@ pub(crate) fn bundles_in_use(layout: &Layout) -> Option<BTreeMap<String, u32>> {
     Some(used)
 }
 
+/// The part of a registry file that names its gateway.
+#[derive(Deserialize)]
+struct Registered {
+    pid: u32,
+}
+
 /// Include both startup records and published gateways. An unreadable registry
 /// may hold a live gateway, so skip pruning until it can be read.
 fn registered_pids(home: &Path) -> Option<Vec<u32>> {
@@ -46,8 +52,8 @@ fn registered_pids(home: &Path) -> Option<Vec<u32>> {
         let path = entry.ok()?.path();
         if path.extension().is_some_and(|ext| ext == "json") {
             let text = fs::read(path).ok()?;
-            let entry = serde_json::from_slice::<Value>(&text).ok()?;
-            pids.push(u32::try_from(entry.get("pid")?.as_u64()?).ok()?);
+            let Registered { pid } = serde_json::from_slice(&text).ok()?;
+            pids.push(pid);
         }
     }
     Some(pids)

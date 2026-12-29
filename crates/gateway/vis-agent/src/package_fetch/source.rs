@@ -1,6 +1,6 @@
 //! Package release sources and redirects. A source may be a document or archive.
 use crate::http::{Http, check_runtime_url};
-use serde_json::Value;
+use serde::Deserialize;
 use std::{
     fs,
     io::{self, Write},
@@ -218,20 +218,20 @@ impl Forge {
     }
 
     fn release(self, bytes: &[u8], asset_name: &str) -> io::Result<(String, Url)> {
-        let body: Value = serde_json::from_slice(bytes)?;
-        let tag = field(&body, "tag_name")
-            .filter(|tag| tag_valid(tag))
-            .ok_or_else(|| invalid("The forge release does not have a valid tag."))?;
-        let assets = body.get("assets");
-        let assets = match self {
-            Self::GitHub => assets,
-            Self::GitLab => assets.and_then(|rows| rows.get("links")),
+        let (tag, assets) = match self {
+            Self::GitHub => {
+                let release: Release<Vec<Asset>> = serde_json::from_slice(bytes)?;
+                (release.tag_name, release.assets)
+            }
+            Self::GitLab => {
+                let release: Release<Links> = serde_json::from_slice(bytes)?;
+                (release.tag_name, release.assets.links)
+            }
         };
-        let mut assets = assets
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|asset| field(asset, "name") == Some(asset_name));
+        if !tag_valid(&tag) {
+            return Err(invalid("The forge release does not have a valid tag."));
+        }
+        let mut assets = assets.into_iter().filter(|asset| asset.name == asset_name);
         let asset = assets
             .next()
             .filter(|_| assets.next().is_none())
@@ -241,18 +241,38 @@ impl Forge {
                 ))
             })?;
         let url = match self {
-            Self::GitHub => field(asset, "browser_download_url"),
-            Self::GitLab => field(asset, "direct_asset_url").or_else(|| field(asset, "url")),
+            Self::GitHub => asset.browser_download_url,
+            Self::GitLab => asset.direct_asset_url.or(asset.url),
         }
         .ok_or_else(|| invalid("The release asset is missing a download URL."))?;
-        let url = parse(url)?;
+        let url = parse(&url)?;
         check_runtime_url(&url, false)?;
-        Ok((tag.to_owned(), url))
+        Ok((tag, url))
     }
 }
 
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key)?.as_str()
+/// The part of a release of GitHub or GitLab that names its files.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Release<T> {
+    tag_name: String,
+    assets: T,
+}
+
+/// GitLab keeps the files of a release in a list of links.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Links {
+    links: Vec<Asset>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Asset {
+    name: String,
+    browser_download_url: Option<String>,
+    direct_asset_url: Option<String>,
+    url: Option<String>,
 }
 
 fn slug_part(part: &str) -> bool {

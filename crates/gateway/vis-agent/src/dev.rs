@@ -6,6 +6,7 @@ use crate::{
     track::{self, Stamp},
     ui::{Ctx, fail, fail1},
 };
+use serde::Deserialize;
 use std::io;
 use std::{
     fs,
@@ -291,14 +292,25 @@ fn build_gateway(ctx: &Ctx, choice: &Choice) -> io::Result<(PathBuf, String, Pat
 /// The jail pin of the source. Its `tag` names the jail release that the code loads.
 const JAIL_PIN: &str = "contract/engine/resources/vis-jail/release.json";
 
+/// The part of a `release.json` that names the release.
+#[derive(Deserialize)]
+struct JailRelease {
+    tag: String,
+}
+
+impl JailRelease {
+    fn tag(path: &Path) -> Option<String> {
+        let text = fs::read(path).ok()?;
+        let release: Self = serde_json::from_slice(&text).ok()?;
+        Some(release.tag)
+    }
+}
+
 /// The jail release tag in `vis-jail/` of a bundle, or None.
 fn staged_jail_tag(jail: &Path) -> Option<String> {
     let prebuilds = fs::read_dir(jail.join("prebuilds")).ok()?;
-    prebuilds.flatten().find_map(|entry| {
-        let text = fs::read_to_string(entry.path().join("release.json")).ok()?;
-        let row: serde_json::Value = serde_json::from_str(&text).ok()?;
-        row.get("tag")?.as_str().map(str::to_owned)
-    })
+    let mut files = prebuilds.flatten().map(|entry| entry.path());
+    files.find_map(|folder| JailRelease::tag(&folder.join("release.json")))
 }
 
 /// Stage the jail release that the source pins. The bundle copied its jail
@@ -306,11 +318,7 @@ fn staged_jail_tag(jail: &Path) -> Option<String> {
 /// refuses to load packages. When the tags match, keep the copied jail.
 fn stage_jail(ctx: &Ctx, source: &Path, bundle: &Path) {
     let script = source.join("tools/release/release");
-    let Some(pin) = fs::read_to_string(source.join(JAIL_PIN))
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|row| row.get("tag")?.as_str().map(str::to_owned))
-    else {
+    let Some(pin) = JailRelease::tag(&source.join(JAIL_PIN)) else {
         return;
     };
     let jail = bundle.join("vis-jail");
