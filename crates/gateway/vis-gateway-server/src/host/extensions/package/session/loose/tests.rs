@@ -1,6 +1,6 @@
 use super::{super::services::contracts::broken_part, *};
 use vis_contract::{event::NoticeLevel, sessions::Reach};
-use vis_guest::native::discover_installed;
+use vis_tools::worker::host::discover_installed;
 
 fn path(name: &str) -> PathBuf {
     PathBuf::from(env::var_os(name).unwrap_or_else(|| panic!("Set {name}.")))

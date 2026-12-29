@@ -7,8 +7,8 @@ on:
       - .github/workflows/windows-jail.yml
       - tools/testenv/windows-jail.sh
       - contract/engine/resources/vis-jail/**
-      - crates/gateway/vis-guest/src/jail/windows*
-      - crates/gateway/vis-guest/src/jail/windows/**
+      - crates/gateway/vis-tools/src/jail/windows*
+      - crates/gateway/vis-tools/src/jail/windows/**
       - crates/gateway/vis-tools/src/native/windows.rs
       - crates/gateway/vis-gateway-server/src/host/extensions/package/session/services/host_exec.rs
       - crates/gateway/vis-gateway-server/src/host/extensions/package/session/services/host_exec/windows.rs

@@ -17,9 +17,10 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
-use vis_guest::{HostResult, HostValue};
 use vis_policy::Policy;
+use vis_tools::worker::HostResult;
+use vis_tools::worker::HostValue;
+use vis_tools::worker::host::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 
 const REQUESTS_PER_SECOND: u8 = 64;
 
@@ -60,7 +61,7 @@ impl Access {
         identity: Identity,
         declared: &Permissions,
         policy: &Policy,
-        runtime: &vis_guest::native::Package,
+        runtime: &vis_tools::worker::host::Package,
         mut values: BTreeMap<String, String>,
     ) -> io::Result<Arc<Self>> {
         let mut access = Self {
@@ -190,7 +191,7 @@ fn program_path(programs: &BTreeMap<String, PathBuf>, scratch: &Path) -> io::Res
 /// `VIS_EXTENSION_EXECUTABLES` for the reviewed programs and the proxy variables.
 pub(in crate::host::extensions) struct Launch {
     #[cfg(unix)]
-    pub jail: vis_guest::jail::Launcher,
+    pub jail: vis_tools::jail::Launcher,
     #[cfg(windows)]
     pub jail: vis_tools::native::WorkerLauncher,
     pub access: Option<Arc<Access>>,
@@ -246,16 +247,19 @@ impl Launch {
         proxy: Option<&Proxy>,
     ) {
         if let Some(path) = path {
-            command.env(vis_guest::Var::Path, path);
+            command.env(vis_contract::env::Var::Path, path);
         }
         // An extension worker reads the host build.
-        command.env(vis_guest::Var::HostBuild, crate::host_build());
+        command.env(vis_contract::env::Var::HostBuild, crate::host_build());
         let programs = access.map_or(programs, |access| &access.programs);
         if let Some(access) = access {
             command.envs(&access.environment);
         }
         if access.is_some() || !programs.is_empty() {
-            command.env(vis_guest::Var::Executables, crate::json_text(programs));
+            command.env(
+                vis_contract::env::Var::Executables,
+                crate::json_text(programs),
+            );
         }
         if let Some(proxy) = proxy {
             command.envs(proxy.environment());
@@ -263,13 +267,13 @@ impl Launch {
     }
 }
 
-impl vis_guest::native::Launcher for Launch {
+impl vis_tools::worker::host::Launcher for Launch {
     fn spawn(
         &self,
         mut command: std::process::Command,
-        purpose: vis_guest::native::LaunchPurpose,
-        stdio: vis_guest::native::LaunchStdio,
-    ) -> io::Result<Box<dyn vis_guest::native::WorkerProcess>> {
+        purpose: vis_tools::worker::host::LaunchPurpose,
+        stdio: vis_tools::worker::host::LaunchStdio,
+    ) -> io::Result<Box<dyn vis_tools::worker::host::WorkerProcess>> {
         for (name, value) in &self.variables {
             // The worker keeps its own paths, such as `TMPDIR`.
             if !command.get_envs().any(|(own, _)| own == name.as_str()) {
@@ -284,13 +288,13 @@ impl vis_guest::native::Launcher for Launch {
             self.proxy.as_deref(),
         );
         if let Some(home) = &self.homes.user {
-            command.env(vis_guest::Var::Home, home);
+            command.env(vis_contract::env::Var::Home, home);
         }
         if let Some(state) = &self.homes.state {
-            command.env(vis_guest::Var::VisHome, state);
+            command.env(vis_contract::env::Var::VisHome, state);
         }
         if let Some(real) = &self.homes.real {
-            command.env(vis_guest::Var::UserHome, real);
+            command.env(vis_contract::env::Var::UserHome, real);
         }
         self.jail.spawn(command, purpose, stdio)
     }

@@ -5,7 +5,7 @@ use crate::host::extensions::package::native;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use vis_contract::foreign;
-use vis_guest::jail::files::{self, Authority, FileDoor, Identity};
+use vis_tools::jail::files::{self, Authority, FileDoor, Identity};
 
 /// The entry the declaration names. A built-in never launches it.
 const ENTRY: &str = "vis";
@@ -141,21 +141,27 @@ impl Door {
         policy.read_write.extend(state.map(Path::to_owned));
         // The session's own processes read these too; tools are found there.
         policy.read_only.extend(
-            vis_guest::jail::system_read()
+            vis_tools::jail::system_read()
                 .iter()
                 .filter_map(|path| Path::new(path).canonical().ok()),
         );
         let path = |path: &Path| path.as_os_str().to_owned();
         let home = if jailed { &run } else { user };
         let mut env = BTreeMap::from([
-            (vis_guest::Var::Home.into(), path(home)),
-            (vis_guest::Var::TmpDir.into(), path(&run)),
-            (vis_guest::Var::VisHome.into(), path(state.unwrap_or(&run))),
-            (vis_guest::Var::UserHome.into(), path(user)),
-            (vis_guest::Var::HostBuild.into(), crate::host_build().into()),
+            (vis_contract::env::Var::Home.into(), path(home)),
+            (vis_contract::env::Var::TmpDir.into(), path(&run)),
+            (
+                vis_contract::env::Var::VisHome.into(),
+                path(state.unwrap_or(&run)),
+            ),
+            (vis_contract::env::Var::UserHome.into(), path(user)),
+            (
+                vis_contract::env::Var::HostBuild.into(),
+                crate::host_build().into(),
+            ),
         ]);
         if let Some(path) = env::var_os("PATH") {
-            env.insert(vis_guest::Var::Path.into(), path);
+            env.insert(vis_contract::env::Var::Path.into(), path);
         }
         Ok(Self {
             policy: Arc::new(policy),
@@ -207,7 +213,7 @@ impl vis_lang::fs::Door for Door {
 }
 
 /// Start `make` on its own thread behind `door`.
-pub(super) fn local(name: &str, make: Make, door: Door) -> vis_guest::native::LocalStart {
+pub(super) fn local(name: &str, make: Make, door: Door) -> vis_tools::worker::host::LocalStart {
     let name = format!("vis-{name}");
     Arc::new(move || {
         let door = door.clone();
@@ -215,7 +221,7 @@ pub(super) fn local(name: &str, make: Make, door: Door) -> vis_guest::native::Lo
             vis_lang::fs::enter(std::rc::Rc::new(door));
             make()
         })?;
-        Ok(vis_guest::native::ControlPipes::new(
+        Ok(vis_tools::worker::host::ControlPipes::new(
             local.input,
             local.output,
         ))
@@ -225,8 +231,8 @@ pub(super) fn local(name: &str, make: Make, door: Door) -> vis_guest::native::Lo
 /// Add the built-in packages to the global scope. A `.disabled` marker in
 /// the native store turns one off, as for an installed package.
 pub(super) fn select(source: &PackageScope<'_>, review: &mut Review) {
-    let base =
-        vis_guest::native::Target::host().map(|target| native::base(source.directory, target));
+    let base = vis_tools::worker::host::Target::host()
+        .map(|target| native::base(source.directory, target));
     for (name, declaration, make) in PACKAGES {
         let position = review
             .snapshots

@@ -1,3 +1,4 @@
+use crate::jail::files::{self, FileDoor};
 use crate::{Access, Caller, Error, PathGrant, Policy, spelling};
 use std::{
     io,
@@ -5,8 +6,7 @@ use std::{
     sync::Arc,
 };
 use vis_contract::runtime::FileErrorKind;
-use vis_guest::Namespace;
-use vis_guest::jail::files::{self, FileDoor};
+use vis_contract::worker::Namespace;
 use vis_policy::Access as FileAccess;
 
 /// Canonical host paths for one session. Never read these paths from the guest.

@@ -59,10 +59,7 @@ argon2 = { version = "=0.6.0", default-features = false, features = ["zeroize"],
 vis-crypto = { path = "../../wire/vis-crypto", optional = true }
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 libc = "=0.2.191"
-vis-guest = { path = "../vis-guest", features = ["native"] }
 vis-policy = { path = "../vis-policy" }
-
-[target.'cfg(all(any(target_os = "macos", target_os = "linux"), any(target_arch = "aarch64", target_arch = "x86_64")))'.dependencies]
 vis-tools = { path = "../vis-tools", features = ["native"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -71,10 +68,7 @@ security-framework-sys = { version = "=2.17.0", features = ["OSX_10_15"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
-vis-guest = { path = "../vis-guest", features = ["native"] }
 vis-policy = { path = "../vis-policy" }
-
-[target.'cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
 vis-tools = { path = "../vis-tools", features = ["native"] }
 
 [lints]

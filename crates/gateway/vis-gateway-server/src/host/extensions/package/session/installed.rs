@@ -7,7 +7,7 @@ use std::{
 use tokio::sync::Mutex;
 use vis_codec::lock::Lock;
 use vis_contract::worker::{Capabilities, Fault};
-use vis_guest::runtime::RuntimeFuture;
+use vis_tools::worker::runtime::RuntimeFuture;
 
 type Opened = (Arc<dyn RuntimeWorker>, Capabilities);
 
@@ -217,7 +217,7 @@ impl Installed {
                 // A new worker answered differently. The next session starts it at once.
                 learn(key, None);
             }
-            vis_guest::log::line(
+            vis_tools::log::line(
                 Some(&self.session),
                 format_args!(
                     "Could not rebind extension {:?}: {}",

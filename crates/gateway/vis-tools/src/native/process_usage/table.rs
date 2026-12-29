@@ -2,12 +2,12 @@ use super::ResourceTable;
 #[cfg(unix)]
 use super::{Command, Read, Stdio, Usage, parse};
 #[cfg(unix)]
+use crate::worker::host::exit;
+#[cfg(unix)]
 use std::{
     io,
     time::{Duration, Instant},
 };
-#[cfg(unix)]
-use vis_guest::native::exit;
 
 pub(crate) fn resource_table(roots: &[u32]) -> ResourceTable {
     #[cfg(unix)]

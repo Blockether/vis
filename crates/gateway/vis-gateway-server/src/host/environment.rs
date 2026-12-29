@@ -28,10 +28,8 @@ use vis_contract::{
     open::Object,
     services::shell::{EnvSource, EnvValue},
 };
-use vis_guest::{
-    jail::files::resolve_rule,
-    native::{blocked_env, requestable_worker_env},
-};
+use vis_tools::jail::files::resolve_rule;
+use vis_tools::worker::host::{blocked_env, requestable_worker_env};
 
 use crate::{
     config::{NativeConfigFiles, open_root},

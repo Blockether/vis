@@ -1,7 +1,14 @@
 //! Run the package worker and the model shell in the Windows copy-in LPAC jail.
 //! The jail has no path policy: the host grants each approved root before spawn.
 
+use crate::jail::{
+    LaunchStep, PackageTool, Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority,
+};
 use crate::native::{FileAuthority, Scope, shell};
+use crate::worker::host::{ControlPipes, exit};
+use crate::worker::host::{
+    LaunchPurpose, LaunchStdio, StopScope, WorkerProcess, windows_python_jail_error,
+};
 use crate::{
     Access, Caller, Error, Policy as _, ShellDoor, ShellRequest,
     native::{OwnedShell, ShellChild},
@@ -17,13 +24,6 @@ use std::{
     time::Instant,
 };
 use vis_contract::shell::{LaunchOp, Rlimit};
-use vis_guest::jail::{
-    LaunchStep, PackageTool, Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority,
-};
-use vis_guest::native::{ControlPipes, exit};
-use vis_guest::native::{
-    LaunchPurpose, LaunchStdio, StopScope, WorkerProcess, windows_python_jail_error,
-};
 use vis_policy::{Egress, Profile};
 
 /// The process drops before its jail. The jail context owns the native job.
@@ -473,7 +473,7 @@ pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_
             "The package tool output is too large",
         ));
     }
-    vis_guest::jail::read_reply(&bytes, status)
+    crate::jail::read_reply(&bytes, status)
 }
 
 /// A jailed process with separate pipes. The host discards its error stream.
@@ -567,7 +567,7 @@ fn copy_output(
 
 /// Copy merged output to the host file, or discard it.
 fn drain_output(
-    source: Option<vis_guest::jail::WindowsStream>,
+    source: Option<crate::jail::WindowsStream>,
     output: Option<impl Write + Send + 'static>,
 ) -> io::Result<()> {
     if let Some(mut source) = source {
@@ -653,7 +653,7 @@ pub fn policy_launcher(
     }
 }
 
-impl vis_guest::native::Launcher for WorkerLauncher {
+impl crate::worker::host::Launcher for WorkerLauncher {
     fn spawn(
         &self,
         command: Command,
@@ -1675,7 +1675,7 @@ mod tests {
                 ..Default::default()
             })
         }
-        fn held(&self, _: &Path, _: Option<vis_guest::jail::files::Identity>) -> bool {
+        fn held(&self, _: &Path, _: Option<crate::jail::files::Identity>) -> bool {
             false
         }
         fn gate(&self, _: vis_policy::Access, _: &Path) -> Result<(), String> {
@@ -1872,7 +1872,7 @@ mod tests {
     }
 
     fn check_worker(name: &str, session: bool) {
-        use vis_guest::native::Launcher as _;
+        use crate::worker::host::Launcher as _;
         let root = directory(name);
         let run = root.join("run");
         let outside = root.join("outside");
@@ -1995,7 +1995,7 @@ mod tests {
     fn off_scope(root_dir: &Path) -> Scope {
         Scope {
             session: "s".into(),
-            namespace: crate::Namespace("ns".into()),
+            namespace: vis_contract::worker::Namespace("ns".into()),
             root: root_dir.to_owned(),
             scratch: None,
             home: root_dir.to_owned(),
@@ -2035,7 +2035,7 @@ mod tests {
             stderr: None,
         };
         let mut child =
-            vis_guest::native::Launcher::spawn(&launcher, command, LaunchPurpose::Version, stdio)
+            crate::worker::host::Launcher::spawn(&launcher, command, LaunchPurpose::Version, stdio)
                 .unwrap();
         assert!(child.wait().unwrap().success());
         let out = fs::read_to_string(&log).unwrap();
@@ -2057,7 +2057,7 @@ mod tests {
         );
         let mut command = cmd();
         command.args(["/d", "/c", "ping -n 120 127.0.0.1 >nul"]);
-        let mut child = vis_guest::native::Launcher::spawn(
+        let mut child = crate::worker::host::Launcher::spawn(
             &launcher,
             command,
             LaunchPurpose::Version,
@@ -2081,7 +2081,7 @@ mod tests {
         };
         let caller = Caller {
             session: "s".into(),
-            namespace: crate::Namespace("ns".into()),
+            namespace: vis_contract::worker::Namespace("ns".into()),
             call: None,
         };
         let request = ShellRequest {

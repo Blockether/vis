@@ -419,7 +419,7 @@ pub(in crate::host) fn member_policy(
     // So nothing that the jail opens may hold that directory or lie in it: see also
     // `check_boot`.
     // The project is checked too, because the other members are beside it.
-    let system = vis_guest::jail::system_read().iter().map(PathBuf::from);
+    let system = vis_tools::jail::system_read().iter().map(PathBuf::from);
     // The Landlock shell opens these two folders.
     let programs = [".local/bin", ".cargo/bin"].map(|bin| home.join(bin));
     let is_open = |open: PathBuf| {
@@ -449,7 +449,7 @@ pub(in crate::host) fn member_policy(
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) fn check_test_backend() {
     if let Ok(expected) = std::env::var("VIS_TEST_MEMBER_BACKEND") {
-        let actual = if vis_guest::jail::userns::proxy_available() {
+        let actual = if vis_tools::jail::userns::proxy_available() {
             "userns"
         } else {
             "landlock"
@@ -784,11 +784,11 @@ mod tests {
         fs::create_dir_all(&temp).unwrap();
         let scratch = area.at("jail");
         fs::create_dir_all(&scratch).unwrap();
-        let launcher = vis_guest::jail::Launcher::new(
+        let launcher = vis_tools::jail::Launcher::new(
             Jail::load(&resources, &scratch).unwrap(),
             {
                 let profile = profile.clone();
-                move |_: &vis_guest::native::LaunchPurpose| Ok(profile.clone())
+                move |_: &vis_tools::worker::host::LaunchPurpose| Ok(profile.clone())
             },
             area.0.clone(),
             temp,

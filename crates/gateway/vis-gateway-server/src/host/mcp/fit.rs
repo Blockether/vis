@@ -11,7 +11,7 @@ use vis_contract::{
     runtime::{SessionTool, ToolParameter},
     services::{Answer, Error, SessionCall},
 };
-use vis_guest::native::{CallbackCancel, HostFailure, SessionCalls, SessionRequest};
+use vis_tools::worker::host::{CallbackCancel, HostFailure, SessionCalls, SessionRequest};
 
 /// The tools and prompts of one server, each with a function of its own.
 pub(super) struct Server {

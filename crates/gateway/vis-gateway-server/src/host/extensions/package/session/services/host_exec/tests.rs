@@ -474,7 +474,7 @@ fn linux_host_program_enforces_reviewed_access() {
         json!({"name":"sh","args":["-c","echo started"]}),
         &CallbackCancel::default(),
     );
-    if vis_guest::jail::userns::proxy_available() {
+    if vis_tools::jail::userns::proxy_available() {
         let HostResult::Value { value } = answer else {
             panic!("{answer:?}")
         };
@@ -524,7 +524,7 @@ fn a_jailed_program_sees_only_its_private_directories() {
 #[test]
 #[ignore = "needs the staged Linux Landlock jail without user namespaces"]
 fn linux_jailed_background_runs_under_landlock() {
-    assert!(!vis_guest::jail::userns::proxy_available());
+    assert!(!vis_tools::jail::userns::proxy_available());
     let (_scratch, mut approved, _) = reviewed();
     approved.programs =
         review(json!({"sh":{"reason":"Check Landlock.","jail":true,"background":true}})).1;
@@ -550,7 +550,7 @@ fn linux_jailed_background_tracks_session() {
         thread,
         time::{Duration, Instant},
     };
-    assert!(vis_guest::jail::userns::proxy_available());
+    assert!(vis_tools::jail::userns::proxy_available());
     for (background, gateway) in [(false, false), (true, false), (true, true)] {
         let (_scratch, mut approved, _) = reviewed();
         approved.programs = review(

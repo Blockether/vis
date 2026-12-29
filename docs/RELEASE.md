@@ -194,7 +194,7 @@ tools/release/stage-runtime-packages <test-vis-home>
 | --- | --- |
 | Build | Build the core runtime from this checkout and external runtimes from `contract/engine/runtimes.lock`. The manifest records local source digests, external pins and unavailable Windows packages. `tools/release/release` prints the missing revisions. |
 | Install | Copy the archive's `runtimes/` tree into the new home. The archive leaves the launcher in place. Standalone staging refuses to replace installed versions. |
-| Discover | `vis_guest::native::discover_installed` calls `Package::discover_at` under `$VIS_HOME/runtimes/<id>/<version>` without executing code or reading `PATH`. List descriptors with `vis runtime list`. |
+| Discover | `vis_tools::worker::host::discover_installed` calls `Package::discover_at` under `$VIS_HOME/runtimes/<id>/<version>` without executing code or reading `PATH`. List descriptors with `vis runtime list`. |
 | Run a session | Select a package with a session role via `POST /v1/sessions` or the `runtime` setting. Sessions keep the runtime ID across updates. The gateway checks the selected package before launching it in a jail. |
 | SDK | `tools/sdk-source` prints the core SDK directory in this checkout. |
 

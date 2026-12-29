@@ -11,10 +11,8 @@ use crate::server::Canonical;
 use std::collections::VecDeque;
 use vis_codec::{etag::sha256_hex, lock::Lock};
 use vis_contract::worker::{Capabilities, DISCOVER, Discover};
-use vis_guest::{
-    HostResult,
-    native::{CallbackCancel, HostCalls, HostFailure, HostRequest},
-};
+use vis_tools::worker::HostResult;
+use vis_tools::worker::host::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 
 #[derive(Clone, PartialEq, Eq)]
 struct Identity {

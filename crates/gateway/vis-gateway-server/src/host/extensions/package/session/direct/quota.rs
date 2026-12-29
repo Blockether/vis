@@ -118,7 +118,7 @@ pub(super) fn track(
     slot: Arc<Reservation>,
 ) -> Box<dyn super::WorkerProcess> {
     use std::process::ExitStatus;
-    use vis_guest::native::{ControlPipes, StopScope, WorkerProcess};
+    use vis_tools::worker::host::{ControlPipes, StopScope, WorkerProcess};
     struct Tracked {
         child: Box<dyn WorkerProcess>,
         _slot: Arc<Reservation>,

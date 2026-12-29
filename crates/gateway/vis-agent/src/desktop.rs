@@ -23,7 +23,7 @@ use std::{
 };
 use vis_gateway_server::vis_cli::Name;
 #[cfg(unix)]
-use vis_guest::native::exit;
+use vis_tools::worker::host::exit;
 
 /// The bundle identifiers of the desktop app: release and beta share one, dev has its own.
 pub(crate) const BUNDLE_ID: &str = "com.blockether.viscompanion.desktop";

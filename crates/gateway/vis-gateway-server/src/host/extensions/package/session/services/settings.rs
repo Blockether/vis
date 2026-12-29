@@ -18,7 +18,7 @@ use vis_config::{
 };
 use vis_contract::settings::SettingScope;
 use vis_gateway_core::{Gateway, store::SettingOwner};
-use vis_guest::native::HostFailure;
+use vis_tools::worker::host::HostFailure;
 
 pub(in super::super) struct Settings {
     root: String,

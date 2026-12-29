@@ -184,7 +184,7 @@ struct Task {
     key: (String, u64),
     token: String,
     owner: String,
-    namespace: crate::Namespace,
+    namespace: vis_contract::worker::Namespace,
     request: ShellRequest,
     started: Started,
     observed: bool,

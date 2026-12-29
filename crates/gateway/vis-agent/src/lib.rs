@@ -72,7 +72,7 @@ pub fn main(engine: Engine, edition: &'static str) -> ExitCode {
     // The gateway, its sessions, the store and the sandbox programs share one table of
     // descriptors. A small default limit can starve the control plane.
     #[cfg(unix)]
-    vis_guest::native::open_files::raise(vis_guest::native::open_files::PLENTY);
+    vis_tools::worker::host::open_files::raise(vis_tools::worker::host::open_files::PLENTY);
     let env = paths::Env::process();
     let Ok(args) = env::args_os()
         .skip(1)

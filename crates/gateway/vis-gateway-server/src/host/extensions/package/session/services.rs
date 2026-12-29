@@ -35,10 +35,8 @@ use std::{
 };
 use vis_contract::worker::CallId;
 use vis_gateway_core::{ApiError, extensions::AuthPrint, turns::State};
-use vis_guest::{
-    HostResult,
-    native::{CallbackCancel, HostCalls, HostFailure, HostRequest},
-};
+use vis_tools::worker::HostResult;
+use vis_tools::worker::host::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 
 /// The refusal of the gateway as the answer of a service.
 pub(super) fn refusal(error: &ApiError) -> HostResult {
@@ -572,7 +570,7 @@ impl HostCalls for Services {
                 };
                 let message = message.as_str().ok_or(HostFailure)?;
                 let session = self.caller.as_ref().map(|(sid, _)| sid.as_str());
-                vis_guest::log::line(
+                vis_tools::log::line(
                     session,
                     format_args!("extension {:?} {level}: {message:?}", self.owner),
                 );

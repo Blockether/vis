@@ -13,11 +13,11 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_contract::{foreign, package::Interpreter};
-use vis_guest::native::{Package, PythonInterpreter, SystemInterpreter, exit};
 pub(super) use vis_python_runtime::virtualenv;
 #[cfg(windows)]
 pub(super) use vis_python_runtime::windows::prepare_shell;
 use vis_python_runtime::{PROBE, decode};
+use vis_tools::worker::host::{Package, PythonInterpreter, SystemInterpreter, exit};
 
 // A first interpreter start on a fresh Windows machine took 4 s in CI. Only a hung interpreter waits this long.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -207,7 +207,7 @@ fn trusted_search<'a>(
         return Ok(true);
     }
     let mut reserved = id == SYSTEM;
-    if vis_guest::native::Target::host().is_some() {
+    if vis_tools::worker::host::Target::host().is_some() {
         for root in roots {
             match fs::symlink_metadata(root.join("runtimes")) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -218,7 +218,7 @@ fn trusted_search<'a>(
                 }
                 Ok(_) => {}
             }
-            let packages = vis_guest::native::discover_installed_where(
+            let packages = vis_tools::worker::host::discover_installed_where(
                 root,
                 |_| true,
                 |invalid, error| {
@@ -875,7 +875,7 @@ mod tests {
     #[cfg(unix)]
     async fn new_session_prefers_system_and_respects_override() {
         use crate::host::runtime::ScratchDir;
-        use vis_guest::native::Target;
+        use vis_tools::worker::host::Target;
 
         let (_, directory) = crate::host::runtime::scratch::create("vis-select-").unwrap();
         let scratch = ScratchDir(directory);
@@ -1102,7 +1102,7 @@ mod tests {
         }"#,
         )
         .unwrap();
-        Package::read_at(root, vis_guest::native::Target::LinuxArm64).unwrap()
+        Package::read_at(root, vis_tools::worker::host::Target::LinuxArm64).unwrap()
     }
 
     #[test]
@@ -1110,8 +1110,8 @@ mod tests {
     #[ignore = "Set VIS_GATEWAY_RESOURCES to use the native jail"]
     fn launches_system_toy_in_the_package_jail() {
         use crate::host::runtime::ScratchDir;
-        use vis_guest::jail::{Jail, Launcher, PackageTool};
-        use vis_guest::native::{CommandPaths, PackageToolCommand};
+        use vis_tools::jail::{Jail, Launcher, PackageTool};
+        use vis_tools::worker::host::{CommandPaths, PackageToolCommand};
         let (_, directory) = crate::host::runtime::scratch::create("vis-test-toy-jail-").unwrap();
         let scratch = ScratchDir(directory);
         let root = scratch.0.join("package");

@@ -187,11 +187,11 @@ fn short_size(size: u64) -> String {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use vis_guest::jail::files::Identity;
+    use crate::jail::files::Identity;
     use vis_policy::Policy;
 
     struct Open;
-    impl vis_guest::jail::files::Authority for Open {
+    impl crate::jail::files::Authority for Open {
         fn policy(&self) -> std::sync::Arc<Policy> {
             std::sync::Arc::default()
         }
@@ -214,7 +214,7 @@ mod tests {
         let grant = FileGrant {
             scope: Scope {
                 session: "s".into(),
-                namespace: vis_guest::Namespace("s".into()),
+                namespace: vis_contract::worker::Namespace("s".into()),
                 root: repo.clone(),
                 scratch: None,
                 home: temp.clone(),

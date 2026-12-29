@@ -18,7 +18,7 @@ flowchart LR
   llm --> gw
   port[vis-store] --> gw
   sqlite[vis-store-sqlite] --> port
-  guest[vis-guest] --> gw
+  tools[vis-tools] --> gw
   native_inference[vis-inference] --> gw
 ```
 
@@ -32,7 +32,7 @@ flowchart LR
 | `vis-llm` | Drive provider calls, retries, timeouts and streaming. |
 | `vis-llm-providers` | Model wire styles, OAuth, routing and error classes through `Http`. |
 | `vis-store`, `vis-store-sqlite` | The sole durable state port, `Store`, and its native SQLite backend. |
-| `vis-guest` | Runtime frames. With `native`: installed descriptors, session peers and extension workers. |
+| `vis-tools` | Tool rules and worker frames. With `native`: host tools, extension workers, session peers and the jail. |
 | `vis-inference`, `vis-inference-c` | Local speech and decisions in `vis`. |
 | `vis-gateway-server` | Native sockets, timers, files and CLI. Builds `vis`. |
 

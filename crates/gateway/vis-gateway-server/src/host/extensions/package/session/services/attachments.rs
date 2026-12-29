@@ -21,12 +21,10 @@ use vis_contract::{
     },
     turns::AttachmentAudience,
 };
-use vis_guest::{
-    HostResult,
-    native::{CallbackCancel, HostFailure, HostRequest},
-};
 use vis_policy::{Access, Policy};
 use vis_tools::native::{FileAuthority, Scope};
+use vis_tools::worker::HostResult;
+use vis_tools::worker::host::{CallbackCancel, HostFailure, HostRequest};
 use vis_tools::{Caller, Tools, native::NativeFiles};
 
 #[derive(Clone, Copy)]

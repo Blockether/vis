@@ -462,7 +462,7 @@ async fn only_a_stop_ends_the_shell_that_the_block_awaits() {
 async fn a_tool_with_its_own_timeout_holds_the_block_clock() {
     use crate::host::extensions::Installed;
     use vis_contract::worker::Operation;
-    use vis_guest::runtime::{RuntimeFuture, RuntimeWorker};
+    use vis_tools::worker::runtime::{RuntimeFuture, RuntimeWorker};
     struct Runner(Arc<Notify>);
     impl RuntimeWorker for Runner {
         fn abort(&self) {}

@@ -279,12 +279,9 @@ opt-level = 2
 [profile.dev.package.memchr]
 opt-level = 2
 
-# Keep path checks and tool replies short on shared development gateways.
+# Keep path checks and tool replies short on shared development gateways. Session peers
+# encode and check JSON on every call.
 [profile.dev.package.vis-tools]
-opt-level = 1
-
-# Session peers encode and validate JSON on every call.
-[profile.dev.package.vis-guest]
 opt-level = 2
 
 # The way of each turn. Long sessions take 30 % less CPU time, and a build after an edit takes

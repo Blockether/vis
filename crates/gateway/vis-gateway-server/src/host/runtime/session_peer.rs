@@ -13,7 +13,7 @@ pub(super) fn available(descriptor: &Descriptor) -> bool {
     cfg!(any(target_os = "macos", target_os = "linux", windows))
         && descriptor.descriptor_version == 3
         && descriptor.protocol_for(Role::Session) == Some(PEER_PROTOCOL)
-        && vis_guest::native::Target::host().is_some_and(|target| {
+        && vis_tools::worker::host::Target::host().is_some_and(|target| {
             !descriptor
                 .platforms
                 .as_ref()

@@ -1,5 +1,5 @@
 use super::super::*;
-use vis_guest::native::discover_installed;
+use vis_tools::worker::host::discover_installed;
 
 /// A file name that no other test run uses.
 fn mark(home: &Path) -> String {
@@ -130,7 +130,7 @@ async fn installed_packages_keep_their_own_state_in_shared_and_dedicated_workers
     async {
         prove(runtime.clone(), &resources, false, shared).await;
         // Without user namespaces the Linux jail refuses the programs of an extension.
-        if cfg!(not(target_os = "linux")) || vis_guest::jail::userns::proxy_available() {
+        if cfg!(not(target_os = "linux")) || vis_tools::jail::userns::proxy_available() {
             prove(runtime, &resources, true, false).await;
         }
         crate::server::stop_detached().await;
@@ -227,7 +227,7 @@ async fn try_temp(runtime: Arc<Package>, resources: &Path, jailed: bool) {
         assert_eq!(seen[1].1, "beta");
         return;
     }
-    let private = cfg!(target_os = "linux") && vis_guest::jail::userns::proxy_available();
+    let private = cfg!(target_os = "linux") && vis_tools::jail::userns::proxy_available();
     let tmp = |name: &str| if private { json!(name) } else { Value::Null };
     assert_eq!(seen[1].0, json!([tmp("beta"), null, "beta", private]));
     assert_eq!(seen[2].0, json!([tmp("alpha"), "alpha", null, private]));

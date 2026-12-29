@@ -8,7 +8,7 @@ use std::{
 };
 use vis_contract::package::{Descriptor, Role};
 use vis_gateway_core::ports::Random;
-use vis_guest::native::discover_installed_where;
+use vis_tools::worker::host::discover_installed_where;
 
 const PRUNED: &str = ".pruned-runtime-";
 const CHOICE: &str = ".vis-agent-selection";

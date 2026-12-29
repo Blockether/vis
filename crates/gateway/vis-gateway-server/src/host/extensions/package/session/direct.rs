@@ -15,7 +15,7 @@ use vis_gateway_core::extensions::capabilities::{
     ToolReview, arguments::Fields, typed,
 };
 use vis_gateway_core::extensions::packages::Key;
-use vis_guest::native::{LaunchStdio, Launcher as NativeLauncher, WorkerProcess};
+use vis_tools::worker::host::{LaunchStdio, Launcher as NativeLauncher, WorkerProcess};
 
 fn denied() -> io::Error {
     io::Error::new(
@@ -81,7 +81,7 @@ impl Permit {
         // The Linux leaf needs namespaces even when ordinary sessions use Landlock.
         #[cfg(target_os = "linux")]
         if context.jail_configured && context.jail_available {
-            context.jail_available = vis_guest::jail::userns::proxy_available();
+            context.jail_available = vis_tools::jail::userns::proxy_available();
         }
         let isolation = active
             .export(Some(tool), Some(installation), Some(delegation), context)

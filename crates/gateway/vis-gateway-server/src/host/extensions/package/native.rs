@@ -5,7 +5,7 @@ pub use manifest::ProtocolRange;
 use session::grants::Grant;
 use vis_contract::worker::PROTOCOL_VERSION;
 use vis_gateway_core::ports::Random;
-use vis_guest::native::Target;
+use vis_tools::worker::host::Target;
 
 pub(super) const KIND: &str = "native";
 const DECLARATION: &str = "vis-extension.json";

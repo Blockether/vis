@@ -4,8 +4,8 @@ use super::*;
 use crate::server::Canonical;
 use serde::Deserialize;
 use std::process::{Command, Stdio};
-use vis_guest::native::exit;
 use vis_llm_providers::ports::HttpPort;
+use vis_tools::worker::host::exit;
 
 /// One approved release of Extension Center.
 #[derive(Clone, Debug, PartialEq, Deserialize)]

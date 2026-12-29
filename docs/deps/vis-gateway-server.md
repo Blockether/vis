@@ -38,11 +38,11 @@
 | `vis-llm-providers` | Canonical requests and responses at the turn boundary | Shared with the turn engine; no transport |
 | `vis-llm` (`native`) | Select a provider and run the canonical model call. Outbound HTTP, TLS and provider credentials | Included in the production build measurement below |
 | `vis-mcp` | Read MCP over the shared HTTP port or a jailed stdio service | MCP and client callbacks added 66,800 Micro and 83,216 Full bytes on macOS arm64 |
-| `vis-guest` (`native`) | Neutral worker messages. Launch installed Unix workers and verify Windows CLI packages and grants | Shared parser and digest. Separate worker artifact |
+| `vis-tools::worker` | Neutral worker messages. Launch installed Unix workers and verify Windows CLI packages and grants | Shared parser and digest. Separate worker artifact |
 | `vis-tools` (feature `native`) | Supply tool ports and run session tools in the host | Included in the production join measurement |
-| `vis-guest` (`native`, `jail`) | Resolve paths in settings and confine the worker | Loads the pinned jail library at runtime |
+| `vis-tools::jail` | Resolve paths in settings and confine the worker | Loads the pinned jail library at runtime |
 | `vis-policy` | Check project access and limit worker grants | Shares policy rules and bounds |
-| `vis-guest` (`native`, `jail` on Windows) | Observe PIDs and load the pinned copy-in provider | Loads the pinned DLL and helper at runtime |
+| `vis-tools::jail` on Windows | Observe PIDs and load the pinned copy-in provider | Loads the pinned DLL and helper at runtime |
 
 The macOS arm64 production build added 2,379,264 Micro bytes and 1,615,744 Full bytes for the provider fleet, turn host and confined workers together.
 

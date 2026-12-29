@@ -148,7 +148,7 @@ fn fake_peer_negotiates_exact_role_version_and_codec() {
 
 #[test]
 fn session_peer_respects_runtime_platform_exclusions() {
-    let Some(target) = vis_guest::native::Target::host() else {
+    let Some(target) = vis_tools::worker::host::Target::host() else {
         return;
     };
     let mut value = peer_descriptor();

@@ -336,14 +336,12 @@ impl DerefMut for Worker {
 mod tests {
     use super::*;
     use std::sync::{Arc, atomic::Ordering};
+    use vis_contract::worker::Namespace;
     use vis_contract::{
         package::{Descriptor, Role},
         worker::Operation,
     };
-    use vis_guest::{
-        Namespace,
-        runtime::{Runtime, RuntimeFuture, RuntimeWorker},
-    };
+    use vis_tools::worker::runtime::{Runtime, RuntimeFuture, RuntimeWorker};
 
     #[test]
     fn release_revokes_calls_but_reload_preserves_running_turns() {

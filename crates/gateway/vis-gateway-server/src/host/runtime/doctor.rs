@@ -12,7 +12,7 @@ use std::{
 };
 use vis_config::{Config, ConfigPaths, ConfigSources};
 use vis_contract::{provider::RouterFleet, voice::VoiceModel};
-use vis_guest::native::Package;
+use vis_tools::worker::host::Package;
 
 /// The level of one doctor message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,7 +113,7 @@ async fn run_async(inputs: &Inputs<'_>, config: Option<Config>, gateway: Gateway
     let sandbox = sandbox.unwrap_or_default().session;
     let mut out = checks::system(inputs.db);
     if cfg!(target_os = "linux") {
-        use vis_guest::jail::userns;
+        use vis_tools::jail::userns;
         let namespaces = userns::probe();
         let landlock = userns::landlock_available();
         out.extend(checks::jail(&namespaces, landlock));

@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::signal::{Signal, first};
-use vis_guest::native::{StopScope, WorkerProcess, exit};
+use vis_tools::worker::host::{StopScope, WorkerProcess, exit};
 
 const OUTPUT_BYTES: u64 = 512 * 1024;
 /// How often a running program is held to `OUTPUT_BYTES`.
@@ -307,7 +307,7 @@ async fn execute(
     let io = Io::new(&dirs.io, input.stdin.as_deref())?;
     let timeout = Duration::from_millis(input.timeout_ms.unwrap_or(300_000));
     #[cfg(target_os = "linux")]
-    if pin.jail && pin.background && vis_guest::jail::userns::proxy_available() {
+    if pin.jail && pin.background && vis_tools::jail::userns::proxy_available() {
         return background::execute(
             approved,
             pin,

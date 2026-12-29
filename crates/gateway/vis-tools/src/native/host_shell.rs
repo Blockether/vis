@@ -1,3 +1,4 @@
+use crate::jail::files::Authority;
 use crate::native::{FileAuthority, Scope, shell};
 use crate::{
     Access, Caller, Error, Policy as _, ShellDoor, ShellRequest,
@@ -6,7 +7,6 @@ use crate::{
 use std::{path::Path, sync::Arc};
 #[cfg(unix)]
 use vis_contract::shell::{LaunchOp, Rlimit};
-use vis_guest::jail::files::Authority;
 
 /// A session shell without the OS jail. The host selects it only when the
 /// configuration does not turn on `jail.enabled`, as the manual describes:
@@ -470,10 +470,10 @@ impl Launcher for PolicyShell {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::jail::files::Identity;
     use crate::{Namespace, PathGrant};
     use std::{collections::BTreeMap, fs, path::PathBuf};
     use vis_contract::services::shell::{EnvSource, EnvValue};
-    use vis_guest::jail::files::Identity;
 
     struct Live(vis_policy::Policy);
     impl Authority for Live {
@@ -792,7 +792,7 @@ mod tests {
             }));
             let shell = PolicyShell {
                 jailed: crate::native::JailedShell {
-                    jail: vis_guest::jail::Jail::load(Path::new(&resources), &root_dir).unwrap(),
+                    jail: crate::jail::Jail::load(Path::new(&resources), &root_dir).unwrap(),
                     scope: scope.clone(),
                     authority: authority.clone(),
                     temp: root_dir.clone(),
@@ -869,7 +869,7 @@ mod tests {
         };
         let (channel, runtime) = crate::native::FdChannel::pair().unwrap();
         let shell = |descriptors| crate::native::JailedShell {
-            jail: vis_guest::jail::Jail::load(Path::new(&resources), &root_dir).unwrap(),
+            jail: crate::jail::Jail::load(Path::new(&resources), &root_dir).unwrap(),
             scope: scope.clone(),
             authority: Arc::new(Live(vis_policy::Policy {
                 enabled: true,

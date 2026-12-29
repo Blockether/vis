@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 use vis_contract::runtime::SessionTool;
-use vis_guest::native::{
+use vis_tools::worker::host::{
     ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, WorkerProcess,
     session_peer::{
         supervise::{InterruptReason, Launch, Offer, Session, SessionError},

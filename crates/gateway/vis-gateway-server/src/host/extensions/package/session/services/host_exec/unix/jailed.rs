@@ -3,11 +3,9 @@
 use super::{Approved, Dirs, Io, Program};
 use crate::host::extensions::{Gate, Proxy, Verdict, gateway_ports};
 use std::{collections::BTreeMap, fs, io, process::Command, sync::Arc};
-use vis_guest::{
-    jail::{Jail, Launcher},
-    native::{LaunchPurpose, LaunchStdio, WorkerProcess},
-};
 use vis_policy::{Egress, Network as Rules, Profile};
+use vis_tools::jail::{Jail, Launcher};
+use vis_tools::worker::host::{LaunchPurpose, LaunchStdio, WorkerProcess};
 
 /// The network of one call: none, open, or a proxy that dials only the listed hosts.
 pub(in super::super) struct Network {
@@ -106,7 +104,7 @@ impl Network {
 )]
 fn check_host_filter() -> io::Result<()> {
     #[cfg(target_os = "linux")]
-    if !vis_guest::jail::userns::proxy_available() {
+    if !vis_tools::jail::userns::proxy_available() {
         return Err(io::Error::other(
             "This Linux jail cannot limit a program to a host list: it has no user namespaces. Declare \"network\": [\"*\"] for the program, or enable user namespaces.",
         ));

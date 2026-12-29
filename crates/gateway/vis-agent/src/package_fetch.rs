@@ -12,7 +12,7 @@ use std::{
     io::{self, IsTerminal, Read, Write},
     path::{Path, PathBuf},
 };
-use vis_guest::native::Target;
+use vis_tools::worker::host::Target;
 
 pub(crate) const MAX_ARCHIVE: u64 = 2 * 1024 * 1024 * 1024;
 fn invalid(message: &str) -> io::Error {

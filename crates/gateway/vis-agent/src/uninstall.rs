@@ -12,7 +12,7 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
-use vis_guest::native::exit;
+use vis_tools::worker::host::exit;
 
 const DESKTOP_IDS: [&str; 2] = [
     "com.blockether.viscompanion.desktop",

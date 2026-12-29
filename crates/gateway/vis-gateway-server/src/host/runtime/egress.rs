@@ -4,8 +4,8 @@
 
 use crate::host::extensions::{Gate, Proxy, Verdict, gateway_ports};
 use std::{io, path::PathBuf, sync::Arc};
-use vis_guest::jail::files::Authority;
 use vis_policy::{Egress, Network};
+use vis_tools::jail::files::Authority;
 
 /// The proxy variables that common HTTP clients read.
 const PROXY_KEYS: [&str; 6] = [
@@ -74,7 +74,7 @@ pub(super) async fn session_proxy(
     authority: Arc<dyn Authority + Send + Sync>,
     home: PathBuf,
 ) -> io::Result<Option<Arc<Proxy>>> {
-    if vis_guest::jail::userns::proxy_available() {
+    if vis_tools::jail::userns::proxy_available() {
         start(authority, home).await.map(Some)
     } else {
         Ok(None)
@@ -97,8 +97,8 @@ mod tests {
         net::{TcpListener, TcpStream},
         time::timeout,
     };
-    use vis_guest::jail::files::Identity;
     use vis_policy::{Access, Policy};
+    use vis_tools::jail::files::Identity;
 
     struct Live(RwLock<Policy>);
     impl Authority for Live {
@@ -283,12 +283,12 @@ mod tests {
             try 'curl -sf --noproxy "*" http://127.0.0.1:{port}/' direct_get
             "#
         );
-        let jail = vis_guest::jail::Jail::load(&resources, &dir.join("jail")).unwrap();
-        let launcher = vis_guest::jail::Launcher::new(
+        let jail = vis_tools::jail::Jail::load(&resources, &dir.join("jail")).unwrap();
+        let launcher = vis_tools::jail::Launcher::new(
             jail,
             {
                 let profile = profile.clone();
-                move |_: &vis_guest::native::LaunchPurpose| Ok(profile.clone())
+                move |_: &vis_tools::worker::host::LaunchPurpose| Ok(profile.clone())
             },
             dir.clone(),
             dir.clone(),

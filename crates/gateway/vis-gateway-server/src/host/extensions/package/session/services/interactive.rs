@@ -16,10 +16,9 @@ use vis_gateway_core::{
     ApiError, Gateway,
     views::{ExtensionViewBinding, Owner},
 };
-use vis_guest::{
-    HostResult, HostValue,
-    native::{CallbackCancel, HostFailure},
-};
+use vis_tools::worker::HostResult;
+use vis_tools::worker::HostValue;
+use vis_tools::worker::host::{CallbackCancel, HostFailure};
 
 /// The answer of `ask_service` in `extension-host.json`.
 #[derive(Serialize)]

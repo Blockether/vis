@@ -16,7 +16,7 @@ use vis_gateway_core::{
     events::{ByteStream, ExtensionSession},
     ports::BoxFuture,
 };
-use vis_guest::HostResult;
+use vis_tools::worker::HostResult;
 
 const MAX_STREAMS: usize = 4;
 const MAX_CHUNK: usize = 8192;

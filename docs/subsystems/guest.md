@@ -1,6 +1,6 @@
 # Native jail and file doors
 
-On macOS, `vis_guest::jail::Jail::load(resources, scratch)` checks `vis-jail/prebuilds/<platform>/libvisjail.dylib` and its `.sha256` sidecar. It loads a private copy under a scratch parent guests cannot change. Use the staged library, independent of `PATH` and runtime packages.
+On macOS, `vis_tools::jail::Jail::load(resources, scratch)` checks `vis-jail/prebuilds/<platform>/libvisjail.dylib` and its `.sha256` sidecar. It loads a private copy under a scratch parent guests cannot change. Use the staged library, independent of `PATH` and runtime packages.
 
 `contract/engine/resources/vis-jail/release.json` pins the tag, commit and archive digests. For a local test, use staged resources. The loader checks the library and its digest sidecar against the compiled pin.
 
@@ -8,7 +8,7 @@ Run the launcher tests on macOS with the staged jail resources. The tests need n
 
 ```sh
 VIS_JAIL_TEST_RESOURCES="$resources" \
-cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --ignored --test-threads=1
+cargo test --locked -j2 -p vis-tools --features native --test real_jail -- --ignored --test-threads=1
 ```
 
 `PolicyProvider` supplies a fresh `Profile` per confined spawn. `Profile::for_worker` limits the request to the exact control socket, verified boot files and host-owned log directory. `LaunchStdio` passes output files separately from `std::process::Command`. Only reviewed explicit environment values cross the launcher. Failed confinement blocks launch.
@@ -23,7 +23,7 @@ Set global `jail.mcp_stdio: true` to enforce the session root file policy and di
 
 ## Linux and macOS: live paths
 
-Both load the pinned C library with arguments from `vis_guest::jail` (`linux.rs`, `macos/seatbelt.rs`, `abi.rs`, `process.rs`).
+Both load the pinned C library with arguments from `vis_tools::jail` (`linux.rs`, `macos/seatbelt.rs`, `abi.rs`, `process.rs`).
 
 ### Linux: namespaces and Landlock
 

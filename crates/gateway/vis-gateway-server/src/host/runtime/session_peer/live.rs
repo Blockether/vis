@@ -26,22 +26,20 @@ use vis_contract::{
     worker::{CallId, Fault, Operation},
 };
 use vis_gateway_core::store::SessionFacts;
-use vis_guest::{
-    native::{
-        CommandPaths, LaunchPurpose, LaunchStdio, Launcher, SessionCalls, WorkerProcess,
-        session_peer::{
-            bulk::Seal,
-            supervise::{
-                Call, CallHandler, CallReply, EvalKey, EvalReport, InterruptReason, Launch, Offer,
-                REUSE_TOOLS, Session, SessionError,
-            },
-            wire::{Codec, Limits, Repair},
-        },
-    },
-    runtime::{Runtime, RuntimeFuture, RuntimeWorker},
-};
 use vis_store::{CheckpointCodec, CheckpointIdentity};
 use vis_tools::native::RuntimeFactory;
+use vis_tools::worker::host::{
+    CommandPaths, LaunchPurpose, LaunchStdio, Launcher, SessionCalls, WorkerProcess,
+    session_peer::{
+        bulk::Seal,
+        supervise::{
+            Call, CallHandler, CallReply, EvalKey, EvalReport, InterruptReason, Launch, Offer,
+            REUSE_TOOLS, Session, SessionError,
+        },
+        wire::{Codec, Limits, Repair},
+    },
+};
+use vis_tools::worker::runtime::{Runtime, RuntimeFuture, RuntimeWorker};
 
 const CONTROL_LIMIT: Duration = Duration::from_secs(10);
 const STATE_LIMIT: Duration = Duration::from_secs(30);
@@ -234,9 +232,9 @@ pub(super) fn session_command(
     )?;
     command
         .current_dir(root)
-        .env(vis_guest::Var::Home, home)
-        .env(vis_guest::Var::VisHome, scratch)
-        .env(vis_guest::Var::TmpDir, scratch);
+        .env(vis_contract::env::Var::Home, home)
+        .env(vis_contract::env::Var::VisHome, scratch)
+        .env(vis_contract::env::Var::TmpDir, scratch);
     // Windows expanduser reads USERPROFILE, not HOME. Set it before inheritance.
     #[cfg(windows)]
     command.env("USERPROFILE", home);

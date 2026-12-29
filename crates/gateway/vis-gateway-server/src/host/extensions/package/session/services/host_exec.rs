@@ -3,7 +3,9 @@
 
 use serde_json::Value;
 use std::{collections::BTreeMap, io, path::PathBuf};
-use vis_guest::{HostResult, HostValue, native::CallbackCancel};
+use vis_tools::worker::HostResult;
+use vis_tools::worker::HostValue;
+use vis_tools::worker::host::CallbackCancel;
 
 use super::super::approval::Program;
 
@@ -30,7 +32,7 @@ struct Live {
     #[cfg(target_os = "linux")]
     background: unix::background::Pool,
     /// One jail launcher per program. It ends retired background trees.
-    launchers: std::sync::Mutex<BTreeMap<String, vis_guest::jail::Launcher>>,
+    launchers: std::sync::Mutex<BTreeMap<String, vis_tools::jail::Launcher>>,
     /// Process groups of unjailed background programs.
     groups: std::sync::Mutex<Vec<i32>>,
 }

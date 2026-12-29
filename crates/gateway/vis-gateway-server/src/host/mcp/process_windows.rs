@@ -12,10 +12,10 @@ use tokio::sync::mpsc;
 use vis_config::Sandboxes;
 use vis_contract::config::McpStdio;
 use vis_gateway_core::{mcp::Definition, services::ApiFuture};
-use vis_guest::jail::files::Authority;
-use vis_guest::native::{StopScope, WorkerProcess, blocked_env};
 use vis_mcp::stdio::{self, ChildPipe};
 use vis_policy::Egress;
+use vis_tools::jail::files::Authority;
+use vis_tools::worker::host::{StopScope, WorkerProcess, blocked_env};
 
 use super::jail::{Held, Jail, Scratch, failed};
 

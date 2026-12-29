@@ -45,7 +45,7 @@ pub(crate) fn log_service_start(port: u16) -> io::Result<()> {
     let dir = folder.join("logs").join(crate::client::utc_date(now));
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(format!("gateway-{}-{now}.log", std::process::id()));
-    let line = vis_guest::log::format(
+    let line = vis_tools::log::format(
         i64::try_from(now).unwrap_or(i64::MAX),
         None,
         format_args!("Managed gateway listening on port {port}"),

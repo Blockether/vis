@@ -16,7 +16,7 @@ use vis_config::settings::SOUND_BUILTINS;
 #[cfg(any(unix, windows))]
 use vis_contract::settings::SoundPresets;
 use vis_gateway_core::{ApiError, services::ApiFuture};
-use vis_guest::native::exit;
+use vis_tools::worker::host::exit;
 
 fn file_path(value: &str) -> Option<PathBuf> {
     let path = Path::new(value);

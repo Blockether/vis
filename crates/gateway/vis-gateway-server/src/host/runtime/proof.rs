@@ -44,7 +44,7 @@ async fn a_legacy_target_is_checked_before_preparing_its_runtime() {
 mod session_launch {
     use super::*;
     use std::process::Command;
-    use vis_guest::native::{
+    use vis_tools::worker::host::{
         LaunchPurpose, LaunchStdio, Launcher, WorkerProcess,
         session_peer::{
             supervise::{Call, CallHandler, CallReply, EvalKey, Launch, Offer, Session},
@@ -1216,7 +1216,7 @@ ext.expose(greet, name="greet")
 
 pub(crate) fn disable_compiler_workers(home: &Path, extra: &[&str]) {
     // Keep these packages out of the prompts and tool lists of the proofs.
-    if let Some(target) = vis_guest::native::Target::host() {
+    if let Some(target) = vis_tools::worker::host::Target::host() {
         let base = home.join("extensions/.native").join(target.tag());
         for name in ["vis-lang-clojure", "vis-lang-rust"]
             .into_iter()

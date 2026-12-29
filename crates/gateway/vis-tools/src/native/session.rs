@@ -1,4 +1,7 @@
+use crate::jail::files::Authority;
 use crate::native::{FileAuthority, Scope};
+use crate::worker::host::{CallbackCancel, HostFailure, SessionCalls, SessionRequest};
+use crate::worker::runtime::{Runtime, RuntimeWorker};
 use crate::{
     Activity, AttachmentDraft, Attachments, Caller, Clock, Error, MediaInfo, Random, TaskNumber,
     Tools,
@@ -35,11 +38,6 @@ use vis_engine::{
 use vis_gateway_core::{
     ApiError,
     services::{ShellCall, ShellReply, WorkAnswer, WorkCall},
-};
-use vis_guest::{
-    jail::files::Authority,
-    native::{CallbackCancel, HostFailure, SessionCalls, SessionRequest},
-    runtime::{Runtime, RuntimeWorker},
 };
 
 mod shell_context;
@@ -1275,9 +1273,10 @@ mod evaluation_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jail::files::Identity;
     use std::{path::Path, time::Duration};
+    use vis_contract::worker::Namespace;
     use vis_contract::{services::files::Show, worker::FrameId};
-    use vis_guest::{Namespace, jail::files::Identity};
 
     struct Slow;
     impl Authority for Slow {
@@ -1332,7 +1331,7 @@ mod tests {
         fn request(
             &self,
             _: vis_contract::worker::Operation,
-        ) -> vis_guest::runtime::RuntimeFuture<'_, Value> {
+        ) -> crate::worker::runtime::RuntimeFuture<'_, Value> {
             Box::pin(std::future::pending())
         }
     }

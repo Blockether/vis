@@ -19,13 +19,17 @@ mod discovery;
 mod file;
 mod glob;
 mod home;
+#[cfg(feature = "native")]
+pub mod jail;
 mod library;
 mod listing;
+pub mod log;
 mod matcher;
 mod search;
 mod shell;
 mod shell_log;
 mod text;
+pub mod worker;
 
 #[cfg(feature = "native")]
 pub mod native;
@@ -49,7 +53,6 @@ pub use vis_contract::{
     worker::CallId,
 };
 pub use vis_gateway_core::ports::{Clock, Random};
-pub use vis_guest::Namespace;
 
 use std::borrow::Cow;
 use vis_codec::signal::Signal;
@@ -57,6 +60,7 @@ use vis_contract::{
     activity::{Evidence, Row},
     services::{Answer, Printed, Refused, Service, SessionCall},
     shell::ShellResult,
+    worker::Namespace,
 };
 
 /// The peer verifies the namespace and call before dispatch. Never use payload

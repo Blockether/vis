@@ -354,7 +354,7 @@ jobs:
           export VIS_JAIL_TEST_RESOURCES="$RUNNER_TEMP/vis-linux-jail"
           VIS_JAIL_TEST_REPORT=$(mktemp -d)
           export VIS_JAIL_TEST_REPORT
-          cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture
+          cargo test --locked -j2 -p vis-tools --features native --test real_jail -- --nocapture
           userns=$(cat "$VIS_JAIL_TEST_REPORT/userns")
           landlock=$(cat "$VIS_JAIL_TEST_REPORT/landlock")
           echo "Linux jail policy tests ($(uname -mr), $GITHUB_SHA): userns=$userns, Landlock + seccomp=$landlock" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -556,7 +556,13 @@ jobs:
           key: ${{ matrix.target }}
       - run: rustup target add ${{ matrix.target }}
       - run: cargo check --locked -j2 --target ${{ matrix.target }} ${{ matrix.check }}
-      - run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-guest -p vis-policy --features vis-guest/native
+      - run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-policy
+      - name: Test extension workers and the jail
+        shell: bash
+        run: |
+          cargo test --locked -j2 --target ${{ matrix.target }} -p vis-tools --features native --lib -- jail:: worker:: log::
+          cargo test --locked -j2 --target ${{ matrix.target }} -p vis-tools --features native \
+            --test file_doors --test installed --test real_worker --test real_jail --test windows_transport
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'

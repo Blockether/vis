@@ -126,10 +126,10 @@ pub(super) fn system(db: &str) -> Vec<Message> {
 
 /// The Linux jail needs a user namespace. Report a refusal with its fix.
 pub(super) fn jail(
-    namespaces: &vis_guest::jail::userns::Namespaces,
+    namespaces: &vis_tools::jail::userns::Namespaces,
     landlock: bool,
 ) -> Option<Message> {
-    let found = vis_guest::jail::userns::diagnose(namespaces, landlock)?;
+    let found = vis_tools::jail::userns::diagnose(namespaces, landlock)?;
     Some(vis(Level::Error, "jail", found.problem).fix(found.fix))
 }
 
@@ -567,7 +567,7 @@ mod tests {
 
     #[test]
     fn a_refused_jail_namespace_is_an_error_with_its_cause() {
-        use vis_guest::jail::userns::Namespaces;
+        use vis_tools::jail::userns::Namespaces;
         let unavailable = Namespaces::Unavailable("cannot make a user namespace".into());
         let message = jail(&unavailable, false).unwrap();
         assert_eq!(message.level, Level::Error);

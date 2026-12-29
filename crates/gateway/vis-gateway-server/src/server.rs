@@ -959,9 +959,9 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     }
     // Report hosts that cannot run either Linux jail before the first tool call.
     if cfg!(target_os = "linux")
-        && let Some(found) = vis_guest::jail::userns::diagnose(
-            &vis_guest::jail::userns::probe(),
-            vis_guest::jail::userns::landlock_available(),
+        && let Some(found) = vis_tools::jail::userns::diagnose(
+            &vis_tools::jail::userns::probe(),
+            vis_tools::jail::userns::landlock_available(),
         )
     {
         glog!("vis-agent: warning: {}\n{}", found.problem, found.fix);

@@ -29,7 +29,7 @@ pub(crate) fn init(#[cfg(windows)] rt: &tokio::runtime::Runtime) {
 // A profile can export credentials. Import only tool locations and locale settings.
 fn tool_key(key: &str) -> bool {
     key == "PATH"
-        || (vis_guest::native::requestable_worker_env(key)
+        || (vis_tools::worker::host::requestable_worker_env(key)
             && (key.ends_with("_HOME")
                 || key.starts_with("LC_")
                 || matches!(

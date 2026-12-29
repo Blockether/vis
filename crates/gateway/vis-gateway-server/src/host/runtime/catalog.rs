@@ -11,7 +11,7 @@ use vis_contract::{
     services::Arguments,
 };
 use vis_gateway_core::ApiError;
-use vis_guest::native::session_peer::wire::Limits;
+use vis_tools::worker::host::session_peer::wire::Limits;
 
 /// The same immutable snapshot supplies the peer's stubs and validates invokes.
 #[derive(Debug)]

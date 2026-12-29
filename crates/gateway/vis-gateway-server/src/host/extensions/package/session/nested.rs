@@ -9,10 +9,8 @@ use tokio::sync::{mpsc, oneshot};
 use vis_codec::lock::Lock;
 use vis_contract::worker::Fault;
 use vis_gateway_core::ApiError;
-use vis_guest::{
-    HostResult,
-    native::{CallbackCancel, HostFailure},
-};
+use vis_tools::worker::HostResult;
+use vis_tools::worker::host::{CallbackCancel, HostFailure};
 
 const MAX_DEPTH: usize = 16;
 /// The time of a tool on top of the limit that it sets for its programs.

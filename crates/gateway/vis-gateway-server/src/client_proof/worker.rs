@@ -18,7 +18,7 @@ use vis_contract::{
     services::binding,
     worker::{Call, CallKind},
 };
-use vis_guest::jail::Jail;
+use vis_tools::jail::Jail;
 use zeroize::Zeroizing;
 
 /// The host establishes the source, never the runtime call. A delegated

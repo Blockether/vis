@@ -12,7 +12,7 @@ use vis_contract::{
 };
 use vis_engine::driver::Run;
 use vis_gateway_core::{ApiError, Gateway, services::BlockActivity};
-use vis_guest::HostValue;
+use vis_tools::worker::HostValue;
 
 pub(in super::super) struct Activity {
     gateway: Weak<Gateway>,

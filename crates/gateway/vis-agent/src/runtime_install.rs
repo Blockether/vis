@@ -21,7 +21,7 @@ use vis_gateway_server::{
     runtime_store::{self, Receipt},
     vis_cli::{self, Command, LocalCommand, Runtime},
 };
-use vis_guest::native::{Package, Target};
+use vis_tools::worker::host::{Package, Target};
 
 const ASSET: &str = "vis-runtime-release.json";
 const INSTALL: &str = "vis-agent runtime install LINK [--sha256 DIGEST] [--trust] [--allow-http]";

@@ -2,6 +2,7 @@ use crate::native::{Scope, file_image};
 #[cfg(windows)]
 #[path = "files/posix_windows.rs"]
 mod posix;
+use crate::jail::files::{Authority, Identity};
 use crate::native::index;
 use crate::shell::wide;
 use posix::{
@@ -41,7 +42,6 @@ use vis_gateway_core::{
         ApiFuture, FileAction, FileCall, FileContent, FileHost, FileReply, FileValue, MediaFile,
     },
 };
-use vis_guest::jail::files::{Authority, Identity};
 use vis_policy::Access;
 
 const MAX_READ: u64 = 16 * 1024 * 1024;
@@ -1148,7 +1148,7 @@ mod preview_tests {
         let grant = FileGrant {
             scope: Scope {
                 session: "s".into(),
-                namespace: vis_guest::Namespace("s".into()),
+                namespace: vis_contract::worker::Namespace("s".into()),
                 root: root.clone(),
                 scratch: None,
                 home: PathBuf::from("/home/user"),
@@ -1196,7 +1196,7 @@ mod preview_tests {
         let grant = FileGrant {
             scope: Scope {
                 session: "s".into(),
-                namespace: vis_guest::Namespace("s".into()),
+                namespace: vis_contract::worker::Namespace("s".into()),
                 root: temp.clone(),
                 scratch: None,
                 home: temp.clone(),
@@ -1227,7 +1227,7 @@ mod preview_tests {
         let grant = FileGrant {
             scope: Scope {
                 session: "s".into(),
-                namespace: vis_guest::Namespace("s".into()),
+                namespace: vis_contract::worker::Namespace("s".into()),
                 root: temp.clone(),
                 scratch: None,
                 home: temp.clone(),
@@ -1283,7 +1283,7 @@ mod preview_tests {
         let grant = FileGrant {
             scope: Scope {
                 session: "s".into(),
-                namespace: vis_guest::Namespace("s".into()),
+                namespace: vis_contract::worker::Namespace("s".into()),
                 root: temp.clone(),
                 scratch: None,
                 home: temp.clone(),

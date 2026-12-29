@@ -2,7 +2,7 @@
 
 use super::*;
 use vis_contract::worker::Fault;
-use vis_guest::native::session_peer::supervise::{Call, CallHandler, CallReply, EvalKey};
+use vis_tools::worker::host::session_peer::supervise::{Call, CallHandler, CallReply, EvalKey};
 
 impl From<EvalKey> for Ticket {
     fn from(key: EvalKey) -> Self {

@@ -26,6 +26,11 @@ pub const DISCOVER_BYTES: usize = 1024 * 1024;
 pub const FRAME_BYTES: usize = 20 * 1024 * 1024;
 pub const STATE_BYTES: u32 = 256 * 1024 * 1024;
 
+/// The session whose names a worker holds.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct Namespace(pub String);
+
 /// The two peers have separate ID sequences. An ID is not a block call ID.
 pub type FrameId = NonZeroU64;
 

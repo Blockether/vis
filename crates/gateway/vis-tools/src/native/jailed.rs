@@ -1,7 +1,7 @@
+use crate::jail::{Jail, Launcher, files::Authority};
 use crate::native::Scope;
+use crate::worker::host::LaunchPurpose;
 use std::{io, path::PathBuf, sync::Arc};
-use vis_guest::jail::{Jail, Launcher, files::Authority};
-use vis_guest::native::LaunchPurpose;
 use vis_policy::{Egress, WorkerPaths};
 
 /// Resolve live policy at every worker spawn. The host chooses boot paths and
@@ -50,13 +50,13 @@ pub fn worker_launcher(
 }
 
 use crate::native::{FileAuthority, shell};
+use crate::worker::host::{StopScope, WorkerProcess};
 use crate::{
     Access, Caller, Error, Policy as _, ShellDoor, ShellRequest,
     native::{OwnedShell, ShellChild},
 };
 use std::{path::Path, process::ExitStatus};
 use vis_contract::shell::{LaunchOp, Rlimit};
-use vis_guest::native::{StopScope, WorkerProcess};
 
 /// The shell in the session jail. A request cannot add a write root.
 #[expect(
@@ -220,14 +220,10 @@ impl crate::native::Launcher for JailedShell {
         let command = shell::command(request, Path::new(&cwd.path), env)?;
         let (home, temp) = (&self.scope.home, &self.temp);
         let (child, input) = if request.tty {
-            vis_guest::jail::spawn_terminal(
-                &self.jail, command, &profile, home, temp, output.log, true,
-            )
+            crate::jail::spawn_terminal(&self.jail, command, &profile, home, temp, output.log, true)
         } else {
             output.sinks().and_then(|(stdout, stderr)| {
-                vis_guest::jail::spawn_piped(
-                    &self.jail, command, &profile, home, temp, stdout, stderr,
-                )
+                crate::jail::spawn_piped(&self.jail, command, &profile, home, temp, stdout, stderr)
             })
         }
         .map_err(|error| shell::launch_error(&error))?;

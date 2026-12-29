@@ -38,6 +38,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, atomic::Ordering},
 };
+use vis_contract::worker::Namespace;
 use vis_contract::{
     activity::Projection,
     extensions::ExtensionLayer,
@@ -51,14 +52,11 @@ use vis_contract::{
     },
 };
 #[cfg(unix)]
-use vis_guest::native::LaunchPurpose;
-use vis_guest::{
-    Namespace,
-    native::PackageRuntime,
-    runtime::{Runtime, RuntimeWorker},
-};
-#[cfg(unix)]
 use vis_policy::WorkerPaths;
+#[cfg(unix)]
+use vis_tools::worker::host::LaunchPurpose;
+use vis_tools::worker::host::PackageRuntime;
+use vis_tools::worker::runtime::{Runtime, RuntimeWorker};
 
 struct Snapshot {
     id: String,
@@ -1246,7 +1244,7 @@ async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_revie
             });
         }
         (JailMode::On(network), Some(home)) => {
-            let proxy = if vis_guest::jail::userns::proxy_available() {
+            let proxy = if vis_tools::jail::userns::proxy_available() {
                 Some(Arc::new(
                     crate::host::extensions::Proxy::session(Arc::new(Rules { network, home }))
                         .await?,
@@ -1746,7 +1744,7 @@ async fn installed_worker(
     });
     #[cfg(unix)]
     let launcher = launcher.await;
-    let launcher: Arc<dyn vis_guest::native::Launcher> = Arc::new(launcher?);
+    let launcher: Arc<dyn vis_tools::worker::host::Launcher> = Arc::new(launcher?);
     let launcher = vis_tools::native::track_workers(launcher, session, &prepared.owner);
     let descriptor = runtime.descriptor().clone();
     let mut peer = if let Some(entry) = &prepared.native_entry {
@@ -2871,7 +2869,7 @@ mod tests {
         struct Slow(Arc<vis_codec::lock::Lock<Option<u64>>>);
         impl RuntimeWorker for Slow {
             fn abort(&self) {}
-            fn request(&self, _op: Frame) -> vis_guest::runtime::RuntimeFuture<'_, Value> {
+            fn request(&self, _op: Frame) -> vis_tools::worker::runtime::RuntimeFuture<'_, Value> {
                 Box::pin(async {
                     Err(vis_contract::worker::Fault {
                         code: "runtime-timeout".into(),
@@ -2884,7 +2882,7 @@ mod tests {
                 &self,
                 _call: Call,
                 timeout_ms: u64,
-            ) -> vis_guest::runtime::RuntimeFuture<'_, Value> {
+            ) -> vis_tools::worker::runtime::RuntimeFuture<'_, Value> {
                 self.0.set(Some(timeout_ms));
                 Box::pin(async { Ok(json!({"marker":"block","reason":"Checked."})) })
             }

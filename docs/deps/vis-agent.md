@@ -3,7 +3,7 @@
 | Dependency | Use | Size cost |
 | --- | --- | --- |
 | `vis-gateway-server` | Run the engine in the same binary | Engine plus about 300 KB for the installer |
-| `vis-guest` (`native`) | Runtime package manifests and platform targets | Shared with `vis-gateway-server` |
+| `vis-tools` (`native`) | Runtime package manifests and platform targets | Shared with `vis-gateway-server` |
 | `vis-llm-providers`, `vis-llm` (`native`) | GitHub HTTPS with the gateway trust store and proxy | Shared with `vis-gateway-server` |
 | `miniz_oxide` | Inflate the gzip and ZIP release archives | Already linked |
 | `crc32fast` | Check gzip and ZIP CRC-32; fast in debug builds too | About 10 KB of tables, no new dependencies |

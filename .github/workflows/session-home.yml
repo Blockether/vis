@@ -13,7 +13,7 @@ on:
       - contract/schema/runtime-*.json
       - contract/engine/runtimes.lock
       - crates/gateway/vis-python-runtime/**
-      - crates/gateway/vis-guest/src/native/package.rs
+      - crates/gateway/vis-tools/src/worker/host/package.rs
       - crates/gateway/vis-gateway-server/src/host/runtime/**
 
 permissions:

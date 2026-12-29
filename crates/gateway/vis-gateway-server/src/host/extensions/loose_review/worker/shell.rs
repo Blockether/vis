@@ -19,14 +19,14 @@ use vis_gateway_core::{
     ApiError,
     services::{ShellCall, ShellProcess, ShellReply},
 };
-#[cfg(unix)]
-use vis_guest::jail::Jail;
-use vis_guest::jail::files::{Authority, Identity};
-use vis_guest::native::{CallbackCancel, StopScope, WorkerProcess};
 use vis_policy::{Policy, Profile};
+#[cfg(unix)]
+use vis_tools::jail::Jail;
+use vis_tools::jail::files::{Authority, Identity};
 #[cfg(windows)]
 use vis_tools::native::Jail;
 use vis_tools::native::{Scope, ShellActor, ToolPorts};
+use vis_tools::worker::host::{CallbackCancel, StopScope, WorkerProcess};
 use vis_tools::{
     Caller, Error, ShellRequest,
     native::{Launcher, Output, OwnedShell, ShellChild},
@@ -89,10 +89,10 @@ impl ShellJail {
             .args(["--noprofile", "--norc", "-c", script])
             .current_dir(&self.run)
             .env_clear()
-            .env(vis_guest::Var::Home, &self.run)
+            .env(vis_contract::env::Var::Home, &self.run)
             .envs(crate::shell_profile::config_dirs(&self.run))
-            .env(vis_guest::Var::VisHome, &self.run)
-            .env(vis_guest::Var::TmpDir, &self.run);
+            .env(vis_contract::env::Var::VisHome, &self.run)
+            .env(vis_contract::env::Var::TmpDir, &self.run);
         Launch::environment(
             &mut command,
             Some(&self.path),
@@ -117,9 +117,9 @@ impl ShellJail {
             .current_dir(&self.run)
             .env_clear()
             .env("USERPROFILE", &self.run)
-            .env(vis_guest::Var::Home, &self.run)
+            .env(vis_contract::env::Var::Home, &self.run)
             .envs(crate::shell_profile::config_dirs(&self.run))
-            .env(vis_guest::Var::VisHome, &self.run)
+            .env(vis_contract::env::Var::VisHome, &self.run)
             .env("TEMP", &self.run)
             .env("TMP", &self.run);
         Launch::environment(
@@ -179,7 +179,7 @@ impl Launcher for ShellJail {
         .map_err(|error| Error::tool(error.to_string()))?;
         #[cfg(unix)]
         let (child, input) = if request.tty {
-            vis_guest::jail::spawn_terminal(
+            vis_tools::jail::spawn_terminal(
                 &self.jail,
                 self.command(&request.command),
                 &self.profile,
@@ -190,7 +190,7 @@ impl Launcher for ShellJail {
             )
         } else {
             output.sinks().and_then(|(stdout, stderr)| {
-                vis_guest::jail::spawn_piped(
+                vis_tools::jail::spawn_piped(
                     &self.jail,
                     self.command(&request.command),
                     &self.profile,
@@ -326,7 +326,7 @@ pub(in crate::host::extensions) struct ShellHost {
     pub run: PathBuf,
     pub logs: PathBuf,
     pub session: String,
-    pub namespace: vis_guest::Namespace,
+    pub namespace: vis_contract::worker::Namespace,
     pub path: PathBuf,
     pub proxy: Option<Arc<super::Proxy>>,
 }

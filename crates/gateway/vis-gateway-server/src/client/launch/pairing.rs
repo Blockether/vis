@@ -6,7 +6,7 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
-use vis_guest::native::exit;
+use vis_tools::worker::host::exit;
 
 const START: &str = "vis-agent gateway start --host 0.0.0.0 --require-token --pair";
 const TAILNET: &str = "   # your Tailscale IP — reachable from the phone on your tailnet";

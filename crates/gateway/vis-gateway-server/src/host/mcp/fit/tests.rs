@@ -4,12 +4,12 @@ use crate::host::{
     runtime::{bindings, catalog},
 };
 use serde_json::json;
+use vis_contract::worker::Namespace;
 use vis_contract::{
     runtime::{ToolBinding, ToolParameterKind},
     services::discovery::{Apropos, Doc, Facts},
     worker::CallId,
 };
-use vis_guest::Namespace;
 
 /// A server with `count` tools of six fields, each with `prose` bytes of help.
 fn server(alias: &str, count: usize, prose: usize) -> Server {
@@ -141,7 +141,7 @@ fn apropos(help: &Arc<Help>, pattern: &str) -> Facts {
 
 #[test]
 fn any_number_of_mcp_tools_fits_into_one_configure_frame() {
-    let limit = vis_guest::native::session_peer::wire::Limits::default().configure_bytes;
+    let limit = vis_tools::worker::host::session_peer::wire::Limits::default().configure_bytes;
     for (count, prose) in [
         (50, 200),
         (180, 200),

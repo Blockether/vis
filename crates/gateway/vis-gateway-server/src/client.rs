@@ -25,7 +25,7 @@ use vis_cli::{
 };
 use vis_codec::id::is_uuid;
 use vis_contract::{gateway::GatewayState, header::Header};
-use vis_guest::native::exit;
+use vis_tools::worker::host::exit;
 
 mod media;
 mod peer;
@@ -614,7 +614,7 @@ impl<'a> Target<'a> {
                 "--token-file",
             ])
             .arg(&self.opt.token_file)
-            .env(vis_guest::Var::VisHome, &self.opt.home)
+            .env(vis_contract::env::Var::VisHome, &self.opt.home)
             .env("VIS_GATEWAY_MANAGED", "1")
             .env_remove("VIS_GATEWAY_URL")
             .env_remove("VIS_GATEWAY_TOKEN")
@@ -762,7 +762,7 @@ fn with_child(
         child.env("VIS_RUNTIME", runtime);
     }
     if let Some(temp) = temp {
-        child.env(vis_guest::Var::TmpDir, temp);
+        child.env(vis_contract::env::Var::TmpDir, temp);
     }
     let result = child.status();
     endpoint.release(&client);

@@ -13,9 +13,8 @@
 | [`vis-inference-c`](vis-inference-c/) | C and C++ engines and safe Rust bindings |
 | [`vis-inference`](vis-inference/) | Model catalog, speech and decision workers |
 | [`vis-inference-ffi`](vis-inference-ffi/) | Offline transcription C API, iOS XCFramework and Android JNI |
-| [`vis-guest`](vis-guest/) | The port and the framing of extension workers. The `native` feature adds the worker host and the jail. |
 | [`vis-mcp`](vis-mcp/) | Native MCP transport |
-| [`vis-tools`](vis-tools/) | Tool and task rules. The `native` feature adds host tool and task execution. |
+| [`vis-tools`](vis-tools/) | Tool and task rules, the port and the framing of extension workers. The `native` feature adds the host tools, the worker host and the jail. |
 | [`vis-store`](vis-store/) | The storage port: the `Store` trait, its row types and typed errors |
 | [`vis-store-sqlite`](vis-store-sqlite/) | The SQLite backend and its schema |
 | [`vis-policy`](vis-policy/) | Access rules and path grants |

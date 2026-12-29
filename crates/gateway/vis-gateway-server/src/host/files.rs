@@ -4,13 +4,13 @@ use super::runtime;
 use serde_json::Value;
 use std::{io, path::PathBuf, sync::Arc};
 use vis_config::{Config, ConfigSources};
+use vis_contract::worker::Namespace;
 use vis_gateway_core::{
     ApiError, Request, Response,
     ports::BoxFuture,
     services::{ApiFuture, Configuration, FileCall, FileContent, FileHost, FileReply},
     store::{SessionScope, Store},
 };
-use vis_guest::Namespace;
 use vis_policy::{Policy, Rule};
 use vis_tools::native::index;
 use vis_tools::native::{FileGrant, Scope};

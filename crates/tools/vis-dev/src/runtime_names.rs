@@ -33,7 +33,6 @@ const CRATES: &[&str] = &[
     "vis-engine",
     "vis-events",
     "vis-tools",
-    "vis-guest",
     "vis-contract",
 ];
 
@@ -568,7 +567,7 @@ mod tests {
         for path in [
             "contract/schema/config.json",
             "crates/gateway/vis-gateway-server/src/host/runtime/interpreter.rs",
-            "crates/gateway/vis-guest/src/native/package.rs",
+            "crates/gateway/vis-tools/src/worker/host/package.rs",
             "crates/wire/vis-contract/src/lib.rs",
         ] {
             assert!(host(path), "{path}");
@@ -576,7 +575,7 @@ mod tests {
         for path in [
             "contract/fixtures/sdk.json",
             "crates/gateway/vis-gateway-server/src/host/runtime/session_peer/tests.rs",
-            "crates/gateway/vis-guest/tests/installed.rs",
+            "crates/gateway/vis-tools/tests/installed.rs",
             "crates/gateway/vis-python-runtime/src/lib.rs",
             "crates/lang/vis-lang-clojure/src/tools.rs",
         ] {

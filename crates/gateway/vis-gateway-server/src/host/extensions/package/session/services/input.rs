@@ -14,7 +14,7 @@ use vis_gateway_core::{
     ApiError, Gateway,
     views::{InputDelivery, InputNews, Owner, WorkerReceipt},
 };
-use vis_guest::native::CallbackCancel;
+use vis_tools::worker::host::CallbackCancel;
 
 struct Owned {
     call: Option<CallId>,

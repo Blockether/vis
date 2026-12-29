@@ -43,8 +43,7 @@ where
                     let path = Some(PathBuf::from(path))
                         .filter(|p| p.is_absolute())
                         .ok_or_else(denied)?;
-                    let path =
-                        vis_guest::jail::files::real_or_missing(&path).map_err(|_| denied())?;
+                    let path = crate::jail::files::real_or_missing(&path).map_err(|_| denied())?;
                     if !admitted
                         .extension_write_roots
                         .iter()

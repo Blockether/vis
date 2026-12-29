@@ -162,7 +162,7 @@ mod tests {
         services::{ApiFuture, Services, ShellHost, ShellProcess, ShellStart, WorkAnswer},
         testing::{CountedIds, InlineSpawner, ManualClock},
     };
-    use vis_guest::runtime::{RuntimeFuture, RuntimeWorker};
+    use vis_tools::worker::runtime::{RuntimeFuture, RuntimeWorker};
 
     /// A shell whose id is its command.
     struct Host {

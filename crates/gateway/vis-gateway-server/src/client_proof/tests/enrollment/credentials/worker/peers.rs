@@ -5,7 +5,7 @@ use std::{
     os::unix::fs::DirBuilderExt,
     time::{Duration, Instant},
 };
-use vis_guest::native::WorkerProcess;
+use vis_tools::worker::host::WorkerProcess;
 
 fn compile(dir: &Path, runs: &[PathBuf; 2]) -> PathBuf {
     let source = dir.join("peers.c");

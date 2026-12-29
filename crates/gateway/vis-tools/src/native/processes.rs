@@ -7,6 +7,7 @@ use crate::{
     ShellRequest, Started, StreamLog,
 };
 mod workers;
+use crate::worker::host::exit;
 #[cfg(unix)]
 use rustix::process::{Pid, getpgid, kill_process_group};
 use std::{
@@ -30,7 +31,6 @@ use vis_codec::{
 };
 use vis_contract::history::HistoryShellState;
 use vis_gateway_core::services::ShellEnd;
-use vis_guest::native::exit;
 pub use workers::track_workers;
 pub(in crate::native) use workers::workers;
 
@@ -1346,7 +1346,7 @@ mod wait_tests {
         let processes = NativeProcesses::new(&launcher, logs.clone());
         let caller = Caller {
             session: "s".into(),
-            namespace: crate::Namespace("ns".into()),
+            namespace: vis_contract::worker::Namespace("ns".into()),
             call: None,
         };
         let request = ShellRequest {

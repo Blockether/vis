@@ -265,7 +265,7 @@ mod tests {
         mcp::{Catalog, Connection, Definition, Host, MemoryHost},
         services::ApiFuture,
     };
-    use vis_guest::native::CallbackCancel;
+    use vis_tools::worker::host::CallbackCancel;
 
     #[test]
     fn resources_become_rows_with_mcp_ids() {

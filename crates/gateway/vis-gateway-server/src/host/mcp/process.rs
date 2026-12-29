@@ -12,10 +12,10 @@ use tokio::{
 use vis_config::Sandboxes;
 use vis_contract::config::McpStdio;
 use vis_gateway_core::{mcp::Definition, services::ApiFuture};
-use vis_guest::jail::{Launcher, ProcessPipe, blocked_env, files::Authority};
-use vis_guest::native::WorkerProcess;
 use vis_mcp::stdio::{self, ChildPipe};
 use vis_policy::Egress;
+use vis_tools::jail::{Launcher, ProcessPipe, blocked_env, files::Authority};
+use vis_tools::worker::host::WorkerProcess;
 
 use super::jail::{Held, Jail, Scratch, failed};
 
@@ -111,7 +111,7 @@ fn spawn(
             .map_or_else(env::current_dir, Ok)?;
         let path = env::var_os("PATH");
         let command = command(executable, cwd, &home, &temp, path.as_deref(), spec);
-        let jail = vis_guest::jail::Jail::load(&resources, &temp)?;
+        let jail = vis_tools::jail::Jail::load(&resources, &temp)?;
         return Ok((None, jail.spawn_owned_pipe(&command)?));
     };
     let (jail, scope, authority, scratch) =
@@ -149,7 +149,7 @@ fn spawn(
     }
     let launcher = Launcher::new(
         jail,
-        |_: &vis_guest::native::LaunchPurpose| {
+        |_: &vis_tools::worker::host::LaunchPurpose| {
             Err(io::Error::other("MCP uses the admitted process profile."))
         },
         scope.home,
@@ -171,10 +171,10 @@ fn command(
     command
         .env_clear()
         .current_dir(cwd)
-        .env(vis_guest::Var::Home, home)
-        .env(vis_guest::Var::TmpDir, temp)
+        .env(vis_contract::env::Var::Home, home)
+        .env(vis_contract::env::Var::TmpDir, temp)
         .env(
-            vis_guest::Var::Path,
+            vis_contract::env::Var::Path,
             path.unwrap_or_else(|| std::ffi::OsStr::new("/usr/bin:/bin")),
         )
         .args(spec.args.iter().flatten());

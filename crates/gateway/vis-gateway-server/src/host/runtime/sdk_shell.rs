@@ -123,10 +123,10 @@ mod native {
     use vis_gateway_core::Gateway;
     use vis_gateway_core::services::ShellStart;
     use vis_gateway_core::store::{SettingOwner, Store as _};
-    #[cfg(unix)]
-    use vis_guest::jail::Jail;
-    use vis_guest::jail::files::{Authority, Identity};
     use vis_policy::{Access, Policy};
+    #[cfg(unix)]
+    use vis_tools::jail::Jail;
+    use vis_tools::jail::files::{Authority, Identity};
     use vis_tools::native::{JailedShell, ShellActor, ToolPorts};
     use vis_tools::{
         Random,
@@ -534,7 +534,7 @@ mod native {
             let path = Some(PathBuf::from(path))
                 .filter(|path| path.is_absolute())
                 .ok_or_else(refused)?;
-            let path = vis_guest::jail::files::real_or_missing(&path).map_err(|_| refused())?;
+            let path = vis_tools::jail::files::real_or_missing(&path).map_err(|_| refused())?;
             if !roots.iter().any(|root| path.starts_with(root)) {
                 return Err(outside_grants(&path));
             }
@@ -552,7 +552,7 @@ mod native {
         let key = (format!("extension:{}", caller.name), session.clone());
         let real = |rows: &[String]| -> Vec<PathBuf> {
             rows.iter()
-                .filter_map(|row| vis_guest::jail::files::real_or_missing(Path::new(row)).ok())
+                .filter_map(|row| vis_tools::jail::files::real_or_missing(Path::new(row)).ok())
                 .collect()
         };
         let read = real(&caller.read);
@@ -754,7 +754,7 @@ mod native {
         )))));
         let scope = Scope {
             session: "session".into(),
-            namespace: vis_tools::Namespace("sdk".into()),
+            namespace: vis_contract::worker::Namespace("sdk".into()),
             root: root.clone(),
             scratch: Some(root.clone()),
             home: root.clone(),
@@ -992,7 +992,7 @@ mod tests {
         let home = std::env::temp_dir().join("vis-sdk-home");
         let caller = vis_tools::Caller {
             session: "session".into(),
-            namespace: vis_tools::Namespace("sdk".into()),
+            namespace: vis_contract::worker::Namespace("sdk".into()),
             call: None,
         };
         let env = super::super::ShellEnv::new(home.clone(), false)

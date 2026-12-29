@@ -14,7 +14,9 @@ Before you touch it, read it:
 Always:
 - Work in ~/vis on `main`. No worktree, clone or second gateway. Never undo edits of others.
 - User-visible bug -> failing test first.
-- Known shape -> struct or enum, never `row["status"]`. New shared type -> `vis-contract`.
+- Types first. Known shape, word or name (status, header, query key, environment variable) -> struct or enum.
+  Never `row["status"]`, never `json!({...})` for a known answer, never a bare string for a known name.
+- Shared types live only in `vis-contract`, generated from `contract/schema/`. Code that uses them lives in its own crate.
 - Replace the old way in the same change. No shims, no versions in names.
 - Wire change -> gateway, Companion and SDK together, then `cargo run --bin vis-gen`.
 - UI -> square corners, colours only from tokens, icon buttons without a box.

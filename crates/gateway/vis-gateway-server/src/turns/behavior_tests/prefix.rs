@@ -428,7 +428,7 @@ impl Work {
         };
         let caller = Caller {
             session: call.run.session_id.clone(),
-            namespace: vis_tools::Namespace("plot".into()),
+            namespace: vis_contract::worker::Namespace("plot".into()),
             call: Some(vis_tools::CallId("plot".into())),
         };
         let draft = AttachmentDraft {

@@ -19,7 +19,9 @@ use vis_contract::{
     },
 };
 use vis_gateway_core::{Body, Gateway, Header, Request, Response};
-use vis_guest::{HostResult, HostValue, native::CallbackCancel};
+use vis_tools::worker::HostResult;
+use vis_tools::worker::HostValue;
+use vis_tools::worker::host::CallbackCancel;
 
 type Result<T> = std::result::Result<T, Failure>;
 

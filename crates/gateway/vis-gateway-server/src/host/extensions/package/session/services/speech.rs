@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use vis_contract::base64::base64_encode;
 use vis_gateway_core::{Body, Gateway, Header, Request, Response};
-use vis_guest::HostResult;
+use vis_tools::worker::HostResult;
 
 /// The payload of `speech-events_service` and `speech-transcription-events_service`.
 #[derive(Deserialize)]

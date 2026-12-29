@@ -9,7 +9,7 @@ use crate::host::{
 use std::sync::atomic::Ordering;
 use vis_codec::lock::Lock;
 use vis_contract::worker::Fault;
-use vis_guest::runtime::RuntimeFuture;
+use vis_tools::worker::runtime::RuntimeFuture;
 
 pub(in super::super) struct WorkerLaunch {
     pub runtime: Arc<Package>,
@@ -251,13 +251,13 @@ impl WorkerLaunch {
         access: &Access,
         proxy: Option<&Proxy>,
         services: Arc<Services>,
-    ) -> io::Result<Option<(vis_guest::native::SharedPackage, Capabilities)>> {
+    ) -> io::Result<Option<(vis_tools::worker::host::SharedPackage, Capabilities)>> {
         let run = text(&self.run)?.to_owned();
         let mut environment = access.environment().clone();
-        environment.insert(vis_guest::Var::TmpDir.into(), run.clone());
-        environment.insert(vis_guest::Var::VisHome.into(), run);
+        environment.insert(vis_contract::env::Var::TmpDir.into(), run.clone());
+        environment.insert(vis_contract::env::Var::VisHome.into(), run);
         environment.insert(
-            vis_guest::Var::Executables.into(),
+            vis_contract::env::Var::Executables.into(),
             crate::json_text(access.approved_programs()),
         );
         if let Some(proxy) = proxy {
@@ -312,7 +312,7 @@ impl Managed {
             .launch()
             .await
             .inspect_err(|error| {
-                vis_guest::log::line(
+                vis_tools::log::line(
                     Some(&self.launch.session),
                     format_args!("Could not restart loose extension: {error}"),
                 );
@@ -327,7 +327,7 @@ impl Managed {
             Some("The extension scope is closed.")
         };
         if let Some(error) = error {
-            vis_guest::log::line(
+            vis_tools::log::line(
                 Some(&self.launch.session),
                 format_args!("Could not restart loose extension: {error}"),
             );

@@ -17,7 +17,7 @@ use vis_gateway_core::{
     services::ApiFuture,
     views::Owner,
 };
-use vis_guest::native::CallbackCancel;
+use vis_tools::worker::host::CallbackCancel;
 
 pub(in crate::host) struct FormContext<'a> {
     pub gateway: Weak<Gateway>,

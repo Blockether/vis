@@ -20,10 +20,8 @@ use vis_gateway_core::{
     ApiError, Gateway,
     views::{WorkerListener, WorkerViews},
 };
-use vis_guest::{
-    HostValue,
-    runtime::{RuntimeFuture, RuntimeWorker},
-};
+use vis_tools::worker::HostValue;
+use vis_tools::worker::runtime::{RuntimeFuture, RuntimeWorker};
 
 pub(in super::super) struct WorkerPeer {
     wire: Box<dyn RuntimeWorker>,
@@ -516,7 +514,7 @@ mod tests {
                     let gw = gateway();
                     let input = open_input(&gw, SID);
                     let inputs = Inputs::new(Secrets::default());
-                    let cancel = vis_guest::native::CallbackCancel::default();
+                    let cancel = vis_tools::worker::host::CallbackCancel::default();
                     (gw, Lock::new(Some(input)), inputs, cancel)
                 },
                 |(gw, input, inputs, cancel)| {
@@ -563,7 +561,7 @@ mod tests {
         let live = live.into_json();
         let inputs = Inputs::new(Secrets::default());
         let input = open_input(&gw, sid);
-        let cancel = vis_guest::native::CallbackCancel::default();
+        let cancel = vis_tools::worker::host::CallbackCancel::default();
         let input = inputs.register(Some(CallId("call".into())), input, &cancel);
         let input = json!(input.ok().unwrap());
         let cursor = events.cursor(sid);

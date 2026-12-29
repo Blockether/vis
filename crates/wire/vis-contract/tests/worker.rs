@@ -74,7 +74,7 @@ fn package_and_worker_messages_match_the_contract_pin() {
             "prepare_request" => round_trip::<package_tool::Prepare>(name, value),
             "prepare_reply" => round_trip::<package_tool::PrepareResult>(name, value),
             "prepared_artifact" => round_trip::<package_tool::PreparedArtifact>(name, value),
-            // The host reads only the message: `vis_guest::jail::read_reply`.
+            // The host reads only the message: `vis_tools::jail::read_reply`.
             "package_error" => value.clone(),
             "hello_result" => round_trip::<Capabilities>(name, value),
             "bind_result" => round_trip::<Bound>(name, value),

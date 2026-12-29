@@ -209,7 +209,7 @@ pub(crate) fn pid_alive(pid: i64) -> bool {
 }
 
 #[cfg(windows)]
-pub(crate) use vis_guest::jail::pid_alive;
+pub(crate) use vis_tools::jail::pid_alive;
 
 /// The start time of process `pid` in Unix milliseconds, when the system tells it.
 /// A different start time shows that the system reused a process ID.

@@ -30,8 +30,8 @@ use vis_gateway_core::{
     ApiError, Gateway, agents, extensions::client::Binding, refs::Ref, store::SettingOwner,
 };
 #[cfg(test)]
-use vis_guest::native::HostFailure;
-use vis_guest::native::{CallbackCancel, SessionCalls, SessionRequest};
+use vis_tools::worker::host::HostFailure;
+use vis_tools::worker::host::{CallbackCancel, SessionCalls, SessionRequest};
 
 use calls::OwnTool;
 

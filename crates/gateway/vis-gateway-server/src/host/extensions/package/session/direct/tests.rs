@@ -131,7 +131,7 @@ fn no_implicit_export_or_weaker_hop() {
             check(true, true, true, &[]),
             (cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
                 && (cfg!(target_os = "macos")
-                    || (cfg!(target_os = "linux") && vis_guest::jail::userns::proxy_available())))
+                    || (cfg!(target_os = "linux") && vis_tools::jail::userns::proxy_available())))
             .then_some(Isolation::Jailed)
         );
         assert_eq!(check(false, true, false, &[]), None);
@@ -154,7 +154,7 @@ fn no_implicit_export_or_weaker_hop() {
 #[test]
 #[ignore = "requires pinned VIS_JAIL_TEST_RESOURCES on a Landlock-only host"]
 fn unavailable_namespaces_refuse_leaf_before_authorization() {
-    assert!(!vis_guest::jail::userns::proxy_available());
+    assert!(!vis_tools::jail::userns::proxy_available());
     let resources = PathBuf::from(env::var_os("VIS_JAIL_TEST_RESOURCES").unwrap());
     let snapshot = snapshot(Path::new("/bin/true"));
     let run = snapshot.scratch.0.join("denied");

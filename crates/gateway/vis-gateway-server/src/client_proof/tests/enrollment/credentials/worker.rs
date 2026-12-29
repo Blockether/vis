@@ -17,7 +17,7 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_contract::worker::{Call, CallId, CallKind};
-use vis_guest::jail::Jail;
+use vis_tools::jail::Jail;
 fn call(target: String) -> Call {
     Call {
         package: None,

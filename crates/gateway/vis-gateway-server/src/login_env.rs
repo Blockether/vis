@@ -12,7 +12,7 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-use vis_guest::native::exit;
+use vis_tools::worker::host::exit;
 
 /// A login shell that does not answer within this time is stopped.
 const LIMIT: Duration = Duration::from_secs(10);
@@ -220,7 +220,7 @@ fn adoptable(key: &str) -> bool {
     !(key.starts_with("VIS_")
         || key.starts_with("XPC_")
         || key.starts_with("TERM")
-        || vis_guest::native::blocked_env(key.as_bytes())
+        || vis_tools::worker::host::blocked_env(key.as_bytes())
         || matches!(
             key,
             "_" | "PWD"

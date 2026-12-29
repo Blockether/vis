@@ -1,7 +1,7 @@
 //! The word-wrapped CLI table of Vis: a header, a rule, and rows whose cells
 //! wrap inside their columns. The table grows to the terminal width.
 
-use vis_guest::log::utc_parts;
+use vis_tools::log::utc_parts;
 
 /// One table column.
 #[derive(Clone, Copy)]

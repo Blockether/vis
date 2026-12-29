@@ -26,10 +26,9 @@ use vis_gateway_core::{
     events::{ExtensionSignalOwner, Notice, SignalReply},
     services::{ExtensionShell, ProviderAnswer, ProviderOp, ProviderTarget, ShellCall, ShellReply},
 };
-use vis_guest::{
-    HostResult, HostValue,
-    native::{CallbackCancel, HostFailure},
-};
+use vis_tools::worker::HostResult;
+use vis_tools::worker::HostValue;
+use vis_tools::worker::host::{CallbackCancel, HostFailure};
 
 #[derive(Clone, Copy)]
 pub(super) enum Door {

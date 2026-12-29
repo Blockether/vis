@@ -126,15 +126,15 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
             media(&openapi::read_schema(root, "media"))?.into_bytes(),
         ),
         (
-            root.join("crates/gateway/vis-guest/src/native/session_peer/runtime-session.gen.json.zst"),
+            root.join("crates/gateway/vis-tools/src/worker/host/session_peer/runtime-session.gen.json.zst"),
             asset("contract/schema/runtime-session.json")?,
         ),
         (
-            root.join("crates/gateway/vis-guest/src/native/session_peer/runtime.gen.json.zst"),
+            root.join("crates/gateway/vis-tools/src/worker/host/session_peer/runtime.gen.json.zst"),
             asset("contract/schema/runtime.json")?,
         ),
         (
-            root.join("crates/gateway/vis-guest/src/native/session_peer/runtime-package.gen.json.zst"),
+            root.join("crates/gateway/vis-tools/src/worker/host/session_peer/runtime-package.gen.json.zst"),
             asset("contract/schema/runtime-package.json")?,
         ),
         (

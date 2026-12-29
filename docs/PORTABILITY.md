@@ -48,7 +48,7 @@ stage=$(mktemp -d)
 tools/stage-linux-jail-test "$stage"
 VIS_JAIL_TEST_RESOURCES="$stage" \
 VIS_REQUIRE_LINUX_JAIL=1 \
-  cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture
+  cargo test --locked -j2 -p vis-tools --features native --test real_jail -- --nocapture
 ```
 
 ## Runtime package selection

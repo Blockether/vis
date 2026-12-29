@@ -12,7 +12,7 @@ use std::{
 };
 use vis_contract::worker::CallId;
 use vis_gateway_core::ports::Random;
-use vis_guest::native::{CallbackCancel, HostFailure};
+use vis_tools::worker::host::{CallbackCancel, HostFailure};
 
 pub(super) struct Directories {
     root: PathBuf,

@@ -13,13 +13,13 @@ check_tests() {
   done
   rm "$output"
 }
-check_tests -p vis-guest --features native jail::windows::tests::refuses_live_path_policy_and_observes_process_exit <<'TESTS'
+check_tests -p vis-tools --features native jail::windows::tests::refuses_live_path_policy_and_observes_process_exit <<'TESTS'
 jail::windows::tests::refuses_live_path_policy_and_observes_process_exit
 TESTS
-check_tests -p vis-guest --features native refuses_missing_or_modified_release_members_before_creating_a_work_folder <<'TESTS'
+check_tests -p vis-tools --features native refuses_missing_or_modified_release_members_before_creating_a_work_folder <<'TESTS'
 jail::windows::copy_in::tests::refuses_missing_or_modified_release_members_before_creating_a_work_folder
 TESTS
-check_tests -p vis-guest --features native native_windows_copy_in_pipes_conpty_and_job_cleanup <<'TESTS'
+check_tests -p vis-tools --features native native_windows_copy_in_pipes_conpty_and_job_cleanup <<'TESTS'
 jail::windows::copy_in::tests::native_windows_copy_in_pipes_conpty_and_job_cleanup
 TESTS
 check_tests -p vis-gateway-server --no-default-features discovery::tests <<'TESTS'

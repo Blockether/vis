@@ -19,7 +19,7 @@ mod unix {
     use std::sync::atomic::{AtomicU32, Ordering};
     use tokio::sync::Mutex;
     use vis_contract::worker::{Capabilities, Fault};
-    use vis_guest::native::{
+    use vis_tools::worker::host::{
         CallbackCancel, HostCalls, HostFailure, HostRequest, SharedExtension, SharedPackage,
     };
 
@@ -49,7 +49,7 @@ mod unix {
             &self,
             _: HostRequest,
             _: CallbackCancel,
-        ) -> Result<vis_guest::HostResult, HostFailure> {
+        ) -> Result<vis_tools::worker::HostResult, HostFailure> {
             Err(HostFailure)
         }
     }
@@ -77,7 +77,7 @@ mod unix {
         }
 
         fn log(&self, message: std::fmt::Arguments<'_>) {
-            vis_guest::log::line(Some(&self.session), message);
+            vis_tools::log::line(Some(&self.session), message);
         }
 
         async fn process(&self, owner: Owner<'_>) -> io::Result<Option<SharedExtension>> {
@@ -115,15 +115,15 @@ mod unix {
             }
             let mut environment = prepared.variables.clone();
             environment.insert(
-                vis_guest::Var::TmpDir.into(),
+                vis_contract::env::Var::TmpDir.into(),
                 text(&prepared.run)?.to_owned(),
             );
             if let Some(directory) = &prepared.state_directory {
-                environment.insert(vis_guest::Var::VisHome.into(), directory.clone());
+                environment.insert(vis_contract::env::Var::VisHome.into(), directory.clone());
             }
             if !prepared.programs.is_empty() {
                 environment.insert(
-                    vis_guest::Var::Executables.into(),
+                    vis_contract::env::Var::Executables.into(),
                     crate::json_text(&prepared.programs),
                 );
             }

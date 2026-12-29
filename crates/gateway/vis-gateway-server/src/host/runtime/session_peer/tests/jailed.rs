@@ -12,14 +12,14 @@ use vis_contract::{
     config::Sandbox,
     runtime::{SessionTool, ToolParameter},
 };
-use vis_guest::native::session_peer::{
+use vis_tools::worker::host::session_peer::{
     supervise::{
         Call, CallHandler, CallReply, EvalKey, InterruptReason, Launch, Offer, Session,
         SessionError,
     },
     wire::{Codec, Limits},
 };
-use vis_guest::native::{LaunchPurpose, LaunchStdio, Launcher, WorkerProcess};
+use vis_tools::worker::host::{LaunchPurpose, LaunchStdio, Launcher, WorkerProcess};
 
 #[derive(Default)]
 struct Calls {
@@ -153,7 +153,9 @@ fn launch_at(
             run_dir: &scratch,
             offer: Offer {
                 codec: codec.clone(),
-                features: vec![vis_guest::native::session_peer::supervise::REUSE_TOOLS.into()],
+                features: vec![
+                    vis_tools::worker::host::session_peer::supervise::REUSE_TOOLS.into(),
+                ],
                 required_features: vec![],
                 limits: Limits::default(),
             },
@@ -388,7 +390,7 @@ fn two_real_sessions_do_not_share_temp_files() {
     let (wrote, error) = run(&first, &first_dir, &format!("printf first > /tmp/{name}"));
     eprintln!("first session writes /tmp: {wrote} {}", error.trim());
     // Only the namespace jail can give a session its own /tmp.
-    let has_private_tmp = cfg!(target_os = "linux") && vis_guest::jail::userns::proxy_available();
+    let has_private_tmp = cfg!(target_os = "linux") && vis_tools::jail::userns::proxy_available();
     assert_eq!(wrote, has_private_tmp, "{error}");
     if wrote {
         let tool =
@@ -400,7 +402,7 @@ fn two_real_sessions_do_not_share_temp_files() {
     let shared = format!("/tmp/{name}");
     // File tools run outside the jail. They must name the file that the command wrote,
     // or refuse and name the folder to use.
-    let door = vis_guest::jail::files::FileDoor {
+    let door = vis_tools::jail::files::FileDoor {
         scope: vis_policy::Scope {
             root: &scope.root,
             scratch: scope.scratch.as_deref(),

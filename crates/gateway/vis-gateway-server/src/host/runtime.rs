@@ -55,6 +55,7 @@ use std::{fs::canonicalize, os::unix::fs::DirBuilderExt};
 use tokio::sync::Mutex;
 use vis_codec::lock::Lock;
 use vis_config::{Config, ConfigSources, ProviderConfig, Sandboxes};
+use vis_contract::worker::Namespace;
 use vis_contract::{
     activity::Projection,
     agents::Agent,
@@ -88,18 +89,13 @@ use vis_gateway_core::{
     services::{Configuration, ExtensionCounts},
     store::{Binding, ModelPin, NewSession, SessionFacts, Store},
 };
+use vis_tools::jail::files::{Authority, Identity};
 #[cfg(unix)]
-use vis_guest::jail::{Jail, Launcher};
-use vis_guest::{
-    Namespace,
-    jail::files::{Authority, Identity},
-    native::{ChangedPackage, Package, Target, forget_review},
-};
+use vis_tools::jail::{Jail, Launcher};
+use vis_tools::worker::host::{ChangedPackage, Package, Target, forget_review};
 /// Windows loads one copy-in jail per spawn from these resources.
 #[cfg(windows)]
 type Jail = PathBuf;
-#[cfg(target_os = "linux")]
-use vis_guest::native::LaunchPurpose;
 use vis_llm_providers::{canonical::ToolDefinition, ports::BoxFuture};
 #[cfg(target_os = "linux")]
 use vis_policy::Egress;
@@ -107,6 +103,8 @@ use vis_policy::Egress;
 use vis_policy::WorkerPaths;
 use vis_policy::{Access, Policy, Rule};
 use vis_tools::native::{RuntimeFactory, Scope, Session, ToolPorts};
+#[cfg(target_os = "linux")]
+use vis_tools::worker::host::LaunchPurpose;
 
 use crate::store::{
     BlockInputs, NativeStore,
@@ -2110,7 +2108,7 @@ fn bind_failure(error: &io::Error) -> ToolResult {
 fn bind_cause(error: &io::Error) -> String {
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     {
-        use vis_guest::native::session_peer::supervise::SessionError;
+        use vis_tools::worker::host::session_peer::supervise::SessionError;
         if let Some(peer) = error
             .get_ref()
             .and_then(|e| e.downcast_ref::<SessionError>())
@@ -2134,7 +2132,7 @@ fn bind_failure_names_the_reset_without_exposing_host_details() {
     assert!(report.contains("did not run"));
     assert!(report.contains("checkpoint"));
     assert!(!report.contains("private host details"));
-    use vis_guest::native::session_peer::supervise::SessionError;
+    use vis_tools::worker::host::session_peer::supervise::SessionError;
     let error = io::Error::other(SessionError::Lost("private host details".into()));
     assert_eq!(bind_cause(&error), "runtime connection lost");
 }
@@ -2214,7 +2212,7 @@ fn worker_start_failure(error: &io::Error) -> ToolResult {
     ))]
     if error
         .get_ref()
-        .is_some_and(|cause| cause.is::<vis_guest::jail::LinuxPolicyRefusal>())
+        .is_some_and(|cause| cause.is::<vis_tools::jail::LinuxPolicyRefusal>())
     {
         return ToolResult {
             fatal: true,
@@ -2222,25 +2220,25 @@ fn worker_start_failure(error: &io::Error) -> ToolResult {
         };
     }
     let namespaces = if cfg!(target_os = "linux") {
-        vis_guest::jail::userns::probe()
+        vis_tools::jail::userns::probe()
     } else {
-        vis_guest::jail::userns::Namespaces::Available
+        vis_tools::jail::userns::Namespaces::Available
     };
     start_failure(
         error,
         &namespaces,
-        vis_guest::jail::userns::landlock_available(),
+        vis_tools::jail::userns::landlock_available(),
         &env::current_exe().unwrap_or_default(),
     )
 }
 
 fn start_failure(
     error: &io::Error,
-    namespaces: &vis_guest::jail::userns::Namespaces,
+    namespaces: &vis_tools::jail::userns::Namespaces,
     landlock: bool,
     exe: &Path,
 ) -> ToolResult {
-    match vis_guest::jail::userns::diagnose(namespaces, landlock) {
+    match vis_tools::jail::userns::diagnose(namespaces, landlock) {
         Some(found) => ToolResult {
             fatal: true,
             ..failed(format!(
@@ -3549,7 +3547,7 @@ impl ShellEnv {
             if self.is_member {
                 crate::shell_profile::is_harmless(key)
             } else {
-                vis_guest::native::requestable_worker_env(key)
+                vis_tools::worker::host::requestable_worker_env(key)
             }
         })
         .collect()
@@ -3614,10 +3612,13 @@ impl vis_tools::native::Environment for ShellEnv {
             }
             apply_variables(self.variables.as_ref(), true, &mut env)?;
             env.insert(
-                vis_guest::Var::Home.into(),
+                vis_contract::env::Var::Home.into(),
                 self.home.to_string_lossy().into_owned(),
             );
-            env.insert(vis_guest::Var::Path.into(), jailed_path(&self.home, cwd));
+            env.insert(
+                vis_contract::env::Var::Path.into(),
+                jailed_path(&self.home, cwd),
+            );
             env.extend(self.proxy.iter().cloned());
             if let Ok(developer) = env::var("DEVELOPER_DIR") {
                 env.insert("DEVELOPER_DIR".into(), developer);
@@ -3650,7 +3651,7 @@ mod file_gate_tests {
         fs::write(program, "").unwrap();
         let caller = vis_tools::Caller {
             session: "session".into(),
-            namespace: vis_tools::Namespace("sdk".into()),
+            namespace: vis_contract::worker::Namespace("sdk".into()),
             call: None,
         };
         let is_first = |cwd: &Path| {
@@ -3687,7 +3688,7 @@ mod file_gate_tests {
         let read = move || {
             let caller = vis_tools::Caller {
                 session: "session".into(),
-                namespace: vis_tools::Namespace("sdk".into()),
+                namespace: vis_contract::worker::Namespace("sdk".into()),
                 call: None,
             };
             let variables = Some(reader);
@@ -3744,7 +3745,7 @@ mod file_gate_tests {
 
         let scope = Scope {
             session: "s".into(),
-            namespace: vis_tools::Namespace("s".into()),
+            namespace: vis_contract::worker::Namespace("s".into()),
             root: "/personal/bob".into(),
             scratch: None,
             home: "/home/alice".into(),
@@ -3755,7 +3756,7 @@ mod file_gate_tests {
         // The whole environment, with the profile and the variables of this process.
         let caller = vis_tools::Caller {
             session: "s".into(),
-            namespace: vis_tools::Namespace("s".into()),
+            namespace: vis_contract::worker::Namespace("s".into()),
             call: None,
         };
         let env = ShellEnv::new("/home/bob".into(), true);
@@ -4026,7 +4027,7 @@ mod repair_tests {
         worker::Operation,
     };
     use vis_engine::driver::{Invocation, Run};
-    use vis_guest::runtime::{Runtime, RuntimeFuture, RuntimeWorker};
+    use vis_tools::worker::runtime::{Runtime, RuntimeFuture, RuntimeWorker};
 
     struct Worker;
     impl RuntimeWorker for Worker {
@@ -4121,7 +4122,7 @@ mod repair_tests {
 #[cfg(test)]
 mod start_failure_tests {
     use super::*;
-    use vis_guest::jail::userns::Namespaces;
+    use vis_tools::jail::userns::Namespaces;
 
     #[test]
     fn a_refused_user_namespace_ends_the_turn_with_the_cause() {

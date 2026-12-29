@@ -3805,9 +3805,9 @@ dependencies = [
  "url",
  "vis-contract",
  "vis-gateway-server",
- "vis-guest",
  "vis-llm",
  "vis-llm-providers",
+ "vis-tools",
  "windows-sys 0.61.2",
 ]
 
@@ -3993,7 +3993,6 @@ dependencies = [
  "vis-events",
  "vis-extension",
  "vis-gateway-core",
- "vis-guest",
  "vis-inference",
  "vis-injection-guard",
  "vis-lang",
@@ -4013,23 +4012,6 @@ dependencies = [
  "vis-tools",
  "windows-sys 0.61.2",
  "zeroize",
-]
-
-[[package]]
-name = "vis-guest"
-version = "1.10.0"
-dependencies = [
- "libc",
- "rustix",
- "semver",
- "serde",
- "serde_json",
- "tempfile",
- "vis-codec",
- "vis-contract",
- "vis-policy",
- "vis-testkit",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4321,15 +4303,16 @@ dependencies = [
  "regex-automata",
  "regex-syntax",
  "rustix",
+ "semver",
  "serde",
  "serde_json",
  "similar",
+ "tempfile",
  "uds_windows",
  "vis-codec",
  "vis-contract",
  "vis-engine",
  "vis-gateway-core",
- "vis-guest",
  "vis-policy",
  "vis-testkit",
  "windows-sys 0.61.2",

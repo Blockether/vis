@@ -21,4 +21,4 @@
 
 ## Runtime prompt data
 
-Read `vis_guest::runtime::PromptSections` from the worker or static strings from its installed descriptor. The host gives `vis_engine::prompt::Runtime` the core variants, capabilities, standing projection and display format. Shared prompt files live in `contract/engine/prompts`. Runtime text stays in the runtime.
+Read `vis_tools::worker::runtime::PromptSections` from the worker or static strings from its installed descriptor. The host gives `vis_engine::prompt::Runtime` the core variants, capabilities, standing projection and display format. Shared prompt files live in `contract/engine/prompts`. Runtime text stays in the runtime.

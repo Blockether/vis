@@ -20,7 +20,7 @@ use vis_gateway_server::{
     native_extension::{self, ApprovedRelease, ArchiveReview, ProtocolRange, Review},
     vis_cli::{self, Command, Extension, LocalCommand, Name},
 };
-use vis_guest::native::Target;
+use vis_tools::worker::host::Target;
 
 const ASSET: &str = "vis-extension-release.json";
 const DECLARATION: &str = "vis-extension.json";

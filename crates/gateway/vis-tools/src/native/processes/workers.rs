@@ -2,6 +2,9 @@
 //! resource panel, not as anonymous gateway children.
 
 use super::{Life, ResourceRegistry, ResourceRoot, ResourceWatch};
+use crate::worker::host::{
+    ControlPipes, LaunchPurpose, LaunchStdio, Launcher as GuestLauncher, StopScope, WorkerProcess,
+};
 use std::{
     fmt, io,
     process::{Command, ExitStatus},
@@ -9,9 +12,6 @@ use std::{
         Arc, LazyLock, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
-};
-use vis_guest::native::{
-    ControlPipes, LaunchPurpose, LaunchStdio, Launcher as GuestLauncher, StopScope, WorkerProcess,
 };
 
 static WORKERS: LazyLock<ResourceRegistry> = LazyLock::new(ResourceRegistry::default);

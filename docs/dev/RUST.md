@@ -15,6 +15,9 @@
   (`vis_lang::GUIDE`), and a test checks each language. Other arguments are only in the `doc` of a tool.
 - Shared types live in `crates/wire/vis-contract`, generated from `contract/schema/`. No other types crate.
   Known shapes are structs and enums. Never read them as `row["status"]`. Translate a database row in one place.
+- Known names are enums too: `routes::{Param, QueryKey}`, `header::Header`, `env::Var`. Their `name()` gives the text.
+  JSON of a person, an extension or a foreign server stays `Value`. Say why at that place.
+- `vis-tools` has the code: host tools, extension workers (`worker`) and the jail (`jail`).
 - Write JSON with `vis_codec::json`, count it with `vis_codec::wire::json_len`. Never make a text only to measure it.
 - A type lives in the module of its domain, never of a layer or a file. Name it in `crates/tools/vis-dev/src/shapes/list.rs`.
 - Merge two types only when they are one concept: the same meaning of `None` and the same reason to change.

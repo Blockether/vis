@@ -190,10 +190,10 @@ impl Extensions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vis_guest::runtime::RuntimeFuture;
+    use vis_tools::worker::runtime::RuntimeFuture;
 
     struct Fake(&'static str);
-    impl vis_guest::runtime::RuntimeWorker for Fake {
+    impl vis_tools::worker::runtime::RuntimeWorker for Fake {
         fn abort(&self) {}
         fn request(&self, op: Frame) -> RuntimeFuture<'_, Value> {
             Box::pin(async move {
@@ -208,7 +208,7 @@ mod tests {
         }
     }
 
-    fn scope(wire: Box<dyn vis_guest::runtime::RuntimeWorker>) -> Arc<Extensions> {
+    fn scope(wire: Box<dyn vis_tools::worker::runtime::RuntimeWorker>) -> Arc<Extensions> {
         let mut installed = Extensions::default();
         installed.add(
             &mut std::collections::BTreeMap::new(),
@@ -222,7 +222,7 @@ mod tests {
         Arc::new(installed)
     }
 
-    fn worker(wire: Box<dyn vis_guest::runtime::RuntimeWorker>, owner: &str) -> Worker {
+    fn worker(wire: Box<dyn vis_tools::worker::runtime::RuntimeWorker>, owner: &str) -> Worker {
         Worker {
             peer: services::WorkerPeer::new(wire, String::new()),
             discovered: false,
@@ -264,7 +264,7 @@ mod tests {
 
     /// A lane of a shared process: lanes with the same process give one key.
     struct Lane(usize);
-    impl vis_guest::runtime::RuntimeWorker for Lane {
+    impl vis_tools::worker::runtime::RuntimeWorker for Lane {
         fn abort(&self) {}
         fn request(&self, _: Frame) -> RuntimeFuture<'_, Value> {
             Box::pin(async { Ok(Value::Null) })
@@ -278,7 +278,7 @@ mod tests {
     fn a_shared_process_counts_once_and_each_lane_counts_as_a_worker() {
         let mut installed = Extensions::default();
         let mut tools = std::collections::BTreeMap::new();
-        let wires: [Box<dyn vis_guest::runtime::RuntimeWorker>; 4] = [
+        let wires: [Box<dyn vis_tools::worker::runtime::RuntimeWorker>; 4] = [
             Box::new(Lane(7)),
             Box::new(Lane(7)),
             Box::new(Fake("own")),
