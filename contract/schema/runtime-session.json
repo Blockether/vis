@@ -126,9 +126,23 @@
             "new_bytes": {"$ref": "#/$defs/count"}, "is_tty": {"type": "boolean"}
           }}}
         },
-        "apps": {"type": "object", "propertyNames": {"pattern": "\\S"}, "additionalProperties": {"type": "object"}},
-        "extensions": {"type": "object", "propertyNames": {"pattern": "\\S"}, "additionalProperties": {"type": "object"}},
-        "symbols": {"type": "object"},
+        "apps": {
+          "description": "The note of each app or page by its ID.",
+          "type": "object", "propertyNames": {"pattern": "\\S"},
+          "additionalProperties": {
+            "type": "object", "additionalProperties": false, "required": ["kind", "title", "agent_note"],
+            "properties": {
+              "kind": {"enum": ["app", "page"]},
+              "title": {"oneOf": [{"type": "string"}, {"const": null}]},
+              "agent_note": {"type": "string"}
+            }
+          }
+        },
+        "extensions": {
+          "description": "What each extension tells, by its ID.",
+          "type": "object", "propertyNames": {"pattern": "\\S"},
+          "additionalProperties": {"description": "The author of the extension chooses these facts.", "type": "object"}
+        },
         "omitted_images": {"type": "object", "additionalProperties": false, "properties": {
           "meaning": {"type": "string"}, "recover": {"type": "string"},
           "items": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {
