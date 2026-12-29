@@ -6,7 +6,7 @@ import base64
 import json
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, cast
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 
 from blockether.vis import errors
 from blockether.vis._backend._routes import RouteBackend
@@ -15,6 +15,7 @@ from blockether.vis._backend._transport import (
     Response,
     _decode_route,
     _gateway_error,
+    _query_text,
 )
 from blockether.vis._ops import table
 from blockether.vis._wire import to_wire
@@ -53,7 +54,7 @@ class HostRoutes(RouteBackend):
             "route": "/".join(map(segment, path.split("/"))),
         }
         if query:
-            frame["query"] = urlencode(query)
+            frame["query"] = _query_text(query)
         if _OPERATIONS[(method, path)]["request"] == "binary":
             frame["content"] = base64.b64encode(
                 bytes(cast("bytes | bytearray", body))

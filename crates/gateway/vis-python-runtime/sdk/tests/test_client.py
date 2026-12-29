@@ -29,6 +29,8 @@ from blockether.vis import (
     machine,
     speech,
 )
+from blockether.vis._backend._host_routes import HostRoutes
+from blockether.vis._backend.gateway import resolve
 from blockether.vis._contracts import definition, schema
 from blockether.vis.errors import (
     GatewayError,
@@ -222,6 +224,15 @@ def test_auth_error_is_typed_and_mutations_are_not_retried():
         assert error.value.code == "unauthorized"
         assert "test-credential" not in repr(error.value)
         assert len(calls) == 1
+
+
+def test_a_client_and_an_extension_write_the_same_query():
+    # The gateway reads only `true` and `false`, not `True`.
+    query = {"include_empty": True, "limit": 2}
+    target, _ = resolve("GET", "/v1/sessions", {}, query)
+    frame = HostRoutes._frame("GET", "/v1/sessions", {}, query, None)
+    assert target == "/v1/sessions?include_empty=true&limit=2"
+    assert frame["query"] == "include_empty=true&limit=2"
 
 
 def test_contract_call_encodes_identifiers_and_binary_payloads():

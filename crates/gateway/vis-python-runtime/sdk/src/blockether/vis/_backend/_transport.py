@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, TypeVar, cast
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from blockether.vis._backend._transport_types import ViewJournalEvent
 from blockether.vis._contracts import definition, schema, validate
@@ -170,6 +170,16 @@ def _segment(part: object) -> str:
     if not value or value in {".", ".."}:
         raise ValueError("path identifiers must be nonempty, non-dot segments")
     return quote(value, safe="")
+
+
+def _query_text(query: Mapping[str, object]) -> str:
+    """Write a query as the gateway reads it: a flag is `true` or `false`."""
+    return urlencode(
+        {
+            key: str(value).lower() if isinstance(value, bool) else value
+            for key, value in query.items()
+        }
+    )
 
 
 def _field(data: object, name: str, kind: type[_Kind]) -> _Kind:
