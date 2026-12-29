@@ -1,8 +1,9 @@
-use super::common::{answer, invalid, path_id};
+use super::common::{answer, path_id};
 use crate::{
     Gateway, Method, Param, Params, QueryKey, Request, Response,
     services::{ApiFuture, ShellCall},
 };
+use vis_contract::gateway::Empty;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/sessions/:sid/shell", start),
@@ -46,7 +47,7 @@ fn id(p: Params<'_>) -> String {
 
 fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let start = ShellCall::start(req.body_json().await?)?;
+        let start = ShellCall::start(req.body().await?)?;
         call(g, req, p, start).await
     })
 }
@@ -65,14 +66,13 @@ fn output<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
 }
 fn input<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let input = ShellCall::input(id(p), &req.body_json().await?)
-            .ok_or_else(|| invalid("Check the SDK request arguments."))?;
-        call(g, req, p, input).await
+        let input = req.body().await?;
+        call(g, req, p, ShellCall::Input { id: id(p), input }).await
     })
 }
 fn stop<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let stop = ShellCall::stop(id(p), &req.body_json().await?)?;
-        call(g, req, p, stop).await
+        let Empty {} = req.body().await?;
+        call(g, req, p, ShellCall::Stop { id: id(p) }).await
     })
 }

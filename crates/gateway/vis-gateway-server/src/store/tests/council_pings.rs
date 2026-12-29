@@ -1,4 +1,4 @@
-//! Council accepts session IDs and broadcasts while Review stays offline.
+//! Reading Review does not create an ownership journal for Council.
 
 use super::*;
 use crate::review::Review;
@@ -29,10 +29,19 @@ async fn publish(g: &Gateway, sid: &str, mut body: Value, status: u16) -> Value 
 }
 
 #[tokio::test]
-async fn review_stays_offline_and_council_only_accepts_direct_pings_and_broadcasts() {
+async fn review_reads_git_and_council_only_accepts_direct_pings_and_broadcasts() {
     let home = Shadow::new();
     let root = home.0.join("project");
     std::fs::create_dir(&root).unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .current_dir(&root)
+            .args(["init", "--template=", "--initial-branch=main"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::fs::write(root.join("note.txt"), "hello\n").unwrap();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
     let store = Arc::new(store);
@@ -72,9 +81,35 @@ async fn review_stays_offline_and_council_only_accepts_direct_pings_and_broadcas
     let path = format!("/v1/sessions/{sid}/review");
     let agent = request("POST", &path, json!({"action":"read"})).with_agent_session(sid);
     assert_eq!(g.handle(agent).await.status, 403);
-    for action in ["read", "undo_file", "restore", "commit", "send"] {
-        let reply = call(&g, "POST", &path, json!({"action":action}), 503, None).await;
-        assert_unavailable(&reply);
+    let read = json!({"action":"read","scope":"head"});
+    let reply = call(&g, "POST", &path, read, 200, Some("review_snapshot")).await;
+    let snapshot: vis_contract::sessions::ReviewSnapshot = serde_json::from_value(reply).unwrap();
+    assert_eq!(snapshot.files.len(), 1);
+    assert_eq!(snapshot.files[0].path, "note.txt");
+    assert!(snapshot.files[0].diff.contains("+hello"));
+    assert_eq!(snapshot.git.unwrap().branch, "main");
+    for action in [
+        "undo_file",
+        "undo_checkpoint",
+        "restore",
+        "commit",
+        "commit_push",
+        "push_branch",
+        "send",
+        "Send",
+        "",
+    ] {
+        call(&g, "POST", &path, json!({"action":action}), 400, None).await;
+    }
+
+    for body in [
+        json!({"action":"read", "scope":"latest"}),
+        json!({"action":"read", "path":"../other"}),
+        json!({"action":null}),
+        json!({"action":{"send":null}}),
+        json!(["send"]),
+    ] {
+        call(&g, "POST", &path, body, 400, None).await;
     }
 
     let path = format!("/v1/sessions/{sid}/council/owners");
@@ -101,10 +136,4 @@ async fn review_stays_offline_and_council_only_accepts_direct_pings_and_broadcas
     drop(g);
     drop(store);
     worker.join().unwrap();
-}
-
-fn assert_unavailable(reply: &Value) {
-    assert_eq!(reply["error"]["type"], "review-unavailable", "{reply}");
-    assert_eq!(reply["error"]["message"], "do poprawki", "{reply}");
-    assert_eq!(reply["error"]["is_public"], true, "{reply}");
 }

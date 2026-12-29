@@ -32,6 +32,14 @@ crate::vocab::vocabulary! {
     }
 }
 
+/// `gateway.json` `/$defs/prompt_audit_accept_request`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptAcceptRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
 /// The system prompt of each variant, part by part, against the audited baseline, with the
 /// decisions of the ledger in `.vis/prompt-audit`.
 /// `gateway.json` `/$defs/prompt_audit`.
@@ -143,6 +151,30 @@ pub struct PromptAuditVariant {
     pub removed: Vec<String>,
 }
 
+/// `gateway.json` `/$defs/prompt_audit_decision_request`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptDecisionRequest {
+    pub variant: String,
+    pub key: String,
+    pub verdict: PromptAuditVerdict,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl PromptDecisionRequest {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(variant: String, key: String, verdict: PromptAuditVerdict) -> Self {
+        Self {
+            variant,
+            key,
+            verdict,
+            note: None,
+        }
+    }
+}
+
 /// `gateway.json` `/$defs/session_prompt/properties/messages/items`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PromptMessage {
@@ -181,12 +213,31 @@ pub struct PromptPart {
     pub audience: Option<crate::sessions::SessionRole>,
 }
 
+/// `gateway.json` `/$defs/prompt_audit_resolve_request`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptResolveRequest {
+    /// What closed the decision: `done in \<sha\>`, or `rejected: why`.
+    pub note: String,
+}
+
 /// `gateway.json` `/$defs/session_prompt/properties/runtime`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PromptRuntime {
     pub id: String,
     pub display_name: String,
     pub tool_name: String,
+}
+
+/// `gateway.json` `/$defs/prompt_audit_send_request`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptSendRequest {
+    /// The decisions to send. Absent sends every open change request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// The stable system messages of one session, part by part.

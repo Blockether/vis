@@ -131,6 +131,46 @@ fn verified_sender_matches_live_and_replayed_initial_and_steered_input() {
     });
 }
 
+// User decision: the messages above the line in the queue make one next turn.
+#[test]
+fn messages_for_the_next_turn_reach_the_model_in_one_request() {
+    run(async {
+        let home = Home::on_disk();
+        let script = Arc::new(Script::default());
+        script.hold("First.");
+        script.reply("Second.");
+        script.reply("Third.");
+        let h = harness(&home, script.clone()).await;
+        let sid = h.session(Some("Together")).await;
+        h.submit(&sid, json!({"request":"work"})).await;
+        h.until(async || script.calls.lock().len() == 1).await;
+        let mut ids = Vec::new();
+        for text in ["alpha", "beta", "gamma"] {
+            let queued = h.submit(&sid, json!({"request":text})).await;
+            ids.push(queued["turn_id"].as_str().unwrap().to_owned());
+        }
+        for id in &ids[..2] {
+            let path = format!("/v1/sessions/{sid}/turns/{id}");
+            let (code, answer) = h.call("PATCH", &path, json!({"deliver":"next_turn"})).await;
+            assert_eq!(code, 200, "{answer}");
+        }
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, &ids[2]).await == "completed")
+            .await;
+        assert_eq!(script.calls.lock().len(), 3);
+        let (first, together, last) = (
+            request(&script, 0),
+            request(&script, 1),
+            request(&script, 2),
+        );
+        assert!(!first.iter().any(|line| line.contains("alpha")));
+        assert!(only(&together, "alpha") < only(&together, "beta"));
+        assert!(!together.iter().any(|line| line.contains("gamma")));
+        only(&last, "gamma");
+        h.stop().await;
+    });
+}
+
 #[test]
 fn a_message_sent_into_a_turn_stays_in_every_later_request() {
     run(async {

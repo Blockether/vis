@@ -5,14 +5,11 @@ use crate::{
     services::ApiFuture,
     store::SessionFacts,
     turns::{Call, Operation, Query, QueueEdit, Submission},
-    views::{Exact, Sent},
 };
-use serde::Deserialize;
-use serde_json::Value;
-use std::borrow::Cow;
 use vis_contract::{
-    foreign,
+    nullable::Nullable,
     sessions::{GoalControl, SessionGoals},
+    turns::{CancelCurrent, RequestFile, TurnQueueEdit, TurnRequest},
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -49,9 +46,8 @@ fn goals<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
 
 fn control_goal<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let (sid, body) = (session_id(g, p).await?, r.body_json().await?);
-        let invalid = |_| ApiError::new(400, "invalid-request", "action must be pause or clear");
-        let Exact(GoalControl { action }) = serde_json::from_value(body).map_err(invalid)?;
+        let sid = session_id(g, p).await?;
+        let GoalControl { action } = r.body().await?;
         let goal = g.services().turns.control_goal(sid, action).await?;
         answer(200, goal)
     })
@@ -116,53 +112,43 @@ fn wait_arg(r: &Request, key: QueryKey) -> Result<Option<u64>, ApiError> {
         .transpose()
 }
 
-/// The fields of a message that a member can send. The project of the member
-/// decides the model, and a command could reach more than the agent.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MemberMessage<'a> {
-    #[serde(borrow, default, deserialize_with = "foreign::word")]
-    request: Option<Cow<'a, str>>,
-    #[serde(borrow, default, deserialize_with = "foreign::word")]
-    display_request: Option<Cow<'a, str>>,
-    #[serde(borrow, default, deserialize_with = "foreign::word")]
-    idempotency_key: Option<Cow<'a, str>>,
-    #[serde(default)]
-    attachments: Sent<Vec<MemberUpload>>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MemberUpload {
-    upload_id: String,
-}
-
 /// The longest text of one message of a member, in bytes.
 const MEMBER_TEXT: usize = 256 * 1024;
 
-fn check_member_message(body: &Value) -> Result<(), ApiError> {
-    if !body.is_object() {
-        return Ok(());
-    }
-    let message = MemberMessage::deserialize(body).map_err(|_| crate::member_closed())?;
-    let is_id = |file: &MemberUpload| (1..=128).contains(&file.upload_id.len());
-    let files = message.attachments.value();
-    let has_ids = files.is_some_and(|files| !files.is_empty() && files.iter().all(is_id));
-    if !message.attachments.is_absent() && !has_ids {
+/// A member sends a text and uploads. The project of the member decides the model, and a command
+/// could reach more than the agent.
+fn check_member_message(message: &TurnRequest) -> Result<(), ApiError> {
+    let is_plain = message.provider.is_none()
+        && message.model.is_none()
+        && message.reasoning_default.is_absent()
+        && message.extra_body.is_none()
+        && message.turn_features.is_none()
+        && message.comments.is_none();
+    let is_upload = |file: &RequestFile| {
+        let id = file.upload_id.as_ref();
+        id.is_some_and(|id| (1..=128).contains(&id.len()))
+            && *file
+                == RequestFile {
+                    upload_id: id.cloned(),
+                    ..RequestFile::default()
+                }
+    };
+    let files = message.attachments.as_ref();
+    if !is_plain || !files.is_none_or(|files| !files.is_empty() && files.iter().all(is_upload)) {
         return Err(crate::member_closed());
     }
     // Each parser of commands skips other leading characters.
     let skipped = |c: char| {
         c.is_whitespace() || c.is_control() || crate::prompt::blank(c.encode_utf8(&mut [0; 4]))
     };
-    let request = message.request.as_deref().unwrap_or_default();
-    if request.trim_start_matches(skipped).starts_with(['/', '!']) {
+    let request = message.request.value();
+    if request.is_some_and(|text| text.trim_start_matches(skipped).starts_with(['/', '!'])) {
         return Err(crate::member_closed());
     }
     let texts = [
-        message.request,
-        message.display_request,
-        message.idempotency_key,
+        request,
+        message.display_request.value(),
+        message.idempotency_key.as_ref(),
     ];
     if texts.iter().flatten().any(|text| text.len() > MEMBER_TEXT) {
         return Err(ApiError::new(
@@ -189,17 +175,11 @@ async fn session(
 }
 
 // Queued commands do not carry the device's live folder approval.
-fn check_cd(r: &Request, body: &Value) -> Result<(), ApiError> {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Asked<'a> {
-        #[serde(borrow, deserialize_with = "foreign::text")]
-        request: Cow<'a, str>,
-    }
+fn check_cd(r: &Request, request: &Nullable<String>) -> Result<(), ApiError> {
     if r.is_remote_host()
-        && let Asked { request } = foreign::view(body)
+        && let Some(request) = request.value()
         && let Some((crate::turns::slashes::Command::Cd, path)) =
-            crate::turns::slashes::parse(&request)
+            crate::turns::slashes::parse(request)
         && !path.is_empty()
     {
         return Err(ApiError::new(
@@ -214,18 +194,21 @@ fn check_cd(r: &Request, body: &Value) -> Result<(), ApiError> {
 fn submit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let sid = path_id(p, Param::Sid);
-        let body = r.body_json().await?;
+        let body: TurnRequest = r.body().await?;
         if r.member().is_some() {
             check_member_message(&body)?;
         }
-        check_cd(r, &body)?;
+        check_cd(r, &body.request)?;
         let session = session(g, &sid, || not_found("session", &sid)).await?;
         if session.session.archived_at.is_some() {
             let error = ApiError::new(409, "session-archived", "session is archived");
             return Err(error.extra("session_id", sid));
         }
-        check_start_limits(&body)?;
-        let mut message = Submission::read(body)?;
+        let key = body.idempotency_key.as_deref();
+        if !key.is_none_or(vis_events::is_start_key) {
+            return Err(invalid("idempotency_key must have 1 to 1024 characters"));
+        }
+        let mut message = Submission::try_from(body)?;
         crate::skills::expand(g, &session, &mut message).await?;
         g.staging(r).resolve(
             &session.session.id,
@@ -257,12 +240,11 @@ fn submit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
 fn edit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let (sid, tid) = (path_id(p, Param::Sid), path_id(p, Param::Tid));
-        let body = r.body_json().await?;
-        check_cd(r, &body)?;
+        let body: TurnQueueEdit = r.body().await?;
+        check_cd(r, &body.request)?;
         let session = session(g, &sid, || ApiError::turn_not_found(&tid)).await?;
-        check_start_limits(&body)?;
         let mut edit =
-            QueueEdit::read(body).map_err(|error| error.extra("turn_id", tid.as_str()))?;
+            QueueEdit::try_from(body).map_err(|error| error.extra("turn_id", tid.as_str()))?;
         if let Some(files) = &mut edit.attachments {
             let now = g.ports().clock.monotonic_ms();
             g.uploads.resolve(&session.session.id, now, files)?;
@@ -271,27 +253,12 @@ fn edit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Resp
     })
 }
 
-fn check_start_limits(body: &Value) -> Result<(), ApiError> {
-    if vis_events::valid_attach_start_input(body) {
-        Ok(())
-    } else {
-        Err(invalid("The turn request exceeds a start field limit."))
-    }
-}
-
 fn cancel_current<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Body<'a> {
-        #[serde(borrow, deserialize_with = "foreign::text")]
-        idempotency_key: Cow<'a, str>,
-    }
     Box::pin(async move {
         let sid = path_id(p, Param::Sid);
-        let body = r.body_json().await?;
+        let CancelCurrent { idempotency_key } = r.body().await?;
         let session = session(g, &sid, || not_found("session", &sid)).await?;
-        let Body { idempotency_key } = foreign::view(&body);
-        let op = Operation::CancelCurrent(idempotency_key.into_owned());
+        let op = Operation::CancelCurrent(idempotency_key);
         call(g, r, session, String::new(), op).await
     })
 }

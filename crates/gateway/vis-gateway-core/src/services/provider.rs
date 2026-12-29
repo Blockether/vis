@@ -2,9 +2,13 @@
 
 use serde::Serialize;
 use std::fmt;
-use vis_contract::provider::{
-    ModelsCatalog, ProviderAccount, ProviderLimits, ProviderPresets, ProviderStatus, ResetResult,
-    RouterFleet, SignInAnswer, SignInFlow, SignInPurpose,
+use vis_contract::{
+    provider::{
+        CreditReset, ModelsCatalog, ProviderAccount, ProviderAdd, ProviderLimits, ProviderPresets,
+        ProviderStatus, ResetResult, RouterFleet, SignInAnswer, SignInConfirm, SignInFlow,
+        SignInPurpose,
+    },
+    settings::RouterEdit,
 };
 
 /// The host finds the provider and the account, and answers for them. A key or a code can be in
@@ -12,21 +16,21 @@ use vis_contract::provider::{
 #[derive(Clone, Eq, PartialEq)]
 pub enum ProviderOp {
     Presets,
-    Add(NewProvider),
+    Add(ProviderAdd),
     Remove,
     /// Start a sign-in. No purpose: the sign-in of the provider.
     AuthStart(Option<SignInPurpose>),
-    /// Go on with a sign-in that runs. A request can name no flow.
+    /// Go on with a sign-in that runs.
     AuthStep {
-        flow_id: Option<String>,
+        flow_id: String,
         step: SignInStep,
     },
     Limits,
     Logout(Option<SignInPurpose>),
-    ResetCredits(ResetAsk),
+    ResetCredits(CreditReset),
     Status,
     Catalog,
-    Select(ThinkingEdit),
+    Select(RouterEdit),
     /// Add one more account to a provider.
     AddAccount {
         label: String,
@@ -114,24 +118,6 @@ impl ProviderTarget {
     }
 }
 
-/// A provider that a person adds.
-#[derive(Clone, Eq, PartialEq)]
-pub struct NewProvider {
-    pub id: String,
-    pub base_url: Option<String>,
-    pub api_style: Option<String>,
-    /// Empty when the request has no list of model ids.
-    pub models: Vec<String>,
-}
-
-impl fmt::Debug for NewProvider {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.debug_struct("NewProvider")
-            .field("id", &self.id)
-            .finish_non_exhaustive()
-    }
-}
-
 #[derive(Clone, Eq, PartialEq)]
 pub enum SignInStep {
     Complete {
@@ -153,41 +139,6 @@ impl fmt::Debug for SignInStep {
     }
 }
 
-/// Whether a sign-in is the account that has its workspace already.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SignInConfirm {
-    Same,
-    New,
-}
-
-/// A reset of the limits, paid with a credit. The host refuses a missing id.
-#[derive(Clone, Eq, PartialEq)]
-pub struct ResetAsk {
-    /// The account id of the provider, not of Vis.
-    pub account_id: Option<String>,
-    pub idempotency_key: Option<String>,
-}
-
-impl fmt::Debug for ResetAsk {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.debug_struct("ResetAsk").finish_non_exhaustive()
-    }
-}
-
-/// A change of the thinking of one provider. No value clears the setting.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ThinkingEdit {
-    pub provider: String,
-    pub setting: ThinkingSetting,
-    pub value: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ThinkingSetting {
-    Level,
-    Effort,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,17 +150,14 @@ mod tests {
             confirm: None,
         };
         let op = ProviderOp::AuthStep {
-            flow_id: Some("flow-secret".into()),
+            flow_id: "flow-secret".into(),
             step,
         };
         assert_eq!(format!("{op:?}"), "AuthStep(Complete)");
-        let new = NewProvider {
-            id: "p".into(),
+        let new = ProviderAdd {
             base_url: Some("https://user:secret@example.org".into()),
-            api_style: None,
-            models: Vec::new(),
+            ..ProviderAdd::new("p".into())
         };
-        assert_eq!(format!("{new:?}"), "NewProvider { id: \"p\", .. }");
         assert_eq!(format!("{:?}", ProviderOp::Add(new)), "Add");
     }
 }

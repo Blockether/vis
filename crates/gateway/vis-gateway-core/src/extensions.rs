@@ -1,12 +1,11 @@
 //! Runtime-neutral extension contributions supplied by a host.
 
 use crate::{ApiError, automation::AutomationRunner, services::ApiFuture, store::SessionFacts};
-use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 use vis_contract::{
     event::{ExtensionsReloaded, Payload},
-    extensions::{KeybindingResult, KeybindingRow, ReloadedScope},
+    extensions::{KeybindingResult, KeybindingRow, KeybindingRun, ReloadedScope},
     sessions::SlashCommand,
 };
 
@@ -61,26 +60,15 @@ pub enum Channel {
     Tui,
 }
 
-/// The run binding that a person pressed.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Keybinding {
-    pub extension: String,
-    #[serde(default = "default_group")]
-    pub group: String,
-    pub key: String,
-}
+/// The group of a run binding that names none.
+pub const RUN_GROUP: &str = "Extensions";
 
-fn default_group() -> String {
-    "Extensions".into()
-}
-
-impl Keybinding {
-    pub(crate) fn is_valid(&self) -> bool {
-        !self.extension.is_empty()
-            && matches!(self.key.as_bytes(), [b'!'..=b'~'])
-            && (1..=24).contains(&self.group.chars().count())
-    }
+/// Whether a person can press this key in this group.
+pub(crate) fn is_run_key(run: &KeybindingRun) -> bool {
+    let group = run.group.as_deref().unwrap_or(RUN_GROUP);
+    !run.extension.is_empty()
+        && matches!(run.key.as_bytes(), [b'!'..=b'~'])
+        && (1..=24).contains(&group.chars().count())
 }
 
 #[derive(Debug, Default)]
@@ -178,7 +166,7 @@ pub trait Host: Send + Sync {
     fn keybinding<'a>(
         &'a self,
         _session: &'a SessionFacts,
-        _binding: &'a Keybinding,
+        _binding: &'a KeybindingRun,
     ) -> ApiFuture<'a, Option<KeybindingResult>> {
         Box::pin(async { Ok(None) })
     }

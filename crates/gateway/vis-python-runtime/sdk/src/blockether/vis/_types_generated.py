@@ -3032,7 +3032,7 @@ class TurnAttachment(TypedDict):
     origin: NotRequired[AttachmentOrigin]
 
 
-TurnDelivery: TypeAlias = Literal["turn_end", "next_iteration"]
+TurnDelivery: TypeAlias = Literal["turn_end", "next_turn", "next_iteration"]
 
 
 class AttachmentPreview(TypedDict):
@@ -4089,6 +4089,9 @@ class RouterFleet(TypedDict):
     is_removed: NotRequired[bool]
 
 
+SignInPurpose: TypeAlias = Literal["console"]
+
+
 class ProviderAuthVariant1FieldsItem(TypedDict):
     id: str
     label: str
@@ -4106,7 +4109,7 @@ class ProviderAuthVariant1(TypedDict):
     url: NotRequired[str]
     redirect_uri: NotRequired[str]
     callback_mode: NotRequired[Literal["app", "loopback", "manual"]]
-    purpose: NotRequired[Literal["console"]]
+    purpose: NotRequired[SignInPurpose]
     user_code: NotRequired[str]
     verification_uri: NotRequired[str]
     interval_ms: NotRequired[int]

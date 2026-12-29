@@ -844,16 +844,22 @@ impl World {
     /// A wrong body changes no goal and names the two actions.
     async fn refuses_other_controls(&self) {
         let path = format!("/v1/sessions/{}/goal", self.sid);
-        for body in [
-            json!({"action":"resume"}),
-            json!({"action":"pause","reason":"x"}),
-            json!(["pause"]),
-            json!({}),
+        for (body, reason) in [
+            (
+                json!({"action":"resume"}),
+                "action must be `pause` or `clear`.",
+            ),
+            (
+                json!({"action":"pause","reason":"x"}),
+                "reason is not a known field.",
+            ),
+            (json!(["pause"]), "The body must be a JSON object."),
+            (json!({}), "action is missing."),
         ] {
             let (code, refusal) = self.h().call("POST", &path, body.clone()).await;
             assert_eq!(code, 400, "{body}");
             let message = &refusal["error"]["message"];
-            assert_eq!(message, "action must be pause or clear", "{body}");
+            assert_eq!(message, reason, "{body}");
         }
     }
 

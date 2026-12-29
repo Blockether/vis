@@ -2,15 +2,16 @@
 
 use crate::{
     ApiError, Gateway,
-    council::{self, Message, Ping, Purpose, ReadAnswer, ReadKind},
+    council::{self, Message, Purpose, ReadAnswer, ReadRequest},
+    http::arguments,
+    rules::Shape,
     services::{ApiFuture, RouteRow},
     signal::Signal,
     store::{ModelPin, SessionFacts},
     turns::{Call, Operation, Query},
-    views::Sent,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -20,6 +21,7 @@ use std::{
         Arc, LazyLock, OnceLock,
         atomic::{AtomicI64, Ordering},
     },
+    time::Duration,
 };
 use vis_codec::lock::Lock;
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
@@ -27,20 +29,22 @@ use vis_contract::{
     MAX_ACTIVE_CHILDREN,
     activity::State,
     agents::{
-        Agent, AgentCancelled, AgentCreate, AgentMoment, AgentMomentKind, AgentOutcome, AgentPatch,
-        AgentRecord, AgentRecordError, AgentRecordErrorCode, AgentRecordStatus, AgentRole,
-        AgentStatus, AgentTimeline, SpawnedAgent, SubagentTask, TeamChange, TeamClock, TeamCounts,
+        Agent, AgentAnswer, AgentCancel, AgentCancelled, AgentCreate, AgentMoment, AgentMomentKind,
+        AgentPatch, AgentQuestion, AgentRecord, AgentRecordError, AgentRecordErrorCode,
+        AgentRecordRequest, AgentRecordStatus, AgentReport, AgentRole, AgentSpawn, AgentStatus,
+        AgentTasks, AgentTimeline, SpawnedAgent, SubagentTask, TeamChange, TeamClock, TeamCounts,
         TeamUpdate,
     },
     content::Block,
     council::{
-        CouncilEntry, CouncilPing, CouncilReadiness, CouncilRequest, CouncilWatchTask,
-        CouncilWatchTaskKind,
+        CouncilEntry, CouncilPing, CouncilPublish, CouncilReadiness, CouncilRequest, CouncilWatch,
+        CouncilWatchTask, CouncilWatchTaskKind, PingTarget,
     },
     event::{Payload, StepTextField, TaskChanged},
     foreign,
     ids::{AgentRef, SessionId, TurnId},
     nullable::Nullable,
+    open::Object,
     refs::Ref,
     sessions::{ModelPref, TurnRoute},
     steps::StepStatus,
@@ -199,10 +203,10 @@ impl Team {
         &self,
         gw: &Gateway,
         session: &str,
-        after: Sent<String>,
+        after: Option<&str>,
     ) -> Result<CouncilWatchTask, ApiError> {
         let epoch = self.epoch(gw)?;
-        let since = council::position(epoch, session, &after)?;
+        let since = council::position(epoch, session, after)?;
         let id = self.new_watch(gw, session).await?;
         let children = has_open_children(gw, session).await?;
         let logs = council_logs(gw, session).await?;
@@ -306,12 +310,27 @@ impl Team {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Command {
-    Spawn,
-    Run,
-    Answer,
-    Record,
+/// An operation on subagents, with what it needs.
+#[derive(Debug)]
+pub(crate) enum Command {
+    Spawn(AgentSpawn),
+    Run(AgentTasks),
+    Answer(AgentAnswer),
+    Record(AgentRecordRequest),
+}
+
+impl Command {
+    pub(crate) fn spawn(args: &Object) -> Result<Self, ApiError> {
+        tasks(args, Shape::AgentSpawn).map(Self::Spawn)
+    }
+
+    pub(crate) fn run(args: &Object) -> Result<Self, ApiError> {
+        tasks(args, Shape::AgentTasks).map(Self::Run)
+    }
+
+    pub(crate) fn answer(args: &Object) -> Result<Self, ApiError> {
+        arguments(args, Shape::AgentAnswer).map(Self::Answer)
+    }
 }
 
 /// What a subagent operation answers.
@@ -333,38 +352,6 @@ fn invalid(message: impl Into<String>) -> ApiError {
 
 fn unknown(message: &'static str) -> ApiError {
     ApiError::new(404, "session-not-found", message)
-}
-
-/// The fields of a call that can have the fields `names`.
-fn sent<T: DeserializeOwned>(args: Map<String, Value>, names: &[&str]) -> Result<T, ApiError> {
-    if let Some(key) = args.keys().find(|key| !names.contains(&key.as_str())) {
-        return Err(invalid(format!(
-            "Unknown subagent field {key:?}. Use {}.",
-            names.join(", ")
-        )));
-    }
-    T::deserialize(args).map_err(|_| invalid("Expected an agents JSON object"))
-}
-
-fn needed(field: Sent<String>, name: &str) -> Result<String, ApiError> {
-    let text = field.into_value().filter(|text| !text.is_empty());
-    text.ok_or_else(|| invalid(format!("Missing or invalid {name}")))
-}
-
-fn bounded(field: Sent<String>, name: &str, max: usize) -> Result<String, ApiError> {
-    let text = needed(field, name)?;
-    if text.trim().is_empty() || text.chars().count() > max {
-        return Err(invalid(format!("Invalid subagent {name}")));
-    }
-    Ok(text)
-}
-
-fn one_line(field: Sent<String>, name: &str, max: usize) -> Result<String, ApiError> {
-    let text = bounded(field, name, max)?;
-    if text.contains(['\r', '\n']) {
-        return Err(invalid(format!("Invalid subagent {name}")));
-    }
-    Ok(text)
 }
 
 /// The clock time of a Task.
@@ -415,87 +402,30 @@ async fn validate_pair(gw: &Gateway, owner: &str, pair: ModelPin) -> Result<Mode
         .map_err(|error| invalid(error.message()))
 }
 
-fn fit_title(title: Sent<String>) -> Result<String, ApiError> {
-    let title = title.into_value().unwrap_or_default();
-    let title = title.trim();
-    if title.is_empty() || title.contains(['\r', '\n']) {
-        return Err(invalid(
-            "Each subagent needs a title: one short line for people, like \
-             {\"title\": \"Check the parser\", \"task\": ...}. No subagent started.",
-        ));
-    }
-    // Only the display label is bounded. Preserve the full task.
-    Ok(title.chars().take(60).collect())
+/// What to say after a refused spawn.
+const SPAWN_HELP: &str = "No subagent started. Give each task like {\"title\": \"Check the parser\", \
+     \"task\": ..., \"role\": \"research|implement|verify\"}. The title is one short line for people.";
+
+/// The arguments of a call that starts subagents.
+fn tasks<T: DeserializeOwned>(args: &Object, shape: Shape) -> Result<T, ApiError> {
+    let read = arguments(args, shape);
+    read.map_err(|error| invalid(format!("{} {SPAWN_HELP}", error.message())))
 }
 
-/// One task to start.
-#[derive(Debug, Serialize)]
-struct SpawnRequest {
-    task: String,
-    title: String,
-    role: AgentRole,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    after: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    key: Option<String>,
-}
-
-impl SpawnRequest {
-    /// The digest of the request. A spawn key names one request.
-    fn fingerprint(&self) -> String {
-        sha256_hex(canonical_json_str(self).as_bytes())
-    }
-}
-
-fn read_spawn(args: Map<String, Value>, batch: bool) -> Result<SpawnRequest, ApiError> {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Task {
-        task: Sent<String>,
-        title: Sent<String>,
-        role: Sent<AgentRole>,
-        after: Sent<Vec<String>>,
-        key: Sent<String>,
-    }
-    const FIELDS: &[&str] = &["task", "title", "role", "after", "key"];
-    let names = if batch { FIELDS.get(..4) } else { None };
-    let sent: Task = sent(args, names.unwrap_or(FIELDS))?;
-    let task = needed(sent.task, "task")?;
-    council::safe_text(&task, 65_536)?;
-    let title = fit_title(sent.title)?;
-    let key = match sent.key {
-        Sent::Absent => None,
-        key @ (Sent::Null | Sent::Wrong | Sent::Value(_)) => Some(bounded(key, "key", 256)?),
-    };
-    let after = read_after(sent.after)?;
-    let role = match sent.role {
-        Sent::Absent => AgentRole::Implement,
-        Sent::Value(role) => role,
-        Sent::Null | Sent::Wrong => return Err(invalid("Invalid subagent role")),
-    };
-    Ok(SpawnRequest {
-        task,
-        title,
-        role,
-        after,
-        key,
+/// `sent` with its role and the title that people see.
+fn request(sent: AgentSpawn) -> Result<AgentSpawn, ApiError> {
+    council::safe_text(&sent.task, 65_536)?;
+    Ok(AgentSpawn {
+        // Only the display label is bounded. Preserve the full task.
+        title: sent.title.trim().chars().take(60).collect(),
+        role: Some(sent.role.unwrap_or(AgentRole::Implement)),
+        ..sent
     })
 }
 
-/// The earlier tasks that a new task waits for, each one time.
-fn read_after(after: Sent<Vec<String>>) -> Result<Option<Vec<String>>, ApiError> {
-    if after.is_absent() {
-        return Ok(None);
-    }
-    let after = after.into_value().unwrap_or_default();
-    let each: BTreeSet<_> = after.iter().collect();
-    if !(1..=128).contains(&after.len())
-        || after.iter().any(String::is_empty)
-        || each.len() != after.len()
-    {
-        return Err(invalid("Invalid subagent after"));
-    }
-    Ok(Some(after))
+/// The digest of a request. A spawn key names one request.
+fn fingerprint(request: &AgentSpawn) -> String {
+    sha256_hex(canonical_json_str(request).as_bytes())
 }
 
 /// The status of a task that waits for tasks with these statuses.
@@ -586,7 +516,7 @@ async fn dependencies(
 async fn spawn(
     gw: &Gateway,
     parent: &SessionFacts,
-    request: SpawnRequest,
+    request: AgentSpawn,
     batch: Option<(&str, usize)>,
 ) -> Result<Agent, ApiError> {
     let sid = &parent.session.id;
@@ -598,7 +528,7 @@ async fn spawn(
         ));
     }
     let context = gw.services().turns.parent_context(sid);
-    let fingerprint = request.fingerprint();
+    let fingerprint = fingerprint(&request);
     let key = request.key.map(|key| format!("key:sdk:{key}")).or_else(|| {
         context.as_ref().map(|c| match batch {
             Some((id, n)) => format!("{}:{id}:{n}", c.turn_id),
@@ -647,7 +577,7 @@ async fn spawn(
             turn: context.turn_id,
             task: request.task,
             title: request.title,
-            role: request.role,
+            role: request.role.unwrap_or(AgentRole::Implement),
             status,
             model: pair.model,
             provider: pair.provider,
@@ -719,7 +649,7 @@ async fn delegate(gw: &Gateway, row: &Agent) -> Result<(), ApiError> {
     })?;
     let mut message = Message::new(row.task.clone(), Some(context.activation_id));
     message.purpose = Purpose::Task;
-    message.ping = Some(Ping::Sessions(vec![row.session_id.to_string()]));
+    message.ping = Some(PingTarget::List(vec![row.session_id.to_string()]));
     message.idempotency_key = Some(delegation_key(row));
     council::publish(gw, sid, message).await?;
     Ok(())
@@ -1420,26 +1350,17 @@ pub(crate) async fn follow_up(
 async fn run(
     gw: &Gateway,
     parent: &SessionFacts,
-    args: Map<String, Value>,
+    asked: AgentTasks,
 ) -> Result<Vec<SubagentTask>, ApiError> {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Run {
-        tasks: Sent<Vec<Map<String, Value>>>,
-    }
-    let Run { tasks } = sent(args, &["tasks"])?;
-    let tasks = tasks.into_value().filter(|tasks| !tasks.is_empty());
-    let tasks = tasks.ok_or_else(|| {
-        invalid(
-            "Invalid subagent run arguments: tasks. Give a non-empty list of \
-             {\"title\": ..., \"task\": ..., \"role\": \"research|implement|verify\"}. No subagent started.",
-        )
-    })?;
     let owner = &parent.session.id;
-    let mut requests = Vec::with_capacity(tasks.len());
-    for task in tasks {
-        requests.push(read_spawn(task, true)?);
-    }
+    let requests = asked.tasks.into_iter().map(|task| {
+        request(AgentSpawn {
+            role: task.role,
+            after: task.after,
+            ..AgentSpawn::new(task.task, task.title)
+        })
+    });
+    let requests = requests.collect::<Result<Vec<_>, _>>()?;
     let batch = council::call_id(gw)?;
     let mut started = Vec::new();
     for (index, request) in requests.into_iter().enumerate() {
@@ -1451,43 +1372,32 @@ async fn run(
 
 // The route and the guest host use one operation future.
 #[inline(never)]
-pub fn operation<'a>(
+pub(crate) fn operation<'a>(
     gw: &'a Gateway,
     actor: &'a str,
-    operation: Command,
-    args: Map<String, Value>,
+    command: Command,
 ) -> ApiFuture<'a, Done> {
-    /// The answer to a question of a child, or the child alone.
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Answer {
-        session_id: Sent<String>,
-        text: Sent<String>,
-    }
     Box::pin(async move {
         let store = &gw.services().store;
         let parent = store
             .session_get(actor.into())
             .await?
             .ok_or_else(|| unknown("Unknown session"))?;
-        Ok(match operation {
-            Command::Run => Done::Started(run(gw, &parent, args).await?),
-            Command::Spawn => {
-                let row = spawn(gw, &parent, read_spawn(args, false)?, None).await?;
+        Ok(match command {
+            Command::Run(tasks) => Done::Started(run(gw, &parent, tasks).await?),
+            Command::Spawn(sent) => {
+                let row = spawn(gw, &parent, request(sent)?, None).await?;
                 Done::Spawned(Box::new(agent_view(gw, &row).await?))
             }
-            Command::Answer => {
-                let answer: Answer = sent(args, &["session_id", "text"])?;
-                let row = controlled(gw, actor, &needed(answer.session_id, "session_id")?).await?;
-                let text = bounded(answer.text, "text", 8192)?;
+            Command::Answer(AgentAnswer { session_id, text }) => {
+                let row = controlled(gw, actor, session_id.as_str()).await?;
                 if !reply_request(gw, actor, row.session_id.as_str(), text).await? {
                     return Err(invalid("That subagent has no open question"));
                 }
                 Done::Rows([Box::new(record(gw, &row).await?)])
             }
-            Command::Record => {
-                let Answer { session_id, .. } = sent(args, &["session_id"])?;
-                let row = controlled(gw, actor, &needed(session_id, "session_id")?).await?;
+            Command::Record(AgentRecordRequest { session_id }) => {
+                let row = controlled(gw, actor, session_id.as_str()).await?;
                 Done::Rows([Box::new(record(gw, &row).await?)])
             }
         })
@@ -1546,15 +1456,9 @@ fn cancel_child(gw: &Gateway, row: Agent) -> ApiFuture<'_, AgentCancelled> {
 async fn cancel_by_id(
     gw: &Gateway,
     actor: &str,
-    args: Map<String, Value>,
+    AgentCancel { task }: AgentCancel,
 ) -> Result<AgentCancelled, ApiError> {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Cancel {
-        task: Sent<String>,
-    }
-    let Cancel { task } = sent(args, &["task"])?;
-    let row = controlled(gw, actor, &one_line(task, "task", 256)?).await?;
+    let row = controlled(gw, actor, &task).await?;
     if row.leader_id.as_str() != actor || row.parent_id.as_str() != actor {
         return Err(conflict(
             "not-owner",
@@ -1863,36 +1767,48 @@ async fn settle_promotion(gw: &Gateway, next: Agent) -> Result<Agent, ApiError> 
     Ok(next)
 }
 
-/// A Council call of a guest.
-#[derive(Clone, Copy)]
+/// A Council call of a guest, with its arguments.
 enum GuestCall {
     Team(Command),
-    Read(ReadKind, &'static [&'static str]),
-    Publish,
-    Cancel,
-    Changed,
-    Ask,
-    Result,
+    Read(ReadRequest),
+    Publish(CouncilPublish),
+    Cancel(AgentCancel),
+    Changed(CouncilWatch),
+    Ask(AgentQuestion),
+    Result(AgentReport),
 }
 
 impl GuestCall {
-    fn named(name: &str) -> Option<Self> {
-        let entries = &["after", "thread_id", "space_id", "limit"];
-        Some(match name {
-            "council.run" => Self::Team(Command::Run),
-            "council.answer" => Self::Team(Command::Answer),
-            "council.record" => Self::Team(Command::Record),
-            "council.read" => Self::Read(ReadKind::Entries, entries),
-            "council.get" => Self::Read(ReadKind::Entry, &["entry_id", "space_id"]),
-            "council.members" => Self::Read(ReadKind::Members, &["space_id"]),
-            "council.threads" => Self::Read(ReadKind::Threads, &["after", "space_id", "limit"]),
-            "council.publish" => Self::Publish,
-            "council.cancel" => Self::Cancel,
-            "council.changed" => Self::Changed,
-            "council.ask" => Self::Ask,
-            "council.result" => Self::Result,
-            _ => return None,
-        })
+    fn read(name: &str, args: &Object) -> Result<Self, ApiError> {
+        let read = |request| Ok(Self::Read(request));
+        match name {
+            "council.run" => Command::run(args).map(Self::Team),
+            "council.answer" => Command::answer(args).map(Self::Team),
+            "council.record" => arguments(args, Shape::AgentRecordRequest)
+                .map(|row| Self::Team(Command::Record(row))),
+            "council.read" => read(ReadRequest::Entries(arguments(
+                args,
+                Shape::CouncilPageRequest,
+            )?)),
+            "council.get" => read(ReadRequest::Entry(arguments(
+                args,
+                Shape::CouncilGetRequest,
+            )?)),
+            "council.members" => read(ReadRequest::Members(arguments(
+                args,
+                Shape::CouncilSpaceRequest,
+            )?)),
+            "council.threads" => read(ReadRequest::Threads(arguments(
+                args,
+                Shape::CouncilThreadsRequest,
+            )?)),
+            "council.publish" => arguments(args, Shape::CouncilPublish).map(Self::Publish),
+            "council.cancel" => arguments(args, Shape::AgentCancel).map(Self::Cancel),
+            "council.changed" => arguments(args, Shape::CouncilWatch).map(Self::Changed),
+            "council.ask" => arguments(args, Shape::AgentQuestion).map(Self::Ask),
+            "council.result" => arguments(args, Shape::AgentReport).map(Self::Result),
+            _ => Err(invalid("Unknown Council host call")),
+        }
     }
 }
 
@@ -1918,61 +1834,43 @@ pub async fn host_call(
     sid: &str,
     activation: &str,
     name: &str,
-    args: Map<String, Value>,
+    args: &Object,
     waiting: &(dyn Fn(bool) + Sync),
 ) -> Result<GuestAnswer, ApiError> {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Cursor {
-        after: Sent<String>,
-    }
     require_activation(gw, sid, activation)?;
-    let call = GuestCall::named(name).ok_or_else(|| invalid("Unknown Council host call"))?;
-    Ok(match call {
-        GuestCall::Team(command) => GuestAnswer::Team(operation(gw, sid, command, args).await?),
-        GuestCall::Read(kind, fields) => {
-            let request = council::sent(args, fields)?;
-            GuestAnswer::Read(council::read(gw, sid, kind, request).await?)
-        }
-        GuestCall::Publish => {
-            let mut message = Message::read(args, Purpose::Talk)?;
-            message.activation_id = Some(activation.into());
+    Ok(match GuestCall::read(name, args)? {
+        GuestCall::Team(command) => GuestAnswer::Team(operation(gw, sid, command).await?),
+        GuestCall::Read(request) => GuestAnswer::Read(council::read(gw, sid, request).await?),
+        GuestCall::Publish(sent) => {
+            let message = Message {
+                activation_id: Some(activation.into()),
+                ..Message::talk(sent)
+            };
             GuestAnswer::Published(Box::new(council::publish(gw, sid, message).await?))
         }
-        GuestCall::Cancel => GuestAnswer::Cancelled(cancel_by_id(gw, sid, args).await?),
-        GuestCall::Changed => {
-            let Cursor { after } = sent(args, &["after"])?;
+        GuestCall::Cancel(child) => GuestAnswer::Cancelled(cancel_by_id(gw, sid, child).await?),
+        GuestCall::Changed(CouncilWatch { after }) => {
+            let after = after.value().map(String::as_str);
             GuestAnswer::Watch(Box::new(gw.team().changed(gw, sid, after).await?))
         }
-        GuestCall::Ask => GuestAnswer::Reply(ask(gw, sid, activation, args, waiting).await?),
-        GuestCall::Result => {
-            report_result(gw, sid, args).await?;
+        GuestCall::Ask(question) => {
+            GuestAnswer::Reply(ask(gw, sid, activation, question, waiting).await?)
+        }
+        GuestCall::Result(report) => {
+            report_result(gw, sid, report).await?;
             GuestAnswer::Reported
         }
     })
 }
 
-async fn report_result(gw: &Gateway, sid: &str, args: Map<String, Value>) -> Result<(), ApiError> {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Report {
-        text: Sent<String>,
-        outcome: Sent<AgentOutcome>,
-    }
-    let report: Report = sent(args, &["text", "outcome"])?;
-    let text = one_line(report.text, "text", 400)?;
+async fn report_result(gw: &Gateway, sid: &str, report: AgentReport) -> Result<(), ApiError> {
     let store = &gw.services().store;
     let Some(row) = store.agent_get(sid.into()).await? else {
         return Err(invalid("Only a subagent can report a result"));
     };
-    let outcome = match report.outcome {
-        Sent::Absent => None,
-        Sent::Value(outcome) => Some(outcome),
-        Sent::Null | Sent::Wrong => return Err(invalid("Outcome must be passed or failed")),
-    };
     let patch = AgentPatch {
-        result: Some(text),
-        outcome,
+        result: Some(report.text),
+        outcome: report.outcome,
         ..AgentPatch::default()
     };
     let row = store.agent_patch(sid.into(), patch).await?.unwrap_or(row);
@@ -1995,15 +1893,10 @@ fn require_activation(gw: &Gateway, sid: &str, activation: &str) -> Result<(), A
     }
 }
 
-/// A `timeout` in seconds, rounded up to a whole second.
-fn timeout(field: &Sent<f64>, name: &str, default: u64) -> Result<u64, ApiError> {
-    if field.is_absent() {
-        return Ok(default);
-    }
-    let seconds = field.value().filter(|n| (1.0..=1800.0).contains(*n));
-    let whole = seconds.and_then(|n| (1u32..=1800).find(|&s| f64::from(s) >= *n));
-    let whole = whole.map(u64::from);
-    whole.ok_or_else(|| invalid(format!("{name} must be a number of seconds from 1 to 1800")))
+/// A time limit in whole seconds, rounded up.
+fn whole_seconds(seconds: f64) -> u64 {
+    let limit = Duration::try_from_secs_f64(seconds).unwrap_or_default();
+    limit.as_secs() + u64::from(limit.subsec_nanos() > 0)
 }
 
 async fn has_open_children(gw: &Gateway, actor: &str) -> Result<bool, ApiError> {
@@ -2017,15 +1910,9 @@ async fn ask(
     gw: &Gateway,
     sid: &str,
     activation: &str,
-    args: Map<String, Value>,
+    asked: AgentQuestion,
     waiting: &(dyn Fn(bool) + Sync),
 ) -> Result<Option<String>, ApiError> {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Ask {
-        question: Sent<String>,
-        reply_timeout: Sent<f64>,
-    }
     let store = &gw.services().store;
     let Some(child) = store.agent_get(sid.into()).await? else {
         return Err(invalid("Only a subagent can ask its parent"));
@@ -2040,11 +1927,10 @@ async fn ask(
             "The subagent already has an open request",
         ));
     }
-    let asked: Ask = sent(args, &["question", "reply_timeout"])?;
-    let seconds = timeout(&asked.reply_timeout, "reply_timeout", 600)?;
-    let question = bounded(asked.question, "question", 8192)?;
+    let seconds = asked.reply_timeout.map_or(600, whole_seconds);
+    let question = asked.question;
     let mut message = Message::new(question.clone(), Some(activation.into()));
-    message.ping = Some(Ping::Sessions(vec![parent.into()]));
+    message.ping = Some(PingTarget::List(vec![parent.into()]));
     message.reply_required = true;
     let id = council::publish(gw, sid, message).await?.entry_id;
     gw.team().open(parent, sid, id, &question);
@@ -2556,6 +2442,10 @@ mod tests {
         assert_eq!(kept(Some("c")), each("opus"));
     }
 
+    fn spawned(args: Value) -> Result<AgentSpawn, ApiError> {
+        request(tasks(&object(args), Shape::AgentSpawn)?)
+    }
+
     /// The rows in the store have the digest of the fields in the order of the SDK.
     #[test]
     fn a_spawn_digest_does_not_depend_on_the_order_of_the_fields() {
@@ -2564,25 +2454,30 @@ mod tests {
             json!({"task":"Check","title":" Parser ","role":"verify","key":"k"}),
             json!({"key":"k","role":"verify","title":"Parser","task":"Check"}),
         ] {
-            let request = read_spawn(object(args), false).unwrap();
-            assert_eq!(request.fingerprint(), sha256_hex(row.as_bytes()));
+            let request = spawned(args).unwrap();
+            assert_eq!(fingerprint(&request), sha256_hex(row.as_bytes()));
         }
     }
 
     #[test]
     fn long_subagent_titles_do_not_reject_the_batch_or_shorten_the_task() {
         let task = "Verify the changes on both hosts. ".repeat(10);
-        for batch in [false, true] {
-            let args = |title: Value| object(json!({"task":task, "title":title}));
-            let request = read_spawn(args("Ł".repeat(65).into()), batch).unwrap();
-            assert_eq!(request.task, task);
-            assert_eq!(request.title.chars().count(), 60);
-            for invalid in [json!(null), json!(" "), json!("two\nlines"), json!(42)] {
-                assert!(read_spawn(args(invalid), batch).is_err());
-            }
-            // A title is never optional.
-            assert!(read_spawn(object(json!({ "task": task })), batch).is_err());
+        let titled = |title: Value| spawned(json!({"task":task, "title":title}));
+        let request = titled("Ł".repeat(65).into()).unwrap();
+        assert_eq!(request.task, task);
+        assert_eq!(request.title.chars().count(), 60);
+        for invalid in [json!(null), json!(" "), json!("two\nlines"), json!(42)] {
+            assert!(titled(invalid).is_err());
         }
+        // A title is never optional, also in a batch.
+        assert!(spawned(json!({ "task": task })).is_err());
+        let batch = object(json!({"tasks":[{ "task": task }]}));
+        let refused = Command::run(&batch).unwrap_err();
+        let text = refused.message();
+        assert!(
+            text.starts_with("tasks[0].title is missing. No subagent started."),
+            "{text}"
+        );
     }
 
     #[test]
@@ -2954,13 +2849,13 @@ mod tests {
     fn only_a_leader_can_cancel_a_child_by_id() {
         let store = rows(vec![child("child", "t1", AgentStatus::Queued)]);
         let gw = team_gateway(store.clone());
-        for (actor, args, status) in [
-            ("child", json!({"task":"child"}), 409),
-            ("peer", json!({"task":"child"}), 409),
-            ("leader", json!({}), 400),
-            ("leader", json!({"task":""}), 400),
+        for (actor, task, status) in [
+            ("child", "child", 409),
+            ("peer", "child", 409),
+            ("leader", "a9", 400),
         ] {
-            let error = crate::testing::ready(cancel_by_id(&gw, actor, object(args))).unwrap_err();
+            let cancel = AgentCancel { task: task.into() };
+            let error = crate::testing::ready(cancel_by_id(&gw, actor, cancel)).unwrap_err();
             assert_eq!(error.status, status);
         }
         assert!(store.patches.lock().is_empty());

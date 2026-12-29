@@ -3,12 +3,12 @@ use crate::{
     ApiError, Gateway, Method, Param, Params, QueryKey, Request, Response,
     services::ApiFuture,
     store::{ArchiveFilter, NewProject, Project, ProjectPatch, SessionFacts, Space, StoreError},
-    views::{Sent, fields},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::BTreeSet;
 use vis_contract::projects::{
-    ProjectDeleted, ProjectOverview, ProjectSessionsMoved, ProjectSummary,
+    ProjectCreate, ProjectDeleted, ProjectEdit, ProjectEnsure, ProjectOrder, ProjectOverview,
+    ProjectSessionsMoved, ProjectSummary,
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -21,24 +21,6 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/projects/overview", overview_handler),
 ];
 
-/// A project as a client sent it: to find, to create or to change.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ProjectBody {
-    name: Sent<String>,
-    root: Sent<String>,
-    owner_id: Sent<String>,
-    color: Sent<String>,
-    position: Sent<i64>,
-    archived: Sent<bool>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct OrderBody {
-    order: Sent<Vec<Sent<String>>>,
-}
-
 #[derive(Serialize)]
 struct ProjectList {
     projects: Vec<Project>,
@@ -46,16 +28,14 @@ struct ProjectList {
     spaces: Option<Vec<Space>>,
 }
 
-fn filled(text: Sent<String>) -> Option<String> {
-    text.into_value().filter(|text| !text.trim().is_empty())
+fn filled(text: String) -> Option<String> {
+    Some(text).filter(|text| !text.trim().is_empty())
 }
 
 /// A field that a change can leave out, but not send blank.
-fn changed(text: Sent<String>, message: &'static str) -> Result<Option<String>, ApiError> {
-    if text.is_absent() {
-        return Ok(None);
-    }
-    filled(text).ok_or_else(|| invalid(message)).map(Some)
+fn changed(text: Option<String>, message: &'static str) -> Result<Option<String>, ApiError> {
+    text.map(|text| filled(text).ok_or_else(|| invalid(message)))
+        .transpose()
 }
 
 async fn ensure_for(
@@ -77,12 +57,11 @@ async fn ensure_for(
 
 fn ensure<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let body: ProjectBody = fields(req.body_json().await?);
+        let body: ProjectEnsure = req.body().await?;
         let root = filled(body.root).ok_or_else(|| invalid("root must be a non-blank string"))?;
-        answer(
-            200,
-            ensure_for(g, req, root, filled(body.name), filled(body.owner_id)).await?,
-        )
+        let name = body.name.and_then(filled);
+        let owner = body.owner_id.and_then(filled);
+        answer(200, ensure_for(g, req, root, name, owner).await?)
     })
 }
 
@@ -117,9 +96,9 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
 
 fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let body: ProjectBody = fields(req.body_json().await?);
+        let body: ProjectCreate = req.body().await?;
         let name = filled(body.name).ok_or_else(|| invalid("name must be a non-blank string"))?;
-        let root = match filled(body.root) {
+        let root = match body.root.and_then(filled) {
             Some(root) => Some(project_root(g, req, root).await?),
             None => None,
         };
@@ -128,8 +107,8 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             .store
             .project_create(NewProject {
                 name,
-                owner_id: filled(body.owner_id),
-                color: body.color.into_value(),
+                owner_id: body.owner_id.and_then(filled),
+                color: body.color,
                 root,
             })
             .await?;
@@ -155,22 +134,17 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             return Err(not_found("project", &raw));
         }
         let id = raw.to_ascii_lowercase();
-        let body: ProjectBody = fields(req.body_json().await?);
+        let body: ProjectEdit = req.body().await?;
         let name = changed(body.name, "name must be a non-blank string")?;
-        let root = match changed(body.root, "root must be a non-blank string")? {
+        let root = match changed(body.root.into_value(), "root must be a non-blank string")? {
             Some(root) => Some(project_root(g, req, root).await?),
             None => None,
         };
         let patch = ProjectPatch {
             name,
-            color: (!body.color.is_absent()).then(|| body.color.into_value()),
-            position: body.position.into_value(),
-            archived: match body.archived {
-                Sent::Absent => None,
-                Sent::Null => Some(false),
-                Sent::Value(archived) => Some(archived),
-                Sent::Wrong => Some(true),
-            },
+            color: body.color.given(),
+            position: body.position,
+            archived: body.archived,
             root: root.clone(),
         };
         if patch == ProjectPatch::default() {
@@ -234,10 +208,9 @@ fn reorder<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             return Err(not_found("project", &id));
         }
         let id = id.to_ascii_lowercase();
-        let body: OrderBody = fields(req.body_json().await?);
-        let ids = body.order.into_value().unwrap_or_default().into_iter();
-        let order: Vec<_> = ids
-            .filter_map(Sent::into_value)
+        let ProjectOrder { order } = req.body().await?;
+        let order: Vec<_> = order
+            .into_iter()
             .filter(|id| valid_uuid(id))
             .map(|id| id.to_ascii_lowercase())
             .collect();

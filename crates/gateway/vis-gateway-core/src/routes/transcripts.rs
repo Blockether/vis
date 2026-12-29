@@ -4,15 +4,13 @@ use crate::{
     services::ApiFuture,
     store::{ForkOutcome, StoredTurn, TranscriptAttachments, TranscriptFind, TranscriptQuery},
 };
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Serialize;
 use std::{collections::VecDeque, fmt::Write as _};
 use vis_codec::wire::{canonical_json_len, canonical_json_str};
 use vis_contract::{
     content::Block,
-    foreign,
     nullable::Nullable,
-    sessions::ForkPoints,
+    sessions::{ForkPoints, SessionFork},
     steps::{SessionArtifact, Step, StepLimit, StepRead, StepRevision},
     turns::{ForkPoint, ModelRoute, TranscriptTurn, TranscriptTurnStatus, TurnList},
 };
@@ -591,27 +589,14 @@ fn fork_excerpt_preserves_cut_markdown() {
     assert_eq!(fork_excerpt(&[speech]).as_deref(), Some("Spoken"));
 }
 
-/// The last turn that the new session copies. Without it, the new session has all turns.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ForkBody {
-    through_turn_id: Option<Value>,
-}
-
 pub(super) fn fork<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(p, Param::Sid);
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
         }
-        let ForkBody { through_turn_id } = foreign::view(req.body_json().await?);
-        let through = through_turn_id.map(|turn| {
-            if let Value::String(id) = turn {
-                id
-            } else {
-                turn.to_string()
-            }
-        });
+        let SessionFork { through_turn_id } = req.body().await?;
+        let through = through_turn_id.map(|turn| turn.as_str().to_owned());
         let through = through.filter(|turn| !turn.is_empty());
         let id = id.to_ascii_lowercase();
         let fail = || ApiError::new(409, "fork-failed", "Could not fork this session");
@@ -762,12 +747,6 @@ fn meta_summary(row: &TranscriptTurn, actual: Option<&ModelRoute>, rate: Option<
     let length = Some(row.duration_ms).filter(|ms| *ms > 0);
     parts.extend(length.map(duration));
     parts.join("  ·  ")
-}
-
-/// Reads a part of a request. Serde alone also takes an array for a struct.
-fn object<'a, T: Deserialize<'a>>(value: &'a Value) -> Option<T> {
-    let object = Some(value).filter(|value| value.is_object())?;
-    T::deserialize(object).ok()
 }
 
 fn duration(ms: u64) -> String {

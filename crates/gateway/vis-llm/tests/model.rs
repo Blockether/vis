@@ -12,7 +12,8 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     config::{ConfiguredModel, ConfiguredProvider, DefaultModels, ModelOptions, ProviderOptions},
     event::{Kind, Payload},
-    provider::{AuthState, AuthStatus, SignInPurpose},
+    provider::{AuthState, AuthStatus, CreditReset, ProviderAdd, SignInPurpose},
+    settings::{RouterEdit, RouterRole, ThinkingSetting},
     turns::TurnSettledStatus as Status,
 };
 use vis_engine::{
@@ -25,10 +26,7 @@ use vis_engine::{
 };
 use vis_gateway_core::{
     ApiError,
-    services::{
-        ApiFuture, NewProvider, Probe, ProviderOp, ProviderRoutes, ProviderTarget, ResetAsk,
-        SignInStep, ThinkingEdit, ThinkingSetting,
-    },
+    services::{ApiFuture, Probe, ProviderOp, ProviderRoutes, ProviderTarget, SignInStep},
 };
 use vis_llm::native::{
     ConfigChange, HostHooks, NativeOptions, ProviderConfig, SecretField, native_providers,
@@ -749,11 +747,9 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
     };
     request(ProviderOp::Presets, "provider_presets").await;
     request(
-        ProviderOp::Add(NewProvider {
-            id: "lmstudio".into(),
+        ProviderOp::Add(ProviderAdd {
             base_url: Some(script.base.clone()),
-            api_style: None,
-            models: Vec::new(),
+            ..ProviderAdd::new("lmstudio".into())
         }),
         "router_fleet",
     )
@@ -777,10 +773,11 @@ async fn native_routes_validate_with_the_same_fleet_and_credential_state() {
     );
     assert_eq!(listed["limits"]["dynamic"], limits["report"]["dynamic"]);
     request(
-        ProviderOp::Select(ThinkingEdit {
+        ProviderOp::Select(RouterEdit {
+            role: RouterRole::Thinking,
             provider: id.into(),
-            setting: ThinkingSetting::Level,
-            value: Some("high".into()),
+            setting: ThinkingSetting::ReasoningLevel,
+            value: Some("high".to_owned()).into(),
         }),
         "router_fleet",
     )
@@ -1103,7 +1100,7 @@ fn alibaba_hub<H: vis_llm_providers::ports::HttpPort + 'static>(
 /// The next step of the sign-in that `start` answered.
 fn step(start: &Value, step: SignInStep) -> ProviderOp {
     ProviderOp::AuthStep {
-        flow_id: start["flow_id"].as_str().map(str::to_owned),
+        flow_id: start["flow_id"].as_str().unwrap().into(),
         step,
     }
 }
@@ -1404,9 +1401,9 @@ async fn the_catalog_and_the_picker_list_the_providers_in_one_order() {
         ])
     );
 
-    let reset = ProviderOp::ResetCredits(ResetAsk {
-        account_id: None,
-        idempotency_key: None,
+    let reset = ProviderOp::ResetCredits(CreditReset {
+        account_id: "acct".into(),
+        idempotency_key: "once".into(),
     });
     let missing = get(reset, ProviderTarget::primary("unregistered"))
         .await

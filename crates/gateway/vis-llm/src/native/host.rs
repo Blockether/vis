@@ -16,11 +16,12 @@ use vis_contract::{
     config::{ConfiguredModel, ConfiguredProvider, DefaultModels},
     provider::{AuthStatus, LimitsReport, PricingSource},
     sessions::ModelPref,
+    settings::RouterEdit,
 };
 use vis_gateway_core::{
     ApiError,
     extensions::ProviderBindings,
-    services::{ApiFuture, Probe, ProviderRoutes, Routing, ThinkingEdit},
+    services::{ApiFuture, Probe, ProviderRoutes, Routing},
     store::{ModelPin, SessionFacts},
 };
 use vis_llm_providers::{
@@ -64,7 +65,7 @@ pub enum ConfigChange {
     Remove(String),
     Key(String, Option<String>),
     Secret(String, SecretField, Option<String>),
-    Thinking(ThinkingEdit),
+    Thinking(RouterEdit),
     /// The account rows of one provider kind, in order. Empty removes them.
     Accounts(String, Vec<crate::native::accounts::AccountEntry>),
 }

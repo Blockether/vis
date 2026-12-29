@@ -25,6 +25,15 @@ pub struct DecisionAnswer {
     pub usage: DecisionUsage,
 }
 
+/// `gateway.json` `/$defs/decision_load`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionLoad {
+    /// Bounds: `default` false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accept_license: Option<bool>,
+}
+
 /// `gateway.json` `/$defs/decision_model`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

@@ -1069,7 +1069,7 @@
                 },
                 "stdin": {
                   "anyOf": [
-                    {"type": "string", "not": {"enum": ["tty", "null"]}},
+                    {"type": "string"},
                     {
                       "type": "object",
                       "properties": {"base64": {"type": "string"}},

@@ -38,18 +38,6 @@ pub(crate) fn limits(schema: &Value) -> io::Result<String> {
             "usize",
             "pub(crate)",
         ),
-        (
-            "ATTACH_DATA_KEY_CHARS",
-            "/$defs/turn_start_data/propertyNames/maxLength",
-            "usize",
-            "pub(crate)",
-        ),
-        (
-            "ATTACH_DATA_VALUE_CHARS",
-            "/$defs/turn_start_data/maxLength",
-            "usize",
-            "pub(crate)",
-        ),
     ] {
         let number = schema
             .pointer(path)

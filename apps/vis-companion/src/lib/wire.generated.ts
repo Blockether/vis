@@ -33,7 +33,6 @@
 //   gateway.json/$defs/mcp_app_rpc_answer/oneOf/0/properties/result
 //   gateway.json/$defs/openapi_document/properties/info
 //   gateway.json/$defs/openapi_document/properties/paths
-//   gateway.json/$defs/router_edit/properties/value
 //   gateway.json/$defs/sdk_event_request/properties/data
 //   gateway.json/$defs/sdk_input_request/properties/nodes/items
 //   gateway.json/$defs/sdk_state_entries/properties/value
@@ -563,10 +562,10 @@ export interface MachineOrderRequest {
 }
 
 export interface McpServerWrite {
-  scope?: string;
+  scope?: ToggleScope;
   target_id?: string;
-  server?: ConfigMcpServer;
-  name?: string;
+  server: ConfigMcpServer;
+  name: string;
   /** Names of saved environment variables that keep their saved values. */
   keep_env?: string[];
   /** Names of saved request headers that keep their saved values. */
@@ -574,19 +573,19 @@ export interface McpServerWrite {
 }
 
 export interface McpServerEnabled {
-  scope?: string;
+  scope?: ToggleScope;
   target_id?: string;
   enabled: boolean;
 }
 
 export interface McpAuthStart {
-  scope?: string;
+  scope?: ToggleScope;
   target_id?: string;
-  callback_mode?: string;
+  callback_mode?: 'loopback' | 'app';
 }
 
 export interface McpScope {
-  scope?: string;
+  scope?: ToggleScope;
   target_id?: string;
 }
 
@@ -599,7 +598,8 @@ export interface ProjectCreate {
 
 export interface ProjectEdit {
   name?: string;
-  color?: string;
+  /** The color of the project. */
+  color?: string | null;
   position?: number;
   archived?: boolean;
   root?: string | null;
@@ -617,13 +617,13 @@ export interface ProjectEnsure {
 
 export interface SpaceCreate {
   name: string;
-  color?: string;
+  color?: SpaceColor;
   owner_id?: string;
 }
 
 export interface SpaceEdit {
   name?: string;
-  color?: string;
+  color?: SpaceColor;
   archived?: boolean;
 }
 
@@ -632,17 +632,20 @@ export interface SessionMarkRead {
 }
 
 export interface ProviderFlow {
-  flow_id?: string;
+  flow_id: string;
 }
+
+/** `console`: the Alibaba Cloud account that reads an Alibaba plan quota from the Model Studio console. */
+export type SignInPurpose = 'console';
 
 /** What a sign-in or sign-out is for. */
 export interface ProviderAuthPurpose {
   /** `console`: the Alibaba Cloud account that reads an Alibaba plan quota from the Model Studio console. */
-  purpose?: 'console';
+  purpose?: SignInPurpose;
 }
 
 export interface ProviderFlowComplete {
-  flow_id?: string;
+  flow_id: string;
   redirect_url?: string;
   api_key?: string;
   code?: string;
@@ -658,8 +661,9 @@ export interface ProviderReset {
 export interface RouterEdit {
   provider: string;
   role: 'thinking';
-  setting: string;
-  value?: JsonValue;
+  setting: 'reasoning_level' | 'reasoning_effort';
+  /** The new default. */
+  value?: string | null;
 }
 
 export interface TurnCancelCurrent {
@@ -758,6 +762,24 @@ export interface SpeechVoiceEdit {
   language?: string | null;
 }
 
+/** A file of a turn request. */
+export interface TurnRequestFile {
+  filename?: string;
+  media_type?: string;
+  reference?: string;
+  kind?: string;
+  size?: number;
+  /** The model gets the recording itself. */
+  native_input?: boolean;
+  origin?: AttachmentOrigin;
+  /** The bytes in base64. */
+  base64?: string;
+  /** A client does not list a queued file that is for the model alone. */
+  audience?: AttachmentAudience;
+  /** The upload that has the bytes. */
+  upload_id?: string;
+}
+
 export interface TurnRequest {
   request?: string | null;
   idempotency_key?: string;
@@ -766,16 +788,7 @@ export interface TurnRequest {
   reasoning_default?: JsonValue;
   extra_body?: { [key: string]: JsonValue };
   turn_features?: TurnFeatures;
-  attachments?: ({
-    filename?: string;
-    media_type?: string;
-    reference?: string;
-    kind?: string;
-    size?: number;
-    /** The model gets the recording itself. */
-    native_input?: boolean;
-    origin?: AttachmentOrigin;
-  } & TurnStartData)[];
+  attachments?: TurnRequestFile[];
   comments?: TurnComment[];
   display_request?: string | null;
 }
@@ -822,16 +835,7 @@ export interface TurnComment {
 export interface TurnQueueEdit {
   request?: string | null;
   display_request?: string | null;
-  attachments?: ({
-    filename?: string;
-    media_type?: string;
-    reference?: string;
-    kind?: string;
-    size?: number;
-    /** The model gets the recording itself. */
-    native_input?: boolean;
-    origin?: AttachmentOrigin;
-  } & TurnStartData)[];
+  attachments?: TurnRequestFile[];
   deliver?: TurnDelivery;
   /** The new 1-based place of the turn among the queued turns. */
   queue_position?: number;
@@ -978,13 +982,13 @@ export type DecisionRequest = {
 );
 
 export interface McpAuthFlowRequest {
-  scope?: string;
+  scope?: ToggleScope;
   target_id?: string;
   flow_id: string;
 }
 
 export type McpAuthComplete = {
-  scope?: string;
+  scope?: ToggleScope;
   target_id?: string;
   flow_id: string;
   redirect_url?: string;
@@ -1095,7 +1099,7 @@ export interface McpAppRpc {
     | 'resources/read'
     | 'resources/list'
     | 'resources/templates/list';
-  params?: JsonValue;
+  params?: { [key: string]: JsonValue };
 }
 
 /** The forward proxy of the gateway. */
@@ -1876,14 +1880,14 @@ export interface SettingChange {
   value?: SettingValue;
 }
 
-export type SettingsBatch = {
+export interface SettingsBatch {
   scope: ToggleScope;
   target_id?: string;
   channel?: string;
   context_session_id?: string;
   revision: string;
   changes: SettingChange[];
-} & SettingsTarget;
+}
 
 export type AutomationsList = AutomationsAutomationList;
 
@@ -2254,8 +2258,8 @@ export interface TurnCouncilEntry {
   note?: string;
 }
 
-/** When a queued message goes to the model: as its own turn after the running one, or in the next step of the running one. */
-export type TurnDelivery = 'turn_end' | 'next_iteration';
+/** When a queued message goes to the model: as its own turn after the running one, together with the other `next_turn` messages in one turn after the running one, or in the next step of the running one. */
+export type TurnDelivery = 'turn_end' | 'next_turn' | 'next_iteration';
 
 /** The tokens of all model calls of a turn. */
 export interface TurnTokens {
@@ -3453,7 +3457,7 @@ export type ProviderAuth =
       /** How the browser returns: to the app, to a port of this gateway, or by a pasted URL. */
       callback_mode?: 'app' | 'loopback' | 'manual';
       /** Present on the Alibaba Cloud console sign-in. */
-      purpose?: 'console';
+      purpose?: SignInPurpose;
       user_code?: string;
       verification_uri?: string;
       interval_ms?: number;
@@ -5177,30 +5181,9 @@ export interface ReviewThread {
 }
 
 export interface ReviewRequest {
-  action:
-    | 'read'
-    | 'refresh'
-    | 'undo_file'
-    | 'undo_checkpoint'
-    | 'restore'
-    | 'commit'
-    | 'commit_push'
-    | 'push'
-    | 'push_branch'
-    | 'pull'
-    | 'checks'
-    | 'tests'
-    | 'ai'
-    | 'send';
-  scope?: 'session' | 'all' | 'latest' | 'head' | 'base' | 'checkpoint';
-  checkpoint?: string;
-  path?: string;
+  action: 'read' | 'refresh';
+  scope?: 'head' | 'unstaged' | 'staged';
   full?: boolean;
-  merged?: boolean;
-  revision?: string;
-  message?: string;
-  branch?: string;
-  threads?: ReviewThread[];
 }
 
 export interface ReviewSnapshot {
@@ -5583,7 +5566,7 @@ export type Agents = AgentsAgent;
 
 export interface AgentsSpawn {
   task: string;
-  /** A short label for people: one line of 1 to 60 characters. */
+  /** A short label for people: one line. */
   title: string;
   role?: AgentsRole;
   /** The tasks that must complete before this task starts: task ids such as a1, or session ids. */
@@ -5631,6 +5614,19 @@ export interface AgentsCancelled {
     | 'cancelled'
     | 'blocked';
   cancelled: string[];
+}
+
+/** The arguments of council.record. */
+export interface AgentsRecordRequest {
+  /** The session ID of a child. */
+  session_id: string;
+}
+
+/** The arguments of council.ask: the question of a child for its parent. */
+export interface AgentsAsk {
+  question: string;
+  /** Seconds to wait for the answer. */
+  reply_timeout?: number;
 }
 
 /** The arguments of council.result: the one-line result of a child's current task. */
@@ -6683,6 +6679,12 @@ export interface CouncilWake {
 export interface CouncilPageRequest {
   space_id?: string;
   thread_id?: CouncilEntryId;
+  after?: CouncilCursor;
+  limit?: number;
+}
+
+export interface CouncilThreadsRequest {
+  space_id?: string;
   after?: CouncilCursor;
   limit?: number;
 }

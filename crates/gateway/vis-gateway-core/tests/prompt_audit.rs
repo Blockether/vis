@@ -491,7 +491,7 @@ fn an_agent_call_records_an_agent_decision_and_another_session_is_refused() {
     assert_eq!(status, 400);
     assert_eq!(
         error["error"]["message"],
-        "verdict must be keep, rewrite, move or question"
+        "verdict must be one of `keep`, `rewrite`, `move`, `question`."
     );
 
     let missing = json!({"variant":"alpha/leader/interactive","key":"vis | Gone","verdict":"keep"});

@@ -13,18 +13,14 @@ use super::{
     speech::{Capability, caps},
 };
 use crate::{
-    ApiError, Gateway, Param, Params, Request, Response,
-    contract_data::*,
-    http::decode,
-    leases,
+    ApiError, Gateway, Param, Params, Request, Response, contract_data::*, http::decode, leases,
     ports::BoxFuture,
-    views::{Sent, fields},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use vis_contract::{
     gateway::{
-        AttachmentCapabilities, AttachmentCapabilitiesTransport, ClientLease, ClientRelease,
-        ProtocolCompatibility, ProtocolInfo, ProxyStatus,
+        AttachmentCapabilities, AttachmentCapabilitiesTransport, ClientLease, ClientLeaseRequest,
+        ClientRelease, ProtocolCompatibility, ProtocolInfo, ProxyStatus,
     },
     push::PushStatus,
 };
@@ -47,15 +43,6 @@ fn proxy<'a>(
             },
         )
     })
-}
-
-/// The body of a client that asks for a lease.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ClientBody {
-    pid: Sent<i64>,
-    kind: Sent<String>,
-    name: Sent<String>,
 }
 
 /// What this gateway can do.
@@ -93,9 +80,9 @@ pub(super) fn register<'a>(
     _: Params<'a>,
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
-        let ClientBody { pid, kind, name } = fields(request.body_json().await?);
-        if !name.is_empty() {
-            if !name.value().is_some_and(|name| valid_name(name)) {
+        let ClientLeaseRequest { pid, kind, name } = request.body().await?;
+        if let Some(name) = &name {
+            if !valid_name(name) {
                 return Err(ApiError::new(
                     400,
                     "invalid-request",
@@ -122,9 +109,9 @@ pub(super) fn register<'a>(
             .ok_or_else(|| ApiError::new(500, "engine-error", "Cannot allocate a client id"))?;
         let effects = gateway.leases.lock().step(leases::Input::Register {
             id: id.clone(),
-            pid: pid.into_value(),
-            kind: kind.into_value(),
-            name: name.into_value(),
+            pid,
+            kind,
+            name,
             now: gateway.ports.clock.monotonic_ms(),
         });
         gateway.release_lease_resources(effects.removed).await;

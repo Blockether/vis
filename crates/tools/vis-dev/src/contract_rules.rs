@@ -1,17 +1,48 @@
 //! Keep only the contract rules that the gateway checks itself.
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::path::Path;
 use vis_dev::openapi;
 
 /// The documents and the definitions that the gateway names. Each brings the ones it refers to.
-const ROOTS: [(&str, &[&str]); 3] = [
+const ROOTS: [(&str, &[&str]); 7] = [
     ("activity", &["presentation"]),
+    (
+        "agents",
+        &[
+            "answer",
+            "ask",
+            "cancel",
+            "record_request",
+            "result",
+            "run",
+            "spawn",
+        ],
+    ),
+    ("automations", &["automation_input", "automation_patch"]),
+    (
+        "council",
+        &[
+            "get_request",
+            "page_request",
+            "publish",
+            "space_request",
+            "threads_request",
+            "wake",
+        ],
+    ),
     (
         "gateway",
         &[
             "client_call_result",
             "client_extensions",
+            "council_watch_request",
+            "provider_account_add",
+            "provider_reset",
+            "sdk_event_request",
+            "sdk_notification_request",
+            "secret_set_request",
+            "speech_request",
             "visualization_state",
         ],
     ),
@@ -26,6 +57,7 @@ const ROOTS: [(&str, &[&str]); 3] = [
             "operator_action",
         ],
     ),
+    ("voice", &["start"]),
 ];
 
 pub(crate) fn generate(root: &Path) -> Vec<u8> {
@@ -79,8 +111,10 @@ fn is_left_out(document: &str, key: &str) -> bool {
         "x-vis-max-lines",
         "x-vis-patch-targets",
     ];
-    matches!(key, "description" | "readOnly" | "title")
-        || document == "view" && of_view.contains(&key)
+    matches!(
+        key,
+        "$comment" | "description" | "readOnly" | "title" | "writeOnly"
+    ) || document == "view" && of_view.contains(&key)
         || key.starts_with("x-vis-") && !checked.contains(&key)
 }
 
@@ -125,9 +159,24 @@ impl Kept<'_> {
         let Some(fields) = rule.as_object() else {
             return rule.clone();
         };
+        // The gateway checks only the length of a text beside its reference. A View has its own
+        // checks for the rest.
+        let beside = ["$ref", "default", "maxLength", "minLength", "x-vis-fill"];
+        let is_checked =
+            |key: &String| is_left_out(document, key) || beside.contains(&key.as_str());
+        assert!(
+            document == "view" || !fields.contains_key("$ref") || fields.keys().all(is_checked),
+            "a rule beside a reference of {document}.json: {rule}"
+        );
         let mut kept = Map::new();
         for (key, value) in fields.iter().filter(|(key, _)| !is_left_out(document, key)) {
-            let value = match key.as_str() {
+            // The one form beside null: a value fits at most one of them.
+            let is_optional = key == "anyOf" && {
+                let forms = value.as_array().expect("a list of rules");
+                forms.len() == 2 && forms.contains(&json!({"type": "null"}))
+            };
+            let key = if is_optional { "oneOf" } else { key.as_str() };
+            let value = match key {
                 "$ref" => self
                     .target(document, value.as_str().expect("a path"))
                     .into(),
@@ -148,6 +197,7 @@ impl Kept<'_> {
                 | "dependentRequired"
                 | "enum"
                 | "exclusiveMinimum"
+                | "format"
                 | "maxItems"
                 | "maximum"
                 | "maxLength"
@@ -166,7 +216,7 @@ impl Kept<'_> {
                 | "x-vis-patch-targets" => value.clone(),
                 _ => panic!("the gateway does not check {key} of {document}.json"),
             };
-            kept.insert(key.clone(), value);
+            kept.insert(key.to_owned(), value);
         }
         Value::Object(kept)
     }

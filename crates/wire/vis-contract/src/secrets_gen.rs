@@ -38,3 +38,42 @@ pub struct SecretInfo {
 pub struct SecretList {
     pub secrets: Vec<SecretInfo>,
 }
+
+/// `gateway.json` `/$defs/secret_set_request`.
+#[derive(Clone, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretWrite {
+    /// Bounds: `minLength` 1, `maxLength` 65536.
+    pub value: String,
+    /// The class to show. The default is `secret`.
+    /// Bounds: `minLength` 1, `maxLength` 64.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The default is `session`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<crate::sessions::Reach>,
+    /// The hosts that a tool call carrying the value may reach. Leave it out or set `null` for any
+    /// host the jail allows.
+    /// Bounds: `maxItems` 64.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub hosts: crate::nullable::Nullable<Vec<String>>,
+}
+
+impl SecretWrite {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(value: String) -> Self {
+        Self {
+            value,
+            kind: None,
+            scope: None,
+            hosts: crate::nullable::Nullable::Absent,
+        }
+    }
+}
+
+impl std::fmt::Debug for SecretWrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretWrite").finish_non_exhaustive()
+    }
+}

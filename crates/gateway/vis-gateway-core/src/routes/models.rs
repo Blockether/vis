@@ -3,31 +3,19 @@ use super::{
     providers, sessions,
 };
 use crate::{
-    ApiError, Gateway, Method, Param, Params, Request, Response,
-    services::ApiFuture,
-    store::ModelPin,
-    views::{Sent, fields},
+    ApiError, Gateway, Method, Param, Params, Request, Response, services::ApiFuture,
+    store::ModelPin, views::nonblank,
 };
-use serde::Deserialize;
 use serde_json::Value;
 use vis_contract::{
     provider::{RouterFleet, RouterModel},
-    sessions::{ModelPref, ResponseControls, SessionModel},
+    sessions::{ModelPref, ResponseControls, SessionModel, SessionModelWrite},
 };
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/models", providers::catalog),
     (Method::Patch, "/v1/sessions/:sid/model", patch),
 ];
-
-/// The model that a person chose for a session.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ModelBody {
-    provider: Sent<String>,
-    model: Sent<String>,
-    account: Value,
-}
 
 fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
@@ -37,7 +25,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             .ok_or_else(|| not_found("session", &id))?;
         let host = &g.services().providers;
         let model = {
-            let body: ModelBody = fields(req.body_json().await?);
+            let body: SessionModelWrite = req.body().await?;
             if found.session.archived_at.is_some() {
                 return Err(ApiError::new(
                     409,
@@ -46,13 +34,14 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                 )
                 .extra("session_id", id));
             }
-            let provider = pin_text(&body.provider)?;
-            let model = pin_text(&body.model)?;
+            let provider = body.provider.value().and_then(|text| nonblank(text));
+            let model = body.model.value().and_then(|text| nonblank(text));
+            let account = body.account.into_value();
             let account = match (provider, model) {
                 (Some(provider), Some(_)) => {
-                    pin_account(g, Some(&found.session.id), provider, &body.account).await?
+                    pin_account(g, Some(&found.session.id), provider, account).await?
                 }
-                _ if body.account.is_null() => None,
+                _ if account.is_none() => None,
                 _ => return Err(invalid("account needs a provider and a model")),
             };
             let provider = match (provider, model) {
@@ -196,14 +185,11 @@ pub(super) async fn pin_account(
     g: &Gateway,
     session: Option<&str>,
     provider: &str,
-    account: &Value,
+    account: Option<String>,
 ) -> Result<Option<String>, ApiError> {
-    if account.is_null() {
+    let Some(account) = account else {
         return Ok(None);
-    }
-    let account = account
-        .as_str()
-        .ok_or_else(|| invalid("account must be text"))?;
+    };
     let router = &g.services().routing;
     let fleet = match session {
         Some(sid) => {
@@ -218,7 +204,7 @@ pub(super) async fn pin_account(
         .flat_map(|row| row.accounts.iter().flatten())
         .any(|row| row.account == account);
     if is_listed {
-        Ok(Some(account.to_owned()))
+        Ok(Some(account))
     } else {
         Err(ApiError::new(
             404,
@@ -227,11 +213,4 @@ pub(super) async fn pin_account(
         )
         .extra("provider_id", provider))
     }
-}
-
-fn pin_text(sent: &Sent<String>) -> Result<Option<&str>, ApiError> {
-    if matches!(sent, Sent::Wrong) {
-        return Err(invalid("provider and model must be text"));
-    }
-    Ok(sent.text())
 }

@@ -42,7 +42,7 @@ pub async fn host_call(
     name: &str,
     args: Value,
 ) -> Result<Value, ApiError> {
-    let answer = agents::host_call(gw, sid, activation, name, object(args), &|_| {}).await?;
+    let answer = agents::host_call(gw, sid, activation, name, &object(args), &|_| {}).await?;
     Ok(json!(answer))
 }
 

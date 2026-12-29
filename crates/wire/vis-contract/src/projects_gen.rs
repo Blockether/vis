@@ -33,6 +33,32 @@ pub struct Project {
     pub root: Option<String>,
 }
 
+/// `gateway.json` `/$defs/project_create`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectCreate {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+}
+
+impl ProjectCreate {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(name: String) -> Self {
+        Self {
+            name,
+            color: None,
+            owner_id: None,
+            root: None,
+        }
+    }
+}
+
 /// `gateway.json` `/$defs/project_delete_result`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectDeleted {
@@ -40,6 +66,53 @@ pub struct ProjectDeleted {
     pub project_id: String,
     pub deleted_session_ids: Vec<crate::ids::SessionId>,
     pub session_count: u64,
+}
+
+/// `gateway.json` `/$defs/project_edit`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectEdit {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The color of the project. Send null to clear it.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub color: crate::nullable::Nullable<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub root: crate::nullable::Nullable<String>,
+}
+
+/// `gateway.json` `/$defs/project_ensure`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectEnsure {
+    pub root: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
+}
+
+impl ProjectEnsure {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(root: String) -> Self {
+        Self {
+            root,
+            name: None,
+            owner_id: None,
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/project_order`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectOrder {
+    pub order: Vec<String>,
 }
 
 /// `gateway.json` `/$defs/project_overview`.
@@ -94,4 +167,39 @@ pub struct Space {
     pub session_count: i64,
     pub created_at: i64,
     pub archived_at: Option<i64>,
+}
+
+/// `gateway.json` `/$defs/space_create`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpaceCreate {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<SpaceColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
+}
+
+impl SpaceCreate {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(name: String) -> Self {
+        Self {
+            name,
+            color: None,
+            owner_id: None,
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/space_edit`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpaceEdit {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<SpaceColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
 }

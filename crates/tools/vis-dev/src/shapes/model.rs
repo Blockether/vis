@@ -1,5 +1,9 @@
 //! Reads the schemas of the contract, and gives each place in them one name.
-use std::{collections::BTreeMap, fmt, io, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt, io,
+    path::Path,
+};
 
 use serde_json::{Map, Value};
 
@@ -15,6 +19,7 @@ pub(super) const ABOUT: &[&str] = &[
     "default",
     "examples",
     "readOnly",
+    "writeOnly",
 ];
 pub(super) const BOUNDS: &[&str] = &[
     "format",
@@ -103,6 +108,25 @@ impl Documents {
             here = next;
         }
         Ok(here)
+    }
+
+    /// The places that the routes of the gateway take as a body.
+    pub(super) fn requests(&self) -> BTreeSet<At> {
+        let gateway = self.0.get(GATEWAY);
+        let routes = gateway.and_then(|gateway| gateway.get("x-vis-routes")?.as_array());
+        let operations = routes
+            .into_iter()
+            .flatten()
+            .filter_map(|route| route.get("operations")?.as_object())
+            .flat_map(Map::values);
+        let names = operations.filter_map(|operation| operation.get("request_schema")?.as_str());
+        names
+            .map(|name| match name.split_once(".json#") {
+                Some((file, pointer)) => At::new(file, pointer),
+                None => At::new(GATEWAY, "").child("$defs").child(name),
+            })
+            .map(|at| self.resolved(&at).unwrap_or(at))
+            .collect()
     }
 
     /// The places of the definitions in one file.

@@ -4,7 +4,7 @@ use crate::{Event, Frame, Kind, Payload, event::is_tick};
 
 #[cfg(test)]
 mod fixtures;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
 use vis_codec::wire::json_len;
 use vis_contract::{
@@ -53,30 +53,11 @@ pub(crate) fn is_turn_stream(payload: &Payload) -> bool {
     kind.is_some_and(Kind::is_turn_stream)
 }
 
-/// The HTTP turn request must fit the scalar bounds on the emitted start.
-/// The model request and its display text have no limit here.
-pub fn valid_attach_start_input(input: &Value) -> bool {
-    use crate::attach_limits::{
-        ATTACH_DATA_KEY_CHARS, ATTACH_DATA_VALUE_CHARS, ATTACH_START_KEY_CHARS,
-    };
-    fn fits(text: &str, limit: usize) -> bool {
-        text.len() <= limit || text.chars().take(limit.saturating_add(1)).count() <= limit
-    }
-    fn data(value: &Value) -> bool {
-        match value {
-            Value::String(text) => fits(text, ATTACH_DATA_VALUE_CHARS),
-            Value::Object(map) => map
-                .iter()
-                .all(|(key, value)| fits(key, ATTACH_DATA_KEY_CHARS) && data(value)),
-            Value::Array(values) => values.iter().all(data),
-            Value::Null | Value::Bool(_) | Value::Number(_) => true,
-        }
-    }
-    input
-        .get("idempotency_key")
-        .and_then(Value::as_str)
-        .is_none_or(|key| !key.is_empty() && fits(key, ATTACH_START_KEY_CHARS))
-        && input.get("attachments").is_none_or(data)
+/// The key of a turn request must fit the start event that names it.
+pub fn is_start_key(key: &str) -> bool {
+    let most = crate::attach_limits::ATTACH_START_KEY_CHARS;
+    let next = most.saturating_add(1);
+    !key.is_empty() && (key.len() <= most || key.chars().take(next).count() <= most)
 }
 
 /// The width of a character in a JSON text.

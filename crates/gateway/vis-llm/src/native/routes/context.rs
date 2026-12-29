@@ -34,18 +34,15 @@ impl Routes {
     ) -> Result<Option<ProviderAnswer>, ApiError> {
         match op {
             ProviderOp::AuthStep { flow_id, step } => {
-                let Some(key) = flow_id else {
-                    return Ok(None);
-                };
                 let flow = {
                     let mut flows = self.project_flows.lock();
                     flows.retain(|_, flow| flow.expires > self.time.wall_ms());
                     // A follow-up uses the worker of the flow, not the query context.
-                    if flows.get(key).is_some_and(|flow| flow.owner == id) {
+                    if flows.get(flow_id).is_some_and(|flow| flow.owner == id) {
                         if *step == SignInStep::Cancel {
-                            flows.remove(key)
+                            flows.remove(flow_id)
                         } else {
-                            flows.get(key).cloned()
+                            flows.get(flow_id).cloned()
                         }
                     } else {
                         None
@@ -55,7 +52,7 @@ impl Routes {
                     return Ok(None);
                 };
                 let op = ProviderOp::AuthStep {
-                    flow_id: Some(flow.upstream_id),
+                    flow_id: flow.upstream_id,
                     step: step.clone(),
                 };
                 let target = ProviderTarget::primary(flow.owner);
@@ -423,7 +420,7 @@ mod tests {
             .unwrap();
         let poll = |provider: &BoundProvider| {
             let op = ProviderOp::AuthStep {
-                flow_id: None,
+                flow_id: String::new(),
                 step: SignInStep::Poll,
             };
             let result = ready(provider.provider(op, ProviderTarget::default()));

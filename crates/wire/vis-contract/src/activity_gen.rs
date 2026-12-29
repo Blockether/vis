@@ -526,6 +526,7 @@ pub struct Counts {
 
 /// `activity.json` `/$defs/declaration`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Declaration {
     pub presenter: Presenter,
     /// Bounds: `pattern` `^[^\r\n]*\S[^\r\n]*$`, `maxLength` 96.
@@ -686,6 +687,7 @@ impl Fallback {
 
 /// `activity.json` `/$defs/presentation`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Presentation {
     /// Bounds: `minLength` 1, `maxLength` 512, `pattern` `^[^\u0000-\u001f\u007f\u2028\u2029]+$`.
     pub headline: String,

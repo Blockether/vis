@@ -98,6 +98,44 @@ pub struct AutomationDeleted {
     pub is_deleted: bool,
 }
 
+/// `automations.json` `/$defs/automation_input`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutomationInput {
+    /// Bounds: `maxLength` 128, `minLength` 1, `pattern` `\S`.
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Bounds: `minItems` 1, `maxItems` 8.
+    pub triggers: Vec<Trigger>,
+    /// Bounds: `maxLength` 16384, `minLength` 1, `pattern` `\S`.
+    pub prompt: String,
+    pub target: Target,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<DeliveryInput>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub model: crate::nullable::Nullable<ModelPin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deliver_only: Option<bool>,
+}
+
+impl AutomationInput {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(name: String, triggers: Vec<Trigger>, prompt: String, target: Target) -> Self {
+        Self {
+            name,
+            enabled: None,
+            triggers,
+            prompt,
+            target,
+            delivery: None,
+            model: crate::nullable::Nullable::Absent,
+            deliver_only: None,
+        }
+    }
+}
+
 /// `automations.json` `/$defs/automation_list`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AutomationList {
@@ -118,6 +156,33 @@ pub struct AutomationOwner {
     /// The project root of a project extension. Empty for a global extension.
     /// Bounds: `maxLength` 4096.
     pub root: String,
+}
+
+/// Replace only the given fields. Triggers, target and delivery are replaced as a whole.
+/// Bounds: `minProperties` 1.
+/// `automations.json` `/$defs/automation_patch`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutomationPatch {
+    /// Bounds: `maxLength` 128, `minLength` 1, `pattern` `\S`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Bounds: `minItems` 1, `maxItems` 8.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub triggers: Option<Vec<Trigger>>,
+    /// Bounds: `maxLength` 16384, `minLength` 1, `pattern` `\S`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<DeliveryInput>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub model: crate::nullable::Nullable<ModelPin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deliver_only: Option<bool>,
 }
 
 /// The data of 'vis.automation.run.\<status\>': one run of an automation got a new status. The last
@@ -159,6 +224,18 @@ impl Callback {
 pub struct Delivery {
     pub push: bool,
     pub callback: Option<Callback>,
+}
+
+/// Push sends a phone alert for each run. An answer that starts with \[SILENT\] suppresses the
+/// alert and the callback for a completed run.
+/// `automations.json` `/$defs/delivery_input`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeliveryInput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub push: Option<bool>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub callback: crate::nullable::Nullable<Callback>,
 }
 
 /// `automations.json` `/$defs/model_pin`.
@@ -221,6 +298,13 @@ pub struct RunEvent {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RunList {
     pub runs: Vec<Run>,
+}
+
+/// `automations.json` `/$defs/secret_request`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretRequest {
+    pub kind: SecretKind,
 }
 
 /// `automations.json` `/$defs/secrets_state`.

@@ -204,7 +204,7 @@ impl Routed<'_> {
                 "Cannot allocate a Council operation id.",
             )
         })?;
-        let mut message = council::Message::read(args, council::Purpose::Talk)?;
+        let mut message = council::Message::sent(&args)?;
         if let Some(scope) = &mut source.scope {
             scope.next_form = form;
         }
@@ -226,7 +226,7 @@ impl Routed<'_> {
         if tool.call == OwnCall::Run && bindings.task_door {
             bindings.handles.resolve_specs(&mut args)?;
         }
-        let answer = agents::host_call(gw, sid, self.activation, tool.name, args, self.waiting);
+        let answer = agents::host_call(gw, sid, self.activation, tool.name, &args, self.waiting);
         match answer.await? {
             GuestAnswer::Team(Done::Started(tasks)) => {
                 let tasks = tasks.into_iter();

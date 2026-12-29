@@ -2,12 +2,10 @@ use super::{common::*, sessions};
 use crate::{
     ApiError, Gateway, Method, Param, Params, QueryKey, Request, Response,
     services::ApiFuture,
-    store::{ArchiveFilter, Space, SpaceColor, SpacePatch},
-    views::{Sent, fields},
+    store::{ArchiveFilter, Space, SpacePatch},
 };
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use vis_contract::foreign;
+use serde::Serialize;
+use vis_contract::projects::{SpaceCreate, SpaceEdit};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/spaces", list),
@@ -17,16 +15,6 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Put, "/v1/sessions/:sid/spaces/:gid", join),
     (Method::Delete, "/v1/sessions/:sid/spaces/:gid", leave),
 ];
-
-fn color(value: &Value) -> Result<SpaceColor, ApiError> {
-    value
-        .as_str()
-        .and_then(SpaceColor::from_wire)
-        .ok_or_else(|| {
-            invalid("color must be one of the closed Space palette tokens")
-                .extra("colors", SpaceColor::ALL)
-        })
-}
 
 /// One window of the Spaces.
 #[derive(Clone, Serialize)]
@@ -80,26 +68,15 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
     })
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct NewSpace {
-    name: Sent<String>,
-    color: Value,
-    owner_id: Sent<String>,
-}
-
 fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let body: NewSpace = fields(req.body_json().await?);
-        let filled = |text: Sent<String>| text.into_value().filter(|text| !text.trim().is_empty());
+        let body: SpaceCreate = req.body().await?;
+        let filled = |text: String| Some(text).filter(|text| !text.trim().is_empty());
         let name = filled(body.name).ok_or_else(|| invalid("name must be a non-blank string"))?;
-        let color = (!body.color.is_null())
-            .then(|| color(&body.color))
-            .transpose()?;
         let space = g
             .services()
             .store
-            .space_create(filled(body.owner_id), name, color)
+            .space_create(body.owner_id.and_then(filled), name, body.color)
             .await?;
         answer(201, space)
     })
@@ -120,31 +97,18 @@ pub(super) async fn existing(g: &Gateway, id: &str) -> Result<String, ApiError> 
     }
 }
 
-/// The fields of a Space to change. A key that is there counts, also when it is null.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct SpaceEdit {
-    name: Sent<String>,
-    #[serde(deserialize_with = "foreign::given")]
-    color: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
-    archived: Option<Value>,
-}
-
 fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let raw = path_id(p, Param::Gid);
-        let edit: SpaceEdit = fields(req.body_json().await?);
+        let SpaceEdit {
+            name,
+            color,
+            archived,
+        } = req.body().await?;
         let id = existing(g, &raw).await?;
-        let name = match edit.name {
-            Sent::Absent => None,
-            Sent::Value(name) if !name.trim().is_empty() => Some(name),
-            Sent::Value(_) | Sent::Null | Sent::Wrong => {
-                return Err(invalid("name must be a non-blank string"));
-            }
-        };
-        let color = edit.color.as_ref().map(color).transpose()?;
-        let archived = edit.archived.as_ref().map(truthy);
+        if name.as_ref().is_some_and(|name| name.trim().is_empty()) {
+            return Err(invalid("name must be a non-blank string"));
+        }
         if name.is_none() && color.is_none() && archived.is_none() {
             return Err(invalid("no Space fields to update"));
         }
@@ -261,22 +225,4 @@ async fn member(g: &Gateway, p: Params<'_>, joins: bool) -> Result<Response, Api
         .await?
         .ok_or_else(|| not_found("session", &id))?;
     answer(200, sessions::soul(g, &updated))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn a_null_in_a_space_edit_is_not_a_missing_key() {
-        let edit: SpaceEdit = fields(json!({"name": null, "color": null, "archived": null}));
-        assert!(matches!(edit.name, Sent::Null));
-        assert_eq!(edit.color, Some(Value::Null));
-        assert_eq!(edit.archived, Some(Value::Null));
-        for other in [json!({"title": "x"}), json!([]), Value::Null] {
-            let edit: SpaceEdit = fields(other);
-            assert!(edit.name.is_absent() && edit.color.is_none() && edit.archived.is_none());
-        }
-    }
 }

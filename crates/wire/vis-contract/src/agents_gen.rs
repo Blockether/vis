@@ -93,8 +93,9 @@ pub struct Agent {
     pub team_id: crate::ids::TurnId,
     /// Bounds: `minLength` 1.
     pub task: String,
-    /// A short label for people: one line of 1 to 60 characters. Each subagent has one.
-    /// Bounds: `minLength` 1, `maxLength` 60, `pattern` `^[^\r\n]*\S[^\r\n]*$`.
+    /// A short label for people: one line. Each subagent has one. The gateway keeps its first 60
+    /// characters.
+    /// Bounds: `minLength` 1, `pattern` `^[^\r\n]*\S[^\r\n]*$`.
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<AgentRole>,
@@ -184,6 +185,26 @@ pub struct Agent {
     pub runs: Option<Vec<AgentRun>>,
 }
 
+/// A person answers the open question of a subagent for its parent.
+/// `agents.json` `/$defs/answer`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentAnswer {
+    /// Bounds: `minLength` 1.
+    pub session_id: crate::ids::SessionId,
+    /// Bounds: `minLength` 1, `maxLength` 8192, `pattern` `\S`.
+    pub text: String,
+}
+
+/// The arguments of the sandbox tool council.cancel. Only the leader can cancel one child.
+/// `agents.json` `/$defs/cancel`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentCancel {
+    /// A child task ID such as a18, or the child's session ID.
+    /// Bounds: `minLength` 1, `maxLength` 256, `pattern` `^[^\r\n]*\S[^\r\n]*$`.
+    pub task: String,
+}
+
 /// The receipt from the sandbox tool council.cancel. A terminal child keeps its original status.
 /// `agents.json` `/$defs/cancelled`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -233,10 +254,33 @@ pub struct AgentNote {
 }
 
 /// `gateway.json` `/$defs/agent_note_write`.
-/// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentNoteWrite {
     pub text: String,
+}
+
+/// The arguments of council.ask: the question of a child for its parent.
+/// `agents.json` `/$defs/ask`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentQuestion {
+    /// Bounds: `minLength` 1, `maxLength` 8192, `pattern` `\S`.
+    pub question: String,
+    /// Seconds to wait for the answer.
+    /// Bounds: `minimum` 1, `maximum` 1800, `default` 600.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_timeout: Option<f64>,
+}
+
+impl AgentQuestion {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(question: String) -> Self {
+        Self {
+            question,
+            reply_timeout: None,
+        }
+    }
 }
 
 /// `agents.json` `/$defs/record`.
@@ -337,6 +381,36 @@ pub struct AgentRecordMessages {
     pub content: String,
 }
 
+/// The arguments of council.record.
+/// `agents.json` `/$defs/record_request`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentRecordRequest {
+    /// The session ID of a child.
+    /// Bounds: `minLength` 1.
+    pub session_id: crate::ids::SessionId,
+}
+
+/// The arguments of council.result: the one-line result of a child's current task.
+/// `agents.json` `/$defs/result`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentReport {
+    /// Bounds: `minLength` 1, `maxLength` 400, `pattern` `^[^\r\n]*\S[^\r\n]*$`.
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<AgentOutcome>,
+}
+
+impl AgentReport {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(text: String) -> Self {
+        Self {
+            text,
+            outcome: None,
+        }
+    }
+}
+
 /// `agents.json` `/$defs/agent/properties/runs/items`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentRun {
@@ -360,6 +434,84 @@ impl AgentRun {
             outcome: None,
         }
     }
+}
+
+/// `agents.json` `/$defs/spawn`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentSpawn {
+    /// Bounds: `minLength` 1, `maxLength` 65536, `pattern` `\S`.
+    pub task: String,
+    /// A short label for people: one line. Each subagent has one. The gateway keeps its first 60
+    /// characters.
+    /// Bounds: `minLength` 1, `pattern` `^[^\r\n]*\S[^\r\n]*$`.
+    pub title: String,
+    /// Bounds: `default` `implement`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<AgentRole>,
+    /// The tasks that must complete before this task starts: task ids such as a1, or session ids.
+    /// Name only earlier tasks of the same call or existing children.
+    /// Bounds: `minItems` 1, `maxItems` 128, `uniqueItems` true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<Vec<String>>,
+    /// Bounds: `minLength` 1, `maxLength` 256.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+impl AgentSpawn {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(task: String, title: String) -> Self {
+        Self {
+            task,
+            title,
+            role: None,
+            after: None,
+            key: None,
+        }
+    }
+}
+
+/// `agents.json` `/$defs/run/properties/tasks/items`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentTask {
+    /// Bounds: `minLength` 1, `maxLength` 65536, `pattern` `\S`.
+    pub task: String,
+    /// A short label for people: one line. Each subagent has one. The gateway keeps its first 60
+    /// characters.
+    /// Bounds: `minLength` 1, `pattern` `^[^\r\n]*\S[^\r\n]*$`.
+    pub title: String,
+    /// Bounds: `default` `implement`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<AgentRole>,
+    /// The tasks that must complete before this task starts: task ids such as a1, or session ids.
+    /// Name only earlier tasks of the same call or existing children.
+    /// Bounds: `minItems` 1, `maxItems` 128, `uniqueItems` true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<Vec<String>>,
+}
+
+impl AgentTask {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(task: String, title: String) -> Self {
+        Self {
+            task,
+            title,
+            role: None,
+            after: None,
+        }
+    }
+}
+
+/// `agents.json` `/$defs/run`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentTasks {
+    /// Bounds: `minItems` 1.
+    pub tasks: Vec<AgentTask>,
 }
 
 /// GET /v1/sessions/:sid/agents/:child-id/timeline: the steps of one child, oldest first, from its

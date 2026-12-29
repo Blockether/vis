@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
 };
 use vis_codec::{future::BoxFuture, lock::Lock};
-use vis_contract::foreign;
+use vis_contract::{extensions::ExtensionLayer, foreign};
 
 pub(crate) const ROUTER_KEYS: [Key; 4] = [
     Key::DefaultProvider,
@@ -85,14 +85,19 @@ pub struct ConfigSources {
 pub const SESSION_SOURCES: &str = "launch:config_sources";
 
 impl ConfigSources {
+    /// The files of the named layers. No list names both.
+    #[must_use]
+    pub fn of(layers: Option<&[ExtensionLayer]>) -> Self {
+        layers.map_or_else(Self::default, |layers| Self {
+            global: layers.contains(&ExtensionLayer::Global),
+            project: layers.contains(&ExtensionLayer::Project),
+        })
+    }
+
+    /// The layers that a session keeps in its settings.
     pub fn from_saved(value: Option<&Value>) -> Self {
-        let Some(items) = value.and_then(Value::as_array) else {
-            return Self::default();
-        };
-        Self {
-            global: items.iter().any(|item| item == "global"),
-            project: items.iter().any(|item| item == "project"),
-        }
+        let layers = value.and_then(|value| Vec::deserialize(value).ok());
+        Self::of(layers.as_deref())
     }
 }
 

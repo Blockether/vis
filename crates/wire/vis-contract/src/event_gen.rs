@@ -123,6 +123,16 @@ pub struct AgentNameUpdated {
     pub agent_name: Option<String>,
 }
 
+/// `gateway.json` `/$defs/attach_request`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttachRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attach: Option<Vec<crate::files::AttachEntry>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detach: Option<Vec<String>>,
+}
+
 /// A stored turn attachment has new recording data. Read the attachment metadata again. This event
 /// can follow the end of the turn.
 /// `gateway.json` `/$defs/turn_attachment_updated_payload`.
@@ -237,6 +247,40 @@ impl EventElided {
     }
 }
 
+/// `gateway.json` `/$defs/sdk_event_request`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventPublish {
+    /// The topic of a signal: words of a-z, 0-9, '_' and '-', joined with '.'. Each extension has
+    /// its own topics. The first word 'vis' is for the signals of Vis: only the gateway publishes
+    /// them.
+    /// Bounds: `minLength` 1, `maxLength` 200, `pattern`
+    /// `^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$`.
+    pub topic: String,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub data: crate::nullable::Nullable<crate::open::Any>,
+    /// The subscribers that get a signal. 'global': each subscriber of the extension, in all
+    /// sessions and in the global app. 'session': only the subscribers in the session of the
+    /// publisher.
+    pub scope: crate::sessions::Reach,
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+}
+
+impl EventPublish {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(topic: String, scope: crate::sessions::Reach) -> Self {
+        Self {
+            topic,
+            data: crate::nullable::Nullable::Absent,
+            scope,
+            session: None,
+        }
+    }
+}
+
 /// The payload of extensions.reloaded. A client skips a reload_id that it saw before.
 /// `gateway.json` `/$defs/extensions_reloaded_payload`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -318,6 +362,49 @@ impl Notification {
             title: None,
             duration_ms: None,
             scope,
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/sdk_notification_request`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotificationRequest {
+    /// Bounds: `minLength` 1.
+    pub text: String,
+    pub level: NoticeLevel,
+    /// The toast identity. A later notice with the same id replaces the shown toast.
+    /// Bounds: `minLength` 1, `maxLength` 128.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice_id: Option<String>,
+    /// One short bold line above the text.
+    /// Bounds: `minLength` 1, `maxLength` 120.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// How long the toast shows on screen. Without it, the client chooses by level.
+    /// Bounds: `minimum` 1000, `maximum` 60000.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// global: every open session shows the toast. session: only session_id shows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<crate::sessions::Reach>,
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+}
+
+impl NotificationRequest {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(text: String, level: NoticeLevel) -> Self {
+        Self {
+            text,
+            level,
+            notice_id: None,
+            title: None,
+            duration_ms: None,
+            scope: None,
+            session: None,
         }
     }
 }

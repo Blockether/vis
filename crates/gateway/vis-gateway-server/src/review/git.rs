@@ -1,5 +1,7 @@
 use std::process::Output;
 
+mod compare;
+pub(super) use compare::{CONFLICT, TOO_LARGE, snapshot};
 mod files;
 pub(crate) use files::file_badges;
 mod process;

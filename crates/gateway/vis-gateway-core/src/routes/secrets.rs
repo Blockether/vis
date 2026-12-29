@@ -1,16 +1,20 @@
 use super::{
-    common::{answer, invalid, not_found, path_id},
+    common::{answer, not_found, path_id},
     sessions,
 };
 use crate::store::SessionFacts;
 use crate::{
     ApiError, Gateway, Header, Method, Param, Params, Request, Response,
+    rules::Shape,
     secrets::{SecretError, SecretRow, Source},
     services::ApiFuture,
-    views::{Sent, fields},
 };
-use serde::{Deserialize, Serialize};
-use vis_contract::secrets::SecretList;
+use serde::Serialize;
+use vis_contract::{
+    gateway::Empty,
+    secrets::{SecretList, SecretWrite},
+    sessions::Reach,
+};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Delete, "/v1/secrets/:name/cache", forget),
@@ -74,70 +78,37 @@ async fn write_row(g: &Gateway, sid: &str, row: &SecretRow) -> Result<(), ApiErr
         .map_err(refused)
 }
 
-/// A secret as a client sends it.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct NewSecret {
-    value: Sent<String>,
-    kind: Sent<String>,
-    scope: Sent<String>,
-    hosts: Sent<Vec<Sent<String>>>,
-}
-
 fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let facts = known(g, &path_id(p, Param::Sid)).await?;
         let is_member = facts.is_member();
         let sid = facts.session.id;
         let name = path_id(p, Param::Name);
-        let body = req.body_json().await?;
-        if !body.is_object() {
-            return Err(invalid("The body must be an object."));
-        }
-        let body: NewSecret = fields(body);
+        let body: SecretWrite = req.checked(Shape::SecretWrite).await?;
         if !vis_secrets_masking::is_name(&name) {
             return Err(refused(SecretError::Invalid(
                 vis_secrets_masking::InsertError::Name,
             )));
         }
-        let value = body.value.into_value().unwrap_or_default();
-        if value.is_empty() {
-            return Err(refused(SecretError::Invalid(
-                vis_secrets_masking::InsertError::Empty,
-            )));
-        }
-        let kind = body
-            .kind
-            .into_value()
-            .unwrap_or_else(|| "secret".to_owned());
-        if kind.is_empty() || kind.len() > 64 {
-            return Err(invalid("kind is 1 to 64 characters."));
-        }
-        let session = match body.scope.value().map(String::as_str) {
-            None | Some("session") => Some(sid.clone()),
-            Some("global") if is_member => {
+        let session = match body.scope.unwrap_or(Reach::Session) {
+            Reach::Session => Some(sid.clone()),
+            Reach::Global if is_member => {
                 return Err(ApiError::new(
                     403,
                     "permission-denied",
                     "Only the gateway owner can store a global secret.",
                 ));
             }
-            Some("global") => None,
-            Some(_) => return Err(invalid("scope must be session or global.")),
-        };
-        let hosts = match body.hosts {
-            Sent::Absent | Sent::Null => None,
-            Sent::Value(list) => Some(hosts(list)?),
-            Sent::Wrong => return Err(invalid("hosts must be an array or null.")),
+            Reach::Global => None,
         };
         let now = i64::try_from(g.ports().clock.wall_ms()).unwrap_or(i64::MAX);
         let row = SecretRow {
             session,
             name,
-            kind,
+            kind: body.kind.unwrap_or_else(|| "secret".to_owned()),
             source: Source::User,
-            value,
-            hosts,
+            value: body.value,
+            hosts: body.hosts.into_value(),
             created_at: now,
         };
         write_row(g, &sid, &row).await?;
@@ -184,21 +155,6 @@ fn busy() -> ApiError {
     )
 }
 
-/// The text field `key` of `body`, when it is a string.
-/// The hosts of the request, each a name of 1 to 253 characters.
-fn hosts(list: Vec<Sent<String>>) -> Result<Vec<String>, ApiError> {
-    if list.len() > 64 {
-        return Err(invalid("hosts holds at most 64 names."));
-    }
-    let named = |host: &String| (1..=253).contains(&host.len());
-    list.into_iter()
-        .map(|host| {
-            let host = host.into_value().filter(named);
-            host.ok_or_else(|| invalid("A host is 1 to 253 characters."))
-        })
-        .collect()
-}
-
 fn forget<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     secret(g, req, p, false)
 }
@@ -234,10 +190,7 @@ fn secret<'a>(
         let handle = path_id(p, Param::Name);
         let host = &g.services().providers;
         let response = if reveal {
-            let body = req.body_json().await?;
-            if !body.as_object().is_some_and(serde_json::Map::is_empty) {
-                return Err(invalid("The body must be an empty object."));
-            }
+            let Empty {} = req.body().await?;
             let value = match g.views().reveal_secret(&handle) {
                 Some(value) => Some(value),
                 None => host.reveal_secret(handle).await?,

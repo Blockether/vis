@@ -35,6 +35,15 @@ impl<T> Nullable<T> {
         }
     }
 
+    /// The value, if there is one. Absent and null say the same.
+    #[must_use]
+    pub fn into_value(self) -> Option<T> {
+        match self {
+            Self::Value(value) => Some(value),
+            Self::Absent | Self::Null => None,
+        }
+    }
+
     /// `None` for an absent field, else its value or null.
     #[must_use]
     pub fn given(self) -> Option<Option<T>> {

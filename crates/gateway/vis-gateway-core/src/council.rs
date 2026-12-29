@@ -3,19 +3,20 @@
 pub mod artifact;
 
 use crate::{
-    ApiError, Gateway, agents::is_own, secrets::Origin, services::ApiFuture, store::SessionFacts,
-    views::Sent,
+    ApiError, Gateway, agents::is_own, http::arguments, rules::Shape, secrets::Origin,
+    services::ApiFuture, store::SessionFacts,
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Map, Value};
+use serde::Serialize;
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
 use vis_contract::{
     agents::{Agent, AgentStatus},
     council::{
-        CouncilBinding, CouncilEntry, CouncilEntryPage, CouncilMember, CouncilMemberState,
-        CouncilOrigin, CouncilReplay, CouncilSource, CouncilTask, CouncilThreadPage,
-        NewCouncilEntry,
+        CouncilBinding, CouncilEntry, CouncilEntryPage, CouncilGetRequest, CouncilMember,
+        CouncilMemberState, CouncilOrigin, CouncilPageRequest, CouncilPublish, CouncilReplay,
+        CouncilSource, CouncilSpaceRequest, CouncilTask, CouncilThreadPage, CouncilThreadsRequest,
+        CouncilWake, NewCouncilEntry, PingEach, PingTarget,
     },
+    open::Object,
 };
 
 /// A session with a turn that can read pings now.
@@ -24,14 +25,6 @@ pub struct Member {
     pub session_id: String,
     pub activation_id: String,
     pub state: CouncilMemberState,
-}
-
-/// The sessions that a message pings.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Ping {
-    /// `"all"`: each active session of the Space.
-    All,
-    Sessions(Vec<String>),
 }
 
 /// What a message is for.
@@ -59,7 +52,7 @@ pub struct Message {
     pub thread_id: Option<u64>,
     pub reply_to: Option<u64>,
     pub reply_required: bool,
-    pub ping: Option<Ping>,
+    pub ping: Option<PingTarget>,
     pub idempotency_key: Option<String>,
 }
 
@@ -83,123 +76,52 @@ impl Message {
         }
     }
 
-    /// Read the fields that a client or a guest sent.
+    /// The message in the arguments of a guest call.
     ///
     /// # Errors
-    /// Names the first field that breaks the contract.
-    pub fn read(opts: Map<String, Value>, purpose: Purpose) -> Result<Self, ApiError> {
-        const WAKE: &[&str] = &[
-            "content",
-            "space_id",
-            "idempotency_key",
-            "thread_id",
-            "title",
-        ];
-        const PUBLISH: &[&str] = &[
-            "activation_id",
-            "content",
-            "space_id",
-            "idempotency_key",
-            "ping",
-            "reply_required",
-            "reply_to",
-            "thread_id",
-            "title",
-        ];
-        let is_wake = purpose == Purpose::Wake;
-        let mut sent: SentMessage = sent(opts, if is_wake { WAKE } else { PUBLISH })?;
+    /// An argument breaks a bound of the contract.
+    pub fn sent(args: &Object) -> Result<Self, ApiError> {
+        arguments(args, Shape::CouncilPublish).map(Self::talk)
+    }
+
+    /// The message of a client or of a guest.
+    #[must_use]
+    pub fn talk(sent: CouncilPublish) -> Self {
         // An answer has the title of its thread.
-        if !is_wake && !(sent.thread_id.is_absent() && sent.reply_to.is_absent()) {
-            sent.title = Sent::Absent;
+        let is_answer = sent.thread_id.is_some() || sent.reply_to.is_some();
+        Self {
+            title: sent.title.filter(|_| !is_answer),
+            idempotency_key: sent.idempotency_key,
+            space_id: sent.space_id,
+            thread_id: sent.thread_id,
+            reply_to: sent.reply_to,
+            reply_required: sent.reply_required.unwrap_or_default(),
+            ping: sent.ping,
+            ..Self::new(sent.content, sent.activation_id.into_value())
         }
-        let space_id = text(sent.space_id, "space_id")?;
-        let content = text(sent.content, "content")?
-            .ok_or_else(|| field_error(&[], "request", "required [\"content\"]"))?;
-        let title = text(sent.title, "title")?;
-        let idempotency_key = text(sent.idempotency_key, "idempotency_key")?;
-        let activation_id = match sent.activation_id {
-            _ if is_wake => Some("council-self-wake".into()),
-            Sent::Null => None,
-            id @ (Sent::Absent | Sent::Wrong | Sent::Value(_)) => text(id, "activation_id")?,
-        };
-        Ok(Self {
-            purpose,
-            title,
-            idempotency_key,
-            space_id,
-            thread_id: whole(&sent.thread_id, "thread_id", 1, u64::MAX)?,
-            reply_to: whole(&sent.reply_to, "reply_to", 1, u64::MAX)?,
-            reply_required: match sent.reply_required {
-                Sent::Absent => false,
-                Sent::Value(is_required) => is_required,
-                Sent::Null | Sent::Wrong => {
-                    return Err(field_error(&[], "reply_required", "type \"boolean\""));
-                }
-            },
-            ping: sent.ping.read()?,
-            ..Self::new(content, activation_id)
-        })
     }
-}
 
-/// The fields of a message as its author sent them.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct SentMessage {
-    activation_id: Sent<String>,
-    content: Sent<String>,
-    space_id: Sent<String>,
-    idempotency_key: Sent<String>,
-    ping: Sent<SentPing>,
-    reply_required: Sent<bool>,
-    reply_to: Sent<i64>,
-    thread_id: Sent<i64>,
-    title: Sent<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum SentPing {
-    Word(String),
-    Sessions(Vec<Sent<String>>),
-}
-
-impl Sent<SentPing> {
-    fn read(self) -> Result<Option<Ping>, ApiError> {
-        match self {
-            Self::Absent => Ok(None),
-            Self::Value(SentPing::Word(word)) if word == "all" => Ok(Some(Ping::All)),
-            Self::Value(SentPing::Sessions(ids)) => {
-                let ids = ids
-                    .into_iter()
-                    .filter_map(|id| text(id, "ping").transpose());
-                Ok(Some(Ping::Sessions(ids.collect::<Result<_, _>>()?)))
-            }
-            Self::Value(SentPing::Word(_)) | Self::Null | Self::Wrong => {
-                Err(field_error(&[], "ping", "oneOf"))
-            }
+    /// The message that a session sends to itself.
+    #[must_use]
+    pub fn wake(sent: CouncilWake) -> Self {
+        Self {
+            purpose: Purpose::Wake,
+            title: sent.title,
+            idempotency_key: sent.idempotency_key,
+            space_id: sent.space_id,
+            thread_id: sent.thread_id,
+            ..Self::new(sent.content, Some("council-self-wake".into()))
         }
     }
 }
 
-/// What a caller asks of a Council log, as it sent it.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub(crate) struct ReadRequest {
-    pub space_id: Sent<String>,
-    pub entry_id: Sent<i64>,
-    pub thread_id: Sent<i64>,
-    pub after: Sent<i64>,
-    pub limit: Sent<i64>,
-}
-
-/// The parts of a Council log that a caller can read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ReadKind {
-    Entry,
-    Entries,
-    Members,
-    Threads,
+/// What a caller reads of a Council log.
+#[derive(Debug)]
+pub(crate) enum ReadRequest {
+    Entry(CouncilGetRequest),
+    Entries(CouncilPageRequest),
+    Members(CouncilSpaceRequest),
+    Threads(CouncilThreadsRequest),
 }
 
 /// The answer to a read of a Council log.
@@ -212,49 +134,49 @@ pub enum ReadAnswer {
     Threads(CouncilThreadPage),
 }
 
-/// Read a part of the log of one Space. The caller has the fields of `kind` only.
+/// Read a part of the log of one Space.
 pub(crate) async fn read(
     gw: &Gateway,
     sid: &str,
-    kind: ReadKind,
     request: ReadRequest,
 ) -> Result<ReadAnswer, ApiError> {
-    let asked = text(request.space_id, "space_id")?;
-    let entry = whole(&request.entry_id, "entry_id", 1, u64::MAX)?;
-    let thread = whole(&request.thread_id, "thread_id", 1, u64::MAX)?;
-    let after = whole(&request.after, "after", 0, u64::MAX)?.unwrap_or_default();
-    let limit = whole(&request.limit, "limit", 1, 50)?.unwrap_or(50);
-    if kind == ReadKind::Threads && thread.is_some() {
-        return Err(invalid("threads does not accept thread_id"));
-    }
-    let gid = space(gw, sid, asked.as_deref(), entry.or(thread)).await?;
-    Ok(match kind {
-        ReadKind::Entry => {
-            let id = entry.ok_or_else(|| invalid("Missing entry_id"))?;
-            ReadAnswer::Entry(Box::new(get(gw, &gid, id).await?))
+    const PAGE: u64 = 50;
+    Ok(match request {
+        ReadRequest::Entry(ask) => {
+            let gid = space(gw, sid, ask.space_id.as_deref(), Some(ask.entry_id)).await?;
+            ReadAnswer::Entry(Box::new(get(gw, &gid, ask.entry_id).await?))
         }
-        ReadKind::Entries => ReadAnswer::Entries(entries(gw, gid, thread, after, limit).await?),
-        ReadKind::Members => ReadAnswer::Members(member_rows(gw, &gid).await?),
-        ReadKind::Threads => ReadAnswer::Threads(threads(gw, gid, after, limit).await?),
+        ReadRequest::Entries(ask) => {
+            let gid = space(gw, sid, ask.space_id.as_deref(), ask.thread_id).await?;
+            let (after, limit) = (ask.after.unwrap_or_default(), ask.limit.unwrap_or(PAGE));
+            ReadAnswer::Entries(entries(gw, gid, ask.thread_id, after, limit).await?)
+        }
+        ReadRequest::Members(ask) => {
+            let gid = space(gw, sid, ask.space_id.as_deref(), None).await?;
+            ReadAnswer::Members(member_rows(gw, &gid).await?)
+        }
+        ReadRequest::Threads(ask) => {
+            let gid = space(gw, sid, ask.space_id.as_deref(), None).await?;
+            let (after, limit) = (ask.after.unwrap_or_default(), ask.limit.unwrap_or(PAGE));
+            ReadAnswer::Threads(threads(gw, gid, after, limit).await?)
+        }
     })
 }
 
 /// The place of the cursor `after` in the requests of `session`. A cursor from before a restart starts again.
-pub(crate) fn position(epoch: &str, session: &str, after: &Sent<String>) -> Result<i64, ApiError> {
-    if after.is_empty() {
+pub(crate) fn position(epoch: &str, session: &str, after: Option<&str>) -> Result<i64, ApiError> {
+    let Some(text) = after else {
         return Ok(0);
-    }
-    if let Some(text) = after.value() {
-        let mut fields = text.split(':');
-        if let (Some(key), Some(owner), Some(at), None) =
-            (fields.next(), fields.next(), fields.next(), fields.next())
-            && crate::routes::common::valid_uuid(key)
-            && owner == session
-            && let Ok(at) = at.parse::<i64>()
-            && at >= 0
-        {
-            return Ok(if key == epoch { at } else { 0 });
-        }
+    };
+    let mut fields = text.split(':');
+    if let (Some(key), Some(owner), Some(at), None) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+        && crate::routes::common::valid_uuid(key)
+        && owner == session
+        && let Ok(at) = at.parse::<i64>()
+        && at >= 0
+    {
+        return Ok(if key == epoch { at } else { 0 });
     }
     Err(invalid(
         "after must be a cursor from council.changed for this session",
@@ -267,57 +189,6 @@ fn error(status: u16, kind: &'static str, text: impl Into<String>) -> ApiError {
 
 pub(crate) fn invalid(text: impl Into<String>) -> ApiError {
     error(400, "invalid-request", text)
-}
-
-pub(crate) fn field_error(fields: &[&str], field: &str, check: &str) -> ApiError {
-    let detail = if check == "additionalProperties" {
-        format!(
-            "request additionalProperties false; supported fields: {}",
-            fields.join(", ")
-        )
-    } else {
-        format!("{field} {check}")
-    };
-    invalid(format!("Invalid Council request fields: {detail}"))
-}
-
-/// The fields of a request that can have the fields `names`.
-pub(crate) fn sent<T: DeserializeOwned>(
-    opts: Map<String, Value>,
-    names: &[&str],
-) -> Result<T, ApiError> {
-    if opts.keys().any(|name| !names.contains(&name.as_str())) {
-        return Err(unknown_field(names));
-    }
-    T::deserialize(opts).map_err(|_| invalid("Expected a Council JSON object"))
-}
-
-pub(crate) fn unknown_field(names: &[&str]) -> ApiError {
-    field_error(names, "request", "additionalProperties")
-}
-
-pub(crate) fn text(field: Sent<String>, name: &str) -> Result<Option<String>, ApiError> {
-    match field {
-        Sent::Absent => Ok(None),
-        Sent::Null | Sent::Wrong => Err(field_error(&[], name, "type \"string\"")),
-        Sent::Value(text) if text.is_empty() => Err(field_error(&[], name, "minLength 1")),
-        Sent::Value(text) => Ok(Some(text)),
-    }
-}
-
-fn whole(field: &Sent<i64>, name: &str, min: u64, max: u64) -> Result<Option<u64>, ApiError> {
-    let value = match field {
-        Sent::Absent => return Ok(None),
-        Sent::Null | Sent::Wrong => return Err(field_error(&[], name, "type \"integer\"")),
-        Sent::Value(value) => u64::try_from(*value).ok(),
-    };
-    let value = value
-        .filter(|value| *value >= min)
-        .ok_or_else(|| field_error(&[], name, &format!("minimum {min}")))?;
-    if value > max {
-        return Err(field_error(&[], name, &format!("maximum {max}")));
-    }
-    Ok(Some(value))
 }
 
 fn local_space(id: &str) -> Option<String> {
@@ -873,8 +744,8 @@ async fn answered(
         let from = request.author_session_id.as_str();
         let answers_author = match &message.ping {
             None => true,
-            Some(Ping::All) => false,
-            Some(Ping::Sessions(_)) => targets == [from],
+            Some(PingTarget::Text(PingEach::All)) => false,
+            Some(PingTarget::List(_)) => targets == [from],
         };
         request.reply_to.is_none()
             && request.ping.iter().any(|id| id == sid)
@@ -954,12 +825,12 @@ async fn publish_inner(
     let store = &gw.services().store;
     let is_wake = message.purpose == Purpose::Wake;
     let is_task = message.purpose == Purpose::Task;
-    let all = message.ping == Some(Ping::All);
+    let all = message.ping == Some(PingTarget::Text(PingEach::All));
     let required = message.reply_required;
     let mut targets = Vec::new();
     if is_wake {
         targets.push(sid.to_owned());
-    } else if let Some(Ping::Sessions(ids)) = &message.ping {
+    } else if let Some(PingTarget::List(ids)) = &message.ping {
         for id in ids {
             targets.push(crate::agents::resolve(gw, sid, id).await?);
         }

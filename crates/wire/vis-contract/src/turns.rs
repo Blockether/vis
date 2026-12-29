@@ -3,8 +3,7 @@
 
 include!("turns_gen.rs");
 
-use crate::{event::TurnFile, foreign};
-use std::borrow::Cow;
+use crate::event::TurnFile;
 
 /// What the cancel of a turn answers: `turn_cancel` in `gateway.json`. It is written by hand,
 /// because no word tells the two objects apart.
@@ -44,66 +43,18 @@ impl TurnCancel {
     }
 }
 
-/// A file of a turn request, with its bytes. The queue keeps it until the turn starts.
-#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
-pub struct RequestFile {
-    #[serde(flatten)]
-    pub file: TurnFile,
-    /// The bytes in base64.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub base64: Option<String>,
-    /// A client does not list a queued file that is for the model alone.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub audience: Option<AttachmentAudience>,
-    /// The upload that has the bytes. The gateway replaces the row with the uploaded file.
-    #[serde(skip_serializing)]
-    pub upload_id: Option<String>,
-}
-
-/// A client writes the row. A field that does not fit counts as absent, and another key is dropped.
-impl<'de> serde::Deserialize<'de> for RequestFile {
-    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        #[derive(Default, serde::Deserialize)]
-        #[serde(default)]
-        struct Row<'a> {
-            #[serde(borrow, deserialize_with = "foreign::word")]
-            filename: Option<Cow<'a, str>>,
-            #[serde(borrow, deserialize_with = "foreign::word")]
-            media_type: Option<Cow<'a, str>>,
-            #[serde(borrow, deserialize_with = "foreign::word")]
-            reference: Option<Cow<'a, str>>,
-            #[serde(borrow, deserialize_with = "foreign::word")]
-            kind: Option<Cow<'a, str>>,
-            #[serde(deserialize_with = "foreign::count")]
-            size: Option<u64>,
-            #[serde(deserialize_with = "foreign::flag")]
-            native_input: Option<bool>,
-            #[serde(deserialize_with = "crate::open::or_default")]
-            origin: Option<AttachmentOrigin>,
-            #[serde(borrow, deserialize_with = "foreign::word")]
-            base64: Option<Cow<'a, str>>,
-            #[serde(borrow, deserialize_with = "foreign::word")]
-            audience: Option<Cow<'a, str>>,
-            #[serde(borrow, deserialize_with = "foreign::word")]
-            upload_id: Option<Cow<'a, str>>,
+/// The file as the events name it, without its bytes.
+impl From<&RequestFile> for TurnFile {
+    fn from(file: &RequestFile) -> Self {
+        Self {
+            filename: file.filename.clone(),
+            media_type: file.media_type.clone(),
+            reference: file.reference.clone(),
+            kind: file.kind.clone(),
+            size: file.size,
+            native_input: file.native_input,
+            origin: file.origin.clone(),
         }
-        let row: Option<Row<'_>> = foreign::maybe(from)?;
-        let row = row.ok_or_else(|| serde::de::Error::custom("a file must be an object"))?;
-        let audience = row.audience.as_deref();
-        Ok(Self {
-            file: TurnFile {
-                filename: row.filename.map(Cow::into_owned),
-                media_type: row.media_type.map(Cow::into_owned),
-                reference: row.reference.map(Cow::into_owned),
-                kind: row.kind.map(Cow::into_owned),
-                size: row.size,
-                native_input: row.native_input,
-                origin: row.origin,
-            },
-            base64: row.base64.map(Cow::into_owned),
-            audience: audience.and_then(AttachmentAudience::from_wire),
-            upload_id: row.upload_id.map(Cow::into_owned),
-        })
     }
 }
 

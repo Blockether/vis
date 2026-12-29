@@ -541,8 +541,7 @@ impl Installed {
         } else if input.root.is_some() {
             paths.root.clone_from(&input.root);
         }
-        let raw_sources = input.sources.as_ref().map(|value| json!(value));
-        let sources = ConfigSources::from_saved(raw_sources.as_ref());
+        let sources = ConfigSources::of(input.sources.as_deref());
         let config = Config::read(self.configuration.files.clone(), paths, sources)
             .await
             .map_err(|error| config_read_error(&error))?;

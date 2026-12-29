@@ -94,6 +94,19 @@ pub struct ClientLease {
     pub status: GatewayStatus,
 }
 
+/// `gateway.json` `/$defs/client_lease_request`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientLeaseRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Bounds: `pattern` `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
 /// `gateway.json` `/$defs/client_release`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -101,6 +114,28 @@ pub struct ClientRelease {
     pub released: bool,
     pub status: GatewayStatus,
 }
+
+/// `gateway.json` `/$defs/drain_request`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DrainRequest {
+    /// Bounds: `maximum` 3600000.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    /// Bounds: `maximum` 3600000.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grace_ms: Option<u64>,
+}
+
+/// An empty acknowledgement.
+/// `gateway.json` `/$defs/empty_object`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    clippy::empty_structs_with_brackets,
+    reason = "Its JSON is an empty object"
+)]
+pub struct Empty {}
 
 /// `gateway.json` `/$defs/gateway_metrics`.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]

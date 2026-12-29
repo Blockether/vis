@@ -9,6 +9,7 @@ use super::{
 use crate::{
     ApiError, Gateway, Header, Params, QueryKey, Request, Response,
     automation::AutomationSignal,
+    rules::Shape,
     services::ApiFuture,
     views::{Sent, strict},
 };
@@ -24,7 +25,7 @@ use std::{
 };
 use vis_codec::{lock::Lock, signal::WeakSignal};
 use vis_contract::{
-    event::{NoticeLevel, Notification, Payload},
+    event::{EventPublish, NoticeLevel, Notification, NotificationRequest, Payload},
     extensions::{BusSignal, EventReceipt},
     foreign,
     sessions::Reach,
@@ -318,32 +319,16 @@ impl Stream for TopicStream {
     }
 }
 
-/// A signal of an SDK program.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SignalBody {
-    topic: String,
-    scope: String,
-    #[serde(default)]
-    session: Sent<String>,
-    #[serde(default)]
-    data: Value,
-}
-
 pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, ApiError> {
     let lease = lease(g, request)?;
     g.subscriptions.sweep();
-    let SignalBody {
+    let EventPublish {
         topic,
         scope,
         session: named,
         data,
-    } = strict(request.body_json().await?).map_err(|_| invalid())?;
+    } = request.checked(Shape::EventPublish).await?;
     let topic = topic.as_str();
-    if !valid_topic(topic, false) {
-        return Err(invalid());
-    }
-    let scope = reach(&scope)?;
     if topic.split('.').next() == Some("vis") {
         return Err(public(
             403,
@@ -351,10 +336,8 @@ pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, Api
             "The SDK caller does not have permission for this operation.",
         ));
     }
-    if !named.is_absent_or_long() {
-        return Err(invalid());
-    }
-    let session = session(g, named.value().map(String::as_str)).await?;
+    let session = session(g, named.as_deref()).await?;
+    let data = data.into_value().map(Value::from).unwrap_or_default();
     if session.is_none() && scope == Reach::Session {
         return Err(refused());
     }
@@ -379,36 +362,20 @@ pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, Api
     answer(200, EventReceipt { delivered })
 }
 
-/// A notice of an SDK program.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NoticeBody {
-    text: Sent<String>,
-    level: NoticeLevel,
-    #[serde(default)]
-    scope: Sent<Reach>,
-    #[serde(default)]
-    session: Sent<String>,
-    #[serde(default)]
-    notice_id: Sent<String>,
-    #[serde(default)]
-    title: Sent<String>,
-    #[serde(default)]
-    duration_ms: Sent<u64>,
-}
-
 pub(super) fn notify<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = lease(g, r)?;
-        let body = r.body_json().await?;
-        let body: NoticeBody = strict(body).map_err(|_| invalid())?;
-        let text = body.text.fitting().map_err(|_| invalid())?;
-        let text = text.filter(|text| !text.is_empty()).ok_or_else(invalid)?;
-        let mut notice = Notice::new(text, body.level);
-        notice.scope = body.scope.fitting().map_err(|_| invalid())?;
-        let notice = notice.with(body.title, body.notice_id, body.duration_ms)?;
-        let named = bounded(body.session, usize::MAX)?;
-        let session = session(g, named.as_deref()).await?;
+        let body: NotificationRequest = r.checked(Shape::NotificationRequest).await?;
+        let title = body.title.map(|title| title.trim().to_owned());
+        let notice = Notice {
+            text: body.text,
+            level: body.level,
+            scope: body.scope,
+            title: title.filter(|title| !title.is_empty()),
+            notice_id: body.notice_id,
+            duration_ms: body.duration_ms,
+        };
+        let session = session(g, body.session.as_deref()).await?;
         let owner = g
             .leases
             .lock()

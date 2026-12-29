@@ -6,7 +6,7 @@ use crate::{
     ports::{BoxFuture, Inference, LiveReadiness},
     store::{ModelPin, NewSession, SessionFacts, Store, UnavailableStore},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
     borrow::Cow,
@@ -15,10 +15,7 @@ use std::{
 };
 
 mod provider;
-pub use provider::{
-    NewProvider, ProviderAnswer, ProviderOp, ProviderTarget, ResetAsk, SignInConfirm, SignInStep,
-    ThinkingEdit, ThinkingSetting,
-};
+pub use provider::{ProviderAnswer, ProviderOp, ProviderTarget, SignInStep};
 pub use vis_contract::shell::{ShellInput, ShellRange, ShellStart, ShellStream};
 use vis_contract::shell::{ShellResult, ShellText};
 use vis_contract::{
@@ -28,6 +25,7 @@ use vis_contract::{
     files::{
         FileOpened, FileOpeners, FilePreview, FileStat, FileSuggestion, FolderEntry, FolderListing,
     },
+    gateway::Empty,
     gateway::GatewayMetrics,
     history::{HistoryRouting, HistoryShellState},
     open::or_default,
@@ -553,6 +551,13 @@ pub struct ShellProcess {
 
 const SHELL_ARGUMENTS: &str = "Check the SDK request arguments.";
 
+/// The object `body` as its type. Serde also fills a struct from an array.
+fn shaped<T: DeserializeOwned>(body: Value) -> Result<T, ApiError> {
+    let body = Some(body).filter(Value::is_object);
+    body.and_then(|body| serde_json::from_value(body).ok())
+        .ok_or_else(shell_arguments)
+}
+
 fn shell_arguments() -> ApiError {
     ApiError::new(400, "invalid-request", SHELL_ARGUMENTS).public(SHELL_ARGUMENTS)
 }
@@ -568,16 +573,23 @@ impl ShellCall {
     ) -> Result<Self, ApiError> {
         let parts: Vec<&str> = tail.split('/').collect();
         match (method.to_ascii_uppercase().as_str(), parts.as_slice()) {
-            ("POST", ["shell"]) => Self::start(body()?),
+            ("POST", ["shell"]) => Self::start(shaped(body()?)?),
             ("GET", ["shell"]) => Ok(Self::List),
             ("GET", ["shell", id]) => {
                 Ok(Self::read((*id).into(), query(QueryKey::WaitMs).as_deref()))
             }
             ("GET", ["shell", id, "output"]) => Self::output((*id).into(), query),
             ("POST", ["shell", id, "input"]) => {
-                Self::input((*id).into(), &body()?).ok_or_else(shell_arguments)
+                let input = shaped(body()?)?;
+                Ok(Self::Input {
+                    id: (*id).into(),
+                    input,
+                })
             }
-            ("POST", ["shell", id, "stop"]) => Self::stop((*id).into(), &body()?),
+            ("POST", ["shell", id, "stop"]) => {
+                let Empty {} = shaped(body()?)?;
+                Ok(Self::Stop { id: (*id).into() })
+            }
             _ => {
                 let message = "This Shell operation is not available.";
                 Err(ApiError::new(405, "forbidden-route", message).public(message))
@@ -593,13 +605,10 @@ impl ShellCall {
             .find_map(|(name, value)| (name == key.name()).then_some(Cow::Borrowed(value)))
     }
 
-    /// The body that starts a Shell process.
-    pub fn start(body: Value) -> Result<Self, ApiError> {
-        serde_json::from_value::<ShellStart>(body)
-            .ok()
-            .filter(ShellStart::is_valid)
-            .map(Self::Start)
-            .ok_or_else(shell_arguments)
+    /// Start a Shell process.
+    pub fn start(start: ShellStart) -> Result<Self, ApiError> {
+        let start = Some(start).filter(ShellStart::is_valid);
+        start.map(Self::Start).ok_or_else(shell_arguments)
     }
 
     /// A missing or unreadable `wait_ms` reads without waiting.
@@ -630,25 +639,6 @@ impl ShellCall {
             limit: number(QueryKey::Limit)?,
         };
         Ok(Self::Output { id, range })
-    }
-
-    /// Stop takes an empty object body.
-    pub fn stop(id: String, body: &Value) -> Result<Self, ApiError> {
-        if body.as_object().is_some_and(serde_json::Map::is_empty) {
-            Ok(Self::Stop { id })
-        } else {
-            Err(shell_arguments())
-        }
-    }
-
-    /// Parse SDK shell input, shared by HTTP and extension bridges.
-    #[must_use]
-    pub fn input(id: String, body: &Value) -> Option<Self> {
-        // Serde also fills a struct from an array.
-        let input = body
-            .as_object()
-            .and_then(|fields| ShellInput::deserialize(fields).ok())?;
-        Some(Self::Input { id, input })
     }
 }
 

@@ -1557,9 +1557,7 @@ impl Store for NativeStore {
                 ..Default::default()
             })?;
             if let Some(sources) = input.sources {
-                let global = sources.iter().any(|source| source == "global");
-                let project = sources.iter().any(|source| source == "project");
-                if !(global && project) {
+                if vis_config::ConfigSources::of(Some(&sources)) != Default::default() {
                     w.db.set_session_setting(
                         &id,
                         vis_config::SESSION_SOURCES,
@@ -1805,7 +1803,7 @@ impl Store for NativeStore {
                 let rows = rows
                     .filter(|row| row.audience != Some(AttachmentAudience::Model))
                     .map(|mut row| {
-                        row.file.kind = None;
+                        row.kind = None;
                         row.audience = None;
                         row.base64 = row.base64.filter(|_| !descriptors);
                         row

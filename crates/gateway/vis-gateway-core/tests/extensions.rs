@@ -1,10 +1,14 @@
 use serde_json::{Value, json};
 use std::sync::{Arc, atomic::Ordering};
 use vis_contract::open::Object;
-use vis_contract::{agents::Agent, extensions::KeybindingResult, sessions::SlashCommand};
+use vis_contract::{
+    agents::Agent,
+    extensions::{KeybindingResult, KeybindingRun},
+    sessions::SlashCommand,
+};
 use vis_gateway_core::{
     Body, Config, Gateway, Header, Ports, Request,
-    extensions::{Channel, Host, Keybinding, Reload, ReloadTarget, client},
+    extensions::{Channel, Host, Reload, ReloadTarget, client},
     ports::Readiness,
     services::{ApiFuture, Services},
     store::{SessionFacts, SessionRecord, Store, StoreFuture},
@@ -77,11 +81,11 @@ impl Host for Extensions {
     fn keybinding<'a>(
         &'a self,
         _: &'a SessionFacts,
-        b: &'a Keybinding,
+        b: &'a KeybindingRun,
     ) -> ApiFuture<'a, Option<KeybindingResult>> {
         Box::pin(async move {
             Ok(
-                (b.extension == "fixture" && b.group == "Extensions" && b.key == "x").then(|| {
+                (b.extension == "fixture" && b.group.is_none() && b.key == "x").then(|| {
                     serde_json::from_value(json!({"status":"ok","title":"Echo"})).unwrap()
                 }),
             )
@@ -335,7 +339,7 @@ fn session_runtime_cannot_change_with_a_title_update() {
     );
     assert_eq!(
         payload,
-        json!({"error":{"message":"A session's runtime cannot change","is_public":true,"type":"immutable-runtime"}})
+        json!({"error":{"message":"runtime_id is not a known field.","is_public":true,"type":"invalid-request"}})
     );
 }
 
@@ -387,7 +391,7 @@ fn lease_owns_manifest_and_result_and_disconnect_wakes_pending_call() {
         activity.clone(),
         200,
     );
-    assert_eq!(pending.take_activity(), Some(activity));
+    assert_eq!(json!(pending.take_activity()), activity);
     let result = format!("{calls}/{CALL}/result");
     let ok = json!({"status":"success","result":"hello"});
     assert_schema("gateway", "client_call_result", &ok);
@@ -398,7 +402,7 @@ fn lease_owns_manifest_and_result_and_disconnect_wakes_pending_call() {
     call(&g, "POST", &result, &a, with_file, 400);
     call(&g, "POST", &result, &a, ok.clone(), 200);
     call(&g, "POST", &result, &a, ok.clone(), 200);
-    assert_eq!(ready(pending).unwrap(), ok);
+    assert_eq!(json!(ready(pending).unwrap()), ok);
     call(
         &g,
         "POST",
@@ -571,7 +575,7 @@ const CALLBACK_CASES: &str = r#"[
     ["DELETE", "/v1/sessions/${session}/client-extensions", "a", null, 200, {}],
     ["GET", "/v1/sessions/${session}?include=slashes&channel=invalid", "", null, 400, {"error": {"message": "channel must be web or tui", "type": "invalid-request"}}],
     ["POST", "/v1/sessions/${session}/keybindings/run", "", {"extension": "fixture-client", "key": "x"}, 404, {"error": {"extension": "fixture-client", "key": "x", "message": "no such run key binding", "type": "keybinding-not-found"}}],
-    ["POST", "/v1/extensions/reload", "", {"scope": "unknown"}, 400, {"error": {"field_errors": null, "id": null, "message": "Supply a valid settings target", "type": "invalid-setting"}}]
+    ["POST", "/v1/extensions/reload", "", {"scope": "unknown"}, 400, {"error": {"is_public": true, "message": "scope must be one of `global`, `project`, `group`, `session`.", "type": "invalid-request"}}]
 ]"#;
 
 #[test]

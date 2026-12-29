@@ -121,6 +121,22 @@
       "required": [],
       "additionalProperties": false
     },
+    "threads_request": {
+      "type": "object",
+      "properties": {
+        "space_id": {
+          "$ref": "#/$defs/page_request/properties/space_id"
+        },
+        "after": {
+          "$ref": "#/$defs/cursor"
+        },
+        "limit": {
+          "$ref": "#/$defs/page_request/properties/limit"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
     "get_request": {
       "type": "object",
       "properties": {

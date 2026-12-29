@@ -7,7 +7,7 @@ pub use activation::{AutomationActivation, AutomationRunner};
 pub(crate) use delivery::changed;
 pub use delivery::{AutomationIo, AutomationSignal, deliver_due, terminal as deliver_terminal};
 pub use input::{Declared, declared, owned_definition};
-pub(crate) use input::{definition, patch_shape, patched, secret_kind};
+pub(crate) use input::{definition, patched};
 pub mod schedule;
 pub mod webhook;
 pub use driver::{Scheduler, SchedulerPass};

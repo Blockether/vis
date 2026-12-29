@@ -180,6 +180,11 @@ impl Opened {
     }
 }
 
+/// Open a regular file for reading. Reject links in every path component.
+pub fn open_regular(path: &Path) -> std::io::Result<File> {
+    Ok(open_file(path, false)?.file)
+}
+
 fn live(
     policy: &dyn Policy,
     caller: &Caller,

@@ -164,31 +164,6 @@ pub(super) struct FoldBinding {
     pub block: Arc<crate::store::folds::BlockFolds>,
 }
 
-/// What a client extension declares.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Declared {
-    #[serde(deserialize_with = "foreign::rows")]
-    symbols: Vec<Symbol>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Symbol {
-    #[serde(deserialize_with = "foreign::filled")]
-    name: Option<String>,
-    #[serde(deserialize_with = "foreign::object")]
-    contract: Signature,
-    #[serde(deserialize_with = "foreign::filled")]
-    doc: Option<String>,
-}
-
-/// The arguments in the contract of a client tool. The registry checked them.
-#[derive(Default, Deserialize)]
-struct Signature {
-    parameters: Vec<ToolParameter>,
-}
-
 /// Who answers a call that the gateway routes.
 #[derive(Clone, Copy)]
 enum Route<'a> {
@@ -216,17 +191,12 @@ impl Bindings {
         let registry = &gw.services().client_extensions;
         let mut tools = Vec::new();
         for declaration in registry.declarations(sid).iter() {
-            for symbol in foreign::view::<Declared>(declaration).symbols {
-                let Some(tool) = symbol.name else {
-                    continue;
-                };
-                tools.push(ToolBinding {
-                    tool,
-                    parameters: symbol.contract.parameters,
-                    summary: symbol.doc.unwrap_or_default(),
-                    is_built_in: false,
-                });
-            }
+            tools.extend(declaration.symbols.iter().map(|symbol| ToolBinding {
+                tool: symbol.name.clone(),
+                parameters: symbol.contract.parameters.iter().map(Into::into).collect(),
+                summary: symbol.doc.clone(),
+                is_built_in: false,
+            }));
         }
         let client = registry.binding(sid);
         Self {

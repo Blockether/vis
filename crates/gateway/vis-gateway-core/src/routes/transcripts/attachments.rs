@@ -315,8 +315,7 @@ pub(super) fn visualization<'a>(
             iteration_error(&iid, idx, 404, "attachment-not-found", "unknown HTML page")
         })?;
         let save = if req.method == "PUT" {
-            let edits = Shape::VisualizationState.read(req.body_json().await?);
-            Some(edits.ok_or_else(|| invalid("Expected visualization edits."))?)
+            Some(req.checked(Shape::VisualizationState).await?)
         } else {
             None
         };
@@ -350,8 +349,7 @@ pub(super) fn agent_note<'a>(
         let file = file.filter(is_page).ok_or_else(|| {
             iteration_error(&iid, idx, 404, "attachment-not-found", "unknown HTML page")
         })?;
-        let AgentNoteWrite { text } = object(&req.body_json().await?)
-            .ok_or_else(|| invalid("the body needs text, the note for the model"))?;
+        let AgentNoteWrite { text } = req.body().await?;
         if text.encode_utf16().count() > 4000 {
             return Err(invalid(
                 "a note for the model holds at most 4000 characters",
@@ -431,7 +429,7 @@ fn send(req: &Request, artifact: ArtifactBytes) -> Response {
 
 #[test]
 fn accepts_bounded_visualization_selections() {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     let is_valid = |edit: &Value| Shape::VisualizationState.fits(&json!({"edits": [edit]}));
 

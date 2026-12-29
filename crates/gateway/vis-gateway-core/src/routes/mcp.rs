@@ -10,103 +10,24 @@ use crate::{
     mcp::{self, Definition, Registry, Written, oauth::Action},
     services::ApiFuture,
     store::SettingOwner,
+    views::nonblank,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use vis_contract::{
-    mcp::{McpCallbackMode, McpDeleted, McpServerRow},
-    open::{Object, or_default},
+    mcp::{
+        McpAppRpc, McpAuthComplete, McpAuthFlowRequest, McpAuthStart, McpCallbackMode, McpDeleted,
+        McpScope, McpServerEnabled, McpServerRow, McpServerWrite,
+    },
     settings::SettingScope,
 };
 
-/// The body of a request that writes a server.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ServerBody {
-    #[serde(deserialize_with = "or_default")]
-    name: Option<String>,
-    #[serde(deserialize_with = "or_default")]
-    enabled: Option<bool>,
-    /// Without it, the body itself is the server.
-    server: Option<Value>,
-    keep_env: Option<Vec<String>>,
-    keep_headers: Option<Vec<String>>,
-}
-
-impl ServerBody {
-    fn read(body: &Value) -> Result<Self, ApiError> {
-        let read = Option::<Self>::deserialize(body).map_err(|_| {
-            let message = "keep_env and keep_headers must be lists of names";
-            mcp::fault(400, "mcp/invalid-server", message)
-        });
-        Ok(read?.unwrap_or_default())
-    }
-
-    fn written(self, mut body: Value) -> Written {
-        let server = self.server.unwrap_or_else(|| {
-            if let Some(fields) = body.as_object_mut() {
-                fields.shift_remove("scope");
-                fields.shift_remove("target_id");
-            }
-            body
-        });
-        Written {
-            server,
-            keep_env: self.keep_env,
-            keep_headers: self.keep_headers,
-        }
-    }
-}
-
-/// The body of a sign-in request.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct AuthBody {
-    callback_mode: Value,
-    #[serde(deserialize_with = "or_default")]
-    flow_id: Option<String>,
-    input: Value,
-    redirect_url: Value,
-    code: Value,
-}
-
-impl AuthBody {
-    fn callback_mode(&self) -> Result<McpCallbackMode, ApiError> {
-        let mode = Option::deserialize(&self.callback_mode).map_err(|_| {
-            let message = "Unsupported OAuth callback mode";
-            mcp::fault(400, "mcp/oauth-error", message)
-        })?;
-        Ok(mode.unwrap_or(McpCallbackMode::Loopback))
-    }
-
-    /// The redirect URL or the code that a person gives: the first that is there.
-    fn answer(&self) -> Option<&str> {
-        [&self.input, &self.redirect_url, &self.code]
-            .into_iter()
-            .find(|value| !value.is_null() && **value != false)
-            .and_then(Value::as_str)
-            .filter(|text| !text.trim().is_empty())
-    }
-}
-
-/// The body of an MCP App request.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct AppBody {
-    #[serde(deserialize_with = "or_default")]
-    server: String,
-    #[serde(deserialize_with = "or_default")]
-    method: Option<String>,
-    #[serde(deserialize_with = "or_default")]
-    params: Object,
-}
-
 pub(super) const ROUTES: Area = &[
     (Method::Get, "/v1/mcp/servers", inventory),
-    (Method::Post, "/v1/mcp/servers", manage),
-    (Method::Delete, "/v1/mcp/servers/:name", manage),
-    (Method::Post, "/v1/mcp/servers/actions/test", manage),
-    (Method::Post, "/v1/mcp/servers/:name/actions/enable", manage),
+    (Method::Post, "/v1/mcp/servers", save),
+    (Method::Delete, "/v1/mcp/servers/:name", forget),
+    (Method::Post, "/v1/mcp/servers/actions/test", test),
+    (Method::Post, "/v1/mcp/servers/:name/actions/enable", enable),
     (
         Method::Post,
         "/v1/mcp/servers/:name/actions/kill",
@@ -117,31 +38,15 @@ pub(super) const ROUTES: Area = &[
         "/v1/mcp/servers/:name/actions/start",
         lifecycle,
     ),
-    (
-        Method::Post,
-        "/v1/mcp/servers/:name/auth/start",
-        authentication,
-    ),
+    (Method::Post, "/v1/mcp/servers/:name/auth/start", sign_in),
     (
         Method::Post,
         "/v1/mcp/servers/:name/auth/complete",
-        authentication,
+        complete,
     ),
-    (
-        Method::Post,
-        "/v1/mcp/servers/:name/auth/poll",
-        authentication,
-    ),
-    (
-        Method::Post,
-        "/v1/mcp/servers/:name/auth/cancel",
-        authentication,
-    ),
-    (
-        Method::Post,
-        "/v1/mcp/servers/:name/auth/logout",
-        authentication,
-    ),
+    (Method::Post, "/v1/mcp/servers/:name/auth/poll", poll),
+    (Method::Post, "/v1/mcp/servers/:name/auth/cancel", cancel),
+    (Method::Post, "/v1/mcp/servers/:name/auth/logout", sign_out),
     (Method::Post, "/v1/sessions/:sid/mcp-apps/rpc", app),
 ];
 
@@ -159,11 +64,31 @@ fn name(raw: &str) -> Result<String, ApiError> {
     })
 }
 
-fn global_only(request: &Request, body: &Value) -> Result<(), ApiError> {
-    let place = settings::Place::read(body);
-    let scope = place.scope.or_else(|| request.query_owned(QueryKey::Scope));
-    let target = !place.target_id.is_null() || request.query_str(QueryKey::TargetId).is_some();
-    if scope.is_some_and(|s| s != "global") || target {
+/// Where a body or a query points to.
+#[derive(Clone, Copy, Default)]
+struct Place<'a> {
+    scope: Option<SettingScope>,
+    target_id: Option<&'a str>,
+}
+
+macro_rules! place {
+    ($body:expr) => {
+        Place {
+            scope: $body.scope,
+            target_id: $body.target_id.as_deref(),
+        }
+    };
+}
+
+fn global_only(request: &Request, place: Place<'_>) -> Result<(), ApiError> {
+    let is_global = match place.scope {
+        Some(scope) => scope == SettingScope::Global,
+        None => request
+            .query_str(QueryKey::Scope)
+            .is_none_or(|scope| scope == SettingScope::Global.wire()),
+    };
+    let target = place.target_id.is_some() || request.query_str(QueryKey::TargetId).is_some();
+    if !is_global || target {
         return Err(mcp::fault(
             400,
             "mcp/global-only",
@@ -202,8 +127,8 @@ impl From<settings::Target> for Scope {
 }
 
 impl Scope {
-    async fn read(g: &Gateway, r: &Request, body: &Value) -> Result<Self, ApiError> {
-        let target = settings::request_target(g, r, body).await?;
+    async fn read(g: &Gateway, r: &Request, place: Place<'_>) -> Result<Self, ApiError> {
+        let target = settings::request_target(g, r, place.scope, place.target_id).await?;
         owner_only(&target)?;
         Ok(target.into())
     }
@@ -251,7 +176,7 @@ struct InventoryTarget {
 
 fn inventory<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let s = Scope::read(g, r, &Value::Null).await?;
+        let s = Scope::read(g, r, Place::default()).await?;
         let registry = &g.services().mcp;
         let mut rows = Vec::new();
         for (owner, def) in registry.effective(&s.owners).await?.values() {
@@ -270,87 +195,115 @@ fn inventory<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a,
     })
 }
 
-fn manage<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+/// The gateway owner writes the global servers. One of a hand-written file is not ours to change.
+fn check_managed(scope: &Scope, name: &str, own: Option<&Definition>) -> Result<(), ApiError> {
+    if scope.kind == SettingScope::Global && own.is_some_and(|def| !def.managed) {
+        return Err(mcp::fault(
+            409,
+            "mcp/not-managed",
+            format!(
+                "MCP server '{name}' is declared in a hand-written config file, not in this gateway's state; edit it there."
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn forget<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let body = r.body_json().await?;
-        let form = ServerBody::read(&body)?;
-        let enable = r.path.ends_with("/actions/enable");
-        let test = r.path.ends_with("/actions/test") && r.method == "POST";
-        if enable && form.enabled.is_none() {
-            return Err(invalid("enabled must be a boolean"));
+        let scope = Scope::read(g, r, Place::default()).await?;
+        let name = name(&path_id(p, Param::Name))?;
+        let registry = &g.services().mcp;
+        let own = registry.own(scope.current()).await?.remove(&name);
+        check_managed(&scope, &name, own.as_ref())?;
+        if scope.kind == SettingScope::Global && own.is_none() {
+            let message = "Unknown MCP server in gateway state";
+            return Err(mcp::fault(404, "mcp/not-found", message));
         }
-        let candidate = form.enabled.filter(|_| enable);
-        let scope = Scope::read(g, r, &body).await?;
-        let raw = p
-            .get(Param::Name)
-            .map(|_| path_id(p, Param::Name))
-            .or_else(|| form.name.clone());
-        let name = name(raw.as_deref().unwrap_or_default())?;
+        let current = scope.current().clone();
+        registry.write(current, name.clone(), None).await?;
+        let is_deleted = true;
+        answer(200, McpDeleted { name, is_deleted })
+    })
+}
+
+fn enable<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let body: McpServerEnabled = r.body().await?;
+        let enabled = body.enabled;
+        let scope = Scope::read(g, r, place!(body)).await?;
+        let name = name(&path_id(p, Param::Name))?;
         let registry = &g.services().mcp;
         let current = scope.current();
-        let own = registry.own(current).await?.remove(&name);
-        let global = scope.kind == SettingScope::Global;
-        if !test && global && own.as_ref().is_some_and(|d| !d.managed) {
-            return Err(mcp::fault(
-                409,
-                "mcp/not-managed",
-                format!(
-                    "MCP server '{name}' is declared in a hand-written config file, not in this gateway's state; edit it there."
-                ),
-            ));
-        }
-        if r.method == "DELETE" {
-            if global && own.is_none() {
-                return Err(mcp::fault(
-                    404,
-                    "mcp/not-found",
-                    "Unknown MCP server in gateway state",
-                ));
-            }
-            registry.write(current.clone(), name.clone(), None).await?;
-            return answer(
-                200,
-                McpDeleted {
-                    name,
-                    is_deleted: true,
-                },
-            );
-        }
-        if let Some(enabled) = candidate {
-            if !global {
-                let (owner, def) = registry
-                    .effective(&scope.owners)
-                    .await?
-                    .remove(&name)
-                    .ok_or_else(|| {
-                        mcp::fault(404, "mcp/not-found", "MCP server not found in this target")
-                    })?;
-                registry
-                    .set_available(current.clone(), name, enabled)
-                    .await?;
-                registry
-                    .reconcile_session(&scope.owners, &owner, &def)
-                    .await;
-                return answer(200, scope.row(registry, &owner, &def).await?);
-            }
-            let mut def = own.ok_or_else(mcp::unknown)?;
-            def.spec.enabled = Some(enabled);
+        if scope.kind != SettingScope::Global {
+            let mut servers = registry.effective(&scope.owners).await?;
+            let (owner, def) = servers.remove(&name).ok_or_else(|| {
+                mcp::fault(404, "mcp/not-found", "MCP server not found in this target")
+            })?;
             registry
-                .write(current.clone(), name, Some(def.spec.clone()))
+                .set_available(current.clone(), name, enabled)
                 .await?;
-            return answer(200, scope.row(registry, current, &def).await?);
+            registry
+                .reconcile_session(&scope.owners, &owner, &def)
+                .await;
+            return answer(200, scope.row(registry, &owner, &def).await?);
         }
-        let before = own.as_ref().filter(|d| !global || d.managed);
-        let def = Definition {
-            name: name.clone(),
-            spec: form.written(body).over(before.map(|d| &d.spec))?,
-            managed: true,
-        };
-        if test {
-            return answer(200, registry.probe_for(current.clone(), def).await?);
-        }
+        let own = registry.own(current).await?.remove(&name);
+        check_managed(&scope, &name, own.as_ref())?;
+        let mut def = own.ok_or_else(mcp::unknown)?;
+        def.spec.enabled = Some(enabled);
         registry
             .write(current.clone(), name, Some(def.spec.clone()))
+            .await?;
+        answer(200, scope.row(registry, current, &def).await?)
+    })
+}
+
+/// The definition that a body gives, over the saved one with the same name.
+async fn written(
+    registry: &Registry,
+    scope: &Scope,
+    body: McpServerWrite,
+    is_test: bool,
+) -> Result<Definition, ApiError> {
+    let name = name(&body.name)?;
+    let own = registry.own(scope.current()).await?.remove(&name);
+    if !is_test {
+        check_managed(scope, &name, own.as_ref())?;
+    }
+    let is_global = scope.kind == SettingScope::Global;
+    let before = own.as_ref().filter(|def| !is_global || def.managed);
+    let spec = Written {
+        server: body.server,
+        keep_env: body.keep_env,
+        keep_headers: body.keep_headers,
+    };
+    Ok(Definition {
+        name,
+        spec: spec.over(before.map(|def| &def.spec))?,
+        managed: true,
+    })
+}
+
+fn test<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let body: McpServerWrite = r.body().await?;
+        let scope = Scope::read(g, r, place!(body)).await?;
+        let registry = &g.services().mcp;
+        let def = written(registry, &scope, body, true).await?;
+        answer(200, registry.probe_for(scope.current().clone(), def).await?)
+    })
+}
+
+fn save<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let body: McpServerWrite = r.body().await?;
+        let scope = Scope::read(g, r, place!(body)).await?;
+        let registry = &g.services().mcp;
+        let def = written(registry, &scope, body, false).await?;
+        let current = scope.current();
+        registry
+            .write(current.clone(), def.name.clone(), Some(def.spec.clone()))
             .await?;
         if *current == SettingOwner::Global {
             // Connect now; the supervisor would wait up to its next tick.
@@ -375,7 +328,7 @@ fn manage<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
 
 fn lifecycle<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        global_only(r, &r.body_json().await?)?;
+        global_only(r, Place::default())?;
         let name = name(&path_id(p, Param::Name))?;
         let registry = &g.services().mcp;
         let owner = SettingOwner::Global;
@@ -395,88 +348,83 @@ fn lifecycle<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
     })
 }
 
-/// The last segment of the authentication path that the request names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AuthOp {
-    Start,
-    Complete,
-    Poll,
-    Cancel,
-    Logout,
-}
-
-impl AuthOp {
-    /// The router admits only the five paths above.
-    fn read(path: &str) -> Self {
-        match path.rsplit('/').next() {
-            Some("start") => Self::Start,
-            Some("poll") => Self::Poll,
-            Some("cancel") => Self::Cancel,
-            Some("logout") => Self::Logout,
-            _ => Self::Complete,
-        }
-    }
-}
-
-fn authentication<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+fn sign_in<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let body = r.body_json().await?;
-        let form = Option::<AuthBody>::deserialize(&body);
-        let form = form.ok().flatten().unwrap_or_default();
+        let body: McpAuthStart = r.body().await?;
+        let scope = Scope::read(g, r, place!(body)).await?;
+        let name = name(&path_id(p, Param::Name))?;
         let registry = &g.services().mcp;
-        let op = AuthOp::read(&r.path);
-        if matches!(op, AuthOp::Start | AuthOp::Logout) {
-            let s = Scope::read(g, r, &body).await?;
-            let name = name(&path_id(p, Param::Name))?;
-            let def = registry.effective(&s.owners).await?.remove(&name);
-            if op == AuthOp::Logout {
-                let owner = if let Some((owner, _)) = def {
-                    owner
-                } else {
-                    let owner = s.current();
-                    let tokens = registry
-                        .scoped_token_status(owner, name.clone(), None)
-                        .await?;
-                    if !tokens.is_authorized && !tokens.has_refresh_token {
-                        return Err(mcp::unknown());
-                    }
-                    owner.clone()
-                };
-                return answer(200, registry.forget_for(owner, name).await?);
-            }
-            let (owner, def) = def
-                .filter(|(_, d)| registry.enabled(&s.owners, d))
-                .ok_or_else(|| {
-                    mcp::fault(404, "mcp/not-found", "Unknown or disabled MCP server")
-                })?;
-            if def.spec.remote().is_none() {
-                return Err(mcp::fault(
-                    400,
-                    "mcp/invalid-server",
-                    format!("MCP server '{name}' is a stdio server; OAuth applies to HTTP servers"),
-                ));
-            }
-            let mode = form.callback_mode()?;
-            return answer(200, registry.begin_oauth(owner, def, mode).await?);
+        let def = registry.effective(&scope.owners).await?.remove(&name);
+        let (owner, def) = def
+            .filter(|(_, def)| registry.enabled(&scope.owners, def))
+            .ok_or_else(|| mcp::fault(404, "mcp/not-found", "Unknown or disabled MCP server"))?;
+        if def.spec.remote().is_none() {
+            return Err(mcp::fault(
+                400,
+                "mcp/invalid-server",
+                format!("MCP server '{name}' is a stdio server; OAuth applies to HTTP servers"),
+            ));
         }
-        global_only(r, &body)?;
-        let id = form.flow_id.as_deref().map(str::trim);
-        let id = id.filter(|s| !s.is_empty());
-        let action = match op {
-            AuthOp::Poll => Action::Poll,
-            AuthOp::Cancel => Action::Cancel,
-            // A start and a logout returned above.
-            AuthOp::Start | AuthOp::Logout | AuthOp::Complete => {
-                let msg = "flow_id and input (redirect URL or code) are required";
-                let input = form.answer().ok_or_else(|| invalid(msg))?;
-                if id.is_none() {
-                    return Err(invalid(msg));
+        let mode = body.callback_mode.unwrap_or(McpCallbackMode::Loopback);
+        answer(200, registry.begin_oauth(owner, def, mode).await?)
+    })
+}
+
+fn sign_out<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let body: McpScope = r.body().await?;
+        let scope = Scope::read(g, r, place!(body)).await?;
+        let name = name(&path_id(p, Param::Name))?;
+        let registry = &g.services().mcp;
+        let owner = match registry.effective(&scope.owners).await?.remove(&name) {
+            Some((owner, _)) => owner,
+            None => {
+                let owner = scope.current();
+                let tokens = registry
+                    .scoped_token_status(owner, name.clone(), None)
+                    .await?;
+                if !tokens.is_authorized && !tokens.has_refresh_token {
+                    return Err(mcp::unknown());
                 }
-                Action::Complete(input.into())
+                owner.clone()
             }
         };
-        let id = id.ok_or_else(|| invalid("flow_id is required"))?;
-        answer(200, registry.oauth_flow(id.into(), action).await?)
+        answer(200, registry.forget_for(owner, name).await?)
+    })
+}
+
+/// Go on with a sign-in that a client started.
+async fn flow(g: &Gateway, id: &str, action: Action) -> Result<Response, ApiError> {
+    let id = nonblank(id).ok_or_else(|| invalid("flow_id is required"))?;
+    answer(200, g.services().mcp.oauth_flow(id.into(), action).await?)
+}
+
+fn poll<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let body: McpAuthFlowRequest = r.body().await?;
+        global_only(r, place!(body))?;
+        flow(g, &body.flow_id, Action::Poll).await
+    })
+}
+
+fn cancel<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let body: McpAuthFlowRequest = r.body().await?;
+        global_only(r, place!(body))?;
+        flow(g, &body.flow_id, Action::Cancel).await
+    })
+}
+
+fn complete<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let body: McpAuthComplete = r.body().await?;
+        global_only(r, place!(body))?;
+        // The redirect URL or the code that a person gives: the first that is there.
+        let input = body.input.or(body.redirect_url).or(body.code);
+        let input = input
+            .filter(|text| !text.trim().is_empty())
+            .ok_or_else(|| invalid("flow_id and input (redirect URL or code) are required"))?;
+        flow(g, &body.flow_id, Action::Complete(input)).await
     })
 }
 
@@ -496,20 +444,12 @@ struct RpcFault {
 
 fn app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let form = Option::<AppBody>::deserialize(r.body_json().await?);
-        let form = form.ok().flatten().unwrap_or_default();
-        let missing = || {
-            mcp::fault(
-                400,
-                "mcp-app/invalid-request",
-                "server and method are required",
-            )
-        };
-        let server = Some(form.server).filter(|s| !s.trim().is_empty());
-        let server = server.ok_or_else(missing)?;
-        let method = form.method.ok_or_else(missing)?;
+        let McpAppRpc {
+            server,
+            method,
+            params,
+        } = r.body().await?;
         let result = async {
-            mcp::require_method(&method, true)?;
             let sid = path_id(p, Param::Sid);
             let scope = settings::target(g, SettingScope::Session, Some(&sid)).await?;
             owner_only(&scope)?;
@@ -518,8 +458,8 @@ fn app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Respo
                 .call(
                     &scope.owners(),
                     &server,
-                    &method,
-                    Value::Object(form.params),
+                    method.wire(),
+                    Value::Object(params.unwrap_or_default()),
                     true,
                 )
                 .await
@@ -534,23 +474,4 @@ fn app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Respo
         };
         answer(200, reply)
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_authentication_path_names_its_operation() {
-        for (path, op) in [
-            ("start", AuthOp::Start),
-            ("complete", AuthOp::Complete),
-            ("poll", AuthOp::Poll),
-            ("cancel", AuthOp::Cancel),
-            ("logout", AuthOp::Logout),
-        ] {
-            let path = format!("/v1/mcp/servers/name/auth/{path}");
-            assert_eq!(AuthOp::read(&path), op, "{path}");
-        }
-    }
 }

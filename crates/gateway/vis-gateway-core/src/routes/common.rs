@@ -1,6 +1,5 @@
 use crate::{ApiError, Header, Param, Params, QueryKey, Request, Response, store::ArchiveFilter};
 use serde::Serialize;
-use serde_json::Value;
 use std::borrow::Cow;
 use vis_codec::etag::weak_etag_bytes;
 
@@ -88,11 +87,4 @@ pub(super) fn busy(id: &str) -> ApiError {
         "this session is still working - archive it once its turn is done",
     )
     .extra("session_id", id)
-}
-pub(super) fn text(value: &Value) -> Option<String> {
-    let raw = value.as_str()?;
-    (!raw.trim().is_empty()).then(|| raw.into())
-}
-pub(super) fn truthy(value: &Value) -> bool {
-    !matches!(value, Value::Null | Value::Bool(false))
 }

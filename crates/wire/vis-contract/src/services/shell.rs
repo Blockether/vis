@@ -239,12 +239,10 @@ fn millis(seconds: f64) -> u64 {
     u64::try_from(limit.as_nanos().div_ceil(1_000_000)).unwrap_or(u64::MAX)
 }
 
-/// The first bytes of stdin. The old modes are refused, so an old caller does not send them
-/// as data.
+/// The first bytes of stdin.
 fn stdin(data: Stdin) -> Result<Vec<u8>, Error> {
     match data {
-        Stdin::Text(text) if !matches!(text.as_str(), "tty" | "null") => Some(text.into_bytes()),
-        Stdin::Text(_) => None,
+        Stdin::Text(text) => Some(text.into_bytes()),
         Stdin::Base64(data) => base64_decode(&data.base64),
     }
     .ok_or_else(bad_stdin)
@@ -1014,7 +1012,7 @@ mod tests {
                 json!({"op":"attach","id":"x","inherit_env":true}),
                 "inherit_env only applies",
             ),
-            (json!({"command":"ls","stdin":"tty"}), "bash: stdin must be"),
+            (json!({"command":"ls","stdin":1}), "bash: stdin must be"),
             (
                 json!({"command":"ls","pass_fds":[2]}),
                 "bash: pass_fds must be",

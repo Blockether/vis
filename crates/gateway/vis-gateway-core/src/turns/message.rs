@@ -1,12 +1,12 @@
 //! What a person or a client sends into a session: a message, and an edit of a queued one.
 use crate::{ApiError, prompt::blank, routes::settings::ResponseSettings};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use vis_contract::{
-    foreign,
     open::or_default,
     turns::{
         AttachmentPreview, RequestFile, TurnComment, TurnDelivery, TurnEditAction, TurnFeatures,
+        TurnQueueEdit, TurnRequest,
     },
 };
 
@@ -44,24 +44,6 @@ pub struct Submission {
 }
 
 impl Submission {
-    /// The message in the body of a request.
-    pub fn read(body: Value) -> Result<Self, ApiError> {
-        refuse_author(&body)?;
-        if !body.is_object() {
-            return Err(invalid("invalid request"));
-        }
-        let message: Self = serde_json::from_value(body).map_err(|_| invalid("invalid request"))?;
-        // The saved comments of an app can be all that a message has.
-        if blank(&message.request) && message.comments.is_empty() {
-            return Err(invalid("request must be a non-blank string"));
-        }
-        Ok(Self {
-            automation: false,
-            turn_root: None,
-            ..message
-        })
-    }
-
     /// Add the text of saved comments, also to what a client shows of the message.
     pub fn add_comments(&mut self, comments: &str) {
         let texts = [Some(&mut self.request), self.display_request.as_mut()];
@@ -137,29 +119,31 @@ impl Submission {
     }
 }
 
-/// The gateway sets the author of a message. A body that names one is refused.
-fn refuse_author(body: &Value) -> Result<(), ApiError> {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Named {
-        #[serde(deserialize_with = "foreign::given")]
-        author: Option<Value>,
-        #[serde(deserialize_with = "foreign::given")]
-        author_kind: Option<Value>,
-        #[serde(deserialize_with = "foreign::given")]
-        author_person_id: Option<Value>,
-        #[serde(deserialize_with = "foreign::given")]
-        author_session_id: Option<Value>,
+/// The message of a request.
+impl TryFrom<TurnRequest> for Submission {
+    type Error = ApiError;
+
+    fn try_from(body: TurnRequest) -> Result<Self, ApiError> {
+        let request = body.request.into_value().unwrap_or_default();
+        let comments = body.comments.unwrap_or_default();
+        // The saved comments of an app can be all that a message has.
+        if blank(&request) && comments.is_empty() {
+            return Err(invalid("request must be a non-blank string"));
+        }
+        Ok(Self {
+            request,
+            idempotency_key: body.idempotency_key,
+            provider: body.provider,
+            model: body.model,
+            reasoning_default: body.reasoning_default.into_value().unwrap_or_default(),
+            extra_body: body.extra_body,
+            turn_features: body.turn_features,
+            attachments: body.attachments.unwrap_or_default(),
+            comments,
+            display_request: body.display_request.into_value(),
+            ..Self::default()
+        })
     }
-    let named: Named = foreign::view(body);
-    let author = named.author.or(named.author_kind);
-    let author = author
-        .or(named.author_person_id)
-        .or(named.author_session_id);
-    if author.is_some() {
-        return Err(invalid("The gateway sets the message author."));
-    }
-    Ok(())
 }
 
 /// How a client shows a message: its short text and its files.
@@ -185,31 +169,15 @@ pub struct QueueEdit {
     pub token: Option<String>,
 }
 
-impl QueueEdit {
-    /// The edit in the body of a request. A key that is there must fit, also with a null.
-    pub fn read(body: Value) -> Result<Self, ApiError> {
-        #[derive(Default, Deserialize)]
-        #[serde(default)]
-        struct Body {
-            #[serde(deserialize_with = "foreign::given")]
-            request: Option<Value>,
-            #[serde(deserialize_with = "foreign::given")]
-            display_request: Option<Value>,
-            #[serde(deserialize_with = "foreign::given")]
-            attachments: Option<Value>,
-            #[serde(deserialize_with = "foreign::given")]
-            deliver: Option<Value>,
-            #[serde(deserialize_with = "foreign::given")]
-            queue_position: Option<Value>,
-            #[serde(deserialize_with = "foreign::given")]
-            edit_action: Option<Value>,
-            #[serde(deserialize_with = "foreign::given")]
-            edit_token: Option<Value>,
-        }
-        refuse_author(&body)?;
-        let body: Body = foreign::view(body);
-        let has_change = body.request.is_some()
-            || body.display_request.is_some()
+/// The edit of a request. A field that is there must have text or a place.
+impl TryFrom<TurnQueueEdit> for QueueEdit {
+    type Error = ApiError;
+
+    fn try_from(body: TurnQueueEdit) -> Result<Self, ApiError> {
+        let request = body.request.into_value();
+        let display_request = body.display_request.into_value();
+        let has_change = request.is_some()
+            || display_request.is_some()
             || body.attachments.is_some()
             || body.deliver.is_some()
             || body.queue_position.is_some()
@@ -219,53 +187,37 @@ impl QueueEdit {
                 "request, display_request, attachments, deliver, queue_position or edit_action is required",
             ));
         }
-        let action = field(body.edit_action, "edit_action must be hold, cancel or save")?;
-        let token = text(body.edit_token, "edit_token must be a non-blank string")?;
-        if matches!(action, Some(TurnEditAction::Hold | TurnEditAction::Cancel)) && token.is_none()
-        {
+        if request.as_deref().is_some_and(blank) {
+            return Err(invalid("request must be a non-blank string"));
+        }
+        if body.edit_token.as_deref().is_some_and(blank) {
+            return Err(invalid("edit_token must be a non-blank string"));
+        }
+        let needs_token = matches!(
+            body.edit_action,
+            Some(TurnEditAction::Hold | TurnEditAction::Cancel)
+        );
+        if needs_token && body.edit_token.is_none() {
             return Err(invalid(
                 "edit_token is required to hold or drop a queued turn",
             ));
         }
-        let place: Option<std::num::NonZeroU64> = field(
-            body.queue_position,
-            "queue_position must be a positive integer",
-        )?;
-        let files: Option<Vec<Value>> = field(body.attachments, "attachments must be an array")?;
-        let files = files.map(|rows| {
-            let rows = rows.into_iter().map(RequestFile::deserialize);
-            rows.collect::<Result<_, _>>()
-                .map_err(|_| invalid("each attachment must be an object"))
-        });
+        if body.queue_position == Some(0) {
+            return Err(invalid("queue_position must be a positive integer"));
+        }
+        let place = |place| usize::try_from(place).unwrap_or(usize::MAX);
         Ok(Self {
             author_person_id: None,
-            request: text(body.request, "request must be a non-blank string")?,
-            display_request: field(body.display_request, "display_request must be a string")?,
-            attachments: files.transpose()?,
+            request,
+            display_request,
+            attachments: body.attachments,
             previews: Previews::default(),
-            deliver: field(body.deliver, "deliver must be turn_end or next_iteration")?,
-            queue_position: place.map(|place| usize::try_from(place.get()).unwrap_or(usize::MAX)),
-            action,
-            token,
+            deliver: body.deliver,
+            queue_position: body.queue_position.map(place),
+            action: body.edit_action,
+            token: body.edit_token,
         })
     }
-}
-
-fn field<T: DeserializeOwned>(
-    value: Option<Value>,
-    message: &'static str,
-) -> Result<Option<T>, ApiError> {
-    let value = value.map(serde_json::from_value).transpose();
-    value.map_err(|_| invalid(message))
-}
-
-/// A text that is more than spaces.
-fn text(value: Option<Value>, message: &'static str) -> Result<Option<String>, ApiError> {
-    let text: Option<String> = field(value, message)?;
-    if text.as_deref().is_some_and(blank) {
-        return Err(invalid(message));
-    }
-    Ok(text)
 }
 
 #[cfg(test)]
@@ -280,42 +232,43 @@ mod tests {
         error.message().to_owned()
     }
 
-    #[test]
-    fn a_body_cannot_name_an_author() {
-        for key in [
-            "author",
-            "author_kind",
-            "author_person_id",
-            "author_session_id",
-        ] {
-            let body = json!({"request":"run",(key):null});
-            let named = "The gateway sets the message author.";
-            assert_eq!(refusal(Submission::read(body.clone())), named);
-            assert_eq!(refusal(QueueEdit::read(body)), named);
-        }
+    fn submit(body: Value) -> Result<Submission, ApiError> {
+        Submission::try_from(serde_json::from_value::<TurnRequest>(body).unwrap())
+    }
+
+    fn change(body: Value) -> Result<QueueEdit, ApiError> {
+        QueueEdit::try_from(serde_json::from_value::<TurnQueueEdit>(body).unwrap())
     }
 
     #[test]
     fn a_body_cannot_set_what_the_gateway_sets() {
-        let body = json!({"request":"run","automation":true,"turn_root":"/","other":1});
-        let message = Submission::read(body).unwrap();
-        let plain = Submission {
-            request: "run".into(),
-            ..Default::default()
-        };
-        assert_eq!(message, plain);
-        for body in [json!([]), json!("run"), json!({"request":"run","model":1})] {
-            assert_eq!(refusal(Submission::read(body)), "invalid request");
+        for (key, value) in [
+            ("automation", json!(true)),
+            ("turn_root", json!("/")),
+            ("author_person_id", json!("other")),
+            ("author_kind", json!("user")),
+        ] {
+            let mut body = json!({"request":"run"});
+            body[key] = value;
+            assert!(
+                serde_json::from_value::<TurnRequest>(body).is_err(),
+                "{key}"
+            );
         }
-        for body in [json!({}), json!({"request":42}), json!({"request":" \n"})] {
+        for body in [
+            json!({}),
+            json!({"request":null}),
+            json!({"request":" \n"}),
+            json!({"request":"","comments":[]}),
+        ] {
             let message = "request must be a non-blank string";
-            assert_eq!(refusal(Submission::read(body)), message);
+            assert_eq!(refusal(submit(body)), message);
         }
     }
 
     #[test]
     fn a_saved_message_keeps_what_the_gateway_set() {
-        let mut message = Submission::read(json!({"request":"run"})).unwrap();
+        let mut message = submit(json!({"request":"run"})).unwrap();
         for key in ["automation", "author_person_id", "turn_root", "comments"] {
             assert_eq!(json!(message).get(key), None, "{key}");
         }
@@ -334,7 +287,8 @@ mod tests {
     fn the_features_of_a_message_have_their_shape() {
         let read = |features: &str| {
             let body = format!(r#"{{"request":"run","turn_features":{features}}}"#);
-            Submission::read(serde_json::from_str(&body).unwrap())
+            serde_json::from_str::<TurnRequest>(&body)
+                .map(|body| Submission::try_from(body).unwrap())
         };
         let stored = r#"{"thinking_display":"omitted","is_model_chosen":true,"retry":false,
             "pin_account":"b","model_priority":[{"provider":"p","model":"m","account":"b"}]}"#;
@@ -361,7 +315,7 @@ mod tests {
             Some(TurnFeatures::default())
         );
         for body in ["1", "true", r#""retry""#, r#"{"retry":"no"}"#] {
-            assert_eq!(refusal(read(body)), "invalid request");
+            assert!(read(body).is_err(), "{body}");
         }
     }
 
@@ -369,14 +323,14 @@ mod tests {
     fn only_a_spoken_message_is_live_voice() {
         assert!(Submission::spoken("run".into(), "key".into()).live_voice());
         let half = json!({"request":"run","turn_features":{"voice_projection":true}});
-        assert!(!Submission::read(half).unwrap().live_voice());
+        assert!(!submit(half).unwrap().live_voice());
     }
 
     #[test]
     fn comments_come_after_the_text_of_a_message() {
         let comment = json!({"view_id":"v","node_id":"n","thread_id":"t"});
         let body = json!({"request":"  ","display_request":"shown","comments":[comment]});
-        let mut message = Submission::read(body).unwrap();
+        let mut message = submit(body).unwrap();
         message.add_comments("draft");
         assert_eq!(message.request, "draft");
         assert_eq!(message.display_request.as_deref(), Some("shown\n\ndraft"));
@@ -386,14 +340,12 @@ mod tests {
     fn a_message_keeps_its_comments() {
         let comment = json!({"view_id":"v","node_id":"n","thread_id":"t"});
         let body = json!({"request":"run","comments":[comment]});
-        let message = Submission::read(body).unwrap();
+        let message = submit(body).unwrap();
         assert_eq!(json!(message.comments), json!([comment]));
         assert_eq!(
             serde_json::from_value::<Submission>(json!(message)).unwrap(),
             message
         );
-        let odd = json!({"request":"run","comments":[comment, {"view_id":"v"}]});
-        assert_eq!(refusal(Submission::read(odd)), "invalid request");
     }
 
     #[test]
@@ -405,49 +357,24 @@ mod tests {
                 "request, display_request, attachments, deliver, queue_position or edit_action is required",
             ),
             (
-                json!([]),
+                json!({"request":null}),
                 "request, display_request, attachments, deliver, queue_position or edit_action is required",
             ),
             (json!({"request":" "}), "request must be a non-blank string"),
-            (
-                json!({"request":null}),
-                "request must be a non-blank string",
-            ),
-            (
-                json!({"display_request":1}),
-                "display_request must be a string",
-            ),
-            (json!({"attachments":{}}), "attachments must be an array"),
-            (
-                json!({"attachments":[1]}),
-                "each attachment must be an object",
-            ),
-            (
-                json!({"deliver":"now"}),
-                "deliver must be turn_end or next_iteration",
-            ),
+            (json!({"edit_action":"save","edit_token":" "}), token),
             (
                 json!({"queue_position":0}),
                 "queue_position must be a positive integer",
-            ),
-            (
-                json!({"queue_position":1.5}),
-                "queue_position must be a positive integer",
-            ),
-            (
-                json!({"edit_action":"drop"}),
-                "edit_action must be hold, cancel or save",
             ),
             (
                 json!({"edit_action":"hold"}),
                 "edit_token is required to hold or drop a queued turn",
             ),
             (json!({"edit_action":"hold","edit_token":""}), token),
-            (json!({"edit_action":"save","edit_token":null}), token),
         ] {
-            assert_eq!(refusal(QueueEdit::read(body.clone())), message, "{body}");
+            assert_eq!(refusal(change(body.clone())), message, "{body}");
         }
-        let edit = QueueEdit::read(json!({"queue_position":2,"deliver":"turn_end"})).unwrap();
+        let edit = change(json!({"queue_position":2,"deliver":"turn_end"})).unwrap();
         assert_eq!(
             (edit.queue_position, edit.deliver),
             (Some(2), Some(TurnDelivery::TurnEnd))

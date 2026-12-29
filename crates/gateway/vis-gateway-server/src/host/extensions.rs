@@ -212,50 +212,6 @@ pub(super) fn builtin_names() -> Names {
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
-mod client_answer {
-    use serde::Deserialize;
-    use serde_json::Value;
-    use vis_contract::foreign;
-    use vis_gateway_core::ApiError;
-
-    /// The answer of a client to a call of its extension. Its result is any JSON.
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Answer {
-        #[serde(deserialize_with = "foreign::filled")]
-        status: Option<String>,
-        result: Value,
-        /// A text, or an object with a message.
-        error: Value,
-    }
-
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Fault {
-        #[serde(deserialize_with = "foreign::filled")]
-        message: Option<String>,
-    }
-
-    pub(super) fn read(payload: Value) -> Result<Value, ApiError> {
-        let answer: Answer = foreign::view(payload);
-        if answer.status.as_deref() == Some("success") {
-            return Ok(answer.result);
-        }
-        let message = answer.error.as_str().map(str::to_owned);
-        let message = message
-            .or_else(|| foreign::view::<Fault>(&answer.error).message)
-            .unwrap_or_else(|| "The client extension did not complete the call.".to_owned());
-        Err(ApiError::new(400, "client_call_failed", message))
-    }
-}
-
-#[cfg(any(
-    all(
-        any(target_os = "macos", target_os = "linux"),
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
 pub(super) async fn call_observed(
     gw: &vis_gateway_core::Gateway,
     binding: Option<&extensions::client::Binding>,
@@ -263,6 +219,7 @@ pub(super) async fn call_observed(
     args: vis_contract::services::Arguments,
     waiting: &(dyn Fn(bool) + Sync),
 ) -> Result<serde_json::Value, vis_gateway_core::ApiError> {
+    use vis_contract::extensions::ClientCallResult;
     use vis_gateway_core::ApiError;
     let binding = binding.ok_or_else(|| {
         extensions::client::owner_error("No client extension owns this callback.")
@@ -290,5 +247,12 @@ pub(super) async fn call_observed(
                 "The client did not answer the call.",
             )
         })??;
-    client_answer::read(reply)
+    match reply {
+        ClientCallResult::Success(answer) => Ok(answer.result.unwrap_or_default()),
+        ClientCallResult::Failure(answer) => Err(ApiError::new(
+            400,
+            "client_call_failed",
+            answer.error.message,
+        )),
+    }
 }

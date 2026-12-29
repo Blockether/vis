@@ -718,7 +718,7 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
             vis_testkit::assert_schema("gateway", "gateway_drain", &data);
         } else {
             vis_testkit::assert_schema("gateway", "error_response", &data);
-            assert_eq!(data["error"]["type"], "bad-request");
+            assert_eq!(data["error"]["type"], "invalid-request");
         }
     }
 

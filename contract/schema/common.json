@@ -23,6 +23,8 @@
       "exclusiveMaximum": "the number must be less than {limit}",
       "minItems": "the array has {count} items, the minimum is {limit}",
       "maxItems": "the array has {count} items, the maximum is {limit}",
+      "minProperties": "the object has {count} fields, the minimum is {limit}",
+      "maxProperties": "the object has {count} fields, the maximum is {limit}",
       "minLength": "the string has {count} characters, the minimum is {limit}",
       "maxLength": "the string has {count} characters, the maximum is {limit}",
       "pattern": "the string does not match the pattern of the schema",

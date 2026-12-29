@@ -49,6 +49,7 @@
       "type": "object",
       "properties": {
         "schema": {
+          "type": "integer",
           "const": 1
         },
         "voice_id": {

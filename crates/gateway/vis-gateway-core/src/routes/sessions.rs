@@ -16,7 +16,7 @@ use crate::{
     services::{ApiFuture, PromptOptions},
     store::{ArchiveFilter, SessionFacts, SessionLookup, SessionPatch, Space},
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::Serialize;
 use serde_json::Value;
 use std::{
     borrow::Cow,
@@ -24,13 +24,11 @@ use std::{
 };
 use vis_contract::{
     event::NoticeLevel,
-    nullable::Nullable,
-    open::or_default,
     projects::ProjectOverview,
     runtime::RuntimeList,
     sessions::{
-        AttachCursor, SessionArchive, SessionBlock, SessionOrder, SessionRead, SessionRole,
-        ShelfRest,
+        AttachCursor, BlockRequest, SessionArchive, SessionArchiveRequest, SessionBlock,
+        SessionEdit, SessionMarkRead, SessionOrder, SessionRead, SessionRole, ShelfRest,
     },
 };
 
@@ -102,15 +100,6 @@ pub(crate) async fn check_owner(
         Ok(())
     } else {
         Err(not_found("session", &id))
-    }
-}
-
-/// The fields of a body. A body that is no object has none.
-fn fields<T: Default + DeserializeOwned>(body: Value) -> T {
-    if body.is_object() {
-        serde_json::from_value(body).unwrap_or_default()
-    } else {
-        T::default()
     }
 }
 
@@ -239,13 +228,6 @@ async fn block_session(g: &Gateway, id: &str, verified: bool) -> Result<SessionF
     Ok(facts)
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct BlockRequest {
-    #[serde(deserialize_with = "or_default")]
-    code: String,
-}
-
 fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(p, Param::Sid);
@@ -265,7 +247,7 @@ fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         if actor.is_some() && !host.supports_verified_blocks() {
             return Err(crate::services::verified_blocks_unavailable());
         }
-        let BlockRequest { code } = fields(r.body_json().await?);
+        let BlockRequest { code } = r.body().await?;
         let facts = block_session(g, &id, actor.is_some()).await?;
         if code.trim().is_empty() {
             return Err(invalid("code must be a non-blank string"));
@@ -403,70 +385,42 @@ fn snapshot_cursor(
     }))
 }
 
-fn list_of(value: &Value, message: &'static str) -> Result<Option<Vec<String>>, ApiError> {
-    if value.is_null() {
-        return Ok(None);
-    }
-    value
-        .as_array()
-        .and_then(|values| {
-            values
-                .iter()
-                .map(|value| value.as_str().map(str::to_owned))
-                .collect()
-        })
-        .map(Some)
-        .ok_or_else(|| invalid(message))
-}
-
-/// The body of a change. The first field that is there is the change.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Edit {
-    runtime_id: Nullable<Value>,
-    is_favorite: Nullable<Value>,
-    archived: Nullable<Value>,
-    project_id: Nullable<Value>,
-    root: Nullable<Value>,
-    title: Value,
-}
-
 enum Change {
     Record(SessionPatch),
     Root(String),
 }
 
-impl Edit {
-    fn change(self) -> Result<Change, ApiError> {
-        if !self.runtime_id.is_absent() {
-            const MESSAGE: &str = "A session's runtime cannot change";
-            return Err(ApiError::new(400, "immutable-runtime", MESSAGE).public(MESSAGE));
-        }
-        let given = |field: Nullable<Value>| field.given().map(Option::unwrap_or_default);
-        let patch = if let Some(is_favorite) = given(self.is_favorite) {
-            SessionPatch::Favorite(truthy(&is_favorite))
-        } else if let Some(archived) = given(self.archived) {
-            SessionPatch::Archive(truthy(&archived))
-        } else if let Some(project) = given(self.project_id) {
-            let id = project.as_str().filter(|id| valid_uuid(id));
-            SessionPatch::Project(id.map(str::to_ascii_lowercase))
-        } else if let Some(root) = given(self.root) {
-            let root = text(&root).ok_or_else(|| invalid("root must be a non-blank string"))?;
-            return Ok(Change::Root(root.trim().to_owned()));
-        } else {
-            SessionPatch::Title(text(&self.title).ok_or_else(|| {
-                let message = "title must be a non-blank string";
-                invalid(message).public(message)
-            })?)
-        };
-        Ok(Change::Record(patch))
-    }
+/// The first field that is there is the change.
+fn change(edit: SessionEdit) -> Result<Change, ApiError> {
+    let filled = |text: String| Some(text).filter(|text| !text.trim().is_empty());
+    let patch = if let Some(is_favorite) = edit.is_favorite {
+        SessionPatch::Favorite(is_favorite)
+    } else if let Some(archived) = edit.archived {
+        SessionPatch::Archive(archived)
+    } else if let Some(project) = edit.project_id.given() {
+        let project = project.map(|id| {
+            let is_id = valid_uuid(&id);
+            let id = is_id.then(|| id.to_ascii_lowercase());
+            id.ok_or_else(|| invalid("project_id must be a project id or null"))
+        });
+        SessionPatch::Project(project.transpose()?)
+    } else if let Some(root) = edit.root {
+        let root = filled(root).ok_or_else(|| invalid("root must be a non-blank string"))?;
+        return Ok(Change::Root(root.trim().to_owned()));
+    } else {
+        let title = edit.title.and_then(filled);
+        SessionPatch::Title(title.ok_or_else(|| {
+            let message = "title must be a non-blank string";
+            invalid(message).public(message)
+        })?)
+    };
+    Ok(Change::Record(patch))
 }
 
 fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let raw = path_id(p, Param::Sid);
-        let edit: Edit = fields(req.body_json().await?);
+        let edit: SessionEdit = req.body().await?;
         let unknown = || not_found("session", &raw);
         if !valid_uuid(&raw) {
             return Err(unknown());
@@ -474,7 +428,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         let id = raw.to_ascii_lowercase();
         let record = g.services().store.session_record(id.clone()).await?;
         let record = record.ok_or_else(unknown)?;
-        let updated = match edit.change()? {
+        let updated = match change(edit)? {
             Change::Root(root) => {
                 req.check_host_folder(Some(&root)).await?;
                 // The record is enough: a session must be able to leave a folder that it
@@ -637,32 +591,14 @@ fn prompt<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
     })
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ReadRequest {
-    seen_answers: Value,
-}
-
 fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(p, Param::Sid);
-        let ReadRequest { seen_answers: raw } = fields(req.body_json().await?);
+        let SessionMarkRead { seen_answers } = req.body().await?;
         let s = lookup(g, &id)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
-        let seen = if raw.is_null() {
-            s.answer_count
-        } else if let Some(n) = raw.as_i64() {
-            n.max(0)
-        } else if let Some(n) = raw.as_f64() {
-            (n as i64).max(0)
-        } else {
-            raw.as_str()
-                .map(str::trim)
-                .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
-                .and_then(|s| s.parse().ok())
-                .ok_or_else(|| invalid("seen_answers must be a whole number of answers"))?
-        };
+        let seen = seen_answers.map_or(s.answer_count, |seen| seen.max(0));
         let id = s.session.id;
         let held = g
             .services()
@@ -1328,38 +1264,15 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
     })
 }
 
-/// The sessions to archive. `loose` keeps those outside each Space.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ArchiveRequest {
-    /// An empty root names the sessions of no project.
-    root: Nullable<Value>,
-    #[serde(deserialize_with = "or_default")]
-    project_id: String,
-    ids: Value,
-    #[serde(deserialize_with = "or_default")]
-    dry_run: bool,
-    #[serde(deserialize_with = "or_default")]
-    loose: bool,
-}
-
 fn bulk_archive<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let body = req.body_json().await?;
-        if !body.is_object() {
-            return Err(ApiError::new(
-                400,
-                "invalid-body",
-                "the body must be a JSON object",
-            ));
-        }
-        let input: ArchiveRequest = fields(body);
-        let root = input.root.given().map(Option::unwrap_or_default);
-        let root = root.as_ref().map(|root| root.as_str().unwrap_or_default());
-        let project = Some(input.project_id.as_str()).filter(|id| !id.is_empty());
-        let ids = list_of(&input.ids, "ids must be a list of session ids")
-            .map_err(|_| ApiError::new(400, "invalid-ids", "ids must be a list of session ids"))?
-            .map(|ids| ids.into_iter().collect::<BTreeSet<_>>());
+        let input: SessionArchiveRequest = req.body().await?;
+        let is_loose = input.loose.unwrap_or_default();
+        let is_dry_run = input.dry_run.unwrap_or_default();
+        // An empty root names the sessions of no project.
+        let root = input.root.as_deref();
+        let project = input.project_id.as_deref().filter(|id| !id.is_empty());
+        let ids = input.ids.map(BTreeSet::from_iter);
         if root.is_none() && project.is_none() && ids.is_none() {
             return Err(ApiError::new(
                 400,
@@ -1378,18 +1291,18 @@ fn bulk_archive<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFutur
                     && !is_archived(s, &archived_spaces)
                     && matches_root(s, root, &roots)
                     && project.is_none_or(|p| s.session.project_id.as_deref() == Some(p))
-                    && (!input.loose || s.session.space_ids.is_empty())
+                    && (!is_loose || s.session.space_ids.is_empty())
                     && ids.as_ref().is_none_or(|ids| ids.contains(&s.session.id))
             })
             .collect();
         active.sort_by_cached_key(|s| rank(g, s, &dirty, SessionOrder::Recent));
-        let (archived, working) = archive_idle(g, active, input.dry_run).await?;
+        let (archived, working) = archive_idle(g, active, is_dry_run).await?;
         answer(
             200,
             SessionArchive {
                 archived,
                 working,
-                dry_run: Some(input.dry_run),
+                dry_run: Some(is_dry_run),
             },
         )
     })

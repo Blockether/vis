@@ -8,5 +8,3 @@ pub const ATTACH_MAX_SESSIONS: usize = 32;
 pub(crate) const ATTACH_MAX_STEP_BYTES: usize = 786432;
 pub const ATTACH_MAX_WIRE_INTEGER: u64 = 9007199254740991;
 pub(crate) const ATTACH_START_KEY_CHARS: usize = 1024;
-pub(crate) const ATTACH_DATA_KEY_CHARS: usize = 1024;
-pub(crate) const ATTACH_DATA_VALUE_CHARS: usize = 134217728;

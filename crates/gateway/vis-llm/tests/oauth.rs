@@ -216,7 +216,10 @@ fn gateway_for_host(host: vis_llm::native::NativeProviders) -> Gateway {
 }
 
 async fn send(g: &Gateway, method: &str, path: String, body: Value, status: u16) -> Value {
-    let mut request = Request::new(method, &path).with_body(body.to_string().into_bytes());
+    let mut request = Request::new(method, &path);
+    if !body.is_null() {
+        request = request.with_body(body.to_string().into_bytes());
+    }
     request.headers.insert(Header::Protocol, "26");
     request
         .headers
@@ -539,7 +542,7 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
     )
     .await;
     let step = |step| ProviderOp::AuthStep {
-        flow_id: Some("same-in-both-registrations".into()),
+        flow_id: "same-in-both-registrations".into(),
         step,
     };
     let complete = SignInStep::Complete {

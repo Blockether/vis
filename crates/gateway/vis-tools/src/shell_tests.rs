@@ -497,9 +497,6 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
         options["command"] = "cat".into();
         options
     };
-    for old in ["tty", "null"] {
-        assert!(refused(&mut tools, cat(json!({"stdin": old}))).contains("is_tty=True"));
-    }
     for bad in [
         json!({"stdin": {"base64": "%%"}}),
         json!({"stdin": 3}),

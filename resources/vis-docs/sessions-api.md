@@ -85,9 +85,30 @@ Complete records arrive in the `presentation_content` of a step, in `step.update
 
 ## Operations
 
-Session Review is temporarily unavailable. Companion shows **do poprawki**.
-Interactive requests to `POST /v1/sessions/:sid/review` return HTTP 503
-(`review-unavailable`). Vis no longer keeps a Review journal.
+**Review** shows Git changes under the session root. For example, an interactive
+client can send `{"action":"read","scope":"staged"}` to `POST /v1/sessions/:sid/review`.
+
+| Scope | Comparison |
+|---|---|
+| `head` (default) | **Uncommitted** compares the working tree with HEAD. It includes new, untracked files. |
+| `unstaged` | Compares the working tree with the index. It includes new, untracked files. |
+| `staged` | Compares the index with HEAD. |
+
+Use `"full":true` for full files or `"action":"refresh"` to read again. A comparison
+can show up to 1,000 files and 8 MiB of changes. Resolve merge conflicts first.
+Review skips ignored new files and submodules. It includes edits from shells,
+other sessions and your editor. It keeps no journal and assigns no author.
+
+Companion reads changes when you open **Review**. While the panel is visible,
+it reads again when a turn ends in this session. Use **Refresh** to see edits
+made between turns. Tool calls never wait for Review.
+
+While you edit a comment, Companion waits to show the new diff. It matches each
+saved comment to the same lines in the same file, using nearby lines to tell
+copies apart. If the match is missing or unclear, **Unplaced** keeps the note
+below the diff. **Add to prompt** uses the updated line numbers or quotes the
+original fragment for an unplaced note. You choose when to send the prompt.
+Agent requests return HTTP 403.
 
 `Session.create()` uses the gateway runtime by default. Choose `runtime_id` at creation. Before sending `runtime_id` over HTTP, check `client.routes.get_capabilities()` for `session_runtime_selection: true`. The catalog returns `types.RuntimeList`.
 

@@ -12,11 +12,12 @@ use vis_contract::{
     foreign::{self, trimmed, word},
     open::fields_of,
     sessions::ModelPref,
+    settings::ThinkingSetting,
 };
 use vis_engine::driver::Run;
 use vis_gateway_core::{
     ApiError,
-    services::{ApiFuture, Configuration, Routing, ThinkingSetting},
+    services::{ApiFuture, Configuration, Routing},
     store::{Binding, ModelPin, SessionFacts, Store as _},
 };
 use vis_llm::native::accounts::{self, AccountEntry, AccountOrder};
@@ -494,10 +495,15 @@ fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
         }
         ConfigChange::Thinking(edit) => {
             let field = match edit.setting {
-                ThinkingSetting::Level => Key::ReasoningLevel,
-                ThinkingSetting::Effort => Key::ReasoningEffort,
+                ThinkingSetting::ReasoningLevel => Key::ReasoningLevel,
+                ThinkingSetting::ReasoningEffort => Key::ReasoningEffort,
             };
-            set_provider(&mut providers, &edit.provider, field, edit.value);
+            set_provider(
+                &mut providers,
+                &edit.provider,
+                field,
+                edit.value.into_value(),
+            );
         } // The default models returned above.
         ConfigChange::Accounts(..) => {}
     }
@@ -623,8 +629,10 @@ impl Observer for Journal {
 mod tests {
     use super::*;
     use serde_json::json;
-    use vis_contract::config::ConfiguredProvider;
-    use vis_gateway_core::services::ThinkingEdit;
+    use vis_contract::{
+        config::ConfiguredProvider,
+        settings::{RouterEdit, RouterRole},
+    };
 
     #[tokio::test]
     async fn the_project_of_a_member_names_no_default_model() {
@@ -701,10 +709,11 @@ mod tests {
         update(
             &mut state,
             &global,
-            ConfigChange::Thinking(ThinkingEdit {
+            ConfigChange::Thinking(RouterEdit {
+                role: RouterRole::Thinking,
                 provider: "openai".into(),
-                setting: ThinkingSetting::Level,
-                value: Some("deep".into()),
+                setting: ThinkingSetting::ReasoningLevel,
+                value: Some("deep".to_owned()).into(),
             }),
         );
         assert_eq!(

@@ -166,6 +166,7 @@
       "additionalProperties": false,
       "properties": {
         "version": {
+          "type": "integer",
           "const": 1
         },
         "name": {
@@ -212,6 +213,7 @@
       "additionalProperties": false,
       "properties": {
         "version": {
+          "type": "integer",
           "const": 1
         },
         "name": {

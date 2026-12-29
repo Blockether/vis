@@ -1,13 +1,12 @@
 //! The checks of a client extension and of the result of its call against the contract.
 
-use super::{ClientExtensions, Declared, invalid_manifest, names_overlap, public};
+use super::{invalid_manifest, names_overlap, public};
 use crate::{
     ApiError,
     rules::{Fault, Shape},
 };
-use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
-use vis_contract::foreign;
+use vis_contract::extensions::{ClientCallResult, ClientExtension, ClientExtensions, ClientTool};
 
 /// What only an installed extension can declare.
 const FORBIDDEN: &[&str] = &[
@@ -68,10 +67,14 @@ fn is_broad(op: &str) -> bool {
     })
 }
 
-/// The extensions of a request, as they came.
-pub(super) fn manifest(wire: Value) -> Result<Vec<Value>, ApiError> {
-    let ClientExtensions::<Declared<'_>> { extensions } = foreign::view(&wire);
-    let mut gates = extensions.iter().flat_map(|spec| &spec.gates);
+/// The extensions of a request.
+pub(super) fn manifest(wire: Value) -> Result<Vec<ClientExtension>, ApiError> {
+    if let Some(fault) = Shape::ClientExtensions.fault(&wire) {
+        return Err(invalid_manifest(Refused::of(&fault)));
+    }
+    let ClientExtensions { extensions } =
+        serde_json::from_value(wire).map_err(|_| invalid_manifest(Refused::Unknown))?;
+    let mut gates = extensions.iter().flat_map(|spec| &spec.gates).flatten();
     if gates.clone().any(|gate| is_broad(&gate.op)) {
         return Err(public(
             400,
@@ -79,11 +82,12 @@ pub(super) fn manifest(wire: Value) -> Result<Vec<Value>, ApiError> {
             "A client gate must name an operation or a narrow pattern, such as linear.*",
         ));
     }
-    if let Some(fault) = Shape::ClientExtensions.fault(&wire) {
-        return Err(invalid_manifest(Refused::of(&fault)));
-    }
     let tools = extensions.iter().flat_map(|spec| &spec.symbols);
-    if tools.clone().any(|tool| !tool.has_own_contract()) {
+    let is_own = |tool: &ClientTool| {
+        let contract = &tool.contract;
+        contract.name == tool.name && contract.tag == tool.tag
+    };
+    if !tools.clone().all(is_own) {
         return Err(invalid_manifest(Refused::Wrong("contract")));
     }
     if gates.any(|gate| {
@@ -96,40 +100,34 @@ pub(super) fn manifest(wire: Value) -> Result<Vec<Value>, ApiError> {
             "A gate callable must have its own name, not the name of a tool",
         ));
     }
-    let ClientExtensions { extensions } = foreign::view(wire);
     Ok(extensions)
 }
 
 /// One load warning per tool parameter whose name carries a time unit, as
 /// `(extension name, text)`. The extension still loads.
-pub(super) fn duration_warnings(specs: &[Value]) -> Vec<(String, String)> {
+pub(super) fn duration_warnings(specs: &[ClientExtension]) -> Vec<(String, String)> {
     let mut warnings = Vec::new();
-    for spec in specs.iter().map(Declared::read) {
+    for spec in specs {
         for tool in &spec.symbols {
             let problems = tool.params.iter();
             let problems =
                 problems.filter_map(|name| vis_contract::naming::duration_parameter(name));
             warnings.extend(problems.map(|problem| {
                 let text = format!("Tool {}: {problem}", tool.name);
-                (spec.name.clone().into_owned(), text)
+                (spec.name.clone(), text)
             }));
         }
     }
     warnings
 }
 
-/// The attachments of an ended call.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Ended {
-    #[serde(deserialize_with = "foreign::rows")]
-    attachments: Vec<IgnoredAny>,
-}
-
 /// The gateway has no host that can take attachments with a result.
-pub(super) fn result(end: &Value) -> Result<(), ApiError> {
-    let Ended { attachments } = foreign::view(end);
-    if !attachments.is_empty() || !Shape::ClientCallResult.fits(end) {
+pub(super) fn result(end: &ClientCallResult) -> Result<(), ApiError> {
+    let attachments = match end {
+        ClientCallResult::Success(end) => &end.attachments,
+        ClientCallResult::Failure(end) => &end.attachments,
+    };
+    if attachments.iter().flatten().next().is_some() {
         return Err(invalid_manifest(Refused::Unknown));
     }
     Ok(())

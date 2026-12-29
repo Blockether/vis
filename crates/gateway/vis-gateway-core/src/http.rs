@@ -1,8 +1,11 @@
 //! Transport-neutral request and response types.
 
-use crate::{QueryKey, coding, ports::BoxFuture};
+mod body;
+pub(crate) use body::arguments;
+
+use crate::{QueryKey, coding, ports::BoxFuture, rules::Shape};
 use futures_core::Stream;
-use serde::{Serialize, Serializer, ser::SerializeMap};
+use serde::{Serialize, Serializer, de::DeserializeOwned, ser::SerializeMap};
 use serde_json::{Map, Value};
 use std::{
     borrow::Cow,
@@ -364,25 +367,33 @@ impl Request {
             .map_err(Clone::clone)
     }
 
+    /// The body as its type of the contract.
+    pub async fn body<T: DeserializeOwned>(&self) -> Result<T, ApiError> {
+        body::read(self.json_bytes().await?)
+    }
+
+    /// The body as its type of the contract, which also keeps the bounds of `shape`.
+    pub(crate) async fn checked<T: DeserializeOwned>(&self, shape: Shape) -> Result<T, ApiError> {
+        body::checked(self.json_bytes().await?, shape)
+    }
+
     pub async fn body_json(&self) -> Result<Value, ApiError> {
+        let bytes = self.json_bytes().await?;
+        Ok(parse_json(&String::from_utf8_lossy(bytes)).unwrap_or_default())
+    }
+
+    async fn json_bytes(&self) -> Result<&[u8], ApiError> {
         let bytes = self.body_bytes().await?;
-        let text = String::from_utf8_lossy(bytes);
-        if bytes.len() > coding::INFLATE_LIMIT
-            && text.encode_utf16().count() > coding::INFLATE_LIMIT
+        let is_large = bytes.len() > coding::INFLATE_LIMIT;
+        if is_large && String::from_utf8_lossy(bytes).encode_utf16().count() > coding::INFLATE_LIMIT
         {
-            return Err(self
-                .json_refusal
-                .get_or_init(|| {
-                    ApiError::new(
-                        413,
-                        "payload-too-large",
-                        "The request body is above 67108864 characters.",
-                    )
-                    .closing()
-                })
-                .clone());
+            let refusal = || {
+                let message = "The request body is above 67108864 characters.";
+                ApiError::new(413, "payload-too-large", message).closing()
+            };
+            return Err(self.json_refusal.get_or_init(refusal).clone());
         }
-        Ok(parse_json(&text).unwrap_or_default())
+        Ok(bytes)
     }
 
     pub(crate) fn use_gzip(&mut self) {

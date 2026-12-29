@@ -3,7 +3,7 @@
 //! never a value that a person wrote.
 
 use super::catalog::component;
-use crate::rules::{self, Fault, Messages, rules};
+use crate::rules::{self, Fault, Messages, render, rules};
 use serde_json::Value;
 
 /// The sorted, distinct lines of node `node` against the form of its type. The
@@ -33,25 +33,12 @@ pub(super) fn node_text(id: &str, lines: &[String]) -> String {
         shown.push_str("; ");
         shown.push_str(&render(&messages.more, &[("count", &left.to_string())]));
     }
-    let id = clip(messages, id);
+    let id = messages.clip(id);
     render(&messages.node, &[("id", id), ("lines", &shown)])
 }
 
 fn line(messages: &Messages, fault: &Fault) -> String {
-    let (rule, template) = if fault.keyword == "blank" {
-        ("pattern", &messages.blank)
-    } else {
-        let template = messages.keywords.get(fault.keyword);
-        (fault.keyword, template.unwrap_or(&messages.default))
-    };
-    let value = |(key, value): &'_ (&'static str, String)| match *key {
-        "property" => (*key, clip(messages, value).to_owned()),
-        _ => (*key, value.clone()),
-    };
-    let values: Vec<_> = fault.values.iter().map(value).collect();
-    let mut values: Vec<_> = values.iter().map(|(key, value)| (*key, &**value)).collect();
-    values.push(("rule", rule));
-    let message = render(template, &values);
+    let (rule, message) = fault.message();
     let path = if fault.path.is_empty() {
         "/"
     } else {
@@ -61,32 +48,6 @@ fn line(messages: &Messages, fault: &Fault) -> String {
         &messages.line,
         &[("path", path), ("message", &message), ("rule", rule)],
     )
-}
-
-/// `template` with a value for each `{key}`.
-fn render(template: &str, values: &[(&str, &str)]) -> String {
-    let mut out = String::new();
-    let mut rest = template;
-    while let Some((before, tail)) = rest.split_once('{') {
-        out.push_str(before);
-        match tail.split_once('}') {
-            Some((key, after)) if key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') => {
-                let value = values.iter().find(|(name, _)| *name == key);
-                out.push_str(value.map_or("", |(_, value)| value));
-                rest = after;
-            }
-            _ => {
-                out.push('{');
-                rest = tail;
-            }
-        }
-    }
-    out + rest
-}
-
-fn clip<'a>(messages: &Messages, name: &'a str) -> &'a str {
-    let end = name.char_indices().nth(messages.most_name_chars);
-    end.and_then(|(at, _)| name.get(..at)).unwrap_or(name)
 }
 
 #[cfg(test)]

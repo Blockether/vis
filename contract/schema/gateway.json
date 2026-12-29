@@ -3675,18 +3675,7 @@
           "request": "json",
           "response": "json",
           "response_schema": "provider_auth",
-          "parameters": [
-            {
-              "name": "flow_id",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The flow to forget, when the body does not carry it."
-            }
-          ],
           "request_schema": "provider_flow",
-          "body_required": false,
           "tag": "mutation",
           "summary": "Cancel a provider account sign-in",
           "description": "Forgets an abandoned sign-in flow. The call is idempotent, so a client that lost track of its flow can always cancel it. This path acts on the named account of the provider; the path without `accounts/:account-id` acts on the primary account.",
@@ -3711,26 +3700,7 @@
           "request": "json",
           "response": "json",
           "response_schema": "provider_auth",
-          "parameters": [
-            {
-              "name": "flow_id",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The flow to finish, when the body does not carry it."
-            },
-            {
-              "name": "redirect_url",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The redirect URL that the browser returned, when the body does not carry it."
-            }
-          ],
           "request_schema": "provider_flow_complete",
-          "body_required": false,
           "tag": "mutation",
           "summary": "Complete a provider account sign-in",
           "description": "Finishes a sign-in flow with the input that a client cannot supply alone: the redirect URL that the person pasted back, the code, or an API key. The gateway exchanges the credential and stores it, and the answer carries the status alone. When the sign-in has only a workspace or organization id that another account already has, the answer is `confirm-account`; the client asks the person and calls again with `confirm`. This path acts on the named account of the provider; the path without `accounts/:account-id` acts on the primary account.",
@@ -3763,18 +3733,7 @@
           "request": "json",
           "response": "json",
           "response_schema": "provider_auth",
-          "parameters": [
-            {
-              "name": "flow_id",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The flow to read, when the body does not carry it."
-            }
-          ],
           "request_schema": "provider_flow",
-          "body_required": false,
           "tag": "mutation",
           "summary": "Poll a provider account sign-in",
           "description": "Returns the verdict of a device sign-in flow without blocking: pending, done or failed. The gateway waits for the provider answer on its own thread from the moment the flow started, so a phone polls at any pace. `instructions` carries the lines that the sign-in printed so far. This path acts on the named account of the provider; the path without `accounts/:account-id` acts on the primary account.",
@@ -3967,18 +3926,7 @@
           "request": "json",
           "response": "json",
           "response_schema": "provider_auth",
-          "parameters": [
-            {
-              "name": "flow_id",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The flow to forget, when the body does not carry it."
-            }
-          ],
           "request_schema": "provider_flow",
-          "body_required": false,
           "tag": "mutation",
           "summary": "Cancel a provider sign-in",
           "description": "Forgets an abandoned sign-in flow. The call is idempotent, so a client that lost track of its flow can always cancel it.",
@@ -3999,26 +3947,7 @@
           "request": "json",
           "response": "json",
           "response_schema": "provider_auth",
-          "parameters": [
-            {
-              "name": "flow_id",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The flow to finish, when the body does not carry it."
-            },
-            {
-              "name": "redirect_url",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The redirect URL that the browser returned, when the body does not carry it."
-            }
-          ],
           "request_schema": "provider_flow_complete",
-          "body_required": false,
           "tag": "mutation",
           "summary": "Complete a provider sign-in",
           "description": "Finishes a sign-in flow with the input that a client cannot supply alone: the redirect URL that the person pasted back, the code, or an API key. The gateway exchanges the credential and stores it, and the answer carries the status alone. When the sign-in has only a workspace or organization id that another account already has, the answer is `confirm-account`; the client asks the person and calls again with `confirm`.",
@@ -4051,18 +3980,7 @@
           "request": "json",
           "response": "json",
           "response_schema": "provider_auth",
-          "parameters": [
-            {
-              "name": "flow_id",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The flow to read, when the body does not carry it."
-            }
-          ],
           "request_schema": "provider_flow",
-          "body_required": false,
           "tag": "mutation",
           "summary": "Poll a provider sign-in",
           "description": "Returns the verdict of a device sign-in flow without blocking: pending, done or failed. The gateway waits for the provider answer on its own thread from the moment the flow started, so a phone polls at any pace. `instructions` carries the lines that the sign-in printed so far.",
@@ -6328,7 +6246,7 @@
           "response_schema": "review_snapshot",
           "tag": "mutation",
           "summary": "Review session changes",
-          "description": "Read changes or run a review action as an interactive client. Workspace actions use the session root.",
+          "description": "Read Git changes under the session root as an interactive client.",
           "section": "Version control",
           "statuses": {
             "200": {
@@ -6860,7 +6778,7 @@
           "request_schema": "turn_queue_edit",
           "tag": "mutation",
           "summary": "Edit a queued turn",
-          "description": "Change the text, attachments, delivery mode or queue place of a queued turn, or hold it for an editor. A change of text, attachments or delivery mode emits `turn.queued.updated`. Use `turn_end` to deliver after the running turn, or `next_iteration` to deliver into it. A change of `queue_position` emits `turn.queued.moved` with the new queue order. `edit_action=hold` takes the row with `edit_token` and keeps it out of the drain, of send-now and of next-iteration delivery while the other queued turns run; the hold ends one minute after its last `hold`. The row field `edit` names that end. `cancel` releases the row and `save` applies the edit and releases it, and a released turn starts when the queue is idle. A row that another client holds returns 409 `edit-held`, and a `save` whose hold already ran out returns 409 `edit-expired` without changing the row. A turn that is not queued returns 409.",
+          "description": "Change the text, attachments, delivery mode or queue place of a queued turn, or hold it for an editor. A change of text, attachments or delivery mode emits `turn.queued.updated`. Use `turn_end` to deliver after the running turn as its own turn, `next_turn` to deliver after the running turn in one turn with the other `next_turn` messages, or `next_iteration` to deliver into the running turn. A change of `queue_position` emits `turn.queued.moved` with the new queue order. `edit_action=hold` takes the row with `edit_token` and keeps it out of the drain, of send-now and of next-iteration delivery while the other queued turns run; the hold ends one minute after its last `hold`. The row field `edit` names that end. `cancel` releases the row and `save` applies the edit and releases it, and a released turn starts when the queue is idle. A row that another client holds returns 409 `edit-held`, and a `save` whose hold already ran out returns 409 `edit-expired` without changing the row. A turn that is not queued returns 409.",
           "section": "Queue",
           "statuses": {
             "200": {
@@ -7813,34 +7731,9 @@
                 "type": "string"
               },
               "description": "The client channel that renders the settings."
-            },
-            {
-              "name": "id",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The setting id, in lower-case snake_case."
-            },
-            {
-              "name": "action",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The change to make: `toggle`, `cycle` or `inherit`."
-            },
-            {
-              "name": "value",
-              "in": "query",
-              "schema": {
-                "type": "string"
-              },
-              "description": "The value to set. Send a typed value in the JSON body."
             }
           ],
           "request_schema": "setting_write",
-          "body_required": false,
           "tag": "mutation",
           "summary": "Set one setting",
           "description": "Sets one setting or removes its override. `action` selects the change: `toggle`, `cycle` or `inherit`, where `inherit` drops the override and shows the inherited value. A false value is an explicit value and not an absent one.",
@@ -9898,6 +9791,7 @@
     },
     "sdk_view_open": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "title": {
           "type": "string",
@@ -10346,16 +10240,10 @@
           }
         },
         "stdin": {
-          "description": "Bytes for stdin: text, or base64 for binary data. Without a terminal, stdin ends after them unless is_stdin_open is true. The old modes tty and null are refused.",
+          "description": "Bytes for stdin: text, or base64 for binary data. Without a terminal, stdin ends after them unless is_stdin_open is true.",
           "anyOf": [
             {
-              "type": "string",
-              "not": {
-                "enum": [
-                  "tty",
-                  "null"
-                ]
-              }
+              "type": "string"
             },
             {
               "type": "object",
@@ -10876,6 +10764,7 @@
     },
     "drain_request": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "timeout_ms": {
           "type": "integer",
@@ -10891,6 +10780,7 @@
     },
     "client_lease_request": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "pid": {
           "type": "integer"
@@ -10906,6 +10796,7 @@
     },
     "mkdir_request": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "path": {
           "type": "string"
@@ -10921,6 +10812,7 @@
     },
     "machine_order_request": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "machine_ids": {
           "type": "array",
@@ -10935,14 +10827,16 @@
     },
     "mcp_server_write": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "scope": {
-          "type": "string"
+          "$ref": "toggle.json#/$defs/scope"
         },
         "target_id": {
           "type": "string"
         },
         "server": {
+          "writeOnly": true,
           "$ref": "config.json#/$defs/mcpServer"
         },
         "name": {
@@ -10962,13 +10856,18 @@
           },
           "description": "Names of saved request headers that keep their saved values. The written server gets these values. Each name must be saved."
         }
-      }
+      },
+      "required": [
+        "name",
+        "server"
+      ]
     },
     "mcp_server_enabled": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "scope": {
-          "type": "string"
+          "$ref": "toggle.json#/$defs/scope"
         },
         "target_id": {
           "type": "string"
@@ -10983,23 +10882,25 @@
     },
     "mcp_auth_start": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "scope": {
-          "type": "string"
+          "$ref": "toggle.json#/$defs/scope"
         },
         "target_id": {
           "type": "string"
         },
         "callback_mode": {
-          "type": "string"
+          "$ref": "#/$defs/mcp_auth_flow/properties/callback_mode"
         }
       }
     },
     "mcp_scope": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "scope": {
-          "type": "string"
+          "$ref": "toggle.json#/$defs/scope"
         },
         "target_id": {
           "type": "string"
@@ -11008,6 +10909,7 @@
     },
     "project_create": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "name": {
           "type": "string"
@@ -11028,12 +10930,17 @@
     },
     "project_edit": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "name": {
           "type": "string"
         },
         "color": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The color of the project. Send null to clear it."
         },
         "position": {
           "type": "integer"
@@ -11051,6 +10958,7 @@
     },
     "project_order": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "order": {
           "type": "array",
@@ -11065,6 +10973,7 @@
     },
     "project_ensure": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "root": {
           "type": "string"
@@ -11082,12 +10991,13 @@
     },
     "space_create": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "name": {
           "type": "string"
         },
         "color": {
-          "type": "string"
+          "$ref": "#/$defs/space_color"
         },
         "owner_id": {
           "type": "string"
@@ -11099,12 +11009,13 @@
     },
     "space_edit": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "name": {
           "type": "string"
         },
         "color": {
-          "type": "string"
+          "$ref": "#/$defs/space_color"
         },
         "archived": {
           "type": "boolean"
@@ -11113,6 +11024,7 @@
     },
     "session_mark_read": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "seen_answers": {
           "type": "integer"
@@ -11125,17 +11037,25 @@
         "flow_id": {
           "type": "string"
         }
-      }
+      },
+      "required": [
+        "flow_id"
+      ],
+      "additionalProperties": false
+    },
+    "sign_in_purpose": {
+      "type": "string",
+      "enum": [
+        "console"
+      ],
+      "description": "`console`: the Alibaba Cloud account that reads an Alibaba plan quota from the Model Studio console. Both plans of one site share it."
     },
     "provider_auth_purpose": {
       "type": "object",
       "description": "What a sign-in or sign-out is for. Without `purpose`, it is the provider credential.",
       "properties": {
         "purpose": {
-          "type": "string",
-          "enum": [
-            "console"
-          ],
+          "$ref": "#/$defs/sign_in_purpose",
           "description": "`console`: the Alibaba Cloud account that reads an Alibaba plan quota from the Model Studio console. Both plans of one site share it."
         }
       },
@@ -11148,12 +11068,15 @@
           "type": "string"
         },
         "redirect_url": {
+          "writeOnly": true,
           "type": "string"
         },
         "api_key": {
+          "writeOnly": true,
           "type": "string"
         },
         "code": {
+          "writeOnly": true,
           "type": "string"
         },
         "confirm": {
@@ -11164,7 +11087,10 @@
           ],
           "description": "The person's answer to `confirm-account`: `same` updates the named account, `new` saves the sign-in to the account of the flow."
         }
-      }
+      },
+      "required": [
+        "flow_id"
+      ]
     },
     "provider_reset": {
       "type": "object",
@@ -11183,7 +11109,8 @@
       "required": [
         "account_id",
         "idempotency_key"
-      ]
+      ],
+      "additionalProperties": false
     },
     "router_edit": {
       "type": "object",
@@ -11204,13 +11131,24 @@
           ]
         },
         "setting": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "reasoning_level",
+            "reasoning_effort"
+          ]
         },
-        "value": {}
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The new default. Null or an absent value removes it."
+        }
       }
     },
     "turn_cancel_current": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "idempotency_key": {
           "type": "string"
@@ -11226,10 +11164,12 @@
         "through_turn_id": {
           "type": "string"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "file_open": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "path": {
           "type": "string"
@@ -11386,7 +11326,8 @@
       },
       "required": [
         "text"
-      ]
+      ],
+      "additionalProperties": false
     },
     "session_model_text": {
       "type": [
@@ -11400,6 +11341,7 @@
     },
     "session_model_write": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "provider": {
           "$ref": "#/$defs/session_model_text",
@@ -11437,7 +11379,8 @@
       },
       "required": [
         "text"
-      ]
+      ],
+      "additionalProperties": false
     },
     "speech_voice_edit": {
       "type": "object",
@@ -11465,11 +11408,56 @@
       "additionalProperties": false,
       "minProperties": 1
     },
+    "turn_request_file": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A file of a turn request. Name an upload with upload_id, or send the bytes in base64.",
+      "properties": {
+        "filename": {
+          "type": "string"
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "native_input": {
+          "type": "boolean",
+          "description": "The model gets the recording itself."
+        },
+        "origin": {
+          "$ref": "#/$defs/attachment_origin"
+        },
+        "base64": {
+          "type": "string",
+          "maxLength": 134217728,
+          "description": "The bytes in base64."
+        },
+        "audience": {
+          "$ref": "#/$defs/attachment_audience",
+          "description": "A client does not list a queued file that is for the model alone."
+        },
+        "upload_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The upload that has the bytes. The gateway puts the uploaded file in its place."
+        }
+      }
+    },
     "turn_request": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "request": {
-          "type": "string",
           "$ref": "#/$defs/turn_started_payload/properties/request"
         },
         "idempotency_key": {
@@ -11489,7 +11477,10 @@
           "$ref": "#/$defs/turn_features"
         },
         "attachments": {
-          "$ref": "#/$defs/turn_started_payload/properties/attachments"
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/turn_request_file"
+          }
         },
         "comments": {
           "type": "array",
@@ -11498,7 +11489,6 @@
           }
         },
         "display_request": {
-          "type": "string",
           "$ref": "#/$defs/turn_started_payload/properties/display_request"
         }
       }
@@ -11591,6 +11581,7 @@
     },
     "turn_comment": {
       "type": "object",
+      "additionalProperties": false,
       "description": "A saved app draft that a turn adds.",
       "properties": {
         "view_id": {
@@ -11619,17 +11610,19 @@
     },
     "turn_queue_edit": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "request": {
-          "type": "string",
           "$ref": "#/$defs/turn_started_payload/properties/request"
         },
         "display_request": {
-          "type": "string",
           "$ref": "#/$defs/turn_started_payload/properties/display_request"
         },
         "attachments": {
-          "$ref": "#/$defs/turn_started_payload/properties/attachments"
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/turn_request_file"
+          }
         },
         "deliver": {
           "$ref": "#/$defs/turn_delivery"
@@ -11656,6 +11649,7 @@
     },
     "app_door_request": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "owner": {
           "type": "string"
@@ -11880,6 +11874,7 @@
             "oneOf": [
               {
                 "type": "object",
+                "additionalProperties": false,
                 "properties": {
                   "type": {
                     "const": "choice"
@@ -11921,6 +11916,7 @@
               },
               {
                 "type": "object",
+                "additionalProperties": false,
                 "properties": {
                   "type": {
                     "const": "score"
@@ -11947,6 +11943,7 @@
               },
               {
                 "type": "object",
+                "additionalProperties": false,
                 "properties": {
                   "type": {
                     "const": "noul"
@@ -12201,9 +12198,10 @@
     },
     "mcp_auth_flow_request": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "scope": {
-          "type": "string"
+          "$ref": "toggle.json#/$defs/scope"
         },
         "target_id": {
           "type": "string"
@@ -12218,9 +12216,10 @@
     },
     "mcp_auth_complete": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "scope": {
-          "type": "string"
+          "$ref": "toggle.json#/$defs/scope"
         },
         "target_id": {
           "type": "string"
@@ -12229,12 +12228,15 @@
           "type": "string"
         },
         "redirect_url": {
+          "writeOnly": true,
           "type": "string"
         },
         "input": {
+          "writeOnly": true,
           "type": "string"
         },
         "code": {
+          "writeOnly": true,
           "type": "string"
         }
       },
@@ -12261,11 +12263,14 @@
     },
     "device_registration": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "token": {
+          "writeOnly": true,
           "type": "string"
         },
         "grant": {
+          "writeOnly": true,
           "type": "string"
         },
         "platform": {
@@ -12396,10 +12401,12 @@
       },
       "required": [
         "id"
-      ]
+      ],
+      "additionalProperties": false
     },
     "session_edit": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "title": {
           "type": "string"
@@ -12425,6 +12432,7 @@
     },
     "session_archive_request": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "root": {
           "type": "string"
@@ -12465,6 +12473,7 @@
     },
     "mcp_app_rpc": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "server": {
           "type": "string"
@@ -12479,7 +12488,9 @@
             "resources/templates/list"
           ]
         },
-        "params": {}
+        "params": {
+          "type": "object"
+        }
       },
       "required": [
         "server",
@@ -12551,11 +12562,13 @@
     },
     "web_launch_redeem": {
       "type": "object",
+      "additionalProperties": false,
       "required": [
         "code"
       ],
       "properties": {
         "code": {
+          "writeOnly": true,
           "type": "string",
           "minLength": 1
         }
@@ -13598,12 +13611,7 @@
                       "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*$"
                     },
                     "tag": {
-                      "enum": [
-                        "observation",
-                        "mutation",
-                        "verification",
-                        "external"
-                      ]
+                      "$ref": "symbol.json#/$defs/callable/properties/tag"
                     },
                     "hidden": {
                       "type": "boolean"
@@ -14895,6 +14903,7 @@
     },
     "settings_target": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "scope": {
           "$ref": "toggle.json#/$defs/scope"
@@ -15329,6 +15338,7 @@
     },
     "setting_write": {
       "type": "object",
+      "additionalProperties": false,
       "required": [
         "id",
         "action"
@@ -15442,7 +15452,25 @@
       ],
       "allOf": [
         {
-          "$ref": "#/$defs/settings_target"
+          "if": {
+            "properties": {
+              "scope": {
+                "const": "global"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "target_id"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "target_id"
+            ]
+          }
         }
       ],
       "properties": {
@@ -16862,9 +16890,10 @@
       }
     },
     "turn_delivery": {
-      "description": "When a queued message goes to the model: as its own turn after the running one, or in the next step of the running one.",
+      "description": "When a queued message goes to the model: as its own turn after the running one, together with the other `next_turn` messages in one turn after the running one, or in the next step of the running one.",
       "enum": [
         "turn_end",
+        "next_turn",
         "next_iteration"
       ]
     },
@@ -17762,6 +17791,7 @@
     },
     "session_create_request": {
       "type": "object",
+      "additionalProperties": false,
       "not": {
         "required": [
           "client_extensions",
@@ -17813,10 +17843,7 @@
             "null"
           ],
           "items": {
-            "enum": [
-              "global",
-              "project"
-            ]
+            "$ref": "#/$defs/extension_reload/properties/scopes/items/properties/scope"
           },
           "description": "Read configuration from these tiers. An empty list selects no tier. Omit this field or send null to use the default."
         },
@@ -21360,10 +21387,7 @@
               ]
             },
             "purpose": {
-              "type": "string",
-              "enum": [
-                "console"
-              ],
+              "$ref": "#/$defs/sign_in_purpose",
               "description": "Present on the Alibaba Cloud console sign-in."
             },
             "user_code": {
@@ -26858,6 +26882,7 @@
       "additionalProperties": false,
       "properties": {
         "value": {
+          "writeOnly": true,
           "type": "string",
           "minLength": 1,
           "maxLength": 65536
@@ -27408,57 +27433,18 @@
         "action": {
           "enum": [
             "read",
-            "refresh",
-            "undo_file",
-            "undo_checkpoint",
-            "restore",
-            "commit",
-            "commit_push",
-            "push",
-            "push_branch",
-            "pull",
-            "checks",
-            "tests",
-            "ai",
-            "send"
+            "refresh"
           ]
         },
         "scope": {
           "enum": [
-            "session",
-            "all",
-            "latest",
             "head",
-            "base",
-            "checkpoint"
+            "unstaged",
+            "staged"
           ]
-        },
-        "checkpoint": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
         },
         "full": {
           "type": "boolean"
-        },
-        "merged": {
-          "type": "boolean"
-        },
-        "revision": {
-          "type": "string"
-        },
-        "message": {
-          "type": "string"
-        },
-        "branch": {
-          "type": "string"
-        },
-        "threads": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/review_thread"
-          }
         }
       }
     },

@@ -7,7 +7,10 @@ use std::{
     process::Command,
 };
 
-use vis_contract::files::{FileStatus, FileSuggestion};
+use vis_contract::{
+    files::{FileStatus, FileSuggestion},
+    sessions::ReviewScope::{Head, Staged, Unstaged},
+};
 use vis_gateway_core::ports::Random;
 
 use super::file_badges;
@@ -165,4 +168,97 @@ fn linked_worktree_shows_its_own_changes() {
     fs::write(worktree.join("file.txt"), "new\n").unwrap();
     assert_eq!(file_status(&worktree), FileStatus::Modified);
     assert_eq!(file_status(&repo.0), FileStatus::Clean);
+}
+
+#[test]
+fn separate_index_worktree_and_shell_changes_under_the_session_root() {
+    let repo = Repo::new();
+    let root = repo.0.join("project");
+    fs::create_dir(&root).unwrap();
+    repo.write("outside", "old\n");
+    repo.write("project/.gitignore", "*.log\n");
+    repo.write("project/a b", "original\n");
+    repo.commit();
+    repo.write("outside", "private\n");
+    repo.write("project/a b", "index\n");
+    repo.git(&["add", "--all"]);
+    repo.write("project/a b", "working\n");
+    repo.write("project/test.log", "ignored\n");
+    repo.write("another", "private\n");
+    assert!(
+        Command::new("/bin/sh")
+            .current_dir(&root)
+            .args(["-c", "echo shell > new"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let index = fs::read(repo.0.join(".git/index")).unwrap();
+    let staged = super::snapshot(&root, Staged, false).unwrap();
+    assert_eq!(staged.files.len(), 1);
+    assert_eq!(staged.files[0].path, "a b");
+    assert!(staged.files[0].diff.contains("-original\n+index"));
+    let unstaged = super::snapshot(&root, Unstaged, false).unwrap();
+    assert_eq!(unstaged.files.len(), 2);
+    assert!(unstaged.files[0].diff.contains("-index\n+working"));
+    assert_eq!(unstaged.files[1].path, "new");
+    assert!(unstaged.files[1].diff.contains("+shell"));
+    let all = super::snapshot(&root, Head, false).unwrap();
+    assert_eq!(all.files.len(), 2);
+    assert_eq!((all.files[0].added, all.files[0].removed), (1, 1));
+    assert!(all.files[0].diff.contains("-original\n+working"));
+    assert_eq!(all, super::snapshot(&root, Head, false).unwrap());
+    assert_eq!(index, fs::read(repo.0.join(".git/index")).unwrap());
+}
+
+#[test]
+fn initial_repository_includes_new_files_without_following_links() {
+    let repo = Repo::new();
+    repo.write("added", "staged\n");
+    repo.git(&["add", "added"]);
+    repo.write("added", "new\ncontents");
+    repo.write("binary", "a\0b");
+    symlink("added", repo.0.join("link")).unwrap();
+    let staged = super::snapshot(&repo.0, Staged, false).unwrap();
+    assert_eq!(staged.files.len(), 1);
+    assert!(staged.files[0].diff.contains("+staged"));
+    let all = super::snapshot(&repo.0, Head, false).unwrap();
+    assert_eq!(all.files.len(), 3);
+    assert_eq!(all.files[0].added, 2);
+    assert!(all.files[0].diff.contains("+contents\n\\ No newline"));
+    for file in &all.files[1..] {
+        assert!(file.preview_note.is_some());
+        assert!(!file.diff.contains("contents"));
+    }
+}
+
+#[test]
+fn full_context_and_binary_diffs_keep_their_own_paths() {
+    let repo = Repo::new();
+    repo.write("a", "a\0b");
+    repo.write("b", "first\n2\n3\n4\n5\n6\n7\n");
+    repo.commit();
+    repo.write("a", "a\0c");
+    repo.write("b", "first\n2\n3\n4\n5\n6\nlast\n");
+    let small = super::snapshot(&repo.0, Head, false).unwrap();
+    let full = super::snapshot(&repo.0, Head, true).unwrap();
+    assert_eq!(full.files.len(), 2);
+    assert!(full.files[0].preview_note.is_some());
+    assert!(!small.files[1].diff.contains("\n first\n"));
+    assert!(full.files[1].diff.contains("\n first\n"));
+    assert!(full.files[1].diff.contains("+last"));
+}
+
+#[test]
+fn an_oversized_untracked_file_does_not_hide_other_changes() {
+    let repo = Repo::new();
+    fs::File::create(repo.0.join("large.bin"))
+        .unwrap()
+        .set_len(10 * 1024 * 1024)
+        .unwrap();
+    repo.write("note", "hello");
+    let all = super::snapshot(&repo.0, Head, false).unwrap();
+    assert_eq!(all.files.len(), 2);
+    assert!(all.files[0].preview_note.is_some());
+    assert!(all.files[1].diff.contains("+hello"));
 }

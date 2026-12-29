@@ -8,10 +8,10 @@ use crate::{
         Audio, Inference, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel, SpeechSession,
         SpeechWork, VoiceClip,
     },
+    rules::Shape,
     services::ApiFuture,
-    views::{Exact, Sent, fields},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::json;
 use std::task::Poll;
 use vis_codec::sse;
@@ -19,7 +19,7 @@ use vis_contract::{
     nullable::Nullable,
     voice::{
         Forgotten, ImportedVoice, SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus,
-        SpeechVoices, SynthesisEngine, VoiceEdit, VoiceEngine, VoiceModel,
+        SpeechText, SpeechVoices, SynthesisEngine, VoiceEdit, VoiceEngine, VoiceModel,
     },
 };
 
@@ -375,42 +375,9 @@ fn audio_response(audio: Audio) -> Response {
     response
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct SpeechBody {
-    text: Sent<String>,
-    voice: Sent<String>,
-    seed: Sent<u32>,
-    language: Sent<String>,
-}
-
 /// The checked text to speak, for `engine`.
-fn speech_work(engine: String, body: SpeechBody) -> Result<SpeechWork, ApiError> {
-    let text = body.text.value().map(String::as_str).and_then(keyword);
-    let text = text.ok_or_else(|| invalid("body must be JSON with a non-empty \"text\""))?;
-    let seed = match body.seed {
-        Sent::Absent | Sent::Null => None,
-        Sent::Value(seed) if seed <= i32::MAX.unsigned_abs() => Some(seed),
-        Sent::Value(_) | Sent::Wrong => {
-            return Err(invalid("\"seed\" must be an integer from 0 to 2147483647"));
-        }
-    };
-    let language = match body.language {
-        Sent::Absent | Sent::Null => None,
-        Sent::Value(tag) if tag == "auto" => None,
-        Sent::Value(tag) if super::voice::speech_tag(&tag) => Some(tag),
-        Sent::Value(_) => {
-            return Err(invalid(
-                "\"language\" must be a lowercase BCP 47 tag such as pl or pt-br, or auto",
-            ));
-        }
-        Sent::Wrong => return Err(invalid("\"language\" must be a string")),
-    };
-    let voice = match body.voice {
-        Sent::Absent | Sent::Null => None,
-        Sent::Value(voice) => keyword(&voice).map(str::to_owned),
-        Sent::Wrong => return Err(invalid("\"voice\" must be a string")),
-    };
+fn speech_work(engine: String, body: SpeechText) -> Result<SpeechWork, ApiError> {
+    let text = keyword(&body.text).ok_or_else(|| invalid("text must not be blank."))?;
     if text.encode_utf16().count() > TEXT_LIMIT {
         return Err(ApiError::new(
             413,
@@ -420,10 +387,10 @@ fn speech_work(engine: String, body: SpeechBody) -> Result<SpeechWork, ApiError>
     }
     Ok(SpeechWork {
         engine,
-        voice,
+        voice: body.voice.as_deref().and_then(keyword).map(str::to_owned),
         text: text.to_owned(),
-        seed,
-        language,
+        seed: body.seed.and_then(|seed| u32::try_from(seed).ok()),
+        language: body.language.filter(|tag| tag != "auto"),
     })
 }
 
@@ -466,7 +433,7 @@ pub(super) fn submit<'a>(
                 .map_err(|e| ApiError::new(400, "transcription-failed", e.message()))?
             }
             SpeechDirection::Synthesize => {
-                let work = speech_work(engine.id, fields(req.body_json().await?))?;
+                let work = speech_work(engine.id, req.checked(Shape::SpeechText).await?)?;
                 check_model(port, query).await?;
                 let failure = |e: ApiError| {
                     if e.status == 400 {
@@ -666,15 +633,10 @@ fn voice<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         let id = path_id(p, Param::VoiceId);
         let missing = || ApiError::new(404, "voice-not-found", "no imported voice with that id");
         if req.method == "PATCH" {
-            let changes = serde_json::from_value(req.body_json().await?)
-                .map(|Exact(changes)| changes)
-                .ok()
-                .filter(|changes| *changes != VoiceEdit::default())
-                .ok_or_else(|| {
-                    invalid(
-                        "body must be a JSON object with string \"name\", \"language\" or \"text\"",
-                    )
-                })?;
+            let changes: VoiceEdit = req.body().await?;
+            if changes == VoiceEdit::default() {
+                return Err(invalid("Give name, language or text."));
+            }
             if !engine.voice_import {
                 return Err(cannot_import(&engine, "does not keep voices of its own"));
             }

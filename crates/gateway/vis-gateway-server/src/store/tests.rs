@@ -870,20 +870,14 @@ async fn m1_schema_answers_and_store_writes() {
         &g,
         "POST",
         "/v1/spaces",
-        json!({"project_id":pid,"name":"Shelf"}),
+        json!({"name":"Shelf"}),
         201,
         Some("space"),
     )
     .await;
     let gid = group["id"].as_str().unwrap();
     let path = "/v1/sessions?include=resume,model";
-    for id in [
-        json!(true),
-        json!(" "),
-        json!("alt/guest"),
-        json!("1guest"),
-        json!("a".repeat(41)),
-    ] {
+    for id in [" ", "alt/guest", "1guest", &"a".repeat(41)] {
         let error = call(
             &g,
             "POST",
@@ -898,7 +892,7 @@ async fn m1_schema_answers_and_store_writes() {
             json!({
                 "type": "invalid-runtime",
                 "is_public": true,
-                "message": format!("Invalid runtime ID: {}. Use 1 to 40 lowercase letters, digits or hyphens. Start with a letter.", id)
+                "message": format!("Invalid runtime ID: {id:?}. Use 1 to 40 lowercase letters, digits or hyphens. Start with a letter.")
             })
         );
     }
@@ -911,7 +905,7 @@ async fn m1_schema_answers_and_store_writes() {
         Some("error_response"),
     )
     .await;
-    assert_eq!(secret["error"]["type"], "invalid-runtime");
+    assert_eq!(secret["error"]["message"], "runtime_id must be a string.");
     assert!(!secret.to_string().contains("not-for-display"));
     let input = json!({"root":"/project","project_id":pid,"space_ids":[gid],"title":"First",
         "idempotency_key":"m1-test-key","runtime_id":"alt-guest7"});
@@ -1336,7 +1330,7 @@ async fn m1_schema_answers_and_store_writes() {
         &g,
         "POST",
         "/v1/spaces",
-        json!({"project_id":pid,"name":"Delete this group"}),
+        json!({"name":"Delete this group"}),
         201,
         Some("space"),
     )
@@ -1460,7 +1454,7 @@ async fn session_create_rejects_bad_manifests_before_writing_and_attaches_valid_
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     let sid = body["id"].as_str().unwrap();
     let attached = g.services().client_extensions.declarations(sid);
-    assert_eq!(attached[..], valid["extensions"].as_array().unwrap()[..]);
+    assert_eq!(json!(attached), valid["extensions"]);
     assert_eq!(events.calls.load(Ordering::SeqCst), 1);
     drop(g);
     drop(store);
@@ -2839,7 +2833,7 @@ async fn settings_preserve_scope_lineage_and_session_sources() {
         Some("error_response"),
     )
     .await;
-    assert_eq!(bad["error"]["type"], "config/unknown-source");
+    assert_eq!(bad["error"]["type"], "invalid-request");
     assert_eq!(
         store
             .settings_read(SettingOwner::Session(isolated_id.into()))

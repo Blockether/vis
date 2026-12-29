@@ -24,11 +24,14 @@ struct Printer {
     /// The module and the name of each type.
     names: BTreeMap<At, (String, String)>,
     floats: BTreeSet<At>,
+    requests: BTreeSet<At>,
+    /// The type that the printer writes now is a part of a request.
+    is_request: bool,
     out: String,
 }
 
 /// The file name and the source of each module.
-pub(super) fn print(items: &[Item]) -> Vec<(String, String)> {
+pub(super) fn print(items: &[Item], requests: BTreeSet<At>) -> Vec<(String, String)> {
     let mut modules: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
     for item in items {
         modules.entry(&item.module).or_default().push(item);
@@ -39,6 +42,8 @@ pub(super) fn print(items: &[Item]) -> Vec<(String, String)> {
     let mut printer = Printer {
         names: names.collect(),
         floats: floats(items),
+        requests: of_requests(items, requests),
+        is_request: false,
         out: String::new(),
     };
     modules
@@ -48,6 +53,29 @@ pub(super) fn print(items: &[Item]) -> Vec<(String, String)> {
             (format!("{module}_gen.rs"), printer.module(&items))
         })
         .collect()
+}
+
+/// The bodies of the requests and each type that only they have.
+fn of_requests(items: &[Item], bodies: BTreeSet<At>) -> BTreeSet<At> {
+    let from = |starts: BTreeSet<At>| {
+        let mut found = starts;
+        loop {
+            let known = found.len();
+            for item in items {
+                if found.contains(&item.place) {
+                    found.extend(item.named().cloned());
+                }
+            }
+            if found.len() == known {
+                return found;
+            }
+        }
+    };
+    let sent = from(bodies.clone());
+    let others = items.iter().map(|item| &item.place);
+    let others = from(others.filter(|at| !sent.contains(at)).cloned().collect());
+    let only = sent.into_iter().filter(|at| !others.contains(at));
+    only.chain(bodies).collect()
 }
 
 impl Printer {
@@ -103,6 +131,12 @@ impl Printer {
             more.push("Default");
         }
         self.derive(item, &more, &["serde::Serialize", "serde::Deserialize"]);
+        // A client gets to know that it misspelt a field. An answer can have fields of a newer
+        // gateway.
+        self.is_request = self.requests.contains(&item.place);
+        if !is_open && self.is_request {
+            self.line("#[serde(deny_unknown_fields)]");
+        }
         let flags = fields
             .iter()
             .filter(|field| field.is_required && !field.is_nullable && field.kind == Kind::Bool);
@@ -122,8 +156,22 @@ impl Printer {
         for field in fields {
             self.field(&item.module, field, "    ", "pub ");
         }
+        self.is_request = false;
         self.line("}");
         self.constructor(&item.name, &item.module, fields);
+        if fields.iter().any(|field| field.is_secret) {
+            self.quiet_debug(&item.name);
+        }
+    }
+
+    /// A `Debug` that shows no value, for a type with a secret.
+    fn quiet_debug(&mut self, name: &str) {
+        self.line(&format!("\nimpl std::fmt::Debug for {name} {{"));
+        self.line("    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {");
+        self.line(&format!(
+            "        f.debug_struct({name:?}).finish_non_exhaustive()"
+        ));
+        self.line("    }\n}");
     }
 
     /// `new` takes the required fields.
@@ -219,7 +267,8 @@ impl Printer {
             self.variant_struct(item, variant);
         }
         self.tag_words(name, variants);
-        self.fields_of_all(item, tag, fields);
+        let is_closed = variants.iter().all(|variant| !variant.is_open);
+        self.fields_of_all(item, tag, fields, is_closed);
         self.read_variants(name, tag, variants, fields);
     }
 
@@ -268,10 +317,13 @@ impl Printer {
     }
 
     /// The struct that takes the fields in any order, before the word is known.
-    fn fields_of_all(&mut self, item: &Item, tag: &str, fields: &[Joined]) {
+    fn fields_of_all(&mut self, item: &Item, tag: &str, fields: &[Joined], is_closed: bool) {
         let Item { name, module, .. } = item;
         self.line(&format!("\n/// The fields of each `{name}`."));
         self.line("#[derive(serde::Deserialize)]");
+        if is_closed && self.requests.contains(&item.place) {
+            self.line("#[serde(deny_unknown_fields)]");
+        }
         self.line(&format!("struct {name}Fields {{"));
         self.line(&format!("    {}: {name}Word,", raw(tag)));
         for Joined { field, is_mixed } in fields {
@@ -411,8 +463,11 @@ impl Printer {
 
     fn derive(&mut self, item: &Item, more: &[&str], serde: &[&str]) {
         let is_exact = !self.floats.contains(&item.place);
+        let is_quiet = matches!(&item.form, Form::Structure { fields, .. }
+            if fields.iter().any(|field| field.is_secret));
         let has = |name: &&&str| match **name {
-            "Clone" | "Debug" | "PartialEq" => true,
+            "Clone" | "PartialEq" => true,
+            "Debug" => !is_quiet,
             "Eq" => is_exact,
             name => more.contains(&name),
         };
@@ -426,6 +481,11 @@ impl Printer {
         self.limits(indent, &field.bounds);
         self.rename(field, indent);
         match (field.is_required, field.is_nullable) {
+            (true, true) if self.is_request => {
+                self.line(&format!(
+                    "{indent}#[serde(deserialize_with = \"crate::open::required\")]"
+                ));
+            }
             (true, _) => {}
             (false, false) => self.line(&format!(
                 "{indent}#[serde(skip_serializing_if = \"Option::is_none\")]"

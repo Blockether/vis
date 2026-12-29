@@ -1,10 +1,11 @@
 use super::*;
 use std::time::Duration;
 use tokio::{net::TcpListener, task::JoinHandle};
+use vis_contract::provider::SignInConfirm;
 use vis_contract::provider::{
     CallbackMode, SignInAnswer, SignInFlow, SignInKind, SignInPurpose, SignInStatus,
 };
-use vis_gateway_core::services::{SignInConfirm, SignInStep};
+use vis_gateway_core::services::SignInStep;
 use vis_llm_providers::{
     alibaba_console::{
         Site,
@@ -99,18 +100,11 @@ impl Routes {
         self.flows.lock().retain(|_, flow| flow.owner != id);
     }
     /// Finish, poll or cancel a flow. To cancel an unknown flow is no error.
-    pub(super) async fn step(
-        &self,
-        flow_id: Option<&str>,
-        step: SignInStep,
-    ) -> Result<SignInAnswer, ApiError> {
+    pub(super) async fn step(&self, id: &str, step: SignInStep) -> Result<SignInAnswer, ApiError> {
         if let SignInStep::Cancel = step {
-            if let Some(id) = flow_id {
-                self.flows.lock().remove(id);
-            }
+            self.flows.lock().remove(id);
             return Ok(SignInAnswer::new(SignInStatus::Cancelled));
         }
-        let id = flow_id.ok_or_else(flow_error)?;
         let SignInStep::Complete { input, confirm } = step else {
             return self.poll(id);
         };
@@ -136,17 +130,21 @@ impl Routes {
     /// of another provider or account is unknown there.
     pub(super) async fn account_flow(
         &self,
-        flow_id: Option<&str>,
+        flow_id: &str,
         step: SignInStep,
         id: &str,
         account: &str,
     ) -> Result<SignInAnswer, ApiError> {
-        let mine = flow_id.filter(|flow| {
+        let is_mine = {
             let flows = self.flows.lock();
-            let flow = flows.get(*flow);
+            let flow = flows.get(flow_id);
             flow.is_some_and(|f| f.owner == id && f.account.as_deref() == Some(account))
-        });
-        self.step(mine, step).await
+        };
+        match step {
+            step if is_mine => self.step(flow_id, step).await,
+            SignInStep::Cancel => Ok(SignInAnswer::new(SignInStatus::Cancelled)),
+            SignInStep::Poll | SignInStep::Complete { .. } => Err(flow_error()),
+        }
     }
     /// Start a sign-in of one account of `id`; `None` is the primary.
     pub(super) async fn start_account(

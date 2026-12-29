@@ -127,9 +127,11 @@ fn lifecycle_handler_answers_match_their_contracts() {
             .unwrap();
         assert!(handler_for(route).is_some());
         let path = route.path.replace(":cid", "gone");
-        let response = ready(gateway.handle(
-            call(route.method.as_str(), &path).with_body(br#"{"kind":"tui-client"}"#.to_vec()),
-        ));
+        let mut request = call(route.method.as_str(), &path);
+        if pattern == "/v1/clients" {
+            request = request.with_body(br#"{"kind":"tui-client"}"#.to_vec());
+        }
+        let response = ready(gateway.handle(request));
         assert_eq!(response.status, 200, "{} {path}", route.method.as_str());
         validate(route.response_schema.unwrap(), &data(&response), &registry);
     }
@@ -429,7 +431,9 @@ fn auth_and_cors_run_in_order() {
         200
     );
     // A public redemption reaches the handler even before it has a launch code.
-    let response = ready(gateway.handle(Request::new("POST", "/v1/web/launches/redeem")));
+    let response = ready(gateway.handle(
+        Request::new("POST", "/v1/web/launches/redeem").with_body(br#"{"code":"none"}"#.to_vec()),
+    ));
     assert_eq!(response.status, 404);
     assert_eq!(data(&response)["error"]["type"], "launch-not-found");
     for request in [
@@ -860,7 +864,11 @@ fn settings_batch_is_atomic_and_uses_a_checked_revision() {
     assert_eq!(code, 409, "{error}");
     let (_, status) = send("GET", "/healthz", Value::Null);
     assert_eq!(status["machine_name"], "Fixture");
-    let (code, inherited) = send("POST", "/v1/settings?id=sounds&action=inherit", Value::Null);
+    let (code, inherited) = send(
+        "POST",
+        "/v1/settings",
+        json!({"id":"sounds", "action":"inherit"}),
+    );
     assert_eq!(code, 200, "{inherited}");
     assert_eq!(inherited["enabled"], false);
     assert_eq!(inherited["is_override"], false);
@@ -1083,23 +1091,41 @@ fn sdk_state_reads_only_the_bodies_of_the_schema() {
         let answer = send(method, path, Some(body));
         assert_eq!(data(&answer), json!({"value":told}));
     }
-    for (method, path, body) in [
-        ("PUT", set, json!({})),
-        ("PUT", set, json!({"value":1,"other":2})),
-        ("PUT", set, json!([1])),
-        ("POST", clear, json!({"key":"k"})),
-        ("POST", update, json!({"values":[]})),
-        ("POST", pop, json!({"key":""})),
-        ("POST", pop, json!({"key":1})),
-        ("POST", pop, json!(["k", null])),
+    let object = "The body must be a JSON object.";
+    for (method, path, body, fault) in [
+        ("PUT", set, json!({}), "value is missing."),
+        (
+            "PUT",
+            set,
+            json!({"value":1,"other":2}),
+            "other is not a known field.",
+        ),
+        ("PUT", set, json!([1]), object),
+        (
+            "POST",
+            clear,
+            json!({"key":"k"}),
+            "key is not a known field.",
+        ),
+        (
+            "POST",
+            update,
+            json!({"values":[]}),
+            "values must be an object.",
+        ),
+        (
+            "POST",
+            pop,
+            json!({"key":""}),
+            "key must be a non-empty string",
+        ),
+        ("POST", pop, json!({"key":1}), "key must be a string."),
+        ("POST", pop, json!(["k", null]), object),
     ] {
         let answer = send(method, path, Some(body));
         assert_eq!(answer.status, 400);
         let error = data(&answer);
-        assert_eq!(
-            error["error"]["message"],
-            "Check the SDK request arguments."
-        );
+        assert_eq!(error["error"]["message"], fault);
     }
 }
 

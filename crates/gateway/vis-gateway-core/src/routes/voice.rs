@@ -7,14 +7,12 @@ use super::{
 use crate::{
     ApiError, Gateway, Header, Method, Param, Params, Request, Response,
     ports::{LiveReadiness, remote_engine},
+    rules::Shape,
     services::{ApiFuture, LiveKind, LiveStart, LiveTalk, VoiceTicket},
-    views::Sent,
 };
-use serde::Deserialize;
-use serde_json::Value;
 use vis_contract::{
     routes::match_path,
-    voice::{DictationStart, VoiceLiveClosed},
+    voice::{DictationStart, SpeechPrivacy, VoiceLiveClosed, VoiceStart},
 };
 
 pub(crate) const MEDIA_PATH: &str = "/v1/sessions/:sid/voice/live/:vid/media";
@@ -129,93 +127,31 @@ fn dictation<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'
     })
 }
 
-/// The fields of a start. `None` for a body that is not one.
-fn start_body(body: Value) -> Result<Option<StartBody>, ApiError> {
-    let Value::Object(fields) = body else {
-        return Ok(None);
-    };
-    let mut normalized = serde_json::Map::new();
-    for (key, value) in fields {
-        // The source converts these typed wire keys to engine keywords first.
-        let key = key.replace('-', "_");
-        if normalized.insert(key.clone(), value).is_some() {
-            return Err(ApiError::new(
-                500,
-                "engine-error",
-                format!("Ambiguous wire key :{}", key.replace('_', "-")),
-            ));
-        }
-    }
-    let form = StartBody::deserialize(Value::Object(normalized)).ok();
-    Ok(form.filter(StartBody::is_valid))
-}
-
-/// `auto` or a lowercase language tag with an optional region: `contract/schema/voice.json` start.language.
-pub(crate) fn speech_tag(tag: &str) -> bool {
-    let lower = |part: &str, len: std::ops::RangeInclusive<usize>| {
-        len.contains(&part.len()) && part.bytes().all(|b| b.is_ascii_lowercase())
-    };
-    match tag.split_once('-') {
-        _ if tag == "auto" => true,
-        Some((language, region)) => lower(language, 2..=3) && lower(region, 2..=4),
-        None => lower(tag, 2..=3),
-    }
-}
-
-/// The body of a live start. Null is not a value of an optional field.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StartBody {
-    schema: f64,
-    client_id: String,
-    language: String,
-    privacy: String,
-    muted: bool,
-    #[serde(default)]
-    voice_id: Sent<String>,
-    #[serde(default)]
-    asr_engine: Sent<String>,
-    #[serde(default)]
-    tts_engine: Sent<String>,
-}
-
-impl StartBody {
-    fn is_valid(&self) -> bool {
-        let is_short = |text: &Sent<String>| {
-            let length = text.value().map(|text| text.chars().count());
-            text.is_absent() || length.is_some_and(|length| (1..=128).contains(&length))
-        };
-        let is_remote = |engine: &Sent<String>| engine.value().is_some_and(|e| remote_engine(e));
-        let is_private = match self.privacy.as_str() {
-            "provider_speech" => true,
-            "local_speech" => !is_remote(&self.asr_engine) && !is_remote(&self.tts_engine),
-            _ => false,
-        };
-        is_private
-            && self.schema == 1.0
-            && valid_uuid(&self.client_id)
-            && speech_tag(&self.language)
-            && is_short(&self.voice_id)
-            && is_short(&self.asr_engine)
-            && is_short(&self.tts_engine)
+/// True when the audio goes only where the person allows it.
+fn is_private(form: &VoiceStart) -> bool {
+    let is_remote = |engine: &Option<String>| engine.as_deref().is_some_and(remote_engine);
+    match form.privacy {
+        SpeechPrivacy::ProviderSpeech => true,
+        SpeechPrivacy::LocalSpeech => !is_remote(&form.asr_engine) && !is_remote(&form.tts_engine),
     }
 }
 
 fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let session = speech::check_session(g, &path_id(p, Param::Sid), true).await?;
-        let form = start_body(req.body_json().await?)?;
+        let form: VoiceStart = req.checked(Shape::VoiceStart).await?;
         let readiness = readiness(g).await;
         let refusal = |status, kind| {
             ApiError::new(status, kind, "Live voice is not available for this request")
         };
-        let Some(form) = form else {
-            return Err(refusal(400, "invalid_request"));
-        };
-        let Some(host) = g.services().voice_media.as_deref().filter(|_| {
-            let asr = form.asr_engine.value().map(String::as_str);
-            readiness.admits(asr, form.tts_engine.value().map(String::as_str))
-        }) else {
+        if !is_private(&form) {
+            return Err(refusal(400, "invalid-request"));
+        }
+        let Some(host) =
+            g.services().voice_media.as_deref().filter(|_| {
+                readiness.admits(form.asr_engine.as_deref(), form.tts_engine.as_deref())
+            })
+        else {
             return Err(refusal(425, "engines_not_ready"));
         };
         let started = host
@@ -225,8 +161,8 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                     client_id: form.client_id,
                     language: form.language,
                     is_muted: form.muted,
-                    asr_engine: form.asr_engine.into_value(),
-                    tts_engine: form.tts_engine.into_value(),
+                    asr_engine: form.asr_engine,
+                    tts_engine: form.tts_engine,
                 }),
                 origin: req.headers.get(Header::Origin).map(str::to_owned),
                 readiness,

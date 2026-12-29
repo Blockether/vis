@@ -199,16 +199,22 @@ While a turn runs, the queue icon in the running line opens the queue.
 | Edit it | Select its text. |
 | Remove it | Bin |
 
+### Send queued messages together
+
+Each queued message shows the number of the turn that it will run in, such as **T2**. The numbers go on from the running turn and change when the queue changes.
+
+The first message is the next turn. To send more messages with it, pull the line under it down by its handle. All messages under one number start together when the running turn ends. The others run after that turn, one by one. You can also drag one message to just above the line. On a keyboard, select the line and press **↑** or **↓**.
+
+To make a message wait for its own turn again, move the line up. Commands starting with `/` or `!` always run in their own turns.
+
 ### Send a queued message now
 
-Open the queue. Select **Steer** on a single message. With more messages, pull the line **Pull down to steer**. The messages above the line go into the running turn at its next step. The messages below it wait for the end of the turn. You can also drag one message over the line. On a keyboard, select the line and press **↑** or **↓**, or press **C-x q s** for the whole queue.
+To add a message to the running turn, select **Steer** on a single queued message, or press **C-x q s** for the whole queue. The message shows **Next step** until the turn reads it. Select **Next step** to make it wait again. If the running turn ends first, these messages start the next turn together.
 
 To skip the queue with a new message, hold the send button on a phone or press **Ctrl+Enter** or
 **⌘Enter** on a keyboard.
 
-To make a message wait again, move the line up before the next step. On a single message, select **Next step**. The running turn reads the messages and images above the line in queue order at its next step. Vis shows them under **You**, with **(from queue)** and the time that they reached the turn at the right. The message has a light tint. Images survive app reloads.
-
-If the running turn ends first, sent messages start their own turns before the remaining queue. Commands starting with `/` or `!` stay queued for separate turns.
+Vis shows messages that joined a turn under **You**, with **(from queue)** and the time that they reached the turn at the right. The message has a light tint. Images survive app reloads.
 
 ### Cancel a turn
 

@@ -7,18 +7,16 @@ use super::{
 };
 use crate::{
     ApiError, Gateway, Header, Method, Param, Params, QueryKey, Request, Response,
-    extensions::{Channel, Keybinding, client},
+    extensions::{Channel, client},
+    rules::Shape,
     services::ApiFuture,
     store::SessionFacts,
-    views::{Sent, fields},
 };
-use serde::Deserialize;
 use serde_json::Value;
 use vis_contract::{
-    extensions::ExtensionReload,
-    foreign,
+    extensions::{AppLaunch, ExtensionReload, KeybindingRun},
     sessions::{AppLaunched, AppLauncher, AppLaunchers},
-    settings::SettingScope,
+    settings::{SettingScope, SettingsTarget},
 };
 
 pub(super) const ROUTES: Area = &[
@@ -105,25 +103,16 @@ fn app_launchers<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture
     })
 }
 
-/// The app to open.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Launch {
-    extension: Sent<String>,
-    key: Sent<String>,
-}
-
 fn launch_app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let facts = session(g, p).await?;
         let sid = &facts.session.id;
-        let Launch { extension, key } = fields(r.body_json().await?);
-        let key = key.into_value();
+        let AppLaunch { extension, key } = r.body().await?;
         let app = launchers(g, &facts)
             .await?
             .into_iter()
-            .find(|app| Some(&app.extension) == extension.value() && Some(&app.key) == key.as_ref())
-            .ok_or_else(|| not_found("app", key.as_deref().unwrap_or_default()))?;
+            .find(|app| app.extension == extension && app.key == key)
+            .ok_or_else(|| not_found("app", &key))?;
         g.views().restore_session_apps(g, sid).await?;
         let old = g.views().launched_app(sid, &app);
         if let Some((id, true)) = &old {
@@ -205,11 +194,11 @@ fn client_api<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a
                             format!("Application result exceeds {} bytes", client::RESULT_LIMIT),
                         ));
                     }
-                    let body = r.body_json().await?;
+                    let body = r.checked(Shape::ClientCallResult).await?;
                     lease(g, r)?;
                     registry.result(sid, owner, &id, body)?;
                 } else {
-                    let body = r.body_json().await?;
+                    let body = r.checked(Shape::ActivityPresentation).await?;
                     lease(g, r)?;
                     registry.activity(sid, owner, &id, body)?;
                 }
@@ -231,24 +220,15 @@ pub(super) fn slash_channel(r: &Request) -> Result<Channel, ApiError> {
     }
 }
 
-/// What a reload names. Another scope has no meaning here.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ReloadBody {
-    scope: Sent<SettingScope>,
-    target_id: Sent<String>,
-}
-
 fn keybindings<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let facts = session(g, p).await?;
         let host = &g.services().extensions;
-        let binding = Keybinding::deserialize(r.body_json().await?)
-            .ok()
-            .filter(Keybinding::is_valid)
-            .ok_or_else(|| {
-                ApiError::new(400, "invalid-request", "Supply a valid keybinding run")
-            })?;
+        let binding: KeybindingRun = r.body().await?;
+        if !crate::extensions::is_run_key(&binding) {
+            let message = "Supply a valid keybinding run";
+            return Err(ApiError::new(400, "invalid-request", message));
+        }
         host.keybinding(&facts, &binding)
             .await?
             .map(|result| Response::json(200, &result))
@@ -262,24 +242,24 @@ fn keybindings<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'
 
 fn reload<'a>(g: &'a Gateway, r: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let b = r.body_json().await?;
+        let SettingsTarget { scope, target_id } = r.body().await?;
         let invalid = || {
             ApiError::new(400, "invalid-setting", "Supply a valid settings target")
                 .extra("id", Value::Null)
                 .extra("field_errors", Value::Null)
         };
-        let ReloadBody { scope, target_id } = foreign::view(&b);
-        let is_valid = match scope.into_value().ok_or_else(invalid)? {
-            SettingScope::Global => target_id.is_absent(),
+        let target_id = target_id.as_deref();
+        let is_valid = match scope {
+            SettingScope::Global => target_id.is_none(),
             SettingScope::Project | SettingScope::Session => {
-                target_id.value().is_some_and(|id| !id.is_empty())
+                target_id.is_some_and(|id| !id.is_empty())
             }
             SettingScope::Group => false,
         };
         if !is_valid {
             return Err(invalid());
         }
-        let t = settings::request_target(g, r, &b).await?;
+        let t = settings::request_target(g, r, Some(scope), target_id).await?;
         let target = if t.scope == SettingScope::Session {
             crate::extensions::ReloadTarget::Session(t.id.ok_or_else(invalid)?)
         } else {

@@ -5,18 +5,19 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     agents::Agent,
     provider::{
-        ModelsCatalog, ProviderLimits, ProviderPresets, ProviderStatus, ResetOutcome, ResetResult,
-        RouterFleet, RouterProvider, SignInAnswer, SignInFlow, SignInKind, SignInPurpose,
-        SignInStatus,
+        ModelsCatalog, ProviderAdd, ProviderApiStyle, ProviderLimits, ProviderPresets,
+        ProviderStatus, ResetOutcome, ResetResult, RouterFleet, RouterProvider, SignInAnswer,
+        SignInConfirm, SignInFlow, SignInKind, SignInPurpose, SignInStatus,
     },
     sessions::ModelPref,
+    settings::{RouterEdit, RouterRole, ThinkingSetting},
 };
 use vis_gateway_core::{
     Body, Config, Gateway, Header, Ports, Request, Response,
     ports::Readiness,
     services::{
-        ApiFuture, NewProvider, Probe, ProviderAnswer, ProviderOp, ProviderRoutes, ProviderTarget,
-        Routing, Services, SignInConfirm, SignInStep, ThinkingEdit, ThinkingSetting,
+        ApiFuture, Probe, ProviderAnswer, ProviderOp, ProviderRoutes, ProviderTarget, Routing,
+        Services, SignInStep,
     },
     store::{
         ModelPin, NewSession, SessionCreation, SessionFacts, SessionRecord, SettingOwner, Settings,
@@ -212,7 +213,10 @@ fn gateway() -> (Gateway, Arc<Host>) {
 }
 
 fn request(method: &str, path: &str, body: Value) -> Request {
-    let mut request = Request::new(method, path).with_body(body.to_string().into_bytes());
+    let mut request = Request::new(method, path);
+    if !body.is_null() {
+        request = request.with_body(body.to_string().into_bytes());
+    }
     request.headers.insert(Header::Protocol, "26");
     request
 }
@@ -246,7 +250,7 @@ fn fleet_routes_dispatch_and_write_contract_values() {
         (
             "POST",
             "/v1/providers",
-            json!({"id":" p ","base_url":"http://localhost/","api_key":"ignored","api_style":"anthropic","models":["a/b"]}),
+            json!({"id":" p ","base_url":" http://localhost/ ","api_style":"anthropic","models":["a/b"]}),
             "router_fleet",
         ),
         ("DELETE", "/v1/providers/p", Value::Null, "router_fleet"),
@@ -258,8 +262,8 @@ fn fleet_routes_dispatch_and_write_contract_values() {
         ),
         (
             "POST",
-            "/v1/providers/p/auth/complete?flow_id=f",
-            json!({"api_key":"sample"}),
+            "/v1/providers/p/auth/complete",
+            json!({"flow_id":"f","api_key":"sample"}),
             "provider_auth",
         ),
         (
@@ -328,22 +332,21 @@ fn fleet_routes_dispatch_and_write_contract_values() {
     }
     let calls = host.calls.lock();
     let ops: Vec<_> = calls.iter().map(|(op, _)| op).collect();
-    let provider = |models: &[&str]| {
-        ProviderOp::Add(NewProvider {
-            id: "p".into(),
-            base_url: Some("http://localhost".into()),
-            api_style: Some("anthropic".into()),
-            models: models.iter().map(|&id| id.into()).collect(),
-        })
+    let added = ProviderAdd {
+        id: "p".into(),
+        base_url: Some("http://localhost".into()),
+        api_style: Some(ProviderApiStyle::Anthropic),
+        models: Some(vec!["a/b".into()]),
     };
-    assert_eq!(*ops[1], provider(&["a/b"]));
+    assert_eq!(*ops[1], ProviderOp::Add(added));
     for call in [4, 13] {
         assert_eq!(*ops[call], complete(Some("sample"), None));
     }
-    let edit = ThinkingEdit {
+    let edit = RouterEdit {
+        role: RouterRole::Thinking,
         provider: "p".into(),
-        setting: ThinkingSetting::Level,
-        value: Some("high".into()),
+        setting: ThinkingSetting::ReasoningLevel,
+        value: Some("high".to_owned()).into(),
     };
     assert_eq!(*ops[12], ProviderOp::Select(edit));
     // Without a purpose the sign-in is the one of the provider; the console sign-in names it.
@@ -354,18 +357,17 @@ fn fleet_routes_dispatch_and_write_contract_values() {
     assert_eq!(*ops[15], ProviderOp::Logout(console));
     drop(calls);
 
-    // One wrong model id makes the whole list wrong. The host refuses an empty one.
-    for models in [json!([]), json!(["a", " "]), json!(["a b"]), json!([1])] {
-        let body = json!({"id":"p","base_url":" http://localhost/ ","api_style":"anthropic","models":models});
-        success(&g, request("POST", "/v1/providers", body), "router_fleet");
-        assert_eq!(
-            host.calls.lock().last().unwrap().0,
-            provider(&[]),
-            "{models}"
-        );
-    }
     let count = host.calls.lock().len();
     for (method, path, body) in [
+        (
+            "POST",
+            "/v1/providers",
+            json!({"id":"p","models":["a", " "]}),
+        ),
+        ("POST", "/v1/providers", json!({"id":"p","models":["a b"]})),
+        ("POST", "/v1/providers", json!({"id":"p","models":[1]})),
+        ("POST", "/v1/providers", json!({"id":"p","api_key":"k"})),
+        ("POST", "/v1/providers/p/auth/poll", json!({})),
         (
             "POST",
             "/v1/providers/p/auth/start",
@@ -386,7 +388,7 @@ fn fleet_routes_dispatch_and_write_contract_values() {
 
 fn step(step: SignInStep) -> ProviderOp {
     ProviderOp::AuthStep {
-        flow_id: Some("f".into()),
+        flow_id: "f".into(),
         step,
     }
 }

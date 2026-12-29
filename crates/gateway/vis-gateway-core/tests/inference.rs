@@ -397,7 +397,7 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
         &g,
         auth(body(request("POST", &start), &json!({"extra": true}))),
         400,
-        "invalid_request",
+        "invalid-request",
     );
     // The fields of a start without their names are not a start.
     refusal(
@@ -407,7 +407,7 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
             &json!([1, CLIENT, "en", "local_speech", true]),
         )),
         400,
-        "invalid_request",
+        "invalid-request",
     );
     // A provider engine needs the provider privacy, and the gateway must offer it.
     let mut provider = live_start();
@@ -416,7 +416,7 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
         &g,
         auth(body(request("POST", &start), &provider)),
         400,
-        "invalid_request",
+        "invalid-request",
     );
     provider["privacy"] = json!("provider_speech");
     assert_schema("voice", "start", &provider);
@@ -434,7 +434,7 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
             &g,
             auth(body(request("POST", &start), &wrong)),
             400,
-            "invalid_request",
+            "invalid-request",
         );
     }
     refusal(
@@ -443,21 +443,13 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
         425,
         "engines_not_ready",
     );
-    let mut engine_keys = live_start();
-    engine_keys.as_object_mut().unwrap().remove("client_id");
-    engine_keys["client-id"] = json!(CLIENT);
+    let mut misspelt = live_start();
+    misspelt["client-id"] = json!(CLIENT);
     refusal(
         &g,
-        auth(body(request("POST", &start), &engine_keys)),
-        425,
-        "engines_not_ready",
-    );
-    engine_keys["client_id"] = json!(CLIENT);
-    refusal(
-        &g,
-        auth(body(request("POST", &start), &engine_keys)),
-        500,
-        "engine-error",
+        auth(body(request("POST", &start), &misspelt)),
+        400,
+        "invalid-request",
     );
     let caps = check(&g, caps, 200, "voice_live_capabilities");
     assert_eq!(

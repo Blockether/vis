@@ -11,15 +11,16 @@ use crate::{
     store::{ModelPin, NewSession, SessionFacts, SettingOwner},
     turns::{Call, Operation, Query, Submission},
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use vis_contract::{
     foreign,
     prompt::{
-        PromptAudit, PromptAuditAccepted, PromptAuditAuditor, PromptAuditAuthor,
-        PromptAuditDecision, PromptAuditPart, PromptAuditSent, PromptAuditVariant,
-        PromptAuditVerdict, SessionPrompt,
+        PromptAcceptRequest, PromptAudit, PromptAuditAccepted, PromptAuditAuditor,
+        PromptAuditAuthor, PromptAuditDecision, PromptAuditPart, PromptAuditSent,
+        PromptAuditVariant, PromptAuditVerdict, PromptDecisionRequest, PromptResolveRequest,
+        PromptSendRequest, SessionPrompt,
     },
     sessions::SessionRole,
 };
@@ -113,32 +114,6 @@ impl Audit {
     }
 }
 
-/// The body of a decision or of its closing note. A value of another type counts as absent.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Asked {
-    #[serde(deserialize_with = "audit::text")]
-    variant: String,
-    #[serde(deserialize_with = "audit::text")]
-    key: String,
-    #[serde(deserialize_with = "audit::verdict")]
-    verdict: Option<PromptAuditVerdict>,
-    #[serde(deserialize_with = "audit::text")]
-    note: String,
-    #[serde(deserialize_with = "ids")]
-    ids: Option<Vec<String>>,
-}
-
-/// The texts of a list. Nothing when there is no list.
-fn ids<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<String>>, D::Error> {
-    let Value::Array(ids) = Value::deserialize(from)? else {
-        return Ok(None);
-    };
-    foreign::words(Value::Array(ids))
-        .map(Some)
-        .map_err(serde::de::Error::custom)
-}
-
 fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let audit = load(g, req, &path_id(p, Param::Sid)).await?;
@@ -149,10 +124,7 @@ fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
 fn decide<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let audit = load(g, req, &path_id(p, Param::Sid)).await?;
-        let b: Asked = foreign::view(req.body_json().await?);
-        let verdict = b
-            .verdict
-            .ok_or_else(|| invalid("verdict must be keep, rewrite, move or question"))?;
+        let b: PromptDecisionRequest = req.body().await?;
         let variant = required(b.variant, "variant must name a variant of this audit")?;
         let key = required(b.key, "key must name a part key")?;
         let part = audit.part(&variant, &key).ok_or_else(|| {
@@ -167,8 +139,8 @@ fn decide<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
             digest: part.digest.clone(),
             key,
             variant,
-            verdict: Some(verdict),
-            note: b.note,
+            verdict: Some(b.verdict),
+            note: b.note.unwrap_or_default(),
             ..Decision::default()
         };
         g.services()
@@ -188,8 +160,8 @@ fn resolve<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
         dev(g)?;
         let id = path_id(p, Param::Id);
         let audit = load(g, req, &path_id(p, Param::Sid)).await?;
-        let b: Asked = foreign::view(req.body_json().await?);
-        let note = required(b.note, "note must say what closed the decision")?;
+        let PromptResolveRequest { note } = req.body().await?;
+        let note = required(note, "note must say what closed the decision")?;
         let rows = audit.decisions().into_iter();
         let Some(mut row) = rows.into_iter().find(|row| row.id == id) else {
             return Err(ApiError::new(404, "unknown-decision", "Unknown decision.")
@@ -213,8 +185,8 @@ fn resolve<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
 fn accept<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let audit = load(g, req, &path_id(p, Param::Sid)).await?;
-        let b: Asked = foreign::view(req.body_json().await?);
-        let doc = audit::baseline(&audit.variants, now(g), &b.note);
+        let PromptAcceptRequest { note } = req.body().await?;
+        let doc = audit::baseline(&audit.variants, now(g), &note.unwrap_or_default());
         // A person can read and edit the file.
         let doc = serde_json::to_string_pretty(&doc).map_err(unwritten)?;
         g.services()
@@ -283,7 +255,7 @@ fn auditor<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
 fn send<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let audit = load(g, req, &path_id(p, Param::Sid)).await?;
-        let b: Asked = foreign::view(req.body_json().await?);
+        let b: PromptSendRequest = req.body().await?;
         let is_asked = |id: &String| b.ids.as_ref().is_none_or(|ids| ids.contains(id));
         let decided = audit.decided().into_iter();
         let open = decided.filter(|row| row.resolved.is_none() && is_asked(&row.id));
@@ -306,8 +278,8 @@ fn send<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
         }
         let sid = audit.facts.session.id.clone();
         let mut request = audit::change_request(&sid, &chosen);
-        if !b.note.is_empty() {
-            request.push_str(&format!("\nNote from the person: {}\n", b.note));
+        if let Some(note) = b.note.filter(|note| !note.is_empty()) {
+            request.push_str(&format!("\nNote from the person: {note}\n"));
         }
         let count = chosen.len();
         let reply = g

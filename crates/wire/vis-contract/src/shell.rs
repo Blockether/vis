@@ -177,12 +177,11 @@ impl ShellStart {
         }
     }
 
-    /// The rules that serde cannot state. The old stdin modes `tty` and `null` are refused.
+    /// The rules that serde cannot state.
     #[must_use]
     pub fn is_valid(&self) -> bool {
         !self.command.is_empty()
             && self.id.as_deref() != Some("")
-            && !matches!(&self.stdin, Some(Stdin::Text(text)) if text == "tty" || text == "null")
             && self.timeout.is_none_or(|t| t.is_finite() && t > 0.0)
             && self.allow_read_write.iter().all(|path| !path.is_empty())
             && self.launch_ops.len() <= MAX_LAUNCH_OPS
@@ -300,8 +299,7 @@ mod tests {
             json!({"command":"true","is_jailed":null}),
             json!({"command":"true","id":""}),
             json!({"command":"true","cwd":1}),
-            json!({"command":"true","stdin":"tty"}),
-            json!({"command":"true","stdin":"null"}),
+            json!({"command":"true","stdin":1}),
             json!({"command":"true","stdin":{"base64":"x","more":1}}),
             json!({"command":"true","args":[1]}),
             json!({"command":"true","args":null}),

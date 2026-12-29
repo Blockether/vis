@@ -4,7 +4,7 @@ use crate::{
     services::{ApiFuture, HostSettings, SettingTarget},
     store::{SettingChanges, SettingOwner, StoreError},
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::{
     borrow::Cow,
@@ -16,16 +16,17 @@ use vis_config::{
         self, ACCESS, AccessField, AccessRow, Layer, RevisionInput, RevisionTarget, ToggleRow,
         Values,
     },
-    validate, validate_setting_value,
+    validate,
 };
 use vis_contract::{
     config::Sandbox,
+    ids::SessionId,
     nullable::Nullable,
-    open::or_default,
     projects::Project,
     settings::{
-        PreviewPlayed, ProjectExtensions, Setting, SettingAction, SettingLevel, SettingOverride,
-        SettingPreview, SettingScope, SettingSource, SettingType, Settings, SettingsExtension,
+        PreviewPlayed, ProjectExtensions, Setting, SettingAction, SettingChange,
+        SettingChangeAction, SettingLevel, SettingOverride, SettingPreview, SettingScope,
+        SettingSource, SettingType, SettingWrite, Settings, SettingsBatch, SettingsExtension,
         SettingsExtensionOrigin, SettingsExtensionStatus, SettingsGroup,
     },
     turns::TurnFeatures,
@@ -241,40 +242,26 @@ fn resolve_target<'a>(
     })
 }
 
-/// Where a request points to. The query has what the body leaves out.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(super) struct Place {
-    #[serde(deserialize_with = "or_default")]
-    pub(super) scope: Option<String>,
-    pub(super) target_id: Value,
-}
-
-impl Place {
-    pub(super) fn read(body: &Value) -> Self {
-        let place = Option::deserialize(body).ok().flatten();
-        place.unwrap_or_default()
-    }
-}
-
+/// The target that a body names. The query has what the body leaves out.
 pub(super) fn request_target<'a>(
     g: &'a Gateway,
     req: &'a Request,
-    body: &'a Value,
+    scope: Option<SettingScope>,
+    id: Option<&'a str>,
 ) -> ApiFuture<'a, Target> {
     Box::pin(async move {
-        let place = Place::read(body);
-        let scope = place
-            .scope
-            .or_else(|| req.query_raw(QueryKey::Scope).map(Cow::into_owned));
-        let scope = scope.map_or(Some(SettingScope::Global), |scope| {
-            SettingScope::from_wire(&scope).filter(|scope| settings::SCOPES.contains(scope))
-        });
+        let scope = match scope {
+            Some(scope) => Some(scope),
+            None => match req.query_raw(QueryKey::Scope) {
+                Some(scope) => SettingScope::from_wire(&scope),
+                None => Some(SettingScope::Global),
+            },
+        };
         let scope = scope
+            .filter(|scope| settings::SCOPES.contains(scope))
             .ok_or_else(|| setting_error(400, "invalid-scope", "Unknown settings scope", None))?;
-        let id = place.target_id.as_str().map(str::to_owned);
-        let id = id.or_else(|| req.query_owned(QueryKey::TargetId));
-        resolve_target(g, scope, id.as_deref(), Some(req)).await
+        let asked = req.query_str(QueryKey::TargetId);
+        resolve_target(g, scope, id.or(asked.as_deref()), Some(req)).await
     })
 }
 
@@ -1025,7 +1012,7 @@ async fn read_items(
     let scoped = if ids.is_some() && !global_scope {
         Some(
             async {
-                let t = request_target(g, req, &Value::Null).await?;
+                let t = request_target(g, req, None, None).await?;
                 Resolved::read(g, t).await
             }
             .await,
@@ -1099,7 +1086,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             false,
         )
         .await?;
-        let r = Resolved::read(g, request_target(g, req, &Value::Null).await?).await?;
+        let r = Resolved::read(g, request_target(g, req, None, None).await?).await?;
         answer(
             200,
             r.catalog(
@@ -1158,32 +1145,44 @@ impl Change {
 }
 
 /// One change of a setting, from a write or from a batch.
-#[derive(Deserialize)]
-struct Edit {
-    #[serde(default, deserialize_with = "or_default")]
-    id: String,
-    /// `None` for a word that is no action.
-    #[serde(default = "Edit::toggle", deserialize_with = "or_default")]
-    action: Option<SettingAction>,
-    #[serde(default)]
-    value: Value,
-    /// Null is no answer. A value that is no flag gets an error.
-    #[serde(default)]
-    is_locked: Value,
+#[derive(Clone, Copy)]
+struct Edit<'a> {
+    id: &'a str,
+    action: SettingAction,
+    /// Null when the client sent none.
+    value: &'a Value,
+    is_locked: Option<bool>,
 }
 
-impl Edit {
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "serde takes the default of the whole field"
-    )]
-    const fn toggle() -> Option<SettingAction> {
-        Some(SettingAction::Toggle)
+impl<'a> From<&'a SettingWrite> for Edit<'a> {
+    fn from(write: &'a SettingWrite) -> Self {
+        Self {
+            id: &write.id,
+            action: write.action,
+            value: write.value.value().unwrap_or(&Value::Null),
+            is_locked: write.is_locked,
+        }
     }
 }
 
-fn explicit_name(r: &Resolved, edit: &Edit, batch: bool) -> Result<Vec<Change>, ApiError> {
-    let id = edit.id.as_str();
+impl<'a> From<&'a SettingChange> for Edit<'a> {
+    fn from(change: &'a SettingChange) -> Self {
+        Self {
+            id: &change.id,
+            action: match change.action {
+                SettingChangeAction::Value => SettingAction::Value,
+                SettingChangeAction::Inherit => SettingAction::Inherit,
+            },
+            value: change.value.value().unwrap_or(&Value::Null),
+            is_locked: None,
+        }
+    }
+}
+
+fn explicit_name(r: &Resolved, edit: Edit<'_>, batch: bool) -> Result<Vec<Change>, ApiError> {
+    let Edit {
+        id, action, value, ..
+    } = edit;
     let agent = id == "agent_name";
     let label = if agent { "Agent name" } else { "Machine name" };
     let bound = if agent { 80 } else { 64 };
@@ -1194,8 +1193,8 @@ fn explicit_name(r: &Resolved, edit: &Edit, batch: bool) -> Result<Vec<Change>, 
             ApiError::new(400, "invalid-setting-scope", format!("{label} is global"))
         });
     }
-    let inherits = edit.action == Some(SettingAction::Inherit);
-    if edit.action != Some(SettingAction::Value) && !(inherits && (!agent || batch)) {
+    let inherits = action == SettingAction::Inherit;
+    if action != SettingAction::Value && !(inherits && (!agent || batch)) {
         let message = if agent {
             "Agent name takes the value action."
         } else {
@@ -1203,15 +1202,7 @@ fn explicit_name(r: &Resolved, edit: &Edit, batch: bool) -> Result<Vec<Change>, 
         };
         return Err(ApiError::new(400, "invalid-setting-action", message));
     }
-    let locked = edit.is_locked.as_bool().filter(|_| agent && !batch);
-    if agent && !batch && locked.is_none() && !edit.is_locked.is_null() {
-        return Err(ApiError::new(
-            400,
-            "invalid-setting-value",
-            "is_locked must be true or false.",
-        )
-        .extra("id", id));
-    }
+    let locked = edit.is_locked.filter(|_| agent && !batch);
     if agent
         && let Some(reason) = &r.agent.lock_reason
         && (locked.is_none() || reason == settings::AGENT_ENV_LOCK)
@@ -1222,7 +1213,6 @@ fn explicit_name(r: &Resolved, edit: &Edit, batch: bool) -> Result<Vec<Change>, 
             ApiError::new(409, "setting-locked", reason).extra("id", id)
         });
     }
-    let value = &edit.value;
     let empty = inherits
         || (!agent
             && ((!batch && value.is_null())
@@ -1254,14 +1244,13 @@ fn explicit_name(r: &Resolved, edit: &Edit, batch: bool) -> Result<Vec<Change>, 
 fn prepare<'a>(
     g: &'a Gateway,
     r: &'a Resolved,
-    edit: &'a Edit,
+    edit: Edit<'a>,
     batch: bool,
 ) -> ApiFuture<'a, Vec<Change>> {
     Box::pin(async move {
         let Edit {
             id, action, value, ..
         } = edit;
-        let id = id.as_str();
         if matches!(id, "agent_name" | "machine_name") {
             return explicit_name(r, edit, batch);
         }
@@ -1270,16 +1259,16 @@ fn prepare<'a>(
         let mut change;
         if let Some(field) = ACCESS.iter().find(|f| f.id == id) {
             selected = match action {
-                Some(SettingAction::Inherit) => None,
-                Some(SettingAction::Value) if !value.is_null() => Some(value.clone()),
-                Some(SettingAction::Value) => {
+                SettingAction::Inherit => None,
+                SettingAction::Value if !value.is_null() => Some(value.clone()),
+                SettingAction::Value => {
                     return Err(failure(
                         400,
                         "Use inherit instead of null",
                         if batch { Some(id) } else { None },
                     ));
                 }
-                Some(SettingAction::Toggle | SettingAction::Cycle) | None => {
+                SettingAction::Toggle | SettingAction::Cycle => {
                     return Err(failure(400, "Access settings take value or inherit", None));
                 }
             };
@@ -1313,10 +1302,10 @@ fn prepare<'a>(
             };
             let current = &row.current().value;
             selected = match action {
-                Some(SettingAction::Toggle) if row.spec.kind == SettingType::Boolean => {
+                SettingAction::Toggle if row.spec.kind == SettingType::Boolean => {
                     Some(json!(!row.current().is_on()))
                 }
-                Some(SettingAction::Cycle) if row.spec.kind == SettingType::Enum => {
+                SettingAction::Cycle if row.spec.kind == SettingType::Enum => {
                     let choices = row
                         .spec
                         .choices
@@ -1329,7 +1318,7 @@ fn prepare<'a>(
                         .map_or(0, |i| (i + 1) % choices.len());
                     choices.get(index).map(|v| json!(v))
                 }
-                Some(SettingAction::Value) => {
+                SettingAction::Value => {
                     if row.spec.kind == SettingType::Object
                         && let Some(problem) = row.spec.object_problem(value)
                     {
@@ -1341,10 +1330,9 @@ fn prepare<'a>(
                     }
                     chosen
                 }
-                Some(SettingAction::Inherit | SettingAction::Toggle | SettingAction::Cycle)
-                | None => None,
+                SettingAction::Inherit | SettingAction::Toggle | SettingAction::Cycle => None,
             };
-            if *action != Some(SettingAction::Inherit) && selected.is_none() {
+            if action != SettingAction::Inherit && selected.is_none() {
                 return Err(failure(
                     400,
                     if batch {
@@ -1523,50 +1511,29 @@ fn write<'a>(
 
 fn set<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let supplied = req.body_json().await?;
-        let asked = [QueryKey::Id, QueryKey::Action, QueryKey::Value];
-        let asked = asked.into_iter();
-        let asked =
-            asked.filter_map(|key| Some((key.name().to_owned(), req.query_raw(key)?.into())));
-        let mut body: Map<String, Value> = asked.collect();
-        // The body wins over the query.
-        if let Value::Object(fields) = supplied {
-            body.extend(fields);
-        }
-        let body = Value::Object(body);
-        let r = Resolved::read(g, request_target(g, req, &body).await?).await?;
-        let edit = Edit::deserialize(body)
-            .map_err(|_| failure(400, "Invalid setting action or value", None))?;
-        let changes = prepare(g, &r, &edit, false).await?;
+        let body: SettingWrite = req.body().await?;
+        let target = request_target(g, req, body.scope, body.target_id.as_deref());
+        let r = Resolved::read(g, target.await?).await?;
+        let changes = prepare(g, &r, Edit::from(&body), false).await?;
         let (after, mut errors) = write(g, r, &changes, false).await?;
-        let id = edit.id.as_str();
+        let id = body.id.as_str();
         let mut row = after.get(id, None).ok_or_else(|| unknown(id))?;
         row.change_error = errors.remove(id);
         answer(200, row)
     })
 }
 
-/// A batch, without the target that `request_target` reads.
-#[derive(Deserialize)]
-struct Batch {
-    revision: String,
-    changes: Vec<Edit>,
-    channel: Option<String>,
-    context_session_id: Option<String>,
-}
-
 fn batch<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let body = req.body_json().await?;
-        if !validate_setting_value("settings_batch", &body) {
-            return Err(failure(400, "Supply a valid settings batch", None));
+        let form: SettingsBatch = req.body().await?;
+        if !(1..=256).contains(&form.changes.len()) {
+            return Err(failure(400, "Send 1 to 256 setting changes", None));
         }
-        let form = Batch::deserialize(&body)
-            .map_err(|_| failure(400, "Supply a valid settings batch", None))?;
-        let context_id = form.context_session_id;
-        let context_id = context_id.or_else(|| req.query_owned(QueryKey::ContextSessionId));
-        let context = context(g, context_id.as_deref(), true).await?;
-        let r = Resolved::read(g, request_target(g, req, &body).await?).await?;
+        let asked = req.query_str(QueryKey::ContextSessionId);
+        let named = form.context_session_id.as_ref().map(SessionId::as_str);
+        let context = context(g, named.or(asked.as_deref()), true).await?;
+        let target = request_target(g, req, Some(form.scope), form.target_id.as_deref());
+        let r = Resolved::read(g, target.await?).await?;
         let mut ids = BTreeSet::new();
         if !form.changes.iter().all(|edit| ids.insert(&edit.id)) {
             return Err(failure(
@@ -1580,7 +1547,7 @@ fn batch<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
         }
         let mut edits = Vec::new();
         for edit in &form.changes {
-            edits.extend(prepare(g, &r, edit, true).await?);
+            edits.extend(prepare(g, &r, Edit::from(edit), true).await?);
         }
         let (after, errors) = write(g, r, &edits, true).await?;
         let channel = form
@@ -1595,11 +1562,7 @@ fn batch<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
 
 fn preview<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let body = req.body_json().await?;
-        let form = SettingPreview::deserialize(&body).ok();
-        let form = form.filter(|_| validate_setting_value("setting_preview", &body));
-        let SettingPreview { slot, value } =
-            form.ok_or_else(|| ApiError::new(400, "invalid-preview", "Supply a slot and a value"))?;
+        let SettingPreview { slot, value } = req.body().await?;
         let id = path_id(p, Param::Id);
         if id == "sound_presets" && !settings::SOUND_SLOTS.contains(&slot.as_str()) {
             return Err(

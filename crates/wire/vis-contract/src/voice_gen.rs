@@ -43,6 +43,13 @@ crate::vocab::vocabulary! {
         Done => "done",
         Failed => "failed",
     }
+    /// local_speech keeps audio on the gateway. provider_speech allows a provider engine in
+    /// asr_engine or tts_engine to receive it.
+    /// `voice.json` `/$defs/start/properties/privacy`.
+    SpeechPrivacy {
+        LocalSpeech => "local_speech",
+        ProviderSpeech => "provider_speech",
+    }
     /// The voice of a built-in speaker.
     /// `gateway.json` `/$defs/capability_speech_voice/properties/gender`.
     VoiceGender {
@@ -306,8 +313,8 @@ pub struct SpeechSegment {
 }
 
 /// `gateway.json` `/$defs/speech_request`.
-/// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SpeechText {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -424,6 +431,7 @@ impl SynthesisEngine {
 /// Bounds: `minProperties` 1.
 /// `gateway.json` `/$defs/speech_voice_edit`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VoiceEdit {
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub name: crate::nullable::Nullable<String>,
@@ -991,6 +999,59 @@ impl VoiceReceipt {
 pub struct VoiceSnapshot {
     pub state: VoiceState,
     pub receipts: Vec<VoiceReceipt>,
+}
+
+/// `voice.json` `/$defs/start`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoiceStart {
+    /// Bounds: only 1.
+    pub schema: u64,
+    /// Bounds: `minLength` 1, `maxLength` 128.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_id: Option<String>,
+    /// Bounds: `format` `uuid`.
+    pub client_id: String,
+    /// Spoken language as a lowercase BCP 47 tag, or auto. A language outside engines.asr.languages
+    /// decodes with detection.
+    /// Bounds: `pattern` `^[a-z]{2,3}(-[a-z]{2,4})?$|^auto$`.
+    pub language: String,
+    pub privacy: SpeechPrivacy,
+    /// A transcription engine id from the speech catalog. A provider engine needs provider_speech.
+    /// Absent or a local id uses local recognition. A failed provider utterance falls back to local
+    /// recognition.
+    /// Bounds: `minLength` 1, `maxLength` 128.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asr_engine: Option<String>,
+    /// A speech engine id from the speech catalog. A provider engine needs provider_speech. Absent
+    /// or a local id uses local speech. A failed provider segment falls back to local speech.
+    /// Bounds: `minLength` 1, `maxLength` 128.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tts_engine: Option<String>,
+    pub muted: bool,
+}
+
+impl VoiceStart {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        schema: u64,
+        client_id: String,
+        language: String,
+        privacy: SpeechPrivacy,
+        muted: bool,
+    ) -> Self {
+        Self {
+            schema,
+            voice_id: None,
+            client_id,
+            language,
+            privacy,
+            asr_engine: None,
+            tts_engine: None,
+            muted,
+        }
+    }
 }
 
 /// `voice.json` `/$defs/state`.

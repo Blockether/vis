@@ -15,10 +15,9 @@
           "pattern": "\\S"
         },
         "title": {
-          "description": "A short label for people: one line of 1 to 60 characters. Each subagent has one.",
+          "description": "A short label for people: one line. Each subagent has one. The gateway keeps its first 60 characters.",
           "type": "string",
           "minLength": 1,
-          "maxLength": 60,
           "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
         },
         "role": {
@@ -158,6 +157,44 @@
       "required": ["session_id", "status", "cancelled"],
       "additionalProperties": false
     },
+    "record_request": {
+      "$comment": "The arguments of council.record.",
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "description": "The session ID of a child.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "additionalProperties": false
+    },
+    "ask": {
+      "$comment": "The arguments of council.ask: the question of a child for its parent.",
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "pattern": "\\S"
+        },
+        "reply_timeout": {
+          "description": "Seconds to wait for the answer.",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 1800,
+          "default": 600
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "additionalProperties": false
+    },
     "result": {
       "$comment": "The arguments of council.result: the one-line result of a child's current task.",
       "type": "object",
@@ -165,7 +202,7 @@
         "text": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 200,
+          "maxLength": 400,
           "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
         },
         "outcome": {

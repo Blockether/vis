@@ -35,7 +35,6 @@ def _until(read, text):
         ({"id": []}, "id"),
         ({"env": []}, "env"),
         ({"stdin": False}, "stdin"),
-        ({"stdin": "tty"}, "is_tty=True"),
         ({"allow_read_write": 1}, "allow_read_write"),
     ],
 )

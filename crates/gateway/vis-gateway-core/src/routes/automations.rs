@@ -1,13 +1,15 @@
 use crate::{
     ApiError, Gateway, Method, Param, Params, QueryKey, Request, Response,
     automation::{self as auto, RunFilter, webhook},
+    rules::Shape,
     services::ApiFuture,
 };
 use serde::Serialize;
 use serde_json::Value;
 use vis_contract::automations::{
-    Automation, AutomationDeleted, AutomationList, AutomationRecord, RunList, RunStatus,
-    RunTriggerKind, SecretKind, Target, WebhookReason, WebhookResult, WebhookStatus,
+    Automation, AutomationDeleted, AutomationList, AutomationPatch, AutomationRecord, RunList,
+    RunStatus, RunTriggerKind, SecretKind, SecretRequest, Target, WebhookReason, WebhookResult,
+    WebhookStatus,
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -25,15 +27,6 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/automations/runs/:run-id", run),
     (Method::Post, "/v1/hooks/:automation-id", hook),
 ];
-
-async fn body(req: &Request) -> Result<Value, ApiError> {
-    let v = req.body_json().await?;
-    if v.is_object() {
-        Ok(v)
-    } else {
-        Err(auto::invalid("The request body must be a JSON object"))
-    }
-}
 
 fn path_id(params: Params<'_>, param: Param) -> String {
     let raw = params.get(param);
@@ -87,7 +80,8 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             ));
         }
         let now = auto::now(g);
-        let definition = auto::definition(&body(req).await?, now)?;
+        let input = req.checked(Shape::AutomationInput).await?;
+        let definition = auto::definition(input, now)?;
         check_target(req, &definition.target).await?;
         let row = AutomationRecord::new(auto::id(g)?, definition, now);
         db.automation_put(row.clone()).await?;
@@ -98,12 +92,14 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
 
 fn patch<'a>(g: &'a Gateway, req: &'a Request, params: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let input = body(req).await?;
-        auto::patch_shape(&input)?;
+        let patch: AutomationPatch = req.checked(Shape::AutomationPatch).await?;
         let mut row = named(g, params).await?;
-        let mut fields = input.as_object().into_iter().flatten();
+        let pause = AutomationPatch {
+            enabled: patch.enabled,
+            ..AutomationPatch::default()
+        };
         if let Some(owner) = &row.owner
-            && fields.any(|(key, _)| key != "enabled")
+            && patch != pause
         {
             return Err(ApiError::new(
                 409,
@@ -115,7 +111,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, params: Params<'a>) -> ApiFuture<
             ));
         }
         let now = auto::now(g);
-        let updated = auto::patched(&row.definition, input, now)?;
+        let updated = auto::patched(&row.definition, patch, now)?;
         // Turning off a stored automation does not need authority to use its folder.
         if updated.enabled || updated.target != row.definition.target {
             check_target(req, &updated.target).await?;
@@ -170,7 +166,7 @@ fn create_secret<'a>(
     params: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let input = body(req).await?;
+        let SecretRequest { kind } = req.body().await?;
         let mut row = named(g, params).await?;
         let mut bytes = [0; 32];
         if !g.ports().random.fill(&mut bytes) {
@@ -181,7 +177,6 @@ fn create_secret<'a>(
             ));
         }
         let secret = format!("whsec_{}", vis_contract::base64::base64_encode(&bytes));
-        let kind = auto::secret_kind(&input)?;
         let place = match kind {
             SecretKind::Webhook => &mut row.webhook_secret,
             SecretKind::Callback => &mut row.callback_secret,

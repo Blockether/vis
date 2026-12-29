@@ -3,12 +3,15 @@ use crate::{
     ApiError, Gateway, Method, Param, Params, Request, Response,
     devices::{self, Alert, AlertData, Device, Devices},
     services::ApiFuture,
-    views::{Sent, fields},
+    views::nonblank,
 };
-use serde::Deserialize;
 use vis_contract::{
-    push::{DeviceDelivery, DeviceList, DeviceRegistered, DeviceTest, MachineOrder, PushStatus},
+    push::{
+        DeviceDelivery, DeviceList, DeviceRegistered, DeviceRegistration, DeviceTest, MachineOrder,
+        PushStatus,
+    },
     sessions::Removed,
+    web::MachineOrderRequest,
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -18,26 +21,6 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/devices/actions/test", test),
     (Method::Post, "/v1/machines/order", order),
 ];
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Registration {
-    token: Sent<String>,
-    grant: Sent<String>,
-    relay_url: Sent<String>,
-    platform: Sent<String>,
-    environment: Sent<String>,
-    client: Sent<String>,
-    client_version: Sent<String>,
-    label: Sent<String>,
-    bundle_id: Sent<String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Machines {
-    machine_ids: Sent<Vec<String>>,
-}
 
 pub(super) async fn status(g: &Gateway) -> Result<PushStatus, ApiError> {
     if let Some(host) = &g.services().devices {
@@ -68,18 +51,15 @@ fn is_machine_id(id: &str) -> bool {
 
 fn order<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let body: Machines = fields(req.body_json().await?);
-        let ids = body.machine_ids.into_value();
-        let ids = ids
-            .filter(|ids| ids.len() <= 256 && ids.iter().all(|id| is_machine_id(id)))
-            .ok_or_else(|| {
-                ApiError::new(
-                    400,
-                    "invalid-machine-ids",
-                    "machine_ids must contain at most 256 gateway ids.",
-                )
-            })?;
-        let machine_ids = host(g)?.machine_order(g.id.clone(), ids).await?;
+        let MachineOrderRequest { machine_ids } = req.body().await?;
+        if machine_ids.len() > 256 || !machine_ids.iter().all(|id| is_machine_id(id)) {
+            return Err(ApiError::new(
+                400,
+                "invalid-machine-ids",
+                "machine_ids must contain at most 256 gateway ids.",
+            ));
+        }
+        let machine_ids = host(g)?.machine_order(g.id.clone(), machine_ids).await?;
         answer(200, MachineOrder { machine_ids })
     })
 }
@@ -146,32 +126,30 @@ fn remove<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
 
 fn register<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let body: Registration = fields(req.body_json().await?);
-        let token = body.token.text().map(str::to_owned);
-        let grant = body.grant.text().map(str::to_owned);
+        let body: DeviceRegistration = req.body().await?;
+        let filled = |text: Option<String>| nonblank(&text?).map(str::to_owned);
+        let (token, grant) = (filled(body.token), filled(body.grant));
         let id = token
             .clone()
             .or_else(|| grant.clone())
             .ok_or_else(|| ApiError::new(400, "bad-request", "token or grant is required"))?;
-        let environment = match body.environment.value().map(String::as_str) {
+        let environment = match body.environment.as_deref() {
             Some("sandbox") => "sandbox",
             Some(_) | None => "production",
         };
-        let or =
-            |text: Sent<String>, other: &str| text.into_value().unwrap_or_else(|| other.into());
-        let relay = body.relay_url.value().map(String::as_str);
+        let relay = body.relay_url.as_deref();
         let now = g.ports().clock.wall_ms();
         let device = Device {
             id,
             token,
             grant,
             relay_url: relay.and_then(devices::usable_relay).map(str::to_owned),
-            platform: or(body.platform, "ios"),
+            platform: body.platform.unwrap_or_else(|| "ios".into()),
             environment: environment.into(),
-            client: or(body.client, "vis-companion"),
-            client_version: body.client_version.into_value(),
-            label: body.label.into_value(),
-            bundle_id: body.bundle_id.into_value(),
+            client: body.client.unwrap_or_else(|| "vis-companion".into()),
+            client_version: body.client_version,
+            label: body.label,
+            bundle_id: body.bundle_id,
             registered_at: now,
             last_seen: now,
         };

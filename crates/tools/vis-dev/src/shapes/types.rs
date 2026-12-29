@@ -57,6 +57,26 @@ pub(super) struct Variant {
     pub is_open: bool,
 }
 
+impl Item {
+    /// The place of each type that this one names.
+    pub(super) fn named(&self) -> impl Iterator<Item = &At> {
+        let kinds: Vec<&Kind> = match &self.form {
+            Form::Structure { fields, .. } => fields.iter().map(|field| &field.kind).collect(),
+            Form::Words(_) => Vec::new(),
+            Form::Tagged { variants, .. } => {
+                let fields = variants.iter().flat_map(|variant| &variant.fields);
+                fields.map(|field| &field.kind).collect()
+            }
+            Form::Either(branches) => branches.iter().map(|branch| &branch.kind).collect(),
+        };
+        let kinds = kinds.into_iter().flat_map(Kind::all);
+        kinds.filter_map(|kind| match kind {
+            Kind::Named(at) => Some(at),
+            _ => None,
+        })
+    }
+}
+
 impl Variant {
     /// A variant that can leave fields out has its own struct, so that code can make one from
     /// the required fields.
@@ -94,6 +114,8 @@ pub(super) struct Field {
     pub bounds: Vec<String>,
     pub is_required: bool,
     pub is_nullable: bool,
+    /// Nothing may print it.
+    pub is_secret: bool,
     pub kind: Kind,
 }
 
@@ -216,7 +238,7 @@ impl<'a> Types<'a> {
         let schema = self.documents.object(at)?;
         check_keys(at, schema, SHAPE)?;
         let union = ["anyOf", "oneOf"].into_iter().find(|key| {
-            schema.contains_key(*key) && !(is_rule(&schema[*key]) && schema.contains_key("type"))
+            schema.contains_key(*key) && !(is_rule(schema, key) && schema.contains_key("type"))
         });
         let mut read = if schema.contains_key("$ref") {
             self.reference(at, schema, seen)?
@@ -465,11 +487,7 @@ impl<'a> Types<'a> {
             "required",
             "additionalProperties",
         ];
-        known.extend(
-            ["anyOf", "oneOf"]
-                .iter()
-                .filter(|key| schema.get(**key).is_some_and(is_rule)),
-        );
+        known.extend(["anyOf", "oneOf"].iter().filter(|key| is_rule(schema, key)));
         only(at, schema, &known)?;
         if types(schema) != ["object"] {
             return at.refuse("fields without the type \"object\"");
@@ -536,6 +554,7 @@ impl<'a> Types<'a> {
             is_required,
             // Null is one of the values of any JSON.
             is_nullable: read.is_nullable || read.kind == Kind::Any,
+            is_secret: self.documents.value(&at)?.get("writeOnly") == Some(&Value::Bool(true)),
             kind: read.kind,
         })
     }
@@ -1026,14 +1045,26 @@ fn is_open(at: &At, schema: &Map<String, Value>) -> Result<bool> {
     }
 }
 
-/// A union that only says which fields go together.
-fn is_rule(rows: &Value) -> bool {
-    let known = [&["required"], LIMITS, RULES, NOTES].concat();
-    let is_part = |row: &Value| {
-        let row = row.as_object();
-        row.is_some_and(|row| row.keys().all(|key| known.contains(&key.as_str())))
+/// A union that only says which fields go together, or which form a known field has then. A row
+/// with a word for a field is a form of its own.
+fn is_rule(schema: &Map<String, Value>, union: &str) -> bool {
+    let known = [&["properties", "required"], LIMITS, RULES, NOTES].concat();
+    let fields = schema.get("properties").and_then(Value::as_object);
+    let is_known = |(name, field): (&String, &Value)| {
+        fields.is_some_and(|fields| fields.contains_key(name))
+            && field.get("const").is_none()
+            && field.get("enum").is_none()
     };
-    rows.as_array().is_some_and(|rows| rows.iter().all(is_part))
+    let is_part = |row: &Value| {
+        let Some(row) = row.as_object() else {
+            return false;
+        };
+        let own = row.get("properties").and_then(Value::as_object);
+        row.keys().all(|key| known.contains(&key.as_str()))
+            && own.is_none_or(|own| own.iter().all(is_known))
+    };
+    let rows = schema.get(union).and_then(Value::as_array);
+    rows.is_some_and(|rows| rows.iter().all(is_part))
 }
 
 /// Refuse each key that is not in `known` and that says something about the type.
@@ -1068,7 +1099,7 @@ fn bounds(at: &At, schema: &Map<String, Value>) -> Result<Vec<String>> {
                 |text| format!("`{key}` `{text}`"),
             ));
         } else if (name == "allOf" && is_limits(value))
-            || (["anyOf", "oneOf"].contains(&name) && is_rule(value))
+            || (["anyOf", "oneOf"].contains(&name) && is_rule(schema, name))
             || (RULES.contains(&name) && !["then", "else"].contains(&name))
         {
             found.push(format!("a rule in `{key}`"));

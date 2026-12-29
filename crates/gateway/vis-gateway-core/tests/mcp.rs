@@ -462,7 +462,7 @@ fn probe_asks_for_oauth_without_writing_and_missing_flow_is_typed() {
         400,
         "error_response",
     );
-    assert_eq!(mode["error"]["type"], "oauth-error");
+    assert_eq!(mode["error"]["type"], "invalid-request");
     let flow = |op, status, schema| {
         request(
             &g,

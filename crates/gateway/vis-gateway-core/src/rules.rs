@@ -17,33 +17,79 @@ use vis_schema::Pattern;
 /// A value that the contract names.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Shape {
+    AccountAdd,
     ActivityPresentation,
+    AgentAnswer,
+    AgentCancel,
+    AgentQuestion,
+    AgentRecordRequest,
+    AgentReport,
+    AgentSpawn,
+    AgentTasks,
     Anchor,
+    AutomationInput,
+    AutomationPatch,
     ClientCallResult,
     ClientExtensions,
     Component,
+    CouncilGetRequest,
+    CouncilPageRequest,
+    CouncilPublish,
+    CouncilSpaceRequest,
+    CouncilThreadsRequest,
+    CouncilWake,
+    CouncilWatch,
+    CreditReset,
+    EventPublish,
     InputView,
     LiveOp,
     LiveView,
+    NotificationRequest,
     OperatorAction,
+    SecretWrite,
+    SpeechText,
     Submission,
     VisualizationState,
+    VoiceStart,
 }
 
 impl Shape {
     const fn name(self) -> &'static str {
         match self {
+            Self::AccountAdd => "gateway/provider_account_add",
             Self::ActivityPresentation => "activity/presentation",
+            Self::AgentAnswer => "agents/answer",
+            Self::AgentCancel => "agents/cancel",
+            Self::AgentQuestion => "agents/ask",
+            Self::AgentRecordRequest => "agents/record_request",
+            Self::AgentReport => "agents/result",
+            Self::AgentSpawn => "agents/spawn",
+            Self::AgentTasks => "agents/run",
             Self::Anchor => "view/anchor",
+            Self::AutomationInput => "automations/automation_input",
+            Self::AutomationPatch => "automations/automation_patch",
             Self::ClientCallResult => "gateway/client_call_result",
             Self::ClientExtensions => "gateway/client_extensions",
             Self::Component => "view/component",
+            Self::CouncilGetRequest => "council/get_request",
+            Self::CouncilPageRequest => "council/page_request",
+            Self::CouncilPublish => "council/publish",
+            Self::CouncilSpaceRequest => "council/space_request",
+            Self::CouncilThreadsRequest => "council/threads_request",
+            Self::CouncilWake => "council/wake",
+            Self::CouncilWatch => "gateway/council_watch_request",
+            Self::CreditReset => "gateway/provider_reset",
+            Self::EventPublish => "gateway/sdk_event_request",
             Self::InputView => "view/input_view",
             Self::LiveOp => "view/live_op",
             Self::LiveView => "view/live_view",
+            Self::NotificationRequest => "gateway/sdk_notification_request",
             Self::OperatorAction => "view/operator_action",
+            Self::SecretWrite => "gateway/secret_set_request",
+            Self::SpeechText => "gateway/speech_request",
             Self::Submission => "view/submission",
             Self::VisualizationState => "gateway/visualization_state",
+            Self::VoiceStart => "voice/start",
         }
     }
 
@@ -60,10 +106,11 @@ impl Shape {
         fits(self.rule(), value)
     }
 
-    /// `value` as its type, when it keeps the rules of the contract.
-    pub(crate) fn read<T: serde::de::DeserializeOwned>(self, value: Value) -> Option<T> {
-        let value = self.fits(&value).then_some(value)?;
-        serde_json::from_value(value).ok()
+    /// The first bound that a value breaks, when its type reads it already. A type reads null
+    /// where a field can be absent.
+    pub(crate) fn bound(self, value: &Value) -> Option<Fault> {
+        let mut faults = faults(self.rule(), value).into_iter();
+        faults.find(|fault| fault.keyword != "type")
     }
 
     /// The first rule that `value` breaks.
@@ -80,6 +127,47 @@ pub(crate) struct Fault {
     pub(crate) path: String,
     pub(crate) keyword: &'static str,
     pub(crate) values: Vec<(&'static str, String)>,
+}
+
+impl Fault {
+    /// The keyword and its message, in the words of the contract.
+    pub(crate) fn message(&self) -> (&'static str, String) {
+        let messages = &rules().messages;
+        let (rule, template) = if self.keyword == "blank" {
+            ("pattern", &messages.blank)
+        } else {
+            let template = messages.keywords.get(self.keyword);
+            (self.keyword, template.unwrap_or(&messages.default))
+        };
+        let values = self.values.iter().map(|(key, value)| match *key {
+            "property" => (*key, messages.clip(value)),
+            _ => (*key, value.as_str()),
+        });
+        let mut values: Vec<_> = values.collect();
+        values.push(("rule", rule));
+        (rule, render(template, &values))
+    }
+}
+
+/// `template` with a value for each `{key}`.
+pub(crate) fn render(template: &str, values: &[(&str, &str)]) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some((before, tail)) = rest.split_once('{') {
+        out.push_str(before);
+        match tail.split_once('}') {
+            Some((key, after)) if key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') => {
+                let value = values.iter().find(|(name, _)| *name == key);
+                out.push_str(value.map_or("", |(_, value)| value));
+                rest = after;
+            }
+            _ => {
+                out.push('{');
+                rest = tail;
+            }
+        }
+    }
+    out + rest
 }
 
 #[derive(Deserialize)]
@@ -101,6 +189,14 @@ pub(crate) struct Messages {
     pub(crate) blank: String,
     pub(crate) default: String,
     pub(crate) keywords: HashMap<String, String>,
+}
+
+impl Messages {
+    /// The start of a name that a person wrote.
+    pub(crate) fn clip<'a>(&self, name: &'a str) -> &'a str {
+        let end = name.char_indices().nth(self.most_name_chars);
+        end.and_then(|(at, _)| name.get(..at)).unwrap_or(name)
+    }
 }
 
 #[expect(
@@ -177,6 +273,7 @@ pub(crate) struct Form {
     max_length: Option<usize>,
     #[serde(deserialize_with = "pattern")]
     pattern: Option<Pattern>,
+    format: Option<Format>,
     minimum: Option<f64>,
     exclusive_minimum: Option<f64>,
     maximum: Option<f64>,
@@ -214,6 +311,37 @@ fn one_or_more<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Type>, D::Error
 fn pattern<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Pattern>, D::Error> {
     let text = String::deserialize(from)?;
     Ok(Some(Pattern::new(&text)))
+}
+
+/// A form of a text that the gateway checks.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Format {
+    /// An HTTP address with a host.
+    Uri,
+    Uuid,
+}
+
+impl Format {
+    fn is_of(self, text: &str) -> bool {
+        match self {
+            Self::Uuid => vis_codec::id::is_uuid(text),
+            Self::Uri => {
+                let rest = text.strip_prefix("https://");
+                let rest = rest.or_else(|| text.strip_prefix("http://"));
+                let host = rest.and_then(|rest| rest.split(['/', '?', '#']).next());
+                host.is_some_and(|host| !host.is_empty())
+                    && !text.contains(|c: char| c.is_whitespace() || c.is_control())
+            }
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Uri => "HTTP address",
+            Self::Uuid => "UUID",
+        }
+    }
 }
 
 /// A JSON Schema type.
@@ -394,6 +522,15 @@ impl Rule {
         }
     }
 
+    /// The form after the references.
+    fn settled(&'static self) -> Option<&'static Form> {
+        let mut form = self.form()?;
+        while let Some(next) = form.target.as_ref().and_then(Target::rule) {
+            form = next.form()?;
+        }
+        Some(form)
+    }
+
     pub(crate) fn default(&self) -> Option<&Value> {
         self.form()?.default.as_deref()
     }
@@ -507,10 +644,12 @@ impl Check {
             Rule::Of(form) => form,
         };
         if let Some(target) = &form.target {
-            return match target.rule() {
-                Some(rule) => self.rule(rule, value, at),
-                None => self.not_blank(value, at),
-            };
+            match target.rule() {
+                Some(rule) => self.rule(rule, value, at)?,
+                None => self.not_blank(value, at)?,
+            }
+            let text = value.as_str();
+            return text.map_or(Ok(()), |text| self.text(form, text, at));
         }
         self.one_of(&form.one_of, value, at)?;
         self.words(form, value, at)?;
@@ -556,11 +695,14 @@ impl Check {
         if choices.rules.is_empty() || fit == 1 {
             return Ok(());
         }
-        let is_meant = |rule: &&Rule| {
-            let mut fields = rule
-                .form()
-                .into_iter()
-                .flat_map(|form| form.properties.iter());
+        let found = Type::of(value);
+        let is_meant = |rule: &&'static Rule| {
+            let form = rule.settled();
+            let mut types = form.iter().flat_map(|form| &form.types).peekable();
+            if types.peek().is_some() && !types.any(|kind| kind.takes(found)) {
+                return false;
+            }
+            let mut fields = form.into_iter().flat_map(|form| form.properties.iter());
             fields.all(|(key, field)| {
                 let fixed = field.form().and_then(|form| form.constant.as_deref());
                 fixed.is_none_or(|fixed| value.get(key).is_none_or(|value| value == fixed))
@@ -688,6 +830,9 @@ impl Check {
             && !pattern.is_in(text)
         {
             self.broken(at, "pattern", Vec::new)?;
+        }
+        if let Some(format) = form.format.filter(|format| !format.is_of(text)) {
+            self.broken(at, "format", || vec![("limit", format.name().to_owned())])?;
         }
         if form.min_length.is_none() && form.max_length.is_none() {
             return Ok(());

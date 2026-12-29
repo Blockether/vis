@@ -183,6 +183,14 @@ pub(super) const SHAPES: &[Shape] = &[
         ..shape("agents", "/$defs/agent", "Agent")
     },
     shape("agents", "/$defs/agent/properties/runs/items", "AgentRun"),
+    shape("agents", "/$defs/answer", "AgentAnswer"),
+    shape("agents", "/$defs/ask", "AgentQuestion"),
+    shape("agents", "/$defs/cancel", "AgentCancel"),
+    shape("agents", "/$defs/record_request", "AgentRecordRequest"),
+    shape("agents", "/$defs/result", "AgentReport"),
+    shape("agents", "/$defs/run", "AgentTasks"),
+    shape("agents", "/$defs/run/properties/tasks/items", "AgentTask"),
+    shape("agents", "/$defs/spawn", "AgentSpawn"),
     shape("agents", "/$defs/agent/properties/status", "AgentStatus"),
     shape("agents", "/$defs/role", "AgentRole"),
     shape("agents", "/$defs/result/properties/outcome", "AgentOutcome"),
@@ -220,6 +228,18 @@ pub(super) const SHAPES: &[Shape] = &[
     },
     shape("activity", "/$defs/declaration", "Declaration"),
     shape("council", "/$defs/entry", "CouncilEntry"),
+    shape("council", "/$defs/get_request", "CouncilGetRequest"),
+    shape("council", "/$defs/page_request", "CouncilPageRequest"),
+    shape("council", "/$defs/publish", "CouncilPublish"),
+    shape("council", "/$defs/publish/properties/ping", "PingTarget"),
+    shape(
+        "council",
+        "/$defs/publish/properties/ping/oneOf/0",
+        "PingEach",
+    ),
+    shape("council", "/$defs/space_request", "CouncilSpaceRequest"),
+    shape("council", "/$defs/threads_request", "CouncilThreadsRequest"),
+    shape("council", "/$defs/wake", "CouncilWake"),
     Shape {
         ids: &[("id", "AgentRef")],
         ..shape("council", "/$defs/entry_task", "CouncilTask")
@@ -927,11 +947,7 @@ pub(super) const SHAPES: &[Shape] = &[
     },
     Shape {
         derives: &["Copy"],
-        ..gateway(
-            "provider",
-            "/$defs/provider_auth/oneOf/0/properties/purpose",
-            "SignInPurpose",
-        )
+        ..gateway("provider", "/$defs/sign_in_purpose", "SignInPurpose")
     },
     Shape {
         derives: &["Copy"],
@@ -1235,6 +1251,11 @@ pub(super) const SHAPES: &[Shape] = &[
         "/$defs/review_request/properties/action",
         "ReviewAction",
     ),
+    gateway(
+        "sessions",
+        "/$defs/review_request/properties/scope",
+        "ReviewScope",
+    ),
     Shape {
         ids: &[("id", "SessionId")],
         ..gateway("history", "/$defs/history_session", "HistorySession")
@@ -1351,6 +1372,181 @@ pub(super) const SHAPES: &[Shape] = &[
         "/$defs/visualization_state/properties/edits/items",
         "VisualizationEdit",
     ),
+    gateway("extensions", "/$defs/client_extensions", "ClientExtensions"),
+    gateway(
+        "extensions",
+        "/$defs/client_extensions/properties/extensions/items",
+        "ClientExtension",
+    ),
+    gateway(
+        "extensions",
+        "/$defs/client_extensions/properties/extensions/items/properties/prompt_audience",
+        "PromptAudience",
+    ),
+    gateway(
+        "extensions",
+        "/$defs/client_extensions/properties/extensions/items/properties/symbols/items",
+        "ClientTool",
+    ),
+    Shape {
+        module: "extensions",
+        ..shape("symbol", "/$defs/callable/properties/tag", "ToolTag")
+    },
+    gateway(
+        "extensions",
+        "/$defs/client_extensions/properties/extensions/items/properties/gates/items",
+        "ClientGate",
+    ),
+    Shape {
+        module: "extensions",
+        ..shape("symbol", "/$defs/callable", "Callable")
+    },
+    Shape {
+        module: "extensions",
+        ..shape("symbol", "/$defs/parameter", "CallableParameter")
+    },
+    gateway(
+        "extensions",
+        "/$defs/client_call_result",
+        "ClientCallResult",
+    ),
+    gateway(
+        "extensions",
+        "/$defs/client_call_result/oneOf/1/properties/error",
+        "ClientCallError",
+    ),
+    gateway("settings", "/$defs/setting_change", "SettingChange"),
+    gateway("files", "/$defs/attach_entry", "AttachEntry"),
+    gateway("files", "/$defs/sdk_fs_path", "SdkPath"),
+    gateway("files", "/$defs/sdk_fs_text_path", "SdkTextPath"),
+    gateway("files", "/$defs/sdk_fs_write", "SdkFileWrite"),
+    gateway(
+        "files",
+        "/$defs/sdk_fs_write/properties/encoding",
+        "DataEncoding",
+    ),
+    gateway("files", "/$defs/sdk_fs_pair", "SdkFilePair"),
+    gateway("extensions", "/$defs/sdk_state_update", "StateUpdate"),
+    gateway("extensions", "/$defs/sdk_state_pop", "StatePop"),
+    gateway("gateway", "/$defs/empty_object", "Empty"),
+    gateway("files", "/$defs/mkdir_request", "FolderCreate"),
+    gateway("files", "/$defs/file_open", "FileOpen"),
+    gateway("push", "/$defs/device_registration", "DeviceRegistration"),
+    gateway("web", "/$defs/machine_order_request", "MachineOrderRequest"),
+    gateway("web", "/$defs/web_launch_redeem", "LaunchRedeem"),
+    gateway("gateway", "/$defs/drain_request", "DrainRequest"),
+    gateway(
+        "gateway",
+        "/$defs/client_lease_request",
+        "ClientLeaseRequest",
+    ),
+    gateway("mcp", "/$defs/mcp_server_write", "McpServerWrite"),
+    gateway("mcp", "/$defs/mcp_server_enabled", "McpServerEnabled"),
+    gateway("mcp", "/$defs/mcp_auth_flow_request", "McpAuthFlowRequest"),
+    gateway("mcp", "/$defs/mcp_auth_complete", "McpAuthComplete"),
+    gateway("mcp", "/$defs/mcp_scope", "McpScope"),
+    gateway("mcp", "/$defs/mcp_auth_start", "McpAuthStart"),
+    gateway("mcp", "/$defs/mcp_app_rpc", "McpAppRpc"),
+    gateway("projects", "/$defs/project_create", "ProjectCreate"),
+    gateway("projects", "/$defs/project_edit", "ProjectEdit"),
+    gateway("projects", "/$defs/project_order", "ProjectOrder"),
+    gateway("projects", "/$defs/project_ensure", "ProjectEnsure"),
+    gateway("projects", "/$defs/space_create", "SpaceCreate"),
+    gateway("projects", "/$defs/space_edit", "SpaceEdit"),
+    gateway("sessions", "/$defs/session_mark_read", "SessionMarkRead"),
+    gateway("sessions", "/$defs/session_create_request", "SessionCreate"),
+    gateway("sessions", "/$defs/session_edit", "SessionEdit"),
+    gateway("sessions", "/$defs/session_block_request", "BlockRequest"),
+    gateway("sessions", "/$defs/session_fork", "SessionFork"),
+    gateway(
+        "sessions",
+        "/$defs/session_model_write",
+        "SessionModelWrite",
+    ),
+    gateway(
+        "sessions",
+        "/$defs/session_archive_request",
+        "SessionArchiveRequest",
+    ),
+    gateway("provider", "/$defs/provider_add", "ProviderAdd"),
+    gateway("provider", "/$defs/provider_account_add", "AccountAdd"),
+    gateway("provider", "/$defs/provider_flow", "SignInRequest"),
+    gateway(
+        "provider",
+        "/$defs/provider_flow_complete",
+        "SignInComplete",
+    ),
+    gateway(
+        "provider",
+        "/$defs/provider_auth_purpose",
+        "SignInPurposeRequest",
+    ),
+    gateway("provider", "/$defs/provider_reset", "CreditReset"),
+    gateway(
+        "provider",
+        "/$defs/provider_flow_complete/properties/confirm",
+        "SignInConfirm",
+    ),
+    gateway(
+        "provider",
+        "/$defs/provider_add/properties/api_style",
+        "ProviderApiStyle",
+    ),
+    gateway("settings", "/$defs/router_edit", "RouterEdit"),
+    gateway(
+        "settings",
+        "/$defs/router_edit/properties/setting",
+        "ThinkingSetting",
+    ),
+    gateway(
+        "settings",
+        "/$defs/router_edit/properties/role",
+        "RouterRole",
+    ),
+    gateway("settings", "/$defs/setting_write", "SettingWrite"),
+    gateway("settings", "/$defs/settings_batch", "SettingsBatch"),
+    gateway("turns", "/$defs/turn_cancel_current", "CancelCurrent"),
+    gateway("turns", "/$defs/turn_request", "TurnRequest"),
+    gateway("turns", "/$defs/turn_request_file", "RequestFile"),
+    gateway("turns", "/$defs/turn_queue_edit", "TurnQueueEdit"),
+    gateway(
+        "prompt",
+        "/$defs/prompt_audit_decision_request",
+        "PromptDecisionRequest",
+    ),
+    gateway(
+        "prompt",
+        "/$defs/prompt_audit_resolve_request",
+        "PromptResolveRequest",
+    ),
+    gateway(
+        "prompt",
+        "/$defs/prompt_audit_accept_request",
+        "PromptAcceptRequest",
+    ),
+    gateway(
+        "prompt",
+        "/$defs/prompt_audit_send_request",
+        "PromptSendRequest",
+    ),
+    gateway("extensions", "/$defs/keybinding_run", "KeybindingRun"),
+    gateway("extensions", "/$defs/session_app_launch", "AppLaunch"),
+    gateway("secrets", "/$defs/secret_set_request", "SecretWrite"),
+    gateway("event", "/$defs/attach_request", "AttachRequest"),
+    gateway("event", "/$defs/sdk_event_request", "EventPublish"),
+    gateway(
+        "event",
+        "/$defs/sdk_notification_request",
+        "NotificationRequest",
+    ),
+    gateway("council", "/$defs/council_watch_request", "CouncilWatch"),
+    shape("voice", "/$defs/start", "VoiceStart"),
+    shape("voice", "/$defs/start/properties/privacy", "SpeechPrivacy"),
+    shape("automations", "/$defs/automation_input", "AutomationInput"),
+    shape("automations", "/$defs/automation_patch", "AutomationPatch"),
+    shape("automations", "/$defs/delivery_input", "DeliveryInput"),
+    shape("automations", "/$defs/secret_request", "SecretRequest"),
+    gateway("decisions", "/$defs/decision_load", "DecisionLoad"),
 ];
 
 /// The places that have the type of a shape: the file, the place and the shape. A place is a copy
@@ -1379,6 +1575,19 @@ pub(super) const PLAIN: &[(&str, &str, Kind)] = &[
     (
         "gateway",
         "/$defs/sdk_view_event/properties/values",
+        Kind::Object,
+    ),
+    // The type of a parameter in its language goes to the runtime as it came.
+    ("symbol", "/$defs/type", Kind::Object),
+    // The config code reads a server and names each wrong key.
+    (
+        "gateway",
+        "/$defs/session_create_request/properties/client_extensions",
+        Kind::Any,
+    ),
+    (
+        "gateway",
+        "/$defs/mcp_server_write/properties/server",
         Kind::Object,
     ),
     // An event as it went out, with its payload beside the envelope.

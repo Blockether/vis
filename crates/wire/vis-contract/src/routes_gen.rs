@@ -428,7 +428,6 @@ impl Param {
 /// A parameter of a query.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QueryKey {
-    Action,
     After,
     AppOpens,
     AppPatches,
@@ -446,7 +445,6 @@ pub enum QueryKey {
     Expires,
     Filename,
     Fleet,
-    FlowId,
     Folder,
     From,
     FromTurn,
@@ -483,7 +481,6 @@ pub enum QueryKey {
     Q,
     Query,
     Reason,
-    RedirectUrl,
     Ref,
     Regex,
     Replay,
@@ -515,7 +512,6 @@ pub enum QueryKey {
     Topic,
     TranscriptionOnly,
     Turn,
-    Value,
     VoiceId,
     WaitMs,
 }
@@ -524,7 +520,6 @@ impl QueryKey {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Action => "action",
             Self::After => "after",
             Self::AppOpens => "app_opens",
             Self::AppPatches => "app_patches",
@@ -542,7 +537,6 @@ impl QueryKey {
             Self::Expires => "expires",
             Self::Filename => "filename",
             Self::Fleet => "fleet",
-            Self::FlowId => "flow_id",
             Self::Folder => "folder",
             Self::From => "from",
             Self::FromTurn => "from_turn",
@@ -579,7 +573,6 @@ impl QueryKey {
             Self::Q => "q",
             Self::Query => "query",
             Self::Reason => "reason",
-            Self::RedirectUrl => "redirect_url",
             Self::Ref => "ref",
             Self::Regex => "regex",
             Self::Replay => "replay",
@@ -611,7 +604,6 @@ impl QueryKey {
             Self::Topic => "topic",
             Self::TranscriptionOnly => "transcription_only",
             Self::Turn => "turn",
-            Self::Value => "value",
             Self::VoiceId => "voice_id",
             Self::WaitMs => "wait_ms",
         }
@@ -620,7 +612,6 @@ impl QueryKey {
     #[must_use]
     pub fn of(name: &str) -> Option<Self> {
         Some(match name {
-            "action" => Self::Action,
             "after" => Self::After,
             "app_opens" => Self::AppOpens,
             "app_patches" => Self::AppPatches,
@@ -638,7 +629,6 @@ impl QueryKey {
             "expires" => Self::Expires,
             "filename" => Self::Filename,
             "fleet" => Self::Fleet,
-            "flow_id" => Self::FlowId,
             "folder" => Self::Folder,
             "from" => Self::From,
             "from_turn" => Self::FromTurn,
@@ -675,7 +665,6 @@ impl QueryKey {
             "q" => Self::Q,
             "query" => Self::Query,
             "reason" => Self::Reason,
-            "redirect_url" => Self::RedirectUrl,
             "ref" => Self::Ref,
             "regex" => Self::Regex,
             "replay" => Self::Replay,
@@ -707,7 +696,6 @@ impl QueryKey {
             "topic" => Self::Topic,
             "transcription_only" => Self::TranscriptionOnly,
             "turn" => Self::Turn,
-            "value" => Self::Value,
             "voice_id" => Self::VoiceId,
             "wait_ms" => Self::WaitMs,
             _ => return None,

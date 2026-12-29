@@ -353,7 +353,7 @@ use markdown::markdown;
 mod tests {
     use super::*;
     use crate::store::empty_turn;
-    use serde_json::json;
+    use serde_json::{Value, json};
     use vis_contract::{
         ids::{BlockId, StepId},
         steps::StepStatus,

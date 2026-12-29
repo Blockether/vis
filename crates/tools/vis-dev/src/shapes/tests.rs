@@ -216,6 +216,27 @@ fn tagged() -> Value {
 }
 
 #[test]
+fn a_type_with_a_secret_prints_no_value() {
+    let source = probe(json!({"type": "string", "writeOnly": true})).unwrap();
+    assert!(!source.contains("Debug,"), "{source}");
+    let quiet = "f.debug_struct(\"Probe\").finish_non_exhaustive()";
+    assert!(source.contains(quiet), "{source}");
+}
+
+/// serde reads an absent `Option` as null, so a request could leave out what it must send.
+#[test]
+fn a_request_refuses_an_absent_value_that_can_be_null() {
+    let mut files = edited("gateway", |_| {}).unwrap().into_iter();
+    let extensions = files
+        .find(|(name, _)| name == "extensions_gen.rs")
+        .unwrap()
+        .1;
+    let rule = "#[serde(deny_unknown_fields)]\npub struct StateValue {\n    \
+                #[serde(deserialize_with = \"crate::open::required\")]\n    pub value: ";
+    assert!(extensions.contains(rule), "{extensions}");
+}
+
+#[test]
 fn the_empty_word_has_a_variant() {
     let source = probe(json!({"enum": ["", "a"]})).unwrap();
     assert!(source.contains("Empty => \"\","), "{source}");
@@ -657,8 +678,8 @@ fn sdk_objects_have_the_fields_of_each_part() {
         ),
         (
             json!({"type": "object", "properties": {"value": text}, "allOf": [
-                {"$ref": "gateway.json#/$defs/settings_target"}, {"required": ["value"]}]}),
-            "    scope: ToggleScope\n    target_id: NotRequired[str]\n    value: str\n",
+                {"$ref": "#/$defs/agent"}, {"required": ["value"]}]}),
+            "    usage: NotRequired[CaseShapeUsage]\n    value: str\n",
         ),
         (
             json!({"allOf": [{"$ref": "#/$defs/agent", "required": ["id"]},

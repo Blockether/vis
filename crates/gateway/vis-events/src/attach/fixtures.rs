@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::Value;
 
 fn attached_event(attached: SessionAttached) -> Frame {
     Frame::stream(None, Payload::SessionAttached(Box::new(attached)))

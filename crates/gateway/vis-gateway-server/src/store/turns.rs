@@ -444,15 +444,14 @@ fn tokens(step: &Step) -> Option<db::Tokens> {
     })
 }
 
-fn user_attachment(row: RequestFile) -> Option<db::NewAttachment> {
-    let file = row.file;
+fn user_attachment(file: RequestFile) -> Option<db::NewAttachment> {
     // A user row can supply inline bytes but cannot point at a host file or backend key.
     Some(db::NewAttachment {
         media_type: file.media_type?,
         kind: file.kind,
         filename: file.filename,
         reference: file.reference,
-        base64: Some(row.base64?),
+        base64: Some(file.base64?),
         origin: file.origin,
         ..db::NewAttachment::default()
     })

@@ -1,11 +1,6 @@
 use super::common::answer;
-use crate::{
-    ApiError, Gateway, Method, Params, Request, Response,
-    ports::BoxFuture,
-    views::{Sent, fields},
-};
-use serde::Deserialize;
-use vis_contract::gateway::GatewayStop;
+use crate::{ApiError, Gateway, Method, Params, Request, Response, ports::BoxFuture};
+use vis_contract::gateway::{DrainRequest, GatewayStop};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/admin/status", status),
@@ -39,27 +34,17 @@ fn stop<'a>(
     })
 }
 
-/// The body of a drain. A client can leave out each limit.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct DrainBody {
-    timeout_ms: Sent<u64>,
-    grace_ms: Sent<u64>,
-}
-
 fn drain<'a>(
     gateway: &'a Gateway,
     request: &'a Request,
     _: Params<'a>,
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
-        let DrainBody {
+        let DrainRequest {
             timeout_ms,
             grace_ms,
-        } = fields(request.body_json().await?);
-        let is_valid =
-            |ms: &Sent<u64>| ms.is_empty() || ms.value().is_some_and(|n| *n <= 3_600_000);
-        if !is_valid(&timeout_ms) || !is_valid(&grace_ms) {
+        } = request.body().await?;
+        if timeout_ms.max(grace_ms) > Some(3_600_000) {
             return Err(ApiError::new(
                 400,
                 "bad-request",
@@ -69,10 +54,7 @@ fn drain<'a>(
         let result = gateway
             .services()
             .turns
-            .drain(
-                timeout_ms.into_value().unwrap_or(60_000),
-                grace_ms.into_value().unwrap_or(10_000),
-            )
+            .drain(timeout_ms.unwrap_or(60_000), grace_ms.unwrap_or(10_000))
             .await?;
         answer(200, result)
     })

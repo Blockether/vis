@@ -1,13 +1,9 @@
 use super::common::answer;
-use crate::{
-    ApiError, Gateway, Header, Method, Params, Request, Response,
-    services::ApiFuture,
-    views::{Exact, Sent, fields},
-};
-use serde::Deserialize;
-use serde_json::Value;
+use crate::{ApiError, Gateway, Header, Method, Params, Request, Response, services::ApiFuture};
 use std::collections::BTreeMap;
-use vis_contract::web::{WebBrand, WebBrandLink, WebBrandTheme, WebLaunch, WebLaunchGrant};
+use vis_contract::web::{
+    LaunchRedeem, WebBrand, WebBrandLink, WebBrandTheme, WebLaunch, WebLaunchGrant,
+};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/web/launches", mint),
@@ -84,20 +80,11 @@ fn mint<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
     })
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Redeemed {
-    code: Sent<String>,
-}
-
 fn redeem<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let code = req
-            .body_json()
-            .await
-            .map(|body| fields::<Redeemed>(body).code.into_value())?;
+        let LaunchRedeem { code } = req.body().await?;
         let now = g.ports.clock.wall_ms();
-        if !code.is_some_and(|code| g.web.lock().redeem(code.trim(), now)) {
+        if !g.web.lock().redeem(code.trim(), now) {
             return Err(ApiError::new(
                 404,
                 "launch-not-found",
@@ -134,8 +121,10 @@ fn brand<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, R
                 Ok(response)
             }
             "PUT" => {
-                let brand = sent_brand(req.body_json().await?)
-                    .map_err(|message| ApiError::new(400, "invalid-brand", message))?;
+                let brand = req.body().await?;
+                if let Some(message) = brand_fault(&brand) {
+                    return Err(ApiError::new(400, "invalid-brand", message));
+                }
                 let host = host.ok_or_else(no_site)?;
                 host.save_brand(Some(brand.clone())).await?;
                 answer(200, brand)
@@ -241,14 +230,6 @@ fn theme_fault(theme: &WebBrandTheme) -> Option<String> {
     })
 }
 
-/// The brand in `body`, or what is wrong with it.
-fn sent_brand(body: Value) -> Result<WebBrand, String> {
-    let brand = serde_json::from_value(body);
-    let Exact::<WebBrand>(brand) =
-        brand.map_err(|error| format!("Expected a web brand object: {error}"))?;
-    brand_fault(&brand).map_or(Ok(brand), Err)
-}
-
 fn brand_fault(brand: &WebBrand) -> Option<String> {
     let is_link = |link: &WebBrandLink| is_long(&link.label, 40) && is_href(&link.href);
     let is_list = |links: &Vec<WebBrandLink>| links.len() <= 6 && links.iter().all(is_link);
@@ -277,7 +258,7 @@ mod tests {
         ports::Readiness,
         testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
     };
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::sync::Arc;
     use vis_codec::lock::Lock;
 
@@ -351,12 +332,10 @@ mod tests {
 
     #[test]
     fn brand_refuses_dangerous_links_and_unknown_theme_colors() {
-        let fault = |body| sent_brand(body).unwrap_err();
+        let brand = |body| serde_json::from_value::<WebBrand>(body).unwrap();
+        let fault = |body| brand_fault(&brand(body)).unwrap();
         let themed = |theme| json!({"theme":theme});
         for (body, message) in [
-            (json!([]), "Expected a web brand object: "),
-            (json!({"name":null}), "Expected a web brand object: "),
-            (json!({"title":"Acme"}), "Expected a web brand object: "),
             (json!({"name":""}), "name - "),
             (json!({"logo":"//outside"}), "logo - "),
             (json!({"href":"javascript:bad"}), "href - "),
@@ -377,11 +356,12 @@ mod tests {
             let fault = fault(body);
             assert!(fault.starts_with(message), "{fault}");
         }
-        let brand = json!({
+        let good = json!({
             "name":"Acme", "logo":"/logo.png", "href":"https://acme.test",
             "links":[{"icon":"app","label":"Home","href":"https://acme.test"}],
             "theme":{"base":"vis-dark","colors":{"--vis-color-bg":"#112233"}}
         });
-        assert_eq!(json!(sent_brand(brand.clone()).unwrap()), brand);
+        assert_eq!(brand_fault(&brand(good.clone())), None);
+        assert_eq!(json!(brand(good.clone())), good);
     }
 }

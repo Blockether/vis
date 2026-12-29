@@ -21,7 +21,7 @@ mod search;
 mod session;
 
 pub use authority::{FileAuthority, Scope};
-pub use file_port::NativeFiles;
+pub use file_port::{NativeFiles, open_regular};
 #[cfg(unix)]
 pub use files::{DirectoryCandidate, directory_candidates};
 pub use files::{FileGrant, NativeFilesHost};

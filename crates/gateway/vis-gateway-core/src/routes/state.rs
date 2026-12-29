@@ -1,7 +1,8 @@
 use crate::{ApiError, Gateway, Header, Method, Param, Params, Request, Response, turns::State};
-use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::Value;
-use vis_contract::open::Object;
+use vis_contract::{
+    extensions::{StatePop, StateUpdate, StateValue},
+    gateway::Empty,
+};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/state/:owner", list),
@@ -42,36 +43,6 @@ route!(clear, Clear);
 route!(update, Update);
 route!(pop, Pop);
 
-/// `sdk_value` in `gateway.json`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Set {
-    value: Value,
-}
-
-/// `sdk_state_update` in `gateway.json`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Update {
-    values: Object,
-}
-
-/// `sdk_state_pop` in `gateway.json`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Pop {
-    key: String,
-    #[serde(default)]
-    default: Value,
-}
-
-/// The body, when it has the shape of `T`. Serde also reads a struct from a list: refuse that.
-async fn sent<T: DeserializeOwned>(r: &Request) -> Result<Option<T>, ApiError> {
-    let body = r.body_json().await?;
-    let body = body.is_object().then(|| T::deserialize(body).ok());
-    Ok(body.flatten())
-}
-
 async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Op) -> Result<Response, ApiError> {
     let caller = r
         .headers
@@ -80,32 +51,29 @@ async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Op) -> Result<Response
         .ok_or_else(|| denied("A live named SDK client lease is required"))?;
     let owner = super::common::path_id(p, Param::Owner);
     let key = super::common::path_id(p, Param::Key);
-    let invalid = || {
-        let message = "Check the SDK request arguments.";
-        ApiError::new(400, "invalid-request", message).public(message)
-    };
     let state = match op {
         Op::List => State::List,
         Op::Get => State::Get(key),
         Op::Set => {
-            let Set { value } = sent(r).await?.ok_or_else(invalid)?;
-            State::Set(key, value)
+            let StateValue { value } = r.body().await?;
+            State::Set(key, value.unwrap_or_default())
         }
         Op::Delete => State::Delete(key),
         Op::Clear => {
-            let body: Option<Object> = sent(r).await?;
-            body.filter(Object::is_empty).ok_or_else(invalid)?;
+            let Empty {} = r.body().await?;
             State::Clear
         }
         Op::Update => {
-            let Update { values } = sent(r).await?.ok_or_else(invalid)?;
+            let StateUpdate { values } = r.body().await?;
             State::Update(values)
         }
         Op::Pop => {
-            let body: Option<Pop> = sent(r).await?;
-            let body = body.filter(|body| !body.key.is_empty());
-            let Pop { key, default } = body.ok_or_else(invalid)?;
-            State::Pop(key, default)
+            let StatePop { key, default } = r.body().await?;
+            if key.is_empty() {
+                let message = "key must be a non-empty string";
+                return Err(ApiError::new(400, "invalid-request", message).public(message));
+            }
+            State::Pop(key, default.into_value().unwrap_or_default())
         }
     };
     if owner != caller {

@@ -4,11 +4,9 @@ mod validate;
 use validate::Refused;
 
 use super::Names;
-use crate::{ApiError, rules::Shape};
-use serde::Deserialize;
+use crate::ApiError;
 use serde_json::Value;
 use std::{
-    borrow::Cow,
     collections::{BTreeMap, BTreeSet, VecDeque},
     future::Future,
     pin::Pin,
@@ -17,8 +15,8 @@ use std::{
 };
 use vis_codec::{etag::json_sha256, lock::Lock};
 use vis_contract::{
-    extensions::{ClientCall, ClientCalls},
-    foreign,
+    activity::Presentation,
+    extensions::{ClientCall, ClientCallResult, ClientCalls, ClientExtension},
     open::Object,
 };
 
@@ -28,7 +26,7 @@ const RETAINED_LIMIT: usize = 256;
 
 struct Registration {
     owner: String,
-    specs: Arc<[Value]>,
+    specs: Arc<[ClientExtension]>,
     calls: BTreeMap<String, Call>,
     finished: VecDeque<String>,
     era: Arc<()>,
@@ -43,8 +41,8 @@ struct Call {
 
 #[derive(Default)]
 struct State {
-    result: Option<Result<Value, ApiError>>,
-    activity: Option<Value>,
+    result: Option<Result<ClientCallResult, ApiError>>,
+    activity: Option<Presentation>,
     wake: Option<Waker>,
 }
 
@@ -72,13 +70,13 @@ impl std::fmt::Debug for Pending {
 }
 
 impl Pending {
-    pub fn take_activity(&self) -> Option<Value> {
+    pub fn take_activity(&self) -> Option<Presentation> {
         self.cell.lock().activity.take()
     }
 }
 
 impl Future for Pending {
-    type Output = Result<Value, ApiError>;
+    type Output = Result<ClientCallResult, ApiError>;
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let mut state = self.cell.lock();
         if let Some(result) = state.result.take() {
@@ -161,7 +159,7 @@ fn names_overlap(a: &str, b: &str) -> bool {
 
 /// A validated set of callbacks without any session or lease side effects.
 #[derive(Clone)]
-pub struct Manifest(Arc<[Value]>);
+pub struct Manifest(Arc<[ClientExtension]>);
 
 impl std::fmt::Debug for Manifest {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -194,97 +192,28 @@ impl Manifest {
     }
 }
 
-/// The declarations of one client.
-#[derive(Deserialize)]
-#[serde(default, bound(deserialize = "T: Deserialize<'de> + Default"))]
-struct ClientExtensions<T> {
-    #[serde(deserialize_with = "foreign::rows")]
-    extensions: Vec<T>,
+type ByName<'a> = BTreeMap<&'a str, &'a ClientExtension>;
+
+fn by_name(specs: &[ClientExtension]) -> ByName<'_> {
+    specs
+        .iter()
+        .map(|spec| (spec.name.as_str(), spec))
+        .collect()
 }
 
-impl<T> Default for ClientExtensions<T> {
-    fn default() -> Self {
-        Self {
-            extensions: Vec::new(),
-        }
-    }
+fn has_callable(spec: &ClientExtension, name: &str) -> bool {
+    let mut gates = spec.gates.iter().flatten();
+    spec.symbols.iter().any(|tool| tool.name == name) || gates.any(|gate| gate.symbol == name)
 }
 
-/// The names in a client extension. The gateway checks them and serves the extension as it came.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Declared<'a> {
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    name: Cow<'a, str>,
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    alias: Cow<'a, str>,
-    #[serde(borrow, deserialize_with = "foreign::rows")]
-    symbols: Vec<DeclaredTool<'a>>,
-    #[serde(borrow, deserialize_with = "foreign::rows")]
-    gates: Vec<DeclaredGate<'a>>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct DeclaredTool<'a> {
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    name: Cow<'a, str>,
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    tag: Cow<'a, str>,
-    #[serde(borrow, deserialize_with = "foreign::texts")]
-    params: Vec<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::object")]
-    contract: DeclaredContract<'a>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct DeclaredContract<'a> {
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    name: Cow<'a, str>,
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    tag: Cow<'a, str>,
-}
-
-impl DeclaredTool<'_> {
-    /// Whether its contract is about this tool.
-    fn has_own_contract(&self) -> bool {
-        self.contract.name == self.name && self.contract.tag == self.tag
-    }
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct DeclaredGate<'a> {
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    op: Cow<'a, str>,
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    symbol: Cow<'a, str>,
-}
-
-impl<'a> Declared<'a> {
-    fn read(spec: &'a Value) -> Self {
-        foreign::view(spec)
-    }
-
-    fn has_callable(&self, name: &str) -> bool {
-        self.symbols.iter().any(|tool| tool.name == name)
-            || self.gates.iter().any(|gate| gate.symbol == name)
-    }
-}
-
-type ByName<'a> = BTreeMap<Cow<'a, str>, &'a Value>;
-
-fn by_name(specs: &[Value]) -> ByName<'_> {
-    let rows = specs.iter();
-    rows.map(|spec| (Declared::read(spec).name, spec)).collect()
-}
-
-fn check_names(specs: &[Value], by_name: &ByName<'_>, existing: &Names) -> Result<(), ApiError> {
-    let declared: Vec<_> = specs.iter().map(Declared::read).collect();
-    let aliases: BTreeSet<_> = declared.iter().map(|spec| &spec.alias).collect();
-    let tools = declared.iter().flat_map(|spec| &spec.symbols);
-    let tools: Vec<_> = tools.map(|tool| tool.name.as_ref()).collect();
+fn check_names(
+    specs: &[ClientExtension],
+    by_name: &ByName<'_>,
+    existing: &Names,
+) -> Result<(), ApiError> {
+    let aliases: BTreeSet<_> = specs.iter().map(|spec| &spec.alias).collect();
+    let tools = specs.iter().flat_map(|spec| &spec.symbols);
+    let tools: Vec<_> = tools.map(|tool| tool.name.as_str()).collect();
     if aliases.len() != specs.len()
         || existing
             .extensions
@@ -330,9 +259,8 @@ impl Registry {
         if by_name.len() != specs.len()
             || prior.as_ref().is_some_and(|r| {
                 r.specs.iter().any(|before| {
-                    by_name
-                        .get(&Declared::read(before).name)
-                        .is_none_or(|after| without_prompt(before) != without_prompt(after))
+                    let after = by_name.get(before.name.as_str());
+                    after.is_none_or(|after| without_prompt(before) != without_prompt(after))
                 })
             })
         {
@@ -359,7 +287,7 @@ impl Registry {
         Ok(warnings)
     }
 
-    pub fn declarations(&self, sid: &str) -> Arc<[Value]> {
+    pub fn declarations(&self, sid: &str) -> Arc<[ClientExtension]> {
         let all = self.0.lock();
         all.get(sid).map(|r| r.specs.clone()).unwrap_or_default()
     }
@@ -430,8 +358,7 @@ impl Registry {
             .get_mut(sid)
             .filter(|r| Arc::ptr_eq(&r.era, &binding.era))
             .ok_or_else(gone)?;
-        let mut declared = r.specs.iter().map(Declared::read);
-        if !declared.any(|spec| spec.has_callable(name)) || r.calls.contains_key(&id) {
+        if !r.specs.iter().any(|spec| has_callable(spec, name)) || r.calls.contains_key(&id) {
             return Err(gone());
         }
         if r.calls.len() - r.finished.len() >= PENDING_LIMIT {
@@ -464,14 +391,13 @@ impl Registry {
         })
     }
 
-    pub fn activity(&self, sid: &str, owner: &str, id: &str, value: Value) -> Result<(), ApiError> {
-        if !Shape::ActivityPresentation.fits(&value) {
-            return Err(ApiError::new(
-                400,
-                "invalid_client_activity",
-                "Invalid Activity presentation",
-            ));
-        }
+    pub fn activity(
+        &self,
+        sid: &str,
+        owner: &str,
+        id: &str,
+        activity: Presentation,
+    ) -> Result<(), ApiError> {
         let wake = {
             let mut all = self.0.lock();
             let call = owned(all.get_mut(sid), owner)?
@@ -480,7 +406,7 @@ impl Registry {
                 .filter(|c| c.result.is_none())
                 .ok_or_else(gone)?;
             let mut state = call.cell.lock();
-            state.activity = Some(value);
+            state.activity = Some(activity);
             state.wake.take()
         };
         if let Some(w) = wake {
@@ -490,7 +416,13 @@ impl Registry {
     }
 
     /// Take the result of a call. The same result again changes nothing.
-    pub fn result(&self, sid: &str, owner: &str, id: &str, result: Value) -> Result<(), ApiError> {
+    pub fn result(
+        &self,
+        sid: &str,
+        owner: &str,
+        id: &str,
+        result: ClientCallResult,
+    ) -> Result<(), ApiError> {
         validate::result(&result)?;
         let digest = json_sha256(&result);
         let wake = {
@@ -527,12 +459,11 @@ impl Registry {
     }
 }
 
-fn without_prompt(v: &Value) -> Value {
-    let mut copy = v.clone();
-    if let Some(fields) = copy.as_object_mut() {
-        fields.shift_remove("prompt");
+fn without_prompt(extension: &ClientExtension) -> ClientExtension {
+    ClientExtension {
+        prompt: None,
+        ..extension.clone()
     }
-    copy
 }
 
 fn detach(r: Option<Registration>) {
@@ -608,6 +539,7 @@ mod tests {
 
     fn answer(registry: &Registry, text: &str, taken: &AtomicU8) {
         let result = json!({"status":"success","result":text});
+        let result = serde_json::from_value(result).unwrap();
         if registry.result("s", "a", "1", result).is_ok() {
             taken.fetch_add(1, Ordering::SeqCst);
         }

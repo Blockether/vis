@@ -2370,7 +2370,6 @@ fn a_member_talks_to_the_agent_only_in_an_own_session() {
             json!({"turn_features":{}}),
             json!({"attachments":[]}),
             json!({"comments":[]}),
-            json!({"turn_root":"/"}),
             json!({"request":"/skill:x"}),
             json!({"request":" /help"}),
             json!({"request":"!ls"}),
@@ -2389,6 +2388,9 @@ fn a_member_talks_to_the_agent_only_in_an_own_session() {
                 "{extra}"
             );
         }
+        // The folder of a turn comes from the host. No request can name it.
+        let rooted = json!({"request":"hello","turn_root":"/"});
+        assert_eq!(ask("POST", turns.clone(), rooted).await.0, 400);
         let long = json!({"request": "a".repeat(256 * 1024 + 1)});
         let (code, refused) = ask("POST", turns.clone(), long).await;
         assert_eq!(
@@ -2442,12 +2444,12 @@ fn a_member_talks_to_the_agent_only_in_an_own_session() {
                 .0,
             400
         );
-        for file in [
-            json!({"upload_id":memo,"reference":"/host"}),
-            json!({"path":"/host"}),
-            json!({"base64":"YQ=="}),
+        for (file, status) in [
+            (json!({"upload_id":memo,"reference":"/host"}), 403),
+            (json!({"path":"/host"}), 400),
+            (json!({"base64":"YQ=="}), 403),
         ] {
-            assert_eq!(ask("POST", turns.clone(), message(file)).await.0, 403);
+            assert_eq!(ask("POST", turns.clone(), message(file)).await.0, status);
         }
         let hello =
             json!({"request":"hello","idempotency_key":"k1","attachments":[{"upload_id":memo}]});

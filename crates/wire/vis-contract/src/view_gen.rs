@@ -969,6 +969,7 @@ enum OperatorActionWord {
 
 /// The fields of each `OperatorAction`.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct OperatorActionFields {
     action: OperatorActionWord,
     node_id: Option<String>,
@@ -1234,6 +1235,7 @@ impl SubmissionComment {
 
 /// `gateway.json` `/$defs/sdk_view_submission`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SubmissionStep {
     pub submission_id: String,
     pub status: SubmissionStatus,
@@ -1359,6 +1361,7 @@ impl ThreadMessage {
 
 /// `gateway.json` `/$defs/sdk_view_close`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ViewClose {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -1657,6 +1660,7 @@ impl ViewPicture {
 
 /// `gateway.json` `/$defs/sdk_view_reply`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ViewReply {
     pub node_id: String,
     pub body: String,
@@ -1736,6 +1740,7 @@ impl ViewStatus {
 
 /// `gateway.json` `/$defs/sdk_view_validation`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ViewValidation {
     /// Bounds: `minLength` 1.
     pub request_id: String,
@@ -1744,6 +1749,7 @@ pub struct ViewValidation {
 
 /// `gateway.json` `/$defs/sdk_view_watch`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ViewWatch {
     pub after: u64,
     pub after_seq: u64,

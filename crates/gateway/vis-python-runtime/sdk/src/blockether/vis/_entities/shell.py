@@ -61,10 +61,6 @@ def _validate_start(args: dict[str, Any]) -> None:
     if isinstance(stdin, (bytes, bytearray, memoryview)):
         # JSON carries text only, so the bytes go as base64.
         args["stdin"] = {"base64": base64.b64encode(bytes(stdin)).decode("ascii")}
-    elif stdin in ("tty", "null"):
-        raise ValueError(
-            "Shell stdin is the data for the command. For a terminal, use is_tty=True."
-        )
     elif stdin is not None and not isinstance(stdin, str):
         raise ValueError("Shell stdin must be text, bytes or None")
     if type(args["is_tty"]) is not bool:

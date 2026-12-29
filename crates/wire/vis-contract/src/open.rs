@@ -42,8 +42,16 @@ pub(crate) fn exact<T: DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|error| error.to_string())
 }
 
-/// Reads a field of a stored row. A value of another shape reads as the default, so that a row of
-/// an older gateway stays readable.
+/// Reads a field that can be null and must be there. Without this, serde reads an absent field as
+/// null.
+///
+/// # Errors
+/// The field is absent, or its value does not fit.
+pub fn required<'de, T: Deserialize<'de>, D: Deserializer<'de>>(field: D) -> Result<T, D::Error> {
+    T::deserialize(field)
+}
+
+/// Reads a field of a stored row. A value of another shape reads as the default.
 ///
 /// # Errors
 /// The value is not JSON.

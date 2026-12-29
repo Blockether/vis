@@ -18,7 +18,7 @@ use vis_contract::{
     event::{Payload, TurnFile},
     runtime::OutsideCode,
     steps::{FaultDetail, StepRevision},
-    turns::TurnSettledStatus as Status,
+    turns::{TurnRequest, TurnSettledStatus as Status},
 };
 use vis_engine::{
     driver::{
@@ -231,12 +231,13 @@ fn plan() -> TurnPlan {
     plan_for(json!({"request":"Hello"}))
 }
 fn plan_for(body: Value) -> TurnPlan {
+    let body: TurnRequest = serde_json::from_value(body).unwrap();
     let mut queue = SessionQueue::new("s".into());
     let mut turn = queue
         .submit(Admission {
             turn_id: "t".into(),
             now: 42,
-            input: Submission::read(body).unwrap(),
+            input: Submission::try_from(body).unwrap(),
             previews: Previews::default(),
         })
         .unwrap()

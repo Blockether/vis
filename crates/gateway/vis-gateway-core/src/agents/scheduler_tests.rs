@@ -4,12 +4,13 @@ use crate::{
     ports::Readiness,
     services::{Routing, Services},
     store::{SessionRecord, SettingOwner, Settings, Space, Store, StoreFuture},
-    testing::{CountedIds, InlineSpawner, ManualClock, object, ready},
+    testing::{CountedIds, InlineSpawner, ManualClock, ready},
     turns::Turns,
 };
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use vis_contract::{
+    agents::AgentTask,
     council::{CouncilMemberState, CouncilReplay, NewCouncilEntry},
     turns::{RequestKind, Turn, TurnStatus},
 };
@@ -17,9 +18,11 @@ use vis_contract::{
 const LEADER: &str = "00000000-0000-4000-8000-000000000001";
 
 /// The arguments of a run: each task text with a title.
-fn titled<T: AsRef<str>>(tasks: impl IntoIterator<Item = T>) -> Map<String, Value> {
-    let task = |task: T| json!({"title":"Check", "task":task.as_ref()});
-    Map::from_iter([("tasks".into(), tasks.into_iter().map(task).collect())])
+fn titled<T: Into<String>>(tasks: impl IntoIterator<Item = T>) -> AgentTasks {
+    let task = |task: T| AgentTask::new(task.into(), "Check".into());
+    AgentTasks {
+        tasks: tasks.into_iter().map(task).collect(),
+    }
 }
 
 fn facts(id: String) -> SessionFacts {
@@ -458,7 +461,7 @@ fn a_ping_continues_a_failed_child_under_the_same_task_id() {
     let child = batch[0].session_id.to_string();
     ready(scheduler.agent_patch(child.clone(), AgentStatus::Failed.into())).unwrap();
     let mut message = Message::new("continue".into(), Some("active".into()));
-    message.ping = Some(Ping::Sessions(vec![child.clone()]));
+    message.ping = Some(PingTarget::List(vec![child.clone()]));
     let entry = ready(council::publish(&gw, LEADER, message)).unwrap();
     assert_eq!(
         json!(entry.tasks),
@@ -594,7 +597,10 @@ fn asking() -> (Gateway, Arc<TeamEvents>, Arc<ManualClock>) {
 #[test]
 fn the_team_sees_a_question_while_it_is_open() {
     let (gw, events, clock) = asking();
-    let args = object(json!({"question":"Which port?","reply_timeout":1}));
+    let args = AgentQuestion {
+        reply_timeout: Some(1.0),
+        ..AgentQuestion::new("Which port?".into())
+    };
     let mut question = Box::pin(ask(&gw, "child", "active", args, &|_| ()));
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     let early = question.as_mut().poll(&mut context);
@@ -613,7 +619,7 @@ fn the_team_sees_a_question_while_it_is_open() {
 #[test]
 fn a_dropped_question_leaves_the_team_row() {
     let (gw, _, _) = asking();
-    let args = object(json!({"question":"Which port?"}));
+    let args = AgentQuestion::new("Which port?".into());
     let mut question = Box::pin(ask(&gw, "child", "active", args, &|_| ()));
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     assert!(question.as_mut().poll(&mut context).is_pending());

@@ -19,6 +19,7 @@ use vis_contract::{
         McpAuthCancelled, McpAuthFlow, McpAuthStatus, McpCallbackMode, McpServerRow,
         McpServerStatus, McpTest, McpTestTool, McpTokenStatus,
     },
+    open::Object,
     settings::SettingScope,
 };
 
@@ -1110,7 +1111,7 @@ const fn owner_scope(owner: &SettingOwner) -> SettingScope {
 /// that the written one gets. A map that the client leaves out keeps all its saved values.
 #[derive(Default)]
 pub(crate) struct Written {
-    pub server: Value,
+    pub server: Object,
     pub keep_env: Option<Vec<String>>,
     pub keep_headers: Option<Vec<String>>,
 }
@@ -1120,9 +1121,7 @@ impl Written {
     /// never stores an empty secret.
     pub(crate) fn over(self, saved: Option<&McpServer>) -> Result<McpServer, ApiError> {
         let invalid = |message: String| fault(400, "mcp/invalid-server", message);
-        let Value::Object(mut spec) = self.server else {
-            return Err(invalid("MCP server must be an object".into()));
-        };
+        let mut spec = self.server;
         let env = saved.and_then(McpServer::stdio);
         let env = env.and_then(|stdio| stdio.env.as_ref());
         let remote = saved.and_then(McpServer::remote);

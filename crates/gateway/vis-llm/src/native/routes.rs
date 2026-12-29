@@ -19,17 +19,18 @@ use vis_contract::{
     foreign,
     nullable::Nullable,
     provider::{
-        AuthState, AuthStatus, CatalogModel, LimitsReport, ModelsCatalog, ProviderAccount,
-        ProviderLimits, ProviderStatus, RegisteredProvider, ReportStatus, ResetOutcome,
-        ResetResult, RouterFleet, RouterProvider,
+        AuthState, AuthStatus, CatalogModel, CreditReset, LimitsReport, ModelsCatalog,
+        ProviderAccount, ProviderAdd, ProviderLimits, ProviderStatus, RegisteredProvider,
+        ReportStatus, ResetOutcome, ResetResult, RouterFleet, RouterProvider,
     },
     sessions::ModelPref,
+    settings::{RouterEdit, ThinkingSetting},
 };
 use vis_gateway_core::{
     ApiError,
     services::{
-        ApiFuture, NewProvider, Probe, ProviderAnswer, ProviderOp, ProviderRoutes, ProviderTarget,
-        ResetAsk, RouteRow, Routing, ThinkingEdit, ThinkingSetting,
+        ApiFuture, Probe, ProviderAnswer, ProviderOp, ProviderRoutes, ProviderTarget, RouteRow,
+        Routing,
     },
     store::{ModelPin, SessionFacts},
 };
@@ -625,7 +626,7 @@ impl Routes {
             models: rows,
         }
     }
-    async fn add(&self, input: NewProvider) -> Result<RouterFleet, ApiError> {
+    async fn add(&self, input: ProviderAdd) -> Result<RouterFleet, ApiError> {
         let entry = provider_entry(input)?;
         let id = entry.id.clone();
         let id = id.as_str();
@@ -663,7 +664,7 @@ impl Routes {
         self.flush(id);
         Ok(self.scoped_fleet(Probe::None, Vec::new(), Some(true)).await)
     }
-    async fn select(&self, input: ThinkingEdit) -> Result<RouterFleet, ApiError> {
+    async fn select(&self, input: RouterEdit) -> Result<RouterFleet, ApiError> {
         let _guard = self.mutation.lock().await;
         let mut config = self.current();
         let entry = config
@@ -672,15 +673,15 @@ impl Routes {
             .find(|p| p.id == input.provider)
             .ok_or_else(|| sdk_error("invalid-request", "Unknown configured provider."))?;
         let value = match input.setting {
-            ThinkingSetting::Level => &mut entry.reasoning_level,
-            ThinkingSetting::Effort => &mut entry.reasoning_effort,
+            ThinkingSetting::ReasoningLevel => &mut entry.reasoning_level,
+            ThinkingSetting::ReasoningEffort => &mut entry.reasoning_effort,
         };
-        value.clone_from(&input.value);
+        *value = input.value.value().cloned();
         self.hooks.change(ConfigChange::Thinking(input)).await?;
         self.configure(config);
         Ok(self.fleet(Probe::None).await)
     }
-    async fn reset(&self, id: &str, input: ResetAsk) -> Result<ResetResult, ApiError> {
+    async fn reset(&self, id: &str, input: CreditReset) -> Result<ResetResult, ApiError> {
         if preset(id).is_none() && self.lookup(id).is_none() {
             return Err(ApiError::new(
                 404,
@@ -694,15 +695,7 @@ impl Routes {
                 "This provider has no reset credits.",
             ));
         }
-        let invalid = || {
-            sdk_error(
-                "invalid-reset-request",
-                "An account ID and an idempotency key are required.",
-            )
-        };
-        let account = &input.account_id.ok_or_else(invalid)?;
-        let key = input.idempotency_key.filter(|s| s.len() <= 256);
-        let key = &key.ok_or_else(invalid)?;
+        let (account, key) = (input.account_id.trim(), input.idempotency_key.trim());
         let definition = self.definition(id);
         let preset = definition.preset_or_custom();
         if definition
@@ -727,7 +720,7 @@ impl Routes {
             .await
             .map_err(|_| fail())?;
         for attempt in 0..=1 {
-            if resolve.account.as_ref() != Some(account) {
+            if resolve.account.as_deref() != Some(account) {
                 return Err(ApiError::new(
                     409,
                     "account-changed",
@@ -736,7 +729,9 @@ impl Routes {
             }
             let facts = definition.facts(preset.style, &resolve);
             let (req, ttl) =
-                limits::reset_credit_request(&facts, account, Some(key)).ok_or_else(invalid)?;
+                limits::reset_credit_request(&facts, account, Some(key)).ok_or_else(|| {
+                    sdk_error("invalid-reset-request", "The account cannot use a reset.")
+                })?;
             let (code, body) = self.exchange(req, ttl).await.map_err(|_| fail())?;
             if attempt == 0 && matches!(code, 401 | 403) {
                 let rejected = resolve.credential.as_deref();
@@ -810,10 +805,9 @@ impl Routes {
             ProviderOp::AuthStart(purpose) => {
                 self.start_account(id, Some(account), purpose).await?.into()
             }
-            ProviderOp::AuthStep { flow_id, step } => self
-                .account_flow(flow_id.as_deref(), step, id, account)
-                .await?
-                .into(),
+            ProviderOp::AuthStep { flow_id, step } => {
+                self.account_flow(&flow_id, step, id, account).await?.into()
+            }
             ProviderOp::Logout(purpose) => self.logout_account(id, account, purpose).await?.into(),
             _ => return Err(unknown_account()),
         })
@@ -940,9 +934,7 @@ impl ProviderRoutes for Routes {
                 ProviderOp::AuthStart(purpose) => {
                     self.start_account(id, None, purpose).await?.into()
                 }
-                ProviderOp::AuthStep { flow_id, step } => {
-                    self.step(flow_id.as_deref(), step).await?.into()
-                }
+                ProviderOp::AuthStep { flow_id, step } => self.step(&flow_id, step).await?.into(),
                 ProviderOp::Logout(purpose) => self.logout(id, purpose).await?.into(),
                 ProviderOp::Limits => {
                     let report = self.usage(&self.definition(id), 30_000).await;
@@ -1193,7 +1185,7 @@ fn is_endpoint(url: &str) -> bool {
     })
 }
 
-fn provider_entry(input: NewProvider) -> Result<ConfiguredProvider, ApiError> {
+fn provider_entry(input: ProviderAdd) -> Result<ConfiguredProvider, ApiError> {
     let mut entry = ConfiguredProvider {
         id: input.id,
         base_url: input.base_url,
@@ -1219,16 +1211,8 @@ fn provider_entry(input: NewProvider) -> Result<ConfiguredProvider, ApiError> {
             format!("no such provider preset: {id}"),
         ));
     };
-    if !is_custom_id(id)
-        || !matches!(
-            style.as_str(),
-            "openai-compatible-chat" | "openai-compatible-responses" | "anthropic"
-        )
-    {
-        return Err(sdk_error(
-            "invalid-request",
-            "Invalid provider ID or API style.",
-        ));
+    if !is_custom_id(id) {
+        return Err(sdk_error("invalid-request", "Invalid provider ID."));
     }
     if !entry.base_url.as_deref().is_some_and(is_endpoint) {
         return Err(sdk_error(
@@ -1236,11 +1220,12 @@ fn provider_entry(input: NewProvider) -> Result<ConfiguredProvider, ApiError> {
             "Enter an HTTP or HTTPS base URL without credentials or a query.",
         ));
     }
-    if input.models.is_empty() {
+    let models = input.models.unwrap_or_default();
+    if models.is_empty() {
         return Err(sdk_error("invalid-request", "Enter at least one model ID."));
     }
-    entry.api_style = Some(style);
-    let models = input.models.into_iter().map(|name| ConfiguredModel {
+    entry.api_style = Some(style.wire().into());
+    let models = models.into_iter().map(|name| ConfiguredModel {
         name,
         ..ConfiguredModel::default()
     });
@@ -1250,12 +1235,13 @@ fn provider_entry(input: NewProvider) -> Result<ConfiguredProvider, ApiError> {
 
 #[test]
 fn custom_provider_requires_an_endpoint_and_explicit_models() {
+    use vis_contract::provider::ProviderApiStyle;
     let entry = |id: &str, models: &[&str]| {
-        provider_entry(NewProvider {
+        provider_entry(ProviderAdd {
             id: id.into(),
             base_url: Some("https://example.org/v1".into()),
-            api_style: Some("anthropic".into()),
-            models: models.iter().map(|&id| id.into()).collect(),
+            api_style: Some(ProviderApiStyle::Anthropic),
+            models: Some(models.iter().map(|&id| id.into()).collect()),
         })
     };
     let added = entry("my-host", &["org/model"]).unwrap();

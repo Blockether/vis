@@ -1427,7 +1427,7 @@ pub(crate) fn mcp_owners(facts: &SessionFacts) -> Vec<SettingOwner> {
     owners
 }
 
-fn mark_audio(file: &mut TurnFile, accepts: &(dyn Fn(&str) -> bool + Sync)) {
+fn mark_audio(file: &mut RequestFile, accepts: &(dyn Fn(&str) -> bool + Sync)) {
     let media = file.media_type.as_deref();
     if file.native_input.is_none()
         && media.is_some_and(|mime| mime.starts_with("audio/") && accepts(mime))
@@ -1438,7 +1438,7 @@ fn mark_audio(file: &mut TurnFile, accepts: &(dyn Fn(&str) -> bool + Sync)) {
 
 /// The files as the events name them, without their bytes.
 fn turn_files(rows: &[RequestFile]) -> Vec<TurnFile> {
-    rows.iter().map(|row| row.file.clone()).collect()
+    rows.iter().map(TurnFile::from).collect()
 }
 
 /// Add the files of a message: first the sounds, then the pictures, as the history does.
@@ -1448,20 +1448,19 @@ fn attach_files(
     accepts: &(dyn Fn(&str) -> bool + Sync),
 ) {
     for row in &mut *rows {
-        mark_audio(&mut row.file, accepts);
+        mark_audio(row, accepts);
     }
-    let (sounds, pictures): (Vec<_>, Vec<_>) = rows
-        .iter()
-        .partition(|row| row.file.native_input == Some(true));
+    let (sounds, pictures): (Vec<_>, Vec<_>) =
+        rows.iter().partition(|row| row.native_input == Some(true));
     for row in sounds.into_iter().chain(pictures) {
         attach_input(user, row);
     }
 }
 
 fn attach_input(user: &mut Message, row: &RequestFile) {
-    let media = row.file.media_type.as_deref().unwrap_or_default();
+    let media = row.media_type.as_deref().unwrap_or_default();
     let data = row.base64.as_deref();
-    if row.file.native_input == Some(true)
+    if row.native_input == Some(true)
         && let Some(data) = data
     {
         let content = match media.split_once('/') {
@@ -1478,7 +1477,7 @@ fn attach_input(user: &mut Message, row: &RequestFile) {
         user.parts.push(content.into());
     } else if let Some(image) = data.filter(|data| image_bytes(media, data)) {
         let bytes = vis_contract::base64::base64_decode(image).unwrap_or_default();
-        let name = row.file.filename.as_deref();
+        let name = row.filename.as_deref();
         let url = match crate::image_fit::fit(&bytes) {
             Ok(None) => {
                 user.parts.push(crate::store::ImageReplay::upload_label(

@@ -10,6 +10,7 @@ use vis_contract::{
     content::Block,
     context::SessionContext,
     council::{CouncilEntry, CouncilPing, CouncilReplay, CouncilThread, NewCouncilEntry},
+    extensions::ExtensionLayer,
     open::Object,
     search::{SessionMatch, TranscriptSearch},
     sessions::ModelPref,
@@ -205,7 +206,7 @@ pub struct NewSession {
     /// A requested pin, so a Store can refuse unsupported creates before a write.
     pub model_pref: Option<ModelPin>,
     pub idempotency_key: Option<String>,
-    pub sources: Option<Vec<String>>,
+    pub sources: Option<Vec<ExtensionLayer>>,
     pub extensions: Option<Vec<String>>,
     pub client_extensions: Option<Manifest>,
 }

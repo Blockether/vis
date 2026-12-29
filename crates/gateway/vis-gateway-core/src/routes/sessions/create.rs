@@ -1,50 +1,27 @@
 //! Create a session.
 
 use super::{
-    super::common::*, OpenSections, extensions, fields, list_of, models, open_session, prewarm,
-    snapshot_cursor, spaces, transcripts, views, warn_names,
+    super::common::*, OpenSections, extensions, models, open_session, prewarm, snapshot_cursor,
+    spaces, transcripts, views, warn_names,
 };
 use crate::{
     ApiError, Gateway, Header, Params, Request, Response,
     extensions::client,
     services::ApiFuture,
     store::{ArchiveFilter, ModelPin, NewSession, SessionCreation, StoreError},
+    views::nonblank,
 };
-use serde::Deserialize;
-use serde_json::Value;
+use std::borrow::Cow;
 use vis_contract::{
+    extensions::ExtensionLayer,
     nullable::Nullable,
-    open::or_default,
+    open::Any,
     projects::Project,
-    sessions::{ModelPref, SessionCreated},
+    sessions::{ModelPref, SessionCreate, SessionCreated},
 };
 
 fn create_error(message: &'static str) -> ApiError {
     invalid(message).public(message)
-}
-
-/// The body as the client sent it. `CreateRequest::read` checks each field.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Body {
-    is_child: Nullable<Value>,
-    space_ids: Value,
-    project_id: Value,
-    sources: Value,
-    extensions: Value,
-    provider: Value,
-    model: Value,
-    account: Value,
-    idempotency_key: Value,
-    client_extensions: Nullable<Value>,
-    root: Value,
-    runtime_id: Value,
-    #[serde(deserialize_with = "or_default")]
-    channel: Option<String>,
-    #[serde(deserialize_with = "or_default")]
-    title: Option<String>,
-    #[serde(deserialize_with = "or_default")]
-    external_id: Option<String>,
 }
 
 /// A request whose fields are right on their own.
@@ -53,79 +30,99 @@ struct CreateRequest {
     owner: Option<String>,
     project_id: Option<String>,
     space_ids: Vec<String>,
-    sources: Option<Vec<String>>,
+    sources: Option<Vec<ExtensionLayer>>,
     extensions: Option<Vec<String>>,
     pin: Option<ModelPin>,
     /// The provider of the pin decides if it is right.
-    account: Value,
+    account: Option<String>,
     key: Option<String>,
-    client_extensions: Option<Value>,
+    client_extensions: Option<Any>,
     root: Option<String>,
     /// A retry keeps the first runtime, so only a new session checks it.
-    runtime_id: Value,
+    runtime_id: Option<String>,
     channel: String,
     title: Option<String>,
-    external_id: Option<String>,
+}
+
+fn pin(provider: Nullable<String>, model: Nullable<String>) -> Result<Option<ModelPin>, ApiError> {
+    if provider.value().is_none() && model.value().is_none() {
+        return Ok(None);
+    }
+    let filled = |text: Nullable<String>| {
+        let text = text.into_value()?;
+        nonblank(&text).map(str::to_owned)
+    };
+    let pin = filled(provider).zip(filled(model));
+    let (provider, model) =
+        pin.ok_or_else(|| create_error("provider and model must be given together"))?;
+    Ok(Some(ModelPin { provider, model }))
+}
+
+fn check_runtime(id: &str) -> Result<(), ApiError> {
+    let is_id = id.len() <= 40
+        && id.starts_with(|first: char| first.is_ascii_lowercase())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if is_id {
+        return Ok(());
+    }
+    // Do not echo text that can carry a credential assignment.
+    let is_plain = |b: u8| b.is_ascii_alphanumeric() || b"-_. /".contains(&b);
+    let shown = if id.len() <= 80 && id.bytes().all(is_plain) {
+        Cow::Owned(format!("\"{id}\""))
+    } else {
+        Cow::Borrowed("[REDACTED]")
+    };
+    let message = format!(
+        "Invalid runtime ID: {shown}. Use 1 to 40 lowercase letters, digits or hyphens. Start with a letter."
+    );
+    Err(ApiError::new(400, "invalid-runtime", "Invalid runtime ID").public(message))
 }
 
 impl CreateRequest {
-    fn read(body: Value) -> Result<Self, ApiError> {
-        let body: Body = fields(body);
-        match body.is_child {
-            Nullable::Absent | Nullable::Value(Value::Bool(false)) => {}
-            Nullable::Value(Value::Bool(true)) => {
-                return Err(create_error(
-                    "is_child needs the bound session of an extension",
-                ));
-            }
-            Nullable::Null | Nullable::Value(_) => {
-                return Err(create_error("is_child must be a boolean"));
-            }
+    fn read(body: SessionCreate) -> Result<Self, ApiError> {
+        if body.is_child == Some(true) {
+            return Err(create_error(
+                "is_child needs the bound session of an extension",
+            ));
         }
-        let space_ids = list_of(&body.space_ids, "space_ids must be a list of Space ids")?;
-        let project_id = match &body.project_id {
-            Value::Null => None,
-            id => Some(
-                id.as_str()
-                    .filter(|id| valid_uuid(id))
-                    .map(str::to_ascii_lowercase)
-                    .ok_or_else(|| create_error("project_id must be a project id"))?,
-            ),
-        };
-        let extensions = "extensions must be a list of extension names";
-        let sources = sources(&body.sources)?;
-        let extensions = list_of(&body.extensions, extensions)?;
-        let pin = pin(&body.provider, &body.model)?;
-        if pin.is_none() && !body.account.is_null() {
+        let project_id = body.project_id.into_value().map(|id| {
+            let id = valid_uuid(&id).then(|| id.to_ascii_lowercase());
+            id.ok_or_else(|| create_error("project_id must be a project id"))
+        });
+        let pin = pin(body.provider, body.model)?;
+        let account = body.account.into_value();
+        if pin.is_none() && account.is_some() {
             return Err(create_error("account needs a provider and a model"));
         }
-        let client_extensions = body
-            .client_extensions
-            .given()
-            .map(Option::unwrap_or_default);
-        let key = key(&body.idempotency_key)?;
-        if key.is_some() && client_extensions.is_some() {
+        let key = body.idempotency_key;
+        let fits = |key: &String| (1..=200).contains(&key.encode_utf16().count());
+        if !key.as_ref().is_none_or(fits) {
+            return Err(create_error(
+                "idempotency_key must be a string of 1 to 200 characters",
+            ));
+        }
+        if key.is_some() && !body.client_extensions.is_absent() {
             return Err(create_error("client_extensions cannot use idempotency_key"));
         }
         Ok(Self {
             owner: None,
-            project_id,
-            space_ids: space_ids.unwrap_or_default(),
-            sources,
-            extensions,
+            project_id: project_id.transpose()?,
+            space_ids: body.space_ids.into_value().unwrap_or_default(),
+            sources: body.sources.into_value(),
+            extensions: body.extensions.into_value(),
             pin,
-            account: body.account,
+            account,
             key: key.filter(|key| !key.trim().is_empty()),
-            client_extensions,
-            root: match body.root {
-                Value::Null => None,
-                Value::String(root) => Some(root),
-                other => Some(other.to_string()),
-            },
+            client_extensions: body
+                .client_extensions
+                .given()
+                .map(Option::unwrap_or_default),
+            root: body.root,
             runtime_id: body.runtime_id,
             channel: body.channel.unwrap_or_else(|| "api".into()),
             title: body.title,
-            external_id: body.external_id,
         })
     }
 
@@ -137,8 +134,7 @@ impl CreateRequest {
             && self.sources.is_none()
             && self.extensions.is_none()
             && self.client_extensions.is_none()
-            && self.external_id.is_none()
-            && self.runtime_id.is_null()
+            && self.runtime_id.is_none()
             && self.space_ids.is_empty()
             && matches!(self.channel.as_str(), "api" | "web");
         if !is_plain {
@@ -225,7 +221,7 @@ impl CreateRequest {
             return Ok(None);
         };
         let pin = g.services().routing.validate_pin(pin).await?;
-        let account = models::pin_account(g, None, &pin.provider, &self.account).await?;
+        let account = models::pin_account(g, None, &pin.provider, self.account.take()).await?;
         self.pin = Some(pin.clone());
         Ok(Some(ModelPref {
             provider: pin.provider,
@@ -240,6 +236,9 @@ impl CreateRequest {
         stored_root: Option<String>,
         client_extensions: Option<client::Manifest>,
     ) -> Result<NewSession, ApiError> {
+        if let Some(id) = &self.runtime_id {
+            check_runtime(id)?;
+        }
         let root = match (&stored_root, self.root) {
             (Some(root), _) => Some(root.clone()),
             (None, Some(root)) => Some(g.services().sessions.session_root(root).await?),
@@ -254,8 +253,7 @@ impl CreateRequest {
             space_ids: self.space_ids,
             channel: Some(self.channel),
             title: self.title,
-            runtime_id: runtime_id(&self.runtime_id)?,
-            external_id: self.external_id,
+            runtime_id: self.runtime_id,
             idempotency_key: self.key,
             sources: self.sources,
             extensions: self.extensions,
@@ -302,86 +300,6 @@ fn project_changed() -> ApiError {
     )
 }
 
-fn sources(value: &Value) -> Result<Option<Vec<String>>, ApiError> {
-    let sources = list_of(value, "sources must be a list of global and project")?;
-    let mut unknown: Vec<_> = sources
-        .iter()
-        .flatten()
-        .map(String::as_str)
-        .filter(|source| !matches!(*source, "project" | "global"))
-        .collect();
-    unknown.sort_unstable();
-    unknown.dedup();
-    if unknown.is_empty() {
-        return Ok(sources);
-    }
-    let message = format!(
-        "Unknown configuration source: {}. Use global or project.",
-        unknown.join(", ")
-    );
-    Err(ApiError::new(400, "config/unknown-source", message).extra("sources", unknown))
-}
-
-fn pin(provider: &Value, model: &Value) -> Result<Option<ModelPin>, ApiError> {
-    let is_text = |value: &Value| value.is_null() || value.is_string();
-    if !(is_text(provider) && is_text(model)) {
-        return Err(create_error("provider and model must be text"));
-    }
-    match (text(provider), text(model)) {
-        (Some(provider), Some(model)) => Ok(Some(ModelPin {
-            provider: provider.trim().into(),
-            model: model.trim().into(),
-        })),
-        _ if provider.is_null() && model.is_null() => Ok(None),
-        _ => Err(create_error("provider and model must be given together")),
-    }
-}
-
-fn key(value: &Value) -> Result<Option<String>, ApiError> {
-    if value.is_null() {
-        return Ok(None);
-    }
-    let fits = |key: &&str| (1..=200).contains(&key.encode_utf16().count());
-    let key = value
-        .as_str()
-        .filter(fits)
-        .ok_or_else(|| create_error("idempotency_key must be a string of 1 to 200 characters"))?;
-    Ok(Some(key.to_owned()))
-}
-
-fn runtime_id(value: &Value) -> Result<Option<String>, ApiError> {
-    // The source uses its default for false and null.
-    if matches!(value, Value::Null | Value::Bool(false)) {
-        return Ok(None);
-    }
-    if let Some(id) = value.as_str()
-        && id.len() <= 40
-        && let Some((first, rest)) = id.as_bytes().split_first()
-        && first.is_ascii_lowercase()
-        && rest
-            .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
-    {
-        return Ok(Some(id.to_owned()));
-    }
-    // Do not echo structured input or text that can carry a credential assignment.
-    let shown = match value {
-        Value::Bool(_) | Value::Number(_) => value.to_string(),
-        Value::String(s)
-            if s.len() <= 80
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_. /".contains(&b)) =>
-        {
-            value.to_string()
-        }
-        _ => "[REDACTED]".to_owned(),
-    };
-    let message = format!(
-        "Invalid runtime ID: {shown}. Use 1 to 40 lowercase letters, digits or hyphens. Start with a letter."
-    );
-    Err(ApiError::new(400, "invalid-runtime", "Invalid runtime ID").public(message))
-}
-
 fn lease_error() -> ApiError {
     client::owner_error("A live client lease is required")
 }
@@ -390,7 +308,7 @@ fn lease_error() -> ApiError {
 fn registration(
     g: &Gateway,
     req: &Request,
-    wire: Option<Value>,
+    wire: Option<Any>,
 ) -> Result<Option<(String, client::Manifest)>, ApiError> {
     let Some(wire) = wire else {
         return Ok(None);
@@ -427,7 +345,7 @@ pub(super) fn create<'a>(
             return Err(crate::member_closed());
         }
         check_sections(req, &include)?;
-        let mut input = CreateRequest::read(req.body_json().await?)?;
+        let mut input = CreateRequest::read(req.body().await?)?;
         if let Some(owner) = req.member() {
             input = input.of_member(g, owner).await?;
         }

@@ -258,13 +258,12 @@ fn rehearse(prior: Option<&Path>) {
         }
     };
     let create = |name, color| {
-        send_json(
-            port,
-            "POST",
-            route(prior.is_some()),
-            json!({"project_id":pid,"name":name,"color":color}),
-            201,
-        )["id"]
+        let mut body = json!({"name":name,"color":color});
+        // A group of the old gateway belongs to a project.
+        if prior.is_some() {
+            body["project_id"] = json!(pid);
+        }
+        send_json(port, "POST", route(prior.is_some()), body, 201)["id"]
             .as_str()
             .unwrap()
             .to_owned()

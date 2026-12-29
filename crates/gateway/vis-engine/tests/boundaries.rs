@@ -1,5 +1,8 @@
 use serde_json::json;
-use vis_contract::turns::TurnSettledStatus;
+use vis_contract::{
+    nullable::Nullable,
+    turns::{TurnRequest, TurnSettledStatus},
+};
 use vis_engine::{
     cache::{self, Checkpoint, Loss, Miss, Namespace, Reuse, Sample, Target},
     dispatch::{self, Facts, Path, Slash, Template},
@@ -300,7 +303,12 @@ fn cancel_handler_has_distinct_refusal_and_accepted_wire_forms() {
         turn_id: id.into(),
         now: 42,
         previews: Default::default(),
-        input: Submission::read(json!({"request":"Hello","idempotency_key":id})).unwrap(),
+        input: Submission::try_from(TurnRequest {
+            request: Nullable::Value("Hello".into()),
+            idempotency_key: Some(id.into()),
+            ..TurnRequest::default()
+        })
+        .unwrap(),
     };
     queue.submit(submit("r")).unwrap();
     queue.submit(submit("q")).unwrap();

@@ -73,6 +73,12 @@ crate::vocab::vocabulary! {
         Catalog => "catalog",
         Provider => "provider",
     }
+    /// `gateway.json` `/$defs/provider_add/properties/api_style`.
+    ProviderApiStyle {
+        OpenaiCompatibleChat => "openai-compatible-chat",
+        OpenaiCompatibleResponses => "openai-compatible-responses",
+        Anthropic => "anthropic",
+    }
     /// How a provider signs in. `none`: a local provider that needs no sign-in.
     /// `gateway.json` `/$defs/provider_auth_kind`.
     ProviderAuthKind {
@@ -114,14 +120,22 @@ crate::vocab::vocabulary! {
         Oauth => "oauth",
         Managed => "managed",
     }
+    /// The person's answer to `confirm-account`: `same` updates the named account, `new` saves the
+    /// sign-in to the account of the flow.
+    /// `gateway.json` `/$defs/provider_flow_complete/properties/confirm`.
+    SignInConfirm {
+        Same => "same",
+        New => "new",
+    }
     /// `gateway.json` `/$defs/provider_auth/oneOf/0/properties/kind`.
     SignInKind {
         Pkce => "pkce",
         Device => "device",
         ApiKey => "api-key",
     }
-    /// Present on the Alibaba Cloud console sign-in.
-    /// `gateway.json` `/$defs/provider_auth/oneOf/0/properties/purpose`.
+    /// `console`: the Alibaba Cloud account that reads an Alibaba plan quota from the Model Studio
+    /// console. Both plans of one site share it.
+    /// `gateway.json` `/$defs/sign_in_purpose`.
     SignInPurpose {
         Console => "console",
     }
@@ -160,6 +174,15 @@ crate::vocab::vocabulary! {
         Week => "week",
         Year => "year",
     }
+}
+
+/// `gateway.json` `/$defs/provider_account_add`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountAdd {
+    /// The name of the new account, unique within the provider, without `/` or `@`.
+    /// Bounds: `pattern` `^[^/@]*[^/@\s][^/@]*$`, `maxLength` 64.
+    pub label: String,
 }
 
 /// `gateway.json` `/$defs/provider_status/properties/status`.
@@ -235,6 +258,16 @@ pub struct CatalogModel {
     pub is_available: bool,
     pub is_default: bool,
     pub limits: LimitsReport,
+}
+
+/// `gateway.json` `/$defs/provider_reset`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreditReset {
+    /// Bounds: `maxLength` 512, `pattern` `\S`.
+    pub account_id: String,
+    /// Bounds: `maxLength` 128, `pattern` `\S`.
+    pub idempotency_key: String,
 }
 
 /// A cell for the compact footer. Display cells in rank order.
@@ -572,6 +605,32 @@ impl ProviderAccount {
     }
 }
 
+/// `gateway.json` `/$defs/provider_add`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderAdd {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_style: Option<ProviderApiStyle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+}
+
+impl ProviderAdd {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(id: String) -> Self {
+        Self {
+            id,
+            api_style: None,
+            models: None,
+            base_url: None,
+        }
+    }
+}
+
 /// `gateway.json` `/$defs/provider_limits`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -897,6 +956,41 @@ impl SignInAnswer {
     }
 }
 
+/// `gateway.json` `/$defs/provider_flow_complete`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SignInComplete {
+    pub flow_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redirect_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<SignInConfirm>,
+}
+
+impl SignInComplete {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(flow_id: String) -> Self {
+        Self {
+            flow_id,
+            redirect_url: None,
+            api_key: None,
+            code: None,
+            confirm: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for SignInComplete {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignInComplete").finish_non_exhaustive()
+    }
+}
+
 /// The flow that `auth/start` starts. `kind` is pkce, device or api-key.
 /// `gateway.json` `/$defs/provider_auth/oneOf/0`.
 /// Other keys are allowed. This type drops them.
@@ -912,6 +1006,7 @@ pub struct SignInFlow {
     pub redirect_uri: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub callback_mode: Option<CallbackMode>,
+    /// Present on the Alibaba Cloud console sign-in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub purpose: Option<SignInPurpose>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -961,4 +1056,22 @@ pub struct SignInFlowFields {
     pub label: String,
     pub secret: bool,
     pub optional: bool,
+}
+
+/// What a sign-in or sign-out is for. Without `purpose`, it is the provider credential.
+/// `gateway.json` `/$defs/provider_auth_purpose`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignInPurposeRequest {
+    /// `console`: the Alibaba Cloud account that reads an Alibaba plan quota from the Model Studio
+    /// console. Both plans of one site share it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<SignInPurpose>,
+}
+
+/// `gateway.json` `/$defs/provider_flow`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignInRequest {
+    pub flow_id: String,
 }

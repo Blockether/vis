@@ -82,11 +82,13 @@ crate::vocab::vocabulary! {
         Cancelled => "cancelled",
         Deleted => "deleted",
     }
-    /// When a queued message goes to the model: as its own turn after the running one, or in the
-    /// next step of the running one.
+    /// When a queued message goes to the model: as its own turn after the running one, together
+    /// with the other `next_turn` messages in one turn after the running one, or in the next step
+    /// of the running one.
     /// `gateway.json` `/$defs/turn_delivery`.
     TurnDelivery {
         TurnEnd => "turn_end",
+        NextTurn => "next_turn",
         NextIteration => "next_iteration",
     }
     /// `hold` takes the row for editing or extends the hold, `cancel` releases it and leaves the
@@ -199,6 +201,13 @@ impl AttachmentPreview {
             path: None,
         }
     }
+}
+
+/// `gateway.json` `/$defs/turn_cancel_current`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CancelCurrent {
+    pub idempotency_key: String,
 }
 
 /// The speed of Codex, before `service_tier` of the request. True is fast.
@@ -366,6 +375,39 @@ impl QueuePaused {
 pub struct QueueSendNow {
     pub marked: Vec<String>,
     pub skipped: Vec<TurnSkipped>,
+}
+
+/// A file of a turn request. Name an upload with upload_id, or send the bytes in base64.
+/// `gateway.json` `/$defs/turn_request_file`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestFile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// The model gets the recording itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native_input: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<AttachmentOrigin>,
+    /// The bytes in base64.
+    /// Bounds: `maxLength` 134217728.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base64: Option<String>,
+    /// A client does not list a queued file that is for the model alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audience: Option<AttachmentAudience>,
+    /// The upload that has the bytes. The gateway puts the uploaded file in its place.
+    /// Bounds: `minLength` 1, `maxLength` 128.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upload_id: Option<String>,
 }
 
 /// One turn of a session with its steps. A turn that runs sends the steps that it has so far.
@@ -690,8 +732,8 @@ impl TurnCancelled {
 
 /// A saved app draft that a turn adds.
 /// `gateway.json` `/$defs/turn_comment`.
-/// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TurnComment {
     /// Bounds: `minLength` 1.
     pub view_id: String,
@@ -953,11 +995,65 @@ impl TurnList {
     }
 }
 
+/// `gateway.json` `/$defs/turn_queue_edit`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnQueueEdit {
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub request: crate::nullable::Nullable<String>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub display_request: crate::nullable::Nullable<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<RequestFile>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deliver: Option<TurnDelivery>,
+    /// The new 1-based place of the turn among the queued turns. A number past the end moves the
+    /// turn to the end.
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue_position: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit_action: Option<TurnEditAction>,
+    /// The client's random UUID. It owns the hold and must match the live hold to release or save
+    /// the row.
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit_token: Option<String>,
+}
+
 /// `gateway.json` `/$defs/turn_queue_step`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TurnQueueStep {
     pub turn: Option<Turn>,
+}
+
+/// `gateway.json` `/$defs/turn_request`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnRequest {
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub request: crate::nullable::Nullable<String>,
+    /// A stored turn with a key above this limit omits the key from the start event only.
+    /// Bounds: `minLength` 1, `maxLength` 1024.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub reasoning_default: crate::nullable::Nullable<crate::open::Any>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_body: Option<crate::open::Object>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_features: Option<TurnFeatures>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<RequestFile>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comments: Option<Vec<TurnComment>>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub display_request: crate::nullable::Nullable<String>,
 }
 
 /// `gateway.json` `/$defs/queue_send_now/properties/skipped/items`.
@@ -1071,6 +1167,7 @@ pub struct Upload {
 /// Bounds: a rule in `oneOf`.
 /// `gateway.json` `/$defs/visualization_state/properties/edits/items`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VisualizationEdit {
     /// Bounds: `maximum` 63.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1099,6 +1196,7 @@ pub struct VisualizationEdit {
 
 /// `gateway.json` `/$defs/visualization_state`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VisualizationState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edits: Option<Vec<VisualizationEdit>>,

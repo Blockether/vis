@@ -5,7 +5,6 @@ use std::collections::VecDeque;
 use vis_codec::lock::Lock;
 use vis_contract::{
     base64::base64_encode,
-    event::TurnFile,
     turns::{AttachmentOrigin, RequestFile},
 };
 
@@ -25,7 +24,7 @@ struct Upload {
 }
 
 /// The same file with the bytes of its upload.
-fn uploaded(staged: &TurnFile, upload: &Upload) -> RequestFile {
+fn uploaded(staged: &RequestFile, upload: &Upload) -> RequestFile {
     let media = upload.media.as_str();
     let kind = if media.starts_with("image/") {
         "image"
@@ -38,15 +37,13 @@ fn uploaded(staged: &TurnFile, upload: &Upload) -> RequestFile {
         "file"
     };
     RequestFile {
-        file: TurnFile {
-            filename: Some(upload.filename.clone()),
-            media_type: Some(media.to_owned()),
-            kind: Some(kind.to_owned()),
-            size: u64::try_from(upload.bytes.len()).ok(),
-            native_input: staged.native_input.filter(|native| *native),
-            reference: staged.reference.clone(),
-            origin: staged.origin.clone().filter(is_label),
-        },
+        filename: Some(upload.filename.clone()),
+        media_type: Some(media.to_owned()),
+        kind: Some(kind.to_owned()),
+        size: u64::try_from(upload.bytes.len()).ok(),
+        native_input: staged.native_input.filter(|native| *native),
+        reference: staged.reference.clone(),
+        origin: staged.origin.clone().filter(is_label),
         base64: Some(base64_encode(&upload.bytes)),
         audience: None,
         upload_id: None,
@@ -159,7 +156,7 @@ impl Uploads {
         }
         for file in files {
             if let Some(row) = file.upload_id.as_deref().and_then(upload) {
-                *file = uploaded(&file.file, row);
+                *file = uploaded(file, row);
             }
         }
         Ok(())
@@ -285,7 +282,7 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn member_upload_gzip_takes_the_file_limit() {
@@ -386,7 +383,7 @@ mod tests {
         }
         let mut native = staged(json!({"native_input":true}));
         uploads.resolve("one", 5, &mut native).unwrap();
-        assert_eq!(native[0].file.native_input, Some(true));
+        assert_eq!(native[0].native_input, Some(true));
         let origin = json!({"author":"Bob","delivery":"d1","version":1});
         for (sent, kept) in [
             (origin.clone(), Some(&origin)),

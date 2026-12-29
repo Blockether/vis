@@ -48,18 +48,12 @@ crate::vocab::vocabulary! {
     ReviewAction {
         Read => "read",
         Refresh => "refresh",
-        UndoFile => "undo_file",
-        UndoCheckpoint => "undo_checkpoint",
-        Restore => "restore",
-        Commit => "commit",
-        CommitPush => "commit_push",
-        Push => "push",
-        PushBranch => "push_branch",
-        Pull => "pull",
-        Checks => "checks",
-        Tests => "tests",
-        Ai => "ai",
-        Send => "send",
+    }
+    /// `gateway.json` `/$defs/review_request/properties/scope`.
+    ReviewScope {
+        Head => "head",
+        Unstaged => "unstaged",
+        Staged => "staged",
     }
     /// The `session_order` setting that sorted this list.
     /// `gateway.json` `/$defs/session_list/properties/order`.
@@ -176,6 +170,17 @@ impl AttachTranscript {
     }
 }
 
+/// One block in the language of the pinned session runtime. The gateway runs it in the session
+/// sandbox without a model call.
+/// `gateway.json` `/$defs/session_block_request`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockRequest {
+    /// Source in the language of the session runtime.
+    /// Bounds: `minLength` 1.
+    pub code: String,
+}
+
 /// `gateway.json` `/$defs/session_fork_turns`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -185,6 +190,7 @@ pub struct ForkPoints {
 
 /// `gateway.json` `/$defs/goal_control`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GoalControl {
     pub action: GoalAction,
 }
@@ -442,12 +448,85 @@ impl SessionArchive {
     }
 }
 
+/// Bounds: a rule in `anyOf`.
+/// `gateway.json` `/$defs/session_archive_request`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionArchiveRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loose: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dry_run: Option<bool>,
+}
+
 /// The result of one block: the text that the agent sees. `is_error` is true when the block failed.
 /// `gateway.json` `/$defs/session_block`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SessionBlock {
     pub result: String,
     pub is_error: bool,
+}
+
+/// Bounds: a rule in `not`, a rule in `anyOf`.
+/// `gateway.json` `/$defs/session_create_request`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionCreate {
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub client_extensions: crate::nullable::Nullable<crate::open::Any>,
+    /// Select an installed runtime for the lifetime of the session. Omit this field to use the
+    /// default. A retry with the same idempotency key keeps the first selection. Send this field
+    /// when the gateway reports `session_runtime_selection: true`.
+    /// Bounds: `maxLength` 40, `pattern` `^[a-z][a-z0-9-]{0,39}$`, a rule in `not`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_id: Option<String>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub provider: crate::nullable::Nullable<String>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub model: crate::nullable::Nullable<String>,
+    /// The account of the pinned provider, a Vis account id. Send it only with `provider` and
+    /// `model`.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub account: crate::nullable::Nullable<String>,
+    /// An existing folder on the gateway machine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+    /// The kind of client that requests the session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// The IDs of the Spaces to add the session to. Omit this field or send null to start outside
+    /// every Space.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub space_ids: crate::nullable::Nullable<Vec<String>>,
+    /// Read configuration from these tiers. An empty list selects no tier. Omit this field or send
+    /// null to use the default.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub sources: crate::nullable::Nullable<Vec<crate::extensions::ExtensionLayer>>,
+    /// List optional extensions to keep, or prefix each name with '-' to turn off those extensions.
+    /// An empty list turns off all optional extensions. Omit this field or send null to use the
+    /// default.
+    /// Bounds: a rule in `not`.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub extensions: crate::nullable::Nullable<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// A retry with the same key returns the same session.
+    /// Bounds: `minLength` 1, `maxLength` 200.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+    /// True creates a child of the session bound to the extension. Only an extension with a bound
+    /// session can set this to true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_child: Option<bool>,
+    /// The project to assign on creation.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub project_id: crate::nullable::Nullable<String>,
 }
 
 /// The new session id and creation metadata, when no sections are requested.
@@ -498,6 +577,33 @@ impl SessionCreated {
     }
 }
 
+/// `gateway.json` `/$defs/session_edit`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionEdit {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_favorite: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub project_id: crate::nullable::Nullable<String>,
+    /// A new root folder for the session. It must be an existing directory, else the call answers
+    /// 400. The session moves to the project of the new root.
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+}
+
+/// `gateway.json` `/$defs/session_fork`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionFork {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub through_turn_id: Option<crate::ids::TurnId>,
+}
+
 /// `gateway.json` `/$defs/session_goal`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SessionGoal {
@@ -538,12 +644,36 @@ pub struct SessionGoals {
     pub goals: Vec<SessionGoal>,
 }
 
+/// `gateway.json` `/$defs/session_mark_read`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionMarkRead {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen_answers: Option<i64>,
+}
+
 /// `gateway.json` `/$defs/session_model`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SessionModel {
     pub model: Option<ModelPref>,
     pub default: Option<ModelPref>,
+}
+
+/// `gateway.json` `/$defs/session_model_write`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionModelWrite {
+    /// The provider to pin. Omit it or send null to use the default provider.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub provider: crate::nullable::Nullable<String>,
+    /// The model to pin. Omit it or send null or blank text to clear the pin.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub model: crate::nullable::Nullable<String>,
+    /// The account of the provider to pin, a Vis account id. Omit it or send null to let the router
+    /// pick the account.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub account: crate::nullable::Nullable<String>,
 }
 
 /// The program that created the session. session_id is the session bound to the extension, absent

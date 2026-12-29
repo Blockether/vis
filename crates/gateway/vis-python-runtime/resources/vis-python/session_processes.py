@@ -65,10 +65,9 @@ def _text(data):
 
 
 def _stdin(data):
-    if isinstance(data, str) and data not in ("tty", "null"):
+    if isinstance(data, str):
         return data
-    raw = data.encode() if isinstance(data, str) else memoryview(data)
-    return {"base64": base64.b64encode(raw).decode("ascii")}
+    return {"base64": base64.b64encode(memoryview(data)).decode("ascii")}
 
 
 def _options(

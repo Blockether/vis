@@ -43,11 +43,8 @@ impl NativeStore {
             Ok(rows
                 .into_iter()
                 .map(|row| RequestFile {
-                    file: TurnFile {
-                        media_type: Some(row.info.media_type),
-                        filename: row.info.filename,
-                        ..Default::default()
-                    },
+                    media_type: Some(row.info.media_type),
+                    filename: row.info.filename,
                     base64: row.base64.given().flatten(),
                     ..Default::default()
                 })

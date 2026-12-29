@@ -25,6 +25,10 @@ crate::vocab::vocabulary! {
     CouncilWatchTaskKind {
         Tool => "tool",
     }
+    /// `council.json` `/$defs/publish/properties/ping/oneOf/0`.
+    PingEach {
+        All => "all",
+    }
 }
 
 /// `council.json` `/$defs/binding`.
@@ -85,6 +89,28 @@ pub struct CouncilEntryPage {
     pub has_more: bool,
 }
 
+/// `council.json` `/$defs/get_request`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CouncilGetRequest {
+    /// Monotonic entry identity within one Council store; not a session or group ID.
+    /// Bounds: `minimum` 1.
+    pub entry_id: u64,
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+}
+
+impl CouncilGetRequest {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(entry_id: u64) -> Self {
+        Self {
+            entry_id,
+            space_id: None,
+        }
+    }
+}
+
 /// `council.json` `/$defs/member`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CouncilMember {
@@ -137,6 +163,24 @@ impl CouncilOrigin {
     }
 }
 
+/// `council.json` `/$defs/page_request`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CouncilPageRequest {
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    /// Monotonic entry identity within one Council store; not a session or group ID.
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<u64>,
+    /// Exclusive entry-ID cursor; zero starts a page. Keep the same group and filters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<u64>,
+    /// Bounds: `minimum` 1, `maximum` 50, `default` 50.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+}
+
 /// `gateway.json` `/$defs/council_readiness/properties/pings/items`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CouncilPing {
@@ -171,6 +215,56 @@ impl CouncilPublication {
             space_id,
             source_ref: None,
             entry_id,
+        }
+    }
+}
+
+/// `council.json` `/$defs/publish`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CouncilPublish {
+    /// Bounds: `minLength` 1.
+    pub content: String,
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ping: Option<PingTarget>,
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    /// Monotonic entry identity within one Council store; not a session or group ID.
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<u64>,
+    /// Bounds: `minLength` 1.
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub activation_id: crate::nullable::Nullable<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_required: Option<bool>,
+    /// Monotonic entry identity within one Council store; not a session or group ID.
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<u64>,
+}
+
+impl CouncilPublish {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(content: String) -> Self {
+        Self {
+            content,
+            title: None,
+            ping: None,
+            idempotency_key: None,
+            space_id: None,
+            thread_id: None,
+            activation_id: crate::nullable::Nullable::Absent,
+            reply_required: None,
+            reply_to: None,
         }
     }
 }
@@ -237,6 +331,14 @@ pub struct CouncilScope {
     pub next_form: u64,
 }
 
+/// `council.json` `/$defs/space_request`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CouncilSpaceRequest {
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+}
+
 /// A task of a publish result. A client gets the session of the child. A session block gets the
 /// token of a Task handle.
 /// Bounds: a rule in `oneOf`.
@@ -290,6 +392,63 @@ pub struct CouncilThreadPage {
     pub has_more: bool,
 }
 
+/// `council.json` `/$defs/threads_request`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CouncilThreadsRequest {
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    /// Exclusive entry-ID cursor; zero starts a page. Keep the same group and filters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<u64>,
+    /// Bounds: `minimum` 1, `maximum` 50, `default` 50.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+}
+
+/// `council.json` `/$defs/wake`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CouncilWake {
+    /// Bounds: `minLength` 1.
+    pub content: String,
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    /// Monotonic entry identity within one Council store; not a session or group ID.
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<u64>,
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+}
+
+impl CouncilWake {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(content: String) -> Self {
+        Self {
+            content,
+            space_id: None,
+            thread_id: None,
+            title: None,
+            idempotency_key: None,
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/council_watch_request`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CouncilWatch {
+    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
+    pub after: crate::nullable::Nullable<String>,
+}
+
 /// `gateway.json` `/$defs/council_watch_task`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CouncilWatchTask {
@@ -309,6 +468,29 @@ impl CouncilWatchTask {
             kind,
             name,
             value: None,
+        }
+    }
+}
+
+/// `council.json` `/$defs/publish/properties/ping`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged, try_from = "crate::open::Any")]
+pub enum PingTarget {
+    Text(PingEach),
+    List(Vec<String>),
+}
+
+impl TryFrom<crate::open::Any> for PingTarget {
+    type Error = String;
+
+    fn try_from(value: crate::open::Any) -> Result<Self, String> {
+        match value {
+            crate::open::Any::String(_) => crate::open::exact(value).map(Self::Text),
+            crate::open::Any::Array(_) => crate::open::exact(value).map(Self::List),
+            crate::open::Any::Null
+            | crate::open::Any::Bool(_)
+            | crate::open::Any::Number(_)
+            | crate::open::Any::Object(_) => Err("The value is not one of: text, list.".to_owned()),
         }
     }
 }
