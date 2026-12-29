@@ -214,12 +214,7 @@ class _Permission(_Record):
     def from_wire(cls, value: object) -> Self:
         row = _fields(value, ("ticket", "alias", "human", "kind"))
         kind = row["kind"]
-        if (
-            kind != "propose"
-            and kind != "pending"
-            and kind != "granted"
-            and kind != "invited"
-        ):
+        if kind not in ("propose", "pending", "granted", "invited"):
             raise ValueError("Invalid permission")
         return cls(
             _id(row["ticket"], "ticket"),
