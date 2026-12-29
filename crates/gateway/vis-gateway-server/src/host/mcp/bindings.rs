@@ -1,20 +1,19 @@
 //! Bind each MCP tool the model may see as a native call: `server.tool(...)`,
 //! and each prompt as `server.prompts.name(...)`.
 
-use super::{
-    fit::{Bound, Server, fit, rest_note},
-    foreign::{loose, rows},
-};
+use super::fit::{Bound, Server, fit, rest_note};
 use crate::host::callbacks::{McpKind, McpTool};
 use serde::{Deserialize, Deserializer};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     task::Poll,
     time::Duration,
 };
 use vis_codec::future::BoxFuture;
 use vis_contract::{
+    foreign::{self, flag, maybe, object, rows, text, values, word, words},
     runtime::{ToolParameter, ToolParameterKind},
     services::SHELL,
 };
@@ -22,6 +21,7 @@ use vis_gateway_core::{
     mcp::{self, Registry, rpc::Page},
     store::SettingOwner,
 };
+use vis_mcp::McpMethod;
 
 /// A server without a cached catalog gets this long to list its tools.
 const DISCOVERY: Duration = Duration::from_secs(3);
@@ -33,69 +33,73 @@ type Names = BTreeSet<String>;
 /// A tool of `tools/list` or a prompt of `prompts/list`.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Listed {
-    #[serde(deserialize_with = "loose")]
-    name: String,
-    #[serde(deserialize_with = "loose")]
-    title: Option<String>,
-    #[serde(deserialize_with = "loose")]
-    description: Option<String>,
-    #[serde(deserialize_with = "loose")]
-    input_schema: Input,
+struct Listed<'a> {
+    #[serde(borrow, deserialize_with = "text")]
+    name: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "word")]
+    title: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "word")]
+    description: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "object")]
+    input_schema: Input<'a>,
     /// The arguments of a prompt.
-    #[serde(deserialize_with = "rows")]
-    arguments: Vec<Argument>,
+    #[serde(borrow, deserialize_with = "rows")]
+    arguments: Vec<Argument<'a>>,
 }
 
 /// The input schema of a tool.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Input {
-    #[serde(deserialize_with = "properties")]
-    properties: Vec<(String, Property)>,
-    #[serde(deserialize_with = "rows")]
-    required: Vec<String>,
+struct Input<'a> {
+    #[serde(borrow, deserialize_with = "properties")]
+    properties: Vec<(Cow<'a, str>, Property<'a>)>,
+    #[serde(borrow, deserialize_with = "foreign::texts")]
+    required: Vec<Cow<'a, str>>,
     /// False, or a schema for the other arguments.
-    additional_properties: Value,
+    #[serde(deserialize_with = "flag")]
+    additional_properties: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Property {
-    #[serde(rename = "type", deserialize_with = "loose")]
-    kind: Option<Types>,
-    #[serde(rename = "enum", deserialize_with = "loose")]
-    values: Option<Vec<Value>>,
-    #[serde(deserialize_with = "loose")]
-    items: Option<Box<Property>>,
-    #[serde(deserialize_with = "loose")]
-    description: String,
+struct Property<'a> {
+    #[serde(rename = "type", deserialize_with = "types")]
+    kinds: Vec<String>,
+    #[serde(rename = "enum", deserialize_with = "values")]
+    values: Vec<Value>,
+    #[serde(borrow, deserialize_with = "maybe")]
+    items: Option<Box<Property<'a>>>,
+    #[serde(borrow, deserialize_with = "text")]
+    description: Cow<'a, str>,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Types {
-    One(String),
-    Any(Vec<String>),
+/// One type or a list of types.
+fn types<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
+    match Value::deserialize(from)? {
+        Value::String(kind) => Ok(vec![kind]),
+        kinds => words(kinds).map_err(serde::de::Error::custom),
+    }
 }
 
 /// One argument of a prompt.
-#[derive(Deserialize)]
-struct Argument {
-    name: String,
-    #[serde(default, deserialize_with = "loose")]
-    description: String,
-    #[serde(default, deserialize_with = "loose")]
-    required: bool,
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Argument<'a> {
+    #[serde(borrow, deserialize_with = "text")]
+    name: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "text")]
+    description: Cow<'a, str>,
+    #[serde(deserialize_with = "flag")]
+    required: Option<bool>,
 }
 
 /// The properties of a schema in the order of the server.
-fn properties<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<(String, Property)>, D::Error> {
-    let properties: Map<String, Value> = loose(from)?;
-    let read = |spec| serde_json::from_value(spec).unwrap_or_default();
+fn properties<'de, D: Deserializer<'de>>(
+    from: D,
+) -> Result<Vec<(Cow<'de, str>, Property<'de>)>, D::Error> {
+    let properties = foreign::fields(from)?.into_iter().flatten();
     Ok(properties
-        .into_iter()
-        .map(|(name, spec)| (name, read(spec)))
+        .map(|(name, spec)| (name.into(), foreign::view(spec)))
         .collect())
 }
 
@@ -155,9 +159,9 @@ fn server_alias(name: &str, taken: &Names) -> Option<String> {
 
 /// Map each binding name to one MCP tool. An exact name wins; an alias that two
 /// tools share binds neither.
-fn tool_names<'a>(rows: &'a [Listed], words: &Names) -> BTreeMap<String, &'a Listed> {
-    let exact: BTreeMap<&str, &Listed> = rows.iter().map(|row| (row.name.as_str(), row)).collect();
-    let mut candidates = BTreeMap::<String, Vec<&Listed>>::new();
+fn tool_names<'a, 'b>(rows: &'a [Listed<'b>], words: &Names) -> BTreeMap<String, &'a Listed<'b>> {
+    let exact: BTreeMap<&str, &Listed<'_>> = rows.iter().map(|row| (&*row.name, row)).collect();
+    let mut candidates = BTreeMap::<String, Vec<&Listed<'_>>>::new();
     for (name, row) in &exact {
         let alias = identifier(name);
         if attribute(&alias) && !words.contains(&alias) {
@@ -186,56 +190,62 @@ fn clip(text: &str, chars: usize) -> String {
     out
 }
 
-fn type_text(property: &Property) -> String {
-    if let Some(values) = &property.values {
-        let values: Vec<_> = values.iter().take(8).map(Value::to_string).collect();
+fn type_text(property: &Property<'_>) -> String {
+    if !property.values.is_empty() {
+        let values: Vec<_> = property
+            .values
+            .iter()
+            .take(8)
+            .map(Value::to_string)
+            .collect();
         return format!("one of {}", values.join(", "));
     }
-    match &property.kind {
-        Some(Types::One(kind)) if kind == "array" => {
+    match property.kinds.as_slice() {
+        [] => "any".into(),
+        [kind] if kind == "array" => {
             let item = property.items.as_ref().map(|items| type_text(items));
             let item = item.filter(|item| item != "any");
             item.map_or_else(|| "array".into(), |item| format!("array of {item}"))
         }
-        Some(Types::One(kind)) => kind.clone(),
-        Some(Types::Any(kinds)) => kinds.join(" | "),
-        None => "any".into(),
+        kinds => kinds.join(" | "),
     }
 }
 
 /// The input schema of an MCP prompt: each argument is a string.
-fn prompt_input(arguments: Vec<Argument>) -> Input {
-    let required = arguments.iter().filter(|argument| argument.required);
+fn prompt_input(mut arguments: Vec<Argument<'_>>) -> Input<'_> {
+    arguments.retain(|argument| !argument.name.is_empty());
+    let required = arguments.iter();
+    let required = required.filter(|argument| argument.required == Some(true));
     Input {
         required: required.map(|argument| argument.name.clone()).collect(),
         properties: arguments
             .into_iter()
             .map(|argument| {
                 let property = Property {
-                    kind: Some(Types::One("string".into())),
+                    kinds: vec!["string".into()],
                     description: argument.description,
                     ..Property::default()
                 };
                 (argument.name, property)
             })
             .collect(),
-        additional_properties: false.into(),
+        additional_properties: Some(false),
     }
 }
 
 /// The rows of `tools/list` that the model may see.
-fn visible(rows: &[Value]) -> Vec<Listed> {
+fn visible(rows: &[Value]) -> Vec<Listed<'_>> {
     rows.iter()
         .filter(|row| mcp::visible_to(row, "model"))
-        .filter_map(|row| Listed::deserialize(row).ok())
+        .map(foreign::view)
         .collect()
 }
 
 /// The rows of `prompts/list`, with their arguments as the input schema.
-fn prompts(rows: &[Value]) -> Vec<Listed> {
+fn prompts(rows: &[Value]) -> Vec<Listed<'_>> {
     rows.iter()
-        .filter_map(|row| Listed::deserialize(row).ok())
-        .map(|mut row| {
+        .map(|row| {
+            let mut row: Listed<'_> = foreign::view(row);
             row.input_schema = prompt_input(std::mem::take(&mut row.arguments));
             row
         })
@@ -243,13 +253,13 @@ fn prompts(rows: &[Value]) -> Vec<Listed> {
 }
 
 /// Build one binding from an MCP tool or prompt row.
-fn binding(alias: &str, row: &Listed, kind: McpKind, words: &Names) -> McpTool {
+fn binding(alias: &str, row: &Listed<'_>, kind: McpKind, words: &Names) -> McpTool {
     let name = &row.name;
     let schema = &row.input_schema;
     let mut first = Vec::new();
     let mut later = Vec::new();
     let mut fields = Vec::new();
-    let mut open = schema.additional_properties != false;
+    let mut open = schema.additional_properties != Some(false);
     for (field, property) in &schema.properties {
         let need = schema.required.contains(field);
         let note = clip(&property.description, FIELD_CHARS);
@@ -264,11 +274,11 @@ fn binding(alias: &str, row: &Listed, kind: McpKind, words: &Names) -> McpTool {
         if !parameter(field, words) {
             open = true;
         } else if need {
-            first.push(ToolParameter::new(field, true));
+            first.push(ToolParameter::new(&**field, true));
         } else {
             later.push(ToolParameter {
                 kind: ToolParameterKind::KeywordOnly,
-                ..ToolParameter::new(field, false)
+                ..ToolParameter::new(&**field, false)
             });
         }
     }
@@ -329,7 +339,7 @@ fn binding(alias: &str, row: &Listed, kind: McpKind, words: &Names) -> McpTool {
     McpTool {
         id: String::new(),
         server: String::new(),
-        tool: name.clone(),
+        tool: name.clone().into_owned(),
         kind,
         params,
         summary,
@@ -338,24 +348,25 @@ fn binding(alias: &str, row: &Listed, kind: McpKind, words: &Names) -> McpTool {
     }
 }
 
-/// Read the rows of one MCP list without a cached catalog: empty on refusal.
+/// One page of a list. It has only the rows of the method that asked.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Rows {
+    #[serde(deserialize_with = "values")]
+    tools: Vec<Value>,
+    #[serde(deserialize_with = "values")]
+    prompts: Vec<Value>,
+}
+
+/// Read one MCP list without a cached catalog: empty on refusal.
 async fn listed(
     registry: &Registry,
     owners: &[SettingOwner],
     name: &str,
-    method: &str,
-    key: &str,
-) -> Vec<Value> {
-    let Ok(mut body) = registry
-        .call(owners, name, method, json!(Page::default()), false)
-        .await
-    else {
-        return Vec::new();
-    };
-    match body.get_mut(key).map(Value::take) {
-        Some(Value::Array(rows)) => rows,
-        _ => Vec::new(),
-    }
+    method: McpMethod,
+) -> Rows {
+    let page = registry.call(owners, name, method.wire(), json!(Page::default()), false);
+    page.await.map(foreign::view).unwrap_or_default()
 }
 
 /// Bind every MCP tool the model may see, as `server.tool`, and every prompt,
@@ -385,10 +396,9 @@ pub(in crate::host) async fn tool_bindings(
                         return (catalog.tools.clone(), catalog.prompts.clone());
                     }
                     let lists = async {
-                        let tools = listed(registry, owners, name, "tools/list", "tools").await;
-                        let prompts =
-                            listed(registry, owners, name, "prompts/list", "prompts").await;
-                        (tools, prompts)
+                        let tools = listed(registry, owners, name, McpMethod::ListTools).await;
+                        let prompts = listed(registry, owners, name, McpMethod::ListPrompts).await;
+                        (tools.tools, prompts.prompts)
                     };
                     tokio::time::timeout(DISCOVERY, lists)
                         .await
@@ -409,7 +419,7 @@ pub(in crate::host) async fn tool_bindings(
         let (tools, prompts) = (visible(&tools), self::prompts(&prompts));
         let prompts = tool_names(&prompts, &members);
         let mut out = Vec::new();
-        let mut bind = |name: &str, row: &Listed, kind: McpKind| {
+        let mut bind = |name: &str, row: &Listed<'_>, kind: McpKind| {
             let mut bound = binding(&alias, row, kind, &words);
             bound.id = format!("{alias}.{name}");
             if bound.id.len() <= 128 {
@@ -519,7 +529,8 @@ mod tests {
         assert_eq!(server_alias("list", &taken).as_deref(), Some("list"));
         assert_eq!(server_alias("toy", &taken).as_deref(), Some("mcp_toy"));
         assert!(!parameter("stop", &words));
-        let rows = visible(&[json!({"name":"stop"})]);
+        let rows = [json!({"name":"stop"})];
+        let rows = visible(&rows);
         assert!(tool_names(&rows, &words).is_empty());
         let mut descriptor = serde_json::to_value(&session).unwrap();
         descriptor["member_keywords"] = json!([]);
@@ -533,7 +544,7 @@ mod tests {
     fn schemas_allow_extra_arguments_unless_closed() {
         let mut row = json!({"name":"find","inputSchema":{"type":"object"}});
         let bind = |row: &Value| {
-            let row = Listed::deserialize(row).unwrap();
+            let row = foreign::view(row);
             binding("toy", &row, McpKind::Tool, &Names::new())
         };
         assert_eq!(bind(&row).rest.as_deref(), Some("extra"));
@@ -588,8 +599,8 @@ mod tests {
                 {"name": "style"}
             ]
         });
-        let row = &prompts(&[row])[0];
-        let prompt = binding("linear", row, McpKind::Prompt, &Names::new());
+        let rows = [row];
+        let prompt = binding("linear", &prompts(&rows)[0], McpKind::Prompt, &Names::new());
         assert_eq!(
             json!(prompt.params),
             json!([

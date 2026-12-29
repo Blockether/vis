@@ -1,11 +1,16 @@
 //! Bind form elicitation, sampling and roots to the calling turn, not to the server connection.
 
-use super::foreign::{loose, rows, word};
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::value::{CowStrDeserializer, Error},
+};
 use serde_json::{Map, Value, json};
 use std::{fmt::Write as _, path::Path, sync::Weak};
 use tokio::sync::oneshot;
-use vis_contract::view::{InputAnswer, InputReason};
+use vis_contract::{
+    foreign::{self, count, filled, number, object, rows, string, trimmed, values, word, words},
+    view::{InputAnswer, InputReason},
+};
 use vis_gateway_core::{
     Gateway,
     mcp::{CallInput, FormAnswer, Root, Sampled},
@@ -100,7 +105,7 @@ impl CallInput for Form<'_> {
 
     fn form(&self, params: Value) -> ApiFuture<'_, FormAnswer> {
         Box::pin(async move {
-            let Some((body, fields)) = request(self.server, params) else {
+            let Some((body, fields)) = request(self.server, &params) else {
                 return Ok(FormAnswer::Cancel);
             };
             Ok(match self.ask(body).await {
@@ -120,7 +125,7 @@ impl CallInput for Form<'_> {
             let Some(model) = self.context.model else {
                 return Ok(None);
             };
-            let request = super::sampling::Request::of(params);
+            let request = super::sampling::Request::of(&params);
             let allowed = self
                 .ask(request.view(self.server))
                 .await
@@ -137,18 +142,18 @@ impl CallInput for Form<'_> {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Elicitation {
-    #[serde(deserialize_with = "word")]
+    #[serde(deserialize_with = "trimmed")]
     message: Option<String>,
-    #[serde(deserialize_with = "loose")]
+    #[serde(deserialize_with = "object")]
     requested_schema: Schema,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Schema {
-    #[serde(deserialize_with = "loose")]
-    properties: Map<String, Value>,
-    #[serde(deserialize_with = "rows")]
+    #[serde(deserialize_with = "foreign::fields")]
+    properties: Option<Map<String, Value>>,
+    #[serde(deserialize_with = "words")]
     required: Vec<String>,
 }
 
@@ -162,28 +167,34 @@ enum Kind {
     Array,
 }
 
+/// `None` for a type that a form cannot show.
+fn kind<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Kind>, D::Error> {
+    let word = word(from)?.map(CowStrDeserializer::<Error>::new);
+    Ok(word.and_then(|word| Kind::deserialize(word).ok()))
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Property {
-    #[serde(rename = "type", deserialize_with = "loose")]
+    #[serde(rename = "type", deserialize_with = "kind")]
     kind: Option<Kind>,
-    #[serde(deserialize_with = "word")]
+    #[serde(deserialize_with = "filled")]
     title: Option<String>,
-    #[serde(deserialize_with = "word")]
+    #[serde(deserialize_with = "filled")]
     description: Option<String>,
-    #[serde(deserialize_with = "word")]
+    #[serde(deserialize_with = "filled")]
     format: Option<String>,
     default: Value,
-    #[serde(deserialize_with = "loose")]
+    #[serde(deserialize_with = "count")]
     min_length: Option<u64>,
-    #[serde(deserialize_with = "loose")]
+    #[serde(deserialize_with = "count")]
     max_length: Option<u64>,
-    #[serde(deserialize_with = "loose")]
+    #[serde(deserialize_with = "number")]
     minimum: Option<f64>,
-    #[serde(deserialize_with = "loose")]
+    #[serde(deserialize_with = "number")]
     maximum: Option<f64>,
     /// The choices of a list.
-    #[serde(deserialize_with = "loose")]
+    #[serde(deserialize_with = "object")]
     items: Choices,
 }
 
@@ -195,17 +206,30 @@ struct Choices {
     one_of: Vec<Choice>,
     #[serde(deserialize_with = "rows")]
     any_of: Vec<Choice>,
-    #[serde(rename = "enum", deserialize_with = "rows")]
+    #[serde(rename = "enum", deserialize_with = "words")]
     values: Vec<String>,
-    #[serde(deserialize_with = "loose")]
+    #[serde(deserialize_with = "names")]
     enum_names: Vec<Option<String>>,
 }
 
-#[derive(Deserialize)]
+/// The label of each value. A label that is not a text keeps its place.
+fn names<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Option<String>>, D::Error> {
+    let names = values(from)?.into_iter().map(|name| {
+        let Value::String(name) = name else {
+            return None;
+        };
+        Some(name)
+    });
+    Ok(names.collect())
+}
+
+/// A choice without a text as its value is no choice.
+#[derive(Default, Deserialize)]
+#[serde(default)]
 struct Choice {
-    #[serde(rename = "const")]
-    value: String,
-    #[serde(default, deserialize_with = "loose")]
+    #[serde(rename = "const", deserialize_with = "string")]
+    value: Option<String>,
+    #[serde(deserialize_with = "string")]
     title: Option<String>,
 }
 
@@ -250,43 +274,36 @@ struct Node<'a> {
 
 impl Choices {
     fn items(self) -> Vec<Item> {
-        let rows = if self.one_of.is_empty() {
-            self.any_of
-        } else {
-            self.one_of
+        let item = |value: String, label: Option<String>| Item {
+            label: label.unwrap_or_else(|| value.clone()),
+            value,
         };
-        if rows.is_empty() {
-            let mut names = self.enum_names.into_iter();
-            let item = |value: String| Item {
-                label: names.next().flatten().unwrap_or_else(|| value.clone()),
-                value,
-            };
-            return self.values.into_iter().map(item).collect();
+        for rows in [self.one_of, self.any_of] {
+            let rows = rows.into_iter();
+            let items: Vec<_> = rows
+                .filter_map(|row| Some(item(row.value?, row.title)))
+                .collect();
+            if !items.is_empty() {
+                return items;
+            }
         }
-        let item = |row: Choice| Item {
-            label: row.title.unwrap_or_else(|| row.value.clone()),
-            value: row.value,
-        };
-        rows.into_iter().map(item).collect()
+        let names = self.enum_names.into_iter().chain(std::iter::repeat(None));
+        let values = self.values.into_iter().zip(names);
+        values.map(|(value, name)| item(value, name)).collect()
     }
-}
-
-fn filled(text: Option<&String>) -> Option<&str> {
-    text.map(String::as_str)
-        .filter(|text| !text.trim().is_empty())
 }
 
 impl Field {
     /// `None` for a name or a schema that a form cannot show.
-    fn read(name: String, spec: Value, required: &[String]) -> Option<Self> {
+    fn read(name: String, spec: &Value, required: &[String]) -> Option<Self> {
         if name.trim() != name || name.is_empty() || name.len() > 128 || !spec.is_object() {
             return None;
         }
-        let mut property = Property::deserialize(&spec).unwrap_or_default();
-        let choices = if property.kind == Some(Kind::Array) {
+        let mut property: Property = foreign::view(spec);
+        let choices: Choices = if property.kind == Some(Kind::Array) {
             std::mem::take(&mut property.items)
         } else {
-            serde_json::from_value(spec).unwrap_or_default()
+            foreign::view(spec)
         };
         Some(Self {
             is_required: required.contains(&name),
@@ -317,9 +334,9 @@ impl Field {
         let mut node = Node {
             id: &self.name,
             kind: "plaintext",
-            label: filled(property.title.as_ref()).unwrap_or(&self.name),
+            label: property.title.as_deref().unwrap_or(&self.name),
             is_required: self.is_required,
-            description: filled(property.description.as_ref()),
+            description: property.description.as_deref(),
             is_multiple: false,
             default: None,
             options: &self.options,
@@ -368,7 +385,7 @@ impl Field {
             Some(Kind::Boolean) => Some((value == Some(&Value::Bool(true))).into()),
             Some(Kind::Array) => {
                 let list = value.filter(|value| value.is_array()).cloned();
-                Some(list.unwrap_or_else(|| json!([])))
+                Some(list.unwrap_or_else(|| Value::Array(Vec::new())))
             }
             Some(kind @ (Kind::Integer | Kind::Number)) => match text {
                 Some(text) => Some(self.number(kind, text)?),
@@ -382,9 +399,9 @@ impl Field {
 
     fn number(&self, kind: Kind, text: &str) -> Option<Value> {
         let number = match text.parse::<i64>() {
-            Ok(n) => json!(n),
+            Ok(n) => Value::from(n),
             Err(_) if kind == Kind::Number => {
-                json!(text.parse::<f64>().ok().filter(|n| n.is_finite())?)
+                Value::from(text.parse::<f64>().ok().filter(|n| n.is_finite())?)
             }
             Err(_) => return None,
         };
@@ -399,21 +416,22 @@ impl Field {
 }
 
 /// The View and the fields of a request. `None` when a form cannot show it.
-fn request(server: &str, params: Value) -> Option<(Value, Vec<Field>)> {
-    let params: Elicitation = serde_json::from_value(params).unwrap_or_default();
+fn request(server: &str, params: &Value) -> Option<(Value, Vec<Field>)> {
+    let params: Elicitation = foreign::view(params);
     let Schema {
         properties,
         required,
     } = params.requested_schema;
+    let properties = properties.unwrap_or_default();
     if properties.len() > 32 {
         return None;
     }
     let fields = properties
         .into_iter()
-        .map(|(name, spec)| Field::read(name, spec, &required))
+        .map(|(name, spec)| Field::read(name, &spec, &required))
         .collect::<Option<Vec<_>>>()?;
     let nodes = fields.iter().map(Field::node).collect::<Option<Vec<_>>>()?;
-    let message = filled(params.message.as_ref()).map(str::trim);
+    let message = params.message.as_deref();
     let title = format!("MCP server {server} asks for input");
     let (submit_label, cancel_label) = ("Send", "Decline");
     let body = if nodes.is_empty() {
@@ -573,7 +591,7 @@ mod tests {
             "color":{"type":"string","oneOf":[{"const":"r","title":"Red"},{"const":"g"}],"default":"g"},
             "tags":{"type":"array","items":{"enum":["x","y"],"enumNames":["Ex"]},"default":["y","z"]}
         }}});
-        let (body, fields) = request("docs", params).unwrap();
+        let (body, fields) = request("docs", &params).unwrap();
         assert_eq!(
             body,
             json!({"title":"MCP server docs asks for input","submit_label":"Send","cancel_label":"Decline","description":"Fill in","nodes":[
@@ -597,13 +615,13 @@ mod tests {
 
     #[test]
     fn a_form_without_inputs_asks_a_question_and_an_unknown_input_is_refused() {
-        let (body, fields) = request("docs", json!({"message":"  "})).unwrap();
+        let (body, fields) = request("docs", &json!({"message":"  "})).unwrap();
         assert!(fields.is_empty());
         assert_eq!(
             body["nodes"],
             json!([{"id":"question","type":"paragraph","text":"Continue?"}])
         );
         let nested = json!({"requestedSchema":{"properties":{"a":{"type":"object"}}}});
-        assert!(request("docs", nested).is_none());
+        assert!(request("docs", &nested).is_none());
     }
 }

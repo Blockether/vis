@@ -302,11 +302,11 @@ async fn a_dpop_sign_in_binds_its_token_and_refreshes_with_a_proof() {
     let posts = fake.at(TOKEN);
     assert_eq!(posts.len(), 2);
     assert!(
-        proof_claims(&posts[0].headers.get(Header::Dpop).unwrap(), &jwk)
+        proof_claims(posts[0].headers.get(Header::Dpop).unwrap(), &jwk)
             .get("nonce")
             .is_none()
     );
-    let claims = proof_claims(&posts[1].headers.get(Header::Dpop).unwrap(), &jwk);
+    let claims = proof_claims(posts[1].headers.get(Header::Dpop).unwrap(), &jwk);
     assert_eq!(claims["htm"], "POST");
     assert_eq!(claims["htu"], TOKEN);
     assert_eq!(claims["nonce"], "n1");

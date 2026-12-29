@@ -2,16 +2,18 @@
 //! source `mcp`, and `get_attachment` and `read_attachment` take their id,
 //! `mcp:<server>:<uri>`.
 
-use super::foreign::{loose, rows as list, word};
+use crate::json_text;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
 use vis_codec::future::BoxFuture;
+use vis_contract::foreign::{self, count, filled, rows as list, string};
 use vis_gateway_core::{
     ApiError,
     mcp::{Registry, rpc::Page as Ask},
     store::SettingOwner,
 };
+use vis_mcp::McpMethod;
 
 /// The source of an MCP resource row.
 const SOURCE: &str = "mcp";
@@ -31,15 +33,15 @@ pub(in crate::host) fn target(id: &str) -> Option<(&str, &str)> {
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Listed {
-    #[serde(deserialize_with = "word")]
+    #[serde(deserialize_with = "filled")]
     uri: Option<String>,
-    #[serde(deserialize_with = "word")]
+    #[serde(deserialize_with = "filled")]
     name: Option<String>,
-    #[serde(deserialize_with = "word")]
+    #[serde(deserialize_with = "filled")]
     mime_type: Option<String>,
-    #[serde(deserialize_with = "loose")]
+    #[serde(deserialize_with = "count")]
     size: Option<u64>,
-    #[serde(deserialize_with = "word")]
+    #[serde(deserialize_with = "filled")]
     description: Option<String>,
 }
 
@@ -49,7 +51,7 @@ struct Listed {
 struct Page {
     #[serde(deserialize_with = "list")]
     resources: Vec<Listed>,
-    #[serde(deserialize_with = "word")]
+    #[serde(deserialize_with = "filled")]
     next_cursor: Option<String>,
 }
 
@@ -64,9 +66,9 @@ struct Contents {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Content {
-    #[serde(deserialize_with = "word")]
+    #[serde(deserialize_with = "filled")]
     blob: Option<String>,
-    #[serde(deserialize_with = "word")]
+    #[serde(deserialize_with = "string")]
     text: Option<String>,
 }
 
@@ -122,10 +124,16 @@ async fn listed(registry: &Registry, owners: &[SettingOwner], server: &str) -> O
             cursor: cursor.as_deref(),
         });
         let page = registry
-            .call(owners, server, "resources/list", params, false)
+            .call(
+                owners,
+                server,
+                McpMethod::ListResources.wire(),
+                params,
+                false,
+            )
             .await
             .ok()?;
-        let page: Page = serde_json::from_value(page).unwrap_or_default();
+        let page: Page = foreign::view(page);
         rows.extend(page.resources);
         if page.next_cursor.is_none() || page.next_cursor == cursor {
             break;
@@ -145,8 +153,7 @@ async fn servers(registry: &Registry, owners: &[SettingOwner]) -> Vec<(String, V
         .filter_map(|(name, (source, def))| {
             let conn = registry.cached_catalog(owners, &source, &def)?;
             let cached = conn.catalog().resources.iter();
-            let cached = cached.filter_map(|row| Listed::deserialize(row).ok());
-            Some((name, cached.collect()))
+            Some((name, cached.map(foreign::view).collect()))
         })
         .collect()
 }
@@ -186,7 +193,7 @@ fn unknown(id: &str) -> ApiError {
         "tool-failed",
         format!(
             "unknown id or filename {}; use list_attachments().",
-            json!(id)
+            json_text(id)
         ),
     )
 }
@@ -223,14 +230,20 @@ pub(in crate::host) async fn read(
 ) -> Result<String, ApiError> {
     let params = json!(Read { uri: &row.uri });
     let reply = registry
-        .call(owners, &row.server, "resources/read", params, false)
+        .call(
+            owners,
+            &row.server,
+            McpMethod::ReadResource.wire(),
+            params,
+            false,
+        )
         .await?;
-    let reply: Contents = serde_json::from_value(reply).unwrap_or_default();
+    let reply: Contents = foreign::view(reply);
     let Some(content) = reply.contents.into_iter().next() else {
         return Err(ApiError::new(
             400,
             "tool-failed",
-            format!("MCP resource {} has no content.", json!(row.uri)),
+            format!("MCP resource {} has no content.", json_text(&row.uri)),
         ));
     };
     if let Some(blob) = content.blob {

@@ -69,18 +69,22 @@ pub(super) use {
     form::{FormContext, session_roots},
     sampling::Model as SamplingModel,
 };
+mod blocks;
 mod favicon;
-mod foreign;
 mod login;
 
-use foreign::{Block, Message, loose};
+use blocks::{Block, Message};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, sync::Arc};
 use vis_codec::etag::{hex, json_sha256};
-use vis_config::{Config, ConfigSources, Tier};
+use vis_config::{
+    Config, ConfigSources, Tier,
+    document::{self, Key, Step},
+};
 use vis_contract::{
     config::McpServer,
+    foreign::{self, flag, given, values},
     mcp::{McpAuthFlow, McpCallbackMode, McpTokenStatus},
 };
 use vis_gateway_core::{
@@ -91,7 +95,7 @@ use vis_gateway_core::{
     store::{SettingOwner, Store},
 };
 use vis_llm_providers::ports::HttpPort;
-use vis_mcp::HttpMcp;
+use vis_mcp::{HttpMcp, McpMethod};
 
 struct Host {
     icons: favicon::Cache,
@@ -284,9 +288,7 @@ struct ClientSecret {
 }
 
 /// The servers that a configuration file names. A hand-edited file can hold anything.
-fn configured(raw: &Value) -> Option<&Map<String, Value>> {
-    raw.pointer("/mcp/servers")?.as_object()
-}
+const SERVERS: [Step<'static>; 2] = [Step::Key(Key::Mcp), Step::Key(Key::Servers)];
 
 /// The text with each `${NAME}` replaced by `lookup(NAME)`, or `None` when nothing
 /// changed. NAME is `[A-Za-z_][A-Za-z0-9_]*`; an unknown name stays as written.
@@ -363,20 +365,14 @@ impl mcp::Host for Host {
             } else {
                 config.project_raw()
             };
-            let managed = configured(config.layer(tier));
-            Ok(configured(&raw)
+            let managed = document::fields(config.layer(tier), &SERVERS);
+            Ok(document::fields(&raw, &SERVERS)
                 .into_iter()
                 .flatten()
                 .filter_map(|(name, spec)| {
-                    let mut spec = spec.clone();
-                    if let Some(transport) = spec.get_mut("transport")
-                        && *transport == "streamable-http"
-                    {
-                        *transport = "streamable_http".into();
-                    }
                     Some(Definition {
                         name: name.clone(),
-                        spec: McpServer::read(&spec).ok()?,
+                        spec: McpServer::read(spec).ok()?,
                         managed: managed.is_some_and(|servers| servers.contains_key(name)),
                     })
                 })
@@ -391,10 +387,9 @@ impl mcp::Host for Host {
         server: Option<McpServer>,
     ) -> ApiFuture<'_, ()> {
         Box::pin(async move {
-            let server = server.map(|server| json!(server));
             let (config, tier) = self.config(owner).await?;
             config
-                .update(tier, move |raw| put_server(raw, name, server))
+                .update(tier, move |raw| put_server(raw, &name, server))
                 .await
                 .map_err(|e| match e {
                     vis_config::ConfigError::Conflict => {
@@ -654,7 +649,7 @@ pub(super) async fn tool_call(
         .call_with_input(
             owners,
             server,
-            "tools/call",
+            McpMethod::CallTool.wire(),
             json!(Call {
                 name: &tool,
                 arguments,
@@ -663,13 +658,13 @@ pub(super) async fn tool_call(
             Some(&form as &dyn mcp::CallInput),
         )
         .await?;
-    let reply: ToolReply = serde_json::from_value(reply).unwrap_or_default();
+    let reply: ToolReply = foreign::view(reply);
     Ok(json!(CallResult {
         op: "mcp/call",
         server,
         tool: &tool,
         content: reply.content,
-        is_error: reply.is_error,
+        is_error: reply.is_error == Some(true),
         structured_content: reply.structured_content,
     }))
 }
@@ -726,15 +721,11 @@ struct CallResult<'a> {
 #[serde(default, rename_all = "camelCase")]
 struct ToolReply {
     content: Value,
-    #[serde(deserialize_with = "loose")]
-    is_error: bool,
-    #[serde(deserialize_with = "present")]
+    #[serde(deserialize_with = "flag")]
+    is_error: Option<bool>,
+    /// A null that the server sent stays a null.
+    #[serde(deserialize_with = "given")]
     structured_content: Option<Value>,
-}
-
-/// A null that the server sent stays a null.
-fn present<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(from).map(Some)
 }
 
 /// What the model gets from an MCP prompt.
@@ -753,7 +744,7 @@ struct PromptResult<'a> {
 #[serde(default)]
 struct PromptReply {
     description: Value,
-    #[serde(deserialize_with = "loose")]
+    #[serde(deserialize_with = "values")]
     messages: Vec<Value>,
 }
 
@@ -789,7 +780,7 @@ pub(super) async fn prompt_call(
         .call(
             owners,
             server,
-            "prompts/get",
+            McpMethod::GetPrompt.wire(),
             json!(Call {
                 name: &prompt,
                 arguments,
@@ -797,11 +788,11 @@ pub(super) async fn prompt_call(
             false,
         )
         .await?;
-    let reply: PromptReply = serde_json::from_value(reply).unwrap_or_default();
+    let reply: PromptReply = foreign::view(reply);
     let text = reply.messages.iter().map(|message| {
-        let message = Message::deserialize(message).unwrap_or_default();
-        let role = message.role.as_deref().unwrap_or("user");
-        format!("{role}: {}", content_text(&message.content))
+        let Message { role, content } = foreign::view(message);
+        let role = if role.is_empty() { "user" } else { &role };
+        format!("{role}: {}", content_text(&content))
     });
     let text = text.collect::<Vec<_>>().join("\n\n");
     Ok(json!(PromptResult {
@@ -815,7 +806,7 @@ pub(super) async fn prompt_call(
 }
 
 /// The content of a prompt message as text.
-fn content_text(blocks: &[Block]) -> String {
+fn content_text(blocks: &[Block<'_>]) -> String {
     blocks
         .iter()
         .map(block_text)
@@ -824,48 +815,36 @@ fn content_text(blocks: &[Block]) -> String {
 }
 
 /// The text of a block or of its resource, or `[type mimeType]` for anything else.
-fn block_text(block: &Block) -> String {
-    let kind = block.kind.as_deref().unwrap_or_default();
+fn block_text(block: &Block<'_>) -> String {
+    let kind = &*block.kind;
     if kind == "text" {
-        return block.text.clone().unwrap_or_default();
+        return block.text.clone().into_owned();
     }
     if let Some(text) = &block.resource.text {
-        return text.clone();
+        return text.clone().into_owned();
     }
-    let what = block.mime_type.as_ref().or(block.resource.uri.as_ref());
-    let what = what.map(String::as_str).unwrap_or_default();
-    let words: Vec<_> = [kind, what].into_iter().filter(|w| !w.is_empty()).collect();
-    format!("[{}]", words.join(" "))
+    let what = if block.mime_type.is_empty() {
+        &block.resource.uri
+    } else {
+        &block.mime_type
+    };
+    format!("[{}]", format!("{kind} {what}").trim())
 }
 
 /// Set or remove one server. A hand-edited file can hold `mcp: 1`. Then leave the
 /// file as it is: validation refuses it, and the request fails without a panic.
-fn put_server(raw: &mut Value, name: String, server: Option<Value>) {
-    let Some(spec) = server else {
-        if let Some(servers) = raw
-            .get_mut("mcp")
-            .and_then(|mcp| mcp.get_mut("servers"))
-            .and_then(Value::as_object_mut)
-        {
-            servers.shift_remove(&name);
-        }
+fn put_server(raw: &mut Value, name: &str, server: Option<McpServer>) {
+    let [mcp, servers] = SERVERS;
+    let path = [mcp, servers, Step::Name(name)];
+    let Some(server) = server else {
+        document::remove(raw, &path);
         return;
     };
-    let mut at = raw;
-    for key in ["mcp", "servers"] {
-        if at.is_null() {
-            *at = json!({});
-        }
-        let Some(map) = at.as_object_mut() else {
-            return;
-        };
-        at = map.entry(key).or_insert(Value::Null);
-    }
-    if at.is_null() {
-        *at = json!({});
-    }
-    if let Some(servers) = at.as_object_mut() {
-        servers.insert(name, spec);
+    let is_free = |place: &&[Step<'_>]| {
+        document::get(raw, place).is_none_or(|at| at.is_null() || at.is_object())
+    };
+    if [&[], &[mcp][..], &SERVERS].iter().all(is_free) {
+        document::set(raw, &path, server);
     }
 }
 
@@ -877,7 +856,7 @@ mod tests {
     fn prompt_contents_read_as_text_as_in_the_old_client() {
         let text = |content: Value| {
             let message = json!({"role":"user","content":content});
-            content_text(&serde_json::from_value::<Message>(message).unwrap().content)
+            content_text(&foreign::view::<Message<'_>>(&message).content)
         };
         assert_eq!(text(json!({"type":"text","text":"hi"})), "hi");
         assert_eq!(
@@ -927,18 +906,22 @@ mod tests {
 
     #[test]
     fn a_server_write_over_a_bad_state_file_does_not_panic() {
+        let spec = json!({"transport": "stdio", "command": "y"});
+        let server = McpServer::read(&spec).unwrap();
         for mut raw in [
             json!({"mcp": 1}),
             json!({"mcp": {"servers": []}}),
             json!([]),
         ] {
             let before = raw.clone();
-            put_server(&mut raw, "x".into(), Some(json!({"command": "y"})));
+            put_server(&mut raw, "x", Some(server.clone()));
             assert_eq!(raw, before);
         }
         let mut raw = json!({});
-        put_server(&mut raw, "x".into(), Some(json!({"command": "y"})));
-        assert_eq!(raw, json!({"mcp": {"servers": {"x": {"command": "y"}}}}));
+        put_server(&mut raw, "x", Some(server.clone()));
+        assert_eq!(raw, json!({"mcp": {"servers": {"x": spec}}}));
+        put_server(&mut raw, "x", None);
+        assert_eq!(raw, json!({}));
     }
 }
 

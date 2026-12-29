@@ -4,13 +4,16 @@
 //! sends text only: it declares no tools and no context for sampling.
 
 use super::{
-    foreign::{Message as ForeignMessage, rows, word},
+    blocks::Message as Asking,
     form::{Asked, Paragraph},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{future::poll_fn, sync::Arc};
-use vis_contract::turns::TurnFeatures;
+use std::{borrow::Cow, future::poll_fn, sync::Arc};
+use vis_contract::{
+    foreign::{self, rows, text},
+    turns::TurnFeatures,
+};
 use vis_engine::driver::{CallRequest, Provider, ProviderFrame, Run};
 use vis_gateway_core::mcp::Sampled;
 use vis_llm_providers::canonical::{CanonicalRequest, Content, FinishReason, Message, Role, Route};
@@ -31,11 +34,11 @@ pub(in crate::host) struct Model {
 /// The parameters of `sampling/createMessage`.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Params {
-    #[serde(deserialize_with = "word")]
-    system_prompt: Option<String>,
-    #[serde(deserialize_with = "rows")]
-    messages: Vec<ForeignMessage>,
+struct Params<'a> {
+    #[serde(borrow, deserialize_with = "text")]
+    system_prompt: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "rows")]
+    messages: Vec<Asking<'a>>,
 }
 
 /// The text of one `sampling/createMessage` request.
@@ -45,10 +48,10 @@ pub(super) struct Request {
 }
 
 impl Request {
-    pub(super) fn of(params: Value) -> Self {
-        let params: Params = serde_json::from_value(params).unwrap_or_default();
+    pub(super) fn of(params: &Value) -> Self {
+        let params: Params<'_> = foreign::view(params);
         let turns = params.messages.iter().map(|message| {
-            let speaker = if message.role.as_deref() == Some("assistant") {
+            let speaker = if message.role == "assistant" {
                 "Assistant"
             } else {
                 "User"
@@ -57,7 +60,7 @@ impl Request {
         });
         Self {
             turns: turns.collect(),
-            system: params.system_prompt.unwrap_or_default().trim().to_owned(),
+            system: params.system_prompt.trim().to_owned(),
         }
     }
 
@@ -98,16 +101,15 @@ impl Request {
 
 /// The text of one message. A block that is not text is named, because the model does
 /// not get it.
-fn text_of(message: &ForeignMessage) -> String {
+fn text_of(message: &Asking<'_>) -> String {
     let blocks = message.content.iter().map(|block| {
-        let kind = block.kind.as_deref().unwrap_or_default();
-        if kind == "text" {
-            block.text.clone().unwrap_or_default()
+        if block.kind == "text" {
+            block.text.clone()
         } else {
-            format!("[{kind} content left out]")
+            format!("[{} content left out]", block.kind).into()
         }
     });
-    blocks.collect::<Vec<_>>().join("\n")
+    blocks.collect::<Vec<Cow<'_, str>>>().join("\n")
 }
 
 fn shown(text: &str) -> String {
@@ -232,7 +234,7 @@ mod tests {
             {"role":"user","content":{"type":"text","text":"Hi"}},
             {"role":"assistant","content":[{"type":"text","text":"Yes?"},{"type":"image","data":"x"}]}
         ]});
-        let request = Request::of(params);
+        let request = Request::of(&params);
         let view = request.view("files");
         assert_eq!(
             view["title"],

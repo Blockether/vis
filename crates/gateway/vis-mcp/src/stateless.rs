@@ -1,17 +1,17 @@
 //! Request facts shared by stateless transports.
 
 use super::{
-    Cause, Info, Rpc,
+    Cause, Info, McpMethod, Rpc,
     features::{self, Capabilities, ClientInfo, Extensions, Features, Given},
     invalid, limit,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-use vis_contract::foreign::{self, fields, filled, given, integer, number, object};
+use vis_contract::foreign::{self, fields, filled, given, integer, number, object, word};
 use vis_gateway_core::{
     ApiError,
     mcp::{CallInput, FormAnswer, Sampled, fault, rpc::Empty},
@@ -19,7 +19,6 @@ use vis_gateway_core::{
 };
 
 pub(super) const VERSION: &str = "2026-07-28";
-pub(super) const DISCOVER: &str = "server/discover";
 
 pub(super) fn supported(info: &Info) -> bool {
     info.supported_versions.iter().any(|v| v == VERSION)
@@ -137,9 +136,13 @@ struct TaskUpdate<'a> {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct InputRequest {
-    #[serde(deserialize_with = "filled")]
-    method: Option<String>,
+    #[serde(deserialize_with = "method")]
+    method: Option<McpMethod>,
     params: Value,
+}
+
+fn method<'de, D: Deserializer<'de>>(from: D) -> Result<Option<McpMethod>, D::Error> {
+    Ok(word(from)?.and_then(|word| McpMethod::from_wire(&word)))
 }
 
 #[derive(Default, Deserialize)]
@@ -162,7 +165,7 @@ impl Client {
     pub(super) async fn call(
         &self,
         rpc: &Arc<dyn Rpc>,
-        method: &str,
+        method: McpMethod,
         params: Value,
         input: Option<&dyn CallInput>,
     ) -> Result<Value, ApiError> {
@@ -240,7 +243,7 @@ impl Client {
                     if !responses.is_empty() {
                         answered.extend(responses.keys().cloned());
                         rpc.send(
-                            "tasks/update",
+                            McpMethod::UpdateTask,
                             json!(TaskUpdate {
                                 task_id: &id,
                                 input_responses: responses,
@@ -263,7 +266,7 @@ impl Client {
                 self.clock.sleep(interval).await;
             }
             let result = rpc
-                .send("tasks/get", json!(TaskRef { task_id: &id }), true)
+                .send(McpMethod::GetTask, json!(TaskRef { task_id: &id }), true)
                 .await?;
             task = foreign::view(result);
             if task.task_id.as_ref() != Some(&id) {
@@ -295,7 +298,7 @@ impl Input<'_> {
             .collect();
         self.left = self.left.checked_sub(requests.len()).ok_or_else(limit)?;
         if !requests.iter().all(|(_, request)| {
-            let method = request.method.as_deref();
+            let method = request.method;
             method.is_some_and(|method| self.features.declares(method))
         }) {
             return Err(fault(
@@ -305,9 +308,9 @@ impl Input<'_> {
             ));
         }
         for (id, InputRequest { method, params }) in requests {
-            let reply = match method.as_deref() {
-                Some(features::ROOTS) => self.features.read_roots().ok_or_else(invalid)?,
-                Some(features::SAMPLING) => Given::Sampled(self.sample(params).await?),
+            let reply = match method {
+                Some(McpMethod::ListRoots) => self.features.read_roots().ok_or_else(invalid)?,
+                Some(McpMethod::CreateMessage) => Given::Sampled(self.sample(params).await?),
                 _ => Given::Form(self.form(params).await?),
             };
             responses.insert(id, reply);
@@ -356,7 +359,7 @@ impl Drop for Cancel<'_> {
             let rpc = self.rpc.clone();
             spawner.spawn(Box::pin(async move {
                 let _ = rpc
-                    .send("tasks/cancel", json!(TaskRef { task_id: &id }), true)
+                    .send(McpMethod::CancelTask, json!(TaskRef { task_id: &id }), true)
                     .await;
             }));
         }

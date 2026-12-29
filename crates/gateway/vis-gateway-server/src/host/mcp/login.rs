@@ -1,10 +1,17 @@
 //! Native MCP sign-in and token exchange. Never send tokens across resources.
 
 use hyper::Uri;
-use serde::{Deserialize as _, Serialize, de::DeserializeOwned};
+use serde::{
+    Deserialize as _, Serialize,
+    de::{
+        DeserializeOwned,
+        value::{Error, MapDeserializer},
+    },
+};
 use serde_json::Value;
 use shapes::{
-    Client, ClientAuth, Earlier, Registration, ResourceMeta, ServerMeta, SignIn, TokenAnswer,
+    Callback, Client, ClientAuth, Earlier, Registration, ResourceMeta, ServerMeta, SignIn,
+    TokenAnswer,
 };
 use std::{
     collections::BTreeMap,
@@ -207,7 +214,7 @@ fn wants_dpop(auth: &McpAuth, challenge: Option<&str>, found: &Found) -> bool {
     let algorithms = &found.server.dpop_signing_alg_values_supported;
     algorithms.iter().any(|name| name == "ES256")
         && (asked
-            || found.resource.dpop_bound_access_tokens_required
+            || found.resource.dpop_bound_access_tokens_required == Some(true)
             || !found.resource.dpop_signing_alg_values_supported.is_empty())
 }
 
@@ -652,7 +659,7 @@ impl Login {
         if let Some(client) = &target.auth.client_id {
             return Ok(client.clone());
         }
-        if found.server.client_id_metadata_document_supported {
+        if found.server.client_id_metadata_document_supported == Some(true) {
             match &target.auth.client_metadata_url {
                 Some(McpClientDocument::Url(url)) => return Ok(url.clone()),
                 Some(McpClientDocument::Is(false)) => {}
@@ -877,7 +884,7 @@ impl Login {
         let flow = Flow {
             owner,
             client_secret: client_secret.map(str::to_owned),
-            need_issuer: found.server.authorization_response_iss_parameter_supported,
+            need_issuer: found.server.authorization_response_iss_parameter_supported == Some(true),
             dpop,
             proof: Some(proof),
             row: row.clone(),
@@ -1343,23 +1350,22 @@ impl Flow {
                     return Err(bad());
                 }
             }
-            if fields.contains_key("error") {
+            let answer =
+                Callback::deserialize(MapDeserializer::<_, Error>::new(fields.into_iter()));
+            let answer = answer.map_err(|_| bad())?;
+            if answer.error.is_some() {
                 return Err(refuse("authorization was refused"));
             }
-            if fields.get("iss").map_or(self.need_issuer, |s| {
-                Some(s) != self.sign_in.issuer.as_ref()
-            }) {
+            let is_other = answer.iss.map_or(self.need_issuer, |issuer| {
+                Some(issuer) != self.sign_in.issuer
+            });
+            if is_other {
                 return Err(refuse("the callback names another issuer"));
             }
-            let code = fields
-                .remove("code")
-                .filter(|s| !s.is_empty())
-                .ok_or_else(bad)?;
-            let state = fields
-                .remove("state")
-                .filter(|s| !s.is_empty())
-                .ok_or_else(bad)?;
-            return Ok((code, Some(state)));
+            if answer.code.is_empty() || answer.state.is_empty() {
+                return Err(bad());
+            }
+            return Ok((answer.code, Some(answer.state)));
         }
         if mode == McpCallbackMode::Loopback && !input.is_empty() && !input.contains("://") {
             return Ok((input.into(), None));

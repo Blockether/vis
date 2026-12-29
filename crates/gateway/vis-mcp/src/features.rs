@@ -1,5 +1,6 @@
 //! The client features that a server definition turns on: roots and sampling.
 
+use crate::McpMethod;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -19,10 +20,6 @@ use vis_gateway_core::{
 
 /// How long a call waits for a server to read roots that changed.
 const ROOTS_GRACE_MS: u64 = 500;
-
-pub(crate) const ELICITATION: &str = "elicitation/create";
-pub(crate) const ROOTS: &str = "roots/list";
-pub(crate) const SAMPLING: &str = "sampling/createMessage";
 
 pub(crate) struct Features {
     roots: Option<Lock<Roots>>,
@@ -116,20 +113,19 @@ impl Features {
     }
 
     /// Whether the client declared the input request `method`.
-    pub(crate) fn declares(&self, method: &str) -> bool {
-        match method {
-            ELICITATION => true,
-            ROOTS => self.roots.is_some(),
-            SAMPLING => self.sampling,
-            _ => false,
-        }
+    pub(crate) fn declares(&self, method: McpMethod) -> bool {
+        method == McpMethod::Elicit
+            || method == McpMethod::ListRoots && self.roots.is_some()
+            || method == McpMethod::CreateMessage && self.sampling
     }
 
     /// Whether `message` is a request for an input that only a call with a
     /// person can give.
     pub(crate) fn person_input(&self, message: &Message) -> bool {
-        let method = message.request().map(|(method, _)| method);
-        method == Some(ELICITATION) || method == Some(SAMPLING) && self.sampling
+        let method = message.request();
+        let method = method.and_then(|(word, _)| McpMethod::from_wire(word));
+        method == Some(McpMethod::Elicit)
+            || method == Some(McpMethod::CreateMessage) && self.sampling
     }
 
     /// The result of `roots/list`, or `None` when the client has no roots.
@@ -186,8 +182,8 @@ pub(crate) fn refused_sampling() -> Fault {
 /// for an elicitation, or a model answer that the person allowed.
 pub(crate) async fn answer(input: &dyn CallInput, mut message: Message) -> Value {
     let params = message.params.take();
-    let (method, id) = message.request().unwrap_or(("", &Value::Null));
-    if method == SAMPLING {
+    let (word, id) = message.request().unwrap_or(("", &Value::Null));
+    if McpMethod::from_wire(word) == Some(McpMethod::CreateMessage) {
         let sampled = if params.is_object() {
             input.sample(params).await.unwrap_or_default()
         } else {

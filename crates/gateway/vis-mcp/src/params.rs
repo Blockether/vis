@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_contract::{
     base64::base64_encode,
-    foreign::{self, filled},
+    foreign::{self, filled, given},
 };
 use vis_llm_providers::ports::Headers;
 
@@ -32,8 +32,9 @@ struct Call {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Annotated {
-    #[serde(rename = "x-mcp-header", deserialize_with = "filled")]
-    header: Option<String>,
+    /// A header without a name is a fault of the server, so null counts too.
+    #[serde(rename = "x-mcp-header", deserialize_with = "given")]
+    header: Option<Value>,
     #[serde(rename = "type", deserialize_with = "filled")]
     kind: Option<String>,
 }
@@ -85,10 +86,10 @@ fn scan(
     let Some(fields) = schema.as_object() else {
         return Ok(());
     };
-    if fields.contains_key("x-mcp-header") {
-        let schema: Annotated = foreign::view(fields);
-        let name = schema
-            .header
+    let schema: Annotated = foreign::view(fields);
+    if let Some(header) = schema.header {
+        let name = header
+            .as_str()
             .filter(|name| {
                 !name.is_empty()
                     && name

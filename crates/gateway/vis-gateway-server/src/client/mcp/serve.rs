@@ -25,6 +25,7 @@ use vis_contract::{
     sessions::{SessionBlock, SessionCreated},
 };
 use vis_gateway_core::mcp::rpc::{self, Answer, Empty, Fault};
+use vis_mcp::McpMethod;
 
 /// The MCP revisions that this server speaks, newest first.
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -141,7 +142,7 @@ impl Subscription {
         receiver: &std::sync::mpsc::Receiver<()>,
     ) {
         let params = json!(Updated { uri });
-        let notice = rpc::notification("notifications/resources/updated", params);
+        let notice = rpc::notification(McpMethod::ResourceUpdated.wire(), params);
         while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
             receiver.recv_timeout(Duration::from_secs(1))
         {
@@ -459,13 +460,14 @@ impl Server<'_> {
             .ok_or_else(|| io::Error::other("no gateway"))
     }
 
-    fn resource(&mut self, uri: &'static str, method: &str) -> io::Result<Outcome> {
-        if method == "resources/unsubscribe" {
+    fn resource(&mut self, uri: &'static str, method: McpMethod) -> io::Result<Outcome> {
+        if method == McpMethod::Unsubscribe {
             self.subscriptions.remove(uri);
             return Ok(Outcome::Done(Empty {}));
         }
-        let (news, changed) = self.council(method == "resources/read")?;
-        if method == "resources/read" {
+        let is_read = method == McpMethod::ReadResource;
+        let (news, changed) = self.council(is_read)?;
+        if is_read {
             return Ok(Outcome::Contents(Contents {
                 contents: [Content {
                     uri,
@@ -513,8 +515,8 @@ impl Server<'_> {
     }
 
     fn handle(&mut self, method: &str, params: &Params<'_>) -> Result<Outcome, Fault> {
-        match method {
-            "initialize" => {
+        match McpMethod::from_wire(method) {
+            Some(McpMethod::Initialize) => {
                 let version = VERSIONS
                     .into_iter()
                     .find(|v| *v == params.protocol_version)
@@ -531,8 +533,8 @@ impl Server<'_> {
                     },
                 }))
             }
-            "ping" => Ok(Outcome::Done(Empty {})),
-            "resources/list" => Ok(Outcome::Resources(Resources {
+            Some(McpMethod::Ping) => Ok(Outcome::Done(Empty {})),
+            Some(McpMethod::ListResources) => Ok(Outcome::Resources(Resources {
                 resources: [Resource {
                     uri: COUNCIL,
                     name: "Council pings",
@@ -540,10 +542,12 @@ impl Server<'_> {
                     mime_type: "application/json",
                 }],
             })),
-            "resources/templates/list" => Ok(Outcome::Templates(Templates {
+            Some(McpMethod::ListTemplates) => Ok(Outcome::Templates(Templates {
                 resource_templates: Vec::new(),
             })),
-            method @ ("resources/read" | "resources/subscribe" | "resources/unsubscribe") => {
+            Some(
+                method @ (McpMethod::ReadResource | McpMethod::Subscribe | McpMethod::Unsubscribe),
+            ) => {
                 if params.uri == COUNCIL {
                     self.resource(COUNCIL, method)
                         .map_err(|error| internal(&error))
@@ -551,7 +555,7 @@ impl Server<'_> {
                     Err(Fault::new(-32002, "Unknown resource"))
                 }
             }
-            "tools/list" => self
+            Some(McpMethod::ListTools) => self
                 .tool()
                 .map(|tool| {
                     let row = ToolRow {
@@ -562,8 +566,8 @@ impl Server<'_> {
                     Outcome::Tools(Tools { tools: [row] })
                 })
                 .map_err(|error| internal(&error)),
-            "tools/call" => self.call(params).map(Outcome::Called),
-            method => Err(Fault::unknown_method(method)),
+            Some(McpMethod::CallTool) => self.call(params).map(Outcome::Called),
+            _ => Err(Fault::unknown_method(method)),
         }
     }
 

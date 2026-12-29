@@ -1,7 +1,7 @@
 //! MCP newline frames over an admitted, confined child pipe.
 
 use super::{
-    Cause, Features, Info, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline,
+    Cause, Features, Info, McpMethod, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline,
     initialize_parameters, invalid, limit, read_catalog, stateless, unsolicited,
 };
 use serde_json::Value;
@@ -260,7 +260,7 @@ impl Wire {
     async fn negotiate(&mut self, clock: &dyn Clock, ms: u64) -> Result<(bool, Info), ApiError> {
         let discover = rpc::request(
             1,
-            stateless::DISCOVER,
+            McpMethod::Discover.wire(),
             stateless::annotate(Value::Null, &self.features)?,
         );
         deadline(clock, ms, Box::pin(self.write(&discover))).await?;
@@ -276,7 +276,11 @@ impl Wire {
             Err(e) => return Err(e),
             Ok(_) => return Err(invalid()),
         };
-        let init = rpc::request(2, "initialize", initialize_parameters(&self.features));
+        let init = rpc::request(
+            2,
+            McpMethod::Initialize.wire(),
+            initialize_parameters(&self.features),
+        );
         deadline(clock, ms, Box::pin(self.write(&init))).await?;
         deadline(clock, ms, Box::pin(self.select_era(clock, pending))).await
     }
@@ -407,12 +411,12 @@ impl Rpc for StdioRpc {
     fn stateless(&self) -> Option<&stateless::Client> {
         self.modern.then_some(&self.client)
     }
-    fn send<'a>(&'a self, method: &'a str, params: Value, answer: bool) -> ApiFuture<'a, Value> {
+    fn send(&self, method: McpMethod, params: Value, answer: bool) -> ApiFuture<'_, Value> {
         self.request(method, params, answer, None)
     }
     fn send_with_input<'a>(
         &'a self,
-        method: &'a str,
+        method: McpMethod,
         params: Value,
         input: Option<&'a dyn CallInput>,
     ) -> ApiFuture<'a, Value> {
@@ -423,7 +427,7 @@ impl Rpc for StdioRpc {
 impl StdioRpc {
     fn request<'a>(
         &'a self,
-        method: &'a str,
+        method: McpMethod,
         params: Value,
         answer: bool,
         input: Option<&'a dyn CallInput>,
@@ -476,7 +480,8 @@ impl StdioRpc {
                     wire.write(&frame).await?;
                     // On drop, a fully written task poll or update can leave its
                     // reply behind. A later request reads only its own reply ID.
-                    lease.reusable = self.modern && matches!(method, "tasks/get" | "tasks/update");
+                    lease.reusable =
+                        self.modern && matches!(method, McpMethod::GetTask | McpMethod::UpdateTask);
                     wire.reply(id, self.modern, input).await
                 }),
             )

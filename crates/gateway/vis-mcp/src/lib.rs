@@ -13,9 +13,11 @@
 
 mod features;
 mod http;
+mod method;
 mod params;
 mod stateless;
 pub use http::{HttpMcp, Prover};
+pub use method::McpMethod;
 pub mod stdio;
 
 use features::{Capabilities, ClientInfo, Features, Given};
@@ -74,10 +76,10 @@ const WIRE_LIMIT: usize = 4 * 1024 * 1024;
 
 trait Rpc: Send + Sync {
     fn features(&self) -> &Features;
-    fn send<'a>(&'a self, method: &'a str, params: Value, answer: bool) -> ApiFuture<'a, Value>;
+    fn send(&self, method: McpMethod, params: Value, answer: bool) -> ApiFuture<'_, Value>;
     fn send_with_input<'a>(
         &'a self,
-        method: &'a str,
+        method: McpMethod,
         params: Value,
         _input: Option<&'a dyn CallInput>,
     ) -> ApiFuture<'a, Value> {
@@ -102,7 +104,7 @@ trait Rpc: Send + Sync {
 fn frame(
     next: &AtomicU64,
     modern: Option<&Features>,
-    method: &str,
+    method: McpMethod,
     params: Value,
     answer: bool,
 ) -> Result<(Option<u64>, Value), ApiError> {
@@ -113,9 +115,9 @@ fn frame(
     };
     let id = next.fetch_add(1, Ordering::SeqCst).saturating_add(1);
     let frame = if answer {
-        vis_gateway_core::mcp::rpc::request(id, method, params)
+        vis_gateway_core::mcp::rpc::request(id, method.wire(), params)
     } else {
-        vis_gateway_core::mcp::rpc::notification(method, params)
+        vis_gateway_core::mcp::rpc::notification(method.wire(), params)
     };
     Ok((answer.then_some(id), frame))
 }
@@ -154,6 +156,13 @@ impl Connection for Connected {
         input: Option<&'a dyn CallInput>,
     ) -> ApiFuture<'a, Value> {
         Box::pin(async move {
+            let method = McpMethod::from_wire(method).ok_or_else(|| {
+                fault(
+                    403,
+                    "mcp/forbidden",
+                    "This MCP request is not available through Vis.",
+                )
+            })?;
             if let Some(roots) = input.and_then(CallInput::roots) {
                 self.use_roots(roots).await;
             }
@@ -179,7 +188,7 @@ impl Connected {
             // a broken transport itself.
             let changed = self
                 .rpc
-                .send("notifications/roots/list_changed", Value::Null, false)
+                .send(McpMethod::RootsChanged, Value::Null, false)
                 .await;
             if reads > 0 && changed.is_ok() {
                 features.await_read(reads).await;
@@ -256,22 +265,24 @@ impl Cause {
 /// An unsolicited request has no person who can answer it. The roots of the
 /// connection answer `roots/list` when the client declared roots.
 fn unsolicited(message: &Message, features: &Features) -> Option<Value> {
-    let (method, id) = message.request()?;
-    let result = match method {
-        features::ELICITATION => Ok(Given::Form(FormAnswer::Cancel)),
-        features::SAMPLING if features.declares(method) => Err(features::refused_sampling()),
-        features::ROOTS => features
+    let (word, id) = message.request()?;
+    let result = match McpMethod::from_wire(word) {
+        Some(McpMethod::Elicit) => Ok(Given::Form(FormAnswer::Cancel)),
+        Some(method @ McpMethod::CreateMessage) if features.declares(method) => {
+            Err(features::refused_sampling())
+        }
+        Some(McpMethod::ListRoots) => features
             .read_roots()
-            .ok_or_else(|| Fault::unknown_method(method)),
-        "ping" => Ok(Given::Pong(Empty {})),
-        _ => Err(Fault::unknown_method(method)),
+            .ok_or_else(|| Fault::unknown_method(word)),
+        Some(McpMethod::Ping) => Ok(Given::Pong(Empty {})),
+        _ => Err(Fault::unknown_method(word)),
     };
     Some(json!(Answer::new(id.clone(), result)))
 }
 
 async fn initial_request(rpc: &dyn Rpc) -> Result<Info, ApiError> {
     let params = initialize_parameters(rpc.features());
-    rpc.send("initialize", params, true)
+    rpc.send(McpMethod::Initialize, params, true)
         .await
         .map(foreign::view)
 }
@@ -313,8 +324,7 @@ async fn handshake(rpc: &dyn Rpc, info: Result<Info, ApiError>) -> Result<Catalo
         ));
     }
     rpc.set_version(version);
-    rpc.send("notifications/initialized", Value::Null, false)
-        .await?;
+    rpc.send(McpMethod::Initialized, Value::Null, false).await?;
     read_catalog(rpc, &info).await
 }
 
@@ -322,13 +332,14 @@ async fn read_catalog(rpc: &dyn Rpc, info: &Info) -> Result<Catalog, ApiError> {
     let mut catalog = Catalog::default();
     let offered = &info.capabilities;
     if offered.tools.is_some() {
-        catalog.tools = read_pages(rpc, "tools/list", |page| page.tools).await?;
+        catalog.tools = read_pages(rpc, McpMethod::ListTools, |page| page.tools).await?;
     }
     if offered.resources.is_some() {
-        catalog.resources = read_pages(rpc, "resources/list", |page| page.resources).await?;
+        catalog.resources =
+            read_pages(rpc, McpMethod::ListResources, |page| page.resources).await?;
     }
     if offered.prompts.is_some() {
-        catalog.prompts = read_pages(rpc, "prompts/list", |page| page.prompts).await?;
+        catalog.prompts = read_pages(rpc, McpMethod::ListPrompts, |page| page.prompts).await?;
     }
     Ok(catalog)
 }
@@ -347,7 +358,7 @@ struct Listed {
 /// All rows of one list of the server.
 async fn read_pages(
     rpc: &dyn Rpc,
-    method: &str,
+    method: McpMethod,
     of: fn(Listed) -> Option<Vec<Value>>,
 ) -> Result<Vec<Value>, ApiError> {
     let mut rows = Vec::new();

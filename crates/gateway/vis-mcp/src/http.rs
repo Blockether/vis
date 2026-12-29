@@ -3,11 +3,11 @@
 mod input;
 
 use super::{
-    Cause, Features, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline, initial_request,
-    initialize, invalid, limit,
+    Cause, Features, McpMethod, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline,
+    initial_request, initialize, invalid, limit,
     params::{Parameters, header_value},
     read_catalog,
-    stateless::{self, DISCOVER, VERSION as STATELESS, probe_fallback},
+    stateless::{self, VERSION as STATELESS, probe_fallback},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -160,7 +160,13 @@ impl HttpMcp {
             McpTransport::StreamableHttp(remote) => {
                 rpc.set_version(STATELESS);
                 match rpc
-                    .request(DISCOVER, json!(Empty {}), true, rpc.ms.min(PROBE_MS), None)
+                    .request(
+                        McpMethod::Discover,
+                        json!(Empty {}),
+                        true,
+                        rpc.ms.min(PROBE_MS),
+                        None,
+                    )
                     .await
                     .map(foreign::view)
                 {
@@ -205,7 +211,7 @@ impl HttpMcp {
 
 impl HttpRpc {
     /// The headers that tell a stateless server what the call is for.
-    fn annotate(&self, method: &str, params: &Value) -> Headers {
+    fn annotate(&self, method: McpMethod, params: &Value) -> Headers {
         #[derive(Default, Deserialize)]
         #[serde(default)]
         struct Target<'a> {
@@ -214,16 +220,17 @@ impl HttpRpc {
             #[serde(borrow, deserialize_with = "word")]
             uri: Option<Cow<'a, str>>,
         }
-        let mut headers = Headers::from([(Header::McpMethod, method.to_owned().into())]);
+        let mut headers = Headers::from([(Header::McpMethod, method.wire().into())]);
         let target: Target<'_> = foreign::view(params);
-        let target = match method {
-            "tools/call" | "prompts/get" => target.name,
-            "resources/read" => target.uri,
-            _ => None,
+        let target = if method == McpMethod::ReadResource {
+            target.uri
+        } else {
+            let is_named = matches!(method, McpMethod::CallTool | McpMethod::GetPrompt);
+            target.name.filter(|_| is_named)
         };
         if let Some(target) = target {
             headers.insert(Header::McpName, header_value(&target));
-            if method == "tools/call" {
+            if method == McpMethod::CallTool {
                 self.parameters.lock().write(&target, params, &mut headers);
             }
         }
@@ -331,12 +338,12 @@ impl Rpc for HttpRpc {
                 .as_ref()
                 .is_some_and(|pipe| matches!(*pipe.lock(), Pipe::Closed))
     }
-    fn send<'a>(&'a self, method: &'a str, params: Value, answer: bool) -> ApiFuture<'a, Value> {
+    fn send(&self, method: McpMethod, params: Value, answer: bool) -> ApiFuture<'_, Value> {
         self.request(method, params, answer, self.ms, None)
     }
     fn send_with_input<'a>(
         &'a self,
-        method: &'a str,
+        method: McpMethod,
         params: Value,
         input: Option<&'a dyn CallInput>,
     ) -> ApiFuture<'a, Value> {
@@ -383,7 +390,7 @@ impl HttpRpc {
 
     fn request<'a>(
         &'a self,
-        method: &'a str,
+        method: McpMethod,
         params: Value,
         answer: bool,
         ms: u64,
