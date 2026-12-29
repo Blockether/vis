@@ -1229,7 +1229,7 @@ async fn connection(
     let server = hyper::server::conn::http1::Builder::new().serve_connection(
         TokioIo::new(socket),
         service_fn(move |request| {
-            answer(
+            let answer = answer(
                 request,
                 peer,
                 gateway.clone(),
