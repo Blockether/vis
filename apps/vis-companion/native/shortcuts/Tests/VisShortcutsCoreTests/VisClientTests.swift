@@ -61,6 +61,18 @@ final class StubGateway: URLProtocol {
   }
 }
 
+/// The words of the gateway contract, read from the schema of this checkout.
+enum Contract {
+  static func settledStatuses() throws -> [String] {
+    let root = (0..<7).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+    let schema = root.appendingPathComponent("contract/schema/gateway.json")
+    let defs = try VisJSON.parse(String(contentsOf: schema, encoding: .utf8))["$defs"]
+    let words = { (rule: VisJSON?) in rule?["enum"]?.arrayValue?.compactMap(\.stringValue) ?? [] }
+    let own = defs?["turn_settled_status"]?["oneOf"]?.arrayValue ?? []
+    return words(defs?["turn_execution_terminal_status"]) + own.flatMap(words)
+  }
+}
+
 final class VisClientTests: XCTestCase {
   var client: VisClient!
 
@@ -214,6 +226,17 @@ final class VisClientTests: XCTestCase {
       XCTAssertEqual(error, VisTimeout(sessionID: "s1", turnID: "t1"))
     }
     XCTAssertFalse(StubGateway.calls.contains { $0.url.path.hasSuffix("/cancel") })
+  }
+
+  /// Each settled status of the contract ends the wait. `Contract` is the schema itself.
+  func testEachSettledStatusEndsTheWait() async throws {
+    let settled = try Contract.settledStatuses()
+    XCTAssertTrue(settled.contains("interrupted"), "\(settled)")
+    for status in settled {
+      serve(answers: [nil], status: status)
+      let turn = try await client.session("s1").send("Hello").wait(timeout: 1)
+      XCTAssertEqual(turn["status"]?.stringValue, status)
+    }
   }
 
   func testGatewayErrorsKeepTheirTypeAndMessage() async throws {

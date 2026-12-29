@@ -212,11 +212,6 @@ public func visTurnProblem(_ turn: VisJSON) -> VisProblem {
   return VisProblem(source: "turn", parts: [], message: detail.map { "\(message): \($0)" } ?? message)
 }
 
-/// Turn states that end a wait, as in the SDK's `Turn.wait`.
-public let visTerminalStatuses: Set<String> = [
-  "completed", "failed", "cancelled", "suspended", "error",
-]
-
 /// A client for one paired gateway, like the SDK's `GatewayClient`.
 ///
 /// It sends the protocol handshake headers and the bearer token on each
@@ -507,7 +502,7 @@ public struct VisTurn {
       let remaining = end.timeIntervalSinceNow
       if remaining <= 0 { throw VisTimeout(sessionID: session.id, turnID: id) }
       let data = try await read(timeout: min(remaining, session.client.timeout))
-      if let status = data["status"]?.stringValue, visTerminalStatuses.contains(status) {
+      if let status = data["status"]?.stringValue, visSettledStatuses.contains(status) {
         return data
       }
       let pause = min(session.client.pollInterval, max(0, end.timeIntervalSinceNow))

@@ -1,7 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const schema = new URL('../../../contract/schema/gateway.json', import.meta.url);
-const output = new URL('../src/lib/gateway-vocabulary.generated.ts', import.meta.url);
 const { $defs: defs } = JSON.parse(readFileSync(schema, 'utf8'));
 
 // Ship the words and bounds the browser reads, not the gateway's API docs.
@@ -26,17 +25,32 @@ const constants = {
   BRAND_THEME_PROPERTIES: defs.web_brand_theme.properties,
 };
 
-const source = [
-  '// Generated from gateway.json. Run npm run gen:gateway-vocabulary to update.',
-  ...Object.entries(constants).map(([name, value]) => `export const ${name} = ${JSON.stringify(value, null, 2)} as const;`),
-  '',
-].join('\n');
+const note = '// Generated from gateway.json. Run npm run gen:gateway-vocabulary to update.';
+const outputs = {
+  '../src/lib/gateway-vocabulary.generated.ts': [
+    note,
+    ...Object.entries(constants).map(([name, value]) => `export const ${name} = ${JSON.stringify(value, null, 2)} as const;`),
+    '',
+  ],
+  // The Shortcuts of iOS wait for a turn outside the web view.
+  '../native/shortcuts/Sources/VisShortcutsCore/VisVocabulary.swift': [
+    note,
+    '',
+    '/// The turn statuses that end a wait, as in the SDK\'s `Turn.wait`.',
+    'public let visSettledStatuses: Set<String> = [',
+    ...[...constants.TURN_EXECUTION_TERMINAL, ...constants.TURN_SETTLED].map((status) => `  ${JSON.stringify(status)},`),
+    ']',
+    '',
+  ],
+};
 
-if (process.argv.includes('--check')) {
-  if (readFileSync(output, 'utf8') !== source) {
-    console.error('Gateway vocabulary is out of date. Run npm run gen:gateway-vocabulary.');
+for (const [path, lines] of Object.entries(outputs)) {
+  const output = new URL(path, import.meta.url);
+  const source = lines.join('\n');
+  if (!process.argv.includes('--check')) {
+    writeFileSync(output, source);
+  } else if (readFileSync(output, 'utf8') !== source) {
+    console.error(`${path} is out of date. Run npm run gen:gateway-vocabulary.`);
     process.exitCode = 1;
   }
-} else {
-  writeFileSync(output, source);
 }
