@@ -95,13 +95,23 @@ it('knows that a new session has a turn when the gateway took its first message'
   expect(client.cachedSession('first-message')?.turn_count).toBe(1);
 });
 
+// The generator can share an enum with another field via a local JSON pointer.
+function expectSourceChoices(items: { enum: string[] } | { $ref: string }, sources: string[]) {
+  if ('$ref' in items) {
+    expect(items.$ref).toMatch(/^#\//);
+    expect(gatewaySchema).toHaveProperty([...items.$ref.slice(2).split('/'), 'enum'], sources);
+  } else {
+    expect(items.enum).toEqual(sources);
+  }
+}
+
 it('sends the group and launch options from the session create contract', async () => {
   const fields = gatewaySchema.$defs.session_create_request.properties;
   const gateway = mockGateway({ createSession: { id: 's1', model_settings: { model: null, default: null } } });
   const { GatewayClient } = await import('./gateway');
   const spaceId = 'c602dd17-dc05-4d40-bd4c-9e333338b683';
   const sources: SessionCreateRequest['sources'] = ['global', 'project'];
-  expect(sources).toEqual(fields.sources.items.enum);
+  expectSourceChoices(fields.sources.items, sources);
   await new GatewayClient(conn).createSession({
     spaceId,
     sources,

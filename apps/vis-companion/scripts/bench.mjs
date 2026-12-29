@@ -122,7 +122,7 @@ function makeGateway(protocol, answers, frameTemplates, files, { turns, title, p
   const row = {
     id: SESSION, title, root, status: 'idle', live: false,
     channel: 'web', agent_name: 'Vis', goal: null, model: null, created_at: TS,
-    project_id: null, project_name: null, project_position: null, space_id: null,
+    project_id: null, project_name: null, project_position: null, space_ids: [],
     favorite_rank: null, archived_at: null, origin: null, is_awaiting_input: false,
     awaiting_input_count: 0, current_turn_id: null, was_interrupted: false, was_failed: false,
     team: { active: 0, total: 0 },
