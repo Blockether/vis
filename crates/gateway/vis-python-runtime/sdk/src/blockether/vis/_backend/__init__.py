@@ -58,6 +58,7 @@ if TYPE_CHECKING:
         extension: str
         scope: str | None
         placement: str
+        engine: str
         default: JSONValue
         read: Callable[[str], bool | str | None] | None
         _is_implied: bool

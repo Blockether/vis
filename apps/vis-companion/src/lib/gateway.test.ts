@@ -2097,7 +2097,10 @@ describe('GatewayClient opening a session', () => {
 describe('GatewayClient imported voices', () => {
   it('posts the recording verbatim to the machine, not to a session', async () => {
     const gateway = mockGateway({
-      importSpeechVoice: reply(201, { voice: { id: 'my-own', label: 'My Own', is_imported: true } }),
+      importSpeechVoice: reply(201, {
+        engine: { id: 'pokka-local', label: 'Pokka (local)' },
+        voice: { id: 'my-own', label: 'My Own', is_imported: true },
+      }),
     });
     const { GatewayClient } = await import('./gateway');
     const clip = new Blob([new Uint8Array([82, 73, 70, 70])], { type: 'audio/wav' });

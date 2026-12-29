@@ -56,6 +56,7 @@ const NAMED: &[(&str, &str)] = &[
     ("extension", "/$defs/slash_command"),
     ("extension", "/$defs/tool"),
     ("extension", "/$defs/tool_group"),
+    ("extension-host", "/$defs/attachment_descriptor"),
     (SDK, "/$defs/table"),
 ];
 

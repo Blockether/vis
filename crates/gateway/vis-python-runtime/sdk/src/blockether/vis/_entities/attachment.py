@@ -13,20 +13,18 @@ from blockether.vis.types import AttachmentFigure, AttachmentImage
 
 if TYPE_CHECKING:
     from blockether.vis._binding import Binding
-    from blockether.vis._types_generated import SessionArtifactRow, SessionArtifacts
+    from blockether.vis._entities._rows import AttachmentRow
 
 
-def _attachment(raw: SessionArtifactRow, maker: Maker) -> Attachment:
+def _attachment(raw: AttachmentRow, maker: Maker) -> Attachment:
     return maker.make(Attachment, raw)
 
 
-def _attachments(
-    raw: SessionArtifacts | list[SessionArtifactRow], maker: Maker
-) -> list[Attachment]:
-    return maker.many(Attachment, raw["artifacts"] if isinstance(raw, dict) else raw)
+def _attachments(raw: list[AttachmentRow], maker: Maker) -> list[Attachment]:
+    return maker.many(Attachment, raw)
 
 
-_Record: TypeAlias = "SessionArtifactRow"
+_Record: TypeAlias = "AttachmentRow"
 
 
 class Attachment(Entity[_Record]):

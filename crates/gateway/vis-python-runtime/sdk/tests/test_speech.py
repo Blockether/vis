@@ -6,8 +6,11 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from blockether.vis import AsyncClient, Client, Voice, aio, errors, speech
+from sdk_paths import CONTRACT
 from test_client import compatible, endpoint
 
+ANSWERS = json.loads((CONTRACT / "fixtures/gateway-answers.json").read_text())
+LISTED = ANSWERS["answers"]["GET /v1/speech/voices"]
 WAV = b"RIFF\x24\x00\x00\x00WAVEfmt "
 
 
@@ -18,32 +21,29 @@ def respond(method, path, raw):
     query = {k: v[0] for k, v in parse_qs(url.query).items()}
     route = url.path
     if route == "/v1/speech/voices" and method == "GET":
-        return 200, {
-            "engine": {"id": query.get("engine", "piper-local")},
-            "voices": [
-                {"id": "alba", "label": "Alba (English)", "language": "en"},
-                {"id": "my-voice", "label": "My voice", "is_imported": True},
-            ],
-        }
+        return 200, LISTED
+    engine = LISTED["engine"] | {"id": query.get("engine", LISTED["engine"]["id"])}
     if route == "/v1/speech/voices" and method == "POST":
         assert raw == WAV
         return 201, {
+            "engine": engine,
             "voice": {
                 "id": "anna",
                 "label": query["name"],
                 "language": query.get("lang"),
                 "clip_text": query.get("text"),
                 "is_imported": True,
-            }
+            },
         }
     if route == "/v1/speech/voices/anna" and method == "PATCH":
         body = json.loads(raw)
         return 200, {
+            "engine": engine,
             "voice": {
                 "id": "anna",
                 "label": body.get("name", "Anna"),
                 "is_imported": True,
-            }
+            },
         }
     if route.startswith("/v1/speech/voices/") and method == "DELETE":
         if route.endswith("/anna"):
@@ -87,15 +87,38 @@ def respond(method, path, raw):
 
 def test_voices_are_listed_with_their_engine():
     with endpoint(respond) as (url, calls), Client.gateway(url):
-        voices = Voice.list()
-        assert (
-            voices[0].id,
-            voices[0].label,
-            voices[0].engine,
-            voices[0].language,
-        ) == ("alba", "Alba (English)", "piper-local", "en")
-        assert voices[1].is_imported
+        listed = Voice.list()
         assert calls[-1][1] == "/v1/speech/voices"
+        assert len(listed) == len(LISTED["voices"])
+        for voice in (listed[0], Voice.get("savannah")):
+            assert (voice.id, voice.label, voice.name) == (
+                "savannah",
+                "Savannah",
+                "Savannah",
+            )
+            assert (voice.engine, voice.language) == ("pokka-local", "en-us")
+            assert (voice.transcript, voice.is_imported) == (None, False)
+        with pytest.raises(errors.GatewayError):
+            Voice.get("missing")
+
+
+def test_a_voice_keeps_the_engine_that_made_it():
+    """A call without an engine named an engine that no gateway has."""
+    with endpoint(respond) as (url, calls), Client.gateway(url):
+        voice = Voice.create(WAV, "Anna", transcript="Hi, I am Anna.")
+        assert calls[-1][1] == "/v1/speech/voices?name=Anna&text=Hi%2C+I+am+Anna."
+        assert (voice.engine, voice.name) == ("pokka-local", "Anna")
+        assert voice.transcript == "Hi, I am Anna."
+        voice = Voice.create(WAV, "Anna", engine="other-local")
+        assert voice.update(name="Anna B").engine == "other-local"
+        assert calls[-1][1] == "/v1/speech/voices/anna?engine=other-local"
+        with pytest.raises(errors.GatewayError):
+            voice.sample()
+        assert calls[-1][1] == "/v1/speech/voices/anna/sample?engine=other-local"
+        assert voice.delete() is True
+        assert calls[-1][1] == "/v1/speech/voices/anna?engine=other-local"
+        voice.delete(engine="third-local")
+        assert calls[-1][1] == "/v1/speech/voices/anna?engine=third-local"
 
 
 def test_a_voice_is_added_updated_and_removed(tmp_path):
@@ -108,8 +131,6 @@ def test_a_voice_is_added_updated_and_removed(tmp_path):
             "Anna",
             "Hi, I am Anna.",
         )
-        assert voice.engine == "pocket-tts-local"
-        assert "engine=pocket-tts-local" in calls[-1][1]
         assert voice.update(name="Anna B").label == "Anna B"
         assert json.loads(calls[-1][3]) == {"name": "Anna B"}
         voice.update(language=None)

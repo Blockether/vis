@@ -1163,12 +1163,13 @@ fn installed_batch_uses_readiness_prepare_job_and_voice_ports() {
         409,
         "voice-import-unsupported",
     );
-    check(
+    let imported = check(
         &g,
         request("POST", "/v1/speech/voices?name=Example").with_body(b"clip".to_vec()),
         201,
         "speech_voice",
     );
+    assert_eq!(imported["engine"]["id"], "fake");
     for wrong in [
         json!({}),
         json!({"name":5}),

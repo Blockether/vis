@@ -6468,6 +6468,9 @@ class SpeechVoices(TypedDict):
 
 
 class SpeechVoice(TypedDict):
+    """An imported voice and the engine that keeps it."""
+
+    engine: CapabilityVoiceEngine
     voice: CapabilitySpeechVoice
 
 
@@ -7303,6 +7306,16 @@ class ExtensionTool(TypedDict):
 class ExtensionToolGroup(TypedDict):
     namespace: CommonNonBlankString
     methods: list[ExtensionTool]
+
+
+class ExtensionHostAttachmentDescriptor(TypedDict):
+    id: CommonNonBlankString
+    filename: NotRequired[str | None]
+    media_type: CommonNonBlankString
+    version: NotRequired[int]
+    kind: CommonNonBlankString
+    size: int
+    audience: AttachmentAudience
 
 
 SdkNames: TypeAlias = list[str]

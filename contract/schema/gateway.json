@@ -22398,13 +22398,18 @@
       ]
     },
     "speech_voice": {
+      "description": "An imported voice and the engine that keeps it.",
       "type": "object",
       "properties": {
+        "engine": {
+          "$ref": "#/$defs/capability_voice_engine"
+        },
         "voice": {
           "$ref": "#/$defs/capability_speech_voice"
         }
       },
       "required": [
+        "engine",
         "voice"
       ]
     },

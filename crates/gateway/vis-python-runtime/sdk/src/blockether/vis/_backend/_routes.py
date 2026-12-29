@@ -56,6 +56,13 @@ if TYPE_CHECKING:
     from blockether.vis._backend._transport_types import SoundSettings
     from blockether.vis._backend.gateway import GatewayBackend
     from blockether.vis._client import _ViewStop
+    from blockether.vis._entities._rows import (
+        ArtifactRow,
+        PublicationLabels,
+        PublicationRow,
+        UploadRow,
+        VoiceRow,
+    )
     from blockether.vis._entities.view import _EventRelay
     from blockether.vis._types_generated import SdkOperation
     from pydantic import BaseModel
@@ -156,6 +163,8 @@ class RouteDispatch:
             values["wait_ms"] = (
                 0  # The waiter updates this before it sends each request.
             )
+        if op_id in {"Voice.update", "Voice.delete", "Voice.sample"}:
+            values["engine"] = args["engine"] or args["self"]["engine"]
         if op_id == "Setting.get":
             setting = args["self"]
             scope = setting.get("scope")
@@ -435,11 +444,23 @@ def _artifact_args(args: Args, turns: list[object], history: object) -> Args:
     return {**args, "turns": ids}
 
 
-def _artifacts(op: str, raw: object, args: Args, sid: str) -> object:
+def _uploaded(op: str, route: RouteRequest, raw: object) -> UploadRow:
+    _response_field(op, raw, "upload_id")
+    return {
+        **cast("_types.Upload", raw),
+        "session_id": route.path_params["sid"],
+        "filename": cast(str, route.query["filename"]),
+        "media_type": cast(str, route.query["media_type"]),
+    }
+
+
+def _artifacts(
+    op: str, raw: object, args: Args, sid: str
+) -> ArtifactRow | list[ArtifactRow]:
     found = cast(
         "list[_types.SessionArtifactRow]", _response_field(op, raw, "artifacts")
     )
-    rows = [{"session_id": sid, **row} for row in found]
+    rows: list[ArtifactRow] = [{"session_id": sid, **row} for row in found]
     if op == "Attachment.list":
         if (name := args["name"]) is not None:
             rows = [row for row in rows if row.get("filename") == name]
@@ -472,6 +493,18 @@ def _artifacts(op: str, raw: object, args: Args, sid: str) -> object:
             if version == (row.get("version") or 1):
                 return row
     raise errors.GatewayError(404, "attachment-not-found")
+
+
+def _voices(op: str, raw: object) -> list[VoiceRow]:
+    engine = _field(_response_field(op, raw, "engine"), "id", str)
+    voices = cast("list[_types.CapabilitySpeechVoice]", _field(raw, "voices", list))
+    return [{"engine": engine, **voice} for voice in voices]
+
+
+def _saved_voice(op: str, raw: object) -> VoiceRow:
+    engine = _field(_response_field(op, raw, "engine"), "id", str)
+    voice = cast("_types.CapabilitySpeechVoice", _field(raw, "voice", dict))
+    return {"engine": engine, **voice}
 
 
 def _batch_setting(raw: object, ident: str, token: str | None) -> _types.Setting:
@@ -530,23 +563,17 @@ def _result(
     if op in {"Attachment.get", "Attachment.list"}:
         return _artifacts(op, raw, args, route.path_params["sid"])
     if op == "Attachment.upload":
-        return {
-            "session_id": route.path_params["sid"],
-            **route.query,
-            **cast("_types.Upload", raw),
-        }
-    if op == "Voice.get":
-        _response_field(op, raw, "engine")
-        _response_field(op, raw, "voices")
-        listed = cast("_types.SpeechVoices", raw)
-        for row in listed["voices"]:
-            if row.get("id") == args["id"]:
-                return {"engine": listed["engine"]["id"], **row}
+        return _uploaded(op, route, raw)
+    if op in {"Voice.get", "Voice.list"}:
+        voices = _voices(op, raw)
+        if op == "Voice.list":
+            return voices
+        for row in voices:
+            if row["id"] == args["id"]:
+                return row
         raise errors.GatewayError(404, "voice-not-found")
     if op in {"Voice.create", "Voice.update"}:
-        _response_field(op, raw, "voice")
-        saved = cast("_types.SpeechVoice", raw)["voice"]
-        return {"engine": args["engine"], **saved}
+        return _saved_voice(op, raw)
     if op == "Space.get":
         spaces = raw.get("spaces", raw) if isinstance(raw, dict) else raw
         for space in cast("list[_types.SpaceRecord]", spaces):
@@ -1076,7 +1103,7 @@ async def _await_tool(value: Awaitable[object]) -> object:
 
 def _attachment_request(
     args: Args, binding: Binding
-) -> tuple[RouteRequest, dict[str, object], list[str]]:
+) -> tuple[RouteRequest, PublicationLabels, list[str]]:
     from blockether.vis import _outside
     from blockether.vis._attachments import (
         _attachment_audience,
@@ -1109,7 +1136,7 @@ def _attachment_request(
     kind = (
         "doc" if viewer_document else "image" if mime.startswith("image/") else "file"
     )
-    metadata = {
+    metadata: PublicationLabels = {
         "kind": args["kind"] or kind,
         "label": _attachment_caption(args["label"]),
         "audience": audience,
@@ -1130,19 +1157,14 @@ def _attachment_request(
 def _published(
     route: RouteRequest,
     raw: object,
-    metadata: dict[str, object],
+    metadata: PublicationLabels,
     attachments: list[str],
-) -> object:
-    upload_id = _response_field("Attachment.publish", raw, "upload_id")
-    if not isinstance(upload_id, str) or not upload_id:
+) -> PublicationRow:
+    row = _uploaded("Attachment.publish", route, raw)
+    if not isinstance(row["upload_id"], str) or not row["upload_id"]:
         raise errors.ProtocolError("bad attachment upload id")
-    attachments.append(upload_id)
-    return {
-        **cast("_types.Upload", raw),
-        **route.query,
-        "session_id": route.path_params["sid"],
-        **metadata,
-    }
+    attachments.append(row["upload_id"])
+    return {**row, **metadata}
 
 
 async def _as_frames(

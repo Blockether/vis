@@ -622,8 +622,15 @@ fn voices<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             language: req.query_owned(QueryKey::Lang),
             text: req.query_owned(QueryKey::Text),
         };
+        let owner = public_engine(&engine);
         let voice = port.import_voice(engine.id, clip).await?;
-        answer(201, ImportedVoice { voice })
+        answer(
+            201,
+            ImportedVoice {
+                engine: owner,
+                voice,
+            },
+        )
     })
 }
 
@@ -640,11 +647,18 @@ fn voice<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             if !engine.voice_import {
                 return Err(cannot_import(&engine, "does not keep voices of its own"));
             }
+            let owner = public_engine(&engine);
             let voice = port
                 .update_voice(engine.id, id, changes)
                 .await?
                 .ok_or_else(missing)?;
-            answer(200, ImportedVoice { voice })
+            answer(
+                200,
+                ImportedVoice {
+                    engine: owner,
+                    voice,
+                },
+            )
         } else {
             if !engine.voice_import {
                 return Err(cannot_import(&engine, "does not keep voices of its own"));

@@ -10,30 +10,20 @@ from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
 
 if TYPE_CHECKING:
-    from blockether.vis._types_generated import (
-        CapabilitySpeechVoice,
-        SpeechVoice,
-        SpeechVoices,
-    )
+    from blockether.vis._entities._rows import VoiceRow
 
-_DEFAULT_ENGINE = "pocket-tts-local"
 _UNSET = cast(str | None, object())
 
 
-def _voice(raw: SpeechVoice | CapabilitySpeechVoice, maker: Maker) -> Voice:
-    return maker.make(Voice, raw.get("voice", raw) if isinstance(raw, dict) else raw)
+def _voice(raw: VoiceRow, maker: Maker) -> Voice:
+    return maker.make(Voice, raw)
 
 
-def _voices(
-    raw: SpeechVoices | list[CapabilitySpeechVoice], maker: Maker
-) -> list[Voice]:
-    if isinstance(raw, list):
-        return maker.many(Voice, raw)
-    engine = raw["engine"]["id"]
-    return maker.many(Voice, [{"engine": engine, **row} for row in raw["voices"]])
+def _voices(raw: list[VoiceRow], maker: Maker) -> list[Voice]:
+    return maker.many(Voice, raw)
 
 
-_Record: TypeAlias = "CapabilitySpeechVoice"
+_Record: TypeAlias = "VoiceRow"
 
 
 class Voice(Entity[_Record]):
@@ -51,12 +41,12 @@ class Voice(Entity[_Record]):
     @property
     def name(self) -> str:
         """Return the name of this voice."""
-        return self._data.get("name", self._data.get("label", self.id))
+        return self.label
 
     @property
     def transcript(self) -> str | None:
         """Return the text of the recording, if known."""
-        return self._data.get("transcript", self.clip_text)
+        return self.clip_text
 
     @classmethod
     @operation("Voice.list", kind="classmethod", result=_voices)
@@ -79,9 +69,9 @@ class Voice(Entity[_Record]):
         *,
         language: str | None = None,
         transcript: str | None = None,
-        engine: str = _DEFAULT_ENGINE,
+        engine: str | None = None,
     ) -> Voice:
-        """Make a voice from a recording."""
+        """Make a voice from a recording. Without `engine`, the gateway selects one."""
         ...
 
     @operation("Voice.update", kind="method", result=_voice)
@@ -91,7 +81,7 @@ class Voice(Entity[_Record]):
         name: str | None = _UNSET,
         language: str | None = _UNSET,
         transcript: str | None = _UNSET,
-        engine: str = _DEFAULT_ENGINE,
+        engine: str | None = None,
     ) -> Voice:
         """Change a voice. An omitted field keeps its value; None clears it."""
         ...
@@ -101,7 +91,7 @@ class Voice(Entity[_Record]):
         kind="method",
         result=lambda raw, maker: raw["is_forgotten"] if isinstance(raw, dict) else raw,
     )
-    def delete(self, *, engine: str = _DEFAULT_ENGINE) -> bool:
+    def delete(self, *, engine: str | None = None) -> bool:
         """Delete this voice and report whether it was present."""
         ...
 

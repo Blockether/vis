@@ -46,6 +46,7 @@ for voice in Voice.list():
 
 A `Voice` has `id`, `label`, and `engine`. Added voices set `is_imported` to true.
 Use `Voice.get` by ID and `Voice.sample` for audio.
+`sample`, `update` and `delete` use the engine of the voice. Set `engine` to use another one.
 
 ## Add a voice
 

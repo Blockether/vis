@@ -128,10 +128,12 @@ pub struct Forgotten {
     pub is_forgotten: bool,
 }
 
+/// An imported voice and the engine that keeps it.
 /// `gateway.json` `/$defs/speech_voice`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ImportedVoice {
+    pub engine: VoiceEngine,
     pub voice: SpeechVoice,
 }
 

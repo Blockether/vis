@@ -16,9 +16,9 @@ class Voice(Entity[dict[str, object]]):
         *,
         language: str | None = ...,
         transcript: str | None = ...,
-        engine: str = ...,
+        engine: str | None = ...,
     ) -> Voice: ...
-    async def delete(self, *, engine: str = ...) -> bool: ...
+    async def delete(self, *, engine: str | None = ...) -> bool: ...
     @property
     def engine(self) -> str: ...
     @classmethod
@@ -44,5 +44,5 @@ class Voice(Entity[dict[str, object]]):
         name: str | None = ...,
         language: str | None = ...,
         transcript: str | None = ...,
-        engine: str = ...,
+        engine: str | None = ...,
     ) -> Voice: ...

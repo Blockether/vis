@@ -17,9 +17,7 @@ class Backend:
     def __init__(self):
         self.calls = []
         self.results = {
-            "Attachment.list": {
-                "artifacts": [{"attachment_id": "file", "filename": "file.txt"}]
-            },
+            "Attachment.list": [{"attachment_id": "file", "filename": "file.txt"}],
             "Attachment.read": b"data",
             "Council": {"space_id": "space", "session_id": "session"},
             "Council.timeline": {"session_id": "child", "items": []},
@@ -47,10 +45,7 @@ class Backend:
                 "view": {"title": "Test", "placement": "session"},
             },
             "View.close": {},
-            "Voice.list": {
-                "voices": [{"id": "voice", "label": "Voice"}],
-                "engine": {"id": "engine"},
-            },
+            "Voice.list": [{"id": "voice", "label": "Voice", "engine": "engine"}],
             "Voice.sample": b"audio",
         }
 
