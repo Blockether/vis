@@ -6965,40 +6965,11 @@ export interface CouncilThread {
   created_at: number;
 }
 
-export type CouncilPreview = {
-  thread_id: CouncilEntryId;
-  space_id: string;
-  content?: string;
-  author_session_id: string;
-  created_at: number;
-  trusted_task?: true;
-  truncated: boolean;
-  reply_required?: boolean;
-  reply_to?: CouncilEntryId;
-  entry_id: CouncilEntryId;
-  source_ref?: CouncilSourceRef;
-  source?: CouncilSource;
-} & (
-  | {
-      content: string;
-      trusted_task?: never;
-    }
-  | {
-      trusted_task: true;
-      content?: never;
-    }
-);
-
 export interface CouncilPublicationRef {
   thread_id: CouncilEntryId;
   space_id: string;
   source_ref?: CouncilSourceRef;
   entry_id: CouncilEntryId;
-}
-
-export interface CouncilActivityResource {
-  type: 'council-space' | 'council-thread' | 'council-entry';
-  id: string;
 }
 
 export interface CouncilEntryPage {
@@ -7011,15 +6982,6 @@ export interface CouncilThreadPage {
   entries: CouncilThread[];
   after: CouncilCursor;
   has_more: boolean;
-}
-
-export interface CouncilInputBatch {
-  entries: CouncilPreview[];
-  after: CouncilCursor;
-  has_more: boolean;
-  /** Current due reply IDs when the set changes. */
-  due_reply_ids?: CouncilEntryId[];
-  pending_replies?: CouncilPendingReply[];
 }
 
 export interface CouncilReplyState {
@@ -7638,12 +7600,6 @@ export interface TaskOrigin {
 
 /** Feature-toggle contributions, and the boolean tokens and string values that settings accept. */
 export type Toggle = ToggleContribution;
-
-export type ToggleBooleanTrue = '1' | 'on' | 'true' | 'yes';
-
-export type ToggleBooleanFalse = '0' | 'false' | 'no' | 'off';
-
-export type ToggleBooleanWire = ToggleBooleanTrue | ToggleBooleanFalse;
 
 /** The value of a string setting: one line without control characters. */
 export type ToggleStringValue = string;
