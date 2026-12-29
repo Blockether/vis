@@ -21,7 +21,9 @@ async function check(page, width, modern) {
       const style = getComputedStyle(node);
       return [style.fontSize, style.lineHeight, style.fontWeight, style.fontFamily.split(',')[0].replaceAll(/["']/g, '')];
     };
+    const steps = ['text-chip', 'small-label-text', 'text-meta', 'text-ui'].map((name) => getComputedStyle(document.documentElement).getPropertyValue('--vis-' + name).trim());
     return {
+      steps,
       body: type('body'),
       answer: type('.transcript-column .type-answer'),
       meta: type('.transcript-column .type-turn-meta'),
@@ -53,6 +55,8 @@ async function check(page, width, modern) {
   const regular = [...base, '400', family];
   const strong = [...base, '700', family];
   assert.deepEqual(initial, {
+    // User report: labels of 8 to 10 pixels were hard to read on a phone.
+    steps: width < 640 ? ['10px', '10px', '11px', '11px'] : ['8px', '9px', '10px', '11px'],
     body: regular, answer: regular, draft: regular,
     address: [...(width < 1280 ? ['16px', '24px'] : small), '400', family],
     meta: [...(width < 640 ? small : base), '700', family],
@@ -60,6 +64,21 @@ async function check(page, width, modern) {
     search: [...title, '400', family], trigger: [...title, '400', family],
     theme: strong, mode: regular, active: strong,
   });
+
+  // Exercise intrinsic sizing independently of the Settings column width.
+  const intrinsic = await page.addStyleTag({ content: '[data-slot="toggle-group"] { width: max-content !important; }' });
+  const modes = page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio');
+  const bounds = () => modes.evaluateAll((buttons) => buttons.map((button) => {
+    const { x, width } = button.getBoundingClientRect();
+    return [x, width];
+  }));
+  const original = await bounds();
+  for (const name of modern ? ['Auto', 'Light', 'Dark'] : ['Auto', 'Dark', 'Light']) {
+    await page.getByRole('radio', { name, exact: true }).click();
+    assert.deepEqual(await bounds(), original, name + ' moved the mode buttons');
+  }
+
+  await intrinsic.evaluate((node) => node.remove());
 
   const embedded = () => page.evaluate(() => ['Table', 'Column'].map((name) => {
     const style = getComputedStyle(document.querySelector(`[aria-label="${name}"]`));
@@ -173,6 +192,26 @@ async function checkModels(page) {
   assert.equal(await search.evaluate((node) => getComputedStyle(node).font), before);
 }
 
+// User report: on a phone the queue cut a chip in half before Steer.
+async function checkQueue(page) {
+  for (const width of [320, 360, 390, 430]) {
+    await page.setViewportSize({ width, height: 780 });
+    await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=QueueEdit&state=message');
+    await page.waitForSelector('body[data-look-ready=message]');
+    await page.evaluate(() => document.fonts.ready);
+    const chips = await page.locator('[data-chip-frame] li label').first().evaluate((label) => {
+      const line = label.getBoundingClientRect();
+      const row = label.closest('li').getBoundingClientRect();
+      return Array.from(label.querySelectorAll('[class*=type-inline-chip]'), (chip) => {
+        const box = chip.getBoundingClientRect();
+        const middle = Math.abs((box.top + box.bottom - row.top - row.bottom) / 2);
+        return box.right <= line.right + 1 && middle < 3 ? 'whole' : box.top >= label.firstElementChild.getBoundingClientRect().bottom - 1 ? 'hidden' : 'cut';
+      });
+    });
+    assert.ok(chips.length > 1 && chips[0] === 'whole' && !chips.includes('cut'), `Queue chips at ${width}: ${chips}`);
+  }
+}
+
 try {
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch();
@@ -182,6 +221,7 @@ try {
         const page = await browser.newPage({ viewport: { width, height: 1000 }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce' });
         for (const modern of [false, true]) await check(page, width, modern);
         await checkModels(page);
+        if (width < 640) await checkQueue(page);
         await page.close();
         console.log(engine.name(), width, 'classic and Modern passed');
       }

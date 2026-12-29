@@ -597,7 +597,7 @@ describe('the line that gathers the next turn', () => {
     // User choice: a chosen Steer stays in place as a pressed button, bolder and with its colours turned over.
     const pressed = screen.getByRole('button', { name: 'Steer, queued message 1', pressed: true });
     expect(pressed).toHaveTextContent(/^Steer$/);
-    expect(pressed).toHaveClass('bg-accent-foreground', 'text-accent', 'emphasis-brand', 'h-(--layout-inline-height)');
+    expect(pressed).toHaveClass('border-white', 'bg-accent-foreground', 'text-accent', 'emphasis-brand', 'h-(--layout-inline-height)');
     expect(pressed).not.toHaveClass('bg-accent');
     expect(pressed).not.toHaveClass('emphasis-strong');
     fireEvent.click(pressed);

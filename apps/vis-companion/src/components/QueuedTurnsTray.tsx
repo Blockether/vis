@@ -359,8 +359,9 @@ export function QueuedTurnsTray({
                       </Button>}
                       {/* Preview chips keep their own buttons outside the edit button. */}
                       {rich && (
-                        <label htmlFor={isReadOnly ? undefined : editId} className="block min-h-(--layout-queue-row) cursor-pointer content-center truncate text-white [&_*]:select-none">
-                          <QueuedPreview item={item} client={client} sid={sid} />
+                        <label htmlFor={isReadOnly ? undefined : editId} className="block min-h-(--layout-queue-row) cursor-pointer content-center text-white [&_*]:select-none">
+                          {/* A chip that does not fit wraps out of the one visible line. It is never cut in half. */}
+                          <span className="line-clamp-1 break-all"><QueuedPreview item={item} client={client} sid={sid} /></span>
                         </label>
                       )}
                     </div>
@@ -373,7 +374,7 @@ export function QueuedTurnsTray({
                           aria-pressed={isSteered}
                           aria-label={`Steer, queued message ${index + 1}`}
                           title={isSteered ? 'Goes into the running turn at its next step. Select to wait for the turn end' : 'Add this message to the running turn at its next step'}
-                          className={cn('shrink-0', isSteered && 'border-accent-foreground bg-accent-foreground text-accent emphasis-brand', PRESS_THROUGH)}
+                          className={cn('shrink-0', isSteered && 'border-white bg-accent-foreground text-accent emphasis-brand', PRESS_THROUGH)}
                           disabled={actionsDisabled}
                           onClick={() => onSteer(isSteered
                             ? steered.filter((row) => row !== item).map((row) => row.turnId)

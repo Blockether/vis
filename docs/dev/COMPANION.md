@@ -100,6 +100,8 @@ touch conversation also uses the phone step.
 | 640px and up, touch | 44 | 44 | 20 | 16 | 14 |
 | 640px and up, mouse | 40 | 28 | 16 | 14 | 12 |
 
+Below 640px the chip and small label steps are 10px and the meta step is 11px. Their line heights stay.
+
 These are CSS pixels at the default root size. Keep 44px of vertical reach for touch.
 Reserve space between rows for the invisible part. In Application, Theme, Mode and
 Diagnostics share `--vis-application-row-height` (28px) at every viewport size.

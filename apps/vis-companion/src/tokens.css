@@ -608,6 +608,10 @@
       --vis-header-height: var(--phone-header-height);
       --vis-pane-header-height: --spacing(11);
       --vis-compact-height: var(--phone-compact-height);
+      /* A phone has no label below 10px. The line heights stay, so no row grows. */
+      --vis-text-chip: 10px;
+      --vis-small-label-text: 10px;
+      --vis-text-meta: 11px;
       --vis-icon-action: var(--phone-icon-action);
       --vis-icon-row: var(--phone-icon-row);
       --vis-icon-mark: var(--phone-icon-mark);
