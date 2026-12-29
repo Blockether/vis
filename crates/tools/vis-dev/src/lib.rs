@@ -29,9 +29,12 @@ pub fn run(command: fn(&Path, &[&str]) -> io::Result<()>) -> io::Result<()> {
     command(&root, &args)
 }
 
-/// Cargo output: `CARGO_TARGET_DIR` when set, else `target` in the checkout.
+/// The variable that moves the output of Cargo.
+const TARGET_DIR: &str = "CARGO_TARGET_DIR";
+
+/// Cargo output: [`TARGET_DIR`] when set, else `target` in the checkout.
 pub fn build_dir(root: &Path) -> PathBuf {
-    root.join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()))
+    root.join(std::env::var_os(TARGET_DIR).unwrap_or_else(|| "target".into()))
 }
 
 #[cfg(test)]
