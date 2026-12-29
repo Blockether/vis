@@ -1,10 +1,7 @@
 use crate::{Access, Caller, Error, Page, PathGrant, Policy, Replay, Window, integer, page_count};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    borrow::Cow,
-    collections::{BTreeMap, BTreeSet, VecDeque},
-};
+use std::{borrow::Cow, collections::BTreeMap, ops::Range};
 use vis_contract::{foreign, runtime::PageReplyNextOffset};
 
 #[derive(Clone, Debug, Default)]
@@ -37,13 +34,19 @@ pub(crate) fn sort_and_filter(
     matches: &dyn Fn(&str) -> bool,
 ) {
     entries.retain_mut(|entry| {
-        if policy.path(caller, Access::Read, &entry.path).is_err() {
+        let is_match = matches(&entry.name);
+        if !is_match && entry.children.as_ref().is_none_or(Vec::is_empty) {
+            return false;
+        }
+        // Another path means that a link took the place of the entry.
+        let grant = policy.path(caller, Access::Read, &entry.path);
+        if !grant.is_ok_and(|grant| grant.path == entry.path) {
             return false;
         }
         if let Some(children) = &mut entry.children {
             sort_and_filter(children, policy, caller, matches);
         }
-        matches(&entry.name)
+        is_match
             || entry
                 .children
                 .as_ref()
@@ -136,15 +139,15 @@ fn count(label: &str, value: &Value, min: usize, nullable: bool) -> Result<Optio
         })
 }
 
-fn entry_name(entry: &Entry) -> String {
+fn entry_name(entry: &Entry) -> Cow<'_, str> {
     let name = &entry.name;
     if name.is_empty()
         || name.starts_with(['"', '+'])
         || name.contains(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
     {
-        json!(name).to_string()
+        json!(name).to_string().into()
     } else {
-        name.clone()
+        name.into()
     }
 }
 
@@ -164,23 +167,22 @@ fn size_label(size: u64) -> String {
     }
 }
 
-fn label(entry: &Entry) -> String {
-    let name = entry_name(entry);
+fn label(entry: &Entry, output: &mut String) {
+    output.push_str(&entry_name(entry));
     if entry.directory {
-        entry.children.as_ref().map_or_else(
-            || format!("{name}/"),
-            |children| format!("{name}/ {}", children.len()),
-        )
+        output.push('/');
+        if let Some(children) = &entry.children {
+            output.push_str(&format!(" {}", children.len()));
+        }
     } else if entry.size >= 64 * 1024 {
-        format!("{name} {}", size_label(entry.size))
-    } else {
-        name
+        output.push(' ');
+        output.push_str(&size_label(entry.size));
     }
 }
 
-fn later_label(later: &[&Entry]) -> String {
+fn later_label(later: &[Row<'_>]) -> String {
     let mut kinds = BTreeMap::new();
-    for entry in later {
+    for Row { entry, .. } in later {
         let kind = if entry.directory {
             "dirs"
         } else {
@@ -217,41 +219,87 @@ fn later_label(later: &[&Entry]) -> String {
     )
 }
 
-struct Rows<'a> {
-    shown: BTreeSet<&'a [usize]>,
-    later: BTreeSet<&'a [usize]>,
-    opened: BTreeSet<&'a [usize]>,
+/// One entry of a listing. An offset counts the rows level by level, so the entries of one
+/// folder are neighbours.
+struct Row<'a> {
+    entry: &'a Entry,
+    parent: Option<usize>,
+    children: Range<usize>,
+    /// The page shows something in this folder.
+    is_open: bool,
 }
 
-fn tree_lines(entries: &[Entry], id: &mut Vec<usize>, rows: &Rows<'_>, output: &mut String) {
-    let mut labels = Vec::new();
-    let mut later = Vec::new();
-    let indent = "  ".repeat(id.len());
-    for (i, entry) in entries.iter().enumerate() {
-        id.push(i);
-        if rows.shown.contains(id.as_slice()) && !rows.opened.contains(id.as_slice()) {
-            labels.push(label(entry));
+fn rows(entries: &[Entry]) -> Vec<Row<'_>> {
+    let row = |parent| {
+        move |entry| Row {
+            entry,
+            parent,
+            children: 0..0,
+            is_open: false,
         }
-        if rows.later.contains(id.as_slice()) {
-            later.push(entry);
+    };
+    let mut rows: Vec<_> = entries.iter().map(row(None)).collect();
+    let mut at = 0;
+    while let Some(Row { entry, .. }) = rows.get(at) {
+        let below = entry.children.as_deref().unwrap_or_default();
+        let start = rows.len();
+        rows.extend(below.iter().map(row(Some(at))));
+        let end = rows.len();
+        if let Some(row) = rows.get_mut(at) {
+            row.children = start..end;
         }
-        id.pop();
+        at = at.saturating_add(1);
     }
-    if !later.is_empty() {
-        labels.push(later_label(&later));
-    }
-    if !labels.is_empty() {
-        output.push_str(&format!("\n{indent}{}", labels.join("  ")));
-    }
-    for (i, entry) in entries.iter().enumerate() {
-        id.push(i);
-        if rows.opened.contains(id.as_slice()) {
-            output.push_str(&format!("\n{indent}{}/", entry_name(entry)));
-            if let Some(children) = &entry.children {
-                tree_lines(children, id, rows, output);
-            }
+    rows
+}
+
+/// Draw the entries `level` of one folder and the open folders below it.
+fn tree_lines(
+    rows: &[Row<'_>],
+    level: Range<usize>,
+    depth: usize,
+    page: &Range<usize>,
+    output: &mut String,
+) {
+    let line = |output: &mut String| {
+        output.push('\n');
+        for _ in 0..depth {
+            output.push_str("  ");
         }
-        id.pop();
+    };
+    let mut is_begun = false;
+    let mut next = |output: &mut String| {
+        if std::mem::replace(&mut is_begun, true) {
+            output.push_str("  ");
+        } else {
+            line(output);
+        }
+    };
+    let here = level.start.max(page.start)..level.end.min(page.end);
+    for row in rows.get(here).unwrap_or_default() {
+        if !row.is_open {
+            next(output);
+            label(row.entry, output);
+        }
+    }
+    let later = rows.get(level.start.max(page.end)..level.end);
+    if let Some(later) = later.filter(|later| !later.is_empty()) {
+        next(output);
+        output.push_str(&later_label(later));
+    }
+    for row in rows.get(level).unwrap_or_default() {
+        if row.is_open {
+            line(output);
+            output.push_str(&entry_name(row.entry));
+            output.push('/');
+            tree_lines(
+                rows,
+                row.children.clone(),
+                depth.saturating_add(1),
+                page,
+                output,
+            );
+        }
     }
 }
 
@@ -264,24 +312,8 @@ fn section(
     if list.entries.is_empty() {
         return (format!("{path}  empty"), None);
     }
-    let mut queue: VecDeque<_> = list
-        .entries
-        .iter()
-        .enumerate()
-        .map(|(i, e)| (vec![i], e))
-        .collect();
-    let mut flat = Vec::new();
-    while let Some((id, entry)) = queue.pop_front() {
-        if let Some(children) = &entry.children {
-            queue.extend(children.iter().enumerate().map(|(i, e)| {
-                let mut path = id.clone();
-                path.push(i);
-                (path, e)
-            }));
-        }
-        flat.push(id);
-    }
-    let total = flat.len();
+    let mut rows = rows(&list.entries);
+    let total = rows.len();
     let dirs = list.entries.iter().filter(|e| e.directory).count();
     let files = list.entries.len() - dirs;
     if offset >= total {
@@ -297,28 +329,17 @@ fn section(
     } else {
         path.to_owned()
     };
-    let page = flat.get(offset..hi).unwrap_or_default();
-    let shown = page.iter().map(Vec::as_slice).collect();
-    let later = flat
-        .get(hi..)
-        .unwrap_or_default()
-        .iter()
-        .map(Vec::as_slice)
-        .collect();
-    let opened = page
-        .iter()
-        .flat_map(|id| (1..id.len()).filter_map(|n| id.get(..n)))
-        .collect();
-    tree_lines(
-        &list.entries,
-        &mut Vec::new(),
-        &Rows {
-            shown,
-            later,
-            opened,
-        },
-        &mut text,
-    );
+    for at in offset..hi {
+        let mut parent = rows.get(at).and_then(|row| row.parent);
+        while let Some(row) = parent.and_then(|at| rows.get_mut(at)) {
+            if row.is_open {
+                break;
+            }
+            row.is_open = true;
+            parent = row.parent;
+        }
+    }
+    tree_lines(&rows, 0..list.entries.len(), 0, &(offset..hi), &mut text);
     (text, next)
 }
 
@@ -329,14 +350,13 @@ fn flat_paths(root: &str, entries: &[Entry], output: &mut Vec<String>) {
         } else {
             "/"
         };
-        let path = format!("{root}{slash}{}", entry.name);
-        output.push(if entry.directory {
-            format!("{path}/")
-        } else {
-            path.clone()
-        });
+        let end = if entry.directory { "/" } else { "" };
+        let path = [root, slash, &entry.name, end].concat();
         if let Some(children) = &entry.children {
+            output.push(path.clone());
             flat_paths(&path, children, output);
+        } else {
+            output.push(path);
         }
     }
 }

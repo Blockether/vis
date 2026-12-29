@@ -217,84 +217,70 @@ impl<'a> NativeSearch<'a> {
             _ => path_error(error, &shown),
         }
     }
+}
 
-    /// Build the tree of a flat listing. A folder that the caller may not
-    /// list is left out with its entries.
-    fn tree(
-        &self,
-        caller: &Caller,
-        root: &Path,
-        listed: Vec<ListEntry>,
-        depth: usize,
-    ) -> Vec<Entry> {
-        let mut below: HashMap<String, Vec<ListEntry>> = HashMap::new();
-        for entry in listed {
-            let parent = entry
-                .relative_path
-                .rsplit_once('/')
-                .map(|(parent, _)| parent.to_owned())
-                .unwrap_or_default();
-            below.entry(parent).or_default().push(entry);
+/// Build the tree of a flat listing. The tool asks the policy for each entry.
+fn tree(root: &Path, listed: Vec<ListEntry>, depth: usize) -> Vec<Entry> {
+    let mut below: HashMap<String, Vec<ListEntry>> = HashMap::new();
+    for entry in listed {
+        let parent = entry.relative_path.rsplit_once('/');
+        let parent = parent.map_or("", |(parent, _)| parent);
+        if let Some(entries) = below.get_mut(parent) {
+            entries.push(entry);
+        } else {
+            below.insert(parent.to_owned(), vec![entry]);
         }
-        self.level(caller, root, &mut below, "", 1, depth)
     }
+    level(root, &mut below, "", 1, depth)
+}
 
-    fn level(
-        &self,
-        caller: &Caller,
-        root: &Path,
-        below: &mut HashMap<String, Vec<ListEntry>>,
-        parent: &str,
-        depth: usize,
-        max: usize,
-    ) -> Vec<Entry> {
-        let mut entries = Vec::new();
-        for item in below.remove(parent).unwrap_or_default() {
-            if item.name == ".git" {
-                continue;
-            }
-            let path = root.join(&item.relative_path);
-            let Some(raw) = path.to_str() else {
-                continue;
-            };
-            let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                continue;
-            };
-            #[cfg(windows)]
-            let linked = reparse(&meta);
-            #[cfg(not(windows))]
-            let linked = meta.file_type().is_symlink();
-            if linked || !(meta.is_dir() || meta.is_file()) {
-                continue;
-            }
-            let access = if item.is_dir {
-                Access::List
-            } else {
-                Access::Read
-            };
-            if !self.permits(caller, access, raw) {
-                continue;
-            }
-            let children = (item.is_dir && depth < max).then(|| {
-                self.level(
-                    caller,
-                    root,
-                    below,
-                    &item.relative_path,
-                    depth.saturating_add(1),
-                    max,
-                )
-            });
-            entries.push(Entry {
-                name: item.name,
-                path: raw.into(),
-                size: item.size,
-                directory: item.is_dir,
-                children,
-            });
+fn level(
+    root: &Path,
+    below: &mut HashMap<String, Vec<ListEntry>>,
+    parent: &str,
+    depth: usize,
+    max: usize,
+) -> Vec<Entry> {
+    let items = below.remove(parent).unwrap_or_default();
+    let mut entries = Vec::with_capacity(items.len());
+    for item in items {
+        if item.name == ".git" {
+            continue;
         }
-        entries
+        let bytes = root.as_os_str().len().saturating_add(1);
+        let mut path = PathBuf::with_capacity(bytes.saturating_add(item.relative_path.len()));
+        path.extend([root, Path::new(&item.relative_path)]);
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        #[cfg(windows)]
+        let linked = reparse(&meta);
+        #[cfg(not(windows))]
+        let linked = meta.file_type().is_symlink();
+        if linked || !(meta.is_dir() || meta.is_file()) {
+            continue;
+        }
+        let Ok(path) = path.into_os_string().into_string() else {
+            continue;
+        };
+        let children = (item.is_dir && depth < max).then(|| {
+            level(
+                root,
+                below,
+                &item.relative_path,
+                depth.saturating_add(1),
+                max,
+            )
+        });
+        entries.push(Entry {
+            name: item.name,
+            path,
+            size: item.size,
+            directory: item.is_dir,
+            children,
+        });
     }
+    entries
 }
 
 impl Search for NativeSearch<'_> {
@@ -324,7 +310,7 @@ impl Search for NativeSearch<'_> {
                 &settings.overlay(path),
             )
             .map_err(|error| Error::tool(format!("ls: {error}")))?;
-            self.tree(caller, path, listed, options.depth)
+            tree(path, listed, options.depth)
         };
         if self.policy.path(caller, Access::List, &root.path)?.path != root.path {
             return Err(Error::tool("ls: a directory changed during the call."));

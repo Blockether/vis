@@ -872,6 +872,71 @@ fn show_keeps_its_options_on_the_next_page() {
     assert_eq!(text, "shown  2-2 of 3\n2│ b");
 }
 
+/// A folder with the names, given once.
+struct Folder(Lock<Vec<Entry>>);
+impl Folder {
+    fn new(names: impl Iterator<Item = String>) -> Self {
+        let entry = |name: String| Entry {
+            path: format!("<root>/{name}"),
+            name,
+            size: 0,
+            directory: false,
+            children: None,
+        };
+        Self(Lock::new(names.map(entry).collect()))
+    }
+}
+impl Search for Folder {
+    fn list(&self, _: &Caller, _: &PathGrant, _: &WalkOptions) -> Result<Listing, Error> {
+        Ok(Listing {
+            path: "<root>".into(),
+            entries: self.0.take(),
+        })
+    }
+    fn candidates(&self, _: &Caller, _: &[PathGrant], _: &GrepSpec) -> Result<Candidates, Error> {
+        Ok(Candidates::default())
+    }
+}
+
+#[test]
+fn ls_needs_heap_only_for_the_policy_and_the_rows_that_it_shows() {
+    let file = TestFile(Lock::new(Vec::new()), None);
+    let ids = Ids::default();
+    let folder = Folder::new((0..10_000).map(|i| format!("file{i:05}.txt")));
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&folder, &TestClock);
+    let who = caller("session");
+    let check = || TestPolicy.path(&who, Access::Read, "<root>/file00000.txt");
+    let (_, check) = heap::used(check);
+    let (page, used) = measured(&mut tools, "ls", json!(["."]), Value::Null);
+    let text = page["__vis_page__"]["text"].as_str().unwrap();
+    assert!(text.contains("  0d 10000f  1-250 of 10000\nfile00000.txt  file00001.txt  "));
+    assert!(text.ends_with("  file00249.txt  +9750 more (9750 .txt)"));
+    let limit = 10_000 * check.requests + 200;
+    assert!(used.requests <= limit, "{used:?}, limit {limit}");
+}
+
+#[test]
+fn ls_leaves_out_an_entry_that_leads_to_another_place() {
+    /// The entry `moved` became a link after the listing.
+    struct Moved;
+    impl Policy for Moved {
+        fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
+            Ok(())
+        }
+        fn path(&self, who: &Caller, access: Access, path: &str) -> Result<PathGrant, Error> {
+            let is_moved = path == "<root>/moved";
+            TestPolicy.path(who, access, if is_moved { "other" } else { path })
+        }
+    }
+    let file = TestFile(Lock::new(Vec::new()), None);
+    let ids = Ids::default();
+    let folder = Folder::new(["here", "moved"].into_iter().map(str::to_owned));
+    let mut tools = Tools::new(&file, &Moved, &ids).with_search(&folder, &TestClock);
+    let paths = json!({"as_paths": true});
+    let names = call(&mut tools, &caller("session"), "ls", json!(["src"]), paths);
+    assert_eq!(names, json!(["src/here"]));
+}
+
 #[test]
 fn ls_tells_a_null_from_an_absent_option() {
     struct Asked(Lock<Vec<(usize, bool)>>);
