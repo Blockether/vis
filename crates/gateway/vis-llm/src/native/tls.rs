@@ -1,4 +1,5 @@
-use std::{env, fs, io, io::Read, path::Path, sync::Arc};
+use std::{fs, io, io::Read, path::Path, sync::Arc};
+use vis_contract::env::Var;
 
 use rustls::{
     ClientConfig,
@@ -9,30 +10,13 @@ use rustls_platform_verifier::Verifier;
 const MAX_BUNDLE: usize = 8 * 1024 * 1024;
 
 pub(super) fn from_env() -> io::Result<ClientConfig> {
-    let source = [
-        "VIS_CA_CERT",
-        "VIS_SYSTEM_CA_CERT",
-        "SSL_CERT_FILE",
-        "CURL_CA_BUNDLE",
-    ]
-    .into_iter()
-    .find_map(|name| {
-        env::var_os(name)
-            .filter(|path| !path.is_empty())
-            .map(|path| (name, path))
-    });
-    if let Some((name, path)) = source {
-        return from_file(Path::new(&path)).map_err(|error| {
-            io::Error::other(format!("Cannot load TLS roots from {name}: {error}"))
-        });
-    }
-    if ["VIS_TRUSTSTORE", "VIS_SYSTEM_TRUSTSTORE"]
+    let source = [Var::CaCert, Var::SslCertFile, Var::CurlCaBundle]
         .into_iter()
-        .any(|key| env::var_os(key).is_some_and(|path| !path.is_empty()))
-    {
-        return Err(io::Error::other(
-            "Set VIS_CA_CERT to a PEM bundle. The gateway cannot read trust store files.",
-        ));
+        .find_map(|var| Some((var, var.path()?)));
+    if let Some((var, path)) = source {
+        return from_file(&path).map_err(|error| {
+            io::Error::other(format!("Cannot load TLS roots from {var}: {error}"))
+        });
     }
     system()
 }

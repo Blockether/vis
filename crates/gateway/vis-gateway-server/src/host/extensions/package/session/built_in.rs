@@ -4,7 +4,7 @@ use super::*;
 use crate::host::extensions::package::native;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
-use vis_contract::foreign;
+use vis_contract::{env::Var, foreign};
 use vis_tools::jail::files::{self, Authority, FileDoor, Identity};
 
 /// The entry the declaration names. A built-in never launches it.
@@ -148,20 +148,14 @@ impl Door {
         let path = |path: &Path| path.as_os_str().to_owned();
         let home = if jailed { &run } else { user };
         let mut env = BTreeMap::from([
-            (vis_contract::env::Var::Home.into(), path(home)),
-            (vis_contract::env::Var::TmpDir.into(), path(&run)),
-            (
-                vis_contract::env::Var::VisHome.into(),
-                path(state.unwrap_or(&run)),
-            ),
-            (vis_contract::env::Var::UserHome.into(), path(user)),
-            (
-                vis_contract::env::Var::HostBuild.into(),
-                crate::host_build().into(),
-            ),
+            (Var::Home.into(), path(home)),
+            (Var::TmpDir.into(), path(&run)),
+            (Var::VisHome.into(), path(state.unwrap_or(&run))),
+            (Var::UserHome.into(), path(user)),
+            (Var::HostBuild.into(), crate::host_build().into()),
         ]);
-        if let Some(path) = env::var_os("PATH") {
-            env.insert(vis_contract::env::Var::Path.into(), path);
+        if let Some(path) = env::var_os(Var::Path) {
+            env.insert(Var::Path.into(), path);
         }
         Ok(Self {
             policy: Arc::new(policy),
@@ -207,8 +201,8 @@ impl vis_lang::fs::Door for Door {
         file.read_at_most(u64::MAX).map_err(refused)
     }
 
-    fn var(&self, name: &str) -> Option<OsString> {
-        self.env.get(name).cloned()
+    fn var(&self, var: Var) -> Option<OsString> {
+        self.env.get(var.name()).cloned()
     }
 }
 

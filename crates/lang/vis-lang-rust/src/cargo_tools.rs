@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, path::Path};
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool, schemars};
 use vis_lang::{
     BuildArtifact, BuildResult, Declaration, LintResult, Prepared, Presenter, Signal, TestFailure,
-    TestResult, ToolRun, run, tool_row,
+    TestResult, ToolRun, Var, run, tool_row,
 };
 
 #[derive(Debug, Default, Deserialize, ExtensionArgs, schemars::JsonSchema)]
@@ -176,7 +176,7 @@ impl CargoArgs {
         &self,
         cx: &CallContext,
         argv: Vec<String>,
-        env: Vec<(&str, String)>,
+        env: Vec<(Var, String)>,
     ) -> Result<ToolRun, Error> {
         let cwd = directory(cx, &self.cwd).await?;
         let limit = crate::tools::limit(self.timeout)?;
@@ -410,13 +410,13 @@ impl Tool for TestTool {
 /// The directories of a check, inside those of the project. A check shares only build scripts
 /// and macros with a build, but in one directory it waits until the build or test run ends.
 /// The target directory must differ too: Cargo before 1.95 locks it for a check.
-fn check_directories(meta: &Metadata) -> Vec<(&'static str, String)> {
+fn check_directories(meta: &Metadata) -> Vec<(Var, String)> {
     let inside = |dir: &str| Path::new(dir).join("checks").to_string_lossy().into_owned();
     let build = meta.build_directory.as_ref();
     let build = build.filter(|dir| **dir != meta.target_directory);
     [
-        ("CARGO_TARGET_DIR", Some(&meta.target_directory)),
-        ("CARGO_BUILD_BUILD_DIR", build),
+        (Var::CargoTargetDir, Some(&meta.target_directory)),
+        (Var::CargoBuildDir, build),
     ]
     .into_iter()
     .filter_map(|(name, dir)| Some((name, inside(dir?))))
@@ -878,8 +878,8 @@ mod tests {
             check_directories(&serde_json::from_value(meta).unwrap())
         };
         let inside = |dir: &str| Path::new(dir).join("checks").to_string_lossy().into_owned();
-        let target = ("CARGO_TARGET_DIR", inside("/t"));
-        let build = ("CARGO_BUILD_BUILD_DIR", inside("/b"));
+        let target = (Var::CargoTargetDir, inside("/t"));
+        let build = (Var::CargoBuildDir, inside("/b"));
         assert_eq!(dirs(json!("/b")), [target, build]);
         // Cargo before 1.91 has no build directory.
         assert_eq!(dirs(Value::Null), dirs(json!("/t")));

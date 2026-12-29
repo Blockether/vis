@@ -17,6 +17,7 @@ use std::{
     rc::Rc,
     sync::atomic::{AtomicBool, Ordering},
 };
+use vis_contract::env::Var;
 
 /// What a call does with a path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -43,8 +44,8 @@ pub trait Door {
         fs::read(self.resolve(path, Access::Read)?)
     }
 
-    /// The worker's environment variable `name`.
-    fn var(&self, name: &str) -> Option<OsString>;
+    /// A variable of the worker.
+    fn var(&self, var: Var) -> Option<OsString>;
 }
 
 thread_local! {
@@ -61,7 +62,7 @@ pub fn enter(door: Rc<dyn Door>) {
     DOOR.with_borrow_mut(|slot| *slot = Some(door));
 }
 
-fn door() -> io::Result<Option<Rc<dyn Door>>> {
+pub(crate) fn door() -> io::Result<Option<Rc<dyn Door>>> {
     match DOOR.with_borrow(Clone::clone) {
         Some(door) => Ok(Some(door)),
         None if HOSTED.load(Ordering::Acquire) => Err(io::Error::new(
@@ -281,25 +282,4 @@ impl<P: AsRef<Path> + ?Sized> PathExt for P {
     fn link_meta(&self) -> io::Result<fs::Metadata> {
         symlink_metadata(self.as_ref())
     }
-}
-
-/// The worker's environment variable: from its door inside the host, from the process outside it.
-#[must_use]
-pub fn var_os(name: &str) -> Option<OsString> {
-    match door() {
-        Ok(Some(door)) => door.var(name),
-        Ok(None) => std::env::var_os(name),
-        Err(_) => None,
-    }
-}
-
-/// [`var_os`] as text.
-///
-/// # Errors
-/// The variable is missing or is not Unicode.
-pub fn var(name: &str) -> Result<String, std::env::VarError> {
-    var_os(name)
-        .ok_or(std::env::VarError::NotPresent)?
-        .into_string()
-        .map_err(std::env::VarError::NotUnicode)
 }

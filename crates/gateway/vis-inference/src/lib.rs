@@ -66,6 +66,7 @@ use std::{
 };
 use vis_contract::{
     decisions::DecisionAnswer,
+    env::Var,
     generation::{Generation, GenerationModels},
     voice::{
         ModelTerms, SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice,
@@ -494,8 +495,8 @@ pub fn speech_licenses(markdown: bool) -> String {
     out
 }
 
-fn env_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os(name).filter(|v| !v.is_empty())?;
+fn env_path(name: impl AsRef<std::ffi::OsStr>) -> Option<PathBuf> {
+    let path = vis_contract::env::filled(std::env::var_os(name))?;
     std::path::absolute(PathBuf::from(path)).ok()
 }
 
@@ -643,11 +644,11 @@ impl Inference for NativeInference {
             let (catalog, key): (&[(&str, &str, bool)], _) = match direction {
                 SpeechDirection::Transcribe => (
                     &[(asr::ENGINE, "GigaAM (local)", false)],
-                    "VIS_SPEECH_TRANSCRIPTION_ENGINE",
+                    Var::SpeechTranscriptionEngine,
                 ),
                 SpeechDirection::Synthesize => (
                     &[(pokka::ENGINE, "Pokka (local)", false)],
-                    "VIS_SPEECH_SYNTHESIS_ENGINE",
+                    Var::SpeechSynthesisEngine,
                 ),
             };
             let mut engines: Vec<_> = catalog

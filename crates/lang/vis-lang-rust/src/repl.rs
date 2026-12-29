@@ -13,7 +13,7 @@ use std::{
 use serde::Serialize;
 use serde_json::Value;
 use vis_extension::{CallContext, Error, services::ShellHandle};
-use vis_lang::{ReplResult, ReplSession, abbreviate_home, tail_lines};
+use vis_lang::{ReplResult, ReplSession, Var, abbreviate_home, tail_lines};
 
 use crate::errors;
 
@@ -157,7 +157,7 @@ pub fn id_of(owner: &str, dir: &Path) -> String {
 async fn rendezvous(cx: &CallContext, id: &str) -> Result<PathBuf, Error> {
     let env: BTreeMap<String, String> = cx.host_call("hook-env", ()).await?;
     let scratch = env
-        .get("VIS_SESSION_TMPDIR")
+        .get(Var::SessionTmpDir.name())
         .ok_or_else(|| errors::failed("Missing session scratch"))?;
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -303,7 +303,7 @@ async fn launch(
         .map_err(|error| errors::failed(format!("Vis cannot find its own binary: {error}")))?;
     let exe = exe.to_string_lossy().into_owned();
     let scratch = place.join("scratch").to_string_lossy().into_owned();
-    let idle: Option<String> = cx.host_call("host-env", "VIS_LANG_IDLE_S").await?;
+    let idle: Option<String> = cx.host_call("host-env", Var::LangIdleS.name()).await?;
     let limit = idle_limit(idle.as_deref());
     #[cfg(windows)]
     let shell = cx.powershell("&");
@@ -314,10 +314,10 @@ async fn launch(
         .arg(exe.clone())
         .arg(DRIVER_ARG)
         .cwd(dir.to_string_lossy())
-        .env("VIS_RS_PORT", listener.local_addr()?.port().to_string())
-        .env("VIS_RS_SCRATCH", scratch)
-        .env("VIS_RS_PREHEAT", if background { "1" } else { "0" })
-        .env("VIS_LANG_IDLE_S", limit.to_string())
+        .env(Var::RustReplPort, listener.local_addr()?.port().to_string())
+        .env(Var::RustReplScratch, scratch)
+        .env(Var::RustReplPreheat, if background { "1" } else { "0" })
+        .env(Var::LangIdleS, limit.to_string())
         .stdin_open(true)
         .wait(Some(Duration::ZERO))
         .await?;

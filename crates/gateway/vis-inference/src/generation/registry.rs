@@ -7,8 +7,11 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
-use vis_contract::generation::{
-    GenerationBackend, GenerationBackendId as Backend, GenerationModel, GenerationModels,
+use vis_contract::{
+    env::Var,
+    generation::{
+        GenerationBackend, GenerationBackendId as Backend, GenerationModel, GenerationModels,
+    },
 };
 use vis_gateway_core::ApiError;
 use vis_inference_c::d1::generate;
@@ -35,7 +38,7 @@ fn probe(id: Backend) -> GenerationBackend {
     }
 }
 pub(super) fn library() -> Result<PathBuf, ApiError> {
-    crate::llama::library_dir("VIS_D1_LIB_DIR").map_err(|_| failure(LLAMA_MISSING))
+    crate::llama::library_dir(Var::D1LibDir).map_err(|_| failure(LLAMA_MISSING))
 }
 pub(super) fn llama() -> Result<generate::Capabilities, ApiError> {
     generate::probe(&library()?).map_err(|_| failure(LLAMA_MISSING))

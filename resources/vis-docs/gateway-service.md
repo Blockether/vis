@@ -235,14 +235,13 @@ the replacement during maintenance. [Update Vis](distributions.md#update-vis).
 
 ### Resource limits
 
-Set these before startup. For the first two variables, a value of `0` or less uses the
+Set these before startup. For the concurrent turns, a value of `0` or less uses the
 default. For the replay budget, `0` keeps no idle replay. For the other variables,
 `0` turns that limit off.
 
 | Variable | Default | Purpose |
 | --- | ---: | --- |
 | `VIS_GATEWAY_MAX_CONCURRENT_TURNS` | `50` | Turns that can run at once across all sessions |
-| `VIS_GATEWAY_EVENT_RING_MAX` | `2000` | Events per session for SSE replay |
 | `VIS_ENV_IDLE_TTL_MS` | `60000` | Milliseconds a session worker stays after its turn ends and the last client leaves the session. An open session keeps its worker. |
 | `VIS_EXTENSION_IDLE_TTL_MS` | `180000` | Idle milliseconds before a session's extension workers stop |
 | `VIS_EXTENSION_CACHE_MAX` | `8` | Idle session and project scopes that keep extension workers. Vis stops the least recently used first. |

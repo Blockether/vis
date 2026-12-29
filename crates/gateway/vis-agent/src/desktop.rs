@@ -8,7 +8,7 @@
 use crate::{
     cli::Parsed,
     install::random_suffix,
-    paths::{self, Env, Layout, Var},
+    paths::{self, Env, Layout},
     source::Source,
     state,
     sums::{self, Sums},
@@ -21,6 +21,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
 };
+use vis_contract::env::Var;
 use vis_gateway_server::vis_cli::Name;
 #[cfg(unix)]
 use vis_tools::worker::host::exit;

@@ -105,6 +105,7 @@ pub use answer::Body;
 use answer::{Granted, Health};
 use grant::Grant;
 use providers::{Delivery, Provider, Tokens};
+pub use vis_contract::env::Var;
 use vis_contract::{
     Method, foreign,
     relay::{self, Push},
@@ -115,8 +116,8 @@ fn filled(text: &str) -> Option<&str> {
     Some(text.trim()).filter(|text| !text.is_empty())
 }
 
-fn var<'a>(env: &'a Config, key: &str) -> Option<&'a str> {
-    env.get(key).and_then(|text| filled(text))
+fn var(env: &Config, var: Var) -> Option<&str> {
+    env.get(var.name()).and_then(|text| filled(text))
 }
 
 /// What an app sends to get a grant for its device.
@@ -146,8 +147,8 @@ struct GrantInBody {
     grant: Option<String>,
 }
 
-fn number(env: &Config, key: &str, default: u32) -> u32 {
-    var(env, key)
+fn number(env: &Config, name: Var, default: u32) -> u32 {
+    var(env, name)
         .and_then(|s| s.parse().ok())
         .filter(|&n| n > 0)
         .unwrap_or(default)
@@ -155,7 +156,7 @@ fn number(env: &Config, key: &str, default: u32) -> u32 {
 
 /// An operator can tighten the body limit but never raise it.
 pub fn max_request_bytes(env: &Config) -> u32 {
-    number(env, "MAX_REQUEST_BYTES", 16_384).min(16_384)
+    number(env, Var::RelayMaxRequestBytes, 16_384).min(16_384)
 }
 
 fn environment(s: &str) -> &'static str {
@@ -258,7 +259,7 @@ impl Relay {
                 body: Body::Nothing,
             };
         }
-        let keys: Vec<_> = ["RELAY_SEAL_KEY", "RELAY_SEAL_KEY_PREVIOUS"]
+        let keys: Vec<_> = [Var::RelaySealKey, Var::RelaySealKeyPrevious]
             .into_iter()
             .filter_map(|k| var(env, k))
             .collect();
@@ -369,7 +370,7 @@ fn mint(req: &Request, env: &Config, body: &Value, key: &str) -> Response {
         platform: platform.clone(),
         environment: environment(asked.as_deref().unwrap_or_default()).into(),
         expires: req.now.saturating_add(
-            u64::from(number(env, "GRANT_TTL_DAYS", 90)).saturating_mul(86_400_000),
+            u64::from(number(env, Var::RelayGrantTtlDays, 90)).saturating_mul(86_400_000),
         ),
     };
     if !grant.valid() {

@@ -295,7 +295,6 @@ also cover imports.
 | Raw sockets | The jail checks socket access. |
 | Threads | Always limited per process. A new thread at the limit raises `RuntimeError`. |
 | Wall-clock time | Blocks always have a timeout, except while a live view is open. |
-| Open files and sockets | `VIS_PY_MAX_OPEN_FILES` applies with or without the jail. A full table prevents `bash` from starting processes. |
 
 ## Packages
 

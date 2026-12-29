@@ -6,7 +6,7 @@ mod tests;
 use crate::{
     archive,
     package_fetch::{self, Asset, Format, MANIFEST_BYTES, MAX_ARCHIVE, Source, Stage},
-    paths::Var,
+    paths::user_home,
     ui::Ctx,
 };
 use serde::{Deserialize, Deserializer, de::IgnoredAny};
@@ -147,7 +147,7 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
     let update = op == Extension::Update;
     let link = args.value(Name::Source)?;
     let home = globals.user_home.as_ref().map(std::path::PathBuf::from);
-    let home = home.or_else(|| ctx.env.get(Var::Home).map(std::path::PathBuf::from));
+    let home = home.or_else(|| user_home(&ctx.env));
     let candidate = match candidate(link, home.as_deref()) {
         Some(_) if update => return None,
         Some(candidate) => candidate,

@@ -4,13 +4,14 @@
 //! block as the old shell installer wrote. Windows: the folder in the `Path`
 //! value of the user environment (`HKEY_CURRENT_USER\Environment`).
 use crate::{
-    paths::{Env, Var, user_home},
+    paths::{Env, user_home},
     state::PathEntry,
 };
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
+use vis_contract::env::Var;
 
 pub(crate) const MARK: &str = "# Vis Agent command";
 

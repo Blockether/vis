@@ -5,7 +5,7 @@ use std::path::Path;
 #[must_use]
 pub fn abbreviate_home(path: &Path) -> String {
     let text = path.to_string_lossy().into_owned();
-    match crate::fs::var_os("HOME") {
+    match crate::env::home() {
         Some(home) => {
             let home = home.to_string_lossy().into_owned();
             text.strip_prefix(&home)

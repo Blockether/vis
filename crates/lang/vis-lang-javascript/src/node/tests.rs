@@ -36,12 +36,12 @@ impl Tree {
     }
 
     fn machine(&self, path: &str) -> Machine {
-        let var = |name: &str| match name {
-            "HOME" | "USERPROFILE" => Some(self.0.to_string_lossy().into_owned()),
-            "PATH" => Some(self.0.join(path).to_string_lossy().into_owned()),
+        let read = |var| match var {
+            Var::Home | Var::UserProfile => Some(self.0.clone().into_os_string()),
+            Var::Path => Some(self.0.join(path).into_os_string()),
             _ => None,
         };
-        Machine::of(&var, &[self.0.join("brew")])
+        Machine::of(&read, &[self.0.join("brew")])
     }
 
     fn find(&self, path: &str) -> Result<Found> {

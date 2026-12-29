@@ -14,6 +14,7 @@ use std::{
 };
 use vis_codec::wire::{Ordered, canonical_json_str};
 use vis_contract::{
+    env::Var,
     foreign,
     nullable::Nullable,
     settings::{
@@ -832,7 +833,7 @@ pub fn agent_name(config: &Config) -> Setting {
     let state: Names<'_> = foreign::view(config.layer(Tier::State));
     let yaml: Names<'_> = foreign::view(config.layer(Tier::GlobalYaml));
     let env = config
-        .env("VIS_AGENT_NAME")
+        .env(Var::AgentName.name())
         .and_then(|name| valid_name(Key::AgentName, name.trim()));
     let locked = state.agent_name_locked.or(yaml.agent_name_locked) == Some(true);
     let merged = config.raw();
@@ -899,7 +900,7 @@ fn saved_machine_name(config: &Config) -> Option<String> {
 
 fn machine_environment(config: &Config) -> Option<String> {
     config
-        .env("VIS_MACHINE_NAME")
+        .env(Var::MachineName.name())
         .and_then(|name| valid_name(Key::MachineName, name.trim()))
 }
 

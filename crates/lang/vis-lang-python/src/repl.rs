@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use vis_lang::fs::PathExt as _;
+use vis_lang::{Var, env, fs::PathExt as _};
 
 use serde::{Deserialize, Serialize};
 use vis_extension::{
@@ -24,7 +24,7 @@ use vis_extension::{
 };
 use vis_lang::{Prepared, ReplResult, ReplSession, abbreviate_home, tail_lines};
 
-use crate::{environment, errors, interpreter::Chosen};
+use crate::{bytecode, environment, errors, interpreter::Chosen};
 use vis_lang::json::or_default;
 
 /// The eval server the child runs.
@@ -447,13 +447,10 @@ async fn launch(cx: &CallContext, dir: &Path, python: Chosen) -> Result<Session,
         .args(words)
         .cwd(dir.to_string_lossy())
         // Avoid importing stale timestamp-based bytecode on the first eval.
-        .env(
-            "PYTHONPYCACHEPREFIX",
-            place.join("bytecode").to_string_lossy(),
-        )
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .env("VIS_LANG_RENDEZVOUS", place.to_string_lossy())
-        .env("VIS_LANG_IDLE_S", limit.to_string())
+        .env(bytecode::FOLDER, place.join("bytecode").to_string_lossy())
+        .env(bytecode::REFUSED, "1")
+        .env(Var::LangRendezvous, place.to_string_lossy())
+        .env(Var::LangIdleS, limit.to_string())
         .stdin_open(true)
         .wait(Some(Duration::ZERO))
         .await?;
@@ -478,8 +475,7 @@ fn displayed(cmd: &[String]) -> Vec<String> {
 
 /// How long the REPL may stay idle.
 fn idle_limit() -> u64 {
-    vis_lang::fs::var("VIS_LANG_IDLE_S")
-        .ok()
+    env::text(Var::LangIdleS)
         .and_then(|value| value.trim().parse::<f64>().ok())
         .map_or(DEFAULT_IDLE_S, |value| value.max(0.0) as u64)
 }
@@ -816,8 +812,8 @@ mod tests {
         let mut child = Command::new(python)
             .current_dir(&place)
             .args(["-c", LOADER])
-            .env("VIS_LANG_RENDEZVOUS", &place)
-            .env("VIS_LANG_IDLE_S", "60")
+            .env(Var::LangRendezvous, &place)
+            .env(Var::LangIdleS, "60")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(std::fs::File::create(&log).unwrap())

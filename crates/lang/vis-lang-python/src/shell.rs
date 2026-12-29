@@ -6,12 +6,12 @@ use std::{
     path::{Path, PathBuf},
 };
 use vis_extension::{CallContext, Error};
-use vis_lang::fs::PathExt as _;
+use vis_lang::{Var, fs::PathExt as _};
 
 /// Session scratch for the extension and its own child processes.
 pub(crate) async fn session_scratch(cx: &CallContext) -> Result<PathBuf, Error> {
     let env: BTreeMap<String, String> = cx.host_call("hook-env", ()).await?;
-    env.get("VIS_SESSION_TMPDIR")
+    env.get(Var::SessionTmpDir.name())
         .map(PathBuf::from)
         .ok_or_else(|| crate::errors::failed("Missing session scratch"))
 }
@@ -37,7 +37,7 @@ pub async fn which(cx: &CallContext, program: &str) -> Result<Option<String>, Er
         return Ok(Some(path));
     }
     #[cfg(windows)]
-    let probe = cx.powershell("(Get-Command -CommandType Application -Name $env:VIS_PROGRAM -ErrorAction Ignore | Select-Object -First 1).Source").env("VIS_PROGRAM", program);
+    let probe = cx.powershell("(Get-Command -CommandType Application -Name $env:VIS_PROGRAM -ErrorAction Ignore | Select-Object -First 1).Source").env(Var::Program, program);
     #[cfg(not(windows))]
     let probe = cx.bash("command -v").arg(program);
     let done = probe.wait(None).await?;

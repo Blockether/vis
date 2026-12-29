@@ -4,7 +4,7 @@ use std::{
     cmp::Ordering,
     path::{Component, Path, PathBuf},
 };
-use vis_lang::fs::PathExt as _;
+use vis_lang::{Var, env, fs::PathExt as _};
 
 use crate::{
     environment::python_in,
@@ -253,16 +253,12 @@ fn python_of(folder: &Path) -> Option<PathBuf> {
 
 /// The folders where version managers put each Python.
 fn stores() -> Vec<PathBuf> {
-    let place = |name: &str, usual: &str| {
-        vis_lang::fs::var_os(name)
-            .filter(|value| !value.is_empty())
-            .map_or_else(|| expand_home(usual), PathBuf::from)
-    };
-    let data = place("XDG_DATA_HOME", "~/.local/share").join("mise");
+    let place = |var, usual: &str| env::path(var).unwrap_or_else(|| expand_home(usual));
+    let data = place(Var::XdgDataHome, "~/.local/share").join("mise");
     vec![
-        place("PYENV_ROOT", "~/.pyenv").join("versions"),
-        place("MISE_DATA_DIR", &data.to_string_lossy()).join("installs/python"),
-        place("ASDF_DATA_DIR", "~/.asdf").join("installs/python"),
+        place(Var::PyenvRoot, "~/.pyenv").join("versions"),
+        place(Var::MiseDataDir, &data.to_string_lossy()).join("installs/python"),
+        place(Var::AsdfDataDir, "~/.asdf").join("installs/python"),
     ]
 }
 

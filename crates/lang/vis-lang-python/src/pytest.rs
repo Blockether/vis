@@ -14,7 +14,10 @@ use vis_lang::fs::PathExt as _;
 use vis_extension::{CallContext, Error};
 use vis_lang::TestResult;
 
-use crate::{bytecode::Bytecode, coverage, errors, junit, shell};
+use crate::{
+    bytecode::{self, Bytecode},
+    coverage, errors, junit, shell,
+};
 
 /// How much of the run's own output a result keeps.
 pub const OUTPUT_TAIL: usize = 4000;
@@ -109,12 +112,12 @@ async fn attempt(
         ),
     )
     .cwd(options.root)
-    .env("PYTHONPYCACHEPREFIX", bytecode.to_string_lossy())
-    .env_remove("PYTHONDONTWRITEBYTECODE")
+    .env(bytecode::FOLDER, bytecode.to_string_lossy())
+    .env_remove(bytecode::REFUSED)
     .timeout(options.timeout);
     if measured {
         call = call.env(
-            "COVERAGE_FILE",
+            vis_lang::Var::CoverageFile,
             workspace.join(".coverage").to_string_lossy(),
         );
     }
@@ -216,7 +219,7 @@ async fn run_in(
         .cwd(options.root)
         .timeout(RUN_TIMEOUT)
         .env(
-            "COVERAGE_FILE",
+            vis_lang::Var::CoverageFile,
             workspace.join(".coverage").to_string_lossy(),
         )
         .await?;

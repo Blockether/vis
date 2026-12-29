@@ -68,7 +68,7 @@ pub fn declaration() -> serde_json::Value {
             "id": toolchain::SETTING, "label": "Install missing Rust toolchains and components",
             "type": "boolean", "default": true, "scopes": ["global"]
         }],
-        "permissions": {"env":["VIS_LANG_IDLE_S"],"files":[{"path":"${workspace}", "mode":"read_write", "reason":"Run Rust code in the project directory."}]},
+        "permissions": {"env":[vis_lang::Var::LangIdleS.name()],"files":[{"path":"${workspace}", "mode":"read_write", "reason":"Run Rust code in the project directory."}]},
         "skills": [], "hooks": [],
     });
     vis_extension::manifest::declaration(&extension(), metadata).expect("valid Rust tools")

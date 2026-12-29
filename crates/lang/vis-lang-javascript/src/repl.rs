@@ -19,7 +19,7 @@ use vis_extension::{
     CallContext, Error, Result,
     services::{ShellHandle, ShellTask},
 };
-use vis_lang::{ReplResult, ReplSession};
+use vis_lang::{ReplResult, ReplSession, Var};
 use vis_lang::{fs::PathExt as _, json::or_default};
 
 /// The oldest Node of a REPL: its driver needs `module.stripTypeScriptTypes`.
@@ -159,7 +159,7 @@ pub async fn warm(cx: &CallContext, root: &Path) {
             .await
             && let Ok(selected) = runtime::select(root, "")
         {
-            vars.retain(|name, _| matches!(name.as_str(), "TMPDIR" | "VIS_SESSION_TMPDIR"));
+            vars.retain(|name, _| matches!(Var::of(name), Some(Var::TmpDir | Var::SessionTmpDir)));
             if let Ok(live) = launch(cx, root, selected, vars, None).await {
                 *active = Some(live);
             }
@@ -369,7 +369,7 @@ async fn launch(
     profile: Option<Profile>,
 ) -> Result<Live> {
     let scratch = variables
-        .get("VIS_SESSION_TMPDIR")
+        .get(Var::SessionTmpDir.name())
         .ok_or_else(|| fault("Missing session scratch"))?;
     let dir = Path::new(scratch).join(format!(
         "js-{}-{}",
@@ -424,14 +424,14 @@ async fn launch(
         .args(live.command.clone())
         .cwd(root.to_string_lossy())
         .stdin_open(true)
-        .env_remove("NODE_OPTIONS")
-        .env_remove("BUN_OPTIONS")
+        .env_remove(Var::NodeOptions)
+        .env_remove(Var::BunOptions)
         .wait(Some(Duration::ZERO));
     for (key, value) in &live.variables {
         shell = shell.env(key, value);
     }
     let task = shell
-        .env("VIS_LANG_RENDEZVOUS", live.dir.to_string_lossy())
+        .env(Var::LangRendezvous, live.dir.to_string_lossy())
         .await?;
     live.shell = Some(task.detach());
     Ok(live)

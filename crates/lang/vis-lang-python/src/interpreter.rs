@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use vis_lang::fs::PathExt as _;
+use vis_lang::{Var, env, fs::PathExt as _};
 
 use vis_extension::CallContext;
 
@@ -89,11 +89,11 @@ pub fn system_candidates(path: &OsStr) -> Vec<PathBuf> {
 /// since a Windows jail runs only those, then the current user.
 #[cfg(windows)]
 fn windows_roots() -> Vec<PathBuf> {
-    let program_files = vis_lang::fs::var_os("ProgramFiles")
-        .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from);
+    let program_files =
+        env::path(Var::ProgramFiles).unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
     let mut roots = vec![program_files];
-    if let Some(local) = vis_lang::fs::var_os("LOCALAPPDATA") {
-        roots.push(PathBuf::from(local).join("Programs").join("Python"));
+    if let Some(local) = env::path(Var::LocalAppData) {
+        roots.push(local.join("Programs").join("Python"));
     }
     roots
 }
@@ -241,10 +241,9 @@ fn candidates(path: &OsStr, wanted: &Wanted) -> Vec<Candidate> {
     if wanted.is_named() {
         return installed.collect();
     }
-    let active = ["VIRTUAL_ENV", "CONDA_PREFIX"]
+    let active = [Var::VirtualEnv, Var::CondaPrefix]
         .into_iter()
-        .filter_map(vis_lang::fs::var_os)
-        .map(PathBuf::from)
+        .filter_map(env::path)
         .filter_map(|folder| {
             Some(Candidate {
                 path: environment::python_in(&folder)?,
@@ -291,7 +290,7 @@ pub(crate) async fn system_python(
     root: &Path,
     wanted: &Wanted,
 ) -> Result<Chosen, vis_extension::Error> {
-    let path = vis_lang::fs::var_os("PATH").unwrap_or_default();
+    let path = env::os(Var::Path).unwrap_or_default();
     // A shim gives each folder its own version.
     let has_shims = std::env::split_paths(&path).any(|folder| folder.ends_with("shims"));
     let place = if has_shims { root } else { Path::new("") };

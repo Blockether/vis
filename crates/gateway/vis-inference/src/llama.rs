@@ -1,9 +1,10 @@
 //! D1, D3 and generation use the same search order for the native libraries.
 use std::path::PathBuf;
+use vis_contract::env::Var;
 use vis_gateway_core::ports::DecisionRefusal;
 
-pub(crate) fn library_dir(variable: &str) -> Result<PathBuf, DecisionRefusal> {
-    if let Some(dir) = crate::env_path(variable) {
+pub(crate) fn library_dir(var: Var) -> Result<PathBuf, DecisionRefusal> {
+    if let Some(dir) = crate::env_path(var) {
         return Ok(dir);
     }
     let exe = std::env::current_exe().map_err(|_| DecisionRefusal::InvalidBundle)?;

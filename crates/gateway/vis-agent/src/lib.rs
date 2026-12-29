@@ -61,8 +61,8 @@ mod track;
 mod ui;
 mod uninstall;
 
-use paths::Var;
 use std::{env, ffi::OsString, io, path::PathBuf, process::ExitCode};
+use vis_contract::env::Var;
 
 /// Run the engine with these arguments.
 pub type Engine = fn(Vec<String>) -> io::Result<()>;
@@ -89,11 +89,10 @@ pub fn main(engine: Engine, edition: &'static str) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    if env::var_os(Var::VisHome.name()).is_none_or(|home| home.to_string_lossy().trim().is_empty())
-    {
+    if Var::VisHome.os().is_none() {
         // The engine and the gateway use the same state folder.
         // SAFETY: no other thread runs yet.
-        unsafe { env::set_var(Var::VisHome.name(), &layout.home) };
+        unsafe { env::set_var(Var::VisHome, &layout.home) };
     }
     let ctx = ui::Ctx {
         env,

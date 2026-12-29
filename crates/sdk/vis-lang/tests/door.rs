@@ -6,7 +6,10 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
 };
-use vis_lang::fs::{self as door_fs, Access, Door};
+use vis_lang::{
+    Var, env,
+    fs::{self as door_fs, Access, Door},
+};
 
 /// Allow only paths under `root`, the way a session policy does.
 struct Root {
@@ -30,8 +33,8 @@ impl Door for Root {
         }
     }
 
-    fn var(&self, name: &str) -> Option<OsString> {
-        (name == "HOME").then(|| self.home.clone())
+    fn var(&self, var: Var) -> Option<OsString> {
+        (var == Var::Home).then(|| self.home.clone())
     }
 }
 
@@ -64,7 +67,7 @@ fn each_thread_sees_only_its_own_session() {
                 write.kind(),
                 removed.kind(),
                 door_fs::exists(other.join("secret.txt")),
-                door_fs::var("HOME").unwrap(),
+                env::text(Var::Home).unwrap(),
             )
         })
     };
@@ -100,7 +103,7 @@ fn each_thread_sees_only_its_own_session() {
     let bare = std::thread::spawn(move || {
         (
             door_fs::read(a.join("secret.txt")).unwrap_err().kind(),
-            door_fs::var_os("PATH"),
+            env::os(Var::Path),
         )
     })
     .join()

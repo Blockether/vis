@@ -72,11 +72,11 @@ fn metadata() -> Value {
                 "reason": "Install ruff, pytest or coverage into the Windows user site of a system Python."
             }],
             "env": [
-                "UV_CACHE_DIR",
+                vis_lang::Var::UvCacheDir.name(),
                 "UV_PYTHON_INSTALL_DIR",
-                "POETRY_CACHE_DIR",
-                "PIP_CACHE_DIR",
-                "UV_OFFLINE"
+                vis_lang::Var::PoetryCacheDir.name(),
+                vis_lang::Var::PipCacheDir.name(),
+                vis_lang::Var::UvOffline.name()
             ]
         },
         "skills": []

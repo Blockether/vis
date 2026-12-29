@@ -6,7 +6,7 @@
 //! selection changes nothing that runs; a failure leaves the old selection.
 use crate::{
     archive,
-    paths::{self, Layout, Var},
+    paths::{self, Layout},
     source::Source,
     state::{self, Record},
     sums::{self, Sums},
@@ -21,6 +21,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+use vis_contract::env::Var;
 
 /// The web app of a release.
 const WEB_ARCHIVE: &str = "vis-web.tar.gz";
@@ -443,7 +444,7 @@ fn components(
 pub(crate) fn smoke(ctx: &Ctx, bundle: &Path, version: &str) -> io::Result<()> {
     let output = Command::new(bundle.join(paths::engine_file()))
         .arg("--version")
-        .env(Var::VisHome.name(), &ctx.layout.home)
+        .env(Var::VisHome, &ctx.layout.home)
         .stdin(Stdio::null())
         .output()
         .map_err(|error| {
@@ -601,7 +602,7 @@ pub(crate) fn release_gateway(ctx: &Ctx) {
     }
     let _ = Command::new(engine)
         .args(["gateway", "stop", "--if-idle"])
-        .env(Var::VisHome.name(), &ctx.layout.home)
+        .env(Var::VisHome, &ctx.layout.home)
         .stdin(Stdio::null())
         .status();
 }
@@ -617,7 +618,7 @@ pub(crate) fn clean_runtime_store(ctx: &Ctx) {
         .join(paths::engine_file());
     let result = Command::new(engine)
         .arg("--prune-runtime-store")
-        .env(Var::VisHome.name(), &ctx.layout.home)
+        .env(Var::VisHome, &ctx.layout.home)
         .stdin(Stdio::null())
         .output();
     match result {

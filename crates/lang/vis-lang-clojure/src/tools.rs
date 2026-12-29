@@ -20,7 +20,7 @@ use crate::{
     answer::{Checked, Evaluated, Formatted, Linted, Repl, ReplStatus, Tested, read},
     bridge,
     dependencies::{self, Purpose, ReplFiles},
-    map,
+    jvm, map,
     request::{self, Args, Ask, Plan, Verb},
 };
 
@@ -371,7 +371,7 @@ fn relative(root: &Path, path: &Path) -> String {
 /// `path` under `base`, with `~` and absolute paths kept.
 fn at(base: &Path, path: &str) -> PathBuf {
     let expanded = match path.strip_prefix('~') {
-        Some(tail) => home().join(tail.trim_start_matches(['/', '\\'])),
+        Some(tail) => jvm::home().join(tail.trim_start_matches(['/', '\\'])),
         None => PathBuf::from(path),
     };
     if expanded.is_absolute() {
@@ -384,19 +384,12 @@ fn at(base: &Path, path: &str) -> PathBuf {
 /// `path` with the home directory spelled `~`.
 fn shown(path: &Path) -> String {
     let text = path.to_string_lossy();
-    let home = home();
+    let home = jvm::home();
     let home = home.to_str().filter(|home| !home.is_empty());
     match home.and_then(|home| text.strip_prefix(home)) {
         Some(rest) => format!("~{rest}"),
         None => text.into_owned(),
     }
-}
-
-fn home() -> PathBuf {
-    vis_lang::fs::var_os("HOME")
-        .or_else(|| vis_lang::fs::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_default()
 }
 
 fn encode(result: impl Present) -> Result<Value> {

@@ -13,7 +13,7 @@ use std::{
 use serde::Deserialize;
 use serde_json::Value;
 use vis_extension::{CallContext, Error};
-use vis_lang::{Diagnostic, FormatResult, Level, LintResult, count_lines, results::counts};
+use vis_lang::{Diagnostic, FormatResult, Level, LintResult, Var, count_lines, results::counts};
 
 use crate::{
     errors::{self, clip},
@@ -288,7 +288,7 @@ async fn format_text(
     name: &str,
 ) -> Result<String, Error> {
     let done = vis_lang::run(cx, format_stdin_argv(ruff, name))
-        .env("RAYON_NUM_THREADS", "2")
+        .env(Var::RayonNumThreads, "2")
         .cwd(root)
         .stdin(source)
         .timeout(RUFF_TIMEOUT)
@@ -394,7 +394,7 @@ async fn preview(
 ) -> Result<Vec<String>, Error> {
     let names: Vec<String> = files.iter().map(|(name, _)| name.clone()).collect();
     let done = vis_lang::run(cx, format_diff_argv(ruff, &names))
-        .env("RAYON_NUM_THREADS", "2")
+        .env(Var::RayonNumThreads, "2")
         .cwd(root)
         .timeout(RUFF_TIMEOUT)
         .await?;
@@ -445,7 +445,7 @@ pub async fn format_files(
         .collect();
     let ruff = path(cx, root).await?;
     let done = vis_lang::run(cx, format_check_argv(&ruff, &names))
-        .env("RAYON_NUM_THREADS", "2")
+        .env(Var::RayonNumThreads, "2")
         .cwd(root)
         .timeout(RUFF_TIMEOUT)
         .await?;
@@ -471,7 +471,7 @@ pub async fn format_files(
     } else {
         let found: Vec<String> = files.iter().map(|(name, _)| name.clone()).collect();
         let done = vis_lang::run(cx, format_write_argv(&ruff, &found))
-            .env("RAYON_NUM_THREADS", "2")
+            .env(Var::RayonNumThreads, "2")
             .cwd(root)
             .timeout(RUFF_TIMEOUT)
             .await?;
@@ -515,7 +515,7 @@ pub async fn check_files(
         .collect();
     let ruff = path(cx, root).await?;
     let done = vis_lang::run(cx, check_argv(&ruff, &names))
-        .env("RAYON_NUM_THREADS", "2")
+        .env(Var::RayonNumThreads, "2")
         .cwd(root)
         .timeout(RUFF_TIMEOUT)
         .await?;
@@ -534,7 +534,7 @@ pub async fn check_source(
 ) -> Result<LintResult, Error> {
     let ruff = path(cx, root).await?;
     let done = vis_lang::run(cx, check_stdin_argv(&ruff, name))
-        .env("RAYON_NUM_THREADS", "2")
+        .env(Var::RayonNumThreads, "2")
         .cwd(root)
         .stdin(source)
         .timeout(RUFF_TIMEOUT)

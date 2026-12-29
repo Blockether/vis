@@ -3,16 +3,13 @@
 //!
 //! Folder layout: `<dir>/<tag>/<asset>`. `<dir>/latest` holds the latest release
 //! tag, and `<dir>/installer/native-beta` the newest published beta tag.
-use crate::{
-    http::Http,
-    paths::{Env, Var},
-    track,
-};
+use crate::{http::Http, paths::Env, track};
 use serde::Deserialize;
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
+use vis_contract::env::Var;
 
 const DEFAULT_SLUG: &str = "Blockether/vis";
 const DESKTOP_SLUG: &str = "Blockether/vis";

@@ -195,11 +195,8 @@ fn clean(s: &str) -> Option<&str> {
     (!s.is_empty()).then_some(s)
 }
 fn env_key(id: &str) -> Option<String> {
-    preset(id)?.env.iter().find_map(|k| {
-        std::env::var(k)
-            .ok()
-            .and_then(|s| clean(&s).map(str::to_owned))
-    })
+    let key = preset(id)?.env.iter().find_map(|var| var.text())?;
+    Some(key.trim().to_owned())
 }
 /// A static key, as in Vis `key_store/detect-key`: the environment wins over the saved file.
 fn static_key(

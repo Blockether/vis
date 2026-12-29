@@ -8,13 +8,14 @@
 //! - PowerShell (Windows): a script in `$VIS_HOME/completion` and a marked
 //!   block in each PowerShell profile that loads it.
 use crate::{
-    paths::{Env, Var, user_home},
+    paths::{Env, user_home},
     ui::Ctx,
 };
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
+use vis_contract::env::Var;
 use vis_gateway_server::vis_cli::completion::{Shell, script};
 
 const PROGRAM: &str = "vis-agent";
@@ -63,7 +64,7 @@ pub(crate) fn targets(ctx: &Ctx) -> Vec<Target> {
     }
     let mut out = vec![Target {
         shell: Shell::Bash,
-        file: xdg(env, Var::DataHome, &home, ".local/share")
+        file: xdg(env, Var::XdgDataHome, &home, ".local/share")
             .join("bash-completion")
             .join("completions")
             .join(PROGRAM),
@@ -74,7 +75,7 @@ pub(crate) fn targets(ctx: &Ctx) -> Vec<Target> {
             file: home.join(".zfunc").join(format!("_{PROGRAM}")),
         });
     }
-    let fish = xdg(env, Var::ConfigHome, &home, ".config").join("fish");
+    let fish = xdg(env, Var::XdgConfigHome, &home, ".config").join("fish");
     if fish.is_dir() || on_path(env, "fish") {
         out.push(Target {
             shell: Shell::Fish,
@@ -90,14 +91,14 @@ fn known_files(ctx: &Ctx) -> Vec<PathBuf> {
     let mut out = vec![ctx.layout.home.join("completion").join("vis-agent.ps1")];
     if let Some(home) = user_home(env) {
         out.push(
-            xdg(env, Var::DataHome, &home, ".local/share")
+            xdg(env, Var::XdgDataHome, &home, ".local/share")
                 .join("bash-completion")
                 .join("completions")
                 .join(PROGRAM),
         );
         out.push(home.join(".zfunc").join(format!("_{PROGRAM}")));
         out.push(
-            xdg(env, Var::ConfigHome, &home, ".config")
+            xdg(env, Var::XdgConfigHome, &home, ".config")
                 .join("fish")
                 .join("completions")
                 .join(format!("{PROGRAM}.fish")),

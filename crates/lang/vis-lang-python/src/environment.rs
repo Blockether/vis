@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use vis_lang::fs::PathExt as _;
+use vis_lang::{Var, fs::PathExt as _};
 
 use serde::Deserialize;
 use vis_extension::{CallContext, Error};
@@ -172,7 +172,7 @@ enum Kind {
 #[derive(Default)]
 struct Steps {
     /// Puts a new virtualenv into the project.
-    env: Option<(&'static str, &'static str)>,
+    env: Option<(Var, &'static str)>,
     install: Vec<Argv>,
     repair: Vec<Argv>,
 }
@@ -185,7 +185,7 @@ impl Steps {
             &["sh", "-c", POETRY_LOCK]
         };
         Self {
-            env: Some(("POETRY_VIRTUALENVS_IN_PROJECT", "true")),
+            env: Some((Var::PoetryVenvInProject, "true")),
             install: vec![
                 words(lock),
                 words(&["poetry", "install", "--no-interaction"]),
@@ -381,7 +381,7 @@ impl Project {
             (Manager::Pip, _) => self.pip(&python, is_new.then_some(&place), base),
             (Manager::Poetry, _) => Steps::poetry(),
             (Manager::Pipenv, _) => Steps {
-                env: Some(("PIPENV_VENV_IN_PROJECT", "1")),
+                env: Some((Var::PipenvVenvInProject, "1")),
                 install: vec![words(&["pipenv", "install", "--dev"])],
                 repair: Vec::new(),
             },

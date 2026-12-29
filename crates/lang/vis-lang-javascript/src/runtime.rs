@@ -13,14 +13,14 @@ use std::{
     time::Duration,
 };
 use vis_extension::{CallContext, Error, Result};
-use vis_lang::fs::PathExt as _;
 use vis_lang::json::or_default;
 use vis_lang::{RunError, run as run_tool};
+use vis_lang::{Var, env, fs::PathExt as _};
 
 /// How long `--version` of a runtime may take.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 /// Names a dotenv file does not set: they would load other code into a REPL.
-const SKIPPED: [&str; 2] = ["NODE_OPTIONS", "BUN_OPTIONS"];
+const SKIPPED: [Var; 2] = [Var::NodeOptions, Var::BunOptions];
 /// Files that declare Bun, and files that declare another package manager.
 const BUN_LOCKS: [&str; 2] = ["bun.lock", "bun.lockb"];
 const OTHER_LOCKS: [&str; 3] = ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"];
@@ -89,8 +89,8 @@ impl Launch {
     }
 
     /// The variables that a run adds: the selected Node first on `PATH`, and its options.
-    pub(crate) fn env(&self) -> impl Iterator<Item = (&'static str, &str)> {
-        [("PATH", &*self.path), ("NODE_OPTIONS", &*self.options)]
+    pub(crate) fn env(&self) -> impl Iterator<Item = (Var, &str)> {
+        [(Var::Path, &*self.path), (Var::NodeOptions, &*self.options)]
             .into_iter()
             .filter(|(_, value)| !value.is_empty())
     }
@@ -116,7 +116,7 @@ pub async fn launch(cx: &CallContext, root: &Path, selected: &str) -> Result<Lau
                 options: String::new(),
             });
         };
-        verify(cx, root, &check("Bun", "PATH", &bun, false)).await?;
+        verify(cx, root, &check("Bun", Var::Path.name(), &bun, false)).await?;
         return Ok(Launch {
             binary: bun.to_string_lossy().into_owned(),
             path: String::new(),
@@ -164,7 +164,7 @@ pub(crate) fn path_after(first: Option<&Path>) -> String {
 
 /// The `PATH` that the worker runs with.
 fn path_var() -> String {
-    vis_lang::fs::var("PATH").unwrap_or_default()
+    env::text(Var::Path).unwrap_or_default()
 }
 
 /// Whether `path` is a program that this platform can start.
@@ -331,7 +331,7 @@ async fn verify(cx: &CallContext, root: &Path, check: &Check<'_>) -> Result<()> 
         ],
     )
     .cwd(root)
-    .env("PATH", prepend_path(&path_var(), &dir))
+    .env(Var::Path, prepend_path(&path_var(), &dir))
     .timeout(VERSION_TIMEOUT)
     .await;
     let ran = match ran {
@@ -474,7 +474,7 @@ pub fn variables_with_skipped(raw: &str) -> (BTreeMap<String, String>, Vec<Strin
         let Some((name, value)) = assignment(row) else {
             continue;
         };
-        if SKIPPED.contains(&name) {
+        if Var::of(name).is_some_and(|var| SKIPPED.contains(&var)) {
             skipped.push(name.to_owned());
             continue;
         }
@@ -854,7 +854,7 @@ mod tests {
         assert_eq!(
             launch.env().collect::<Vec<_>>(),
             [(
-                "PATH",
+                Var::Path,
                 format!("/nvm/v24.11.0/bin{PATH_SEPARATOR}a").as_str()
             )]
         );

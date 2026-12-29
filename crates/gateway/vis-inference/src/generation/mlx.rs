@@ -1,6 +1,6 @@
 //! One local MLX process per resident model. Never search PATH or pass prompts in argv.
 use std::{path::Path, sync::atomic::AtomicBool};
-use vis_contract::generation::Generation;
+use vis_contract::{env::Var, generation::Generation};
 use vis_gateway_core::ports::LocalGeneration;
 
 const UNAVAILABLE: &str = "MLX requires vis-mlx and Metal on Apple Silicon";
@@ -109,7 +109,7 @@ impl Worker {
     fn start(arg: &Path) -> Result<Self, String> {
         let exe = std::env::current_exe().map_err(|_| UNAVAILABLE)?;
         let mut command = Command::new(exe.with_file_name("inference").join("vis-mlx"));
-        command.env_clear().env("HF_HUB_OFFLINE", "1").arg(arg);
+        command.env_clear().env(Var::HfHubOffline, "1").arg(arg);
         Self::spawn(command).map_err(|_| UNAVAILABLE.into())
     }
 

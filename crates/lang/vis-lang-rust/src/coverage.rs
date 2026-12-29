@@ -14,7 +14,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use vis_extension::{CallContext, Error};
-use vis_lang::{CoverageResult, Prepared, TestResult, ToolRun, run};
+use vis_lang::{CoverageResult, Prepared, TestResult, ToolRun, Var, run};
 
 /// The rustup component with `llvm-cov` and `llvm-profdata`.
 const COMPONENT: &str = "llvm-tools";
@@ -229,9 +229,9 @@ impl Meter {
 
     /// Where the programs write their counters. Eight files for each program are enough: many
     /// processes of one program add up in them.
-    pub(crate) fn env(&self) -> (&'static str, String) {
+    pub(crate) fn env(&self) -> (Var, String) {
         let pattern = self.counters().join("%8m.profraw");
-        ("LLVM_PROFILE_FILE", pattern.to_string_lossy().into_owned())
+        (Var::LlvmProfileFile, pattern.to_string_lossy().into_owned())
     }
 
     /// Read the counters of the finished run. The error says why there is no coverage.
@@ -449,7 +449,7 @@ mod tests {
         std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
         let test = "#[test]\nfn runs() {}\n";
         std::fs::write(root.join("src/lib.rs"), test).unwrap();
-        let start = |argv: &[String], env: Option<(&str, String)>| {
+        let start = |argv: &[String], env: Option<(Var, String)>| {
             let mut command = std::process::Command::new(&argv[0]);
             command.args(&argv[1..]).current_dir(&root).envs(env);
             let done = command.output().unwrap();

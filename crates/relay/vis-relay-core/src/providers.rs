@@ -1,5 +1,5 @@
 //! Provider credentials and short-lived provider tokens never enter a grant.
-use super::{Body, Config, Header, Headers, Host, Post, Response, Unavailable, answer, var};
+use super::{Body, Config, Header, Headers, Host, Post, Response, Unavailable, Var, answer, var};
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -124,13 +124,14 @@ impl Provider {
     pub(super) fn load(env: &Config, apple: bool) -> Option<Self> {
         if apple {
             Some(Self::Apple {
-                topic: var(env, "APNS_TOPIC")?.into(),
-                team: var(env, "APNS_TEAM_ID")?.into(),
-                id: var(env, "APNS_KEY_ID")?.into(),
-                key: der(var(env, "APNS_KEY_P8")?)?,
+                topic: var(env, Var::RelayApnsTopic)?.into(),
+                team: var(env, Var::RelayApnsTeamId)?.into(),
+                id: var(env, Var::RelayApnsKeyId)?.into(),
+                key: der(var(env, Var::RelayApnsKey)?)?,
             })
         } else {
-            let account: ServiceAccount = foreign::read(var(env, "FCM_SERVICE_ACCOUNT")?).ok()?;
+            let account: ServiceAccount =
+                foreign::read(var(env, Var::RelayFcmServiceAccount)?).ok()?;
             Some(Self::Google {
                 project: account.project_id?,
                 email: account.client_email?,

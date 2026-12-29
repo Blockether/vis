@@ -5,7 +5,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::path::Path;
-use vis_contract::decisions::DecisionAnswer;
+use vis_contract::{decisions::DecisionAnswer, env::Var};
 use vis_gateway_core::ports::{DecisionRefusal, LocalDecision, QuestionKind};
 use vis_inference_c::d1::{self, Model, Question};
 const MAX_REQUEST: usize = 8 * 1024 * 1024;
@@ -35,7 +35,7 @@ impl Runner {
             return Err(DecisionRefusal::ModelNotInstalled);
         }
         let model = Model::open(
-            &crate::llama::library_dir("VIS_D1_LIB_DIR")?,
+            &crate::llama::library_dir(Var::D1LibDir)?,
             &model,
             &projector,
             omni,

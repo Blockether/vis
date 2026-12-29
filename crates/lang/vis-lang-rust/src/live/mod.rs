@@ -23,6 +23,7 @@ use std::{
     thread,
     time::Duration,
 };
+use vis_lang::Var;
 type Names = BTreeMap<String, bool>;
 #[derive(Default)]
 struct Cell {
@@ -312,12 +313,12 @@ impl Engine {
                 ));
             }
             let lib = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-            let path = std::env::var_os("PATH").unwrap_or_default();
+            let path = std::env::var_os(Var::Path).unwrap_or_default();
             let paths = [lib, self.dir.clone()]
                 .into_iter()
                 .chain(std::env::split_paths(&path));
             worker.env(
-                "PATH",
+                Var::Path,
                 std::env::join_paths(paths).map_err(io::Error::other)?,
             );
         }
@@ -390,10 +391,10 @@ impl Engine {
         let out = Command::new("cargo")
             .current_dir(&self.dir)
             .args(["build", "--lib", "--message-format=json-render-diagnostics"])
-            .env("CARGO_TARGET_DIR", self.dir.join("target"))
-            .env_remove("CARGO_BUILD_BUILD_DIR")
-            .env_remove("CARGO_ENCODED_RUSTFLAGS")
-            .env("RUSTFLAGS", "-Cprefer-dynamic")
+            .env(Var::CargoTargetDir, self.dir.join("target"))
+            .env_remove(Var::CargoBuildDir)
+            .env_remove(Var::CargoEncodedRustFlags)
+            .env(Var::RustFlags, "-Cprefer-dynamic")
             .output()?;
         if !out.status.success() {
             return Ok(Reply::failed(
@@ -742,8 +743,8 @@ fn read_new(path: &Path, pos: &mut u64) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&data).into_owned())
 }
 pub fn serve(stream: TcpStream) -> io::Result<()> {
-    let base = std::env::var_os("VIS_RS_SCRATCH")
-        .map(PathBuf::from)
+    let base = Var::RustReplScratch
+        .path()
         .unwrap_or_else(std::env::temp_dir);
     fs::create_dir_all(&base)?;
     let dir = base.join(format!("live-{}", std::process::id()));
@@ -770,12 +771,11 @@ pub fn serve(stream: TcpStream) -> io::Result<()> {
     });
     // Background starts warm the worker before answering the first ping.
     // A cold eval can compile its first cell and the worker in parallel.
-    if std::env::var("VIS_RS_PREHEAT").as_deref() == Ok("1") {
+    if Var::RustReplPreheat.is_on() {
         engine.boot()?;
     }
-    let idle = std::env::var("VIS_LANG_IDLE_S")
-        .ok()
-        .and_then(|s| s.parse::<f64>().ok())
+    let idle = Var::LangIdleS
+        .number::<f64>()
         .filter(|s| s.is_finite() && *s >= 0.0)
         .unwrap_or(900.0);
     loop {

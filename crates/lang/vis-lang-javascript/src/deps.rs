@@ -18,7 +18,7 @@ use std::{
 };
 use vis_extension::{CallContext, Error, Result};
 use vis_lang::{
-    IGNORED_DIRECTORIES, Prepared, Recipe,
+    IGNORED_DIRECTORIES, Prepared, Recipe, Var,
     fs::PathExt as _,
     json::or_default,
     prepare::{Argv, STAMP},
@@ -470,10 +470,10 @@ impl Project {
         inputs.extend(is_pnp.then(|| self.root.join(pnp::MAP)));
         let environment = self.modules();
         // A question about a download would wait for ever.
-        let mut env = vec![("COREPACK_ENABLE_DOWNLOAD_PROMPT".into(), "0".into())];
+        let mut env = vec![(Var::CorepackDownloadPrompt.into(), "0".into())];
         // Install scripts must build for the Node that runs the project.
         if node.is_some() {
-            env.push(("PATH".into(), runtime::path_after(node)));
+            env.push((Var::Path.into(), runtime::path_after(node)));
         }
         let words = self.manager.install(self.lock.file_exists());
         let install = self.command(node, words);

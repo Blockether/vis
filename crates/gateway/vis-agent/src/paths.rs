@@ -6,49 +6,7 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
-
-macro_rules! variables {
-    ($($variable:ident => $name:literal,)*) => {
-        /// A variable of the process environment that this command reads or sets.
-        #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-        pub(crate) enum Var {
-            $($variable,)*
-        }
-
-        impl Var {
-            pub(crate) const fn name(self) -> &'static str {
-                match self {
-                    $(Self::$variable => $name,)*
-                }
-            }
-        }
-    };
-}
-
-variables! {
-    AgentReleases => "VIS_AGENT_RELEASES",
-    AgentRepoSlug => "VIS_REPO_SLUG",
-    ApplicationsDir => "VIS_APPLICATIONS_DIR",
-    BuildJobs => "VIS_BUILD_JOBS",
-    CacheHome => "XDG_CACHE_HOME",
-    ConfigHome => "XDG_CONFIG_HOME",
-    DataHome => "XDG_DATA_HOME",
-    DesktopReleases => "VIS_DESKTOP_RELEASES",
-    DesktopRepoSlug => "VIS_DESKTOP_REPO_SLUG",
-    GatewayRepoUrl => "VIS_GATEWAY_REPO_URL",
-    GatewayUrl => "VIS_GATEWAY_URL",
-    GhToken => "GH_TOKEN",
-    GithubToken => "GITHUB_TOKEN",
-    Home => "HOME",
-    InstallDir => "VIS_INSTALL_DIR",
-    LocalAppData => "LOCALAPPDATA",
-    Path => "PATH",
-    Shell => "SHELL",
-    UserProfile => "USERPROFILE",
-    VisHome => "VIS_HOME",
-    WebDir => "VIS_WEB_DIR",
-    ZshFolder => "ZDOTDIR",
-}
+use vis_contract::env::{self as contract, Var};
 
 /// The process environment, or a fixed map in unit tests.
 #[derive(Clone, Debug, Default)]
@@ -75,23 +33,16 @@ impl Env {
 
     /// A value that is set and not blank.
     pub(crate) fn get(&self, var: Var) -> Option<OsString> {
-        let value = self
-            .fixed
+        self.fixed
             .as_ref()
-            .map_or_else(|| env::var_os(var.name()), |map| map.get(&var).cloned())?;
-        if value.to_string_lossy().trim().is_empty() {
-            None
-        } else {
-            Some(value)
-        }
+            .map_or_else(|| var.os(), |map| contract::filled(map.get(&var).cloned()))
     }
 
     /// True when the variable is set, also to a blank value.
     pub(crate) fn is_set(&self, var: Var) -> bool {
-        self.fixed.as_ref().map_or_else(
-            || env::var_os(var.name()).is_some(),
-            |map| map.contains_key(&var),
-        )
+        self.fixed
+            .as_ref()
+            .map_or_else(|| var.is_set(), |map| map.contains_key(&var))
     }
 
     pub(crate) fn text(&self, var: Var) -> Option<String> {
@@ -213,15 +164,7 @@ fn absolute(path: &Path) -> io::Result<PathBuf> {
 
 /// The user's home folder: `HOME`, or `USERPROFILE` on Windows.
 pub(crate) fn user_home(env: &Env) -> Option<PathBuf> {
-    env.get(Var::Home)
-        .or_else(|| {
-            if cfg!(windows) {
-                env.get(Var::UserProfile)
-            } else {
-                None
-            }
-        })
-        .map(PathBuf::from)
+    contract::home_in(|var| env.get(var))
 }
 
 fn expand_home(env: &Env, path: PathBuf) -> io::Result<PathBuf> {

@@ -59,7 +59,7 @@ pub fn absolute(path: &str, workspace: &Path) -> PathBuf {
 /// `path` with a leading `~` replaced by the home directory.
 #[must_use]
 pub fn expand_home(path: &str) -> PathBuf {
-    let home = || vis_lang::fs::var_os("HOME").map(PathBuf::from);
+    let home = vis_lang::env::home;
     if path == "~" {
         return home().unwrap_or_else(|| PathBuf::from(path));
     }

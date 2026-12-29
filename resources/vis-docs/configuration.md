@@ -154,8 +154,7 @@ vis-agent -p --no-global --extensions -spel --persist "Fix the failing test"
 ```
 
 Use manifest names, either names to keep or `-names` to skip. Unknown names fail at startup.
-Parts without **Auto**, **On**, and **Off** stay on. Flags override `VIS_SOURCES` (`global`,
-`project`, or `none`) and `VIS_EXTENSIONS` (extension list).
+Parts without **Auto**, **On**, and **Off** stay on.
 
 Edits to skipped files return 409. [Create a session by API](sessions-api.md#create-a-session).
 
@@ -591,11 +590,7 @@ jail:
 missing allowed paths. Vis jails only processes it starts. Attached processes keep their
 profile. [Jail and network rules](jail.md).
 
-| Runtime setting | Default or use |
-| --- | --- |
-| `VIS_HOME` | Vis grants access to the state directory. Setting this replaces the default grant of `~/.vis`. |
-| `VIS_PYTHON_PYCACHE_PREFIX` | Bytecode defaults to `~/.vis/python/pycache`. |
-
+Vis grants access to its state directory: `~/.vis`, or `VIS_HOME` when it is set.
 
 ## Python interpreter
 

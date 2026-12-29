@@ -1,6 +1,11 @@
 use super::{Arg, Kind, Spec, children, specs};
 use std::io::IsTerminal;
 
+/// The variable that turns colours off.
+const NO_COLOR: &str = "NO_COLOR";
+/// The variable that names the kind of terminal.
+const TERMINAL: &str = "TERM";
+
 struct Help {
     out: String,
     color: bool,
@@ -11,8 +16,8 @@ impl Help {
         Self {
             out: String::new(),
             color: std::io::stdout().is_terminal()
-                && std::env::var("NO_COLOR").map_or(true, |s| s.trim().is_empty())
-                && std::env::var("TERM").as_deref() != Ok("dumb"),
+                && std::env::var(NO_COLOR).map_or(true, |s| s.trim().is_empty())
+                && std::env::var(TERMINAL).as_deref() != Ok("dumb"),
         }
     }
 

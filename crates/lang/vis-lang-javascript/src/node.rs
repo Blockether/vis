@@ -5,12 +5,12 @@
 use crate::{check, deps, look::Known, look::Look, runtime};
 use std::{
     collections::BTreeSet,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     time::Instant,
 };
 use vis_extension::{CallContext, Error, Result};
-use vis_lang::{Prepared, Recipe, fs::PathExt as _};
+use vis_lang::{Prepared, Recipe, Var, env, fs::PathExt as _};
 
 pub(crate) type Release = [u32; 3];
 
@@ -320,26 +320,17 @@ struct Machine {
 
 impl Machine {
     fn here() -> Self {
-        let var = |name: &str| {
-            let value = vis_lang::fs::var_os(name).filter(|value| !value.is_empty());
-            value.map(|value| value.to_string_lossy().into_owned())
-        };
         let brew = ["/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"];
-        Self::of(&var, &brew.map(PathBuf::from))
+        Self::of(&env::os, &brew.map(PathBuf::from))
     }
 
-    fn of(var: &dyn Fn(&str) -> Option<String>, brew: &[PathBuf]) -> Self {
-        let dir = |name: &str| var(name).map(PathBuf::from);
-        let home = if cfg!(windows) {
-            dir("USERPROFILE").or_else(|| dir("HOME"))
-        } else {
-            dir("HOME")
-        };
-        let home = home.unwrap_or_default();
-        let local = dir("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData/Local"));
-        let roaming = dir("APPDATA").unwrap_or_else(|| home.join("AppData/Roaming"));
-        let data = dir("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
-        let nvm = dir("NVM_DIR").or_else(|| dir("NVM_HOME"));
+    fn of(read: &dyn Fn(Var) -> Option<OsString>, brew: &[PathBuf]) -> Self {
+        let dir = |var| read(var).map(PathBuf::from);
+        let home = env::home_in(read).unwrap_or_default();
+        let local = dir(Var::LocalAppData).unwrap_or_else(|| home.join("AppData/Local"));
+        let roaming = dir(Var::AppData).unwrap_or_else(|| home.join("AppData/Roaming"));
+        let data = dir(Var::XdgDataHome).unwrap_or_else(|| home.join(".local/share"));
+        let nvm = dir(Var::NvmDir).or_else(|| dir(Var::NvmHome));
         let nvm = nvm.unwrap_or_else(|| home.join(".nvm"));
         let mut stores = vec![(Manager::Nvm, nvm.clone())];
         let mut add = |manager, own: Option<PathBuf>, usual: &[PathBuf]| match own {
@@ -354,22 +345,24 @@ impl Machine {
             );
             add(
                 Manager::Fnm,
-                dir("FNM_DIR"),
+                dir(Var::FnmDir),
                 &[roaming.join("fnm"), home.join(".fnm")],
             );
-            add(Manager::Volta, dir("VOLTA_HOME"), &[local.join("Volta")]);
-            add(Manager::Mise, dir("MISE_DATA_DIR"), &[local.join("mise")]);
+            add(Manager::Volta, dir(Var::VoltaHome), &[local.join("Volta")]);
+            add(Manager::Mise, dir(Var::MiseDataDir), &[local.join("mise")]);
         } else {
             let mac = home.join("Library/Application Support/fnm");
             let fnm = [data.join("fnm"), mac, home.join(".fnm")];
-            add(Manager::Fnm, dir("FNM_DIR"), &fnm);
-            add(Manager::Volta, dir("VOLTA_HOME"), &[home.join(".volta")]);
-            add(Manager::Mise, dir("MISE_DATA_DIR"), &[data.join("mise")]);
-            add(Manager::Asdf, dir("ASDF_DATA_DIR"), &[home.join(".asdf")]);
-            add(Manager::Homebrew, dir("HOMEBREW_PREFIX"), brew);
+            add(Manager::Fnm, dir(Var::FnmDir), &fnm);
+            add(Manager::Volta, dir(Var::VoltaHome), &[home.join(".volta")]);
+            add(Manager::Mise, dir(Var::MiseDataDir), &[data.join("mise")]);
+            add(Manager::Asdf, dir(Var::AsdfDataDir), &[home.join(".asdf")]);
+            add(Manager::Homebrew, dir(Var::HomebrewPrefix), brew);
         }
         Self {
-            path: var("PATH").unwrap_or_default(),
+            path: read(Var::Path)
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             nvm,
             stores,
         }
@@ -410,7 +403,7 @@ impl Machine {
             .map(|binary| Node {
                 release: release_in(&binary),
                 binary,
-                source: "PATH".into(),
+                source: Var::Path.into(),
                 note: None,
             })
             .collect()
@@ -423,7 +416,7 @@ impl Machine {
             return Node {
                 release: (!is_shim(&binary)).then(|| release_in(&binary)).flatten(),
                 binary,
-                source: "PATH".into(),
+                source: Var::Path.into(),
                 note: None,
             };
         }
@@ -437,7 +430,7 @@ impl Machine {
             None => Node {
                 binary: "node".into(),
                 release: None,
-                source: "PATH".into(),
+                source: Var::Path.into(),
                 note: None,
             },
         }
@@ -624,7 +617,10 @@ async fn install(
             .nvm
             .join(format!("versions/node/vis {}", asked.replace('/', "-"))),
         inputs: vec![pin.file.clone()],
-        env: vec![("NVM_DIR".into(), machine.nvm.to_string_lossy().into_owned())],
+        env: vec![(
+            Var::NvmDir.into(),
+            machine.nvm.to_string_lossy().into_owned(),
+        )],
         install: vec![
             ["bash", "-c", script, "nvm", &asked]
                 .map(str::to_owned)

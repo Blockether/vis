@@ -4,7 +4,7 @@ use crate::{
     question::{self, index},
 };
 use std::path::Path;
-use vis_contract::decisions::DecisionAnswer;
+use vis_contract::{decisions::DecisionAnswer, env::Var};
 use vis_gateway_core::ports::{DecisionRefusal, LocalDecision, QuestionKind};
 use vis_inference_c::d3::{self, Model, Question};
 fn refusal(error: d3::Error) -> DecisionRefusal {
@@ -35,7 +35,7 @@ impl Runner {
             return Err(DecisionRefusal::ModelNotInstalled);
         }
         let model =
-            Model::open(&crate::llama::library_dir("VIS_D3_LIB_DIR")?, &model).map_err(refusal)?;
+            Model::open(&crate::llama::library_dir(Var::D3LibDir)?, &model).map_err(refusal)?;
         Ok(Self { model })
     }
     pub(crate) fn predict(

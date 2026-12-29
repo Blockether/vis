@@ -3,33 +3,33 @@
 
 use std::fmt;
 use std::net::SocketAddr;
-use vis_relay_core::Config;
+use vis_relay_core::{Config, Var};
 
 /// Where the relay listens when `RELAY_BIND` says nothing. A loopback default
 /// keeps a bare start off the network until an operator opts in.
 pub const DEFAULT_BIND: &str = "127.0.0.1:8787";
 
 /// The names the core reads: the Worker's vars and its three secrets.
-const RELAY_VARS: [&str; 10] = [
-    "APNS_DEFAULT_ENV",
-    "APNS_KEY_ID",
-    "APNS_KEY_P8",
-    "APNS_TEAM_ID",
-    "APNS_TOPIC",
-    "FCM_SERVICE_ACCOUNT",
-    "GRANT_TTL_DAYS",
-    "MAX_REQUEST_BYTES",
-    "RELAY_SEAL_KEY",
-    "RELAY_SEAL_KEY_PREVIOUS",
+const RELAY_VARS: [Var; 10] = [
+    Var::RelayApnsDefaultEnv,
+    Var::RelayApnsKeyId,
+    Var::RelayApnsKey,
+    Var::RelayApnsTeamId,
+    Var::RelayApnsTopic,
+    Var::RelayFcmServiceAccount,
+    Var::RelayGrantTtlDays,
+    Var::RelayMaxRequestBytes,
+    Var::RelaySealKey,
+    Var::RelaySealKeyPrevious,
 ];
 
 /// Key material and provider credentials. A name in this list is never printed,
 /// which is why [`Config`] itself has no `Debug` here.
-const SECRET_VARS: [&str; 4] = [
-    "APNS_KEY_P8",
-    "FCM_SERVICE_ACCOUNT",
-    "RELAY_SEAL_KEY",
-    "RELAY_SEAL_KEY_PREVIOUS",
+const SECRET_VARS: [Var; 4] = [
+    Var::RelayApnsKey,
+    Var::RelayFcmServiceAccount,
+    Var::RelaySealKey,
+    Var::RelaySealKeyPrevious,
 ];
 
 /// What stops a relay from starting. Each variant names the variable to fix,
@@ -137,7 +137,7 @@ impl fmt::Debug for Settings {
             .config
             .keys()
             .map(String::as_str)
-            .partition(|name| SECRET_VARS.contains(name));
+            .partition(|name| Var::of(name).is_some_and(|var| SECRET_VARS.contains(&var)));
         formatter
             .debug_struct("Settings")
             .field("bind", &self.bind)
@@ -155,14 +155,13 @@ fn collect(pairs: impl IntoIterator<Item = (String, String)>) -> (Config, Option
     let (mut bind, mut origin) = (None, String::new());
     for (name, value) in pairs {
         let value = value.trim().to_owned();
-        match name.as_str() {
-            "RELAY_BIND" => bind = Some(value),
-            "RELAY_ORIGIN" => origin = value,
-            _ => {
-                if RELAY_VARS.contains(&name.as_str()) && !value.is_empty() {
-                    config.insert(name, value);
-                }
+        match Var::of(&name) {
+            Some(Var::RelayBind) => bind = Some(value),
+            Some(Var::RelayOrigin) => origin = value,
+            Some(var) if RELAY_VARS.contains(&var) && !value.is_empty() => {
+                config.insert(var.into(), value);
             }
+            _ => (),
         }
     }
     (config, bind, origin)
@@ -192,7 +191,7 @@ fn normalize_origin(value: &str) -> Result<String, Setup> {
 
 #[cfg(test)]
 pub(crate) fn settings(origin: &str) -> Settings {
-    let pairs = [("RELAY_ORIGIN".to_owned(), origin.to_owned())];
+    let pairs = [(Var::RelayOrigin.into(), origin.to_owned())];
     Settings::from_pairs(pairs).unwrap()
 }
 

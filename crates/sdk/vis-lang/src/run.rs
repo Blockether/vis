@@ -240,8 +240,8 @@ impl Run<'_> {
         let shell = self.cx.bash(BASH);
         let mut shell = shell
             .args(self.argv.iter().cloned())
-            .env("VIS_LANG_OUT", out.to_string_lossy())
-            .env("VIS_LANG_ERR", err.to_string_lossy())
+            .env(crate::Var::LangOut, out.to_string_lossy())
+            .env(crate::Var::LangErr, err.to_string_lossy())
             .timeout(self.timeout)
             .wait(None);
         if let Some(dir) = self.cwd {

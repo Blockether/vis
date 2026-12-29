@@ -23,6 +23,7 @@ mod assets;
 mod changes;
 pub mod coverage;
 mod edits;
+pub mod env;
 pub mod fs;
 mod join;
 pub mod json;
@@ -42,6 +43,7 @@ mod run;
 
 pub use changes::line_changes;
 pub use edits::{FileEdit, apply_edits, count_lines};
+pub use env::Var;
 pub use join::{join, join_all};
 #[cfg(feature = "manifest")]
 pub use manifest::tool_row;

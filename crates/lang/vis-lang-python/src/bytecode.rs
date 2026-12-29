@@ -11,6 +11,11 @@ use std::{
 };
 use vis_lang::fs::PathExt as _;
 
+/// The variable with the folder of the compiled files.
+pub(crate) const FOLDER: &str = "PYTHONPYCACHEPREFIX";
+/// The variable that stops the writing of compiled files.
+pub(crate) const REFUSED: &str = "PYTHONDONTWRITEBYTECODE";
+
 /// The compiled files that one run reads and writes.
 pub(crate) struct Bytecode {
     kept: PathBuf,
@@ -32,7 +37,7 @@ impl Bytecode {
         taken
     }
 
-    /// The folder for `PYTHONPYCACHEPREFIX`.
+    /// The folder for [`FOLDER`].
     pub(crate) fn path(&self) -> &Path {
         &self.used
     }
@@ -162,8 +167,8 @@ mod tests {
             let done = Command::new(program)
                 .args(["-c", "import answer"])
                 .current_dir(&root.0)
-                .env("PYTHONPYCACHEPREFIX", bytecode.path())
-                .env_remove("PYTHONDONTWRITEBYTECODE")
+                .env(FOLDER, bytecode.path())
+                .env_remove(REFUSED)
                 .output()
                 .unwrap();
             bytecode.keep();

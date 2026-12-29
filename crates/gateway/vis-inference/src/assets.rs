@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 use vis_contract::{
+    env::Var,
     nullable::Nullable,
     voice::{SpeechModelState, SpeechModelStatus},
 };
@@ -23,7 +24,7 @@ pub(crate) struct Assets {
 
 impl Assets {
     pub(crate) fn new(home: &Path) -> Self {
-        Self::at(env_path("VIS_SPEECH_MODELS_DIR").unwrap_or_else(|| home.join("models")))
+        Self::at(env_path(Var::SpeechModelsDir).unwrap_or_else(|| home.join("models")))
     }
 
     pub(crate) fn at(root: PathBuf) -> Self {
@@ -303,9 +304,9 @@ pub(crate) fn install(
     let scratch = Scratch(parent.join(format!(".vis-model-{}", nonce()?)));
     fs::create_dir(&scratch.0)?;
     let files = scratch.0.join("files");
-    let token = ["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"]
+    let token = [Var::HfToken, Var::HuggingFaceHubToken]
         .into_iter()
-        .filter_map(|name| std::env::var(name).ok())
+        .filter_map(Var::text)
         .find(|token| bearer_token(token));
     let (gated, open): (Vec<_>, Vec<_>) = asset
         .sources

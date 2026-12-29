@@ -104,7 +104,8 @@ impl Health {
         {
             match provider {
                 Provider::Apple { topic, .. } => {
-                    let named = super::var(env, "APNS_DEFAULT_ENV").unwrap_or_default();
+                    let named =
+                        super::var(env, super::Var::RelayApnsDefaultEnv).unwrap_or_default();
                     health.apns = Apple {
                         is_available: true,
                         topic: Some(topic),

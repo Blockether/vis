@@ -1,7 +1,7 @@
 //! Run the type checker of the project next to Ruff.
 
 use std::path::{Path, PathBuf};
-use vis_lang::fs::PathExt as _;
+use vis_lang::{Var, fs::PathExt as _};
 
 use serde::{Deserialize, Deserializer};
 use vis_extension::{CallContext, Error};
@@ -22,6 +22,18 @@ const THREADS_FROM: usize = 40;
 
 /// The exit code of Pyright for a command line it does not know.
 const PYRIGHT_BAD_OPTION: i32 = 4;
+
+/// Settings of the package that starts Pyright: the Node of the person, its own release, no notes.
+const LAUNCHER: [&str; 3] = [
+    "PYRIGHT_PYTHON_GLOBAL_NODE",
+    "PYRIGHT_PYTHON_USE_BUNDLED_PYRIGHT",
+    "PYRIGHT_PYTHON_IGNORE_WARNINGS",
+];
+/// Settings that would pick another release.
+const OTHER_RELEASE: [&str; 2] = [
+    "PYRIGHT_PYTHON_FORCE_VERSION",
+    "PYRIGHT_PYTHON_PYLANCE_VERSION",
+];
 
 /// What `pyright --outputjson` prints.
 #[derive(Deserialize)]
@@ -355,17 +367,18 @@ async fn start(
     root: &Path,
     argv: Vec<String>,
 ) -> Result<vis_lang::ToolRun, Error> {
-    Ok(vis_lang::run(cx, argv)
+    let mut run = vis_lang::run(cx, argv)
         .cwd(root)
-        .env("RAYON_NUM_THREADS", "2")
-        .env("NO_COLOR", "1")
-        .env("PYRIGHT_PYTHON_GLOBAL_NODE", "1")
-        .env("PYRIGHT_PYTHON_USE_BUNDLED_PYRIGHT", "1")
-        .env("PYRIGHT_PYTHON_IGNORE_WARNINGS", "1")
-        .env("npm_config_offline", "true")
-        .env_remove("PYRIGHT_PYTHON_FORCE_VERSION")
-        .env_remove("PYRIGHT_PYTHON_PYLANCE_VERSION")
-        .await?)
+        .env(Var::RayonNumThreads, "2")
+        .env(Var::NoColor, "1")
+        .env(Var::NpmOffline, "true");
+    for name in LAUNCHER {
+        run = run.env(name, "1");
+    }
+    for name in OTHER_RELEASE {
+        run = run.env_remove(name);
+    }
+    Ok(run.await?)
 }
 
 /// The findings of Ruff for a text in memory.

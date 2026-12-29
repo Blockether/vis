@@ -3,7 +3,6 @@
 use crate::{
     install::{self, Choice, Staging},
     paths,
-    paths::Var,
     track::{self, Stamp, Track},
     ui::{Ctx, fail, fail1},
 };
@@ -14,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+use vis_contract::env::Var;
 
 const GATEWAY_REPO: &str = "https://github.com/Blockether/vis.git";
 const BRANCH: &str = "main";
@@ -99,10 +99,10 @@ pub(crate) fn checkout(ctx: &Ctx, url: &str, dir: &Path) -> io::Result<String> {
 
 /// A dev build trades size for build time: no LTO, parallel codegen, incremental.
 /// Releases keep the size profile of `Cargo.toml`.
-const FAST_RELEASE: [(&str, &str); 3] = [
-    ("CARGO_PROFILE_RELEASE_LTO", "off"),
-    ("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16"),
-    ("CARGO_PROFILE_RELEASE_INCREMENTAL", "true"),
+const FAST_RELEASE: [(Var, &str); 3] = [
+    (Var::CargoReleaseLto, "off"),
+    (Var::CargoReleaseCodegenUnits, "16"),
+    (Var::CargoReleaseIncremental, "true"),
 ];
 
 fn cargo_command(dir: &Path, args: &[&str], jobs: Option<String>) -> Command {
@@ -116,7 +116,7 @@ fn cargo_command(dir: &Path, args: &[&str], jobs: Option<String>) -> Command {
     if let Some(jobs) = jobs {
         command.arg("-j").arg(jobs);
     }
-    command.env("CARGO_TARGET_DIR", dir.join("target"));
+    command.env(Var::CargoTargetDir, dir.join("target"));
     command.envs(FAST_RELEASE);
     command
 }
@@ -448,7 +448,7 @@ fn render_manual(ctx: &Ctx, source: &Path, bundle: &Path) {
         .arg(&staged)
         .arg("--packages")
         .arg(bundle.join("runtimes"))
-        .env("CARGO_TARGET_DIR", source.join("target"));
+        .env(Var::CargoTargetDir, source.join("target"));
     let done = run(ctx, &mut command, "the manual").and_then(|()| {
         let _ = fs::remove_dir_all(bundle.join("vis-docs"));
         fs::rename(&staged, bundle.join("vis-docs"))

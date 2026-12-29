@@ -16,7 +16,7 @@ use std::{
 
 use vis_extension::services::Shell;
 use vis_extension::{CallContext, Error, Result};
-use vis_lang::run;
+use vis_lang::{Var, env, run};
 
 use crate::wire::split_command;
 
@@ -121,7 +121,7 @@ pub async fn boot(cx: &CallContext) -> Result<PathBuf> {
         .host_call::<BTreeMap<String, String>>("hook-env", serde_json::Value::Null)
         .await
     {
-        Ok(env) => env.get("VIS_SESSION_TMPDIR").map(PathBuf::from),
+        Ok(env) => env.get(Var::SessionTmpDir.name()).map(PathBuf::from),
         Err(_) => None,
     };
     let scratch = match scratch {
@@ -138,8 +138,7 @@ pub async fn boot(cx: &CallContext) -> Result<PathBuf> {
 /// What to run for `root`, in the jail, with the assets and classpath written.
 pub async fn launch(cx: &CallContext, boot: &Path, root: &Path) -> Result<Launch> {
     let env = environment(boot);
-    if let Some(configured) = vis_lang::fs::var("VIS_LANG_CLOJURE_COMMAND")
-        .ok()
+    if let Some(configured) = env::text(Var::ClojureCommand)
         .map(|text| split_command(&text))
         .filter(|words| !words.is_empty())
     {
@@ -175,7 +174,7 @@ fn java_launch(
     let separator = if cfg!(windows) { ';' } else { ':' };
     let classpath = format!("{}{separator}{classpath}", source.display());
     let java = java_command();
-    env.insert("JAVA_CMD".into(), Some(java.clone()));
+    env.insert(Var::JavaCmd.into(), Some(java.clone()));
     let reader = asset(READER)?;
     let preamble = write_assets(boot)?;
     if cfg!(windows) {
@@ -275,13 +274,14 @@ fn java_flags(boot: &Path) -> Vec<String> {
         format!("-Djava.io.tmpdir={}", boot.join("tmp").to_string_lossy()),
         format!("-Duser.home={}", boot.to_string_lossy()),
     ];
-    let url = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"]
-        .iter()
-        .find_map(|name| {
-            vis_lang::fs::var(name)
-                .ok()
-                .filter(|value| !value.trim().is_empty())
-        });
+    let url = [
+        Var::LowerHttpsProxy,
+        Var::HttpsProxy,
+        Var::LowerHttpProxy,
+        Var::HttpProxy,
+    ]
+    .into_iter()
+    .find_map(env::text);
     if let Some(url) = url {
         let authority = url
             .rsplit("://")
@@ -319,52 +319,44 @@ fn java_flags(boot: &Path) -> Vec<String> {
     args
 }
 
-/// A variable that holds more than blanks.
-fn configured(name: &str) -> Option<String> {
-    vis_lang::fs::var(name)
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-}
-
 /// The folder of the person's own `deps.edn`.
 pub fn clojure_config() -> PathBuf {
-    configured("CLJ_CONFIG")
-        .map(PathBuf::from)
-        .or_else(|| configured("XDG_CONFIG_HOME").map(|dir| Path::new(&dir).join("clojure")))
+    env::path(Var::CljConfig)
+        .or_else(|| env::path(Var::XdgConfigHome).map(|dir| dir.join("clojure")))
         .unwrap_or_else(|| home().join(".clojure"))
 }
 
 /// The folder of the person's own `profiles.clj`.
 pub fn lein_home() -> PathBuf {
-    configured("LEIN_HOME").map_or_else(|| home().join(".lein"), PathBuf::from)
+    env::path(Var::LeinHome).unwrap_or_else(|| home().join(".lein"))
 }
 
 /// The variables the JVM and the Clojure CLI need inside the jail.
 fn environment(boot: &Path) -> BTreeMap<String, Option<String>> {
     let home = home();
     let at = |path: &str| home.join(path).to_string_lossy().into_owned();
-    let repository = configured("MAVEN_LOCAL_REPO").unwrap_or_else(|| at(".m2/repository"));
-    let gitlibs = configured("GITLIBS").unwrap_or_else(|| at(".gitlibs"));
+    let repository = env::text(Var::MavenLocalRepo).unwrap_or_else(|| at(".m2/repository"));
+    let gitlibs = env::text(Var::GitLibs).unwrap_or_else(|| at(".gitlibs"));
     let clojure = clojure_config().to_string_lossy().into_owned();
     let tmp = boot.join("tmp").to_string_lossy().into_owned();
     BTreeMap::from([
-        ("CLJ_CONFIG".to_owned(), Some(clojure)),
+        (Var::CljConfig.into(), Some(clojure)),
         (
-            "CLJ_CACHE".to_owned(),
+            Var::CljCache.into(),
             Some(boot.join("cpcache").to_string_lossy().into_owned()),
         ),
-        ("GITLIBS".to_owned(), Some(gitlibs)),
-        ("VIS_LANG_CLOJURE_MAVEN_REPO".to_owned(), Some(repository)),
+        (Var::GitLibs.into(), Some(gitlibs)),
+        (Var::ClojureMavenRepo.into(), Some(repository)),
         (
-            "VIS_LANG_CLOJURE_IDLE_MINUTES".to_owned(),
+            Var::ClojureIdleMinutes.into(),
             Some(IDLE_MINUTES.to_string()),
         ),
         (
-            "VIS_CLJ_REPL_IDLE_MS".to_owned(),
+            Var::ClojureReplIdleMs.into(),
             Some((IDLE_MINUTES * 60_000).to_string()),
         ),
-        ("VIS_SESSION_TMPDIR".to_owned(), Some(tmp.clone())),
-        ("TMPDIR".to_owned(), Some(tmp)),
+        (Var::SessionTmpDir.into(), Some(tmp.clone())),
+        (Var::TmpDir.into(), Some(tmp)),
     ])
 }
 
@@ -411,7 +403,7 @@ async fn classpath(cx: &CallContext, boot: &Path) -> Result<String> {
         return Ok(saved);
     }
     let repo = environment(boot)
-        .remove("VIS_LANG_CLOJURE_MAVEN_REPO")
+        .remove(Var::ClojureMavenRepo.name())
         .flatten()
         .unwrap_or_default();
     let coordinate = DEPS.replace(
@@ -466,17 +458,11 @@ async fn classpath(cx: &CallContext, boot: &Path) -> Result<String> {
 
 /// The JDK the person installed, by `JAVA_CMD`, `JAVA_HOME`, or `PATH`.
 fn java_command() -> String {
-    if let Some(named) = vis_lang::fs::var("JAVA_CMD")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-    {
+    if let Some(named) = env::text(Var::JavaCmd) {
         return named;
     }
-    let home = vis_lang::fs::var("JAVA_HOME")
-        .ok()
-        .filter(|value| !value.trim().is_empty());
-    if let Some(home) = home {
-        let java = Path::new(&home).join("bin").join("java");
+    if let Some(home) = env::path(Var::JavaHome) {
+        let java = home.join("bin").join("java");
         if vis_lang::fs::is_file(&java) {
             return java.to_string_lossy().into_owned();
         }
@@ -532,10 +518,7 @@ fn asset(name: &str) -> Result<String> {
 
 /// The person's home directory.
 pub fn home() -> PathBuf {
-    vis_lang::fs::var_os("HOME")
-        .or_else(|| vis_lang::fs::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_default()
+    env::home().unwrap_or_default()
 }
 
 fn io_fault(error: &io::Error) -> Error {

@@ -7,6 +7,7 @@ use crate::{
 use serde::Serialize;
 use serde_json::{Map, Value};
 use vis_contract::{
+    env::Var,
     open::fields_of,
     provider::{
         Billing, PresetApiStyle, ProviderAuthKind, ProviderPreset, ProviderPresets, RouterAuthKind,
@@ -259,7 +260,7 @@ pub struct Preset {
     pub base_url: &'static str,
     pub style: ApiStyle,
     pub auth: AuthKind,
-    pub env: &'static [&'static str],
+    pub env: &'static [Var],
     pub defaults: &'static [&'static str],
     pub catalog: CatalogSource,
     pub responses_path: Option<&'static str>,
@@ -288,7 +289,7 @@ const fn api(
     label: &'static str,
     base_url: &'static str,
     style: ApiStyle,
-    env: &'static [&'static str],
+    env: &'static [Var],
     defaults: &'static [&'static str],
 ) -> Preset {
     Preset {
@@ -314,7 +315,7 @@ pub const PRESETS: &[Preset] = &[
         base_url: "https://api.openai.com/v1",
         style: ApiStyle::Chat,
         auth: AuthKind::ApiKey,
-        env: &["OPENAI_API_KEY"],
+        env: &[Var::OpenaiApiKey],
         defaults: &[
             "gpt-6.3-astra",
             "gpt-6.2-astra",
@@ -332,7 +333,7 @@ pub const PRESETS: &[Preset] = &[
         base_url: "https://api.anthropic.com/v1",
         style: ApiStyle::Messages,
         auth: AuthKind::ApiKey,
-        env: &["ANTHROPIC_API_KEY"],
+        env: &[Var::AnthropicApiKey],
         defaults: CLAUDE_MODELS,
         catalog: CatalogSource::ModelsDev("anthropic"),
         responses_path: None,
@@ -371,7 +372,7 @@ pub const PRESETS: &[Preset] = &[
         base_url: "https://api.individual.githubcopilot.com/v1",
         style: ApiStyle::Messages,
         auth: AuthKind::OAuth,
-        env: &["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"],
+        env: &[Var::CopilotGithubToken, Var::GhToken, Var::GithubToken],
         defaults: &[
             "claude-opus-5.5",
             "claude-sonnet-5.5",
@@ -393,7 +394,7 @@ pub const PRESETS: &[Preset] = &[
         base_url: "https://api.z.ai/api/anthropic/v1",
         style: ApiStyle::Messages,
         auth: AuthKind::ApiKey,
-        env: &["ZAI_API_KEY"],
+        env: &[Var::ZaiApiKey],
         defaults: &[
             "glm-5.3-flash",
             "glm-5.3",
@@ -412,7 +413,7 @@ pub const PRESETS: &[Preset] = &[
         base_url: "https://api.z.ai/api/anthropic/v1",
         style: ApiStyle::Messages,
         auth: AuthKind::ApiKey,
-        env: &["ZAI_CODING_API_KEY"],
+        env: &[Var::ZaiCodingApiKey],
         defaults: &[
             "glm-5.3-flash",
             "glm-5.4",
@@ -432,7 +433,7 @@ pub const PRESETS: &[Preset] = &[
         base_url: "https://coding-intl.dashscope.aliyuncs.com/v1",
         style: ApiStyle::Chat,
         auth: AuthKind::ApiKey,
-        env: &["ALIBABA_CODING_PLAN_API_KEY"],
+        env: &[Var::AlibabaCodingPlanApiKey],
         defaults: &[
             "qwen3.7-max",
             "qwen3.7-plus",
@@ -451,7 +452,7 @@ pub const PRESETS: &[Preset] = &[
         base_url: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
         style: ApiStyle::Chat,
         auth: AuthKind::ApiKey,
-        env: &["ALIBABA_TOKEN_PLAN_API_KEY"],
+        env: &[Var::AlibabaTokenPlanApiKey],
         defaults: &[
             "qwen3.8-max",
             "qwen3.7-max",
@@ -471,7 +472,7 @@ pub const PRESETS: &[Preset] = &[
         base_url: "https://openrouter.ai/api/v1",
         style: ApiStyle::Chat,
         auth: AuthKind::ApiKey,
-        env: &["OPENROUTER_API_KEY"],
+        env: &[Var::OpenrouterApiKey],
         defaults: &[
             "z-ai/glm-5.3",
             "deepseek/deepseek-v4-pro",
@@ -533,7 +534,7 @@ pub const PRESETS: &[Preset] = &[
         base_url: "https://api.mistral.ai/v1",
         style: ApiStyle::Chat,
         auth: AuthKind::ApiKey,
-        env: &["MISTRAL_API_KEY"],
+        env: &[Var::MistralApiKey],
         defaults: &[
             "mistral-large-latest",
             "mistral-medium-latest",
@@ -551,7 +552,7 @@ pub const PRESETS: &[Preset] = &[
         base_url: "https://opencode.ai/zen/go/v1",
         style: ApiStyle::Chat,
         auth: AuthKind::ApiKey,
-        env: &["OPENCODE_API_KEY"],
+        env: &[Var::OpencodeApiKey],
         defaults: &[
             "kimi-k3",
             "kimi-k2.7-code",
@@ -589,7 +590,7 @@ pub const PRESETS: &[Preset] = &[
         "DeepSeek",
         "https://api.deepseek.com",
         ApiStyle::Chat,
-        &["DEEPSEEK_API_KEY"],
+        &[Var::DeepseekApiKey],
         &["deepseek-v4-pro", "deepseek-flash"],
     ),
     api(
@@ -597,7 +598,7 @@ pub const PRESETS: &[Preset] = &[
         "MiniMax",
         "https://api.minimax.io/anthropic/v1",
         ApiStyle::Messages,
-        &["MINIMAX_API_KEY"],
+        &[Var::MinimaxApiKey],
         &["MiniMax-M4", "MiniMax-M3.1-Flash"],
     ),
     api(
@@ -605,7 +606,7 @@ pub const PRESETS: &[Preset] = &[
         "Moonshot AI",
         "https://api.moonshot.ai/v1",
         ApiStyle::Chat,
-        &["MOONSHOT_API_KEY"],
+        &[Var::MoonshotApiKey],
         &["kimi-k3.1-pro", "kimi-k3"],
     ),
     api(
@@ -613,7 +614,7 @@ pub const PRESETS: &[Preset] = &[
         "Kimi Code",
         "https://api.kimi.ai/coding/v1",
         ApiStyle::Chat,
-        &["KIMI_API_KEY"],
+        &[Var::KimiApiKey],
         &["kimi-for-coding", "k3.1-pro"],
     ),
     api(
@@ -621,7 +622,7 @@ pub const PRESETS: &[Preset] = &[
         "xAI",
         "https://api.x.ai/v1",
         ApiStyle::Chat,
-        &["XAI_API_KEY"],
+        &[Var::XaiApiKey],
         &["grok-4.7", "grok-4.6"],
     ),
     api(
@@ -629,7 +630,7 @@ pub const PRESETS: &[Preset] = &[
         "OpenCode Zen",
         "https://opencode.ai/inference/openai/v1",
         ApiStyle::Chat,
-        &["OPENCODE_ZEN_API_KEY"],
+        &[Var::OpencodeZenApiKey],
         &["deepseek-v4-pro", "qwen3.8-max"],
     ),
     api(
@@ -637,7 +638,7 @@ pub const PRESETS: &[Preset] = &[
         "MiniMax Coding Plan",
         "https://api.minimax.io/anthropic/v1",
         ApiStyle::Messages,
-        &["MINIMAX_CODING_PLAN_API_KEY"],
+        &[Var::MinimaxCodingPlanApiKey],
         &["MiniMax-M4", "MiniMax-M3.1-Flash"],
     ),
     api(
@@ -645,7 +646,7 @@ pub const PRESETS: &[Preset] = &[
         "Xiaomi MiMo",
         "https://api.xiaomimimo.com/v1",
         ApiStyle::Chat,
-        &["XIAOMI_API_KEY"],
+        &[Var::XiaomiApiKey],
         &["mimo-v2.6-pro", "mimo-v2.6-flash"],
     ),
     api(
@@ -653,7 +654,7 @@ pub const PRESETS: &[Preset] = &[
         "Alibaba Cloud (Qwen)",
         "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
         ApiStyle::Chat,
-        &["DASHSCOPE_API_KEY"],
+        &[Var::DashscopeApiKey],
         &["qwen4-max", "qwen4-35b-a3b"],
     ),
     api(
@@ -661,7 +662,7 @@ pub const PRESETS: &[Preset] = &[
         "Groq",
         "https://api.groq.com/openai/v1",
         ApiStyle::Chat,
-        &["GROQ_API_KEY"],
+        &[Var::GroqApiKey],
         &["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
     ),
     api(
@@ -669,7 +670,7 @@ pub const PRESETS: &[Preset] = &[
         "Cerebras",
         "https://api.cerebras.ai/v1",
         ApiStyle::Chat,
-        &["CEREBRAS_API_KEY"],
+        &[Var::CerebrasApiKey],
         &["gpt-oss-120b", "qwen-3.8-27b"],
     ),
     api(
@@ -677,7 +678,7 @@ pub const PRESETS: &[Preset] = &[
         "Fireworks AI",
         "https://api.fireworks.ai/inference/v1",
         ApiStyle::Chat,
-        &["FIREWORKS_API_KEY"],
+        &[Var::FireworksApiKey],
         &[
             "accounts/fireworks/models/kimi-k3p1-pro",
             "accounts/fireworks/models/kimi-k3",
@@ -688,7 +689,7 @@ pub const PRESETS: &[Preset] = &[
         "Together AI",
         "https://api.together.xyz/v1",
         ApiStyle::Chat,
-        &["TOGETHER_API_KEY"],
+        &[Var::TogetherApiKey],
         &["moonshotai/Kimi-K3.1-Pro", "moonshotai/Kimi-K3"],
     ),
     api(
@@ -696,7 +697,7 @@ pub const PRESETS: &[Preset] = &[
         "SambaNova",
         "https://api.sambanova.ai/v1",
         ApiStyle::Chat,
-        &["SAMBANOVA_API_KEY"],
+        &[Var::SambanovaApiKey],
         &["GLM-5.3", "gpt-oss-120b"],
     ),
     api(
@@ -704,7 +705,7 @@ pub const PRESETS: &[Preset] = &[
         "Vercel AI Gateway",
         "https://ai-gateway.vercel.sh/v1",
         ApiStyle::Chat,
-        &["AI_GATEWAY_API_KEY"],
+        &[Var::AiGatewayApiKey],
         &["moonshotai/kimi-k3.1-pro", "moonshotai/kimi-k3"],
     ),
     api(
@@ -712,7 +713,7 @@ pub const PRESETS: &[Preset] = &[
         "Hugging Face Inference Providers",
         "https://router.huggingface.co/v1",
         ApiStyle::Chat,
-        &["HF_TOKEN"],
+        &[Var::HfToken],
         &["deepseek-ai/DeepSeek-V4-Pro", "openai/gpt-oss-120b"],
     ),
     api(
@@ -720,7 +721,7 @@ pub const PRESETS: &[Preset] = &[
         "NVIDIA NIM",
         "https://integrate.api.nvidia.com/v1",
         ApiStyle::Chat,
-        &["NVIDIA_API_KEY"],
+        &[Var::NvidiaApiKey],
         &["moonshotai/kimi-k3.1-pro", "qwen/qwen4-35b-a3b"],
     ),
     api(
@@ -736,7 +737,7 @@ pub const PRESETS: &[Preset] = &[
         "Cohere",
         "https://api.cohere.ai/compatibility/v1",
         ApiStyle::Chat,
-        &["COHERE_API_KEY"],
+        &[Var::CohereApiKey],
         &["command-a-plus-05-2026", "command-a-03-2025"],
     ),
     api(
@@ -744,7 +745,7 @@ pub const PRESETS: &[Preset] = &[
         "DeepInfra",
         "https://api.deepinfra.com/v1/openai",
         ApiStyle::Chat,
-        &["DEEPINFRA_API_KEY"],
+        &[Var::DeepinfraApiKey],
         &["deepseek-ai/DeepSeek-V4-Pro", "openai/gpt-oss-120b"],
     ),
     api(
@@ -752,7 +753,7 @@ pub const PRESETS: &[Preset] = &[
         "SiliconFlow",
         "https://api.siliconflow.com/v1",
         ApiStyle::Chat,
-        &["SILICONFLOW_API_KEY"],
+        &[Var::SiliconflowApiKey],
         &["zai-org/GLM-5.3", "deepseek-ai/DeepSeek-V4-Pro-0813"],
     ),
     Preset {
@@ -762,7 +763,7 @@ pub const PRESETS: &[Preset] = &[
             "Perplexity Agent",
             "https://api.perplexity.ai/v1",
             ApiStyle::Responses,
-            &["PERPLEXITY_API_KEY"],
+            &[Var::PerplexityApiKey],
             &["xai/grok-4.7", "anthropic/claude-sonnet-5-5"],
         )
     },

@@ -10,7 +10,10 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use vis_contract::decisions::{DecisionAnswer, DecisionModelResidency};
+use vis_contract::{
+    decisions::{DecisionAnswer, DecisionModelResidency},
+    env::Var,
+};
 use vis_gateway_core::ports::{DecisionRefusal, LocalDecision, Precision, Residency};
 
 enum Runner {
@@ -53,8 +56,7 @@ impl fmt::Debug for Store {
 impl Store {
     pub(crate) fn new(home: &Path) -> Self {
         Self {
-            root: env_path("VIS_DECISION_MODELS_DIR")
-                .unwrap_or_else(|| home.join("models/decisions")),
+            root: env_path(Var::DecisionModelsDir).unwrap_or_else(|| home.join("models/decisions")),
             resident: Mutex::default(),
             state: Mutex::default(),
         }

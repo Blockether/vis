@@ -1,7 +1,7 @@
 //! `vis-agent uninstall`: stop Vis, then remove what the installer made.
 use crate::{
     completions, desktop, install, pathenv,
-    paths::{self, Var, user_home},
+    paths::{self, user_home},
     state::{self, PathEntry, Record},
     ui::{Ctx, fail, fail1},
 };
@@ -12,6 +12,7 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
+use vis_contract::env::Var;
 use vis_tools::worker::host::exit;
 
 const DESKTOP_IDS: [&str; 2] = [
@@ -65,9 +66,9 @@ fn desktop_data(ctx: &Ctx) -> Vec<PathBuf> {
             library
                 .join("Saved Application State")
                 .join(format!("{id}.savedState")),
-            xdg(Var::DataHome, ".local/share").join(id),
-            xdg(Var::ConfigHome, ".config").join(id),
-            xdg(Var::CacheHome, ".cache").join(id),
+            xdg(Var::XdgDataHome, ".local/share").join(id),
+            xdg(Var::XdgConfigHome, ".config").join(id),
+            xdg(Var::XdgCacheHome, ".cache").join(id),
         ]);
     }
     out
@@ -188,7 +189,7 @@ fn stop_gateway(ctx: &Ctx) -> bool {
     }
     let Ok(output) = Command::new(&engine)
         .args(["gateway", "stop"])
-        .env(Var::VisHome.name(), &ctx.layout.home)
+        .env(Var::VisHome, &ctx.layout.home)
         .stdin(Stdio::null())
         .output()
     else {
