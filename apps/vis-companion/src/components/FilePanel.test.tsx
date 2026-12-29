@@ -321,9 +321,11 @@ describe("FilePanel", () => {
       expect(close).not.toHaveClass("mouse:opacity-0");
       expect(close.previousElementSibling).not.toHaveClass("mouse:opacity-0");
     }
-    // User report: the cross of the open file looked like the rest of the bar.
+    // The active close icon uses the label ink until hovered.
     expect(open.parentElement).not.toHaveClass("bg-accent-surface");
-    expect(screen.getByRole("button", { name: "Close app.ts" }).querySelector("svg")).toHaveClass("bg-accent-foreground", "text-accent");
+    const active = screen.getByRole("button", { name: "Close app.ts" });
+    expect(active.querySelector("svg")).not.toHaveClass("bg-accent-foreground");
+    expect(active).toHaveClass("text-accent-foreground", "hover:[&_svg]:bg-accent-foreground", "hover:[&_svg]:text-accent");
     expect(screen.getByRole("tab", { name: "NOTES.md" }).parentElement).not.toHaveClass("bg-accent-surface");
     const inactive = screen.getByRole("button", { name: "Close NOTES.md" });
     expect(inactive.querySelector("svg")).not.toHaveClass("bg-accent");
