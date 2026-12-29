@@ -95,6 +95,7 @@ describe('written artifacts', () => {
     expect(attachmentIsDoc({ filename: 'episode.vtt', media_type: 'text/vtt' } as IterationAttachment)).toBe(true);
     expect(docKindLabel('text/vtt', 'episode.vtt')).toBe('VTT');
     expect(docKindLabel('application/x-subrip', 'episode.srt')).toBe('SRT');
+    expect(docKindLabel('application/zip', 'runs.zip')).toBe('ZIP');
   });
 });
 

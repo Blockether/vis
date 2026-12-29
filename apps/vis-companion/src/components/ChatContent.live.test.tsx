@@ -266,7 +266,7 @@ it.each(['live', 'settled'] as const)(
     expect(mounted.getByRole('button', { name: 'Open run Beta Native' })).toBeVisible();
     expect(mounted.queryByRole('button', { name: 'Open run ci-run-101' })).toBeNull();
     expect(mounted.queryByRole('button', { name: 'Open run ci-run-102' })).toBeNull();
-    expect(mounted.getByText('summary.zip')).toBeVisible();
+    expect(mounted.getByRole('button', { name: 'summary.zip' })).toBeInTheDocument();
   },
 );
 

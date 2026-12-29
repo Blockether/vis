@@ -28,7 +28,6 @@ import { markAnsiHighlights } from '../lib/highlight-marks';
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { useClock } from '../lib/clock';
 import { ChunkHoldContext, useHoldChunk } from '../lib/chunk-hold';
-import { ArtifactLinkContext } from '../lib/artifact-links';
 import { councilRequestContent, councilSender } from '../lib/council-request';
 import { Tabs } from './ui/tabs';
 import { DocPreview, DocStack } from './DocArtifact';
@@ -1531,7 +1530,6 @@ export const AttachmentRail = memo(function AttachmentRail({
   openApps?: AppFile[];
 }) {
   const [open, setOpen] = useState(false);
-  const artifactLinks = useContext(ArtifactLinkContext);
   // Keep each page small. Fetch playable artifacts only near the viewport,
   // so hidden media cannot delay a session switch on a slow connection.
   const [pages, setPages] = useState(1);
@@ -1614,6 +1612,7 @@ export const AttachmentRail = memo(function AttachmentRail({
       (entry) =>
         !attachmentIsPlayable(entry) &&
         !attachmentIsDoc(entry) &&
+        !isLinkedFile(entry) &&
         !attachmentIsLive(entry) &&
         !attachmentIsApp(entry) &&
         !attachmentIsMcpApp(entry),
@@ -1728,7 +1727,6 @@ export const AttachmentRail = memo(function AttachmentRail({
             <ul className="grid min-w-0 gap-(--layout-hairline) pl-(--layout-lg)">
               {files.map((file) => {
                 const iterationId = file.attachment.iteration_id;
-                const attachmentId = file.attachment.attachment_id;
                 const label = [
                   file.count > 1 ? `${file.name} ×${file.count}` : file.name,
                   file.media,
@@ -1736,26 +1734,12 @@ export const AttachmentRail = memo(function AttachmentRail({
                 ]
                   .filter(Boolean)
                   .join(' · ');
-                // A ZIP archive opens in the artifact sheet, which lists its files.
-                const opensArchive =
-                  artifactLinks && attachmentId && isZipMedia(file.attachment.media_type, file.name);
                 return (
                   <li
                     key={file.key}
                     className="flex min-w-0 items-center gap-(--layout-gap) face-app type-trace-badge text-footer-muted"
                   >
-                    {opensArchive ? (
-                      <Button
-                        variant="link-token"
-                        aria-label={`Open ${file.name}`}
-                        className="flex-1"
-                        onClick={() => artifactLinks.open(attachmentId)}
-                      >
-                        {label}
-                      </Button>
-                    ) : (
-                      <span className="min-w-0 flex-1 truncate">{label}</span>
-                    )}
+                    <span className="min-w-0 flex-1 truncate">{label}</span>
                     {iterationId ? (
                       <MediaShareButton
                         name={file.name}

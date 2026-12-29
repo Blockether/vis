@@ -172,6 +172,7 @@ export function isMarkupMedia(mime: string | undefined): boolean {
 /** The chip beside the name: what KIND of document this is. */
 export function docKindLabel(mime: string | undefined, filename?: string): string {
   if (isPdfMedia(mime)) return 'PDF';
+  if (isZipMedia(mime, filename)) return 'ZIP';
   if (isTableMedia(mime, filename))
     return extensionOf(filename) === 'tsv' || baseMedia(mime) === 'text/tab-separated-values'
       ? 'TSV'

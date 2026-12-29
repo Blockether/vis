@@ -1476,13 +1476,15 @@ describe('the attachment rail', () => {
   // Shares a recording and saves a recorded archive from the session, not only from Artifacts.
   it('shares a produced recording and downloads a recorded archive from the session', async () => {
     const attachmentBlob = vi.fn(async () => new Blob(['bytes']));
+    const attachmentUrl = vi.fn(async () => 'blob:bundle');
     const share = vi.fn(async (_data: ShareData) => undefined);
     Object.defineProperty(navigator, 'share', { value: share, configurable: true });
     const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:bundle');
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, blob: async () => new Blob(['bytes'], { type: 'application/zip' }) })));
     const view = render(
       <AttachmentRail
-        client={{ ...client, attachmentBlob } as unknown as GatewayClient}
+        client={{ ...client, attachmentBlob, attachmentUrl, retainAttachment: () => () => {} } as unknown as GatewayClient}
         sid="s1"
         attachments={[
           iterationAttachment({ filename: 'memo.m4a', media_type: 'audio/mp4', size: 4_000, iteration_id: 'i1', index: 0 }),
@@ -1495,45 +1497,45 @@ describe('the attachment rail', () => {
       fireEvent.click(view.getByRole('button', { name: 'Share memo.m4a' }));
       expect(await view.findByText('Recording shared.')).toBeVisible();
       expect(attachmentBlob).toHaveBeenCalledWith('s1', 'i1', 0);
-      fireEvent.click(view.getByText('bundle.zip'));
-      fireEvent.click(view.getByRole('button', { name: 'Download bundle.zip' }));
-      expect(await view.findByText('Archive downloaded.')).toBeVisible();
-      expect(attachmentBlob).toHaveBeenCalledWith('s1', 'i1', 1);
+      fireEvent.click(view.getByRole('button', { name: 'bundle.zip' }));
+      const dialog = within(await view.findByRole('dialog', { name: 'bundle.zip' }));
+      fireEvent.click(await dialog.findByRole('button', { name: 'Download' }));
+      expect(await dialog.findByText('Artifact downloaded.')).toBeInTheDocument();
+      expect(attachmentUrl).toHaveBeenCalledWith('s1', 'i1', 1);
       expect((click.mock.instances[0] as HTMLAnchorElement).download).toBe('bundle.zip');
       expect(share.mock.calls.map((call) => call[0].files?.[0]?.name)).toEqual(['memo.m4a']);
     } finally {
       view.unmount();
       createUrl.mockRestore();
       click.mockRestore();
+      vi.unstubAllGlobals();
       Reflect.deleteProperty(navigator, 'share');
     }
   });
-  it('opens a recorded ZIP archive in the artifact sheet', () => {
-    const open = vi.fn();
+
+  it('links a recorded ZIP archive and keeps a file without a reader as a row', () => {
     const view = render(
-      <ArtifactLinkContext.Provider value={{ byName: new Map(), open }}>
-        <AttachmentRail
-          client={client as unknown as GatewayClient}
-          sid="s1"
-          attachments={[
-            iterationAttachment({
-              filename: 'bundle.zip',
-              media_type: 'application/zip',
-              size: 9_000,
-              iteration_id: 'i1',
-              index: 0,
-              attachment_id: 'att-zip',
-            }),
-            iterationAttachment({ filename: 'notes.bin', media_type: 'application/octet-stream', iteration_id: 'i1', index: 1, attachment_id: 'att-bin' }),
-          ]}
-        />
-      </ArtifactLinkContext.Provider>,
+      <AttachmentRail
+        client={client as unknown as GatewayClient}
+        sid="s1"
+        attachments={[
+          iterationAttachment({
+            filename: 'bundle.zip',
+            media_type: 'application/zip',
+            size: 9_000,
+            iteration_id: 'i1',
+            index: 0,
+            attachment_id: 'att-zip',
+          }),
+          iterationAttachment({ filename: 'notes.bin', media_type: 'application/octet-stream', iteration_id: 'i1', index: 1, attachment_id: 'att-bin' }),
+        ]}
+      />,
     );
 
     try {
-      fireEvent.click(view.getByText('bundle.zip'));
-      fireEvent.click(view.getByRole('button', { name: 'Open bundle.zip' }));
-      expect(open).toHaveBeenCalledExactlyOnceWith('att-zip');
+      expect(view.getByRole('button', { name: 'bundle.zip' }).closest('[data-files-line]')).toHaveTextContent('Attached: bundle.zip');
+      fireEvent.click(view.getByText('notes.bin'));
+      expect(view.getByRole('button', { name: 'Save notes.bin' })).toBeInTheDocument();
       expect(view.queryByRole('button', { name: 'Open notes.bin' })).toBeNull();
     } finally {
       view.unmount();

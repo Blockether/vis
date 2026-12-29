@@ -6,6 +6,7 @@ import type { GatewayClient } from '../lib/gateway';
 import { mentionedFiles, turnFiles } from '../lib/turn-files';
 import type { IterationAttachment } from '../lib/wire.generated';
 import { storyTrace } from '../dev/story-steps';
+import { storedZip } from '../lib/zip-harness';
 import { iterationAttachment } from '../test-wire';
 import { AssistantMessage, AttachmentRail } from './ChatContent';
 
@@ -43,7 +44,7 @@ const hover = (name: string) => {
 };
 
 beforeEach(() => { attachmentBlob.mockClear(); attachmentUrl.mockClear(); });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it.each([
   ['a link', 'The data is in [a.txt](a.txt).'],
@@ -142,4 +143,26 @@ it('reads names from links and inline code, not from a code block', () => {
   const files = turnFiles([file('a.txt', 0), file('my notes.md', 1), file('c.txt', 2)]);
   expect([...mentionedFiles(files, '```\n`a.txt`\n```\n[n](<my notes.md>) [m](my%20notes.md) ./c.txt')]).toEqual(['my notes.md']);
   expect([...mentionedFiles(files, '[c](./c.txt) and `/tmp/a.txt`')]).toEqual(['c.txt']);
+});
+
+/** Give the opened document these bytes. */
+// jsdom's Blob is not a body that Response can read.
+const serve = (body: ArrayBuffer | string) => vi.stubGlobal('fetch', vi.fn(async () => new Response(body)));
+
+it('opens a ZIP archive in the archive reader, not in a frame', async () => {
+  serve(await storedZip([{ name: 'logs/run.txt', data: new TextEncoder().encode('one line') }]).arrayBuffer());
+  answer('Read `out.zip`.', [file('out.zip', 0, { media_type: 'application/zip' })]);
+  fireEvent.click(link('out.zip'));
+  const reader = await screen.findByRole('dialog', { name: 'out.zip' });
+  expect(await within(reader).findByRole('list', { name: 'Files in out.zip' })).toHaveTextContent('run.txt');
+  expect(document.querySelector('iframe')).toBeNull();
+});
+
+it('opens a CSV file as a table, not in a frame', async () => {
+  serve('model,cost\nopus,12\nsonnet,4\n');
+  answer('Read `cost.csv`.', [file('cost.csv', 0, { media_type: 'text/csv' })]);
+  fireEvent.click(link('cost.csv'));
+  const reader = await screen.findByRole('dialog', { name: 'cost.csv' });
+  expect(await within(reader).findByRole('grid', { name: 'cost.csv' })).toHaveTextContent('sonnet');
+  expect(document.querySelector('iframe')).toBeNull();
 });

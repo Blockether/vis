@@ -7,12 +7,15 @@ import {
   attachmentBytes,
   docKindLabel,
   isCodeMedia,
+  isDocMedia,
   isMarkdownMedia,
   isMarkupMedia,
   isVisualization,
   isPdfMedia,
   isSubtitleMedia,
+  isTableMedia,
   isTextMedia,
+  isZipMedia,
 } from '../lib/artifacts';
 import { openExternalUrl } from '../lib/desktop';
 import type { IterationAttachment } from '../lib/wire.generated';
@@ -20,7 +23,9 @@ import { type DocumentChrome, MarkdownArtifact } from './MarkdownArtifact';
 import { CodeArtifact } from './CodeArtifact';
 import { PdfReader } from './PdfArtifact';
 import { Visualization, VisualizationPreview } from './Visualization';
+import { TableDocument } from './TableDocument';
 import { TextFrame } from './TextArtifact';
+import { ZipArchive } from './ZipArchive';
 import { ChevronIcon } from './icons';
 import { useFileActions } from './file-actions';
 import { Button } from '@/components/ui/button';
@@ -34,7 +39,7 @@ import { docSandbox, withDocLinkBridge, docLinkHref, docErrorText, docAgentNote 
 
 function documentHeading(name: string, mime: string, note: string, size?: string) {
   if (isVisualization(name, mime)) return { title: 'Visualization' };
-  return { title: name, subtitle: note || [docKindLabel(mime), size].filter(Boolean).join(', ') };
+  return { title: name, subtitle: note || [docKindLabel(mime, name), size].filter(Boolean).join(', ') };
 }
 
 /**
@@ -226,7 +231,27 @@ export const DocFrame = memo(function DocFrame({
   );
 });
 
-/** The artifact's own bytes: a note read by the app, anything else in a frame. */
+/** Reads the bytes of a document for a reader that works on the whole file. */
+function BlobDocument({ url, children }: { url: string; children: (blob: Blob) => ReactNode }) {
+  const [read, setRead] = useState<{ url: string; blob: Blob | null } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    readDocument(url).then(
+      (blob) => { if (alive) setRead({ url, blob }); },
+      () => { if (alive) setRead({ url, blob: null }); },
+    );
+    return () => { alive = false; };
+  }, [url]);
+  const current = read?.url === url ? read : null;
+  if (current?.blob) return children(current.blob);
+  return (
+    <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">
+      {current ? 'Cannot load this document.' : 'Loading…'}
+    </Text>
+  );
+}
+
+/** The artifact's own bytes: a file that the app reads itself, or a page in a frame. */
 function DocBody({
   name,
   mime,
@@ -249,6 +274,22 @@ function DocBody({
       </Text>
     );
   if (isVisualization(name, mime)) return <Visualization key={url} name="Visualization" source={name} url={url} fill onClose={onClose} />;
+  if (isZipMedia(mime, name)) return (
+    <div className="relative min-h-0 flex-1 overflow-y-auto px-(--layout-gutter) py-(--layout-section)">
+      <BlobDocument url={url}>{(blob) => <ZipArchive blob={blob} name={name} />}</BlobDocument>
+    </div>
+  );
+  if (isTableMedia(mime, name)) return (
+    <BlobDocument url={url}>
+      {(blob) => <TableDocument blob={blob} name={name} mediaType={mime} sizeLabel={attachmentBytes(blob.size)} />}
+    </BlobDocument>
+  );
+  // A frame shows a page only. The browser blocks the bytes of any other file there.
+  if (!isDocMedia(mime, name)) return (
+    <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">
+      The app cannot show this file. Save it to open it in another app.
+    </Text>
+  );
   // Code reads with line numbers, colours and line comments, as in the file panel.
   if (isCodeMedia(mime, name)) return <CodeArtifact source={url} name={name} chrome={({ body }) => <>{body}</>} />;
   // Markdown and plain text are read by the APP: an iframe would paint

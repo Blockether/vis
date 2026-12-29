@@ -55,7 +55,6 @@ import { ArtifactLinkContext } from '../lib/artifact-links';
 import type { GatewayClient } from '../lib/gateway';
 import { spreadsheetOpenVerb } from '../lib/artifact-open';
 import { useBackLayer } from '../lib/edge-back';
-import { DataTable } from './DataTable';
 import { parseCsv } from './table-data';
 import { DocFrame, PreviewScope } from './DocArtifact';
 import { Visualization } from './Visualization';
@@ -70,6 +69,7 @@ import { parseSubtitles } from '../lib/subtitles';
 import { readArtifactText } from './text-reader';
 import { TextFrame } from './TextArtifact';
 import { AlertIcon, DotsIcon, MicIcon, PlayIcon } from './icons';
+import { TableDocument } from './TableDocument';
 import { ZipArchive } from './ZipArchive';
 import { ReferenceAttachment } from './ReferenceAttachment';
 import { Button, LoadMore } from '@/components/ui/button';
@@ -673,45 +673,6 @@ function DetailOverlay({
   );
 }
 
-/** Read raw CSV/TSV bytes into the same table block used in the transcript. */
-function TableDetail({ blob, artifact }: { blob: Blob; artifact: SessionArtifact }) {
-  const [body, setBody] = useState<string | null>(null);
-  useEffect(() => {
-    let alive = true;
-    blob.text()
-      .then((csv) => {
-        if (!alive) return;
-        const grid = parseCsv(csv);
-        const cols = grid.reduce((widest, row) => Math.max(widest, row.length), 0);
-        const rows = Math.max(0, grid.length - 1);
-        setBody(
-          [
-            `[Table: ${artifact.name} ${rows} rows × ${cols} cols, ${artifact.sizeLabel}]`,
-            artifact.name,
-            artifact.mediaType,
-            `${cols}x${rows}`,
-            artifact.sizeLabel,
-            csv,
-          ].join('\n'),
-        );
-      })
-      .catch(() => {
-        if (alive) setBody('');
-      });
-    return () => {
-      alive = false;
-    };
-  }, [blob, artifact]);
-
-  if (!body)
-    return (
-      <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">
-        {body === null ? 'Loading…' : 'Cannot read this table.'}
-      </Text>
-    );
-  return <DataTable body={body} compact fill />;
-}
-
 function mediaDetail({ artifact, url, blob, onClose }: {
   artifact: SessionArtifact;
   url: string;
@@ -785,7 +746,7 @@ function mediaDetail({ artifact, url, blob, onClose }: {
   if (isTableMedia(artifact.mediaType, artifact.name)) {
     return (
       <DetailOverlay name={artifact.name} share={share} onClose={onClose} fill>
-        <TableDetail blob={blob} artifact={artifact} />
+        <TableDocument blob={blob} name={artifact.name} mediaType={artifact.mediaType} sizeLabel={artifact.sizeLabel} />
       </DetailOverlay>
     );
   }

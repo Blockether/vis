@@ -1,6 +1,6 @@
 import { createContext, type ReactNode } from 'react';
 
-import { attachmentIsDoc, collapseAttachmentVersions, isVisualization } from './artifacts';
+import { attachmentIsDoc, attachmentIsReference, collapseAttachmentVersions, isVisualization, isZipMedia } from './artifacts';
 import type { IterationAttachment } from './wire.generated';
 
 /** One document that a turn attached, with all its versions, newest first. */
@@ -23,7 +23,9 @@ export const TurnFilesContext = createContext<{
 
 /** A document that a link can stand for. A visualization keeps its preview in place. */
 export function isLinkedFile(entry: IterationAttachment): boolean {
-  return !!entry.iteration_id && attachmentIsDoc(entry) && !isVisualization(entry.filename, entry.media_type);
+  // The app never downloads a file that only the gateway machine keeps.
+  return !!entry.iteration_id && !attachmentIsReference(entry) && (attachmentIsDoc(entry) || isZipMedia(entry.media_type, entry.filename)) &&
+    !isVisualization(entry.filename, entry.media_type);
 }
 
 export function turnFiles(attachments: IterationAttachment[]): TurnFile[] {

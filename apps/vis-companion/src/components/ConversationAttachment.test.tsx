@@ -45,12 +45,11 @@ describe('inline file', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close report.txt' }));
   });
 
-  it('opens the supplied CSV in the same document frame as a conversation file', () => {
-    const content = 'Name,Value\nTotal,17';
-    show('report.csv', 'text/csv', content);
+  it('opens the supplied CSV as a table, not in a frame', async () => {
+    show('report.csv', 'text/csv', 'Name,Value\nTotal,17');
     fireEvent.click(screen.getByRole('button', { name: 'Open report.csv' }));
-    const frame = document.querySelector('iframe[title="report.csv"]');
-    expect(frame?.getAttribute('src')).toBe(`data:text/csv;base64,${btoa(content)}`);
+    expect(await screen.findByRole('grid', { name: 'report.csv' })).toHaveTextContent('Total');
+    expect(document.querySelector('iframe')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close report.csv' }));
   });
 
