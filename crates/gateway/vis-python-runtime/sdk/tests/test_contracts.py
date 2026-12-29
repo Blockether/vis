@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from blockether.vis import AsyncClient, Client, Session, _contracts, aio
 from blockether.vis.types import DecisionRequest
+from contract_requests import answer_errors
 from jsonschema import Draft202012Validator
 from sdk_paths import CONTRACT
 from test_client import compatible, endpoint
@@ -147,6 +148,20 @@ def test_python_contributions_use_the_shared_callback_rows():
 def test_native_preload_accepts_names_but_not_qualified_vars():
     assert _contracts.problems("native-preload", None, ["example.my-module"]) == []
     assert _contracts.problems("native-preload", None, ["example.my-module/start!"])
+
+
+def test_each_sample_answer_of_the_gateway_follows_the_contract():
+    text = (CONTRACT / "fixtures/gateway-answers.json").read_text(encoding="utf-8")
+    samples = json.loads(text)
+    found = {
+        call: errors
+        for call, answer in samples["answers"].items()
+        if (errors := answer_errors(call, answer))
+    }
+    for call, refusal in samples["errors"].items():
+        if errors := answer_errors(call, refusal["body"], is_refusal=True):
+            found[call] = errors
+    assert found == {}
 
 
 def test_gateway_routes_and_lease_policy_are_shared():

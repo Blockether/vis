@@ -90,11 +90,12 @@
         "min_client": 26,
         "min_gateway": 26,
         "version": "dev",
-        "build": "736f0a723362"
+        "build": "736f0a723362",
+        "dev": true
       },
       "sse_clients": 0,
       "running_turns": 0,
-      "host": null,
+      "host": "127.0.0.1",
       "client_releases_total": 0,
       "id": "e7ac0786668e0ff0",
       "require_token": false,
@@ -103,15 +104,15 @@
       "speech_models": {
         "models": [],
         "bytes": 0,
-        "limit_bytes": 4294967296,
-        "idle_unload_seconds": 300
+        "limit_bytes": 4294967296
       },
-      "status": "stopped",
+      "status": "running",
       "client_leases": 0,
       "client_leases_reaped_total": 0,
-      "port": null,
+      "port": 7890,
       "db": null,
-      "client_registrations_total": 0
+      "client_registrations_total": 0,
+      "keep_awake": "inactive"
     },
     "GET /v1/apps": {
       "views": []
@@ -123,7 +124,8 @@
         "min_client": 26,
         "min_gateway": 26,
         "version": "dev",
-        "build": "736f0a723362"
+        "build": "736f0a723362",
+        "dev": true
       },
       "addresses": [
         "http://100.109.18.77:7890",
@@ -491,7 +493,7 @@
             "is_available": true,
             "environment": "production",
             "topic": "com.blockether.viscompanion",
-            "key_source": "keychain",
+            "key_source": "default",
             "missing": []
           },
           "provider": "apns+fcm",
@@ -514,12 +516,15 @@
           "fcm": {
             "is_available": true,
             "project_id": "vis-play-release",
-            "source": "keychain",
+            "source": "file",
             "missing": []
           },
           "topic": "com.blockether.viscompanion"
         }
-      }
+      },
+      "session_create_client_extensions": true,
+      "session_runtime_selection": true,
+      "attachment_update_event": "turn.attachment_updated"
     },
     "GET /v1/decisions/models": {
       "models": [
@@ -576,7 +581,7 @@
           "is_available": true,
           "environment": "production",
           "topic": "com.blockether.viscompanion",
-          "key_source": "keychain",
+          "key_source": "default",
           "missing": []
         },
         "provider": "apns+fcm",
@@ -599,7 +604,7 @@
         "fcm": {
           "is_available": true,
           "project_id": "vis-play-release",
-          "source": "keychain",
+          "source": "file",
           "missing": []
         },
         "topic": "com.blockether.viscompanion"
@@ -1460,7 +1465,8 @@
         }
       ],
       "audience": "leader",
-      "tokens": 440
+      "tokens": 440,
+      "token_source": "estimate"
     },
     "GET /v1/sessions/:sid/resources": {
       "resources": []
@@ -1581,6 +1587,7 @@
           "request_kind": "user",
           "content": [
             {
+              "id": "b1",
               "type": "prose",
               "markdown": "shipped"
             }
@@ -1589,7 +1596,13 @@
           "type": "turn",
           "created_at": 1794928353539,
           "turn_id": "9a5ed41d-822e-4a75-9c00-eb958b678304",
-          "input_regular_tokens": 0
+          "input_regular_tokens": 0,
+          "revisions": [],
+          "steps": [],
+          "llm_selected": null,
+          "llm_actual": null,
+          "is_llm_fallback": false,
+          "llm_routing_trace": null
         }
       ],
       "total": 1,
@@ -1611,6 +1624,7 @@
           "request_kind": "user",
           "content": [
             {
+              "id": "b1",
               "type": "prose",
               "markdown": "shipped"
             }
@@ -1644,6 +1658,7 @@
       "request_kind": "user",
       "content": [
         {
+          "id": "b1",
           "type": "prose",
           "markdown": "shipped"
         }
@@ -2056,7 +2071,8 @@
             "tt",
             "uz"
           ],
-          "abort_bound_ms": null
+          "abort_bound_ms": null,
+          "providers": []
         },
         "tts": {
           "available": true,
@@ -2064,7 +2080,8 @@
           "sample_rate": 24000,
           "max_characters": 600,
           "concurrency": 1,
-          "abort_bound_ms": null
+          "abort_bound_ms": null,
+          "providers": []
         }
       },
       "profile": {
@@ -2134,11 +2151,12 @@
           "min_client": 26,
           "min_gateway": 26,
           "version": "dev",
-          "build": "736f0a723362"
+          "build": "736f0a723362",
+          "dev": true
         },
         "sse_clients": 0,
         "running_turns": 0,
-        "host": null,
+        "host": "127.0.0.1",
         "client_releases_total": 0,
         "id": "e7ac0786668e0ff0",
         "require_token": false,
@@ -2147,15 +2165,15 @@
         "speech_models": {
           "models": [],
           "bytes": 0,
-          "limit_bytes": 4294967296,
-          "idle_unload_seconds": 300
+          "limit_bytes": 4294967296
         },
         "status": "running",
         "client_leases": 1,
         "client_leases_reaped_total": 0,
-        "port": null,
+        "port": 7890,
         "db": null,
-        "client_registrations_total": 1
+        "client_registrations_total": 1,
+        "keep_awake": "inactive"
       },
       "extensions": {
         "stage": "idle",
@@ -2202,7 +2220,6 @@
     },
     "POST /v1/sessions/:sid/agents/run": [
       {
-        "task_id": "t7",
         "id": "a1",
         "session_id": "child-session"
       }
@@ -2395,7 +2412,8 @@
               "tt",
               "uz"
             ],
-            "abort_bound_ms": null
+            "abort_bound_ms": null,
+            "providers": []
           },
           "tts": {
             "available": true,
@@ -2403,7 +2421,8 @@
             "sample_rate": 24000,
             "max_characters": 600,
             "concurrency": 1,
-            "abort_bound_ms": null
+            "abort_bound_ms": null,
+            "providers": []
           }
         },
         "profile": {
@@ -2632,36 +2651,6 @@
       "rss_bytes": null,
       "session_id": "010eb620-d845-4811-b03c-c41a8a94b756",
       "stage": "run",
-      "started_at": 1796011137475,
-      "status": "exited",
-      "timed_out": false,
-      "timeout_ms": null,
-      "uptime_ms": 7,
-      "shell": "bash",
-      "idle_ms": 0,
-      "waiting_for_input": false
-    },
-    "GET /v1/sessions/:sid/shell/:shell-id/log": {
-      "already_running": false,
-      "attach": null,
-      "command": "printf sdk-test",
-      "cpu_ms": null,
-      "cpu_percent": null,
-      "cwd": "/tmp/vis-sdk-routes",
-      "duration_ms": null,
-      "exit": 0,
-      "finished_at": 1796011137482,
-      "id": "t1",
-      "is_eof": true,
-      "keys": null,
-      "next_offset": 8,
-      "note": null,
-      "offset": 0,
-      "out": "sdk-test",
-      "out_omitted_chars": 0,
-      "pid": 3856,
-      "rss_bytes": null,
-      "stage": "logs",
       "started_at": 1796011137475,
       "status": "exited",
       "timed_out": false,
@@ -3192,7 +3181,7 @@
       "goal": null
     },
     "GET /v1/spaces": {
-      "groups": [
+      "spaces": [
         {
           "id": "e9428c64-2fef-4f76-a4bc-7a2d893f535e",
           "owner_id": "local",
@@ -3240,15 +3229,6 @@
         }
       }
     },
-    "GET /v1/decisions/aliases/:alias": {
-      "status": 404,
-      "body": {
-        "error": {
-          "type": "unknown-model",
-          "message": "Decision alias does not exist"
-        }
-      }
-    },
     "GET /v1/decisions/models/:model-ref": {
       "status": 404,
       "body": {
@@ -3257,15 +3237,6 @@
           "message": "Select a registered decision model.",
           "is_public": true,
           "reason": "unknown-model"
-        }
-      }
-    },
-    "GET /v1/decisions/training/jobs/:job-id": {
-      "status": 404,
-      "body": {
-        "error": {
-          "type": "unknown-job",
-          "message": "Decision training job does not exist"
         }
       }
     },

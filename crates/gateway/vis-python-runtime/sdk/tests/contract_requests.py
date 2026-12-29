@@ -1,4 +1,4 @@
-"""Check a request of the SDK with the gateway contract."""
+"""Check a request of the SDK or a sample answer with the gateway contract."""
 
 import json
 import re
@@ -98,3 +98,17 @@ def request_errors(method: str, target: str, body: bytes) -> list[str]:
         value = json.loads(body) if body else None
         errors.extend(f"body {error}" for error in _errors(schema, value))
     return errors
+
+
+def answer_errors(call: str, answer: Any, *, is_refusal: bool = False) -> list[str]:
+    """Check a sample answer of `METHOD path`, or the body of a refusal."""
+    method, path = call.split(" ")
+    operations = [
+        route["operations"].get(method.lower())
+        for route in _GATEWAY["x-vis-routes"]
+        if route["path"] == path
+    ]
+    if operations in ([], [None]):
+        return [f"the contract has no route {call}"]
+    name = "error_response" if is_refusal else operations[0]["response_schema"]
+    return _errors({"$ref": name if "#" in name else f"#/$defs/{name}"}, answer)
