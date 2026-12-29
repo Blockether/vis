@@ -87,7 +87,23 @@ describe('live inputs and cards', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Start' }));
     });
     expect(onChange).toHaveBeenCalledWith('name', 'Linus');
-    expect(onSubmit).toHaveBeenCalledWith('go', { name: 'Linus', token: '' });
+    expect(onSubmit).toHaveBeenCalledWith('go', { name: 'Linus' });
+  });
+
+  // The gateway refuses each submission that has a secret, also an empty one.
+  it('sends a secret only when the person typed one', async () => {
+    const onSubmit = vi.fn();
+    render(<LiveViewPanel view={form()} onChange={vi.fn()} onSubmit={onSubmit} inDialog />);
+    const send = () => act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    });
+    const token = screen.getByLabelText('Token');
+    fireEvent.change(token, { target: { value: 'hunter2' } });
+    await send();
+    expect(onSubmit).toHaveBeenLastCalledWith('go', { name: 'Ada', token: 'hunter2' });
+    fireEvent.change(token, { target: { value: '' } });
+    await send();
+    expect(onSubmit).toHaveBeenLastCalledWith('go', { name: 'Ada' });
   });
 
   // User report 2026-11-14: a row of buttons that are tabs did not show the open tab.

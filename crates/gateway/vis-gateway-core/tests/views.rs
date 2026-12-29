@@ -480,6 +480,33 @@ fn a_validation_cannot_cross_a_form_change_close_or_adoption() {
     }
 }
 
+/// The gateway takes no secret of a live view, also no empty one. A client leaves it out.
+#[test]
+fn a_submission_without_its_untouched_secret_is_accepted() {
+    let g = setup();
+    let owner = lease(&g);
+    let (_, route) = open(
+        &g,
+        &owner,
+        &json!([
+            {"id":"name","type":"plaintext","label":"Name"},
+            {"id":"token","type":"password","label":"Token"},
+            {"id":"send","type":"button","label":"Send","action":"submit"}
+        ]),
+        &[],
+    );
+    let send = |values: Value, key: &str| {
+        let action =
+            json!({"action":"submit","node_id":"send","values":values,"idempotency_key":key});
+        call(&g, "POST", &format!("{route}/actions"), "", action, 200)
+    };
+    let refused = send(json!({"name":"Ada","token":""}), "submission-one");
+    assert_eq!(refused["is_accepted"], false);
+    assert_eq!(refused["reason"], "unsupported");
+    let accepted = send(json!({"name":"Ada"}), "submission-two");
+    assert_eq!(accepted["is_accepted"], true);
+}
+
 // Port sdk-producer-validation, including private queue filtering and late answers.
 #[test]
 fn validation_delivers_one_private_answer_to_the_waiting_submit() {

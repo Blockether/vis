@@ -1677,13 +1677,18 @@ function submitScope(nodes: readonly LiveNode[], id: string, scope = nodes): rea
   return undefined;
 }
 
-/** Every input value a submit sends. */
+/**
+ * Every input value a submit sends. An empty secret stays out: the gateway refuses the
+ * whole submission of a live view when it has a secret, also an empty one.
+ */
 function liveSubmitValues(
   nodes: readonly LiveNode[],
   typed: Record<string, HumanInputValue>,
 ): Record<string, HumanInputValue> {
   return Object.fromEntries(
-    liveInputNodes(nodes).map((node) => [node.id, liveInputValue(node, typed)]),
+    liveInputNodes(nodes)
+      .map((node) => [node.id, liveInputValue(node, typed), isLiveSecretInput(node)] as const)
+      .filter(([, value, isSecret]) => !isSecret || value !== ''),
   );
 }
 
