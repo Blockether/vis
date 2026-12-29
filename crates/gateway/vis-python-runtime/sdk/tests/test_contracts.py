@@ -532,3 +532,11 @@ def test_task_accepts_owner_ended_cancellation():
     )
     Draft202012Validator(_contracts.schema("task")).validate(task)
     assert task["cancel_reason"] == "owner_ended"
+
+
+def test_the_declaration_type_names_the_keys_of_the_contract():
+    from blockether.vis._extension_contract import ExtensionDeclaration
+
+    root = _contracts.schema("extension")
+    assert ExtensionDeclaration.__required_keys__ == set(root["required"])
+    assert set(ExtensionDeclaration.__annotations__) == set(root["properties"])

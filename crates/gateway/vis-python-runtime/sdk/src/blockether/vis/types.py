@@ -9,11 +9,8 @@ from typing import (
     TYPE_CHECKING,
     Annotated,
     Literal,
-    NotRequired,
     Protocol,
     Self,
-    TypedDict,
-    cast,
 )
 
 from blockether.vis._backend._proxy import GatewayProxy
@@ -473,74 +470,6 @@ class AttachmentFigure(Protocol):
     def savefig(self, fname: io.BytesIO, /, *, format: str) -> None: ...
 
 
-class _ContractField(TypedDict):
-    name: str
-    type: _ContractType
-    required: bool
-    has_default: bool
-    default_is_none: bool
-
-
-class _ContractType(TypedDict):
-    kind: Literal[
-        "any",
-        "null",
-        "scalar",
-        "opaque",
-        "unresolved",
-        "union",
-        "literal",
-        "generic",
-        "record",
-        "reference",
-    ]
-    name: str
-    description: NotRequired[str]
-    fields: NotRequired[list[_ContractField]]
-    arguments: NotRequired[list[_ContractType]]
-    values: NotRequired[list[str | int | bool | None]]
-    variadic: NotRequired[bool]
-    sequence_field: NotRequired[str]
-
-
-_ParameterKind = Literal[
-    "positional_only",
-    "positional_or_keyword",
-    "var_positional",
-    "keyword_only",
-    "var_keyword",
-]
-
-
-class _ContractParameter(_ContractField):
-    kind: str
-    default_source: str | None
-
-
-class _CallableContract(TypedDict):
-    version: Literal[1]
-    name: str
-    tag: str
-    description: str
-    signature: str
-    parameters: list[_ContractParameter]
-    returns: _ContractType
-
-
-class _CatalogSymbol(TypedDict):
-    marker: Literal["symbol"]
-    name: str
-    hidden: bool
-    doc: str
-    contract: _CallableContract
-
-
-class _CatalogNamespace(TypedDict):
-    marker: Literal["namespace"]
-    name: str
-    methods: list[_CatalogSymbol]
-
-
 @dataclass(frozen=True, slots=True)
 class TypeSpec:
     """An inert Python type description. References bound recursive records."""
@@ -620,7 +549,7 @@ class HelpDocument:
     text: str
 
 
-def _catalog_type(contract: _ContractType) -> TypeSpec:
+def _catalog_type(contract: _types.SymbolType) -> TypeSpec:
     return TypeSpec(
         kind=contract["kind"],
         name=contract["name"],
@@ -651,9 +580,7 @@ class Catalog:
         tools: dict[str, ToolSpec] = {}
         documents: dict[str, str] = {}
         declared: set[str] = set()
-        for spec in cast(
-            "tuple[_CatalogSymbol | _CatalogNamespace, ...]", ext._tool_specs()
-        ):
+        for spec in ext._tool_specs():
             if spec["name"] in declared:
                 raise ValueError(f"Duplicate catalog name: {spec['name']}")
             declared.add(spec["name"])
@@ -665,13 +592,13 @@ class Catalog:
                 tools[name] = ToolSpec(
                     version=contract["version"],
                     name=name,
-                    tag=cast(ToolTag, contract["tag"]),
+                    tag=contract["tag"],
                     description=contract["description"],
                     signature=contract["signature"],
                     parameters=tuple(
                         ParameterSpec(
                             name=item["name"],
-                            kind=cast("_ParameterKind", item["kind"]),
+                            kind=item["kind"],
                             type=_catalog_type(item["type"]),
                             required=item["required"],
                             has_default=item["has_default"],
@@ -798,6 +725,7 @@ Catalog.help.__vis_symbol_activity__ = _end_only_activity("Read tool reference")
 
 
 if TYPE_CHECKING:
+    from blockether.vis import _types_generated as _types
     from blockether.vis._agent import AsyncTurn, Turn
     from blockether.vis._backend._route_methods import Query
     from blockether.vis._backend._transport import (

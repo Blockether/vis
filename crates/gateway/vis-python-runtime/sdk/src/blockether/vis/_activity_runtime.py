@@ -8,23 +8,25 @@ from functools import wraps
 from typing import TYPE_CHECKING, cast
 
 from . import _binding
-from ._wire import JSONValue
 from .activity import Activity, ActivityPresentation
 
 if TYPE_CHECKING:
     from ._backend import Args
+    from ._types_generated import ActivityDeclaration, ActivityPresenter
 
 
-def activity_spec(activity: Activity | None) -> dict[str, JSONValue] | None:
+def activity_spec(activity: Activity | None) -> ActivityDeclaration | None:
     if activity is None:
         return None
     if not isinstance(activity, Activity):
         raise TypeError("activity must be a vis.Activity declaration")
-    return {
-        "presenter": activity.presenter,
+    spec: ActivityDeclaration = {
+        "presenter": cast("ActivityPresenter", activity.presenter),
         "show_start": activity.show_start,
-        **({"label": activity.label} if activity.label is not None else {}),
     }
+    if activity.label is not None:
+        spec["label"] = activity.label
+    return spec
 
 
 def activity_call(

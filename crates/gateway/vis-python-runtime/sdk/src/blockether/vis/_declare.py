@@ -15,15 +15,18 @@ from os import PathLike
 from threading import RLock
 from types import ModuleType
 from typing import (
+    TYPE_CHECKING,
     Annotated,
-    Any,
     Final,
     Generic,
     Literal,
+    NotRequired,
     Protocol,
+    TypeAlias,
     TypedDict,
     TypeVar,
     Unpack,
+    cast,
     get_args,
     get_origin,
     get_type_hints,
@@ -44,7 +47,7 @@ from blockether.vis._symbols import (
     SlashCommand,
     Symbol,
 )
-from blockether.vis._wire import JSONInput
+from blockether.vis._wire import AuthorValue, JSONInput, _LazyModule, apply
 from blockether.vis.activity import Activity
 from blockether.vis.providers import (
     ProviderCredential,
@@ -54,6 +57,14 @@ from blockether.vis.providers import (
     ProviderStatus,
     _Provider,
 )
+
+if TYPE_CHECKING:
+    from blockether.vis import _extension_contract as _contract
+    from blockether.vis import _types_generated as _types
+    from blockether.vis._symbols import _CatalogSpec, _MethodEntry
+else:
+    _contract = _LazyModule("blockether.vis._extension_contract")
+    _types = _LazyModule("blockether.vis._types_generated")
 
 ToolTag = Literal["observation", "mutation", "verification", "external"]
 
@@ -135,13 +146,12 @@ def _prompt_audiences() -> tuple[str, ...]:
             "items",
             "properties",
             "prompt_audience",
-            "enum",
-        )
+        )["enum"]
     )
 
 
 def _validate_extension(
-    self: Any,
+    self: _CompiledExtension,
     declarations: Mapping[str, type],
     session_app_type: type,
     global_app_type: type,
@@ -223,7 +233,7 @@ def _validate_extension(
         raise ValueError(f"vis.Extension automations repeat the key {repeated[0]!r}")
 
 
-def _extension_spec(self: Any) -> dict[str, object]:
+def _extension_spec(self: _CompiledExtension) -> _contract.CompiledSpec:
     children = {
         "symbols",
         "slash_commands",
@@ -235,7 +245,7 @@ def _extension_spec(self: Any) -> dict[str, object]:
         "settings",
         "grants",
     }
-    return {
+    spec = {
         field.name: (
             [item._spec() for item in getattr(self, field.name)]
             if field.name in children
@@ -249,6 +259,7 @@ def _extension_spec(self: Any) -> dict[str, object]:
         )
         for field in fields(self)
     }
+    return cast("_contract.CompiledSpec", spec)
 
 
 def _resolve_env(names: Sequence[str], resolver: Callable[[str], str]) -> None:
@@ -287,10 +298,10 @@ class _SettingDeclaration(Generic[_SettingValue]):
     scopes: Sequence[str] | None = None
     description: str | None = None
     parent: str | None = None
-    on_change: Callable[[Any, Any, str], Any] | None = None
+    on_change: Callable[[AuthorValue, AuthorValue, str], object] | None = None
     is_secret: bool = False
     read: Callable[[str], _SettingValue | None] | None = None
-    write: Callable[[str, _SettingValue | None], Any] | None = None
+    write: Callable[[str, _SettingValue | None], object] | None = None
 
     def _prepare(self) -> None:
         for name, value in (("scopes", self.scopes), ("choices", self.choices)):
@@ -362,11 +373,11 @@ class Setting(Entity, Generic[_SettingValue]):
         ...
 
 
-_F = TypeVar("_F", bound=Callable[..., Any])
-_Decorated = TypeVar("_Decorated", bound=Callable[..., Any])
+_F = TypeVar("_F", bound=Callable[..., object])
+_Decorated = TypeVar("_Decorated", bound=Callable[..., object])
 _M = TypeVar(
     "_M",
-    bound="Callable[..., Any] | staticmethod[Any, Any] | classmethod[Any, Any, Any]",
+    bound="Callable[..., object] | staticmethod[..., object] | classmethod[AuthorValue, ..., object]",
 )
 
 
@@ -410,14 +421,14 @@ class _ProviderOptions(TypedDict, total=False):
     on_selected_fn: Callable[[Mapping[str, JSONInput]], None] | None
 
 
-def _method_function(value: Any) -> Any:
+def _method_function(value: object) -> AuthorValue:
     """Return the function under a method descriptor, or the value itself."""
     return value.__func__ if isinstance(value, (staticmethod, classmethod)) else value
 
 
 _DecoratedMethod = TypeVar(
     "_DecoratedMethod",
-    bound="Callable[..., Any] | staticmethod[Any, Any] | classmethod[Any, Any, Any]",
+    bound="Callable[..., object] | staticmethod[..., object] | classmethod[AuthorValue, ..., object]",
 )
 
 
@@ -438,7 +449,7 @@ class _CompiledExtension:
     version: str | None = None
     kind: str | None = None
     alias: str | None = None
-    activation: Callable[..., Any] | None = None
+    activation: Callable[..., object] | None = None
     symbols: Sequence[Symbol] = ()
     prompt: str | None = None
     prompt_audience: str = "all"
@@ -448,13 +459,15 @@ class _CompiledExtension:
     global_app: GlobalApp | None = None
     automations: Sequence[Automation] = ()
     op_hooks: Sequence[OpHook] = ()
-    ctx: Callable[..., Any] | None = None
+    ctx: Callable[..., object] | None = None
     providers: Sequence[_Provider] = ()
     network_filters: Sequence[NetworkFilter] = ()
     settings: Sequence[_SettingDeclaration[bool] | _SettingDeclaration[str]] = ()
     env: Sequence[str] = ()
     grants: Sequence[Grant] = ()
-    executables: Mapping[str, Any] = dataclass_field(default_factory=dict)
+    executables: Mapping[str, _types.ExtensionExecutable] = dataclass_field(
+        default_factory=dict
+    )
 
     def __post_init__(self) -> None:
         _validate_extension(
@@ -474,8 +487,21 @@ class _CompiledExtension:
             GlobalApp,
         )
 
-    def _spec(self) -> dict[str, object]:
+    def _spec(self) -> _contract.CompiledSpec:
         return _extension_spec(self)
+
+
+class _BindReply(TypedDict):
+    """What a package tells after its entry module ran."""
+
+    bound: list[str]
+    grants: NotRequired[list[_types.ExtensionGrant]]
+
+
+_ValidateSettings: TypeAlias = Callable[
+    [list[dict[str, object]]], Sequence[Mapping[str, object]]
+]
+"""Checks the settings of an extension and fills their scopes."""
 
 
 class Extension:
@@ -486,15 +512,15 @@ class Extension:
         name: str | None = None,
         *,
         description: str | None = None,
-        declaration: Mapping[str, Any] | None = None,
+        declaration: Mapping[str, object] | None = None,
         alias: str | None = None,
         version: str | None = None,
         prompt: str | None = None,
-        permissions: Mapping[str, Any] | None = None,
-        activation: Callable[..., Any] | None = None,
+        permissions: Mapping[str, object] | None = None,
+        activation: Callable[..., object] | None = None,
         kind: str | None = None,
         prompt_audience: str = "all",
-        ctx: Callable[..., Any] | None = None,
+        ctx: Callable[..., object] | None = None,
         symbols: Sequence[Symbol] = (),
         slash_commands: Sequence[SlashCommand] = (),
         keybindings: Sequence[Keybinding] = (),
@@ -519,7 +545,9 @@ class Extension:
             data = _extension_bindings.to_wire(declaration)
             if faults := declaration_problems("extension", None, data):
                 raise ValueError(f"Invalid package declaration: {' '.join(faults)}")
-            package = _extension_bindings.PackageBindings(data)
+            package = _extension_bindings.PackageBindings(
+                cast("_contract.ExtensionDeclaration", data)
+            )
         self._package = package
         if package is not None:
             if any(
@@ -589,8 +617,9 @@ class Extension:
         ):
             raise ValueError("vis.Extension permissions files must be a list of rows")
         self.env: tuple[str, ...] = _copy_declarations(permissions.get("env", ()))
-        self.executables: dict[str, Any] = _extension_bindings.to_wire(
-            permissions.get("executables", {})
+        self.executables = cast(
+            "dict[str, _types.ExtensionExecutable]",
+            _extension_bindings.to_wire(permissions.get("executables", {})),
         )
         self.activation = activation
         self.kind = kind
@@ -617,19 +646,13 @@ class Extension:
             else (),
         }
         self._apps = {"session_app": session_app, "global_app": global_app}
-        self._pending: dict[str, list[Callable[[], Any]]] = {}
-        self._compiled: tuple[object, dict[str, Any], _CompiledExtension] | None = None
-        self._methods: dict[
-            int,
-            tuple[
-                Any,
-                ToolTag,
-                bool,
-                Activity | None,
-            ],
-        ] = {}
+        self._pending: dict[str, list[Callable[[], object]]] = {}
+        self._compiled: tuple[object, dict[str, object], _CompiledExtension] | None = (
+            None
+        )
+        self._methods: dict[int, _MethodEntry] = {}
 
-    def _add(self, field: str, factory: Callable[[], Any]) -> None:
+    def _add(self, field: str, factory: Callable[[], object]) -> None:
         self._pending.setdefault(field, []).append(factory)
         self._compiled = None
 
@@ -793,7 +816,7 @@ class Extension:
     ) -> _Decorator | None:
         """Bind a callback, a slash command or a TUI action to a key."""
 
-        def add(fn: Callable[..., Any] | None) -> None:
+        def add(fn: Callable[..., object] | None) -> None:
             if self._package is not None:
                 if fn is None:
                     raise TypeError(f"Declare keybinding {key!r} in vis-extension.json")
@@ -818,7 +841,7 @@ class Extension:
         self,
         key: str | None = None,
         *,
-        triggers: Sequence[Mapping[str, Any]] = (),
+        triggers: Sequence[Mapping[str, object]] = (),
         name: str | None = None,
         description: str | None = None,
         session: str = "temporary",
@@ -951,10 +974,10 @@ class Extension:
         scopes: Sequence[str] | None = None,
         description: str | None = None,
         parent: str | None = None,
-        on_change: Callable[[Any, Any, str], Any] | None = None,
+        on_change: Callable[[AuthorValue, AuthorValue, str], object] | None = None,
         is_secret: bool = False,
         read: Callable[[str], _SettingValue | None] | None = None,
-        write: Callable[[str, _SettingValue | None], Any] | None = None,
+        write: Callable[[str, _SettingValue | None], object] | None = None,
     ) -> Setting[_SettingValue]:
         """Declare a setting and return the handle that reads it."""
         if self._package is not None:
@@ -1003,7 +1026,11 @@ class Extension:
         if self._package is not None:
             grant = Grant(path, mode, reason=reason)
             self._package.add_grant(
-                {"path": grant.path, "mode": grant.mode, "reason": grant.reason}
+                {
+                    "path": cast(str, grant.path),
+                    "mode": grant.mode,
+                    "reason": grant.reason,
+                }
             )
         else:
             self._add("grants", lambda: Grant(path, mode, reason=reason))
@@ -1015,7 +1042,7 @@ class Extension:
         key: str | None = None,
         title: str | None = None,
         icon: str | None = None,
-        surfaces: Mapping[str, Any] | None = None,
+        surfaces: Mapping[str, object] | None = None,
         roles: Sequence[str] | None = None,
     ) -> _Decorator:
         """Declare the function that opens a session or global app."""
@@ -1062,29 +1089,26 @@ class Extension:
 
         return decorate
 
-    def _tool_specs(self) -> tuple[object, ...]:
+    def _tool_specs(self) -> tuple[_CatalogSpec, ...]:
         """Compile only tool declarations for the offline catalog."""
         if self._package is not None:
             return self._package.tool_specs()
-        symbols = (
+        symbols: list[Symbol] = [
             *self._initial["symbols"],
-            *(make() for make in self._pending.get("symbols", ())),
-        )
+            *(cast(Symbol, make()) for make in self._pending.get("symbols", ())),
+        ]
         return tuple(symbol._spec() for symbol in symbols)
 
     def _compile(
         self,
         *,
-        setting_declarations: Callable[
-            [list[dict[str, object]]], Sequence[Mapping[str, Any]]
-        ]
-        | None = None,
+        setting_declarations: _ValidateSettings | None = None,
     ) -> _CompiledExtension:
         binding = _binding.current.get()
         host = binding.backend if binding is not None else None
         validate = setting_declarations or getattr(host, "setting_declarations", None)
         context = setting_declarations or (host if validate is not None else None)
-        header = {
+        header: dict[str, object] = {
             "name": self.name,
             "description": self.description,
             "alias": self.alias,
@@ -1114,45 +1138,48 @@ class Extension:
                 apps[field] = values[0]
         if isinstance(members["settings"], tuple):
             members["settings"] = _validate_settings(members["settings"], validate)
-        compiled = _CompiledExtension(**header, **members, **apps)
+        compiled = apply(_CompiledExtension, {**header, **members, **apps})
         self._compiled = (context, header, compiled)
         return compiled
 
-    def _declaration(self) -> tuple[dict[str, object], dict[str, Any]]:
+    def _declaration(
+        self,
+    ) -> tuple[_contract.ExtensionDeclaration, _contract.Callbacks]:
         from ._extension_contract import project
 
         if self._package is not None:
             self._package.finish(self._methods)
-            return _extension_bindings.to_wire(
-                self._package.declaration
-            ), self._package.callbacks
+            declaration = _extension_bindings.to_wire(self._package.declaration)
+            return (
+                cast("_contract.ExtensionDeclaration", declaration),
+                self._package.callbacks,
+            )
         return project(self._compile()._spec())
 
-    def _bind_reply(self) -> dict[str, Any]:
-        reply: dict[str, Any] = {"bound": []}
+    def _bind_reply(self) -> _BindReply:
+        reply: _BindReply = {"bound": []}
         if self._package is not None:
             reply["bound"] = sorted(
                 self._package.targets[cid] for cid in self._package.callbacks
             )
             if self._package.grants:
-                reply["grants"] = _extension_bindings.to_wire(self._package.grants)
+                reply["grants"] = [grant.copy() for grant in self._package.grants]
         return reply
 
-    def to_declaration(self) -> dict[str, object]:
+    def to_declaration(self) -> _contract.ExtensionDeclaration:
         """Return the JSON declaration. Callback IDs refer to local implementations."""
         return self._declaration()[0]
 
 
-def _copy_declarations(values: Any) -> Any:
+def _copy_declarations(values: object) -> AuthorValue:
     """Copy lists and tuples. Preserve other values for validation."""
     return tuple(values) if isinstance(values, (list, tuple)) else values
 
 
 def _validate_settings(
-    settings: tuple[Any, ...],
-    host_validate: Callable[[list[dict[str, object]]], Sequence[Mapping[str, Any]]]
-    | None,
-) -> tuple[Any, ...]:
+    settings: tuple[AuthorValue, ...],
+    host_validate: _ValidateSettings | None,
+) -> tuple[AuthorValue, ...]:
     if not settings or not all(
         isinstance(item, _SettingDeclaration) for item in settings
     ):
@@ -1176,7 +1203,7 @@ def _validate_settings(
     else:
         validated = host_validate(specs)
     return tuple(
-        replace(declaration, scopes=tuple(spec["scopes"]))
+        replace(declaration, scopes=tuple(cast("Sequence[str]", spec["scopes"])))
         for declaration, spec in zip(declarations, validated, strict=True)
     )
 
@@ -1194,7 +1221,7 @@ def _local_setting_declaration(spec: Mapping[str, object]) -> dict[str, object]:
             raise ValueError(f"Invalid setting {spec.get('id')}: {' '.join(problems)}")
     spec.setdefault(
         "scopes",
-        _contracts.rule("toggle", "contribution", "properties", "scopes", "default"),
+        _contracts.rule("toggle", "contribution", "properties", "scopes")["default"],
     )
     if problems := _contracts.problems("toggle", "contribution", spec):
         name = spec.get("id")

@@ -7003,6 +7003,102 @@ class SubscriptionReady(TypedDict):
     session_id: str
 
 
+ExtensionHandler: TypeAlias = str
+
+
+class ExtensionApp(TypedDict):
+    placement: Literal["session", "global"]
+    key: CommonNonBlankString
+    title: CommonNonBlankString
+    handler: ExtensionHandler
+    icon: NotRequired[ViewAppIcon]
+    surfaces: NotRequired[ViewAppSurfaces]
+    roles: NotRequired[list[SessionRole]]
+
+
+ExtensionIdentifier: TypeAlias = str
+
+
+class ExtensionAppAction(TypedDict):
+    id: ExtensionIdentifier
+    handler: ExtensionHandler
+
+
+class ExtensionAutomation(TypedDict):
+    key: AutomationsExtensionAutomationKey
+    name: AutomationsName
+    doc: NotRequired[AutomationsPrompt]
+    handler: ExtensionHandler
+    triggers: list[
+        AutomationsCronTrigger | AutomationsEveryTrigger | AutomationsOnceTrigger
+    ]
+    session: NotRequired[Literal["temporary", "persistent"]]
+    push: NotRequired[bool]
+    enabled: NotRequired[bool]
+
+
+class ExtensionCallback(TypedDict):
+    handler: ExtensionHandler
+
+
+class ExtensionHook(TypedDict):
+    id: ExtensionIdentifier
+    handler: ExtensionHandler
+    doc: NotRequired[str]
+    phase: Literal[
+        "before",
+        "after",
+        "turn.answer/validate",
+        "session_provider_kickoff",
+    ]
+    ops: NotRequired[list[str]]
+    is_async: NotRequired[bool]
+
+
+class ExtensionCommandKeybindingVariant(TypedDict):
+    """One TUI key binding that an extension declares: the key after C-x runs a slash
+    command, a built-in TUI verb or an extension function.
+    """
+
+    key: str
+    command: str
+    label: str
+    group: NotRequired[str]
+
+
+ExtensionCommandKeybinding: TypeAlias = ExtensionCommandKeybindingVariant
+
+
+class ExtensionKeybindingVariant2(TypedDict):
+    """One TUI key binding that an extension declares: the key after C-x runs a slash
+    command, a built-in TUI verb or an extension function.
+    """
+
+    key: str
+    action: str
+    label: NotRequired[str]
+    group: NotRequired[str]
+
+
+class ExtensionKeybindingVariant3(TypedDict):
+    key: str
+    label: str
+    group: NotRequired[str]
+    handler: ExtensionHandler
+
+
+ExtensionKeybinding: TypeAlias = (
+    ExtensionCommandKeybinding
+    | ExtensionKeybindingVariant2
+    | ExtensionKeybindingVariant3
+)
+
+
+class ExtensionNetworkFilter(TypedDict):
+    id: NotRequired[ExtensionIdentifier]
+    handler: ExtensionHandler
+
+
 ExtensionJsonType: TypeAlias = Literal[
     "null",
     "boolean",
@@ -7014,9 +7110,6 @@ ExtensionJsonType: TypeAlias = Literal[
 ]
 
 
-ExtensionIdentifier: TypeAlias = str
-
-
 class ExtensionParameter(TypedDict):
     name: CommonNonBlankString
     type: ExtensionJsonType | list[ExtensionJsonType]
@@ -7024,6 +7117,192 @@ class ExtensionParameter(TypedDict):
     default: NotRequired[JSONValue]
     aliases: NotRequired[list[ExtensionIdentifier]]
     doc: NotRequired[str]
+
+
+class ExtensionGrant(TypedDict):
+    path: CommonNonBlankString
+    mode: Literal["read", "read_write"]
+    reason: CommonNonBlankString
+
+
+ExtensionEnvName: TypeAlias = str
+
+
+ExtensionHostHomeMode: TypeAlias = Literal["private", "user"]
+
+
+class ExtensionExecutable(TypedDict):
+    """One host program and what it may use. Absent fields grant nothing."""
+
+    reason: str
+    jail: NotRequired[bool]
+    home: NotRequired[ExtensionHostHomeMode]
+    env: NotRequired[list[ExtensionEnvName]]
+    files: NotRequired[list[ExtensionGrant]]
+    network: NotRequired[list[str]]
+    display: NotRequired[bool]
+    background: NotRequired[bool]
+
+
+class ExtensionPermissions(TypedDict):
+    """What the extension may use. An absent field grants nothing. The person reviews
+    every permission at install.
+    """
+
+    files: NotRequired[list[ExtensionGrant]]
+    env: NotRequired[list[ExtensionEnvName]]
+    executables: NotRequired[dict[str, ExtensionExecutable]]
+
+
+class ExtensionProviderPreset(TypedDict):
+    """How to call the models of the provider. The extension can add settings of the
+    router.
+    """
+
+    default_models: NotRequired[list[str]]
+    base_url: NotRequired[str]
+    api_style: NotRequired[str]
+    responses_path: NotRequired[str]
+    llm_headers: NotRequired[dict[str, str]]
+    extra_body: NotRequired[dict[str, JSONValue]]
+    is_hidden: NotRequired[bool]
+
+
+class ExtensionProviderCallbacks(TypedDict):
+    get_token_fn: NotRequired[ExtensionHandler]
+    detect_fn: NotRequired[ExtensionHandler]
+    status_fn: NotRequired[ExtensionHandler]
+    logout_fn: NotRequired[ExtensionHandler]
+    limits_fn: NotRequired[ExtensionHandler]
+    refresh_token_fn: NotRequired[ExtensionHandler]
+    auth_fn: NotRequired[ExtensionHandler]
+    auth_prompt_fn: NotRequired[ExtensionHandler]
+    enrich_models_fn: NotRequired[ExtensionHandler]
+    on_selected_fn: NotRequired[ExtensionHandler]
+
+
+class ExtensionProvider(TypedDict):
+    id: CommonNonBlankString
+    label: CommonNonBlankString
+    preset: NotRequired[ExtensionProviderPreset]
+    is_managed: NotRequired[bool]
+    callbacks: NotRequired[ExtensionProviderCallbacks]
+
+
+class ExtensionSetting(TypedDict):
+    id: str
+    label: CommonNonBlankString
+    description: NotRequired[str]
+    default: JSONValue
+    owner: NotRequired[Literal["vis"] | str]
+    since: NotRequired[str]
+    is_persist: NotRequired[bool]
+    is_experimental: NotRequired[bool]
+    is_settings: NotRequired[bool]
+    group: NotRequired[CommonNonBlankString]
+    parent: NotRequired[CommonNonBlankString]
+    type: NotRequired[Literal["boolean", "enum", "string", "object"]]
+    is_secret: NotRequired[bool]
+    choices: NotRequired[list[JSONValue]]
+    channels: NotRequired[list[CommonNonBlankString]]
+    scopes: NotRequired[list[ToggleScope]]
+    inheritance: NotRequired[Literal["override", "restrict"]]
+    editor: NotRequired[str]
+    editor_options: NotRequired[PresetsOptions]
+    validate_fn: NotRequired[ExtensionHandler]
+    on_change: NotRequired[ExtensionHandler]
+    read: NotRequired[ExtensionHandler]
+    write: NotRequired[ExtensionHandler]
+
+
+class ExtensionSlashCommand(TypedDict):
+    name: str
+    handler: ExtensionHandler
+    doc: NotRequired[str]
+    usage: NotRequired[str]
+    saveable: NotRequired[bool]
+
+
+class ActivityDeclaration(TypedDict):
+    presenter: ActivityPresenter
+    label: NotRequired[str]
+    show_start: NotRequired[bool]
+
+
+class SymbolField(TypedDict):
+    name: str
+    type: SymbolType
+    required: bool
+    has_default: bool
+    default_is_none: bool
+
+
+class SymbolType(TypedDict):
+    kind: Literal[
+        "any",
+        "null",
+        "scalar",
+        "opaque",
+        "unresolved",
+        "union",
+        "literal",
+        "generic",
+        "record",
+        "reference",
+    ]
+    name: str
+    description: NotRequired[str]
+    sequence_field: NotRequired[str]
+    variadic: NotRequired[Literal[True]]
+    arguments: NotRequired[list[SymbolType]]
+    fields: NotRequired[list[SymbolField]]
+    values: NotRequired[list[str | int | bool | None]]
+
+
+CommonParameterKind: TypeAlias = Literal[
+    "positional_only",
+    "positional_or_keyword",
+    "var_positional",
+    "keyword_only",
+    "var_keyword",
+]
+
+
+class SymbolParameter(TypedDict):
+    name: str
+    type: SymbolType
+    required: bool
+    has_default: bool
+    default_is_none: bool
+    default_source: str | None
+    kind: CommonParameterKind
+
+
+class SymbolCallable(TypedDict):
+    version: Literal[1]
+    name: str
+    tag: Literal["observation", "mutation", "verification", "external"]
+    description: str
+    signature: str
+    parameters: list[SymbolParameter]
+    returns: SymbolType
+
+
+class ExtensionTool(TypedDict):
+    id: CommonNonBlankString
+    doc: str
+    parameters: list[ExtensionParameter]
+    result: JSONValue
+    tag: NotRequired[Literal["observation", "mutation", "verification", "external"]]
+    activity: NotRequired[ActivityDeclaration]
+    contract: NotRequired[SymbolCallable]
+    hidden: NotRequired[bool]
+    detachable: NotRequired[bool]
+
+
+class ExtensionToolGroup(TypedDict):
+    namespace: CommonNonBlankString
+    methods: list[ExtensionTool]
 
 
 SdkNames: TypeAlias = list[str]

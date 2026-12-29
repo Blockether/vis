@@ -16,8 +16,8 @@ from dataclasses import MISSING, dataclass, field, fields, is_dataclass
 from os import PathLike
 from types import FunctionType, MethodType, ModuleType, UnionType
 from typing import (
+    TYPE_CHECKING,
     Annotated,
-    Any,
     ClassVar,
     Literal,
     NotRequired,
@@ -34,78 +34,49 @@ import __main__
 
 from ._activity_runtime import activity_call, activity_spec
 from ._record_wire import _derived_names
-from ._wire import JSONValue
+from ._wire import AuthorValue, BuiltNode, JSONObject, _LazyModule
 from .activity import Activity
+
+if TYPE_CHECKING:
+    from . import _types_generated as _types
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
+
+_MethodEntry: TypeAlias = (
+    "tuple[Callable[..., object], SymbolTag, bool, Activity | None]"
+)
+"""A method with its metadata from `Extension.method`, by the id of its function."""
+_Render: TypeAlias = (
+    "Callable[[Callable[..., object], Activity | None], Callable[..., object]]"
+)
+_Describe: TypeAlias = "Callable[[Activity | None], _types.ActivityDeclaration | None]"
 
 SymbolTag: TypeAlias = Literal["observation", "mutation", "verification", "external"]
 _DEFAULT_SYMBOL_TAG: SymbolTag = "observation"
 
 
-class _ContractField(TypedDict):
-    name: str
-    type: _ContractType
-    required: bool
-    has_default: bool
-    default_is_none: bool
+class _CatalogSymbol(TypedDict):
+    """What the offline catalog shows of one tool."""
 
-
-class _ContractType(TypedDict):
-    kind: Literal[
-        "any",
-        "null",
-        "scalar",
-        "opaque",
-        "unresolved",
-        "union",
-        "literal",
-        "generic",
-        "record",
-        "reference",
-    ]
-    name: str
-    description: NotRequired[str]
-    fields: NotRequired[list[_ContractField]]
-    arguments: NotRequired[list[_ContractType]]
-    values: NotRequired[list[str | int | bool | None]]
-    variadic: NotRequired[bool]
-    sequence_field: NotRequired[str]
-
-
-_ParameterKind = Literal[
-    "positional_only",
-    "positional_or_keyword",
-    "var_positional",
-    "keyword_only",
-    "var_keyword",
-]
-
-
-class _ContractParameter(_ContractField):
-    kind: str
-    default_source: str | None
-
-
-class _CallableContract(TypedDict):
-    version: Literal[1]
-    name: str
-    tag: str
-    description: str
-    signature: str
-    parameters: list[_ContractParameter]
-    returns: _ContractType
-
-
-class _SymbolSpec(TypedDict):
     marker: Literal["symbol"]
-    fn: Callable[..., object]
     name: str
-    tag: str
     hidden: bool
     doc: str
-    contract: _CallableContract
+    contract: _types.SymbolCallable
+
+
+class _CatalogNamespace(TypedDict):
+    marker: Literal["namespace"]
+    name: str
+    methods: list[_CatalogSymbol]
+
+
+class _SymbolSpec(_CatalogSymbol):
+    fn: Callable[..., object]
+    tag: str
     params: list[str]
     varargs: bool
-    activity: NotRequired[dict[str, JSONValue] | None]
+    activity: NotRequired[_types.ActivityDeclaration | None]
     detachable: NotRequired[bool]
 
 
@@ -113,6 +84,11 @@ class _NamespaceSpec(TypedDict):
     marker: Literal["namespace"]
     name: str
     methods: list[_SymbolSpec]
+
+
+_CatalogSpec: TypeAlias = (
+    _CatalogSymbol | _CatalogNamespace | _SymbolSpec | _NamespaceSpec
+)
 
 
 _SequenceContainer = (
@@ -245,8 +221,8 @@ def _annotation_name(node: ast.expr, namespace: Mapping[str, object]) -> object:
 
 def _contract_type(
     annotation: object, namespace: Mapping[str, object], seen: tuple[object, ...] = ()
-) -> _ContractType:
-    if annotation is inspect.Signature.empty or annotation is Any:
+) -> _types.SymbolType:
+    if annotation is inspect.Signature.empty or annotation is AuthorValue:
         return {"kind": "any", "name": "Any"}
     if annotation is None or annotation is type(None):
         return {"kind": "null", "name": "None"}
@@ -300,8 +276,8 @@ def _contract_type(
             module = _record_module(annotation)
             scope = vars(module) if module else namespace
             doc = inspect.getdoc(annotation) or ""
-            record_fields: list[_ContractField] = []
-            result: _ContractType = {
+            record_fields: list[_types.SymbolField] = []
+            result: _types.SymbolType = {
                 "kind": "record",
                 "name": name,
                 "fields": record_fields,
@@ -343,7 +319,7 @@ def _contract_type(
 
 def _contract_ast(
     node: ast.expr, namespace: Mapping[str, object], seen: tuple[object, ...]
-) -> _ContractType:
+) -> _types.SymbolType:
     if isinstance(node, ast.Constant):
         if node.value is None:
             return _contract_type(None, namespace, seen)
@@ -485,7 +461,7 @@ def _default_source(value: object) -> str | None:
 
 def _callable_contract(
     fn: Callable[..., object], name: str, tag: str, doc: str
-) -> _CallableContract:
+) -> _types.SymbolCallable:
     # No evaluation or imports are needed to derive the portable description.
     signature = _inert_signature(fn)
     target = _annotation_target(fn)
@@ -533,7 +509,7 @@ def _callable_contract(
     return {
         "version": 1,
         "name": name,
-        "tag": tag,
+        "tag": cast(SymbolTag, tag),
         "description": doc,
         "signature": str(portable),
         "parameters": parameters,
@@ -724,7 +700,7 @@ def _argument_shape(
     items) and ("mapping", value). Names resolve as for tool contracts, without
     importing modules or running annotation expressions.
     """
-    if annotation is inspect.Signature.empty or annotation is Any:
+    if annotation is inspect.Signature.empty or annotation is AuthorValue:
         return ("any",)
     if annotation is None or annotation is type(None):
         return ("plain", type(None))
@@ -1050,7 +1026,7 @@ class _SignatureSource(str):
         return str.__str__(self)
 
 
-def _contract_type_source(spec: _ContractType) -> str:
+def _contract_type_source(spec: _types.SymbolType) -> str:
     """The annotation `spec` reads as in a signature: source text that a sandbox can
     read statically. Builtins, typing forms and generic origins keep their names. Every
     other name is quoted as a forward reference that is never evaluated."""
@@ -1077,7 +1053,8 @@ def _contract_type_source(spec: _ContractType) -> str:
 
 
 def _contract_type_text(
-    spec: _ContractType, record_name: Callable[[_ContractType], str] | None = None
+    spec: _types.SymbolType,
+    record_name: Callable[[_types.SymbolType], str] | None = None,
 ) -> str:
     arguments = spec.get("arguments", [])
     if spec["kind"] in ("unresolved", "opaque"):
@@ -1125,11 +1102,11 @@ def _contract_models_match(left: object, right: object) -> bool:
     return left == right
 
 
-def _contract_model_docs(contract: _CallableContract) -> list[str]:
+def _contract_model_docs(contract: _types.SymbolCallable) -> list[str]:
     """Render shared models breadth-first within a fixed generated-schema budget."""
     models = []
 
-    def record_name(spec: _ContractType) -> str:
+    def record_name(spec: _types.SymbolType) -> str:
         for name, model in models:
             if _contract_models_match(spec, model):
                 return name
@@ -1188,7 +1165,7 @@ def _contract_model_docs(contract: _CallableContract) -> list[str]:
     return ["", *lines]
 
 
-def _contract_doc(contract: _CallableContract) -> str:
+def _contract_doc(contract: _types.SymbolCallable) -> str:
     lines = [contract["description"], "", "Effect: " + contract["tag"]]
     if contract["parameters"]:
         lines.extend(["", "Parameters:"])
@@ -1235,8 +1212,8 @@ def _symbol_spec(
     activity: Activity | None = None,
     *,
     qualified_name: str | None = None,
-    render_activity: Callable[..., Any] = activity_call,
-    describe_activity: Callable[..., Any] = activity_spec,
+    render_activity: _Render = activity_call,
+    describe_activity: _Describe = activity_spec,
 ) -> _SymbolSpec:
     if not callable(fn):
         raise ValueError("vis.Symbol(fn, ...) requires a callable")
@@ -1329,11 +1306,10 @@ def _object_symbol_specs(
     tag: str,
     is_hidden: bool,
     seen: dict[int, str],
-    method_metadata: Mapping[int, tuple[Any, SymbolTag, bool, Activity | None]]
-    | None = None,
+    method_metadata: Mapping[int, _MethodEntry] | None = None,
     *,
-    render_activity: Callable[..., Any],
-    describe_activity: Callable[..., Any],
+    render_activity: _Render,
+    describe_activity: _Describe,
 ) -> list[_SymbolSpec]:
     object_id = id(obj)
     previous = seen.get(object_id)
@@ -1424,18 +1400,18 @@ class Symbol:
         TypeError: A declaration field has an unsupported type.
     """
 
-    fn: Callable[..., Any] | object
+    fn: Callable[..., object] | object
     name: str | None = None
     tag: SymbolTag = "observation"
     is_hidden: bool = False
     activity: Activity | None = None
     detachable: bool = True
-    _method_metadata: (
-        Mapping[int, tuple[Any, SymbolTag, bool, Activity | None]] | None
-    ) = field(default=None, kw_only=True, repr=False, compare=False)
+    _method_metadata: Mapping[int, _MethodEntry] | None = field(
+        default=None, kw_only=True, repr=False, compare=False
+    )
 
-    _render_activity: ClassVar[Callable[..., Any]] = staticmethod(activity_call)
-    _describe_activity: ClassVar[Callable[..., Any]] = staticmethod(activity_spec)
+    _render_activity: ClassVar[_Render] = staticmethod(activity_call)
+    _describe_activity: ClassVar[_Describe] = staticmethod(activity_spec)
 
     def __post_init__(self) -> None:
         if type(self.detachable) is not bool:
@@ -1445,7 +1421,7 @@ class Symbol:
         self._spec()  # Pure validation; extension registration installs adapters.
 
     @property
-    def contract(self) -> dict[str, Any]:
+    def contract(self) -> BuiltNode:
         """Fresh portable tool description, including literal defaults but no host access.
 
         Namespace members carry their full public names. Strings in Annotated describe
@@ -1459,7 +1435,7 @@ class Symbol:
                 "name": spec["name"],
                 "members": [item["contract"] for item in spec["methods"]],
             }
-        return cast("dict[str, Any]", spec["contract"])
+        return cast("BuiltNode", spec["contract"])
 
     def _spec(self) -> _SymbolSpec | _NamespaceSpec:
         if inspect.isroutine(self.fn):
@@ -1518,7 +1494,7 @@ class SlashCommand:
     """A user-facing slash command, not a model-facing tool."""
 
     name: str
-    run: Callable[..., Any]
+    run: Callable[..., object]
     doc: str | None = None
     usage: str | None = None
     saveable: bool = False
@@ -1600,8 +1576,8 @@ class Automation:
     """
 
     key: str
-    run: Callable[..., Any]
-    triggers: Sequence[Mapping[str, Any]]
+    run: Callable[..., object]
+    triggers: Sequence[Mapping[str, object]]
     name: str | None = None
     doc: str | None = None
     session: str = "temporary"
@@ -1720,7 +1696,7 @@ class Keybinding:
     action: str | None = None
     label: str | None = None
     group: str | None = None
-    run: Callable[..., Any] | None = None
+    run: Callable[..., object] | None = None
 
     def __post_init__(self) -> None:
         rules = _keybinding_rules()
@@ -1815,9 +1791,9 @@ class SessionApp:
 
     key: str
     title: str
-    open: Callable[..., Any]
+    open: Callable[..., object]
     icon: str | None = None
-    surfaces: Mapping[str, Any] | None = None
+    surfaces: Mapping[str, object] | None = None
     roles: Sequence[str] | None = None
 
     def __post_init__(self) -> None:
@@ -1858,7 +1834,7 @@ class SessionApp:
                 )
             object.__setattr__(self, "roles", tuple(dict.fromkeys(roles)))
 
-    def _spec(self) -> dict[str, JSONValue]:
+    def _spec(self) -> BuiltNode:
         return {
             "marker": "session_app",
             "key": self.key,
@@ -1895,7 +1871,7 @@ class GlobalApp:
 
     key: str
     title: str
-    open: Callable[..., Any]
+    open: Callable[..., object]
     icon: str | None = None
 
     def __post_init__(self) -> None:
@@ -1913,7 +1889,7 @@ class GlobalApp:
                     "vis.GlobalApp icon must be one of " + ", ".join(icons)
                 )
 
-    def _spec(self) -> dict[str, JSONValue]:
+    def _spec(self) -> JSONObject:
         return {
             "marker": "global_app",
             "key": self.key,
@@ -1931,7 +1907,7 @@ class OpHook:
     """An operation observer or a fail-closed gate. Never mix both kinds in one hook."""
 
     ops: Sequence[str]
-    fn: Callable[..., Any]
+    fn: Callable[..., object]
     phase: Literal["before", "after"] = "before"
     is_async: bool = False
 
@@ -1973,7 +1949,7 @@ class OpHook:
 class NetworkFilter:
     """Request/response policy at the host's network-filter boundary."""
 
-    fn: Callable[..., Any]
+    fn: Callable[..., object]
 
     def __post_init__(self) -> None:
         if not callable(self.fn):

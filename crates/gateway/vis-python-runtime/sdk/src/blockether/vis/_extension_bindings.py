@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 from functools import cached_property, wraps
 from hashlib import sha256
@@ -18,42 +18,46 @@ from inspect import (
 )
 from keyword import iskeyword
 from pathlib import PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, TypeAlias, cast
 
 from ._activity_runtime import activity_call
 from ._symbols import (
     _call_arguments,
     _contract_type_source,
-    _ContractType,
     _default_source,
     _inert_signature,
     _require_sync,
     _SignatureSource,
 )
-from ._wire import freeze, to_wire
+from ._wire import AuthorValue, BuiltNode, FrozenObject, apply, freeze, to_wire
 from .activity import Activity
 
-JSON = dict[str, Any]
+if TYPE_CHECKING:
+    from . import _types_generated as _types
+    from ._extension_contract import Callbacks, ExtensionDeclaration
+    from ._symbols import _CatalogSpec, _CatalogSymbol, _MethodEntry
+    from ._wire import JSONValue
 _Site = tuple[str, str, str]
-_Keywords = Callable[[tuple[Any, ...] | list[Any], JSON], JSON]
+_Arguments: TypeAlias = dict[str, AuthorValue]
+_Keywords: TypeAlias = "Callable[[Sequence[object], _Arguments], _Arguments]"
 current: ContextVar[PackageBindings | None] = ContextVar(
     "vis.package_bindings", default=None
 )
-_ANY: _ContractType = {"kind": "any", "name": "Any"}
+_ANY: _types.SymbolType = {"kind": "any", "name": "Any"}
 _SCALARS = {"boolean": "bool", "integer": "int", "number": "float", "string": "str"}
 
 
-def _type(shape: Any, defs: Mapping[str, Any]) -> _ContractType:
+def _type(shape: object, defs: Mapping[str, object]) -> _types.SymbolType:
     """Project JSON Schema into the types shown by Catalog and help."""
     remaining = 512
 
-    def project(shape: Any, seen: frozenset[str], depth: int) -> _ContractType:
+    def project(shape: object, seen: frozenset[str], depth: int) -> _types.SymbolType:
         nonlocal remaining
         remaining -= 1
         if not isinstance(shape, Mapping) or remaining < 0 or depth > 12:
             return _ANY.copy()
 
-        def child(value: Any) -> _ContractType:
+        def child(value: object) -> _types.SymbolType:
             return project(value, seen, depth + 1)
 
         ref = shape.get("$ref")
@@ -66,7 +70,7 @@ def _type(shape: Any, defs: Mapping[str, Any]) -> _ContractType:
                 return project(target, seen | {ref}, depth + 1)
         kind = shape.get("type")
         variants = shape.get("anyOf", shape.get("oneOf"))
-        result: _ContractType
+        result: _types.SymbolType
         if isinstance(variants, (list, tuple)) and len(variants) >= 2:
             result = {
                 "kind": "union",
@@ -129,9 +133,12 @@ def _type(shape: Any, defs: Mapping[str, Any]) -> _ContractType:
     return project(shape, frozenset(), 0)
 
 
-def _contract(row: JSON, name: str, defs: Mapping[str, Any]) -> JSON:
+def _contract(
+    row: _types.ExtensionTool, name: str, defs: Mapping[str, object]
+) -> _types.SymbolCallable:
     """Use canonical rows for the symbol shape and signature."""
-    parameters, signature = [], []
+    parameters: list[_types.SymbolParameter] = []
+    signature: list[Parameter] = []
     for p in _ordered_parameters(row["parameters"]):
         key, required = p["name"], p["required"]
         if not key.isidentifier() or iskeyword(key):
@@ -151,7 +158,7 @@ def _contract(row: JSON, name: str, defs: Mapping[str, Any]) -> JSON:
             {
                 "name": key,
                 "type": value_type,
-                "kind": kind.name.lower(),
+                "kind": cast("_types.CommonParameterKind", kind.name.lower()),
                 "required": required,
                 "has_default": not required,
                 "default_is_none": default == "None",
@@ -195,7 +202,7 @@ def _id(site: _Site) -> str:
 
 
 def _json_default_matches(
-    actual: Any, expected: Any, *, is_number: bool = False
+    actual: AuthorValue, expected: JSONValue, *, is_number: bool = False
 ) -> bool:
     if type(expected) is list:
         return (
@@ -208,23 +215,24 @@ def _json_default_matches(
         )
     if is_number and type(actual) in (int, float) and type(expected) in (int, float):
         return actual == expected
-    if type(actual) is not type(expected):
-        return False
     if type(expected) is dict:
         return (
-            all(type(key) is str for key in actual)
+            type(actual) is dict
+            and all(type(key) is str for key in actual)
             and actual.keys() == expected.keys()
             and all(_json_default_matches(actual[k], v) for k, v in expected.items())
         )
-    return actual == expected
+    return type(actual) is type(expected) and actual == expected
 
 
-def _ordered_parameters(rows: list[JSON]) -> list[JSON]:
+def _ordered_parameters(
+    rows: list[_types.ExtensionParameter],
+) -> list[_types.ExtensionParameter]:
     """Keep declaration order within the required and optional parts."""
     return sorted(rows, key=lambda row: not row["required"])
 
 
-def _parameter_kind(row: JSON) -> _ParameterKind:
+def _parameter_kind(row: _types.ExtensionParameter) -> _ParameterKind:
     return (
         Parameter.KEYWORD_ONLY
         if not row["required"]
@@ -233,7 +241,10 @@ def _parameter_kind(row: JSON) -> _ParameterKind:
 
 
 def _check_signature(
-    name: str, fn: Callable[..., Any], rows: list[JSON], aliases: Mapping[str, str]
+    name: str,
+    fn: Callable[..., object],
+    rows: list[_types.ExtensionParameter],
+    aliases: Mapping[str, str],
 ) -> None:
     try:
         actual = tuple(_inert_signature(fn).parameters.values())
@@ -265,7 +276,7 @@ def _check_signature(
         types = row["type"]
         if not row["required"] and not _json_default_matches(
             item.default,
-            row["default"],
+            row.get("default"),
             is_number=(
                 types == "number" if isinstance(types, str) else "number" in types
             ),
@@ -273,7 +284,7 @@ def _check_signature(
             raise TypeError(f"Tool {name!r}: default differs for {item.name!r}")
 
 
-def _aliases(name: str, rows: list[JSON]) -> dict[str, str]:
+def _aliases(name: str, rows: list[_types.ExtensionParameter]) -> dict[str, str]:
     aliases: dict[str, str] = {}
     canonical = {row["name"] for row in rows}
     for row in rows:
@@ -287,14 +298,14 @@ def _aliases(name: str, rows: list[JSON]) -> dict[str, str]:
 
 
 def _alias_keywords(
-    name: str, rows: list[JSON], aliases: Mapping[str, str]
+    name: str, rows: list[_types.ExtensionParameter], aliases: Mapping[str, str]
 ) -> _Keywords:
     """Use canonical names before inspecting or invoking the handler."""
     positions = {
         row["name"]: i for i, row in enumerate(r for r in rows if r["required"])
     }
 
-    def keywords(args: tuple[Any, ...] | list[Any], kwargs: JSON) -> JSON:
+    def keywords(args: Sequence[object], kwargs: _Arguments) -> _Arguments:
         if aliases.keys().isdisjoint(kwargs):
             return kwargs
         result = dict(kwargs)
@@ -312,27 +323,29 @@ def _alias_keywords(
     return keywords
 
 
-def _wrap_aliases(fn: Callable[..., Any], keywords: _Keywords) -> Callable[..., Any]:
+def _wrap_aliases(
+    fn: Callable[..., object], keywords: _Keywords
+) -> Callable[..., object]:
     """Use the alias checks also when Python calls the binding without a host."""
 
     if iscoroutinefunction(fn):
 
         @wraps(fn)
-        async def acall(*args: Any, **kwargs: Any) -> Any:
+        async def acall(*args: object, **kwargs: object) -> object:
             return await fn(*args, **keywords(args, kwargs))
 
         return acall
 
     @wraps(fn)
-    def call(*args: Any, **kwargs: Any) -> Any:
+    def call(*args: object, **kwargs: object) -> object:
         return fn(*args, **keywords(args, kwargs))
 
     return call
 
 
-def _member(obj: Any, path: str) -> tuple[Any, Any]:
+def _member(obj: object, path: str) -> tuple[AuthorValue, Callable[..., object]]:
     """Resolve only the named path and bind only standard method descriptors."""
-    value = obj
+    value: AuthorValue = obj
     for part in path.split("."):
         if not part.isidentifier() or part.startswith("_"):
             raise AttributeError(path)
@@ -355,15 +368,16 @@ def _member(obj: Any, path: str) -> tuple[Any, Any]:
 
 
 def tool_arguments(
-    target: str, rows: list[JSON], arguments: JSON
-) -> tuple[list[Any], JSON]:
+    target: str, rows: list[_types.ExtensionParameter], arguments: _Arguments
+) -> tuple[list[AuthorValue], _Arguments]:
     """Split canonical wire arguments into required positions and optional keywords."""
     if not isinstance(arguments, dict):
         raise TypeError(f"Tool {target!r}: give an object of arguments")
     unknown = arguments.keys() - {row["name"] for row in rows}
     if unknown:
         raise TypeError(f"Tool {target!r}: unknown parameter {min(unknown)!r}")
-    args, kwargs = [], {}
+    args: list[AuthorValue] = []
+    kwargs: _Arguments = {}
     for row in rows:
         key = row["name"]
         if row.get("required"):
@@ -378,7 +392,7 @@ def tool_arguments(
 class PackageBindings:
     """One frozen descriptor and the callbacks supplied by one entry module."""
 
-    def __init__(self, declaration: JSON) -> None:
+    def __init__(self, declaration: ExtensionDeclaration) -> None:
         implementation = declaration.get("implementations", {}).get("python", "")
         entry = PurePosixPath(implementation)
         if (
@@ -391,34 +405,35 @@ class PackageBindings:
             raise ValueError(
                 "A Python binding needs a version 2 descriptor with a Python entry"
             )
-        self.declaration: Mapping[str, Any] = freeze(declaration)  # type: ignore[assignment]
+        self.declaration = cast("FrozenObject", freeze(declaration))
         self._finished = False
-        self.grants: list[JSON] = []
+        self.grants: list[_types.ExtensionGrant] = []
         self.slots: dict[_Site, str] = {}
         self.targets: dict[str, str] = {}
-        self.tools: dict[_Site, JSON] = {}
-        self.callbacks: dict[str, Callable[..., Any]] = {}
+        self.tools: dict[_Site, _types.ExtensionTool] = {}
+        self.callbacks: Callbacks = {}
         self.keyword_maps: dict[str, _Keywords] = {}
-        self.app_hooks: dict[str, Callable[..., Any]] = {}
+        self.app_hooks: Callbacks = {}
         self.exposed: dict[str, object] = {}
 
     @cached_property
-    def normalized(self) -> JSON:
+    def normalized(self) -> ExtensionDeclaration:
         """Project the descriptor on first use by an SDK extension."""
-        return self._normalize(to_wire(self.declaration))
+        return self._normalize(cast("ExtensionDeclaration", to_wire(self.declaration)))
 
-    def add_grant(self, grant: JSON) -> None:
+    def add_grant(self, grant: _types.ExtensionGrant) -> None:
         if self._finished:
             raise RuntimeError("Call Extension.grant during package bind")
         self.grants.append(grant)
 
-    def _normalize(self, data: JSON) -> JSON:
+    def _normalize(self, data: ExtensionDeclaration) -> ExtensionDeclaration:
+        tables = cast("BuiltNode", data)
         defs = data.get("$defs", {})
         data["runtime"] = "python"
         data.setdefault("alias", data["name"].removeprefix("vis-").replace("-", "_"))
 
         def rewrite(
-            row: JSON,
+            row: BuiltNode,
             field: str,
             kind: str,
             name: str,
@@ -437,7 +452,7 @@ class PackageBindings:
             self.targets[cid] = target
             row[field] = ("vis-json:" if app else "") + cid
 
-        def tool(row: JSON, group: str | None = None) -> None:
+        def tool(row: _types.ExtensionTool, group: str | None = None) -> None:
             name = row["id"] if group is None else f"{group}.{row['id']}"
             row.setdefault("tag", "observation")
             row["contract"] = _contract(row, name, defs)
@@ -456,8 +471,8 @@ class PackageBindings:
             for row in group["methods"]:
                 tool(row, group["namespace"])
         for kind in ("activation", "context", "prompt"):
-            if isinstance(data.get(kind), dict):
-                rewrite(data[kind], "handler", kind, kind, kind)
+            if isinstance(tables.get(kind), dict):
+                rewrite(tables[kind], "handler", kind, kind, kind)
         for field, kind, key in (
             ("hooks", "hook", "id"),
             ("slash_commands", "slash", "name"),
@@ -467,7 +482,7 @@ class PackageBindings:
             ("app_actions", "app_action", "id"),
             ("network_filters", "network_filter", "id"),
         ):
-            for index, row in enumerate(data.get(field, [])):
+            for index, row in enumerate(tables.get(field, [])):
                 name = row.get(key, row.get("handler", ""))
                 target = f"{field}/{index if kind == 'network_filter' else name}"
                 rewrite(
@@ -478,14 +493,14 @@ class PackageBindings:
                     target,
                     app=kind in {"app", "app_action"},
                 )
-        for row in data.get("settings", []):
+        for row in tables.get("settings", []):
             if "validate_fn" in row:
                 raise ValueError(
                     f"Setting {row['id']!r}: Python does not support validate_fn"
                 )
             for slot in ("on_change", "read", "write"):
                 rewrite(row, slot, "setting", row["id"], f"settings/{row['id']}/{slot}")
-        for row in data.get("providers", []):
+        for row in tables.get("providers", []):
             for slot in row.get("callbacks", {}):
                 rewrite(
                     row["callbacks"],
@@ -499,7 +514,7 @@ class PackageBindings:
     def bind(
         self,
         kind: str,
-        fn: Callable[..., Any],
+        fn: Callable[..., object],
         *,
         name: str | None = None,
         slot: str = "handler",
@@ -521,7 +536,7 @@ class PackageBindings:
         self._bind(sites[0], fn, activity)
 
     def _bind(
-        self, site: _Site, fn: Callable[..., Any], activity: Activity | None
+        self, site: _Site, fn: Callable[..., object], activity: Activity | None
     ) -> None:
         cid = _id(site)
         kind, name, slot = site
@@ -541,7 +556,10 @@ class PackageBindings:
             _check_signature(name, fn, rows, _aliases(name, rows))
             if activity is not None and activity.render is not None:
                 fn = activity_call(
-                    fn, Activity(**row.get("activity", {}), render=activity.render)
+                    fn,
+                    apply(
+                        Activity, {**row.get("activity", {}), "render": activity.render}
+                    ),
                 )
         if keywords := self.keyword_maps.get(cid):
             fn = _wrap_aliases(fn, keywords)
@@ -556,7 +574,7 @@ class PackageBindings:
             raise ValueError(f"Duplicate Python tool group {name!r}")
         self.exposed[name] = obj
 
-    def finish(self, methods: Mapping[int, Any]) -> None:
+    def finish(self, methods: Mapping[int, _MethodEntry]) -> None:
         if self._finished:
             return
         used = set()
@@ -598,7 +616,7 @@ class PackageBindings:
             if _id(site) in self.callbacks
         ]
 
-    def invoke_tool(self, target: str, arguments: JSON) -> Any:
+    def invoke_tool(self, target: str, arguments: _Arguments) -> AuthorValue:
         """Call a tool with one object of canonical names, without filling defaults."""
         site = ("tool", target, "handler")
         rows = self.tools[site]["parameters"]
@@ -607,14 +625,14 @@ class PackageBindings:
         positional, named = _call_arguments(fn, args, kwargs)
         return fn(*positional, **named)
 
-    def tool_specs(self) -> tuple[JSON, ...]:
-        def symbol(row: JSON) -> JSON:
+    def tool_specs(self) -> tuple[_CatalogSpec, ...]:
+        def symbol(row: _types.ExtensionTool) -> _CatalogSymbol:
             return {
                 "name": row["id"],
                 "marker": "symbol",
                 "doc": row["doc"],
                 "hidden": row.get("hidden", False),
-                "contract": row["contract"],
+                "contract": cast("_types.SymbolCallable", row.get("contract")),
             }
 
         return (

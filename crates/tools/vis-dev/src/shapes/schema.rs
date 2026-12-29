@@ -14,6 +14,9 @@ use super::model::{
     named_fields, required, target, types,
 };
 
+/// The reference of a value that is itself a schema.
+const ANY_SCHEMA: &str = "https://json-schema.org/draft/2020-12/schema";
+
 type Shared<'a> = Rc<Schema<'a>>;
 type Fields<'a> = Vec<(&'a str, Shared<'a>)>;
 
@@ -103,6 +106,12 @@ impl<'a> Schema<'a> {
     fn read(at: &At, value: &'a Value) -> Result<Shared<'a>> {
         let source = match value {
             Value::Bool(true) => return Ok(Rc::new(Self::new(at))),
+            // A value that is itself a schema. A type does not say what a schema may hold.
+            Value::Object(source)
+                if source.get("$ref").and_then(Value::as_str) == Some(ANY_SCHEMA) =>
+            {
+                return Ok(Rc::new(Self::new(at)));
+            }
             Value::Object(source) => source,
             Value::Bool(false)
             | Value::Null

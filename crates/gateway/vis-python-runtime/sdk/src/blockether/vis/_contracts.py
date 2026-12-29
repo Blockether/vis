@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
     from blockether.vis._backend._transport import RouteEntry
     from blockether.vis._backend.host import HostBackend
+    from blockether.vis._extension_contract import ExtensionDeclaration
     from blockether.vis._types_generated import SdkTable
     from blockether.vis._wire import AuthorValue, BuiltNode, JSONObject, JSONValue
     from jsonschema import Draft202012Validator
@@ -32,6 +33,18 @@ if TYPE_CHECKING:
         keepalive_timeout_ms: int
         keepalive_route: str
         unknown_header: str
+
+    class _SchemaKeys(TypedDict):
+        single: list[str]
+        array: list[str]
+        map: list[str]
+
+    class SchemaChildren(TypedDict):
+        """The keywords of a result schema that hold schemas: of the same value or of a
+        part of it."""
+
+        same: _SchemaKeys
+        other: _SchemaKeys
 
     class _MagicPart(TypedDict):
         offset: int
@@ -124,7 +137,7 @@ if TYPE_CHECKING:
             "x-vis-media-errors": dict[str, str],
             "x-vis-declaration-errors": dict[str, dict[str, str]],
             "x-vis-error-messages": _Messages,
-            "x-vis-result-schema-children": dict[str, list[str]],
+            "x-vis-result-schema-children": SchemaChildren,
         },
     )
 
@@ -481,7 +494,8 @@ def _local_problems(name: str, definition: str | None, value: object) -> list[st
         from ._extension_refs import problem
 
         if issue := problem(
-            cast("BuiltNode", value), schema(name)["x-vis-result-schema-children"]
+            cast("ExtensionDeclaration", value),
+            schema(name)["x-vis-result-schema-children"],
         ):
             messages.append(issue)
     return messages
