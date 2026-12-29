@@ -374,7 +374,7 @@ impl Installed {
                 let owner_root = root.as_deref().filter(|_| scope == ExtensionLayer::Project);
                 self.sync_automations(owner_root, catalog, complete).await?;
                 report.add(ReloadedScope {
-                    scope: scope.into(),
+                    scope,
                     dirs: vec![path.to_string_lossy().into_owned()],
                     loaded: loaded.len() as u64,
                     failed: failed_count as u64,

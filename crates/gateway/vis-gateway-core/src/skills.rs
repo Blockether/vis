@@ -17,7 +17,6 @@ use vis_contract::{
 pub const SETTING_PREFIX: &str = "skills_";
 /// The slash prefix of a skill request.
 pub const SLASH: &str = "/skill:";
-/// The setting group of the skill switches.
 
 /// Where the host found a skill.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

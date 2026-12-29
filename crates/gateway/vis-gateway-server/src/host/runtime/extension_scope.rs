@@ -114,7 +114,7 @@ impl Catalog {
                 })
                 .count();
             report.add(ReloadedScope {
-                scope: scope.into(),
+                scope,
                 dirs: vec![path.to_string_lossy().into_owned()],
                 loaded: u64::try_from(names.len()).unwrap_or(u64::MAX),
                 failed: u64::try_from(failed).unwrap_or(u64::MAX),
