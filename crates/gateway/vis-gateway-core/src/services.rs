@@ -568,16 +568,14 @@ impl ShellCall {
     ) -> Result<Self, ApiError> {
         let parts: Vec<&str> = tail.split('/').collect();
         match (method.to_ascii_uppercase().as_str(), parts.as_slice()) {
-            ("POST", ["shell" | "bash"]) => Self::start(body()?),
-            ("GET", ["shell" | "bash"]) => Ok(Self::List),
-            ("GET", ["shell" | "bash", id]) => {
-                Ok(Self::read((*id).into(), query("wait_ms").as_deref()))
-            }
-            ("GET", ["shell" | "bash", id, "output"]) => Self::output((*id).into(), query),
-            ("POST", ["shell" | "bash", id, "input"]) => {
+            ("POST", ["shell"]) => Self::start(body()?),
+            ("GET", ["shell"]) => Ok(Self::List),
+            ("GET", ["shell", id]) => Ok(Self::read((*id).into(), query("wait_ms").as_deref())),
+            ("GET", ["shell", id, "output"]) => Self::output((*id).into(), query),
+            ("POST", ["shell", id, "input"]) => {
                 Self::input((*id).into(), &body()?).ok_or_else(shell_arguments)
             }
-            ("POST", ["shell" | "bash", id, "stop"]) => Self::stop((*id).into(), &body()?),
+            ("POST", ["shell", id, "stop"]) => Self::stop((*id).into(), &body()?),
             _ => {
                 let message = "This Shell operation is not available.";
                 Err(ApiError::new(405, "forbidden-route", message).public(message))

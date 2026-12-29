@@ -367,32 +367,12 @@ pub(crate) fn log_policy(days: Option<u64>) -> crate::log_retention::Policy {
     policy
 }
 
-/// Run the log rules on `<home>/logs` and delete the event files of older gateways, or list
-/// what goes with `dry_run`.
+/// Run the log rules on `<home>/logs`, or list what goes with `dry_run`.
 pub(crate) fn sweep_logs(home: &Path, days: Option<u64>, dry_run: bool) -> String {
     let policy = log_policy(days);
     let now = crate::log_retention::now_ms();
     let logs = crate::log_retention::sweep(&home.join("logs"), policy, now, dry_run);
-    let events = old_events(home, days, dry_run);
-    let mut out = logs_text(&logs, policy, dry_run);
-    if let Some(events) = events {
-        out.push('\n');
-        out.push_str(&events);
-    }
-    out
-}
-
-/// One line about the event files of older gateways, when some are old enough to go.
-fn old_events(home: &Path, days: Option<u64>, dry_run: bool) -> Option<String> {
-    let (days, now) = (days.unwrap_or(DEFAULT_DAYS), crate::log_retention::now_ms());
-    let sweep = crate::log_retention::sweep_old_events(home, days, now, dry_run);
-    let action = if dry_run { "would remove" } else { "removed" };
-    (!sweep.removed.is_empty()).then(|| {
-        format!(
-            "Session events of an older Vis: {action} {} (age limit {days} days).",
-            files_text(&sweep)
-        )
-    })
+    logs_text(&logs, policy, dry_run)
 }
 
 fn files_text(sweep: &crate::log_retention::Sweep) -> String {
@@ -448,13 +428,6 @@ pub(super) async fn messages(home: &Path, db: &str, days: Option<u64>) -> Vec<Me
                 logs_text(&logs, policy, true),
             )
             .fix("The gateway removes them in its next log maintenance, or run `vis-agent doctor --purge`."),
-        );
-    }
-    if let Some(events) = old_events(home, days, true) {
-        out.push(
-            Message::new(Level::Info, "foundation-core", Some("events"), events).fix(
-                "Vis does not read them any more. Remove them with `vis-agent doctor --purge`.",
-            ),
         );
     }
     if n == 0 {
@@ -583,13 +556,6 @@ mod tests {
             .unwrap()
             .set_modified(SystemTime::now() - std::time::Duration::from_secs(30 * 86_400))
             .unwrap();
-        let events = home.join("gateway/events");
-        fs::create_dir_all(&events).unwrap();
-        fs::write(events.join("s1.ndjson"), "row").unwrap();
-        let rows = messages(&home, "/no/such/db", Some(0)).await;
-        let warned = rows.iter().any(|row| row.check == Some("events"));
-        let all = sweep_logs(&home, Some(0), false);
-        let events_gone = !events.exists();
         let rows = messages(&home, "/no/such/db", None).await;
         let dry = sweep_logs(&home, None, true);
         let kept = old.exists();
@@ -602,13 +568,6 @@ mod tests {
         assert!(
             dry.starts_with("Logs: would remove 1 file, 10 B (age limit 14 days, size limit "),
             "{dry}"
-        );
-        assert!(warned && events_gone);
-        assert!(
-            all.ends_with(
-                "\nSession events of an older Vis: removed 1 file, 3 B (age limit 0 days)."
-            ),
-            "{all}"
         );
         assert!(kept && gone);
         assert!(done.starts_with("Logs: removed 1 file, 10 B"), "{done}");

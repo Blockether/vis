@@ -239,7 +239,7 @@ pub(crate) async fn read(
     })
 }
 
-/// The place of the cursor `after` in the requests of `session`. A cursor of an earlier gateway starts again.
+/// The place of the cursor `after` in the requests of `session`. A cursor from before a restart starts again.
 pub(crate) fn position(epoch: &str, session: &str, after: &Sent<String>) -> Result<i64, ApiError> {
     if after.is_empty() {
         return Ok(0);
@@ -338,17 +338,11 @@ pub struct Scopes {
     pub spaces: Vec<String>,
     pub team: String,
     pub is_child: bool,
-    /// Old logs of the project and the root. They take no new entries.
-    legacy: Vec<String>,
 }
 
 impl Scopes {
-    fn writes(&self, gid: &str) -> bool {
+    fn has(&self, gid: &str) -> bool {
         self.team == gid || self.spaces.iter().any(|id| id == gid)
-    }
-
-    fn reads(&self, gid: &str) -> bool {
-        self.writes(gid) || self.legacy.iter().any(|id| id == gid)
     }
 
     pub fn active(&self) -> Vec<String> {
@@ -366,20 +360,16 @@ async fn scopes_of(gw: &Gateway, facts: &SessionFacts) -> Result<Scopes, ApiErro
             spaces: Vec::new(),
             team: team_scope(row.leader_id.as_str()),
             is_child: true,
-            legacy: Vec::new(),
         });
     }
-    let mut legacy: Vec<String> = session.project_id.iter().cloned().collect();
-    if let Some(root) = facts.root.as_ref().filter(|r| !r.is_empty()) {
-        let key = canonical_json_str(&(session.owner_id.as_deref().unwrap_or("local"), root));
-        legacy.push(format!("workspace:{}", sha256_hex(key.as_bytes())));
-    }
-    let local = |ids: Vec<String>| ids.iter().filter_map(|id| local_space(id)).collect();
     Ok(Scopes {
-        spaces: local(session.space_ids.clone()),
+        spaces: session
+            .space_ids
+            .iter()
+            .filter_map(|id| local_space(id))
+            .collect(),
         team: team_scope(&session.id),
         is_child: false,
-        legacy: local(legacy),
     })
 }
 
@@ -444,12 +434,12 @@ pub async fn space(
     let scopes = scopes(gw, sid).await?;
     if let Some(gid) = requested {
         return scopes
-            .reads(gid)
+            .has(gid)
             .then(|| gid.to_owned())
             .ok_or_else(unavailable);
     }
     if let Some(gid) = entry_space(gw, entry).await?
-        && scopes.reads(&gid)
+        && scopes.has(&gid)
     {
         return Ok(gid);
     }
@@ -476,7 +466,7 @@ async fn publish_space(
         .await?
         .or_else(|| requested.map(str::to_owned));
     if let Some(gid) = gid {
-        if requested.is_some_and(|id| id != gid) || !scopes.writes(&gid) {
+        if requested.is_some_and(|id| id != gid) || !scopes.has(&gid) {
             return Err(unavailable());
         }
         return Ok(gid);
@@ -511,7 +501,7 @@ async fn members(gw: &Gateway, gid: &str) -> Result<Vec<(Member, SessionFacts)>,
             .store
             .session_get(member.session_id.clone())
             .await?
-            && scopes_of(gw, &facts).await?.writes(gid)
+            && scopes_of(gw, &facts).await?.has(gid)
         {
             out.push((member, facts));
         }
@@ -923,7 +913,7 @@ async fn check_recipient(
         .await?
         .ok_or_else(|| refusal(format!("Ping recipient {recipient} is not a known session. Use council.members() to get the session ids of this Space.")))?;
     let child = store.agent_get(recipient.into()).await?;
-    if !scopes_of(gw, &facts).await?.writes(gid) {
+    if !scopes_of(gw, &facts).await?.has(gid) {
         return Err(refusal(format!(
             "Ping recipient {recipient} is not in this Space ({gid}). Add it to the Space, then ping it again. To read its history without an answer, use read_session(id)."
         )));

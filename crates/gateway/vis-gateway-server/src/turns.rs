@@ -31,7 +31,7 @@ pub(crate) mod guard;
 #[cfg(test)]
 mod guard_bench;
 use delegation::{DelegationCheckpoint, delegation_history};
-pub(crate) use delegation::{Duty, council_request, is_history, project_agent_checkpoint};
+pub(crate) use delegation::{Duty, council_request};
 #[cfg(feature = "turn-fixture")]
 pub(crate) mod fixture;
 mod fold_audit;
@@ -3833,8 +3833,11 @@ mod tests {
     #[test]
     fn a_child_does_not_inherit_the_parents_shell_context() {
         let private = format!("{}t1: running", vis_engine::context::SHELL_UPDATE_HEADER);
-        let history =
-            delegation_history(vec![text_message(Role::User, private)].into(), vec![], None);
+        let history = delegation_history(
+            DelegationCheckpoint::from_messages(&[text_message(Role::User, private)]),
+            vec![],
+            None,
+        );
         assert!(history.is_empty());
     }
 
@@ -4073,8 +4076,7 @@ mod tests {
                 text_message(Role::User, "Council ping — not part of the tail"),
             ])
             .collect::<Vec<_>>();
-        let raw = serde_json::to_string(&history).unwrap();
-        let text = project_agent_checkpoint(&raw).unwrap();
+        let text = serde_json::to_string(&DelegationCheckpoint::from_messages(&history)).unwrap();
         let compact: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(compact["rules"].as_array().unwrap().len(), 2);
         assert!(!text.contains("Leader-private context."));
@@ -4092,7 +4094,11 @@ mod tests {
         let project = text_message(Role::System, "Shared project guidance");
         let stale = text_message(Role::System, ";; -- SYSTEM-PROMPT --\nStale bindings");
         for parent in [vec![project.clone()], vec![stale, project.clone()]] {
-            let history = delegation_history(parent.into(), vec![own.clone()], None);
+            let history = delegation_history(
+                DelegationCheckpoint::from_messages(&parent),
+                vec![own.clone()],
+                None,
+            );
             assert_eq!(history, vec![own.clone(), project.clone()]);
         }
     }
@@ -4106,14 +4112,18 @@ mod tests {
         let child = system(";; -- TURN-SYSTEM-CONTEXT --\nOnly for the subagent.");
         assert_eq!(
             delegation_history(
-                vec![stable.clone(), leader.clone()].into(),
+                DelegationCheckpoint::from_messages(&[stable.clone(), leader.clone()]),
                 vec![child.clone()],
                 None
             ),
             vec![stable.clone(), child]
         );
         assert_eq!(
-            delegation_history(vec![stable.clone(), leader].into(), vec![], None),
+            delegation_history(
+                DelegationCheckpoint::from_messages(&[stable.clone(), leader]),
+                vec![],
+                None
+            ),
             vec![stable]
         );
     }
@@ -4129,7 +4139,7 @@ mod tests {
         let parent = system("Read-only session snapshot:\n{\"role\":\"leader\"}");
         assert_eq!(
             delegation_history(
-                vec![stable.clone(), leader, parent].into(),
+                DelegationCheckpoint::from_messages(&[stable.clone(), leader, parent]),
                 vec![stable.clone(), child.clone(), system(own)],
                 Some(own),
             ),

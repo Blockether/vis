@@ -399,13 +399,6 @@ fn install_update_rollback_uninstall() {
     assert!(text.contains("installed vis 0.1.0"), "{text}");
     assert!(text.contains("v0.1.0  (installed)"), "{text}");
 
-    // A new launcher upgrades the edition saved by an older installation.
-    let record_path = world.vis_home().join("install/install.json");
-    let mut record: serde_json::Value =
-        serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
-    record["edition"] = "legacy".into();
-    fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
-
     let store = world.vis_home().join("runtimes/demo");
     for (version, format) in [("0.8.0", 1), ("0.9.0", 2)] {
         let path = store.join(version);
@@ -423,9 +416,6 @@ fn install_update_rollback_uninstall() {
     assert!(store.join("0.8.0").is_dir(), "{update}");
     assert!(store.join("0.9.0").is_dir(), "{update}");
     assert_eq!(world.command_marker(), "0.2.0");
-    let record: serde_json::Value =
-        serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
-    assert_eq!(record["edition"], "vis");
     let selected = world.selected();
     assert!(
         selected.starts_with(&format!("0.2.0 {COMMIT_B} release")),

@@ -44,8 +44,7 @@ A reply stays in the log of its thread. Messages between a session and its subag
 separate log of that session. Members can read the entire log of a space. A session that leaves
 a space can no longer read its log.
 
-Older versions also kept a log for each project and directory. Those logs stay readable and
-take no new messages. Leave out credentials, private data, and full logs.
+Leave out credentials, private data, and full logs.
 
 Council and subagents are always available.
 

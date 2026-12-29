@@ -176,8 +176,8 @@ impl CreateRequest {
         let owner = self.owner.as_deref().unwrap_or("local");
         let id = match (&self.project_id, &self.root) {
             (Some(id), _) => Some(id.clone()),
-            // Older clients send the project's path instead of its id. This lookup
-            // compares stored text and does not resolve any filesystem aliases.
+            // A client can name a project by its folder. This lookup compares stored
+            // text and does not resolve any filesystem aliases.
             (None, Some(root)) if req.is_remote_host() => {
                 store
                     .project_id_by_root(Some(owner.into()), root.clone())

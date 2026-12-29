@@ -247,14 +247,6 @@ fn update(
     let choice = choice(ctx, parsed, plan)?;
     run_choice(ctx, &choice)?;
     match record {
-        Some(record) if record.edition != "vis" => {
-            let record = Record {
-                edition: "vis".to_owned(),
-                ..record
-            };
-            record.write(&ctx.layout)?;
-            completions::install(ctx, true);
-        }
         Some(_) => completions::install(ctx, true),
         None => ctx.say("no vis-agent command is installed; run vis-agent install to add one"),
     }
