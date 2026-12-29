@@ -314,10 +314,10 @@ describe("FilePanel", () => {
       expect(tab).toHaveClass("px-(--layout-sm)", "type-control-caption", "emphasis-heading");
       expect(tab.className).not.toMatch(/(^| )p[lr]-/);
     }
-    // Keep the full touch target and match the composer chip width with a mouse.
+    // Keep the full touch target. The cross ends as far from the edge as the file icon starts.
     for (const name of ["Close app.ts", "Close NOTES.md"]) {
       const close = screen.getByRole("button", { name });
-      expect(close).toHaveClass("w-9", "mouse:w-(--layout-lg)");
+      expect(close).toHaveClass("w-9", "mouse:w-auto", "pr-tab-cross");
       expect(close.previousElementSibling).toHaveClass("h-(--layout-sm)");
       expect(close).not.toHaveClass("mouse:opacity-0");
       expect(close.previousElementSibling).not.toHaveClass("mouse:opacity-0");

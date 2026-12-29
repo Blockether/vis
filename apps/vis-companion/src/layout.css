@@ -443,6 +443,10 @@
    about 2. It gives back the difference, so the gaps of a bar look equal. */
 @utility narrow-glyph { margin-inline: calc(var(--vis-icon-action) * -4 / 24); }
 
+/* A cross is 2 of 24 units emptier at its side than a file icon. The tab gives it back,
+   so both stand at the same distance from its edges. */
+@utility pr-tab-cross { padding-right: calc(var(--layout-sm) - var(--vis-icon-chip) * 2 / 24); }
+
 /* Separators split the crop toolbar gap. The hit areas follow the icons. */
 @utility crop-tools {
   --layout-icon-gap: var(--layout-lg);

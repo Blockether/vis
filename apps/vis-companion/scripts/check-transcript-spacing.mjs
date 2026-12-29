@@ -1,4 +1,4 @@
-// Measure real transcript gaps on a phone, tablet and desktop in all disclosure states.
+// Measure real transcript gaps and file tabs on a phone, tablet and desktop.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -7,6 +7,36 @@ import { createServer } from 'vite';
 const root = resolve(import.meta.dirname, '..');
 const cases = JSON.parse(readFileSync(resolve(root, 'src/look/run-cases.json'), 'utf8'));
 const notes = [...cases.settled, ...cases.live].map((step) => step.assistant_prose).filter(Boolean);
+
+/** The ink of a file icon and of a cross stands at the same distance from the edges of its tab. */
+async function checkFileTabs(page, device) {
+  await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=FilePanel&state=code&theme=blockether-light`);
+  await page.waitForSelector('body[data-look-ready="code"]');
+  await page.evaluate(() => document.fonts.ready);
+  for (const tokens of ['', '--vis-space-sm: 12px;', '--vis-file-tab-icon-chip: 15px;']) {
+    const style = await page.addStyleTag({ content: `:root { ${tokens} }` });
+    const tabs = await page.getByRole('tablist', { name: 'Open files' }).locator('[data-slot="closable"]').evaluateAll((items) =>
+      items.map((item) => {
+        const tab = item.getBoundingClientRect();
+        const lead = item.querySelector('[role="tab"] svg').getBoundingClientRect();
+        const cross = item.querySelector('.lucide-x').getBoundingClientRect();
+        // In its 24 units a page starts at 4 and a cross ends at 18.
+        return {
+          left: lead.left - tab.left + lead.width * 4 / 24,
+          right: tab.right - parseFloat(getComputedStyle(item).borderRightWidth) - cross.right + cross.width * 6 / 24,
+          target: item.querySelector('.lucide-x').closest('button').offsetWidth,
+        };
+      }));
+    assert.equal(tabs.length, 3);
+    for (const { left, right, target } of tabs) {
+      assert.ok(Math.abs(left - right) < 0.1, `${device}/file tab ${tokens}: left ${left}, right ${right}`);
+      if (device !== 'desktop') assert.ok(target >= 36, `${device}/file tab ${tokens}: close target ${target}`);
+    }
+    await style.evaluate((node) => node.remove());
+  }
+  console.log(`${device}/file tabs: equal edges`);
+}
+
 const server = await createServer({ root, logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
 await server.listen();
 const browser = await chromium.launch();
@@ -32,6 +62,7 @@ try {
       });
       assert.deepEqual(errors, [], `${device}/${state}: ${errors.join(', ')}`);
     };
+    await checkFileTabs(page, device);
     const expected = 16;
     // Text is 16px of ink in a taller line, so rounding moves a gap by one pixel at most.
     const slack = 1;

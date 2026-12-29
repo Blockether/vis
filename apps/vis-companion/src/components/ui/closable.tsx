@@ -41,11 +41,11 @@ const rule = cva('h-(--layout-sm) w-px shrink-0 self-center', {
   compoundVariants: [{ face: 'tab', selected: false, className: 'bg-dialog-hint/40' }],
 });
 
-const cross = cva('shrink-0 mouse:w-(--layout-lg) items-center justify-center hover:opacity-(--vis-hover-opacity)', {
+const cross = cva('shrink-0 items-center hover:opacity-(--vis-hover-opacity)', {
   variants: {
     face: {
-      tab: 'flex w-9 focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge',
-      chip: 'inline-flex h-4 w-6',
+      tab: 'flex w-9 mouse:w-auto justify-end pl-(--layout-xs) pr-tab-cross focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge',
+      chip: 'inline-flex h-4 w-6 mouse:w-(--layout-lg) justify-center',
     },
   },
 });
