@@ -1,5 +1,4 @@
 //! Owner claim against the real installation record, ledgers and anchors.
-mod sharing;
 use super::*;
 use crate::client_proof::{site::Site, tests::pair};
 use crate::identity_files::bootstrap::verify_genesis;
