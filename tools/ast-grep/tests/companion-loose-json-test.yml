@@ -1,0 +1,13 @@
+id: companion-loose-json
+valid:
+  - const row = record<Session>(value);
+  - const state = jsonObject(value) ?? {};
+  - const words = def.enum as readonly string[];
+  - 'const counts: Record<string, number> = {};'
+  - const step = json as Step;
+invalid:
+  - const row = value as Record<string, unknown>;
+  - const client = answers as unknown as GatewayClient;
+  - 'function read(raw: Record<string, unknown>) { return raw.id; }'
+  - "const isRow = (value: unknown): value is Record<string, unknown> => typeof value === 'object';"
+  - type State = Record<string, unknown>;

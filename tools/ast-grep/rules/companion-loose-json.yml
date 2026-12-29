@@ -1,0 +1,59 @@
+id: companion-loose-json
+language: TypeScript
+severity: error
+message: This hides the type of the data. Read it by a type.
+note: |
+  Read an answer of the gateway by its type in `wire.generated.ts`. Read saved or outside data with
+  `record<T>`, `keyed<T>` or `savedMap` of `lib/unchecked.ts`. JSON whose keys nobody fixes is `JsonObject`.
+  Exceptions:
+  - tests, their harnesses and fixtures, and the stories in `dev/`: they build broken data on purpose.
+  - `wire.generated.ts`: `vis-gen` writes it.
+  - the `lib/identity-*.ts` files below read the answers of the private identity endpoints with their
+    own readers, and other work is open in them. Move each one to `lib/unchecked.ts` and take it off
+    the list. This part of the list only gets shorter.
+rule:
+  any:
+    - pattern: $VALUE as unknown as $TYPE
+    - pattern:
+        context: 'let value: Record<string, unknown>'
+        selector: generic_type
+files:
+  - apps/vis-companion/src/**/*.ts
+ignores:
+  - '**/*.test.ts'
+  - '**/*harness.ts'
+  - apps/vis-companion/src/dev/**
+  - apps/vis-companion/src/test-*.ts
+  - apps/vis-companion/src/lib/*-test-fixture.ts
+  - apps/vis-companion/src/lib/wire.generated.ts
+  - apps/vis-companion/src/lib/identity-chat.ts
+  - apps/vis-companion/src/lib/identity-client.ts
+  - apps/vis-companion/src/lib/identity-council.ts
+  - apps/vis-companion/src/lib/identity-people.ts
+---
+id: companion-loose-json-tsx
+language: Tsx
+severity: error
+message: This hides the type of the data. Read it by a type.
+note: |
+  Read an answer of the gateway by its type in `wire.generated.ts`. Read saved or outside data with
+  `record<T>`, `keyed<T>` or `savedMap` of `lib/unchecked.ts`. JSON whose keys nobody fixes is `JsonObject`.
+  Exceptions:
+  - tests, their harnesses and fixtures, and the stories in `dev/`: they build broken data on purpose.
+  - `wire.generated.ts`: `vis-gen` writes it.
+  - the `lib/identity-*.ts` files below read the answers of the private identity endpoints with their
+    own readers, and other work is open in them. Move each one to `lib/unchecked.ts` and take it off
+    the list. This part of the list only gets shorter.
+rule:
+  any:
+    - pattern: $VALUE as unknown as $TYPE
+    - pattern:
+        context: 'let value: Record<string, unknown>'
+        selector: generic_type
+files:
+  - apps/vis-companion/src/**/*.tsx
+ignores:
+  - '**/*.test.tsx'
+  - '**/*harness.tsx'
+  - apps/vis-companion/src/dev/**
+  - apps/vis-companion/src/test-*.tsx

@@ -83,6 +83,7 @@ Add rules only at zero findings. Clippy already tracks `unwrap`, `expect`, `pani
 | `gateway-wall-clock-inline` | `crate::server::wall_ms` in vis-gateway-server |
 | `json-writer` | `vis_codec::json`, or `vis_codec::wire::json_len` for the length alone |
 | `shared-get-mut-panic` | Build the value, then share it (`ModelDriverBuilder`) |
+| `companion-loose-json`, `companion-loose-json-tsx` | The type in `wire.generated.ts`. For saved or outside data, a reader of `lib/unchecked.ts` |
 
 ## Dependencies
 
