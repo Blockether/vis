@@ -85,68 +85,6 @@ fn peer_wire_is_selected_only_from_the_admitted_session_package() {
 }
 
 #[test]
-fn fake_peer_negotiates_exact_role_version_and_codec() {
-    let frames = valid_frames();
-    let offer = &frames["hello"]["frame"];
-    let good = &frames["hello reply"]["frame"];
-    let descriptor =
-        vis_contract::package::parse_descriptor(&serde_json::to_vec(&peer_descriptor()).unwrap())
-            .unwrap();
-    let exchange = |response: &Value| {
-        negotiate(&descriptor, offer, |sent| {
-            assert_eq!(sent, offer);
-            response.clone()
-        })
-    };
-    assert_eq!(exchange(good).unwrap(), good["value"]);
-    let mut refusal =
-        json!({"id": 1, "error": {"code": "unsupported", "message": "No common limits"}});
-    assert_eq!(
-        exchange(&refusal).unwrap_err(),
-        "Session peer hello refused (unsupported): No common limits"
-    );
-    refusal["id"] = json!(2);
-    assert_ne!(
-        exchange(&refusal).unwrap_err(),
-        "Session peer hello refused (unsupported): No common limits"
-    );
-    let mut equal = good.clone();
-    equal["value"]["limits"] = offer["limits"].clone();
-    assert!(exchange(&equal).is_ok());
-    for (field, wrong) in [
-        ("protocol_version", json!(1)),
-        ("role", json!("extension")),
-        ("features", json!([])),
-        ("features", json!(["stacks", "not-offered"])),
-        ("features", json!(["stacks", "stacks"])),
-        ("codec", json!({"id":"other", "version":3})),
-        ("codec", json!({"id":"fixture", "version":2})),
-    ] {
-        let mut bad = good.clone();
-        bad["value"][field] = wrong;
-        assert!(exchange(&bad).is_err(), "{bad}");
-    }
-    let mut bad = good.clone();
-    bad["value"]["limits"]["depth"] = json!(offer["limits"]["depth"].as_u64().unwrap() + 1);
-    assert!(exchange(&bad).is_err());
-    bad["value"]["limits"]
-        .as_object_mut()
-        .unwrap()
-        .remove("depth");
-    assert!(exchange(&bad).is_err());
-    let mut lower_offer = offer.clone();
-    lower_offer["limits"]["depth"] = json!(40);
-    for too_high in [json!(41), json!(41.0)] {
-        let mut bad = good.clone();
-        bad["value"]["limits"]["depth"] = too_high;
-        assert!(negotiate(&descriptor, &lower_offer, |_| bad).is_err());
-    }
-    bad = good.clone();
-    bad["id"] = json!(2);
-    assert!(exchange(&bad).is_err());
-}
-
-#[test]
 fn session_peer_respects_runtime_platform_exclusions() {
     let Some(target) = vis_contract::package::Target::host() else {
         return;

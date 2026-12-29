@@ -74,10 +74,23 @@ fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(4)
 }
 
-fn make_session(
+fn offer() -> Offer {
+    Offer {
+        codec: Codec {
+            id: "fake".into(),
+            version: 1,
+        },
+        limits: Limits::MAX,
+        features: vec![REUSE_TOOLS.into()],
+        required_features: vec![],
+    }
+}
+
+fn connect(
+    offer: Offer,
     handler: Arc<dyn CallHandler>,
     body: impl FnOnce(Fake) + Send + 'static,
-) -> (Session, thread::JoinHandle<()>) {
+) -> (Result<Session>, thread::JoinHandle<()>) {
     static GENERATION: AtomicUsize = AtomicUsize::new(1);
     let (host_read, peer_write) = pipe().unwrap();
     let (peer_read, host_write) = pipe().unwrap();
@@ -92,22 +105,22 @@ fn make_session(
             generation: GENERATION.fetch_add(1, Ordering::Relaxed) as u64,
             pipes: ControlPipes::new(host_write, host_read),
             process: None,
-            offer: Offer {
-                codec: Codec {
-                    id: "fake".into(),
-                    version: 1,
-                },
-                limits: Limits::MAX,
-                features: vec![REUSE_TOOLS.into()],
-                required_features: vec![],
-            },
+            offer,
             handler,
             retired: Arc::new(|_| {}),
             permit: Permit::reserve().unwrap(),
         },
         deadline(),
-    )
-    .unwrap();
+    );
+    (session, fake)
+}
+
+fn make_session(
+    handler: Arc<dyn CallHandler>,
+    body: impl FnOnce(Fake) + Send + 'static,
+) -> (Session, thread::JoinHandle<()>) {
+    let (session, fake) = connect(offer(), handler, body);
+    let session = session.unwrap();
     session
         .configure(
             1,
@@ -117,6 +130,61 @@ fn make_session(
         )
         .unwrap();
     (session, fake)
+}
+
+/// Connect to a peer that takes the whole offer, with `change` in its answer.
+fn hello_with(offer: Offer, change: impl FnOnce(&mut Value) + Send + 'static) -> Result<Limits> {
+    let (tx, _) = mpsc::channel();
+    let (session, fake) = connect(offer, Arc::new(Calls(tx)), |mut peer| {
+        let hello = peer.recv("hello");
+        let mut answer = json!({"id":hello["id"],"value":{
+            "protocol_version":2,"role":"session","limits":hello["limits"],
+            "features":hello["features"],"codec":{"id":"fake","version":1}
+        }});
+        change(&mut answer);
+        peer.send(answer);
+    });
+    let limits = session.map(|session| session.limits());
+    fake.join().unwrap();
+    limits
+}
+
+#[test]
+fn a_hello_must_fit_the_offer() {
+    let strict = || Offer {
+        limits: Limits {
+            depth: 40,
+            ..Limits::MAX
+        },
+        features: vec![REUSE_TOOLS.into(), "stacks".into()],
+        required_features: vec!["stacks".into()],
+        ..offer()
+    };
+    assert_eq!(hello_with(strict(), |_| {}).unwrap().depth, 40);
+    let lower = |answer: &mut Value| answer["value"]["limits"]["depth"] = json!(39);
+    assert_eq!(hello_with(strict(), lower).unwrap().depth, 39);
+    for (at, wrong) in [
+        ("/id", json!(2)),
+        ("/value/protocol_version", json!(1)),
+        ("/value/role", json!("extension")),
+        ("/value/features", json!([])),
+        ("/value/features", json!(["stacks", "not-offered"])),
+        ("/value/codec/id", json!("other")),
+        ("/value/codec/version", json!(2)),
+        ("/value/limits/depth", json!(41)),
+        ("/value/limits/depth", json!(41.0)),
+        ("/value/limits/depth", Value::Null),
+    ] {
+        let case = format!("{at} {wrong}");
+        let change = move |answer: &mut Value| *answer.pointer_mut(at).unwrap() = wrong;
+        assert!(hello_with(strict(), change).is_err(), "{case}");
+    }
+    let refuse = |answer: &mut Value| {
+        *answer =
+            json!({"id":answer["id"],"error":{"code":"unsupported","message":"No common limits"}});
+    };
+    let refusal = hello_with(strict(), refuse).unwrap_err().to_string();
+    assert!(refusal.contains("No common limits"), "{refusal}");
 }
 
 #[test]
