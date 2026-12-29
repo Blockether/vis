@@ -27,6 +27,48 @@ pub(super) fn current(state: &State, access: &Access) -> Result<SpaceBinding, In
         .ok_or(Invalid)
 }
 
+pub(super) fn insert<R: Admissions>(
+    live: &super::Live<'_, '_, R>,
+    state: &mut State,
+    actor: super::IdentityId,
+    access: &Access,
+) -> Result<SpaceBinding, Invalid> {
+    let space = access.space();
+    if actor != live.owner.human || !has_sender(live, state, space, access.people()) {
+        return Err(Invalid);
+    }
+    if state.attachments.contains_key(space.as_str()) {
+        return current(state, access);
+    }
+    if state.attachments.len() >= super::GRANT_LIMIT {
+        return Err(Invalid);
+    }
+    state.revision = state.revision.checked_add(1).ok_or(Invalid)?;
+    let binding = SpaceBinding {
+        generation: state.revision,
+        audience: audience(access.audience()),
+    };
+    state.attachments.insert(space.as_str().to_owned(), binding);
+    Ok(binding)
+}
+pub(super) fn remove(state: &mut State, space: &str) -> Result<(), Invalid> {
+    state.attachments.remove(space);
+    state.revision = state.revision.checked_add(1).ok_or(Invalid)?;
+    state
+        .invitations
+        .retain(|i| i.proposed.space.as_deref() != Some(space));
+    let mut removed = std::collections::BTreeSet::new();
+    state.grants.retain(|g| {
+        if g.space.as_deref() != Some(space) {
+            return true;
+        }
+        removed.insert((g.person, g.revision));
+        false
+    });
+    state.withdraw_revoked(&removed);
+    Ok(())
+}
+
 fn has_sender<R: Admissions>(
     live: &super::Live<'_, '_, R>,
     state: &State,
@@ -150,22 +192,7 @@ impl<R: Admissions> Desk<'_, R> {
         let (access, _) = chat.select_for_session(owner, space, None)?.into_parts();
         let binding = self.live(owner, |live, state, actor| {
             let _guard = live.pin_chat(&access, Some(owner.credential))?;
-            if actor != live.owner.human || !has_sender(live, state, space, access.people()) {
-                return Err(Invalid);
-            }
-            if state.attachments.contains_key(space.as_str()) {
-                return current(state, &access);
-            }
-            if state.attachments.len() >= super::GRANT_LIMIT {
-                return Err(Invalid);
-            }
-            state.revision = state.revision.checked_add(1).ok_or(Invalid)?;
-            let binding = SpaceBinding {
-                generation: state.revision,
-                audience: audience(access.audience()),
-            };
-            state.attachments.insert(space.as_str().to_owned(), binding);
-            Ok(binding)
+            insert(live, state, actor, &access)
         })?;
         Ok(Attachment {
             scope: self.ledger.scope(),
@@ -225,21 +252,7 @@ impl<R: Admissions> Desk<'_, R> {
             if actor != live.owner.human || state.attachments.get(space) != Some(&binding.binding) {
                 return Err(Invalid);
             }
-            state.attachments.remove(space);
-            state.revision = state.revision.checked_add(1).ok_or(Invalid)?;
-            state
-                .invitations
-                .retain(|i| i.proposed.space.as_deref() != Some(space));
-            let mut removed = std::collections::BTreeSet::new();
-            state.grants.retain(|g| {
-                if g.space.as_deref() != Some(space) {
-                    return true;
-                }
-                removed.insert((g.person, g.revision));
-                false
-            });
-            state.withdraw_revoked(&removed);
-            Ok(())
+            remove(state, space)
         })
     }
 }

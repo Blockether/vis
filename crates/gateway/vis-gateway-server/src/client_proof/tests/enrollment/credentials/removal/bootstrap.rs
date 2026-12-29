@@ -1,3 +1,4 @@
+mod controller;
 use super::*;
 use crate::client_proof::session::steering::{
     bootstrap::{Assignment, Service},
@@ -72,6 +73,20 @@ pub(super) async fn exercise<'a>(
         executor: NonZeroU64::new(generation).unwrap(),
     };
     const ORIGIN: &str = "https://test.invalid";
+    let listener = if std::env::var_os("VIS_TEST_SPACE_AGENT").as_deref()
+        == Some(std::ffi::OsStr::new("controller"))
+    {
+        Some(
+            tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                .await
+                .unwrap(),
+        )
+    } else {
+        None
+    };
+    let origin = listener
+        .as_ref()
+        .map(|l| format!("https://{}", l.local_addr().unwrap()));
     let mut service = Service::default();
     assert!(service.running().is_none());
     assert!(
@@ -107,7 +122,14 @@ pub(super) async fn exercise<'a>(
             .is_err()
     );
     service
-        .install(sessions, owner, host, assignment(1), ORIGIN, Vec::new())
+        .install(
+            sessions,
+            owner,
+            host,
+            assignment(1),
+            origin.as_deref().unwrap_or(ORIGIN),
+            Vec::new(),
+        )
         .unwrap();
     assert!(
         service
@@ -133,8 +155,15 @@ pub(super) async fn exercise<'a>(
             Origin::Space(room.clone()),
             &[Right::Send],
         );
-        desk.attach(owner, &mut chat, &room).unwrap();
     });
+    if let Some(listener) = listener {
+        active.configure(owner, vec![route()]).unwrap();
+        controller::serve(listener, active, owner, other, &mut chat, &room).await;
+        return;
+    }
+    active
+        .with_desk(|desk| desk.attach(owner, &mut chat, &room))
+        .unwrap();
     let directory = active.directory();
     let wrong = directory.assignment("unassigned".into());
     let assigned = directory.assignment(id.into());
@@ -227,6 +256,65 @@ pub(super) async fn exercise<'a>(
     assert!(active.serve_one(&mut chat));
     assert!(next.await.unwrap().is_some());
     let _fresh = offer(active, &mut chat, &mut slot);
+    use crate::client_proof::session::steering::bootstrap::controller::Controller;
+    use vis_contract::space_agent::{SpaceAgentChange, SpaceAgentListing};
+    let mut control = Controller::new(room.clone(), "Planner".into()).unwrap();
+    let post = |path: &str, body| {
+        let mut req = packet(Action::Offer, &authorization(owner), body);
+        *req.uri_mut() = path.parse().unwrap();
+        req
+    };
+    let listing = post("/list", b"{}".to_vec());
+    let response = control
+        .dispatch(active, owner, &mut chat, &listing)
+        .unwrap()
+        .response;
+    let listed: SpaceAgentListing = serde_json::from_slice(response.body()).unwrap();
+    assert!(listed.attached);
+    let removal = post(
+        "/detach",
+        vis_codec::json::to_vec(&SpaceAgentChange {
+            ticket: listed.ticket,
+        })
+        .unwrap(),
+    );
+    chat.unshare_fixture(&local, other.target.human, admission);
+    assert_eq!(
+        control
+            .dispatch(active, owner, &mut chat, &listing)
+            .unwrap()
+            .response
+            .status(),
+        403
+    );
+    assert_eq!(
+        control
+            .dispatch(active, owner, &mut chat, &removal)
+            .unwrap()
+            .response
+            .status(),
+        200
+    );
+    assert_eq!(
+        control
+            .dispatch(active, owner, &mut chat, &removal)
+            .unwrap()
+            .response
+            .status(),
+        403
+    );
+    assert!(
+        active
+            .with_desk(|d| d.attachments(owner))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        active
+            .with_desk(|d| d.check(other, id, &Origin::Space(room.clone()), Right::Send))
+            .is_err()
+    );
+
     service.stop();
     assert!(
         service

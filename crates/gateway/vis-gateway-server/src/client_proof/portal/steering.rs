@@ -17,6 +17,13 @@ use vis_codec::id::SharedSpaceId;
 use vis_contract::space_agent::SpaceAgentAccepted;
 use vis_store_sqlite::spaces::chat::File;
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Empty {
+    #[serde(skip)]
+    _marker: (),
+}
+
 pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
 
 pub(crate) struct Post<'a> {
@@ -32,7 +39,6 @@ impl Post<'_> {
         }
         value.to_str().map_err(|_| Invalid)
     }
-    #[cfg(test)]
     pub(crate) fn verify_view<R: Admissions>(&self, client: &Client<'_, R>) -> Result<(), Invalid> {
         self.verify(client).map(|_| ())
     }
@@ -225,12 +231,6 @@ impl<R: Admissions> Verified<'_, '_, R> {
             ) => {
                 if path == Path::Offer {
                     let body = self.request.body();
-                    #[derive(serde::Deserialize)]
-                    #[serde(deny_unknown_fields)]
-                    struct Empty {
-                        #[serde(skip)]
-                        _marker: (),
-                    }
                     if slot.is_some()
                         || body.len() > 256
                         || body.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{')
@@ -270,7 +270,7 @@ impl<R: Admissions> Verified<'_, '_, R> {
     }
 }
 
-fn json(value: &impl serde::Serialize) -> Result<Response<Vec<u8>>, Invalid> {
+pub(crate) fn json(value: &impl serde::Serialize) -> Result<Response<Vec<u8>>, Invalid> {
     let body = vis_codec::json::to_vec(value).map_err(|_| Invalid)?;
     Ok(response(
         StatusCode::OK,
@@ -279,7 +279,11 @@ fn json(value: &impl serde::Serialize) -> Result<Response<Vec<u8>>, Invalid> {
     ))
 }
 
-fn response(status: StatusCode, mime: Option<HeaderValue>, body: Vec<u8>) -> Response<Vec<u8>> {
+pub(crate) fn response(
+    status: StatusCode,
+    mime: Option<HeaderValue>,
+    body: Vec<u8>,
+) -> Response<Vec<u8>> {
     let mut reply = Response::new(body);
     *reply.status_mut() = status;
     let headers = reply.headers_mut();

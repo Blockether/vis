@@ -17,6 +17,9 @@ use vis_crypto::{IdentityId, jws::Invalid};
 use vis_store_sqlite::{SqliteStore, spaces::chat::File};
 
 type Stamp = [u8; 32];
+pub(crate) fn audience_id(stamps: &[Stamp]) -> Stamp {
+    chat::digest(&[&stamps.concat()])
+}
 pub(crate) struct Selection {
     access: Access,
     file: Option<(i64, File)>,

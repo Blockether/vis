@@ -1,4 +1,5 @@
 //! One explicitly installed, exclusive host per assignment. No startup hook.
+pub(crate) mod controller;
 use super::{
     Admissions, Client, Desk, Invalid, Sessions, SharedSpaceId, SteeringStorage,
     delivery::{Delivery, Host, Route, Routes},
