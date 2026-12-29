@@ -395,11 +395,12 @@ struct Work {
 impl Work {
     async fn fold(&self, call: Invocation, scope: &str) -> String {
         let (store, key) = (self.turns.0.store.clone(), json!(scope));
+        let run = Arc::unwrap_or_clone(call.run);
         let saved = crate::store::folds::publication(&self.folds)
             .await
             .publish(None, async move {
                 store
-                    .fold_session(call.run, call.iteration, key, Some(json!("Gist.")))
+                    .fold_session(run, call.iteration, key, Some(json!("Gist.")))
                     .await
                     .unwrap()
             })
@@ -466,14 +467,14 @@ impl Tools for Work {
                     self.gate.is_open.notified().await;
                 }
                 "goal" => {
-                    let (sid, turn) = (call.run.session_id, call.run.turn_id);
+                    let (sid, turn) = (call.run.session_id.clone(), call.run.turn_id.clone());
                     goals::update(&self.turns, sid, turn, "complete".into())
                         .await
                         .unwrap();
                     self.vendor.aim.take();
                 }
                 "blocked" => {
-                    let (sid, turn) = (call.run.session_id, call.run.turn_id);
+                    let (sid, turn) = (call.run.session_id.clone(), call.run.turn_id.clone());
                     goals::update(&self.turns, sid, turn, "blocked".into())
                         .await
                         .unwrap();

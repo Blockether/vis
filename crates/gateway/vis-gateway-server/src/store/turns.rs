@@ -1055,7 +1055,7 @@ impl NativeStore {
 
     pub(crate) fn turn_record(
         &self,
-        run: Run,
+        run: std::sync::Arc<Run>,
         record: Record,
         cost_usd: Option<f64>,
         request_health: Option<crate::turns::usage::StepHealth>,
@@ -1103,7 +1103,7 @@ impl NativeStore {
     /// store thread holds for it.
     fn save_step(
         &self,
-        run: Run,
+        run: std::sync::Arc<Run>,
         step: StepWrite,
     ) -> StoreResult<(bool, Option<db::FinishTurn>, Vec<IterationAttachment>)> {
         let StepWrite {
@@ -1151,7 +1151,7 @@ impl NativeStore {
     /// Check, end or park a run.
     fn settle(
         &self,
-        run: Run,
+        run: std::sync::Arc<Run>,
         record: Record,
         cost_usd: Option<f64>,
         selected: Option<vis_llm_providers::canonical::Route>,
@@ -1547,7 +1547,7 @@ mod tests {
         let mut view = vis_contract::steps::Step::new(id, 1, 1, StepStatus::Done, Vec::new());
         view.thinking = Some("word ".repeat(4096));
         let mut write = store.turn_record(
-            run.clone(),
+            run.clone().into(),
             Record::View(Box::new(view.into())),
             None,
             None,

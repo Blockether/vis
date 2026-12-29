@@ -68,7 +68,7 @@ impl WorkerPeer {
                 .and_then(|(active, relay)| {
                     active
                         .invocation(&self.sid)
-                        .map(|(run, _)| (relay.clone(), run.turn_id))
+                        .map(|(run, _)| (relay.clone(), run.turn_id.clone()))
                 });
             self.tools.fetch_add(1, Ordering::SeqCst);
             let mut work = RunningTool {

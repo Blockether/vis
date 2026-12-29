@@ -1158,7 +1158,8 @@ impl NativeTurns {
                             session_id: sid.clone(),
                             turn_id: id.clone(),
                             run_id,
-                        },
+                        }
+                        .into(),
                         Settled::Failed,
                     )
                     .await;
@@ -2272,7 +2273,7 @@ impl NativeTurns {
                                 turn_id: tid.clone(),
                                 run_id: run_id.into_string(),
                             };
-                            if self.settle_lost_turn(run, Settled::Cancelled).await {
+                            if self.settle_lost_turn(run.into(), Settled::Cancelled).await {
                                 let ended =
                                     TurnCancel::of(TurnCancelStatus::Cancelled, Some(tid.into()));
                                 return Ok(Response::json(200, &ended));
@@ -2414,7 +2415,11 @@ impl driver::Journal for NativeTurns {
         true
     }
 
-    fn write<'a>(&'a self, run: &'a Run, record: Record) -> BoxFuture<'a, Result<(), RunError>> {
+    fn write<'a>(
+        &'a self,
+        run: &'a Arc<Run>,
+        record: Record,
+    ) -> BoxFuture<'a, Result<(), RunError>> {
         Box::pin(self.save(run, record))
     }
 }
@@ -2439,7 +2444,7 @@ fn with_side_costs(
 }
 
 impl NativeTurns {
-    async fn save(&self, run: &Run, record: Record) -> Result<(), RunError> {
+    async fn save(&self, run: &Arc<Run>, record: Record) -> Result<(), RunError> {
         let (health, side, user_input) = self.take_observed(run, &record).await;
         let step = match &record {
             Record::Step(step) => Some(step),
@@ -2735,7 +2740,7 @@ impl NativeTurns {
 
     /// End a turn that no run task holds: save its end and tell the clients.
     /// False when the store refuses the end.
-    async fn settle_lost_turn(&self, run: Run, status: Settled) -> bool {
+    async fn settle_lost_turn(&self, run: Arc<Run>, status: Settled) -> bool {
         let error = (status == Settled::Failed).then(|| "Cannot complete turn.".to_owned());
         let record = Record::End {
             outcome: vis_engine::reducer::Outcome {

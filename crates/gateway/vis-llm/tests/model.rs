@@ -173,7 +173,7 @@ impl Events for Turn {
     }
 }
 impl Journal for Turn {
-    fn write<'a>(&'a self, _: &'a Run, record: Record) -> BoxFuture<'a, Result<(), RunError>> {
+    fn write<'a>(&'a self, _: &'a Arc<Run>, record: Record) -> BoxFuture<'a, Result<(), RunError>> {
         self.records.lock().push(record);
         Box::pin(async { Ok(()) })
     }

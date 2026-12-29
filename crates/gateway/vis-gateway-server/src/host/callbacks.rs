@@ -643,7 +643,7 @@ async fn dispatch(
         return guard
             .publish(Some(binding.block.issued(control.fold_span)), async move {
                 store
-                    .fold_session(run, iteration, key, gist)
+                    .fold_session(Arc::unwrap_or_clone(run), iteration, key, gist)
                     .await
                     .map_err(|_| fold_failed())?
                     .map(|(receipt, after)| {

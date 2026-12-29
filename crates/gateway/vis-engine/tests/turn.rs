@@ -156,7 +156,7 @@ impl Tools for Scripted {
         let call = calls.last().unwrap();
         assert_eq!(
             (run, iteration, index),
-            (&call.run, call.iteration, call.index)
+            (&*call.run, call.iteration, call.index)
         );
         self.cancelled_projection.clone()
     }
@@ -192,7 +192,11 @@ impl Events for Scripted {
 }
 
 impl Journal for Scripted {
-    fn write<'a>(&'a self, _: &'a Run, record: Record) -> BoxFuture<'a, Result<(), RunError>> {
+    fn write<'a>(
+        &'a self,
+        _: &'a std::sync::Arc<Run>,
+        record: Record,
+    ) -> BoxFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
             let at = match &record {
                 Record::Start(turn) => {

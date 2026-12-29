@@ -3814,11 +3814,11 @@ fn a_message_after_a_stored_failure_is_not_held() {
         h.until(async || script.calls.lock().len() == 1).await;
         let run = {
             let runs = h.turns.0.runs.lock();
-            Run {
+            Arc::new(Run {
                 session_id: sid.clone(),
                 turn_id: tid.into(),
                 run_id: runs.active[&sid].run_id.clone(),
-            }
+            })
         };
         let end = Record::End {
             outcome: vis_engine::reducer::Outcome {

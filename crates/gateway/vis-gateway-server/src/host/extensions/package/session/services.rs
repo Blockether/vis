@@ -615,7 +615,7 @@ impl HostCalls for Services {
             }
             Service::Caller if payload.is_null() => {
                 let (sid, active) = self.caller.as_ref().ok_or(HostFailure)?;
-                let run = active.invocation(sid).map(|(run, _)| run.turn_id);
+                let run = active.invocation(sid).map(|(run, _)| run.turn_id.clone());
                 let caller = self.store.extension_caller(sid.clone(), run);
                 json!(caller.map_err(|_| HostFailure)?)
             }

@@ -12,7 +12,7 @@ use vis_tools::{
 
 #[derive(Clone)]
 struct InvocationOwner {
-    run: Run,
+    run: Arc<Run>,
     iteration: u64,
     index: u64,
     tool_call: String,
@@ -54,7 +54,7 @@ impl Active {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
-    pub(crate) fn invocation(&self, session: &str) -> Option<(Run, u64)> {
+    pub(crate) fn invocation(&self, session: &str) -> Option<(Arc<Run>, u64)> {
         let owner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let owner = owner
             .as_ref()
@@ -62,7 +62,7 @@ impl Active {
         Some((owner.run.clone(), owner.iteration))
     }
 
-    pub(crate) fn form(&self, session: &str) -> Option<(Run, u64, u64)> {
+    pub(crate) fn form(&self, session: &str) -> Option<(Arc<Run>, u64, u64)> {
         let owner = self.0.lock().ok()?;
         let owner = owner.as_ref().filter(|o| o.run.session_id == session)?;
         Some((owner.run.clone(), owner.iteration, owner.index))
@@ -111,13 +111,13 @@ impl Worker {
     pub(super) fn take_attachments(&mut self, run: &Run, iteration: u64) -> Vec<db::NewAttachment> {
         self.guest_attachments
             .extract_if(.., |p| {
-                p.owner.run == *run && p.owner.iteration == iteration
+                *p.owner.run == *run && p.owner.iteration == iteration
             })
             .map(|p| p.input)
             .collect()
     }
     pub(super) fn discard_attachments(&mut self, run: &Run) {
-        self.guest_attachments.retain(|p| p.owner.run != *run);
+        self.guest_attachments.retain(|p| *p.owner.run != *run);
     }
 }
 

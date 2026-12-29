@@ -186,7 +186,7 @@ pub trait Tools: Send + Sync {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Invocation {
-    pub run: Run,
+    pub run: Arc<Run>,
     pub iteration: u64,
     pub index: u64,
     pub call: ToolCall,
@@ -250,7 +250,11 @@ pub trait Journal: Send + Sync {
     }
 
     /// A host checks ownership as part of the write. End or Park claims the terminal slot.
-    fn write<'a>(&'a self, run: &'a Run, record: Record) -> BoxFuture<'a, Result<(), RunError>>;
+    fn write<'a>(
+        &'a self,
+        run: &'a Arc<Run>,
+        record: Record,
+    ) -> BoxFuture<'a, Result<(), RunError>>;
 }
 
 pub trait Events: Send + Sync {
@@ -516,11 +520,11 @@ pub async fn run_turn<P: Policy>(
     plan: TurnPlan,
     cancel: &Cancel,
 ) -> Result<RunResult, RunError> {
-    let run = Run {
+    let run = Arc::new(Run {
         session_id: plan.turn.session_id.clone(),
         turn_id: plan.turn.turn_id.clone(),
         run_id: plan.run_id.clone(),
-    };
+    });
     let saved_steps = plan.steps.len() as u64;
     let prior = plan.prior_steps.last().map_or(0, |step| step.position);
     let steps: Steps = Arc::new(Lock::new(StepViews::new(
@@ -574,7 +578,7 @@ const CUT_ANSWER: &str = "Your last reply hit the output token limit and was cut
 
 struct Driver<'a, P> {
     ports: Ports<'a, P>,
-    run: Run,
+    run: Arc<Run>,
     plan: TurnPlan,
     cancel: &'a Cancel,
     state: Reducer,
@@ -594,7 +598,7 @@ struct Driver<'a, P> {
 
 async fn store_view(
     journal: &dyn Journal,
-    run: &Run,
+    run: &Arc<Run>,
     view: Option<StepRecord>,
 ) -> Result<(), RunError> {
     match view {
@@ -897,7 +901,7 @@ impl<P: Policy> Driver<'_, P> {
         );
         request.messages.extend_from_slice(input);
         let mut call = CallRequest {
-            run: self.run.clone(),
+            run: Run::clone(&self.run),
             iteration,
             route: self.plan.selected_route.clone(),
             attempt: 0,

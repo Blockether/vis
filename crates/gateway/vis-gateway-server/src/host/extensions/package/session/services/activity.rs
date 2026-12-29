@@ -22,7 +22,7 @@ pub(in super::super) struct Activity {
     sending: tokio::sync::Mutex<()>,
 }
 
-type Form = (Run, u64, u64);
+type Form = (Arc<Run>, u64, u64);
 const MAX_ROWS: usize = 64;
 const MAX_PRESENTATION: usize = 256 * 1024;
 
@@ -386,7 +386,7 @@ impl Activity {
     ) -> Option<Projection> {
         let mut slot = self.block.lock();
         let (old, step, form) = &slot.as_ref()?.form;
-        if old != run || *step != iteration || *form != index {
+        if **old != *run || *step != iteration || *form != index {
             return None;
         }
         let mut p = slot.take()?;
@@ -510,7 +510,8 @@ mod tests {
                 session_id: "session".into(),
                 turn_id: "turn".into(),
                 run_id: "run".into(),
-            },
+            }
+            .into(),
             iteration: 1,
             index: 0,
             call: vis_llm_providers::canonical::ToolCall {
@@ -581,7 +582,8 @@ mod tests {
                 session_id: "session".into(),
                 turn_id: "turn".into(),
                 run_id: "run".into(),
-            },
+            }
+            .into(),
             iteration: 1,
             index: 0,
             call: vis_llm_providers::canonical::ToolCall {
@@ -670,7 +672,7 @@ mod tests {
         };
         *activity.block.lock() = Some(Block {
             native: None,
-            form: (run.clone(), 1, 0),
+            form: (run.clone().into(), 1, 0),
             bytes: 0,
             unsent: false,
             rows: vec![

@@ -46,7 +46,7 @@ struct Rig {
     host: Arc<Installed>,
     facts: SessionFacts,
     tool: String,
-    run: vis_engine::driver::Run,
+    run: Arc<vis_engine::driver::Run>,
     root: PathBuf,
     _gateway: Arc<vis_gateway_core::Gateway>,
     _scratch: Scratch,
@@ -129,7 +129,8 @@ impl Rig {
                 session_id: facts.session.id.clone(),
                 turn_id,
                 run_id,
-            },
+            }
+            .into(),
             turn,
             host,
             facts,

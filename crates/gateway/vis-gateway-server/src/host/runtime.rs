@@ -658,7 +658,8 @@ impl Installed {
                         session_id: facts.session.id.clone(),
                         turn_id: id.clone(),
                         run_id: id.clone(),
-                    },
+                    }
+                    .into(),
                     iteration: 0,
                     index: 0,
                     call: vis_llm_providers::canonical::ToolCall {
@@ -3961,7 +3962,8 @@ mod repair_tests {
                     session_id: "session".into(),
                     turn_id: "turn".into(),
                     run_id: "run".into(),
-                },
+                }
+                .into(),
                 iteration: 1,
                 index: 0,
                 call: vis_llm_providers::canonical::ToolCall {
@@ -4172,7 +4174,8 @@ mod hook_tests {
                 session_id: "session".into(),
                 turn_id: "turn".into(),
                 run_id: "run".into(),
-            },
+            }
+            .into(),
             iteration: 2,
             index: 0,
             call: vis_llm_providers::canonical::ToolCall {

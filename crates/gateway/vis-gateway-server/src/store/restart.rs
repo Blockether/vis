@@ -441,7 +441,7 @@ mod tests {
             assert!(
                 store
                     .turn_record(
-                        run.clone(),
+                        run.clone().into(),
                         vis_engine::driver::Record::Step(Box::new(step.clone())),
                         None,
                         None,
@@ -540,7 +540,7 @@ mod tests {
             assert!(
                 store
                     .turn_record(
-                        run.clone(),
+                        run.clone().into(),
                         vis_engine::driver::Record::Step(Box::new(step)),
                         None,
                         None,
@@ -783,7 +783,7 @@ mod tests {
         let step = vis_engine::driver::Record::Step(Box::new(routed(1, "acct-b")));
         assert!(
             store
-                .turn_record(run.clone(), step, None, None, None, None)
+                .turn_record(run.clone().into(), step, None, None, None, None)
                 .await
                 .unwrap()
                 .0
@@ -798,7 +798,7 @@ mod tests {
         // A later step on another account and the end of the turn keep the first account.
         let step = vis_engine::driver::Record::Step(Box::new(routed(2, "acct-c")));
         store
-            .turn_record(run.clone(), step, None, None, None, None)
+            .turn_record(run.clone().into(), step, None, None, None, None)
             .await
             .unwrap();
         let end = vis_engine::driver::Record::End {
@@ -811,7 +811,7 @@ mod tests {
             completed_at: 2,
         };
         store
-            .turn_record(run.clone(), end, None, None, None, None)
+            .turn_record(run.clone().into(), end, None, None, None, None)
             .await
             .unwrap();
         assert_eq!(account(&store, &run).await.as_deref(), Some("acct-b"));

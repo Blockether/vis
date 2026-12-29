@@ -1023,7 +1023,8 @@ def token():
                         session_id: made.facts.session.id.clone(),
                         turn_id: "turn".into(),
                         run_id: "run".into(),
-                    },
+                    }
+                    .into(),
                     iteration: index,
                     index: 0,
                     call: vis_llm_providers::canonical::ToolCall {
@@ -1341,7 +1342,7 @@ async fn reload_during_a_turn() -> std::thread::JoinHandle<()> {
             input: Value::Null,
         };
         let call = Invocation {
-            run,
+            run: run.into(),
             iteration: 1,
             index: 0,
             call,

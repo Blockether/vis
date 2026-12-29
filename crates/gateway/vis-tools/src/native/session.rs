@@ -1448,7 +1448,8 @@ mod tests {
                 session_id: "session".into(),
                 turn_id: "turn".into(),
                 run_id: "run".into(),
-            },
+            }
+            .into(),
             iteration: 1,
             index: 0,
             call: serde_json::from_value(
