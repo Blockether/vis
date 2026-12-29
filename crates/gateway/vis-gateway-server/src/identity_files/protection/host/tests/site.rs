@@ -2982,19 +2982,33 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
         json!({"sessions":[]})
     );
     let member_row = seat(&member).await.unwrap();
-    let private = store.call(move |mut requests| {
-        let db = requests.db();
-        let project = db.project_list(Some(&member_row), vis_store::ArchiveFilter::Exclude)?.remove(0);
-        let sid = db.session_create(&NewSession {
-            owner_id: Some(member_row), root: project.root.unwrap(), claimed: Some(true), ..Default::default()
-        })?;
-        db.session_set_project(&sid, Some(&project.id))?;
-        Ok(sid)
-    }).await.unwrap();
+    let private = store
+        .call(move |mut requests| {
+            let db = requests.db();
+            let project = db
+                .project_list(Some(&member_row), vis_store::ArchiveFilter::Exclude)?
+                .remove(0);
+            let sid = db.session_create(&NewSession {
+                owner_id: Some(member_row),
+                root: project.root.unwrap(),
+                claimed: Some(true),
+                ..Default::default()
+            })?;
+            db.session_set_project(&sid, Some(&project.id))?;
+            Ok(sid)
+        })
+        .await
+        .unwrap();
     let own = json!({"space":space,"session":private,"attached":true});
-    assert_eq!(post("chat/pins", &bob_auth, own.clone()).await.unwrap(),json!({"sessions":[private]}));
+    assert_eq!(
+        post("chat/pins", &bob_auth, own.clone()).await.unwrap(),
+        json!({"sessions":[private]})
+    );
     assert!(post("chat/pins", &auth, own).await.is_none());
-    assert_eq!(post("chat/pins", &auth, history.clone()).await.unwrap(), pinned);
+    assert_eq!(
+        post("chat/pins", &auth, history.clone()).await.unwrap(),
+        pinned
+    );
     let unpin = json!({"space":space,"session":chat,"attached":false});
     assert_eq!(
         post("chat/pins", &auth, unpin).await.unwrap(),
@@ -3012,10 +3026,17 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
             .await
             .is_none()
     );
-    assert!(post("chat/pins", &bob_auth, history.clone()).await.is_none());
+    assert!(
+        post("chat/pins", &bob_auth, history.clone())
+            .await
+            .is_none()
+    );
     let stale = post("chat/share", &auth, original).await;
     post("chat/share", &auth, grant().await).await.unwrap();
-    assert_eq!(post("chat/pins", &bob_auth, history.clone()).await.unwrap(),json!({"sessions":[]}));
+    assert_eq!(
+        post("chat/pins", &bob_auth, history.clone()).await.unwrap(),
+        json!({"sessions":[]})
+    );
     let page = post("chat/history", &bob_auth, history.clone())
         .await
         .unwrap();
