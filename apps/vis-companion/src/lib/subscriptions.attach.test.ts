@@ -5,11 +5,12 @@ import { attached, attachTransport } from './attach-test-fixture';
 import { SessionTranscript } from './session-transcript';
 import { SessionSubscriptionHub } from './subscriptions';
 import type { SseEvent } from './types';
+import { sseEvent } from '../test-events';
 
 let hub: SessionSubscriptionHub | undefined;
 afterEach(() => { hub?.dispose(); vi.useRealTimers(); });
 
-const live = (sid: string, seq: number): SseEvent => ({ type: 'turn.started', session_id: sid, seq });
+const live = (sid: string, seq: number): SseEvent => sseEvent('turn.started', { session_id: sid, seq });
 
 it('keeps a suggestion for the last completed turn while another session is open', async () => {
   const t = attachTransport();
@@ -20,8 +21,8 @@ it('keeps a suggestion for the last completed turn while another session is open
   stream.emit(attached('a', { seq: 1 }));
   leave();
   hub.subscribeOpenSession('b', vi.fn());
-  stream.emit({ type: 'turn.completed', session_id: 'a', turn_id: 't', seq: 2 });
-  const hint = { type: 'session.prompt_suggested', session_id: 'a', turn_id: 't', text: 'Run tests' };
+  stream.emit(sseEvent('turn.completed', { session_id: 'a', turn_id: 't', seq: 2 }));
+  const hint = sseEvent('session.prompt_suggested', { session_id: 'a', turn_id: 't', text: 'Run tests' });
   stream.emit({ ...hint, seq: 3 });
   expect(hub.promptSuggestion('b')).toBeUndefined();
   hub.subscribeOpenSession('a', vi.fn());
@@ -41,7 +42,7 @@ it('takes only the current attach and detail, then takes each newer frame once',
   expect(t.control).toHaveBeenCalledWith(stream.ready.stream_id, { attach: [{ session_id: 'a', attach_id: 1 }], detach: [] }, expect.any(AbortSignal));
   stream.emit(live('a', 5));
   stream.emit(attached('a', { attach_id: 2, seq: 10 }));
-  stream.emit({ type: 'session.detail', session_id: 'a', attach_id: 1 });
+  stream.emit(sseEvent('session.detail', { session_id: 'a', attach_id: 1 }));
   expect(notes).not.toHaveBeenCalled();
   const snapshot = attached('a', { seq: 5 });
   stream.emit(snapshot);
@@ -49,8 +50,8 @@ it('takes only the current attach and detail, then takes each newer frame once',
   stream.emit(live('a', 5));
   stream.emit(live('a', 6));
   stream.emit(live('a', 6));
-  stream.emit({ type: 'session.detail', session_id: 'a', attach_id: 2 });
-  const detail = { type: 'session.detail', session_id: 'a', attach_id: 1 };
+  stream.emit(sseEvent('session.detail', { session_id: 'a', attach_id: 2 }));
+  const detail = sseEvent('session.detail', { session_id: 'a', attach_id: 1 });
   stream.emit(detail);
   expect(notes.mock.calls).toEqual([[snapshot], [live('a', 6)], [detail]]);
 });
@@ -99,10 +100,10 @@ it('resumes complete state and consumes missed events before installing the snap
   expect(t.streams).toHaveLength(1);
   expect(stream.stop).not.toHaveBeenCalled();
   stream.emit(attached('ours', { seq: 10 }));
-  const notice = { type: 'notification', session_id: 'ours', seq: 11, text: 'Once' };
+  const notice = sseEvent('notification', { session_id: 'ours', seq: 11, text: 'Once' });
   stream.emit(notice);
   stream.emit(notice);
-  stream.emit({ type: 'session.status', scope: 'fleet', session_id: 'ours', seq: 90 });
+  stream.emit(sseEvent('session.status', { scope: 'fleet', session_id: 'ours', seq: 90 }));
   stream.lose();
   stream.emit(live('ours', 12));
   stream.open();
@@ -111,7 +112,7 @@ it('resumes complete state and consumes missed events before installing the snap
     { session_id: 'ours', attach_id: 1, after: 11, epoch: 'epoch-1' },
     { session_id: 'incomplete', attach_id: 2 },
   ]);
-  const finished = { type: 'turn.completed', session_id: 'ours', seq: 12, turn_id: 'old' };
+  const finished = sseEvent('turn.completed', { session_id: 'ours', seq: 12, turn_id: 'old' });
   const resume = attached('ours', { reset: false, seq: 12, missed: [finished] });
   stream.emit(resume);
   stream.emit(finished);
@@ -173,8 +174,8 @@ it('refreshes settings and providers on the shared fleet feed', () => {
   hub = new SessionSubscriptionHub(t.client);
   const seen = vi.fn();
   hub.subscribeFleet(seen);
-  t.streams[0].emit({ type: 'settings.changed', scope: 'fleet' });
-  t.streams[0].emit({ type: 'extensions.reloaded', scope: 'fleet', reload_id: 'r1' });
+  t.streams[0].emit(sseEvent('settings.changed', { scope: 'fleet' }));
+  t.streams[0].emit(sseEvent('extensions.reloaded', { scope: 'fleet', reload_id: 'r1' }));
   expect(t.methods.settingsChanged).toHaveBeenCalledOnce();
   expect(t.methods.extensionsReloaded).toHaveBeenCalledWith('r1');
   expect(seen.mock.calls.map(([e]) => e.type)).toEqual(['stream.ready', 'settings.changed', 'extensions.reloaded']);
@@ -217,7 +218,7 @@ it('keeps a fleet stream only while it has a consumer', async () => {
   const offFirst = hub.subscribeFleet(first);
   const offSecond = hub.subscribeFleet(second);
   const stream = t.streams[0];
-  const frame = { type: 'session.status', scope: 'fleet', session_id: 'a', seq: 4 };
+  const frame = sseEvent('session.status', { scope: 'fleet', session_id: 'a', seq: 4 });
   stream.emit(frame);
   expect(first).toHaveBeenLastCalledWith(frame);
   expect(second).toHaveBeenLastCalledWith(frame);
@@ -250,7 +251,7 @@ it('takes a cold snapshot on a new screen without repeating a notice', async () 
   const stream = t.streams[0];
   const snapshot = attached('ours', { seq: 10 });
   stream.emit(snapshot);
-  const notice = { type: 'notification', session_id: 'ours', seq: 11, text: 'Once' };
+  const notice = sseEvent('notification', { session_id: 'ours', seq: 11, text: 'Once' });
   stream.emit(notice);
   stream.emit(notice);
   expect(seen.mock.calls).toEqual([[snapshot], [notice]]);
@@ -306,7 +307,7 @@ it('reads providers after a reload on a session attach', async () => {
   hub = new SessionSubscriptionHub(t.client);
   hub.subscribeSession('a', vi.fn());
   await vi.waitFor(() => expect(t.control).toHaveBeenCalledOnce());
-  t.streams[0].emit({ type: 'extensions.reloaded', session_id: 'a', seq: 1, reload_id: 'r2' });
+  t.streams[0].emit(sseEvent('extensions.reloaded', { session_id: 'a', seq: 1, reload_id: 'r2' }));
   expect(t.methods.extensionsReloaded).toHaveBeenCalledExactlyOnceWith('r2', 'a');
 });
 
@@ -322,7 +323,7 @@ it('delivers a settings notice to each open view of the same gateway', () => {
   const offOther = onSettingsChanged('https://other-settings.example.com', other);
   try {
     hub.subscribeFleet(vi.fn());
-    const notice = { type: 'settings.changed', scope: 'fleet' };
+    const notice = sseEvent('settings.changed', { scope: 'fleet' });
     t.streams[0].emit(notice);
     offFirst();
     t.streams[0].emit(notice);
@@ -398,7 +399,7 @@ it('checks receipt proof again before sending a control', async () => {
   h.subscribeSession('b', vi.fn());
   await vi.advanceTimersByTimeAsync(16_000);
   expect(t.control).toHaveBeenCalledTimes(3);
-  stream.emit({ type: 'turn.started', session_id: 'a', turn_id: 'turn-a', seq: 2 });
+  stream.emit(sseEvent('turn.started', { session_id: 'a', turn_id: 'turn-a', seq: 2 }));
   finish();
   await vi.advanceTimersByTimeAsync(0);
   expect(t.control).toHaveBeenCalledTimes(3);
@@ -425,7 +426,7 @@ it.each(['network error', 'no snapshot'])('keeps old live frames and retries a c
   expect(t.control).toHaveBeenCalledTimes(2);
   await vi.advanceTimersByTimeAsync(1);
   expect(t.control.mock.calls[2][1].attach).toEqual([{ session_id: 'a', attach_id: 3, after: 9, epoch: 'epoch-1' }]);
-  const detail = { type: 'session.detail', session_id: 'a', attach_id: 1 };
+  const detail = sseEvent('session.detail', { session_id: 'a', attach_id: 1 });
   stream.emit(detail);
   const current = attached('a', { attach_id: 3, seq: 9 });
   stream.emit(attached('a', { attach_id: 1, seq: 9 }));
@@ -851,8 +852,8 @@ it.each(['queued row', 'queue cancellation', 'accepted send'] as const)(
     const queue = new Set<string>();
     const applied: number[] = [];
     const connected = vi.fn();
-    const queued = { type: 'turn.queued', session_id: 'a', turn_id: 'new', seq: 11 };
-    const removed = { type: 'turn.queued.deleted', session_id: 'a', turn_id: 'old', seq: 11 };
+    const queued = sseEvent('turn.queued', { session_id: 'a', turn_id: 'new', seq: 11 });
+    const removed = sseEvent('turn.queued.deleted', { session_id: 'a', turn_id: 'old', seq: 11 });
     const first = kind === 'queue cancellation' ? removed : queued;
     const second = { ...queued, turn_id: 'later', seq: 12 };
     h.subscribeOpenSession('a', (e) => {
@@ -983,7 +984,7 @@ it('puts attach, live and missed step events in the transcript store before a li
   const step = { id: 't:1', position: 1, revision: 1, status: 'running' as const, blocks: [], assistant_prose: 'One' };
   const { blocks: _blocks, assistant_prose: _prose, ...head } = step;
   const turn = { turn_id: 't', start: { turn_id: 't', request: 'Go' }, steps: [head], open_step: step };
-  const text = (revision: number, seq: number, offset: number, value: string) => ({ type: 'step.text', session_id: 'a',
+  const text = (revision: number, seq: number, offset: number, value: string) => sseEvent('step.text', { session_id: 'a',
     turn_id: 't', step_id: 't:1', base_revision: revision - 1, revision, field: 'assistant_prose', offset, text: value, seq });
   stream.emit(attached('a', { seq: 1, turn }));
   stream.emit(text(2, 2, 3, ' two'));

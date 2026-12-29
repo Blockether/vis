@@ -5,7 +5,7 @@ import { applyLiveViewEvent, isLiveViewEvent, liveViewFromWire, type LiveView as
 import { useVisitState } from './review-memory';
 import type { SessionSubscriptionHub } from './subscriptions';
 import type { SseEvent } from './types';
-import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT, VIEW_PATCH_EVENT } from './view';
+import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT, VIEW_PATCH_EVENT, type LiveViewEvent } from './view';
 import { watchViewSnapshot } from './view-snapshot';
 
 /**
@@ -85,7 +85,7 @@ function filedRecordReader(sid: string, readRecord?: ReadFiledRecord) {
 
 
 /** An app stays in the menu after it closes; an Activity does not. */
-function applySessionViewEvent(views: LiveViewModel[], event: SseEvent): LiveViewModel[] {
+function applySessionViewEvent(views: LiveViewModel[], event: LiveViewEvent): LiveViewModel[] {
   if (event.type === VIEW_CLOSE_EVENT && views.some((view) => view.id === event.view_id && view.placement === 'attachment')) {
     return views.map((view) => view.id === event.view_id ? { ...view, is_closed: true } : view);
   }
@@ -128,7 +128,7 @@ export function useLiveViews(
     const recordRefreshTimers = new Set<ReturnType<typeof setTimeout>>();
     const filedRecords = filedRecordReader(sid, onRecordFiled);
     let patchTimer: ReturnType<typeof setTimeout> | null = null;
-    let pendingPatches: SseEvent[] = [];
+    let pendingPatches: LiveViewEvent[] = [];
     const flushPatches = () => {
       if (patchTimer !== null) clearTimeout(patchTimer);
       patchTimer = null;
@@ -174,16 +174,16 @@ export function useLiveViews(
         if (type === 'view.open' || type === 'view.patch' || type === 'view.close') {
           flushPatches();
           snapshot.reload();
-          if (type === 'view.close' && typeof event.view_id === 'string') revealRecord(event.view_id);
+          if (type === 'view.close' && event.view_id) revealRecord(event.view_id);
         }
         return;
       }
       if (!isLiveViewEvent(event)) return;
-      const viewId = typeof event.view_id === 'string' ? event.view_id : '';
+      const viewId = event.view_id;
       if (event.type === VIEW_OPEN_EVENT) {
         const opened = liveViewFromWire(event.view);
         if (opened) mounted.set(opened.id, opened.placement);
-      } else if (event.type === VIEW_PATCH_EVENT && viewId && !mounted.has(viewId) && !snapshot.isReading) {
+      } else if (event.type === VIEW_PATCH_EVENT && !mounted.has(viewId) && !snapshot.isReading) {
         snapshot.reload();
       }
       snapshot.note(event);
@@ -200,8 +200,7 @@ export function useLiveViews(
       if (event.type === VIEW_CLOSE_EVENT) {
         if (mounted.get(viewId) === 'attachment') snapshot.reload();
         mounted.delete(viewId);
-        const result = event.result as { artifact_id?: unknown } | undefined;
-        if (event.record_turn_id === undefined && result?.artifact_id) revealRecord(viewId);
+        if (event.record_turn_id === undefined && event.result.artifact_id) revealRecord(viewId);
       }
     };
     const snapshot = watchViewSnapshot({ hub: subscriptions, sid, read: (signal) => client.liveViews(sid, signal),
@@ -222,8 +221,7 @@ export function useLiveViews(
       observe: (event) => {
         if (event.type === 'session.attached' && event.reset === false) {
           filedRecords.retryFailed();
-        } else if (event.type === VIEW_CLOSE_EVENT && isLiveViewEvent(event)
-          && typeof event.view_id === 'string' && typeof event.record_turn_id === 'string') {
+        } else if (event.type === VIEW_CLOSE_EVENT && event.kind === 'live' && event.record_turn_id) {
           revealRecord(event.view_id, event.record_turn_id, event.seq);
         }
       },

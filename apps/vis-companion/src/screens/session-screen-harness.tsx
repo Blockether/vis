@@ -19,7 +19,9 @@ import { stepRevisions, storyStep, type StoryStep } from '../dev/story-steps';
 import { SessionTranscript } from '../lib/session-transcript';
 import { attachAction } from '../lib/transcript-store';
 import type { AttachTranscript, ReviewSnapshot, Session, Step, StepBlock, TurnProgressPayload, TurnSteps } from '../lib/wire.generated';
-import type { SessionAttached, SseEvent, HeldTurn } from '../lib/types';
+import type { EventOf, SessionAttached, SseEvent, HeldTurn } from '../lib/types';
+import { sseEvent } from '../test-events';
+import type { TurnEndEvent } from '../lib/session-stream';
 
 /** The parts of the gateway client and hub this screen touches. */
 type Fake = Record<string, unknown>;
@@ -35,7 +37,7 @@ export function subscriptionHub() {
       };
     },
     emit: (event: SseEvent) => {
-      const missed = event.type === 'session.attached' && event.reset === false ? (event as SessionAttached).missed ?? [] : [];
+      const missed = event.type === 'session.attached' && !event.reset ? event.missed ?? [] : [];
       for (const frame of [...missed, event]) {
         for (const listener of [...listeners]) listener(frame);
       }
@@ -65,32 +67,31 @@ export function turnStep(tid: string, position = 1, fields: StoryStep = {}): Ste
   return storyStep({ id: `${tid}:${position}`, position, status: 'running', ...fields });
 }
 
-const stepFrame = (tid: string, extra: Record<string, unknown> & { type: string }): SseEvent =>
-  ({ session_id: 's1', turn_id: tid, ...extra });
-
 /** `step.updated` of a whole step. */
-export const stepUpdated = (tid: string, step: Step, extra: Record<string, unknown> = {}): SseEvent =>
-  stepFrame(tid, { type: 'step.updated', step, ...extra });
+export const stepUpdated = (turn_id: string, step: Step, extra: Partial<EventOf<'step.updated'>> = {}) =>
+  sseEvent('step.updated', { session_id: 's1', turn_id, step, ...extra });
 
 /** `step.text` on the held revision `base`. */
 export const stepText = (
   tid: string, base: number, text: string,
-  { position = 1, field = 'assistant_prose', offset = 0, ...extra }: Record<string, unknown> = {},
-): SseEvent => stepFrame(tid, { type: 'step.text', step_id: `${tid}:${position}`, base_revision: base,
-  revision: base + 1, field, offset, text, ...extra });
+  { position = 1, ...extra }: { position?: number } & Partial<EventOf<'step.text'>> = {},
+) => sseEvent('step.text', { session_id: 's1', turn_id: tid, step_id: `${tid}:${position}`, base_revision: base,
+  revision: base + 1, text, ...extra });
 
 /** `block.updated` on the held revision `base`. */
 export const blockUpdated = (
   tid: string, base: number, block: Partial<StepBlock> = {},
-  { position = 1, ...extra }: Record<string, unknown> = {},
-): SseEvent => stepFrame(tid, { type: 'block.updated', step_id: `${tid}:${position}`, base_revision: base,
+  { position = 1, ...extra }: { position?: number } & Partial<EventOf<'block.updated'>> = {},
+) => sseEvent('block.updated', { session_id: 's1', turn_id: tid, step_id: `${tid}:${position}`, base_revision: base,
   revision: base + 1, block: { index: 0, id: `${tid}:${position}:${block.index ?? 0}`, status: 'running', ...block }, ...extra });
 
 /** The terminal frame of a turn with the revision of every step. */
 export const turnEnded = (
   tid: string, steps: readonly Step[] = [],
-  { status = 'completed', ...extra }: Record<string, unknown> = {},
-): SseEvent => stepFrame(tid, { type: `turn.${String(status)}`, status, steps: stepRevisions(steps), ...extra });
+  { status = 'completed', ...extra }: Partial<Omit<TurnEndEvent, 'type' | 'status'>> & {
+    status?: 'completed' | 'failed' | 'cancelled' | 'interrupted';
+  } = {},
+) => sseEvent(`turn.${status}`, { session_id: 's1', turn_id: tid, status, steps: stepRevisions(steps), ...extra });
 
 /** `turn` of `session.attached` for a turn that runs with `steps`. */
 export function attachedTurn(

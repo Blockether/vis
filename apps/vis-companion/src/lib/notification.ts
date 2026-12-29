@@ -1,4 +1,5 @@
 import type { SseEvent } from './types';
+import type { NoticeLevel } from './wire.generated';
 
 /** The most notices that one screen keeps. One shows at a time; the others wait as pages. */
 export const MAX_NOTICES = 20;
@@ -21,17 +22,14 @@ export interface SessionNotice {
   path?: string;
 }
 
-const KINDS: Record<string, SessionNotice['kind']> = {
+const KINDS: Record<NoticeLevel, SessionNotice['kind']> = {
   info: 'neutral',
   success: 'ok',
   warn: 'warn',
   error: 'err',
 };
 
-function text(value: unknown): string | undefined {
-  const trimmed = typeof value === 'string' ? value.trim() : '';
-  return trimmed || undefined;
-}
+const trimmed = (value: string | undefined): string | undefined => value?.trim() || undefined;
 
 /**
  * The notice of a `notification` event, or null for any other event.
@@ -41,18 +39,17 @@ function text(value: unknown): string | undefined {
  */
 export function noticeOf(event: SseEvent): SessionNotice | null {
   if (event.type !== 'notification') return null;
-  const body = text(event.text);
+  const body = trimmed(event.text);
   if (!body) return null;
   const notice: SessionNotice = {
-    id: text(event.notice_id) ?? `${String(event.session_id)}:${String(event.seq)}`,
+    id: event.notice_id ?? `${event.session_id}:${event.seq}`,
     text: body,
-    kind: KINDS[typeof event.level === 'string' ? event.level : ''] ?? 'neutral',
+    kind: KINDS[event.level],
   };
-  const title = text(event.title);
-  const source = text(event.extension);
+  const title = trimmed(event.title);
   if (title) notice.title = title;
-  if (source) notice.source = source;
-  if (typeof event.duration_ms === 'number' && event.duration_ms > 0) notice.durationMs = event.duration_ms;
+  if (event.extension) notice.source = event.extension;
+  if (event.duration_ms) notice.durationMs = event.duration_ms;
   return notice;
 }
 

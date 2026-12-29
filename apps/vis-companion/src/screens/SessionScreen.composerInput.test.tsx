@@ -8,6 +8,7 @@ import * as sessionHeader from '../components/SessionHeader';
 import { draftMessageKey, peekDraftMessage } from '../lib/draft-messages';
 import type { ComposerEditorElement } from '../components/composer-box';
 import { editNatively, renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
+import { sseEvent } from '../test-events';
 
 // Regression: typing lag was reported with both English and Polish keyboards.
 // Native edits must not also rebuild the box on every input: the screen reads the
@@ -35,10 +36,10 @@ describe('native composer input', () => {
     vi.useFakeTimers();
     try {
       const suggest = () => act(() => {
-        hub.emit({ type: 'session.prompt_suggested', turn_id: 't', text: 'Run tests', seq: 2 });
+        hub.emit(sseEvent('session.prompt_suggested', { turn_id: 't', text: 'Run tests', seq: 2 }));
         vi.advanceTimersByTime(250);
       });
-      act(() => { hub.emit({ type: 'turn.completed', turn_id: 't', seq: 1 }); });
+      act(() => { hub.emit(sseEvent('turn.completed', { turn_id: 't', seq: 1 })); });
       if (when === 'before') suggest();
       act(() => { editNatively(composer, 'draft'); });
       if (when === 'during') suggest();
@@ -58,8 +59,8 @@ describe('native composer input', () => {
     const composer = screen.getByLabelText('Message Vis') as ComposerEditorElement;
     const hint = { name: 'Suggestion: Run tests' };
     act(() => {
-      hub.emit({ type: 'turn.completed', turn_id: 't', seq: 1 });
-      hub.emit({ type: 'session.prompt_suggested', turn_id: 't', text: 'Run tests', seq: 2 });
+      hub.emit(sseEvent('turn.completed', { turn_id: 't', seq: 1 }));
+      hub.emit(sseEvent('session.prompt_suggested', { turn_id: 't', text: 'Run tests', seq: 2 }));
     });
     expect(await screen.findByRole('button', hint)).toBeVisible();
 
@@ -85,8 +86,8 @@ describe('native composer input', () => {
     renderSessionScreen({ subscriptions: hub });
     const composer = screen.getByLabelText('Message Vis') as ComposerEditorElement;
     act(() => {
-      hub.emit({ type: 'turn.completed', turn_id: 't', seq: 1 });
-      hub.emit({ type: 'session.prompt_suggested', turn_id: 't', text: suggestion, seq: 2 });
+      hub.emit(sseEvent('turn.completed', { turn_id: 't', seq: 1 }));
+      hub.emit(sseEvent('session.prompt_suggested', { turn_id: 't', text: suggestion, seq: 2 }));
     });
     const hint = await screen.findByRole('button', { name: `Suggestion: ${suggestion}` });
     // User report: the suggestion stood apart from the box. Codex shows it as ghost

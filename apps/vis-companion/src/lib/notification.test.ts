@@ -13,11 +13,11 @@ import {
   type NoticePages,
   type SessionNotice,
 } from './notification';
-import type { SseEvent } from './types';
+import type { EventOf } from './types';
+import { sseEvent } from '../test-events';
 
-function event(value: Record<string, unknown>): SseEvent {
-  return { type: 'notification', session_id: 's', seq: 1, ...value } as SseEvent;
-}
+const event = (fields: Partial<EventOf<'notification'>>) =>
+  sseEvent('notification', { session_id: 's', seq: 1, ...fields });
 
 describe('noticeOf', () => {
   it('reads the notice identity and text with its success kind', () => {
@@ -27,8 +27,8 @@ describe('noticeOf', () => {
   it.each([
     ['Slow', 'warn', 'warn'],
     ['Failed', 'error', 'err'],
-    ['Note', 'loud', 'neutral'],
-  ])('reads the notice %j at level %s as %s', (text, level, expected) => {
+    ['Note', 'info', 'neutral'],
+  ] as const)('reads the notice %j at level %s as %s', (text, level, expected) => {
     expect(noticeOf(event({ text, level }))?.kind).toBe(expected);
   });
 
@@ -42,7 +42,7 @@ describe('noticeOf', () => {
 
   it('shows nothing for a blank text or another event', () => {
     expect(noticeOf(event({ text: '  ', level: 'info' }))).toBeNull();
-    expect(noticeOf({ type: 'turn.started', session_id: 's', text: 'Deployed' })).toBeNull();
+    expect(noticeOf(sseEvent('turn.started', { session_id: 's', request: 'Deployed' }))).toBeNull();
   });
 });
 

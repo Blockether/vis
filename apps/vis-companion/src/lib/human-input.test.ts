@@ -1,7 +1,7 @@
 import fixture from './human-input.fixture.json';
 import { describe, expect, it } from 'vitest';
-import type { SseEvent } from './types';
-import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT, isViewEvent } from './view';
+import { VIEW_CLOSE_EVENT, isViewEvent, type InputViewEvent } from './view';
+import type { ViewInputReason } from './wire.generated';
 import {
   applyInputViewEvent,
   clampHumanInputRange,
@@ -22,6 +22,7 @@ import {
   type HumanInputField,
   type HumanInputRequest,
 } from './human-input';
+import { sseEvent, inputOpened, viewClosed } from '../test-events';
 
 it('reads the canonical SDK input View and its field values', async () => {
   const { default: canonical } = await import(
@@ -38,20 +39,12 @@ it('reads the canonical SDK input View and its field values', async () => {
 });
 
 /** The view that the gateway makes from a human-input request. */
-const WIRE = fixture as unknown;
+const WIRE = fixture;
 
-function requested(view: unknown = WIRE): SseEvent {
-  return { type: VIEW_OPEN_EVENT, kind: 'input', session_id: 'sid-1', view } as SseEvent;
-}
+const requested = (view: { id: string; [key: string]: unknown } = WIRE) => inputOpened(view, 'sid-1');
 
-function closed(viewId: string, reason = 'submitted'): SseEvent {
-  return {
-    type: VIEW_CLOSE_EVENT,
-    kind: 'input',
-    session_id: 'sid-1',
-    view_id: viewId,
-    result: { reason },
-  } as SseEvent;
+function closed(view_id: string, reason: ViewInputReason = 'submitted'): InputViewEvent {
+  return { type: VIEW_CLOSE_EVENT, kind: 'input', session_id: 'sid-1', view_id, result: { reason } };
 }
 
 function parsed(): HumanInputRequest {
@@ -344,8 +337,8 @@ describe('applyInputViewEvent', () => {
   it('opens only input-capable Views on the shared lifecycle', () => {
     expect(isViewEvent(requested())).toBe(true);
     expect(isInputViewEvent(requested())).toBe(true);
-    expect(isInputViewEvent({ ...requested(), kind: 'live' })).toBe(false);
-    expect(isInputViewEvent({ type: 'turn.completed' } as SseEvent)).toBe(false);
+    expect(isInputViewEvent(viewClosed('req-1'))).toBe(false);
+    expect(isInputViewEvent(sseEvent('turn.completed'))).toBe(false);
     const pending = applyInputViewEvent([], requested());
     expect(pending.map((row) => row.id)).toEqual(['req-1']);
   });
@@ -366,9 +359,7 @@ describe('applyInputViewEvent', () => {
   it('leaves the list ALONE for anything it cannot act on', () => {
     const pending = applyInputViewEvent([], requested());
     expect(applyInputViewEvent(pending, closed('other'))).toBe(pending);
-    expect(applyInputViewEvent(pending, closed(''))).toBe(pending);
     expect(applyInputViewEvent(pending, requested({ id: 'bad' }))).toBe(pending);
-    expect(applyInputViewEvent(pending, { type: 'turn.started' } as SseEvent)).toBe(pending);
   });
 });
 

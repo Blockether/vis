@@ -13,6 +13,7 @@ import {
   type TranscriptAction,
   type TranscriptState,
 } from './transcript-store';
+import { eventTurnId } from './session-stream';
 import type { TurnSteps } from './wire.generated';
 import type { SseEvent, HeldStep, HeldTurn } from './types';
 
@@ -75,7 +76,7 @@ export class SessionTranscript {
   dispatch(action: TranscriptAction): void {
     if (action.type === 'event') {
       for (const [events, turnId] of this.during) {
-        if (turnId === action.event.turn_id && events.push(action.event) > DURING_LIMIT) events.shift();
+        if (turnId === eventTurnId(action.event) && events.push(action.event) > DURING_LIMIT) events.shift();
       }
     } else if (action.type === 'attach') {
       // The stream is back, so no turn waits for its next try.

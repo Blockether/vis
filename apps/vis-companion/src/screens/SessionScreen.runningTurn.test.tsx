@@ -12,6 +12,7 @@ import { stepRevisions } from '../dev/story-steps';
 import type { ActivityProjection, TurnCouncil } from '../lib/wire.generated';
 import type { SseEvent, HeldTurn } from '../lib/types';
 import { openQueue } from '../test-queue';
+import { sseEvent } from '../test-events';
 
 const activity = activityFixture as unknown as ActivityProjection;
 const councilTurns = councilWake.turns.map((turn) =>
@@ -274,7 +275,7 @@ describe('a running transcript row without canonical session state', () => {
     const turnAttachmentStreamUrl = vi.fn().mockResolvedValue(url);
     const fetchAttachmentBlob = vi.fn();
     const fetchTurnAttachments = vi.fn(async (_sid: string, id: string) => id === turnId ? [row] : []);
-    const listeners = new Set<(event: Record<string, unknown>) => void>();
+    const listeners = new Set<(event: SseEvent) => void>();
     let view: ReturnType<typeof renderSessionScreen> | undefined;
     try {
       view = renderSessionScreen({
@@ -295,7 +296,7 @@ describe('a running transcript row without canonical session state', () => {
             on(true);
             return () => {};
           },
-          subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
+          subscribeSession: (_sid: string, on: (event: SseEvent) => void) => {
             listeners.add(on);
             return () => listeners.delete(on);
           },
@@ -313,8 +314,8 @@ describe('a running transcript row without canonical session state', () => {
 
       act(() => {
         for (const listener of listeners) {
-          listener({ type: 'turn.completed', turn_id: turnId, seq: 2 });
-          listener({ type: 'turn.started', turn_id: 'next-turn', request: 'next request', seq: 3 });
+          listener(sseEvent('turn.completed', { turn_id: turnId, seq: 2 }));
+          listener(sseEvent('turn.started', { turn_id: 'next-turn', request: 'next request', seq: 3 }));
         }
       });
       const finished = await waitFor(() => {
@@ -371,7 +372,7 @@ describe('a running transcript row without canonical session state', () => {
   // Regression, session 3960d3aa-e090-41af-927d-f9ae2e24f200: the last
   // reasoning text survives a 30-minute tool pause, but is not its live phase.
   it('uses current tool progress rather than old reasoning for the live label', async () => {
-    const listeners = new Set<(event: Record<string, unknown>) => void>();
+    const listeners = new Set<(event: SseEvent) => void>();
     renderSessionScreen({
       session: sessionFixture({
         status: 'running',
@@ -398,7 +399,7 @@ describe('a running transcript row without canonical session state', () => {
           on(true);
           return () => {};
         },
-        subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
+        subscribeSession: (_sid: string, on: (event: SseEvent) => void) => {
           listeners.add(on);
           return () => listeners.delete(on);
         },
@@ -419,15 +420,14 @@ describe('a running transcript row without canonical session state', () => {
 
     act(() => {
       for (const listener of listeners)
-        listener({
-          type: 'turn.progress',
+        listener(sseEvent('turn.progress', {
           session_id: 's1',
           turn_id: 't-live',
           iteration: 1,
           progress: 'tool',
           phrase: 'waiting up to 1825s for: sleep 1800',
           seq: 9,
-        });
+        }));
     });
     expect(
       (await screen.findAllByText(/Vis is waiting up to 1825s for: sleep 1800/))
@@ -488,7 +488,7 @@ describe('a running transcript row without canonical session state', () => {
   const withLiveBlock = async (
     frames: (emit: (event: SseEvent) => void) => void,
   ) => {
-    const listeners = new Set<(event: Record<string, unknown>) => void>();
+    const listeners = new Set<(event: SseEvent) => void>();
     renderSessionScreen({
       client: {
         cachedRunningTurn: () => ({
@@ -508,7 +508,7 @@ describe('a running transcript row without canonical session state', () => {
           on(true);
           return () => {};
         },
-        subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
+        subscribeSession: (_sid: string, on: (event: SseEvent) => void) => {
           listeners.add(on);
           return () => listeners.delete(on);
         },
@@ -536,7 +536,7 @@ describe('a running transcript row without canonical session state', () => {
 // row, then jumped above it when the step ended. The note always stands above the work.
 describe('the streamed note of a running step', () => {
   async function liveScreen() {
-    const listeners = new Set<(event: Record<string, unknown>) => void>();
+    const listeners = new Set<(event: SseEvent) => void>();
     const never = new Promise<never>(() => {});
     renderSessionScreen({
       session: sessionFixture({ status: 'running', live: true, current_turn_id: 't-live', running_request: 'find the footer' }),
@@ -546,15 +546,15 @@ describe('the streamed note of a running step', () => {
           on(true);
           return () => {};
         },
-        subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
+        subscribeSession: (_sid: string, on: (event: SseEvent) => void) => {
           listeners.add(on);
           return () => listeners.delete(on);
         },
       },
     });
     await waitFor(() => expect(listeners.size).toBeGreaterThanOrEqual(2));
-    return (event: Record<string, unknown>) => {
-      for (const listener of listeners) listener({ session_id: 's1', turn_id: 't-live', ...event });
+    return (event: SseEvent) => {
+      for (const listener of listeners) listener(event);
     };
   }
   const run = { head: 1, kind: 'steps' as const };
@@ -567,7 +567,7 @@ describe('the streamed note of a running step', () => {
   it('shows a digest before tool arguments finish and reuses it on start', async () => {
     const emit = await liveScreen();
     act(() => {
-      emit({ type: 'turn.started', request: 'find the footer', seq: 1 });
+      emit(sseEvent('turn.started', { session_id: 's1', turn_id: 't-live', request: 'find the footer', seq: 1 }));
       emit(stepUpdated('t-live', turnStep('t-live', 1, { run }), { seq: 2 }));
       emit(blockUpdated('t-live', 1, { code: null }, { run, seq: 3 }));
     });
@@ -583,7 +583,7 @@ describe('the streamed note of a running step', () => {
   it('paints the note above the digest while it streams and after the step', async () => {
     const emit = await liveScreen();
     act(() => {
-      emit({ type: 'turn.started', request: 'find the footer', seq: 1 });
+      emit(sseEvent('turn.started', { session_id: 's1', turn_id: 't-live', request: 'find the footer', seq: 1 }));
       emit(stepUpdated('t-live', turnStep('t-live', 1, { run }), { seq: 2 }));
       emit(stepText('t-live', 1, 'Plan it.', { field: 'thinking', run, seq: 3 }));
       emit(stepText('t-live', 2, 'Looking for the footer.', { run, seq: 4 }));
@@ -602,7 +602,7 @@ describe('the streamed note of a running step', () => {
     const emit = await liveScreen();
     // Until its note lands, the gateway keeps a step in the run before it.
     act(() => {
-      emit({ type: 'turn.started', request: 'find the footer', seq: 1 });
+      emit(sseEvent('turn.started', { session_id: 's1', turn_id: 't-live', request: 'find the footer', seq: 1 }));
       emit(stepUpdated('t-live', turnStep('t-live', 1, { run }), { seq: 2 }));
       emit(stepText('t-live', 1, 'First I list.', { run, seq: 3 }));
       emit(blockUpdated('t-live', 2, { status: 'done', code: 'ls()', stdout: 'a\n' }, { run, seq: 4 }));
@@ -621,7 +621,7 @@ describe('the streamed note of a running step', () => {
 
 describe('the wait between a submit and the first token', () => {
   it('says the message is sent, then names the model it waits on', async () => {
-    const listeners = new Set<(event: Record<string, unknown>) => void>();
+    const listeners = new Set<(event: SseEvent) => void>();
     const never = new Promise<never>(() => {});
 
     renderSessionScreen({
@@ -641,7 +641,7 @@ describe('the wait between a submit and the first token', () => {
           on(true);
           return () => {};
         },
-        subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
+        subscribeSession: (_sid: string, on: (event: SseEvent) => void) => {
           listeners.add(on);
           return () => listeners.delete(on);
         },
@@ -649,18 +649,17 @@ describe('the wait between a submit and the first token', () => {
     });
 
     await waitFor(() => expect(listeners.size).toBeGreaterThanOrEqual(2));
-    const emit = (event: Record<string, unknown>) => {
+    const emit = (event: SseEvent) => {
       for (const listener of listeners) listener(event);
     };
 
     act(() => {
-      emit({
-        type: 'turn.started',
+      emit(sseEvent('turn.started', {
         session_id: 's1',
         turn_id: 't-live',
         request: 'measure the wait',
         seq: 1,
-      });
+      }));
     });
 
     // Nothing has come back yet, and the one thing this screen knows for certain
@@ -669,28 +668,26 @@ describe('the wait between a submit and the first token', () => {
     expect(screen.queryByText(/Vis is waiting for an update/)).toBeNull();
 
     act(() => {
-      emit({
-        type: 'turn.progress',
+      emit(sseEvent('turn.progress', {
         session_id: 's1',
         turn_id: 't-live',
         progress: 'attachment-transcription',
         iteration: 1,
         seq: 2,
-      });
+      }));
     });
 
     expect((await screen.findAllByText(/Vis is transcribing the recording/)).length).toBeGreaterThan(0);
 
     act(() => {
-      emit({
-        type: 'turn.progress',
+      emit(sseEvent('turn.progress', {
         session_id: 's1',
         turn_id: 't-live',
         progress: 'attachment-transcription',
         iteration: 1,
         transcription: { recording: 2, recordings: 3, percent: 42 },
         seq: 3,
-      });
+      }));
     });
 
     expect(
@@ -698,8 +695,7 @@ describe('the wait between a submit and the first token', () => {
     ).toBeGreaterThan(0);
 
     act(() => {
-      emit({
-        type: 'turn.progress',
+      emit(sseEvent('turn.progress', {
         session_id: 's1',
         turn_id: 't-live',
         progress: 'provider-call',
@@ -707,17 +703,17 @@ describe('the wait between a submit and the first token', () => {
         reason: 'user-submit',
         model: 'claude-opus-5',
         seq: 4,
-      });
+      }));
     });
 
     for (const phase of await screen.findAllByText(/Vis is calling claude-opus-5/)) {
       expect(phase.closest('[aria-hidden="true"], [role="status"]')).toHaveClass('select-none');
     }
     expect(screen.queryByText(/Vis is transcribing/)).toBeNull();
-    act(() => emit({
-      type: 'turn.progress', session_id: 's1', turn_id: 't-live', iteration: 1,
+    act(() => emit(sseEvent('turn.progress', {
+      session_id: 's1', turn_id: 't-live', iteration: 1,
       progress: 'provider-call', phrase: 'Checking order totals.', seq: 5,
-    }));
+    })));
     expect((await screen.findAllByText(/Checking order totals/)).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Checking order totals\.{4}/)).toBeNull();
     act(() => {
@@ -728,7 +724,7 @@ describe('the wait between a submit and the first token', () => {
   });
 
   it('says how long the model is silent and when Svar acts, until output arrives', async () => {
-    const listeners = new Set<(event: Record<string, unknown>) => void>();
+    const listeners = new Set<(event: SseEvent) => void>();
     const never = new Promise<never>(() => {});
 
     renderSessionScreen({
@@ -748,7 +744,7 @@ describe('the wait between a submit and the first token', () => {
           on(true);
           return () => {};
         },
-        subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
+        subscribeSession: (_sid: string, on: (event: SseEvent) => void) => {
           listeners.add(on);
           return () => listeners.delete(on);
         },
@@ -756,34 +752,31 @@ describe('the wait between a submit and the first token', () => {
     });
 
     await waitFor(() => expect(listeners.size).toBeGreaterThanOrEqual(2));
-    const emit = (event: Record<string, unknown>) => {
+    const emit = (event: SseEvent) => {
       for (const listener of listeners) listener(event);
     };
 
     act(() => {
-      emit({
-        type: 'turn.started',
+      emit(sseEvent('turn.started', {
         session_id: 's1',
         turn_id: 't-live',
         request: 'measure the wait',
         seq: 1,
-      });
-      emit({
-        type: 'turn.progress',
+      }));
+      emit(sseEvent('turn.progress', {
         session_id: 's1',
         turn_id: 't-live',
         progress: 'extension-readiness',
         extension_wait: { stage: 'preparing', package: 'vis-spel', started_at: 1_000 },
         ts: 4_000,
         seq: 2,
-      });
+      }));
     });
 
     expect((await screen.findAllByText(/Preparing extensions vis-spel/)).length).toBeGreaterThan(0);
 
     act(() => {
-      emit({
-        type: 'turn.progress',
+      emit(sseEvent('turn.progress', {
         session_id: 's1',
         turn_id: 't-live',
         progress: 'provider-wait',
@@ -795,7 +788,7 @@ describe('the wait between a submit and the first token', () => {
         deadline_in_ms: 180_500,
         deadline_action: 'retry',
         seq: 3,
-      });
+      }));
     });
 
     expect(
@@ -856,7 +849,7 @@ describe('a queued turn that starts before the finished row lands', () => {
   // so the finished turn left the transcript until its durable row was read, and the
   // reader at the end of the page was thrown up to the turn before it.
   it('keeps the finished turn on screen until its row replaces it', async () => {
-    const listeners = new Set<(event: Record<string, unknown>) => void>();
+    const listeners = new Set<(event: SseEvent) => void>();
     let persisted: HeldTurn[] = [];
     const step = turnStep('t-done', 1, { assistant_prose: 'The first answer.' });
     const closed = { ...step, status: 'done' as const, revision: 2 };
@@ -880,7 +873,7 @@ describe('a queued turn that starts before the finished row lands', () => {
           on(true);
           return () => {};
         },
-        subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
+        subscribeSession: (_sid: string, on: (event: SseEvent) => void) => {
           listeners.add(on);
           return () => listeners.delete(on);
         },
@@ -892,19 +885,17 @@ describe('a queued turn that starts before the finished row lands', () => {
     act(() => {
       for (const listener of listeners) {
         listener(stepUpdated('t-done', closed));
-        listener({
-          type: 'turn.completed',
+        listener(sseEvent('turn.completed', {
           turn_id: 't-done',
           seq: 2,
           steps: stepRevisions([closed]),
           content: [{ id: 'answer', type: 'prose', markdown: 'The first answer.' }],
-        });
-        listener({
-          type: 'turn.started',
+        }));
+        listener(sseEvent('turn.started', {
           turn_id: 't-next',
           request: 'the queued question',
           seq: 3,
-        });
+        }));
       }
     });
 

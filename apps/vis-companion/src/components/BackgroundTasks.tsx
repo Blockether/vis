@@ -2,7 +2,8 @@ import { iconSize } from '@/components/ui/classes';
 import { Component, type RefObject, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { holdRows } from '../lib/background-rows';
 import { useClock } from '../lib/clock';
-import type { BackgroundTask, GatewayClient } from '../lib/gateway';
+import type { GatewayClient } from '../lib/gateway';
+import type { Task } from '../lib/wire.generated';
 import type { LiveView } from '../lib/live-view';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import { useCommands } from '../lib/command-registry';
@@ -23,8 +24,7 @@ const OUTPUT_POLL_MS = 1000;
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-function elapsed(start: number | undefined, now: number): string | undefined {
-  if (start === undefined) return undefined;
+function elapsed(start: number, now: number): string {
   const s = Math.max(0, Math.floor((now - start) / 1000));
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
 }
@@ -33,7 +33,7 @@ function elapsed(start: number | undefined, now: number): string | undefined {
 const SETTLE_MS = 3000;
 
 // A Council task has no label. Remove the Task ID from its name.
-function label(task: BackgroundTask): string {
+function label(task: Task): string {
   return task.label ?? task.name.replace(/^t\d+\s+/, '');
 }
 
@@ -57,7 +57,7 @@ export function BackgroundTasks(props: BackgroundProps & { children: (panel: Rea
 
   const { visible, setHolding } = useTaskTab(enabled, open, tasks.length);
   useCommands({
-    'toggle-internal-tasks': enabled && (showInternal || !!all?.some((task) => task.origin?.extension)) && (() => {
+    'toggle-internal-tasks': enabled && (showInternal || !!all?.some((task) => task.origin.extension)) && (() => {
       setInternalSid(showInternal ? undefined : sid);
       setNow(Date.now());
       setDetail('list');
@@ -93,16 +93,16 @@ function useTaskRows({ subscriptions, sid, enabled }: BackgroundProps) {
   const [internalSid, setInternalSid] = useState<string>();
   const showInternal = internalSid === sid;
   const { tasks, agents, next } = useMemo(() => {
-    const tasks: BackgroundTask[] = [];
-    const agents: BackgroundTask[] = [];
+    const tasks: Task[] = [];
+    const agents: Task[] = [];
     let next = Infinity;
     for (const task of all ?? []) {
-      if (!showInternal && task.origin?.extension) continue;
+      if (!showInternal && task.origin.extension) continue;
       if (task.kind === 'subagent') {
         if (task.state === 'running') agents.push(task);
       } else if (task.detached) {
         tasks.push(task);
-      } else if (task.started_at !== undefined) {
+      } else {
         const ready = task.started_at + SETTLE_MS;
         if (ready <= now) tasks.push(task);
         else next = Math.min(ready, next);
@@ -143,8 +143,8 @@ class TaskScrollAnchor extends Component<{
 }
 
 function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, agents, now, detail, setDetail, onClose }: BackgroundProps & {
-  tasks: readonly BackgroundTask[];
-  agents: readonly BackgroundTask[];
+  tasks: readonly Task[];
+  agents: readonly Task[];
   now: number;
   detail: Detail;
   setDetail: (value: Detail) => void;
@@ -168,7 +168,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
     content.current?.focus({ preventScroll: true });
   }, [detail]);
 
-  async function cancel(task: BackgroundTask) {
+  async function cancel(task: Task) {
     if (pending.has(task.id) || task.cancel_reason) return;
     setError(null);
     setPending((current) => new Set(current).add(task.id));
@@ -194,7 +194,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
     }
   }, [choosing, currentId]);
 
-  function openView(task: BackgroundTask) {
+  function openView(task: Task) {
     const ids = new Set(task.view_ids);
     const view = views.find((item) => ids.has(item.id));
     if (!view) return;
@@ -203,7 +203,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
   }
 
   const viewIds = new Set(views.map((item) => item.id));
-  const hasView = (task: BackgroundTask) => task.view_ids.some((id) => viewIds.has(id));
+  const hasView = (task: Task) => task.view_ids.some((id) => viewIds.has(id));
   const scope = `Stop ${count(running.length, 'task')}${agents.length ? ` and ${count(agents.length, 'agent')}` : ''}?`;
 
   useEffect(() => {
@@ -363,7 +363,7 @@ function pollTaskOutput(read: (signal: AbortSignal) => Promise<readonly string[]
 type OutputProps = {
   client: GatewayClient;
   sid: string;
-  task: BackgroundTask;
+  task: Task;
   ended: boolean;
   onOpenView?: () => void;
 };
@@ -433,7 +433,7 @@ function useTaskTab(enabled: boolean, open: boolean, count: number) {
 }
 
 function useTaskHistory({ tasks, now }: {
-  tasks: readonly BackgroundTask[];
+  tasks: readonly Task[];
   now: number;
 }) {
   const [history, setHistory] = useState(() => ({ tasks, rows: holdRows([], tasks, now) }));

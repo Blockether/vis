@@ -10,9 +10,8 @@ import { hasPasteFence } from './paste';
 import { getSpeechPrefs } from './storage';
 import { identityLogin, isMemberAt, readerAt, scopeAt, signedFetch, within } from './identity-transport';
 import { privateLinkRoute, type PrivateLinkRoute } from './private-links';
-import taskSchema from '../../../../contract/schema/task.json';
 import {
-  GOAL_HISTORY_LIMIT, GOAL_ACTORS, GOAL_REASONS, GOAL_OBJECTIVE_LIMIT, GOAL_STATUSES, SPEECH_JOB_EVENT, TURN_EXECUTION_TERMINAL,
+  SPEECH_JOB_EVENT, TURN_EXECUTION_TERMINAL,
   TURN_SETTLED, TURN_STREAM_EVENTS, TURN_TERMINAL_EVENTS,
 } from './gateway-vocabulary.generated';
 import { unreadTurnCount } from './unread';
@@ -135,10 +134,11 @@ import type {
   SpacePage,
   SpeechVoice,
   SpeechVoices,
-  StreamReady,
   Task,
   TaskCancel,
   TaskLog,
+  TaskStatus,
+  TeamChange,
   Transcript,
   TranscriptSearch,
   Turn,
@@ -166,8 +166,9 @@ import type {
   AuthFlow,
   AuthVerdict,
   BandWindow,
-  QueuedAttachment,
+  EventOf,
   QueuedTurn,
+  SessionAttached,
   GatewayAttachment,
   GatewayConn,
   SseEvent,
@@ -595,13 +596,8 @@ const SSE_CONNECT_TIMEOUT_MS = 10_000;
  */
 const TRY_GAP_MS = 700;
 const MAX_SILENT_TRIES = 4;
-/** The first frame of the event stream. The hub follows the limit that the gateway names. */
-export type AttachStreamReady = Pick<StreamReady, 'type' | 'stream_id' | 'epoch'> & { max_sessions: number };
-
-function isAttachStreamReady(event: SseEvent): event is SseEvent & AttachStreamReady {
-  return event?.type === 'stream.ready' && typeof event.stream_id === 'string' &&
-    typeof event.epoch === 'string' && typeof event.max_sessions === 'number';
-}
+/** The first frame of the event stream. */
+export type AttachStreamReady = EventOf<'stream.ready'>;
 
 /** What a session holds in the sections that stay closed for a member. */
 const CLOSED_SECTIONS = {
@@ -1734,64 +1730,6 @@ function reconcileRow<T>(previous: T | null, next: T): T {
   return previous !== null && sameJson(previous, next) ? previous : next;
 }
 
-/** The team summary of a session row or a `session.team_updated` event, or null. */
-export function sessionTeamFromWire(raw: unknown): SessionTeam | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const { active, total } = raw as Record<string, unknown>;
-  const count = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0;
-  return count(active) && count(total) ? { active: active as number, total: total as number } : null;
-}
-
-/** A Task as the app holds it. */
-export type BackgroundTask = Pick<Task, 'id' | 'session_id' | 'name' | 'kind' | 'state' | 'cancel_reason' | 'label'> &
-  Partial<Pick<Task, 'origin' | 'started_at' | 'detached'>> & { view_ids: readonly string[] };
-
-function isWord<T extends string>(words: readonly string[], value: unknown): value is T {
-  return typeof value === 'string' && words.includes(value);
-}
-
-export function taskFromWire(raw: unknown): BackgroundTask | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const { id, session_id, name, kind, state, cancel_reason, view_ids, started_at, label, detached, origin } = raw as Record<string, unknown>;
-  if (typeof id !== 'string' || !id || typeof session_id !== 'string' || !session_id || typeof name !== 'string'
-    || !isWord<Task['kind']>(taskSchema.$defs.kind.enum, kind) || !isWord<Task['state']>(taskSchema.$defs.state.enum, state)
-    || (cancel_reason !== undefined
-      && !isWord<NonNullable<Task['cancel_reason']>>(taskSchema.properties.cancel_reason.enum, cancel_reason))
-    || !Array.isArray(view_ids) || !view_ids.every((id): id is string => typeof id === 'string')) return null;
-  const extension = origin && typeof origin === 'object' && 'extension' in origin ? origin.extension : undefined;
-  const maxLabel = taskSchema.properties.label.maxLength;
-  return {
-    id, session_id, name, kind, state, cancel_reason, view_ids,
-    ...(typeof started_at === 'number' && Number.isInteger(started_at) ? { started_at } : {}),
-    ...(typeof label === 'string' && label && Array.from(label).length <= maxLabel ? { label } : {}),
-    ...(typeof extension === 'string' && extension ? { origin: { extension } } : {}),
-    ...(typeof detached === 'boolean' ? { detached } : {}),
-  };
-}
-
-/** The agent rows of `session.detail` or `session.team_updated`, or null when they are not usable. */
-export function teamRowsFromWire(raw: unknown): AgentsAgent[] | null {
-  if (!Array.isArray(raw)) return null;
-  const text = (value: unknown) => typeof value === 'string' && value.length > 0;
-  const isRow = (row: unknown) => {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
-    const { session_id, team_id, status } = row as Record<string, unknown>;
-    return text(session_id) && text(team_id) && text(status);
-  };
-  return raw.every(isRow) ? (raw as AgentsAgent[]) : null;
-}
-
-/** The team clocks of `session.detail` or `session.team_updated`; an item that is not a clock is left out. */
-export function teamClocksFromWire(raw: unknown): AgentsTeamClock[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((item): item is AgentsTeamClock => {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
-    const { turn_id, worked_ms, busy_started_at } = item as Record<string, unknown>;
-    return typeof turn_id === 'string' && turn_id.length > 0 && typeof worked_ms === 'number'
-      && (busy_started_at === undefined || typeof busy_started_at === 'number');
-  });
-}
-
 /**
  * Apply changed agent rows to a team. A row with a known `session_id` replaces that row
  * in place; a row with a new `session_id` goes at the end. A repeated change gives the same rows.
@@ -1806,69 +1744,28 @@ export function mergeAgents(rows: readonly AgentsAgent[], changed: readonly Agen
   return next;
 }
 
-/** One `changes` item of `session.team_updated`: the changed keys of one row, null for a removed key. */
-export type AgentChange = { session_id: string } & Record<string, unknown>;
-
-/** The row changes of `session.team_updated` (protocol 23), or null when they are not usable. */
-export function teamChangesFromWire(raw: unknown): AgentChange[] | null {
-  if (!Array.isArray(raw)) return null;
-  const isChange = (item: unknown) =>
-    !!item && typeof item === 'object' && !Array.isArray(item)
-    && typeof (item as Record<string, unknown>).session_id === 'string'
-    && ((item as Record<string, unknown>).session_id as string).length > 0;
-  return raw.every(isChange) ? (raw as AgentChange[]) : null;
-}
-
-/**
- * Apply row changes to a team. Each key of a change goes into the row with the same
- * `session_id`, and a null value removes the key: null and a missing key mean the same. A change
- * of an unknown row changes nothing: the next ready frame has the whole row. A repeated change
- * gives the same rows.
- */
-export function applyAgentChanges(rows: readonly AgentsAgent[], changes: readonly AgentChange[]): AgentsAgent[] {
-  const next = [...rows];
-  for (const change of changes) {
-    const at = next.findIndex((one) => one.session_id === change.session_id);
-    if (at < 0) continue;
-    const row: Record<string, unknown> = { ...next[at] };
-    for (const [key, value] of Object.entries(change)) {
-      if (value === null) delete row[key];
-      else row[key] = value;
-    }
-    next[at] = row as unknown as AgentsAgent;
+/** An agent row with the keys of one change. Null removes a key: null and a missing key mean the same. */
+export function changedAgent(row: AgentsAgent, change: TeamChange): AgentsAgent {
+  const next = { ...row };
+  for (const key of ['activity', 'note'] as const) {
+    const value = change[key];
+    if (value === null) delete next[key];
+    else if (value !== undefined) next[key] = value;
   }
   return next;
 }
 
-export function sessionGoalFromWire(raw: unknown): SessionGoal | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const g = raw as Record<string, unknown>;
-  if (
-    !Array.isArray(g.history) ||
-    g.history.length > GOAL_HISTORY_LIMIT ||
-    !g.history.every((item) => item && Number.isSafeInteger(item.changed_at) && item.changed_at >= 0 &&
-      item.changed_at <= 8_640_000_000_000_000 &&
-      GOAL_STATUSES.some(({ status }) => status === item.status) &&
-      GOAL_ACTORS.includes(item.actor) && GOAL_REASONS.includes(item.reason) &&
-      (item.turn_id === undefined || (typeof item.turn_id === 'string' && item.turn_id.length > 0))) ||
-    typeof g.id !== 'string' ||
-    !g.id ||
-    typeof g.objective !== 'string' ||
-    !g.objective.trim() ||
-    g.objective.length > GOAL_OBJECTIVE_LIMIT ||
-    typeof g.status !== 'string' ||
-    !GOAL_STATUSES.some(({ status }) => status === g.status) ||
-    !(
-      g.iteration_budget === null ||
-      (Number.isSafeInteger(g.iteration_budget) && (g.iteration_budget as number) > 0)
-    ) ||
-    !['iterations_used', 'tokens_used', 'time_used_ms', 'created_at', 'updated_at'].every(
-      (k) => Number.isSafeInteger(g[k]) && (g[k] as number) >= 0,
-    ) ||
-    !['revision', 'version'].every((k) => Number.isSafeInteger(g[k]) && (g[k] as number) >= 1)
-  )
-    return null;
-  return g as unknown as SessionGoal;
+/**
+ * Apply row changes to a team. A change of an unknown row changes nothing: the next ready
+ * frame has the whole row. A repeated change gives the same rows.
+ */
+export function applyAgentChanges(rows: readonly AgentsAgent[], changes: readonly TeamChange[]): AgentsAgent[] {
+  const next = [...rows];
+  for (const change of changes) {
+    const at = next.findIndex((one) => one.session_id === change.session_id);
+    if (at >= 0) next[at] = changedAgent(next[at], change);
+  }
+  return next;
 }
 
 /**
@@ -1904,16 +1801,10 @@ function reconcileSession(
   pending?: SessionGoal | null,
 ): Session {
   const incoming = withHeldListFacts(previous, next);
-  const oldGoal = sessionGoalFromWire(previous?.goal);
+  const oldGoal = previous?.goal;
   const goal = pending && pending.revision > (oldGoal?.revision ?? 0) ? pending : oldGoal;
-  const nextGoal = sessionGoalFromWire(incoming.goal);
-  const row =
-    goal && goal.revision > (nextGoal?.revision ?? 0)
-      ? { ...incoming, goal }
-      : incoming.goal == null
-        ? incoming
-        : { ...incoming, goal: nextGoal };
-  return reconcileRow(previous, row);
+  const isNewer = !!goal && goal.revision > (incoming.goal?.revision ?? 0);
+  return reconcileRow(previous, isNewer ? { ...incoming, goal } : incoming);
 }
 
 /**
@@ -2132,26 +2023,19 @@ function finishRequestDiagnostic(
  * dropping a screenshot rendered as its raw `/var/folders/…/clipboard-….png`.
  * `request` stays verbatim so editing a row starts from what was authored.
  */
-export function queuedTurnFromWire(row: Record<string, unknown>): QueuedTurn {
-  const request = typeof row.request === 'string' ? row.request : '';
-  const preview = typeof row.request_preview === 'string' ? row.request_preview : '';
-  const rawAttachments = Array.isArray(row.attachment_previews) ? row.attachment_previews : [];
-  const attachments: QueuedAttachment[] = rawAttachments.map((entry) => {
-    const item = (entry ?? {}) as Record<string, unknown>;
-    return {
-      filename: typeof item.filename === 'string' ? item.filename : 'image',
-      mediaType: typeof item.media_type === 'string' ? item.media_type : 'image',
-      sizeLabel: typeof item.size_label === 'string' ? item.size_label : '',
-    };
-  });
+export function queuedTurnFromWire(
+  row: Pick<Turn, 'turn_id' | 'request' | 'request_preview' | 'attachment_previews' | 'display_request' | 'deliver'>,
+): QueuedTurn {
+  const request = row.request ?? '';
   return {
-    turnId: String(row.turn_id ?? ''),
+    turnId: row.turn_id,
     request,
-    preview: typeof row.display_request === 'string' && hasPasteFence(row.display_request)
+    preview: row.display_request !== undefined && hasPasteFence(row.display_request)
       ? row.display_request
-      : preview || request,
-    attachments,
-    deliver: row.deliver === 'next_iteration' || row.deliver === 'next_turn' ? row.deliver : 'turn_end',
+      : row.request_preview || request,
+    attachments: (row.attachment_previews ?? []).map(({ filename, media_type, size_label }) =>
+      ({ filename, mediaType: media_type, sizeLabel: size_label })),
+    deliver: row.deliver ?? 'turn_end',
   };
 }
 
@@ -5609,7 +5493,7 @@ export class GatewayClient {
   }
 
   /** All consumers of a reset share the same pre-read replay floor and HTTP response. */
-  async sessionOpen(sid: string, reset: SseEvent, signal: AbortSignal): Promise<SessionOpenSnapshot> {
+  async sessionOpen(sid: string, reset: SessionAttached, signal: AbortSignal): Promise<SessionOpenSnapshot> {
     signal.throwIfAborted();
     const attach = JSON.stringify([reset.epoch, reset.attach_id, reset.seq]);
     const early = this.openReads.get(sid);
@@ -5619,7 +5503,7 @@ export class GatewayClient {
       const opened = await this.joinOpen(sid, early, signal).catch(() => null);
       signal.throwIfAborted();
       // The gateway takes the cursor before it reads: the answer has each event up to it.
-      if (opened && opened.attach.epoch === reset.epoch && opened.attach.cursor >= (reset.seq ?? Infinity) &&
+      if (opened && opened.attach.epoch === reset.epoch && opened.attach.cursor >= reset.seq &&
           Date.now() - early.answeredAt! < OPEN_ANSWER_FRESH_MS) {
         this.dropOpen(sid, early);
         return opened;
@@ -5629,7 +5513,7 @@ export class GatewayClient {
     return this.joinOpen(sid, held?.attach === attach ? held : this.startOpen(sid, attach, reset.epoch), signal);
   }
 
-  private startOpen(sid: string, attach: string | null, epoch?: unknown): OpenRead {
+  private startOpen(sid: string, attach: string | null, epoch?: string): OpenRead {
     this.openReads.get(sid)?.controller.abort();
     const controller = new AbortController();
     const answer = this.retrySessionOpen(sid, epoch, controller.signal, (cause, tries, retryNow) => {
@@ -5662,7 +5546,7 @@ export class GatewayClient {
   }
 
   private async retrySessionOpen(
-    sid: string, epoch: unknown, signal: AbortSignal,
+    sid: string, epoch: string | undefined, signal: AbortSignal,
     onFailure: (cause: unknown, tries: number, retryNow: () => void) => void,
   ): Promise<SessionOpenSnapshot> {
     for (let tries = 0; ; tries += 1) {
@@ -5682,7 +5566,7 @@ export class GatewayClient {
     }
   }
 
-  private async readSessionOpen(sid: string, epoch: unknown, signal: AbortSignal): Promise<SessionOpenSnapshot> {
+  private async readSessionOpen(sid: string, epoch: string | undefined, signal: AbortSignal): Promise<SessionOpenSnapshot> {
     const archivedAt = this.cachedSession(sid)?.archived_at;
     const sections = this.isMember ? 'queued,transcript' : 'queued,transcript,live_views,input_views,model';
     const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${FIRST_PAINT_TURNS}&iteration_limit=${TURN_STEP_LIMIT}&attachments=descriptors&summary=true`;
@@ -5695,12 +5579,7 @@ export class GatewayClient {
     signal.throwIfAborted();
     const { attach, queued_turns, queue_paused, transcript, live_views, input_views, model_settings, ...row } =
       this.isMember ? { ...data!, ...CLOSED_SECTIONS } : data!;
-    if (typeof attach?.epoch !== 'string' || !Number.isSafeInteger(attach.cursor) ||
-        !Array.isArray(queued_turns) || !Array.isArray(transcript?.turns) ||
-        !Array.isArray(live_views?.views) || !Array.isArray(input_views?.requests) || !model_settings) {
-      throw new Error('Gateway response omitted a session snapshot section');
-    }
-    if (typeof epoch === 'string' && attach.epoch !== epoch) throw new Error('Gateway event epoch changed during attach');
+    if (epoch !== undefined && attach.epoch !== epoch) throw new Error('Gateway event epoch changed during attach');
     const currentArchive = this.cachedSession(sid)?.archived_at;
     // Keep an archive change already confirmed while the read was in flight.
     const session = this.storeSessionDetail(sid, currentArchive === archivedAt ? row : { ...row, archived_at: currentArchive ?? null });
@@ -5855,17 +5734,14 @@ export class GatewayClient {
   }
 
   /** Apply the team summary of a live `session.team_updated` event to the cached row. */
-  noteSessionTeam(sid: string, raw: unknown): Session | null {
+  noteSessionTeam(sid: string, team: SessionTeam): Session | null {
     const previous = this.cachedSession(sid);
-    const team = sessionTeamFromWire(raw);
-    if (!previous || !team) return previous;
-    return this.absorbSessionRow(sid, { ...previous, team });
+    return previous && this.absorbSessionRow(sid, { ...previous, team });
   }
 
   /** Apply a live goal without allowing replay or an older HTTP snapshot to rewind it. */
-  noteSessionGoal(sid: string, raw: unknown): Session | null {
+  noteSessionGoal(sid: string, goal: SessionGoal | null): Session | null {
     const previous = this.cachedSession(sid);
-    const goal = sessionGoalFromWire(raw);
     if (!goal) return previous;
     const key = this.snapshotKey('goal', sid);
     const held = readSnapshot<SessionGoal>(key);
@@ -5876,13 +5752,13 @@ export class GatewayClient {
 
   /** Pause or clear the goal at once. This is not a message and starts no turn. */
   async controlGoal(sid: string, action: GoalControl['action']): Promise<void> {
-    this.noteSessionGoal(sid, await this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/goal`, { action }));
+    this.noteSessionGoal(sid, await this.request<SessionGoal>('POST', `/v1/sessions/${encodeURIComponent(sid)}/goal`, { action }));
   }
 
   /** The latest goals of a session, oldest first. The last one is the present goal. */
   async sessionGoals(sid: string): Promise<SessionGoal[]> {
     const { goals } = await this.request<SessionGoals>('GET', `/v1/sessions/${encodeURIComponent(sid)}/goals`);
-    return goals.flatMap((goal) => sessionGoalFromWire(goal) ?? []);
+    return goals;
   }
 
   async switchSessionProject(sid: string, root: string | null, projectId: string | null): Promise<Session> {
@@ -7236,14 +7112,12 @@ export class GatewayClient {
     );
   }
 
-  async readTask(sid: string, id: string): Promise<BackgroundTask | null> {
+  async readTask(sid: string, id: string): Promise<Task | null> {
     try {
-      const { task } = await this.request<{ task: unknown }>(
+      const { task } = await this.request<TaskStatus>(
         'GET', `/v1/sessions/${encodeURIComponent(sid)}/tasks/${encodeURIComponent(id)}`,
       );
-      const row = taskFromWire(task);
-      if (row?.session_id === sid && row.id === id) return row;
-      throw new GatewayError(0, 'Unexpected Task row');
+      return task;
     } catch (error) {
       if (error instanceof GatewayError && error.status === 404) return null;
       throw error;
@@ -7256,9 +7130,7 @@ export class GatewayClient {
       'GET', `/v1/sessions/${encodeURIComponent(sid)}/tasks/${encodeURIComponent(id)}/log`,
       undefined, signal,
     );
-    if (lines === null) return null;
-    if (Array.isArray(lines) && lines.every((line): line is string => typeof line === 'string')) return lines;
-    throw new GatewayError(0, 'Unexpected Task output');
+    return lines;
   }
 
   // ── Queue (shared server-side backlog, same as the TUI) ─────────
@@ -7274,7 +7146,7 @@ export class GatewayClient {
   ): Promise<QueuedTurn> {
     const batch = change ? await this.uploadTurnAttachments(sid, change.attachments) : [];
     const path = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}`;
-    const result = await this.request<Record<string, unknown>>('PATCH', path, {
+    const result = await this.request<Turn>('PATCH', path, {
       edit_action: action,
       edit_token: token,
       ...(change && {
@@ -7335,15 +7207,8 @@ export class GatewayClient {
    * `?status=queued` keeps this poll cheap: the current gateway returns only the
    * queued rows instead of the session's entire turn history and content.
    */
-  private storeQueuedTurns(sid: string, turns: unknown[]): QueuedTurn[] {
-    const fetched = turns
-      .filter(
-        (turn): turn is Record<string, unknown> =>
-          turn !== null && typeof turn === 'object' && !Array.isArray(turn),
-      )
-      .map(queuedTurnFromWire)
-      .filter((row) => row.turnId !== '');
-    const rows = reconcileRows(this.cachedQueuedTurns(sid), fetched);
+  private storeQueuedTurns(sid: string, turns: readonly Turn[]): QueuedTurn[] {
+    const rows = reconcileRows(this.cachedQueuedTurns(sid), turns.map(queuedTurnFromWire));
     writeSnapshot(this.snapshotKey('queued', sid), rows);
     return rows;
   }
@@ -7748,12 +7613,12 @@ export class GatewayClient {
                   return;
                 }
                 if (!ready) {
-                  if (!isAttachStreamReady(event)) return;
+                  if (event.type !== 'stream.ready') return;
                   ready = true;
                   retryMs = ATTACH_RETRY_MS;
                   armStall(SSE_STALL_TIMEOUT_MS);
                   opts.onReady?.(event, attemptSignal);
-                } else if (event && typeof event.type === 'string') {
+                } else {
                   onEvent(event);
                 }
               },

@@ -2,28 +2,24 @@ import type { GatewayStreamReason } from './diagnostics';
 import {
   applyAgentChanges,
   ATTACH_RETRY_MS,
+  changedAgent,
   GatewayError,
   isAttachAccessError,
   mergeAgents,
   nextAttachRetryDelay,
   queuedTurnFromWire,
   REQUEST_TIMEOUT_MS,
-  taskFromWire,
-  teamChangesFromWire,
-  teamClocksFromWire,
-  teamRowsFromWire,
   TURN_STREAM_EVENT_TYPES,
   TURN_TERMINAL_EVENT_TYPES,
-  type AgentChange,
   type AttachStreamReady,
-  type BackgroundTask,
   type GatewayClient,
 } from './gateway';
 import { attachAction } from './transcript-store';
 import { registerMemoryOwner, type MemoryCell } from './perf';
 import { TURN_TERMINAL_EVENTS } from './gateway-vocabulary.generated';
-import type { AgentsAgent, AgentsTeamClock, AttachRequest, SessionAttachCursor } from './wire.generated';
-import type { SessionAttached, SseEvent } from './types';
+import { eventTurnId, isTurnEnd } from './session-stream';
+import type { AgentsAgent, AgentsTeamClock, AttachRequest, SessionAttachCursor, Task, TeamChange } from './wire.generated';
+import type { EventOf, SessionAttached, SseEvent } from './types';
 import { onAway, onWake } from './wake';
 
 type SessionListener = (event: SseEvent) => void;
@@ -66,8 +62,9 @@ type Session = {
   teamListeners: Set<() => void>;
   idleSince?: number;
   suggestion?: { tid: string; text: string };
-  taskChanges: Map<string, { seq: number; row: BackgroundTask | null }>;
-  teamChanges: Map<string, AgentChange>;
+  taskChanges: Map<string, { seq: number; row: Task | null }>;
+  teamRows: Map<string, AgentsAgent>;
+  teamChanges: Map<string, TeamChange>;
   teamClockChanges: Map<string, AgentsTeamClock>;
   goalChanged: boolean;
   nameChanged: boolean;
@@ -100,7 +97,6 @@ const REPLACE_ATTACH_WAIT_MS = 4_000;
  */
 const CONTROL_WAIT_MS = 5_000;
 const SUPERVISOR_INTERVAL_MS = 10_000;
-const TASK_EVENTS = new Set(['task.started', 'task.updated', 'task.ended']);
 
 function activeGeneration(state: Generation): ActiveGeneration | undefined {
   return state.kind === 'attached' ? state : state.prior;
@@ -182,15 +178,15 @@ export class SessionRecovery {
     return [...this.unresolved.values()].filter((item): item is Elision => item.kind === 'elision' && filter(item));
   }
 
-  noteElision(event: SseEvent, epoch: string): void {
-    if (typeof event.seq !== 'number' || typeof event.event_type !== 'string') return;
+  noteElision(event: EventOf<'event.elided'>, epoch: string): void {
+    if (event.seq === undefined) return;
     // A step that did not fit is read by the transcript store.
     if (TURN_STREAM_EVENT_TYPES.has(event.event_type)) return;
     const key = `elision:${epoch}:${event.seq}`;
     if (this.unresolved.has(key)) return;
     this.unresolved.set(key, { kind: 'elision', seq: event.seq, epoch, type: event.event_type,
-      tid: typeof event.turn_id === 'string' ? event.turn_id : '',
-      viewId: typeof event.view_id === 'string' ? event.view_id : undefined,
+      tid: event.turn_id ?? '',
+      viewId: event.view_id,
       due: event.event_type === 'turn.started' ? Date.now() : undefined, attempts: 0 });
     this.changed();
   }
@@ -241,16 +237,16 @@ export class SessionRecovery {
   }
 
   proveFrame(event: SseEvent, epoch: string): void {
-    if (typeof event.seq === 'number') {
+    const tid = eventTurnId(event);
+    if (event.seq !== undefined) {
       const key = `elision:${epoch}:${event.seq}`;
       const item = this.unresolved.get(key);
-      if (item?.kind === 'elision' && item.type === event.type && (!item.tid || item.tid === event.turn_id)) {
+      if (item?.kind === 'elision' && item.type === event.type && (!item.tid || item.tid === tid)) {
         this.unresolved.delete(key);
         this.changed();
       }
     }
-    const tid = event.turn_id;
-    if (typeof tid !== 'string') return;
+    if (!tid) return;
     if (leavesQueue(event.type)) this.proveQueue(tid, false);
     else if (event.type === 'turn.queued' || event.type === 'turn.queued.updated') this.proveQueue(tid, true);
     else if (isReceipt(event.type)) this.proveReceipt(tid);
@@ -393,7 +389,7 @@ export class SessionSubscriptionHub {
   private readonly teams = new Map<string, readonly AgentsAgent[]>();
   private readonly clocks = new Map<string, ReadonlyMap<string, AgentsTeamClock>>();
   private readonly gone = new Map<string, ReadonlySet<string>>();
-  private readonly background = new Map<string, { seq: number; rows: readonly BackgroundTask[] }>();
+  private readonly background = new Map<string, { seq: number; rows: readonly Task[] }>();
   private openSid?: string;
   private stream?: Stream;
   private stopStream?: () => void;
@@ -472,7 +468,7 @@ export class SessionSubscriptionHub {
     if (initialSnapshot && state.kind === 'attached') {
       // A new reader of a View or input needs its own cold read.
       listener({ type: 'session.attached', session_id: sid, attach_id: state.id,
-        epoch: state.epoch, seq: state.orderSeq, reset: true, is_live: state.isLive });
+        epoch: state.epoch, seq: state.orderSeq, reset: true, is_live: state.isLive, server_time_ms: Date.now(), turn: null });
     }
     return () => {
       entry.listeners.delete(listener);
@@ -495,7 +491,7 @@ export class SessionSubscriptionHub {
     if (!entry) {
       entry = {
         state: { kind: 'detached' }, recovery: new SessionRecovery(() => this.scheduleControl()), listeners: new Set(), teamListeners: new Set(),
-        taskChanges: new Map(), teamChanges: new Map(), teamClockChanges: new Map(),
+        taskChanges: new Map(), teamRows: new Map(), teamChanges: new Map(), teamClockChanges: new Map(),
         goalChanged: false, nameChanged: false,
       };
     }
@@ -541,7 +537,7 @@ export class SessionSubscriptionHub {
   team(sid: string): readonly AgentsAgent[] | undefined { return this.teams.get(sid); }
   teamClocks(sid: string): ReadonlyMap<string, AgentsTeamClock> | undefined { return this.clocks.get(sid); }
   teamGone(sid: string): ReadonlySet<string> | undefined { return this.gone.get(sid); }
-  tasks(sid: string): readonly BackgroundTask[] | undefined { return this.background.get(sid)?.rows; }
+  tasks(sid: string): readonly Task[] | undefined { return this.background.get(sid)?.rows; }
 
   /** Refresh one Task without replacing newer stream updates or its siblings. */
   async refreshTask(sid: string, id: string): Promise<void> {
@@ -560,9 +556,9 @@ export class SessionSubscriptionHub {
     }
   }
 
-  private noteTask(sid: string, entry: Session, event: SseEvent): void {
-    const row = taskFromWire(event.task);
-    if (row?.session_id !== sid || typeof event.seq !== 'number') return;
+  private noteTask(sid: string, entry: Session, event: EventOf<'task.started' | 'task.updated' | 'task.ended'>): void {
+    const row = event.task;
+    if (row.session_id !== sid || event.seq === undefined) return;
     const next = event.type === 'task.ended' || row.state !== 'running' ? null : row;
     if (entry.state.kind !== 'attached' || !entry.state.hasDetail) {
       entry.taskChanges.set(row.id, { seq: event.seq, row: next });
@@ -580,10 +576,10 @@ export class SessionSubscriptionHub {
    * screen shows the session. The next visit then paints the queue at once.
    */
   private noteQueue(sid: string, event: SseEvent): void {
-    const tid = typeof event.turn_id === 'string' ? event.turn_id : '';
+    const tid = eventTurnId(event);
     if (!tid) return;
     if (event.type === 'turn.queued' || event.type === 'turn.queued.updated') {
-      this.client.rememberQueuedTurn?.(sid, queuedTurnFromWire(event as unknown as Record<string, unknown>));
+      this.client.rememberQueuedTurn?.(sid, queuedTurnFromWire(event));
     } else if (QUEUE_LEAVE_EVENTS.has(event.type)) {
       this.client.forgetQueuedTurn?.(sid, tid);
     }
@@ -596,14 +592,20 @@ export class SessionSubscriptionHub {
     for (const listener of entry.teamListeners) listener();
   }
 
-  private noteTeam(sid: string, entry: Session, event: SseEvent): void {
-    const clocks = teamClocksFromWire(event.team_clocks).map((clock): [string, AgentsTeamClock] => [clock.turn_id, clock]);
-    const rows = teamRowsFromWire(event.agents) ?? [];
-    const changes = teamChangesFromWire(event.changes) ?? [];
-    const removed = new Set(Array.isArray(event.removed) ? event.removed.filter((id): id is string => typeof id === 'string') : []);
+  private noteTeam(sid: string, entry: Session, event: EventOf<'session.team_updated'>): void {
+    const { agents: rows, changes = [] } = event;
+    const clocks = (event.team_clocks ?? []).map((clock): [string, AgentsTeamClock] => [clock.turn_id, clock]);
+    const removed = new Set(event.removed);
     if (entry.state.kind !== 'attached' || !entry.state.hasDetail) {
-      for (const row of rows) entry.teamChanges.set(row.session_id, { ...row });
-      for (const change of changes) entry.teamChanges.set(change.session_id, { ...entry.teamChanges.get(change.session_id), ...change });
+      for (const row of rows) {
+        entry.teamRows.set(row.session_id, row);
+        entry.teamChanges.delete(row.session_id);
+      }
+      for (const change of changes) {
+        const row = entry.teamRows.get(change.session_id);
+        if (row) entry.teamRows.set(row.session_id, changedAgent(row, change));
+        else entry.teamChanges.set(change.session_id, { ...entry.teamChanges.get(change.session_id), ...change });
+      }
       for (const [id, clock] of clocks) entry.teamClockChanges.set(id, clock);
     }
     if (removed.size) this.gone.set(sid, new Set([...(this.gone.get(sid) ?? []), ...removed]));
@@ -614,13 +616,10 @@ export class SessionSubscriptionHub {
     this.teamChanged(sid, entry, next.filter((row) => !removed.has(row.session_id)));
   }
 
-  private noteDetail(sid: string, entry: Session, event: SseEvent): void {
-    const seq = typeof event.tasks_seq === 'number' ? event.tasks_seq : 0;
-    const rows = new Map<string, BackgroundTask>();
-    for (const raw of Array.isArray(event.tasks) ? event.tasks : []) {
-      const row = taskFromWire(raw);
-      if (row?.session_id === sid && row.state === 'running') rows.set(row.id, row);
-    }
+  private noteDetail(sid: string, entry: Session, event: EventOf<'session.detail'>): void {
+    const seq = event.tasks_seq;
+    const rows = new Map<string, Task>();
+    for (const row of event.tasks) if (row.session_id === sid && row.state === 'running') rows.set(row.id, row);
     let newest = seq;
     for (const [id, change] of entry.taskChanges) {
       if (change.seq <= seq) continue;
@@ -631,15 +630,14 @@ export class SessionSubscriptionHub {
     this.background.set(sid, { seq: newest, rows: [...rows.values()] });
     entry.taskChanges.clear();
 
-    const clocks = new Map(teamClocksFromWire(event.team_clocks).map((clock) => [clock.turn_id, clock]));
+    const clocks = new Map(event.team_clocks.map((clock) => [clock.turn_id, clock]));
     for (const [id, clock] of entry.teamClockChanges) {
       if ((clocks.get(id)?.worked_ms ?? 0) <= clock.worked_ms) clocks.set(id, clock);
     }
     this.clocks.set(sid, clocks);
-    const changed = [...entry.teamChanges.values()];
-    const agents = applyAgentChanges(mergeAgents(teamRowsFromWire(event.agents) ?? [], changed.flatMap((row) =>
-      typeof row.team_id === 'string' && typeof row.status === 'string' ? [row as unknown as AgentsAgent] : [])), changed);
+    const agents = applyAgentChanges(mergeAgents(event.agents, [...entry.teamRows.values()]), [...entry.teamChanges.values()]);
     const gone = this.gone.get(sid);
+    entry.teamRows.clear();
     entry.teamChanges.clear();
     entry.teamClockChanges.clear();
     this.teamChanged(sid, entry, gone ? agents.filter((row) => !gone.has(row.session_id)) : agents);
@@ -851,7 +849,7 @@ export class SessionSubscriptionHub {
           this.stream = { ready, signal, lastId: 0, members: new Set(), sending: false, controlWaitMs: this.answeredWaitMs, lostDetaches: new Set() };
           this.setConnected(true);
           this.scheduleControl();
-          for (const listener of this.fleetListeners) listener({ type: 'stream.ready' });
+          for (const listener of this.fleetListeners) listener(ready);
         },
         onError: (error) => {
           if (this.transportGeneration !== generation) return;
@@ -1055,11 +1053,11 @@ export class SessionSubscriptionHub {
   }
 
   private ingest(event: SseEvent): void {
-    const sid = event.session_id ?? event.sid;
+    const sid = event.session_id;
     if (event.type === 'session.deleted' && sid) return this.deleteSession(sid, event);
-    if (event.scope === 'fleet') {
+    if ('scope' in event && event.scope === 'fleet') {
       if (event.type === 'settings.changed') this.client.settingsChanged();
-      this.noteExtensionReload(event);
+      if (event.type === 'extensions.reloaded') this.noteExtensionReload(event);
       for (const listener of this.fleetListeners) listener(event);
       return;
     }
@@ -1067,7 +1065,7 @@ export class SessionSubscriptionHub {
     if (!sid || !entry) return;
     const state = entry.state;
     if (event.type === 'session.attached') {
-      const snapshot = event as SessionAttached;
+      const snapshot = event;
       if (snapshot.epoch !== this.stream?.ready.epoch) return;
       if (state.kind !== 'attaching' || snapshot.attach_id !== state.id) {
         if (snapshot.attach_id > (activeGeneration(state)?.id ?? 0)) {
@@ -1078,6 +1076,7 @@ export class SessionSubscriptionHub {
         return;
       }
       entry.taskChanges.clear();
+      entry.teamRows.clear();
       entry.teamChanges.clear();
       entry.teamClockChanges.clear();
       entry.goalChanged = entry.nameChanged = false;
@@ -1087,7 +1086,7 @@ export class SessionSubscriptionHub {
         for (const listener of entry.teamListeners) listener();
       } else {
         for (const missed of snapshot.missed ?? []) {
-          if (state.prior?.epoch === snapshot.epoch && typeof missed.seq === 'number' && missed.seq <= state.prior.orderSeq) continue;
+          if (state.prior?.epoch === snapshot.epoch && missed.seq !== undefined && missed.seq <= state.prior.orderSeq) continue;
           this.applyLive(sid, entry, missed, snapshot.epoch);
         }
       }
@@ -1126,39 +1125,36 @@ export class SessionSubscriptionHub {
       this.noteDetail(sid, entry, event);
       return;
     }
-    if (typeof event.seq === 'number' && event.seq <= active.orderSeq) return;
+    if (event.seq !== undefined && event.seq <= active.orderSeq) return;
     this.applyLive(sid, entry, event, active.epoch);
-    if (typeof event.seq === 'number') active.orderSeq = event.seq;
+    if (event.seq !== undefined) active.orderSeq = event.seq;
     if (event.type === 'turn.started') active.isLive = true;
-    if (TURN_TERMINAL_EVENT_TYPES.has(event.type)) active.isLive = false;
+    if (isTurnEnd(event)) active.isLive = false;
   }
 
-  private noteExtensionReload(event: SseEvent): void {
-    if (event.type !== 'extensions.reloaded') return;
-    const id = typeof event.reload_id === 'string' ? event.reload_id : undefined;
-    const sid = event.session_id ?? event.sid;
+  private noteExtensionReload({ reload_id: id, session_id: sid }: EventOf<'extensions.reloaded'>): void {
     if (sid) this.client.extensionsReloaded(id, sid);
     else this.client.extensionsReloaded(id);
   }
 
   private applyLive(sid: string, entry: Session, event: SseEvent, epoch: string): void {
     if (event.type === 'event.elided') entry.recovery.noteElision(event, epoch);
-    this.noteExtensionReload(event);
-    if (TASK_EVENTS.has(event.type)) this.noteTask(sid, entry, event);
+    if (event.type === 'extensions.reloaded') this.noteExtensionReload(event);
+    if (event.type === 'task.started' || event.type === 'task.updated' || event.type === 'task.ended') {
+      this.noteTask(sid, entry, event);
+    }
     if (event.type === 'session.team_updated') this.noteTeam(sid, entry, event);
     if (event.type === 'session.goal_updated') entry.goalChanged = true;
     if (event.type === 'session.agent_name_updated') entry.nameChanged = true;
     if (TURN_STREAM_EVENT_TYPES.has(event.type) && event.type !== 'turn.progress' ||
-        TURN_TERMINAL_EVENT_TYPES.has(event.type) || event.type === 'event.elided' &&
-        (!!event.step_id || TURN_TERMINAL_EVENT_TYPES.has(String(event.event_type)))) {
+        isTurnEnd(event) || event.type === 'event.elided' &&
+        (!!event.step_id || TURN_TERMINAL_EVENT_TYPES.has(event.event_type))) {
       this.client.sessionTranscript?.(sid)?.dispatch({ type: 'event', event });
     }
     // Recent sessions still receive frames while their editors are unmounted.
-    if (event.type === 'turn.started' || event.type === 'turn.queued' || TURN_TERMINAL_EVENT_TYPES.has(event.type)) {
-      entry.suggestion = event.type === 'turn.completed' && typeof event.turn_id === 'string'
-        ? { tid: event.turn_id, text: '' } : undefined;
-    } else if (event.type === 'session.prompt_suggested' && entry.suggestion &&
-      entry.suggestion.tid === event.turn_id && typeof event.text === 'string') {
+    if (event.type === 'turn.started' || event.type === 'turn.queued' || isTurnEnd(event)) {
+      entry.suggestion = event.type === 'turn.completed' ? { tid: event.turn_id, text: '' } : undefined;
+    } else if (event.type === 'session.prompt_suggested' && entry.suggestion?.tid === event.turn_id) {
       entry.suggestion.text = event.text;
     }
     this.noteQueue(sid, event);

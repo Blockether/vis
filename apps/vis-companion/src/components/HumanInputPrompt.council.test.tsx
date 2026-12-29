@@ -8,6 +8,7 @@ import { GatewayClient } from '../lib/gateway';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent } from '../lib/types';
 import { HumanInputPrompt } from './HumanInputPrompt';
+import { sseEvent, inputOpened } from '../test-events';
 
 const leader = 'council-leader';
 
@@ -28,11 +29,9 @@ function question(n: number) {
   };
 }
 
-const open = (view: ReturnType<typeof question>): SseEvent => ({
-  type: 'view.open', kind: 'input', session_id: leader, view_id: view.id, view,
-});
+const open = (view: { id: string }) => inputOpened(view, leader);
 const close = (view: ReturnType<typeof question>): SseEvent => ({
-  type: 'view.close', kind: 'input', session_id: leader, view_id: view.id,
+  type: 'view.close', kind: 'input', session_id: leader, view_id: view.id, result: { reason: 'submitted' },
 });
 
 function deferredResponse() {
@@ -152,7 +151,7 @@ it('keeps a child question through terminal frames and restores it without secre
   const view = render(h.prompt());
   await h.reconnect();
   await act(async () => h.reads[0].resolve({ requests: [] }));
-  await h.emit({ ...open(row), view: request });
+  await h.emit(open(request));
   const password = () => screen.getByLabelText('Work password');
   const code = () => screen.getByLabelText('Work code');
   fireEvent.change(answer(), { target: { value: 'Ada' } });
@@ -160,8 +159,8 @@ it('keeps a child question through terminal frames and restores it without secre
   fireEvent.change(code(), { target: { value: '227662' } });
   expect(fireEvent.copy(code())).toBe(false);
   expect(fireEvent.cut(code())).toBe(false);
-  for (const type of ['turn.completed', 'turn.failed', 'turn.cancelled']) {
-    await h.emit({ type, session_id: leader, turn_id: 'leader-turn' });
+  for (const type of ['turn.completed', 'turn.failed', 'turn.cancelled'] as const) {
+    await h.emit(sseEvent(type, { session_id: leader, turn_id: 'leader-turn' }));
     expectQuestion(1);
     expect(password()).toHaveValue('example-only');
     expect(code()).toHaveValue('227662');

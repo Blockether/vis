@@ -1,6 +1,7 @@
 import { cachedTerminalTurn, type GatewayClient, type SettledTurn } from '../../lib/gateway';
-import type { ContentBlock } from '../../lib/wire.generated';
-import type { SseEvent, HeldTurn } from '../../lib/types';
+import type { TurnEndEvent } from '../../lib/session-stream';
+import type { TurnTerminalPayload } from '../../lib/wire.generated';
+import type { HeldTurn } from '../../lib/types';
 import type { RunningTurn } from './live-turn';
 
 // A transcript row is a PLACEHOLDER while its turn runs. The engine stores it at submit
@@ -54,12 +55,16 @@ export function storedTurnRow(
 }
 
 /** The status a terminal frame gives the turn that it ends. */
-export function terminalStatus(type: string): 'completed' | 'failed' | 'cancelled' | 'interrupted' {
+export function terminalStatus(type: TurnEndEvent['type']): 'completed' | 'failed' | 'cancelled' | 'interrupted' {
   if (type === 'turn.failed') return 'failed';
   if (type === 'turn.cancelled') return 'cancelled';
   if (type === 'turn.interrupted') return 'interrupted';
   return 'completed';
 }
+
+/** The end of a turn, as its frame or a read of the turn gives it. */
+export type TurnEnd = Pick<TurnEndEvent, 'type' | 'turn_id'> &
+  Partial<Pick<TurnTerminalPayload, 'position' | 'content' | 'steps' | 'error'>>;
 
 /**
  * The row of a finished turn until the stored row is read. The terminal frame is the end
@@ -68,31 +73,27 @@ export function terminalStatus(type: string): 'completed' | 'failed' | 'cancelle
 export function provisionalTurnRow(
   turn: RunningTurn | null,
   held: HeldTurn | undefined,
-  terminal: SseEvent,
+  terminal: TurnEnd,
 ): SettledTurn | null {
-  const tid = String(terminal.turn_id ?? '');
+  const tid = terminal.turn_id;
   const own = turn?.id === tid ? turn : null;
   if (!own && !held) return null;
-  const content = Array.isArray(terminal.content) ? (terminal.content as ContentBlock[]) : held?.content;
   const attachments = own?.attachments?.length
     ? own.attachments
     : own?.imagePreviews;
   return {
     ...held,
     turn_id: tid,
-    position: (typeof terminal.position === 'number' ? terminal.position : undefined) ??
-      own?.position ?? held?.position,
+    position: terminal.position ?? own?.position ?? held?.position,
     created_at: own?.createdAt ?? held?.created_at ?? own?.startedAt,
     request: own?.request || held?.request || '',
     request_kind: own?.requestKind ?? held?.request_kind,
     council: own?.council ?? held?.council,
     status: terminalStatus(terminal.type),
-    content: content ?? [],
+    content: terminal.content ?? held?.content ?? [],
     attachments: (held?.attachments?.length ? held.attachments : attachments) as HeldTurn['attachments'],
     steps: held?.steps ?? [],
-    revisions: Array.isArray(terminal.steps)
-      ? (terminal.steps as HeldTurn['revisions'])
-      : held?.revisions ?? [],
+    revisions: terminal.steps ?? held?.revisions ?? [],
     provisional: true,
   };
 }

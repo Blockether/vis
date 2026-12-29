@@ -7,6 +7,7 @@ import { mockGateway } from '../test-gateway';
 import type { AttachRequest } from './wire.generated';
 import { attached, attachTransport } from './attach-test-fixture';
 import type { SseEvent } from './types';
+import { sseEvent } from '../test-events';
 
 const native = vi.hoisted(() => new Map<string, (state?: { isActive: boolean }) => void>());
 
@@ -64,7 +65,7 @@ it('takes a missed completion after a silent foreground freeze', async () => {
       start(controller) {
         const send = (event: SseEvent) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
         attempts.push({ signal: init.signal!, send });
-        send({ type: 'stream.ready', stream_id: `stream-${attempts.length}`, epoch: 'epoch-1', max_sessions: 32 });
+        send(sseEvent('stream.ready', { stream_id: `stream-${attempts.length}`, epoch: 'epoch-1', max_sessions: 32 }));
       },
     }) as unknown as BodyInit),
   });
@@ -80,7 +81,7 @@ it('takes a missed completion after a silent foreground freeze', async () => {
     expect(attempts[0].signal.aborted).toBe(true);
     expect(attempts).toHaveLength(2);
     expect(controls[1].attach).toEqual([{ session_id: 'session-1', attach_id: 1, after: 10, epoch: 'epoch-1' }]);
-    const complete = { type: 'turn.completed', session_id: 'session-1', turn_id: 'turn-1', seq: 11 };
+    const complete = sseEvent('turn.completed', { session_id: 'session-1', turn_id: 'turn-1', seq: 11 });
     attempts[1].send(attached('session-1', { seq: 11, reset: false, missed: [complete] }));
     await vi.advanceTimersByTimeAsync(0);
     expect(listener.mock.calls.map(([event]) => event.type)).toEqual(['session.attached', 'turn.completed', 'session.attached']);

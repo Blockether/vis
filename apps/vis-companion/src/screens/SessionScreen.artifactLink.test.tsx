@@ -8,6 +8,7 @@ import { renderSessionScreen, subscriptionHub, turnRow, turnStep } from './sessi
 import { stepRevisions } from '../dev/story-steps';
 import type { Step, TurnSteps } from '../lib/wire.generated';
 import { iterationAttachment } from '../test-wire';
+import { viewClosed } from '../test-events';
 
 const ATTACHMENT_ID = '8e3a587d-232c-497d-a290-7d16cfcf0e02';
 const DIFF_ID = '7f477ec2-2c01-49bc-88eb-d0d7186179cf';
@@ -192,8 +193,7 @@ it('keeps a late view record after an older transcript read settles', async () =
     cachedTranscript: () => [before], transcriptIfMoved: transcript, readTurnSteps,
   }, subscriptions});
   await waitFor(() => expect(transcript).toHaveBeenCalled());
-  await act(async () => subscriptions.emit({type: 'view.close', kind: 'live',
-    view_id: 'late-view', record_turn_id: row.turn_id, seq: 7}));
+  await act(async () => subscriptions.emit(viewClosed('late-view', { record_turn_id: row.turn_id, seq: 7 })));
   await screen.findByRole('button', { name: 'Open run Late Scan' });
   await act(async () => finish([before]));
   expect(screen.getByRole('button', { name: 'Open run Late Scan' })).toBeVisible();
@@ -213,10 +213,7 @@ function mountFiledViewTrace(isPending = false) {
       signal.addEventListener('abort', () => reject(signal.reason));
     })]) : recorded);
   renderSessionScreen({ client: { cachedTranscript: () => [before], liveViews, readTurnSteps }, subscriptions });
-  const close = {
-    type: 'view.close', kind: 'live', session_id: 's1', seq: 10,
-    view_id: 'late-view', record_turn_id: row.turn_id,
-  } as const;
+  const close = viewClosed('late-view', { session_id: 's1', seq: 10, record_turn_id: row.turn_id });
   return { subscriptions, liveViews, readTurnSteps, close, finish: () => finish(recorded) };
 }
 
@@ -253,8 +250,7 @@ it('retries a replayed close after the trace and fallback fail', async () => {
   const readTurnSteps = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(recorded);
   const openingTranscript = vi.fn().mockRejectedValueOnce(new Error('offline'));
   renderSessionScreen({ client: { cachedTranscript: () => [before], readTurnSteps, openingTranscript }, subscriptions });
-  const close = { type: 'view.close', kind: 'live', session_id: 's1', seq: 10,
-    view_id: 'late-view', record_turn_id: row.turn_id } as const;
+  const close = viewClosed('late-view', { session_id: 's1', seq: 10, record_turn_id: row.turn_id });
   await act(async () => subscriptions.emit(close));
   expect(openingTranscript).toHaveBeenCalledOnce();
   expect(readTurnSteps).toHaveBeenCalledOnce();
@@ -310,8 +306,7 @@ it('recovers a failed record read on a resume after the delivered close', async 
   const readTurnSteps = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(recorded);
   const openingTranscript = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue([before]);
   renderSessionScreen({ client: { cachedTranscript: () => [before], readTurnSteps, openingTranscript }, subscriptions });
-  await act(async () => subscriptions.emit({type: 'view.close', kind: 'live', session_id: 's1', seq: 10,
-    view_id: 'late-view', record_turn_id: row.turn_id}));
+  await act(async () => subscriptions.emit(viewClosed('late-view', { session_id: 's1', seq: 10, record_turn_id: row.turn_id })));
   expect(openingTranscript).toHaveBeenCalledOnce();
   expect(readTurnSteps).toHaveBeenCalledOnce();
   // The SSE transport has acknowledged frame 10. Normal resume is exclusive, so it will not send frame 10 again.
@@ -325,7 +320,7 @@ it('does not restart the retries of a close whose reads all failed when the clos
   const readTurnSteps = vi.fn().mockRejectedValue(new Error('offline'));
   const openingTranscript = vi.fn().mockRejectedValue(new Error('offline'));
   renderSessionScreen({ client: { cachedTranscript: () => [row], readTurnSteps, openingTranscript }, subscriptions });
-  const close = {type: 'view.close', kind: 'live', session_id: 's1', seq: 10, view_id: 'late-view', record_turn_id: row.turn_id};
+  const close = viewClosed('late-view', { session_id: 's1', seq: 10, record_turn_id: row.turn_id });
   await act(async () => subscriptions.emit(close));
   for (let ready = 0; ready < 6; ready++) {
     await act(async () => subscriptions.emit(attached('s1', { seq: 10, reset: false })));

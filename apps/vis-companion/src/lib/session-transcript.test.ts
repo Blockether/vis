@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fixture from '../../../../contract/fixtures/transcript-steps.json';
 import { SessionTranscript, type TurnStepsRead } from './session-transcript';
 import type { Step, StepRevision, TurnSteps } from './wire.generated';
-import type { SseEvent, HeldTurn } from './types';
+import type { EventOf, HeldTurn } from './types';
+import { sseEvent } from '../test-events';
 
 const step = (position: number, revision = 1): Step =>
   ({ id: `t:${position}`, position, revision, status: 'done', blocks: [] });
@@ -14,9 +15,9 @@ const attach = (store: SessionTranscript, ...steps: Step[]) =>
   store.dispatch({ type: 'attach', turnId: 't', steps: steps.map(head) });
 
 const text = (store: SessionTranscript, revision: number, base_revision: number, offset: number, value: string) =>
-  store.dispatch({ type: 'event', event: {
-    type: 'step.text', turn_id: 't', step_id: 't:1', revision, base_revision, field: 'assistant_prose', offset, text: value,
-  } as SseEvent });
+  store.dispatch({ type: 'event', event: sseEvent('step.text', {
+    turn_id: 't', step_id: 't:1', revision, base_revision, field: 'assistant_prose', offset, text: value,
+  }) });
 /** Let the reads and their answers finish. */
 const settled = async () => { for (let turn = 0; turn < 40; turn += 1) await Promise.resolve(); };
 
@@ -35,7 +36,7 @@ describe('the reads of stale steps', () => {
     await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
     expect(read.mock.calls[0]!.slice(0, 2)).toEqual(['t', [1]]);
     // An attach voids the read on its way (see below), so the news of step 2 is an event.
-    store.dispatch({ type: 'event', event: { type: 'event.elided', turn_id: 't', step_id: 't:2' } as SseEvent });
+    store.dispatch({ type: 'event', event: sseEvent('event.elided', { turn_id: 't', step_id: 't:2' }) });
     await Promise.resolve();
     expect(read).toHaveBeenCalledOnce();
 
@@ -86,7 +87,7 @@ describe('the reads of stale steps', () => {
     store.subscribe(() => {});
     attach(store, step(1, 2));
     await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
-    store.dispatch({ type: 'event', event: { type: 'event.elided', turn_id: 't', step_id: 't:1' } as SseEvent });
+    store.dispatch({ type: 'event', event: sseEvent('event.elided', { turn_id: 't', step_id: 't:1' }) });
     release(answer([step(1, 2)]));
     await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
     release(answer([step(1, 3)]));
@@ -131,10 +132,10 @@ describe('the reads of stale steps', () => {
     expect(read).toHaveBeenCalledOnce();
 
     // Both missed the same news, and one read answers both.
-    store.dispatch({ type: 'event', event: { type: 'event.elided', turn_id: 't', step_id: 't:2' } as SseEvent });
+    store.dispatch({ type: 'event', event: sseEvent('event.elided', { turn_id: 't', step_id: 't:2' }) });
     const busy = store.readAll('t');
     await settled();
-    store.dispatch({ type: 'event', event: { type: 'event.elided', turn_id: 't', step_id: 't:2' } as SseEvent });
+    store.dispatch({ type: 'event', event: sseEvent('event.elided', { turn_id: 't', step_id: 't:2' }) });
     const waiting = [store.complete(turn), store.complete(turn)];
     release[1]!();
     await settled();
@@ -182,7 +183,7 @@ describe('the turns of a session', () => {
 
   it('drops the steps of the oldest turns, never those of the running turn', () => {
     const store = new SessionTranscript(vi.fn());
-    store.dispatch({ type: 'event', event: { type: 'step.updated', turn_id: 'live', step: named('live', 1, 'running') } as SseEvent });
+    store.dispatch({ type: 'event', event: sseEvent('step.updated', { turn_id: 'live', step: named('live', 1, 'running') }) });
     for (let at = 0; at < 200; at += 1) store.page([row(`t${at}`, [named(`t${at}`, 1)])], store.state.seq);
     expect(store.state.turns.size).toBeLessThanOrEqual(48);
     expect(store.steps('live')).toHaveLength(1);
@@ -207,10 +208,10 @@ describe('the turns of a session', () => {
   });
 });
 
-type Case = { name: string; log: SseEvent[]; states: Step[][]; stored: Step[]; restart?: number };
+type Case = { name: string; log: EventOf<'step.updated' | 'step.text' | 'block.updated'>[]; states: Step[][]; stored: Step[]; restart?: number };
 
 describe.each(fixture.cases as unknown as Case[])('the contract log: $name', ({ log, states, stored, restart }) => {
-  const turnId = log[0]!.turn_id as string;
+  const turnId = log[0]!.turn_id;
   const last = log.length - 1;
   const served = (at: number) => (at >= last ? stored : (states[at] ?? []));
   const heads = (steps: Step[]): StepRevision[] => steps.map(head);

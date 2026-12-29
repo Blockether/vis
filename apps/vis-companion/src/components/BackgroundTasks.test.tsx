@@ -6,7 +6,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import fixture from '../../../../contract/fixtures/task.json';
 import { CommandProvider } from '../lib/commands';
 import { CommandRegistry } from '../lib/command-registry';
-import type { BackgroundTask, GatewayClient } from '../lib/gateway';
+import type { GatewayClient } from '../lib/gateway';
+import type { Task } from '../lib/wire.generated';
 import type { LiveView } from '../lib/live-view';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent } from '../lib/types';
@@ -14,9 +15,10 @@ import { holdRows } from '../lib/background-rows';
 import { useState } from 'react';
 import { BackgroundTasks } from './BackgroundTasks';
 import { CommandSurface } from './CommandSurface';
+import { sseEvent } from '../test-events';
 
 const sid = fixture.session_id;
-const row = (id: string, label: string, fields: Partial<BackgroundTask> = {}): BackgroundTask => ({
+const row = (id: string, label: string, fields: Partial<Task> = {}): Task => ({
   ...fixture, kind: 'tool', id, label, name: `${id} tool`, state: 'running', started_at: Date.now(), ...fields,
 });
 const openPanel = () => fireEvent.click(screen.getByRole('button', { name: 'Tasks' }));
@@ -33,7 +35,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function mount(tasks: readonly BackgroundTask[], options: {
+async function mount(tasks: readonly Task[], options: {
   cancelTask?: GatewayClient['cancelTask'];
   readTask?: GatewayClient['readTask'];
   taskLog?: GatewayClient['taskLog'];
@@ -63,9 +65,9 @@ async function mount(tasks: readonly BackgroundTask[], options: {
   );
   cleanups.push(() => { ui.unmount(); subscriptions.dispose(); });
   await act(async () => {});
-  const push = (event: SseEvent) => act(() => streams[0].emit({ session_id: sid, ...event }));
+  const push = (event: SseEvent) => act(() => streams[0].emit({ ...event, session_id: sid }));
   push(attached(sid));
-  push({ type: 'session.detail', attach_id: 1, tasks_seq: 0, tasks: [...tasks] });
+  push(sseEvent('session.detail', { attach_id: 1, tasks_seq: 0, tasks: [...tasks] }));
   return { cancelTask, onOpenView, push, registry };
 }
 
@@ -110,16 +112,16 @@ it('prepends new Tasks newest first and holds ended rows at their first end time
   const older = row('t1', 'Older', { started_at: 20 });
   const newer = row('t2', 'Newer', { started_at: 30 });
   const latest = row('t3', 'Latest', { started_at: 40 });
-  const unknown = row('t4', 'Unknown start', { started_at: undefined });
+  const last = row('t4', 'Last', { started_at: 50 });
   const first = holdRows([], [older, newer], 50);
   expect(first).toEqual([{ task: newer }, { task: older }]);
   const updated = { ...older, label: 'Updated' };
-  const next = holdRows(first, [latest, updated, unknown], 60);
-  expect(next).toEqual([{ task: unknown }, { task: latest }, { task: newer, endedAt: 60 }, { task: updated }]);
+  const next = holdRows(first, [latest, updated, last], 60);
+  expect(next).toEqual([{ task: last }, { task: latest }, { task: newer, endedAt: 60 }, { task: updated }]);
   expect(holdRows(next, [updated], 70)).toEqual([
-    { task: unknown, endedAt: 70 }, { task: latest, endedAt: 70 }, { task: newer, endedAt: 60 }, { task: updated },
+    { task: last, endedAt: 70 }, { task: latest, endedAt: 70 }, { task: newer, endedAt: 60 }, { task: updated },
   ]);
-  expect(holdRows(next, [unknown, latest, newer, updated], 70)[2]).toEqual({ task: newer });
+  expect(holdRows(next, [last, latest, newer, updated], 70)[2]).toEqual({ task: newer });
 });
 
 it('hides waited-for calls until they reach three seconds, including calls that end sooner', async () => {
@@ -133,7 +135,7 @@ it('hides waited-for calls until they reach three seconds, including calls that 
   expect(registry.isAvailable('background-stop-all')).toBe(false);
   expect(screen.queryByText(/in background/)).toBeNull();
   act(() => vi.advanceTimersByTime(2999));
-  push({ type: 'task.ended', seq: 1, task: { ...quick, state: 'done' } });
+  push(sseEvent('task.ended', { seq: 1, task: { ...quick, state: 'done' } }));
   expect(screen.queryByText(/in background/)).toBeNull();
   act(() => vi.advanceTimersByTime(1));
   openPanel();
@@ -162,7 +164,7 @@ it('does not bind process commands for subagents alone', async () => {
 it('hides Tasks until the first task and leaves composer keystrokes alone', async () => {
   const { push, cancelTask } = await mount([]);
   expect(screen.queryByRole('button', { name: 'Tasks' })).toBeNull();
-  push({ type: 'task.started', seq: 1, task: row('t1', 'Tests') });
+  push(sseEvent('task.started', { seq: 1, task: row('t1', 'Tests') }));
   openPanel();
   expect(stop('Tests')).toBeEnabled();
   fireEvent.keyDown(document.body, { key: 'x' });
@@ -180,10 +182,10 @@ it('stops only the selected Task with x and keeps it disabled until it ends', as
   key('x');
   expect(cancelTask.mock.calls).toEqual([[sid, 't2']]);
   expect(stop('List files')).toBeDisabled();
-  push({ type: 'task.updated', seq: 1, task: { ...second, cancel_reason: 'person' } });
+  push(sseEvent('task.updated', { seq: 1, task: { ...second, cancel_reason: 'person' } }));
   await act(async () => finish({ requested: true }));
   expect(stop('List files')).toBeDisabled();
-  push({ type: 'task.ended', seq: 2, task: { ...second, state: 'cancelled' } });
+  push(sseEvent('task.ended', { seq: 2, task: { ...second, state: 'cancelled' } }));
   expect(within(panel()).queryByRole('button', { name: 'Stop List files' })).toBeNull();
   const selected = panel().querySelector('[aria-current="true"]');
   expect(selected).toHaveTextContent('List files');
@@ -205,14 +207,14 @@ it('keeps ended rows in place and retains the selected Task across arrivals and 
   const [, secondLabel] = rows();
   key('ArrowDown');
   expect(selected()).toContainElement(secondLabel);
-  push({ type: 'task.ended', seq: 1, task: { ...first, state: 'done' } });
+  push(sseEvent('task.ended', { seq: 1, task: { ...first, state: 'done' } }));
   expect(rows().map((node) => node.textContent)).toEqual(['First', 'Second']);
   expect(selected()).toContainElement(secondLabel);
   expect(stop('Second')).toBeEnabled();
   expect(panel()).toHaveTextContent('First2sended');
   act(() => vi.advanceTimersByTime(2000));
   expect(panel()).toHaveTextContent('First2sended');
-  push({ type: 'task.started', seq: 2, task: third });
+  push(sseEvent('task.started', { seq: 2, task: third }));
   expect(rows().map((node) => node.textContent)).toEqual(['Third', 'First', 'Second']);
   expect(selected()).toContainElement(secondLabel);
   key('ArrowUp');
@@ -222,9 +224,9 @@ it('keeps ended rows in place and retains the selected Task across arrivals and 
   expect(cancelTask).not.toHaveBeenCalled();
   expect(onOpenView).not.toHaveBeenCalled();
   expect(panel()).toHaveTextContent('This task keeps no output.');
-  push({ type: 'task.started', seq: 3, task: row('t4', 'Internal', {
+  push(sseEvent('task.started', { seq: 3, task: row('t4', 'Internal', {
     kind: 'shell', detached: true, origin: { extension: 'vis-lang-rust' },
-  }) });
+  }) }));
   chord('s');
   expect(within(panel()).getByRole('alert')).toHaveTextContent('Stop 2 tasks?');
   await act(async () => key('Enter'));
@@ -246,7 +248,7 @@ it('keeps the scroll offset from the bottom when a new Task makes the list talle
     // jsdom has no scrollTo.
     scrollTo: { value: ({ top }: ScrollToOptions) => { scroller.scrollTop = top ?? 0; } },
   });
-  push({ type: 'task.started', seq: 1, task: row('t2', 'List files') });
+  push(sseEvent('task.started', { seq: 1, task: row('t2', 'List files') }));
   expect(scroller.scrollTop).toBe(40);
 });
 
@@ -378,7 +380,7 @@ it('does not stop work when Enter activates the No button', async () => {
 it.each(['already_ended', 'already_requested', 'request failure'] as const)(
   'refreshes a benign Task refusal and reports only a failed request (%s)', async (reason) => {
     const task = row('t1', 'Watch files');
-    const readTask = vi.fn(async (): Promise<BackgroundTask> => reason === 'already_ended'
+    const readTask = vi.fn(async (): Promise<Task> => reason === 'already_ended'
       ? { ...task, state: 'done' }
       : { ...task, cancel_reason: 'person' });
     const cancelTask = vi.fn(async () => {
@@ -409,14 +411,14 @@ it.each(['already_ended', 'already_requested', 'request failure'] as const)(
 
 it('does not bring back a Task that ends while a refusal refresh is in flight', async () => {
   const task = row('t1', 'Watch files');
-  let finish!: (task: BackgroundTask) => void;
-  const readTask = vi.fn(() => new Promise<BackgroundTask>((resolve) => { finish = resolve; }));
+  let finish!: (task: Task) => void;
+  const readTask = vi.fn(() => new Promise<Task>((resolve) => { finish = resolve; }));
   const cancelTask = vi.fn(async () => ({ requested: false as const, reason: 'already_requested' as const }));
   const { push } = await mount([task], { cancelTask, readTask });
   openPanel();
   await act(async () => fireEvent.click(stop('Watch files')));
   expect(readTask).toHaveBeenCalledWith(sid, task.id);
-  push({ type: 'task.ended', seq: 1, task: { ...task, state: 'cancelled' } });
+  push(sseEvent('task.ended', { seq: 1, task: { ...task, state: 'cancelled' } }));
   await act(async () => finish(task));
   expect(panel()).toHaveTextContent('ended');
   expect(within(panel()).queryByRole('button', { name: /stop all/ })).toBeNull();

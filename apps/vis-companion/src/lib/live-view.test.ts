@@ -30,13 +30,9 @@ import {
   type LiveView,
 } from './live-view';
 import { LIVE_VOCABULARY } from './live-vocabulary.generated';
-import type { SseEvent } from './types';
-import {
-  VIEW_CLOSE_EVENT,
-  VIEW_OPEN_EVENT,
-  VIEW_PATCH_EVENT,
-  isViewEvent,
-} from './view';
+import { VIEW_PATCH_EVENT, isViewEvent, type LiveViewEvent } from './view';
+import type { ViewClientOp } from './wire.generated';
+import { inputOpened, sseEvent, viewClosed, viewOpened } from '../test-events';
 
 it('keeps the canvas item of a delivered receipt comment', () => {
   const view = liveViewFromWire({ ...canonical.live, submissions: [{
@@ -84,13 +80,13 @@ function opened(): LiveView {
 }
 
 /** One coalesced patch frame, shaped exactly as the gateway publishes it. */
-function frame(view: LiveView, seq: number, ops: unknown[], firstSeq = seq): SseEvent {
+function frame(view: LiveView, seq: number, ops: unknown[], firstSeq = seq): LiveViewEvent {
   return {
     type: VIEW_PATCH_EVENT,
     kind: 'live',
     view_id: view.id,
     first_seq: firstSeq,
-    patch: { view_id: view.id, seq, ops },
+    patch: { view_id: view.id, seq, ops: ops as ViewClientOp[] },
   };
 }
 
@@ -535,7 +531,7 @@ describe('a patch frame', () => {
   // the review. The gateway now leaves out a large app patch (`is_elided`).
   it('marks an opened app stale after an elided frame, and leaves a list entry as it is', () => {
     const app: LiveView = { ...opened(), placement: 'attachment' };
-    const elided: SseEvent = {
+    const elided: LiveViewEvent = {
       type: VIEW_PATCH_EVENT,
       kind: 'live',
       view_id: app.id,
@@ -608,26 +604,16 @@ describe('a patch frame', () => {
 });
 
 describe('the three session events', () => {
-  const other: SseEvent = { type: 'turn.delta' };
-
   it('accepts the shared lifecycle only for the live capability', () => {
-    const events = [VIEW_OPEN_EVENT, VIEW_PATCH_EVENT, VIEW_CLOSE_EVENT].map((type): SseEvent => ({
-      type,
-      kind: 'live',
-    }));
+    const events = [viewOpened(fixture), frame(opened(), 1, []), viewClosed(fixture.id)];
     expect(events.map(isViewEvent)).toEqual([true, true, true]);
     expect(events.map(isLiveViewEvent)).toEqual([true, true, true]);
-    expect(isLiveViewEvent({ type: VIEW_OPEN_EVENT, kind: 'input' })).toBe(false);
-    expect(isLiveViewEvent(other)).toBe(false);
+    expect(isLiveViewEvent(inputOpened(fixture))).toBe(false);
+    expect(isLiveViewEvent(sseEvent('turn.started'))).toBe(false);
   });
 
   it('opens once, however many times the frame arrives', () => {
-    const open: SseEvent = {
-      type: VIEW_OPEN_EVENT,
-      kind: 'live',
-      view_id: fixture.id,
-      view: fixture,
-    };
+    const open = viewOpened(fixture);
     const once = applyLiveViewEvent([], open);
     const twice = applyLiveViewEvent(once, open);
     expect(once.map((view) => view.id)).toEqual([fixture.id]);
@@ -636,38 +622,14 @@ describe('the three session events', () => {
 
   // A close removes the view and restores the transcript rows.
   it('drops the view the close event names, and keeps the list identity otherwise', () => {
-    const views = applyLiveViewEvent([], {
-      type: VIEW_OPEN_EVENT,
-      kind: 'live',
-      view_id: fixture.id,
-      view: fixture,
-    });
-    expect(
-      applyLiveViewEvent(views, {
-        type: VIEW_CLOSE_EVENT,
-        kind: 'live',
-        view_id: fixture.id,
-        result: {},
-      }),
-    ).toEqual([]);
-    expect(
-      applyLiveViewEvent(views, {
-        type: VIEW_CLOSE_EVENT,
-        kind: 'live',
-        view_id: 'other',
-      }),
-    ).toBe(views);
+    const views = applyLiveViewEvent([], viewOpened(fixture));
+    expect(applyLiveViewEvent(views, viewClosed(fixture.id))).toEqual([]);
+    expect(applyLiveViewEvent(views, viewClosed('other'))).toBe(views);
     expect(applyLiveViewEvent(views, frame({ ...views[0], id: 'other' }, 1, []))).toBe(views);
-    expect(applyLiveViewEvent(views, other)).toBe(views);
   });
 
   it('folds a patch into the view it names', () => {
-    const views = applyLiveViewEvent([], {
-      type: VIEW_OPEN_EVENT,
-      kind: 'live',
-      view_id: fixture.id,
-      view: fixture,
-    });
+    const views = applyLiveViewEvent([], viewOpened(fixture));
     const moved = applyLiveViewEvent(
       views,
       frame(views[0], 1, [{ op: 'set', node_id: 'now', text: 'Scanning db-3' }]),

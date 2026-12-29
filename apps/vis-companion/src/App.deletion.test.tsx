@@ -10,6 +10,7 @@ import { draftMessageKey, peekDraftMessage } from './lib/draft-messages';
 import type { SseEvent } from './lib/types';
 import { listSession } from './screens/sessions-screen-harness';
 import type { GatewayCall } from './test-gateway';
+import { sseEvent } from './test-events';
 
 let restore = () => {};
 afterEach(() => {
@@ -25,7 +26,7 @@ describe('remotely deleted app conversations', () => {
     let emit: (event: SseEvent) => void = () => {};
     vi.spyOn(GatewayClient.prototype, 'streamAttach').mockImplementation((listener, opts) => {
       emit = listener;
-      opts?.onReady?.({ type: 'stream.ready', stream_id: 'test-stream', epoch: 'epoch-1', max_sessions: 32 }, new AbortController().signal);
+      opts?.onReady?.(sseEvent('stream.ready', { stream_id: 'test-stream', epoch: 'epoch-1', max_sessions: 32 }), new AbortController().signal);
       return vi.fn();
     });
     vi.spyOn(GatewayClient.prototype, 'updateAttach').mockImplementation(async (_id, prepare) => {
@@ -51,10 +52,10 @@ describe('remotely deleted app conversations', () => {
     const draft = draftMessageKey(open!.url, 's1');
     await waitFor(() => expect(peekDraftMessage(draft).text).toBe('Unsent message'));
 
-    await act(async () => emit({ type: 'session.deleted', session_id: 's2', seq: 1 }));
+    await act(async () => emit(sseEvent('session.deleted', { session_id: 's2', seq: 1 })));
     expect(screen.getByLabelText('Message Vis')).toBe(composer);
     machine.sessions = [];
-    await act(async () => emit({ type: 'session.deleted', session_id: 's1', seq: 1 }));
+    await act(async () => emit(sseEvent('session.deleted', { session_id: 's1', seq: 1 })));
     await waitFor(() => expect(screen.queryByLabelText('Message Vis')).toBeNull());
     await waitFor(async () => expect(await loadOpenSession()).toBeNull());
     expect(peekDraftMessage(draft).text).toBe('');

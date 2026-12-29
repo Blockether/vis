@@ -44,8 +44,8 @@ export function useSessionLinkTitle(sid: string) {
       if (pending && title) setResolved({ client, sid, title });
     });
     const off = events?.subscribeFleet((event) => {
-      if (event.type !== 'session.title_updated' || typeof event.title !== 'string') return;
-      if ((event.titled_session_id ?? event.session_id ?? event.sid) !== sid) return;
+      if (event.type !== 'session.title_updated') return;
+      if ((event.titled_session_id ?? event.session_id) !== sid) return;
       pending = false;
       setResolved({ client, sid, title: event.title.trim() });
     });

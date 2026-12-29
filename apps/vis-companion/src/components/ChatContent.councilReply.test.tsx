@@ -12,6 +12,7 @@ import { StoredTurnRow } from './TranscriptRows';
 import { storyTrace } from '../dev/story-steps';
 import type { TurnCouncilEntry } from '../lib/wire.generated';
 import authorFixture from '../../../../contract/fixtures/message-authors.json';
+import { sseEvent } from '../test-events';
 
 const turn = {
   turn_id: 't', ...storyTrace(),
@@ -194,7 +195,7 @@ describe('Council reply', () => {
         </OpenSessionContext.Provider>
       </SessionEventsContext.Provider>,
     );
-    const status = (live: boolean) => act(() => receive({ type: 'session.status', session_id: 'anti', is_live: live }));
+    const status = (live: boolean) => act(() => receive(sseEvent('session.status', { session_id: 'anti', is_live: live })));
     const running = await screen.findByRole('img', { name: 'Running' });
     expect(running.querySelector('svg')).toHaveClass('lucide-loader-circle');
     expect(running).toHaveAttribute('title', 'Running');

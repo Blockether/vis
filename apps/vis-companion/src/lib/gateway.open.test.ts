@@ -7,10 +7,11 @@ import { gatewayCall, mockGateway, reply } from '../test-gateway';
 import { GatewayClient } from './gateway';
 import { formatCost, turnUsage } from './usage';
 import type { SseEvent } from './types';
+import { sseEvent } from '../test-events';
 
 const session = { id: 'opened', status: 'idle' };
 const floor = { epoch: 'open-epoch', cursor: 15 };
-const event: SseEvent = { type: 'session.attached', reset: true, epoch: floor.epoch, seq: 14 };
+const event: SseEvent = sseEvent('session.attached', { reset: true, epoch: floor.epoch, seq: 14 });
 const url = 'http://open-test.example';
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
 

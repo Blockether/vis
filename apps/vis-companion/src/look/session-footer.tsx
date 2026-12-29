@@ -2,7 +2,7 @@ import './session-footer.css';
 import { useEffect } from 'react';
 import { storyStep } from '../dev/story-steps';
 import { STORY_LIVE_VIEW } from '../dev/story-data';
-import type { BackgroundTask } from '../lib/gateway';
+import type { Task } from '../lib/wire.generated';
 import task from '../../../../contract/fixtures/task.json';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from '../screens/session-screen-harness';
 import type { TurnQueuedPayload } from '../lib/wire.generated';
@@ -22,7 +22,7 @@ function mountFooter(state: string) {
   });
   const events = subscriptionHub();
   const model = { provider: 'openai-codex', model: 'gpt-6-astra' };
-  const tasks: BackgroundTask[] = [{ ...task, session_id: session.id, kind: 'tool', state: 'running', started_at: started }];
+  const tasks: Task[] = [{ ...task, session_id: session.id, kind: 'tool', state: 'running', started_at: started }];
   let seq = 0;
   const messages = ['Check the mobile layout too.', 'Test the migration rollback.', 'Summarize the changes.'];
   let turns: QueuedTurn[] = sidebar || state === 'running' || state === 'team' ? [] :

@@ -5016,7 +5016,7 @@ function CouncilStatus({ client, sid }: { client: GatewayClient; sid: string }) 
     refresh();
     const stop = hub.subscribeFleet((event) => {
       if (event.type === 'stream.ready' || event.type === 'event.elided') return refresh();
-      if ((event.session_id ?? event.sid) !== sid) return;
+      if (event.session_id !== sid) return;
       if (event.type === 'session.deleted') {
         read?.abort();
         setStatus(undefined);

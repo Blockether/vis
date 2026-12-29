@@ -52,7 +52,6 @@ import type {
 import {
   VIEW_CLOSE_EVENT,
   VIEW_OPEN_EVENT,
-  VIEW_PATCH_EVENT,
   VIEW_SHORTCUT_LABEL_MAX,
   VIEW_SHORTCUT_NAMED_KEYS,
   VIEW_SHORTCUTS_MAX,
@@ -63,7 +62,8 @@ import {
   isViewContainerType,
   viewFlexLayout,
   viewGridLayout,
-  viewKind,
+  isViewEvent,
+  type LiveViewEvent,
 } from './view';
 import type { ViewComponentOf } from './view';
 import { axisLabel, axisMarks } from './time-axis';
@@ -2213,13 +2213,8 @@ export function liveInputNodes(nodes: readonly LiveNode[]): LiveInputNode[] {
 }
 
 /** True for lifecycle events owned by the live capability. */
-export function isLiveViewEvent(event: SseEvent): boolean {
-  return (
-    viewKind(event) === 'live' &&
-    (event.type === VIEW_OPEN_EVENT ||
-      event.type === VIEW_PATCH_EVENT ||
-      event.type === VIEW_CLOSE_EVENT)
-  );
+export function isLiveViewEvent(event: SseEvent): event is LiveViewEvent {
+  return isViewEvent(event) && event.kind === 'live';
 }
 
 /**
@@ -2237,10 +2232,9 @@ export function isLiveViewEvent(event: SseEvent): boolean {
  * stays authoritative: in the NDJSON record it is the only place where the
  * finished picture is written down.
  */
-export function applyLiveViewEvent(views: LiveView[], event: SseEvent): LiveView[] {
+export function applyLiveViewEvent(views: LiveView[], event: LiveViewEvent): LiveView[] {
+  const viewId = event.view_id;
   if (event.type === VIEW_CLOSE_EVENT) {
-    const viewId = text(event.view_id);
-    if (viewId === '') return views;
     const at = views.findIndex((view) => view.id === viewId);
     if (at < 0) return views;
     // A closed view is GONE. The form that produced the work carries its own
@@ -2260,7 +2254,7 @@ export function applyLiveViewEvent(views: LiveView[], event: SseEvent): LiveView
     if (view.seq < held.seq) return current;
     // The owner can attach or detach without changing the app document.
     if (view.seq === held.seq) {
-      if (typeof event.seq !== 'number' || view.placement !== 'attachment'
+      if (event.seq === undefined || view.placement !== 'attachment'
         || (held.is_disconnected === view.is_disconnected && held.is_reconnectable === view.is_reconnectable)) return current;
       const merged = current.slice();
       merged[at] = { ...held, is_disconnected: view.is_disconnected, is_reconnectable: view.is_reconnectable };
@@ -2270,8 +2264,6 @@ export function applyLiveViewEvent(views: LiveView[], event: SseEvent): LiveView
     merged[at] = view;
     return merged;
   }
-  if (event.type !== VIEW_PATCH_EVENT) return views;
-  const viewId = text(event.view_id);
   const at = views.findIndex((view) => view.id === viewId);
   if (at < 0) return views;
   const patched = applyLivePatch(views[at], event);

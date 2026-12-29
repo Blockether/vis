@@ -27,7 +27,7 @@ import { Markdown } from './Markdown';
 import { hasSystemPasteMenu, hideSystemPasteMenu, moveSystemPasteMenu, showSystemPasteMenu } from '../lib/paste-menu';
 import { GatewayError, type GatewayClient } from '../lib/gateway';
 import { watchViewSnapshot } from '../lib/view-snapshot';
-import type { SseEvent } from '../lib/types';
+import type { InputViewEvent } from '../lib/view';
 import { isViewContainerType } from '../lib/view';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import {
@@ -53,7 +53,7 @@ import {
   type HumanInputRequest,
   type HumanInputValues,
 } from '../lib/human-input';
-import type { ViewDatetimeMode, ViewOperatorAction } from '../lib/wire.generated';
+import type { ViewDatetimeMode, ViewInputReason, ViewOperatorAction } from '../lib/wire.generated';
 
 /** Keep non-secret answers in memory when the operator leaves an open request. */
 const humanInputDrafts = new Map<string, Map<string, HumanInputValues>>();
@@ -92,9 +92,9 @@ export function HumanInputPrompt(props: InputPromptProps) {
 function HumanInputQueue({ client, subscriptions, sid, sessionKey, withSessionOpen }: InputPromptProps & { sessionKey: string }) {
   const [pending, setPending] = useState<HumanInputRequest[]>([]);
   const [isLoaded, setLoaded] = useState(false);
-  const note = useRef<(event: SseEvent) => void>(() => undefined);
+  const note = useRef<(event: InputViewEvent) => void>(() => undefined);
 
-  const apply = useCallback((event: SseEvent) => {
+  const apply = useCallback((event: InputViewEvent) => {
     note.current(event);
     setPending((current) => applyInputViewEvent(current, event));
   }, []);
@@ -108,7 +108,7 @@ function HumanInputQueue({ client, subscriptions, sid, sessionKey, withSessionOp
       reset: () => { setLoaded(false); setPending([]); },
       provesView: (rows, id, type) => type !== 'view.close' && rows.some((row) => row.id === id),
       apply: applyInputViewEvent, receive: (event) => {
-        if (event.type === 'event.elided' && ['view.open', 'view.patch', 'view.close'].includes(event.event_type ?? '')) snapshot.reload();
+        if (event.type === 'event.elided' && ['view.open', 'view.patch', 'view.close'].includes(event.event_type)) snapshot.reload();
         else if (isInputViewEvent(event)) apply(event);
       }, publish: (requests) => {
         setPending(requests);
@@ -126,10 +126,10 @@ function HumanInputQueue({ client, subscriptions, sid, sessionKey, withSessionOp
     if (isLoaded) forgetClosedHumanInputDrafts(sessionKey, pending);
   }, [isLoaded, pending, sessionKey]);
 
-  const close = useCallback((id: string) => {
+  const close = useCallback((id: string, reason: ViewInputReason) => {
     humanInputDrafts.get(sessionKey)?.delete(id);
     // A reply can precede the close frame, including during a list read.
-    apply({ type: 'view.close', kind: 'input', session_id: sid, view_id: id });
+    apply({ type: 'view.close', kind: 'input', session_id: sid, view_id: id, result: { reason } });
   }, [apply, sessionKey, sid]);
 
   const request = pending[0];
@@ -154,7 +154,7 @@ function ActiveHumanInput({
   sessionKey: string;
   request: HumanInputRequest;
   waiting: number;
-  close: (id: string) => void;
+  close: (id: string, reason: ViewInputReason) => void;
 }) {
   const [form, setForm] = useState<HumanInputForm>(() => {
     const initial = humanInputFormStart(request);
@@ -181,16 +181,17 @@ function ActiveHumanInput({
     setError(null);
     // Only the gateway can validate an answer. Use the session that owns the queue,
     // not the child session named in the request document.
+    const reason = action.action === 'cancel' ? 'cancelled' : 'submitted';
     client.viewAction(sid, request.id, action)
       .then((outcome) => {
-        if (outcome?.is_accepted) close(request.id);
+        if (outcome?.is_accepted) close(request.id, reason);
         else {
           setForm((current) => humanInputFormRefused(current, outcome?.errors));
           setError(action.action === 'cancel' ? 'The daemon did not cancel this request.' : 'The daemon rejected this answer.');
         }
       })
       .catch((cause: unknown) => {
-        if (cause instanceof GatewayError && cause.status === 404) close(request.id);
+        if (cause instanceof GatewayError && cause.status === 404) close(request.id, reason);
         else setError(action.action === 'cancel' ? 'Could not cancel this request.' : 'Could not send this answer.');
       })
       .finally(() => {

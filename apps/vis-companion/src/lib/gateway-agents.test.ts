@@ -5,7 +5,8 @@ import { attachTransport } from './attach-test-fixture';
 import { GatewayClient } from './gateway';
 import { SessionSubscriptionHub } from './subscriptions';
 import type { AgentsAgent } from './wire.generated';
-import type { SseEvent } from './types';
+import type { EventOf, SseEvent } from './types';
+import { sseEvent } from '../test-events';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -19,26 +20,27 @@ describe('Subagent team client', () => {
     await client.session('team-row');
     expect(client.noteSessionTeam('team-row', { active: 2, total: 3 })?.team).toEqual({ active: 2, total: 3 });
     expect(client.cachedSession('team-row')?.team).toEqual({ active: 2, total: 3 });
-    expect(client.noteSessionTeam('team-row', { active: -1, total: 3 })?.team).toEqual({ active: 2, total: 3 });
   });
 });
 
 // Contract fixture `team-updated.json`: the Companion must draw the same team as the gateway.
 describe('streamed agent rows', () => {
+  const events = teamUpdated.events.map((event) =>
+    sseEvent('session.team_updated', event as unknown as Partial<EventOf<'session.team_updated'>>));
   async function hubWith(remember = vi.fn(), autoAttach = true) {
     const transport = attachTransport({ rememberAgents: remember }, { autoAttach });
     const hub = new SessionSubscriptionHub(transport.client);
     hub.subscribeSession('lead', () => {});
     await vi.waitFor(() => expect(transport.control).toHaveBeenCalledOnce());
-    return { hub, emit: (event: Record<string, unknown>) => transport.streams[0].emit({ session_id: 'lead', ...event } as SseEvent) };
+    return { hub, emit: (event: SseEvent) => transport.streams[0].emit({ ...event, session_id: 'lead' }) };
   }
 
   it('merges each session.team_updated into the detail team, and a repeated event changes nothing', async () => {
     const { hub, emit } = await hubWith();
-    emit({ type: 'session.detail', attach_id: 1, agents: teamUpdated.base });
-    for (const event of teamUpdated.events) emit({ type: 'session.team_updated', ...event });
+    emit(sseEvent('session.detail', { agents: teamUpdated.base as unknown as AgentsAgent[] }));
+    for (const event of events) emit(event);
     expect(hub.team('lead')).toEqual(teamUpdated.merged as unknown as AgentsAgent[]);
-    for (const event of teamUpdated.events) emit({ type: 'session.team_updated', ...event });
+    for (const event of events) emit(event);
     expect(hub.team('lead')).toEqual(teamUpdated.merged as unknown as AgentsAgent[]);
     hub.dispose();
   });
@@ -46,7 +48,7 @@ describe('streamed agent rows', () => {
   // One changed row is not the team: before the attach frame, a push would hide the other children.
   it('keeps no team from a push before the attach frame', async () => {
     const { hub, emit } = await hubWith(vi.fn(), false);
-    emit({ type: 'session.team_updated', ...teamUpdated.events[0] });
+    emit(events[0]!);
     expect(hub.team('lead')).toBeUndefined();
     hub.dispose();
   });
@@ -75,15 +77,15 @@ describe('streamed queue rows', () => {
     const hub = new SessionSubscriptionHub(transport.client);
     hub.subscribeSession('lead', () => {});
     await vi.waitFor(() => expect(transport.control).toHaveBeenCalledOnce());
-    const emit = (event: Record<string, unknown>) => transport.streams[0].emit({ session_id: 'lead', ...event } as SseEvent);
-    emit({ type: 'session.detail', attach_id: 1, agents: [] });
-    emit({ type: 'turn.queued', seq: 5, turn_id: 'first', status: 'queued', request: 'One' });
-    emit({ type: 'turn.queued', seq: 6, turn_id: 'second', status: 'queued', request: 'Two' });
-    emit({ type: 'turn.queued.updated', seq: 7, turn_id: 'first', status: 'queued', request: 'One, edited' });
+    const emit = (event: SseEvent) => transport.streams[0].emit({ ...event, session_id: 'lead' });
+    emit(sseEvent('session.detail'));
+    emit(sseEvent('turn.queued', { seq: 5, turn_id: 'first', request: 'One' }));
+    emit(sseEvent('turn.queued', { seq: 6, turn_id: 'second', request: 'Two' }));
+    emit(sseEvent('turn.queued.updated', { seq: 7, turn_id: 'first', request: 'One, edited' }));
     expect(client.cachedQueuedTurns('lead')?.map((row) => [row.turnId, row.request])).toEqual([
       ['first', 'One, edited'], ['second', 'Two'],
     ]);
-    emit({ type: 'turn.started', seq: 8, turn_id: 'first' });
+    emit(sseEvent('turn.started', { seq: 8, turn_id: 'first' }));
     expect(client.cachedQueuedTurns('lead')?.map((row) => row.turnId)).toEqual(['second']);
     hub.dispose();
   });

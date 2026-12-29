@@ -8,11 +8,12 @@ import {
   type TranscriptState,
 } from './transcript-store';
 import type { Step, StepBlock, StepRevision } from './wire.generated';
-import type { SseEvent } from './types';
+import type { EventOf, SseEvent } from './types';
+import { sseEvent } from '../test-events';
 
 type Case = {
   name: string;
-  log: SseEvent[];
+  log: EventOf<'step.updated' | 'step.text' | 'block.updated'>[];
   states: Step[][];
   stored: Step[];
   restart?: number;
@@ -25,7 +26,7 @@ const revisions = (steps: Step[]): StepRevision[] =>
   steps.map(({ id, position, revision, status }) => ({ id, position, revision, status }));
 
 function client({ log, states, stored }: Case) {
-  const turnId = log[0]!.turn_id as string;
+  const turnId = log[0]!.turn_id;
   let state: TranscriptState = emptyTranscript;
   /** The gateway answers for the log up to `at`; -1 is before the first event. */
   const served = (at: number) => (at >= log.length - 1 ? stored : (states[at] ?? []));
@@ -130,7 +131,7 @@ describe.each(cases)('$name', (current) => {
 
 it('shows no running state for a step whose end was missed', () => {
   const current = cases[0]!;
-  const turnId = current.log[0]!.turn_id as string;
+  const turnId = current.log[0]!.turn_id;
   const [open, next] = current.stored;
   let state = reduceTranscript(emptyTranscript, {
     type: 'attach',
@@ -140,12 +141,11 @@ it('shows no running state for a step whose end was missed', () => {
   });
   state = reduceTranscript(state, {
     type: 'event',
-    event: {
-      type: 'step.updated',
+    event: sseEvent('step.updated', {
       turn_id: turnId,
       step: { ...next!, status: 'running' },
       previous: revisions([open!])[0],
-    },
+    }),
   });
   expect(transcriptSteps(state, turnId).map((step) => step.status)).toEqual(['done', 'running']);
   expect(stalePositions(state, turnId)).toEqual([1]);
@@ -308,7 +308,7 @@ describe('one step in the store', () => {
       expect(shown(whole(read, { ...open, revision: 9 }))?.status).toBe('running');
     }
     // An end whose event had no steps, or did not fit the stream.
-    for (const event of [{ type: 'turn.completed' }, { type: 'event.elided', event_type: 'turn.failed' }]) {
+    for (const event of [sseEvent('turn.completed'), sseEvent('event.elided', { event_type: 'turn.failed' })]) {
       const ended = reduceTranscript(live, { type: 'event', event: { ...event, turn_id: turnId } as SseEvent }, 6_500);
       expect(shown(ended)).toMatchObject(still);
     }

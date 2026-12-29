@@ -262,7 +262,6 @@ export function useQueuedDrafts({
   const restoreCancelledQueued = useCallback((
     turnId: string | undefined,
     request: string,
-    images: PendingAttachment[] = [],
   ) => {
     if (!turnId) return;
     const done = restoredQueueRef.current;
@@ -283,9 +282,7 @@ export function useQueuedDrafts({
     // restored `[IMAGE #1]` is a marker with no picture behind it.
     const attachments =
       authored?.attachments ??
-      (images.length
-        ? images
-        : (client.cachedSentAttachments(sid, turnId) ?? []).filter(hasAttachmentBytes).map(pendingFromGateway));
+      (client.cachedSentAttachments(sid, turnId) ?? []).filter(hasAttachmentBytes).map(pendingFromGateway);
     if (text || attachments.length) {
       restoreComposerImages(text, attachments);
     }

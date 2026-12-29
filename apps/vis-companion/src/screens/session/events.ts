@@ -1,15 +1,13 @@
 import { useEffect, useEffectEvent, useRef } from 'react';
-import { pendingFromGateway } from '../../lib/attachments';
 import {
   GatewayError, TRANSCRIPT_PAGE, TURN_TERMINAL_EVENT_TYPES, abortableDelay, cachedTerminalTurn,
-  isSettledTurnStatus, keepQueuedPaste, queuedTurnFromWire, sessionGoalFromWire,
+  isSettledTurnStatus, keepQueuedPaste, queuedTurnFromWire,
   type SettledTurn,
 } from '../../lib/gateway';
-import { eventString, sessionEventBatch } from '../../lib/session-stream';
+import { eventTurnId, isTurnEnd, sessionEventBatch } from '../../lib/session-stream';
 import { staleSteps } from '../../lib/transcript-store';
-import type { QueuePausedMarker, Session, Turn } from '../../lib/wire.generated';
+import type { QueuePausedMarker, Session, SessionGoal, Turn } from '../../lib/wire.generated';
 import type {
-  GatewayAttachment,
   QueuedTurn,
   SessionAttached,
   SseEvent,
@@ -18,7 +16,7 @@ import type {
 import { isViewportRotating } from '../../lib/viewport';
 import { attachedLiveTurn, reduceLiveTurn, withWholeRequest } from './live-turn';
 import type { SessionParts } from './model';
-import { provisionalTurnRow, settledTurnRow, storedTurnRow, upsertTurn } from './turn-data';
+import { provisionalTurnRow, settledTurnRow, storedTurnRow, upsertTurn, type TurnEnd } from './turn-data';
 
 const RUNNING_TURN_BODY_THROTTLE_MS = 150;
 
@@ -26,7 +24,7 @@ const RUNNING_TURN_BODY_THROTTLE_MS = 150;
 // not: a terminal must stop the spinner/settle immediately and a new start must
 // replace any cached bubble without being painted as the previous turn.
 function forcesRunningTurnFlushDuringRotation(event: SseEvent): boolean {
-  return TURN_TERMINAL_EVENT_TYPES.has(event.type) || event.type === 'turn.started' || event.type === 'turn.attachment_updated';
+  return isTurnEnd(event) || event.type === 'turn.started' || event.type === 'turn.attachment_updated';
 }
 
 // A settle's transcript refetch only has to pick up the ONE row the finished
@@ -53,12 +51,10 @@ const LIVE_ATTACH_WAIT_MS = 1_000;
 const STATUS_RETRY_MS = [1_000, 2_000, 5_000, 15_000, 30_000];
 
 /** The turn of a send, when the event names the key of that send. */
-function landedTurn(event: SseEvent): Pick<Turn, 'turn_id' | 'status'> | null {
-  const turn_id = eventString(event, 'turn_id');
-  if (!turn_id || !eventString(event, 'idempotency_key')) return null;
-  if (event.type === 'turn.queued') return { turn_id, status: 'queued' };
-  return event.type === 'turn.started' || TURN_TERMINAL_EVENT_TYPES.has(event.type)
-    ? { turn_id, status: 'streaming' } : null;
+function landedTurn(event: SseEvent): { key: string; turn: Pick<Turn, 'turn_id' | 'status'> } | null {
+  if (event.type !== 'turn.queued' && event.type !== 'turn.started' && !isTurnEnd(event)) return null;
+  const { idempotency_key: key, turn_id } = event;
+  return key ? { key, turn: { turn_id, status: event.type === 'turn.queued' ? 'queued' : 'streaming' } } : null;
 }
 
 export function useSessionEvents({
@@ -115,16 +111,14 @@ export function useSessionEvents({
     let coldReads: AbortController | undefined;
     const store = client.sessionTranscript(sid);
     let labels: { sid: string; agentName?: string; goal?: Session['goal'] } = { sid };
-    const applyLabels = (event: SseEvent) => {
-      const name = eventString(event, 'agent_name');
-      const goal = sessionGoalFromWire(event.goal);
+    const applyLabels = ({ agent_name: name, goal }: { agent_name?: string | null; goal?: SessionGoal | null }) => {
       if (name) {
         labels = { ...labels, agentName: name };
         client.noteSessionAgentName(sid, name);
       }
-      if (goal || event.goal === null) {
+      if (goal !== undefined) {
         if (!goal || !labels.goal || goal.revision >= labels.goal.revision) labels = { ...labels, goal };
-        client.noteSessionGoal(sid, event.goal);
+        client.noteSessionGoal(sid, goal);
       }
       setDetailLabels(labels);
     };
@@ -224,10 +218,9 @@ export function useSessionEvents({
     };
     // Turns with an `unknown` row: the gateway does not run them, and no frame or read gave their end.
     const guessed = new Set<string>();
-    const settle = async (event: SseEvent) => {
+    const settle = async (event: TurnEnd) => {
       if (disposed) return;
-      const finishedId = eventString(event, 'turn_id');
-      if (!finishedId) return;
+      const finishedId = event.turn_id;
       // The next queued turn can start in this same batch, without an idle frame.
       setLastSettledTurnId(finishedId);
       subscriptions.recovery(sid)?.proveReceipt(finishedId);
@@ -244,15 +237,8 @@ export function useSessionEvents({
         client.settleTurn(sid, settled);
         showSettled(settled);
       }
-      if (event.type === 'turn.failed') {
-        // The settled turn has the error card of the gateway. A second banner is noise.
-        const blocks = event.content;
-        if (!Array.isArray(blocks) || blocks.length === 0) {
-          setError(
-            eventString(event, 'message') || eventString(event, 'error') || 'The turn failed.',
-          );
-        }
-      }
+      // The settled turn has the error card of the gateway. A second banner is noise.
+      if (event.type === 'turn.failed' && !event.content?.length) setError(event.error || 'The turn failed.');
       await readSettled(finishedId);
     };
     // Turns whose read said that they run although the attach did not. Each gets one more attach.
@@ -354,17 +340,17 @@ export function useSessionEvents({
       // Queue-mirror + pause control frames (channel-agnostic, same events the
       // TUI consumes). Not running-turn events, so handle them outside the reducer.
       for (const event of batch) {
-        const tid = eventString(event, 'turn_id');
-        if (event.type === 'turn.started' || event.type === 'turn.queued' || TURN_TERMINAL_EVENT_TYPES.has(event.type)) {
+        const tid = eventTurnId(event);
+        if (event.type === 'turn.started' || event.type === 'turn.queued' || isTurnEnd(event)) {
           predictionTurn.current = event.type === 'turn.completed' ? tid : null;
           setPrediction('');
         }
         if (event.type === 'session.prompt_suggested' && tid && tid === predictionTurn.current) {
-          setPrediction(eventString(event, 'text'));
+          setPrediction(event.text);
         }
         switch (event.type) {
           case 'turn.queued': {
-            const row = queuedTurnFromWire(event as unknown as Record<string, unknown>);
+            const row = queuedTurnFromWire(event);
             noteQueueDelta(tid, row);
             setQueued((current) =>
               current.some((item) => item.turnId === tid) ? current : [...current, row],
@@ -374,7 +360,7 @@ export function useSessionEvents({
           case 'turn.queued.updated': {
             // The frame carries the WHOLE row; note it so an older queue read cannot
             // put back the text or the delivery mode it replaced.
-            const row = queuedTurnFromWire(event as unknown as Record<string, unknown>);
+            const row = queuedTurnFromWire(event);
             noteQueueDelta(tid, row);
             proveQueueDelta(event, tid);
             setQueued((current) =>
@@ -385,9 +371,7 @@ export function useSessionEvents({
             break;
           }
           case 'turn.queued.moved': {
-            if (!Array.isArray(event.queue)) break;
-            const order = event.queue.filter((id) => typeof id === 'string');
-            noteQueueOrder(order);
+            noteQueueOrder(event.queue);
             setQueueMove((current) => current ? { ...current, preview: false } : current);
             break;
           }
@@ -417,10 +401,7 @@ export function useSessionEvents({
             break;
           case 'queue.paused':
             queuePausedRevisionRef.current += 1;
-            setQueuePaused({
-              reason: event.reason === 'turn_interrupted' ? 'turn_interrupted' : 'turn_failed',
-              held: Number(event.held ?? 0),
-            });
+            setQueuePaused({ reason: event.reason, held: event.held });
             break;
           case 'queue.resumed':
             queuePausedRevisionRef.current += 1;
@@ -435,9 +416,9 @@ export function useSessionEvents({
           case 'session.model_updated':
             commitModelPref(
               client.noteSessionModel(sid, {
-                provider: eventString(event, 'provider'),
-                model: eventString(event, 'model'),
-                account: eventString(event, 'account') || null,
+                provider: event.provider ?? '',
+                model: event.model ?? '',
+                account: event.account || null,
               }),
             );
             break;
@@ -447,8 +428,8 @@ export function useSessionEvents({
             break;
           case 'session.title_updated': {
             // A fleet copy of the frame names another row in `titled_session_id`.
-            const title = eventString(event, 'title');
-            if (title && (eventString(event, 'titled_session_id') || sid) === sid) {
+            const { title, titled_session_id: titled = sid } = event;
+            if (title && titled === sid) {
               setSession((current) => current && { ...current, title });
             }
             break;
@@ -469,25 +450,17 @@ export function useSessionEvents({
       // window. The composer follows the last lifecycle frame, after each settle.
       // The ref, not an updater: a settle reads the bubble that this batch painted.
       for (const event of batch) {
-        if (TURN_TERMINAL_EVENT_TYPES.has(event.type)) void settle(event);
+        if (isTurnEnd(event)) void settle(event);
         else runningTurnRef.current = reduceLiveTurn(runningTurnRef.current, event);
       }
       setRunningTurn(runningTurnRef.current);
-      let lifecycle: SseEvent | undefined;
-      for (let index = batch.length - 1; index >= 0; index -= 1) {
-        const type = batch[index].type;
-        if (TURN_TERMINAL_EVENT_TYPES.has(type) || type === 'turn.started') {
-          lifecycle = batch[index];
-          break;
-        }
-      }
+      const lifecycle = batch.filter((event) => event.type === 'turn.started' || isTurnEnd(event)).at(-1);
       if (lifecycle?.type === 'turn.started') setRunning(true);
 
       const changedTurns = new Set(
-        batch.filter((event) => event.type === 'turn.attachment_updated').map((event) => eventString(event, 'turn_id')),
+        batch.flatMap((event) => event.type === 'turn.attachment_updated' ? [event.turn_id] : []),
       );
       for (const tid of changedTurns) {
-        if (!tid) continue;
         void client.fetchTurnAttachments(sid, tid, attachmentReads.signal, true, true)
           .then((rows) => { if (!disposed) rememberAttachmentRows(tid, rows); })
           .catch(() => undefined);
@@ -546,7 +519,7 @@ export function useSessionEvents({
         return;
       }
       if (event.type === 'session.attached') {
-        const snapshot = event as SessionAttached;
+        const snapshot = event;
         queueEpoch = snapshot.epoch;
         const recovery = subscriptions.recovery(sid);
         coldReads?.abort();
@@ -623,22 +596,22 @@ export function useSessionEvents({
       }
       if (event.type === 'task.refreshed' || disposed) return;
       const landed = landedTurn(event);
-      if (landed) noteLanded(eventString(event, 'idempotency_key'), landed);
+      if (landed) noteLanded(landed.key, landed.turn);
       if (event.type === 'event.elided') {
-        const tid = eventString(event, 'turn_id');
-        if (event.event_type && TURN_TERMINAL_EVENT_TYPES.has(event.event_type)) {
+        const { event_type: type, turn_id: tid } = event;
+        if (TURN_TERMINAL_EVENT_TYPES.has(type)) {
           flushEvents(true);
           const target = tid || runningTurnRef.current?.id;
           if (target) void settleFromRow(target, coldReads?.signal ?? attachmentReads.signal);
-        } else if (event.event_type === 'turn.attachment_updated' && tid) {
+        } else if (type === 'turn.attachment_updated' && tid) {
           const recovery = subscriptions.recovery(sid);
-          const covered = new Set(recovery?.elisions((item) => item.type === event.event_type && item.tid === tid));
+          const covered = new Set(recovery?.elisions((item) => item.type === type && item.tid === tid));
           void client.fetchTurnAttachments(sid, tid, attachmentReads.signal, true, true).then((rows) => {
             if (disposed || attachmentReads.signal.aborted) return;
             rememberAttachmentRows(tid, rows);
             recovery?.proveElisions((item) => covered.has(item));
           }).catch(() => undefined);
-        } else if (event.event_type?.startsWith('turn.queued') || event.event_type?.startsWith('queue.')) {
+        } else if (type.startsWith('turn.queued') || type.startsWith('queue.')) {
           readQueue();
         }
         return;
@@ -650,7 +623,7 @@ export function useSessionEvents({
         }).catch(() => undefined);
       }
       if (event.type === 'turn.started') {
-        const tid = eventString(event, 'turn_id');
+        const tid = event.turn_id;
         dropGuess(tid);
         if (cachedTerminalTurn(client.base, sid, tid) || settledTurnRow(turnsRef.current, tid)) return;
         // The gateway picks an unpinned session's model when the turn starts. Show that pick.
@@ -661,12 +634,7 @@ export function useSessionEvents({
       // Restore a cancelled message before a reset can drop the pending batch.
       // The deleted queue row can no longer supply its text or bytes.
       if (event.type === 'turn.queued.deleted' && event.reason === 'cancelled') {
-        const rows = Array.isArray(event.attachments) ? (event.attachments as GatewayAttachment[]) : [];
-        restoreCancelledQueued(
-          eventString(event, 'turn_id'),
-          eventString(event, 'request'),
-          rows.filter((row) => !!row?.base64).map(pendingFromGateway),
-        );
+        restoreCancelledQueued(event.turn_id, event.request ?? '');
       }
       eventQueue.push(event);
       const forceFlush = forcesRunningTurnFlushDuringRotation(event);

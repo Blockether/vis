@@ -8,7 +8,7 @@ import teamFixture from '../../../../contract/fixtures/team-updated.json';
 import { SessionEventsContext } from '../lib/session-events';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { AgentsAgent } from '../lib/wire.generated';
-import type { SseEvent, HeldTurn, HeldBlock } from '../lib/types';
+import type { EventOf, SseEvent, HeldTurn, HeldBlock } from '../lib/types';
 import { AgentDock } from './AgentDock';
 import { stageGraph, stageLayout } from './team-stages';
 import { TeamArrows, TeamView as TeamViewContext } from './team-view';
@@ -30,6 +30,7 @@ import {
   useAgentTeam,
 } from './agent-team';
 import { storySteps, storyTrace } from '../dev/story-steps';
+import { sseEvent } from '../test-events';
 
 const T0 = new Date(2026, 4, 3, 14, 3, 7).getTime();
 
@@ -861,13 +862,13 @@ function streamHub(rememberAgents = vi.fn()) {
   hub.subscribeSession('leader', () => {});
   return {
     hub,
-    emit: (event: Record<string, unknown>) => act(() => transport.streams[0].emit(event as SseEvent)),
+    emit: (event: SseEvent) => act(() => transport.streams[0].emit(event)),
     async refresh() {
       await act(async () => { hub.refreshSession('leader'); });
     },
-    detail(agents: AgentsAgent[] = [], extra: Record<string, unknown> = {}) {
+    detail(agents: AgentsAgent[] = [], extra: Partial<EventOf<'session.detail'>> = {}) {
       const attachId = transport.control.mock.calls.at(-1)?.[1].attach[0]?.attach_id;
-      this.emit({ type: 'session.detail', session_id: 'leader', attach_id: attachId, agents, ...extra });
+      this.emit(sseEvent('session.detail', { session_id: 'leader', attach_id: attachId, agents, ...extra }));
     },
   };
 }
@@ -905,8 +906,8 @@ describe('agent team reader', () => {
     await act(async () => {});
     stream.detail([child]);
     expect(rowTexts()).toEqual([expect.stringMatching(/running$/)]);
-    stream.emit({ type: 'session.team_updated', session_id: 'leader', team: { active: 1, total: 2 },
-      agents: [{ ...child, session_id: 'second', status: 'queued' }] });
+    stream.emit(sseEvent('session.team_updated', { session_id: 'leader', team: { active: 1, total: 2 },
+      agents: [{ ...child, session_id: 'second', status: 'queued' }] }));
     expect(rowTexts().filter((text) => text?.startsWith('—Contract'))).toHaveLength(2);
     await stream.refresh();
     stream.detail([{ ...child, status: 'completed' }]);
@@ -929,8 +930,8 @@ describe('agent team reader', () => {
     await act(async () => {});
     stream.detail([child], { team_clocks: [{ turn_id: 'turn-1', worked_ms: 0, busy_started_at: T0 }] });
     expect(line()).toHaveTextContent(`team${formatAgentTime(90_000)}`);
-    stream.emit({ type: 'session.team_updated', session_id: 'leader', team: { active: 0, total: 1 },
-      agents: [{ ...child, status: 'completed', finished_at: T0 + 60_000 }], team_clocks: [{ turn_id: 'turn-1', worked_ms: 60_000 }] });
+    stream.emit(sseEvent('session.team_updated', { session_id: 'leader', team: { active: 0, total: 1 },
+      agents: [{ ...child, status: 'completed', finished_at: T0 + 60_000 }], team_clocks: [{ turn_id: 'turn-1', worked_ms: 60_000 }] }));
     expect(line()).toHaveTextContent(`team${formatAgentTime(60_000)}`);
     await stream.refresh();
     stream.detail([{ ...child, status: 'completed' }]);
@@ -975,8 +976,8 @@ describe('agent team reader', () => {
     hub.subscribeSession('leader', () => {});
     await act(async () => {});
     const attachId = transport.control.mock.calls.at(-1)?.[1].attach[0]?.attach_id;
-    act(() => transport.streams[0].emit({ type: 'session.detail', session_id: 'leader', attach_id: attachId, agents: [child],
-      team_clocks: [{ turn_id: 'turn-1', worked_ms: 5_000 }] } as unknown as SseEvent));
+    act(() => transport.streams[0].emit(sseEvent('session.detail', { session_id: 'leader', attach_id: attachId, agents: [child],
+      team_clocks: [{ turn_id: 'turn-1', worked_ms: 5_000 }] }) as unknown as SseEvent));
     expect(rememberTeamClocks).toHaveBeenLastCalledWith('leader', [{ turn_id: 'turn-1', worked_ms: 5_000 }]);
   });
 
@@ -989,8 +990,8 @@ describe('agent team reader', () => {
     await act(async () => {});
     stream.detail([child], { team_clocks: [{ turn_id: 'turn-1', worked_ms: 0, busy_started_at: T0 }] });
     expect(rowTexts()).toEqual([expect.stringMatching(/running$/)]);
-    stream.emit({ type: 'session.team_updated', session_id: 'leader', team: { active: 0, total: 0 },
-      agents: [], removed: [child.session_id], team_clocks: [{ turn_id: 'turn-1', worked_ms: 0 }] });
+    stream.emit(sseEvent('session.team_updated', { session_id: 'leader', team: { active: 0, total: 0 },
+      agents: [], removed: [child.session_id], team_clocks: [{ turn_id: 'turn-1', worked_ms: 0 }] }));
     expect(screen.queryByRole('button', { name: /^—Contract/ })).not.toBeInTheDocument();
   });
 });

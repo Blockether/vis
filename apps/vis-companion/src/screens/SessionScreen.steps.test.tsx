@@ -7,11 +7,12 @@ import { stepRevisions } from '../dev/story-steps';
 import { attached } from '../lib/attach-test-fixture';
 import type { ActivityProjection, Step, TranscriptTurn, TurnProgressPayload } from '../lib/wire.generated';
 import { GatewayError } from '../lib/gateway';
-import type { SseEvent, HeldTurn } from '../lib/types';
+import type { EventOf, HeldTurn } from '../lib/types';
 import {
   attachedTurn, blockUpdated, renderSessionScreen, sessionFixture, stepText, stepUpdated, subscriptionHub,
   turnEnded, turnRow, turnStep,
 } from './session-screen-harness';
+import { sseEvent } from '../test-events';
 
 const tid = 't-live';
 const START = new Date('2026-10-03T08:00:00Z').getTime();
@@ -414,9 +415,9 @@ const contractEnds = [
 it.each(contractEnds.flatMap((end) => [[...end, 'live'], [...end, 'reload']] as const))(
   'follows the contract: %s, %s %s %s', async (name, phase, counts, source) => {
     const found = stepFixture.cases.find((entry) => entry.name === name)!;
-    const log = found.log as unknown as SseEvent[];
+    const log = found.log as unknown as EventOf<'step.updated' | 'turn.completed'>[];
     const stored = found.stored as unknown as Step[];
-    const id = log[0]!.turn_id as string;
+    const id = log[0]!.turn_id;
     const { status, error } = log.at(-1) as unknown as { status: TranscriptTurn['status']; error?: string };
     const row = turnRow({ turn_id: id, request: 'Run the tests.', status, content: [], steps: stored, revisions: stepRevisions(stored) });
     if (source === 'reload') {
@@ -491,9 +492,9 @@ it('removes the partial reply when the provider layer asks again', async () => {
 
   act(() => {
     hub.emit(stepUpdated(tid, turnStep(tid, 1, { revision: 5, thinking: '', assistant_prose: '' }), { seq: 8 }));
-    hub.emit({ type: 'turn.progress', session_id: 's1', turn_id: tid, seq: 9, iteration: 1, progress: 'provider-retry',
+    hub.emit(sseEvent('turn.progress', { session_id: 's1', turn_id: tid, seq: 9, iteration: 1, progress: 'provider-retry',
       reason: 'stream-truncated', model: 'model', attempt: 1, max_retries: 3, delay_ms: 1_000,
-      error: { type: 'llm.routing/provider-retry', message: 'The stream ended.' } });
+      error: { type: 'llm.routing/provider-retry', message: 'The stream ended.' } }));
   });
   await tick();
   expect(document.body.textContent).not.toMatch(/partial/i);

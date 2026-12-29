@@ -15,7 +15,7 @@ export function attachTransport(extra: Partial<GatewayClient> = {}, options: { a
   const streamAttach: GatewayClient['streamAttach'] = (emit, callbacks) => {
     let controller = new AbortController();
     const ready: AttachStreamReady = { type: 'stream.ready', stream_id: `stream-${streams.length + 1}`,
-      epoch: 'epoch-1', max_sessions: options.maxSessions ?? 32 };
+      epoch: 'epoch-1', server_time_ms: 0, max_sessions: options.maxSessions ?? 32 };
     const stop = vi.fn(() => controller.abort());
     const open = (epoch = ready.epoch) => {
       controller = new AbortController();

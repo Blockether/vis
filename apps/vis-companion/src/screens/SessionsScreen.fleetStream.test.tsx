@@ -8,6 +8,7 @@ import { GatewayClient } from '../lib/gateway';
 import { listSession, pageReads, renderSessionsScreen, sessionsWindow, windowReads } from './sessions-screen-harness';
 import { gatewayCall, type Answers, type GatewayCall } from '../test-gateway';
 import { spaceRow } from '../test-wire';
+import { sseEvent } from '../test-events';
 
 /** Let every poll, repaint and effect that fits inside `ms` happen. */
 const settle = async (ms = 0) => {
@@ -103,7 +104,7 @@ describe('a session list carried by the fleet stream', () => {
     const before = listReads(view.requests);
     window.dispatchEvent(new Event('pagehide'));
     window.dispatchEvent(new Event('pageshow'));
-    await fleet.emit({ type: 'stream.ready' });
+    await fleet.emit(sseEvent('stream.ready'));
     await settle(1_000);
     expect(listReads(view.requests)).toBe(before + 1);
   });
@@ -126,8 +127,8 @@ describe('a session list carried by the fleet stream', () => {
     fleet.hub.gatewayUrl = view.conns[0]!.url;
     await settle(200);
     const read = listReads(view.requests);
-    await fleet.emit({ type: 'session.deleted', session_id: 's1' });
-    await fleet.emit({ type: 'session.deleted', session_id: 's1' });
+    await fleet.emit(sseEvent('session.deleted', { session_id: 's1' }));
+    await fleet.emit(sseEvent('session.deleted', { session_id: 's1' }));
     expect(screen.queryByText('First')).toBeNull();
     expect(screen.getByText('Second')).toBeVisible();
     expect(listReads(view.requests)).toBe(read);
@@ -148,7 +149,7 @@ describe('a session list carried by the fleet stream', () => {
       listSession({ id: 'fork', title: 'Forked session' }),
       listSession({ id: 's1', title: 'First' }),
     ]);
-    await fleet.emit({ type: 'session.created', session_id: 'fork' });
+    await fleet.emit(sseEvent('session.created', { session_id: 'fork' }));
     await settle(200);
 
     expect(listReads(view.requests)).toBe(read + 1);
@@ -187,7 +188,7 @@ describe('a session list carried by the fleet stream', () => {
       listSession({ id: 'a1', title: 'Alpha', root: '/work/alpha' }),
       listSession({ id: 'b1', title: 'Beta', root: '/work/beta' }),
     ]);
-    await fleet.emit({ type: 'session.created', session_id: 'a2', root: '/work/alpha' } as SseEvent);
+    await fleet.emit(sseEvent('session.created', { session_id: 'a2', root: '/work/alpha' }));
     await settle(200);
 
     expect(listReads(view.requests)).toBe(read + 1);
@@ -203,7 +204,7 @@ describe('a session list carried by the fleet stream', () => {
     await settle(200);
     view.holdList();
     await settle(30_000);
-    await fleet.emit({ type: 'session.deleted', session_id: 's1' });
+    await fleet.emit(sseEvent('session.deleted', { session_id: 's1' }));
     view.releaseList();
     await settle();
     expect(screen.queryByText('First')).toBeNull();
@@ -217,7 +218,7 @@ describe('a session list carried by the fleet stream', () => {
     await settle(200);
     await fleet.streaming(false);
     view.setRows(0, []);
-    await fleet.emit({ type: 'stream.ready' });
+    await fleet.emit(sseEvent('stream.ready'));
     await settle(200);
     expect(screen.queryByText('First')).toBeNull();
   });
@@ -244,29 +245,27 @@ describe('a session list carried by the fleet stream', () => {
     const read = listReads(view.requests);
     view.setRows(0, [{ ...older, live: true, current_turn_id: 'turn-old' }, recent]);
 
-    await fleet.emit({
-      type: 'session.status',
+    await fleet.emit(sseEvent('session.status', {
       session_id: 'older',
       is_live: true,
       current_turn_id: 'turn-old',
-    });
+    }));
     await settle(200);
     expect(listReads(view.requests)).toBe(read + 1);
     expect(rowOrder()).toEqual(['recent', 'older']);
 
     // Another status for the same live run only changes its badges, not its rank.
-    await fleet.emit({
-      type: 'session.status',
+    await fleet.emit(sseEvent('session.status', {
       session_id: 'older',
       is_live: true,
       current_turn_id: 'turn-old',
       is_awaiting_input: true,
-    });
+    }));
     await settle(200);
     expect(listReads(view.requests)).toBe(read + 1);
 
     view.setRows(0, [recent, older]);
-    await fleet.emit({ type: 'session.status', session_id: 'older', is_live: false });
+    await fleet.emit(sseEvent('session.status', { session_id: 'older', is_live: false }));
     await settle(200);
     expect(rowOrder()).toEqual(['recent', 'older']);
     expect(listReads(view.requests)).toBe(read + 2);
@@ -298,20 +297,20 @@ describe('a session list carried by the fleet stream', () => {
     const read = listReads(view.requests);
 
     // A live status on a hidden list changes nothing yet.
-    await fleet.emit({
-      type: 'session.status', session_id: 'older', is_live: true, current_turn_id: 't1',
-    });
+    await fleet.emit(sseEvent('session.status', {
+      session_id: 'older', is_live: true, current_turn_id: 't1',
+    }));
     await settle(200);
     expect(listReads(view.requests)).toBe(read);
 
     view.setRows(0, [{ ...older, modified_at: 9000 }, recent]);
-    await fleet.emit({ type: 'session.status', session_id: 'older', is_live: false });
+    await fleet.emit(sseEvent('session.status', { session_id: 'older', is_live: false }));
     await settle(200);
     expect(listReads(view.requests)).toBe(read + 1);
     expect(rowOrder()).toEqual(['older', 'recent']);
 
     // A changed order setting reads the list too.
-    await fleet.emit({ type: 'settings.changed' });
+    await fleet.emit(sseEvent('settings.changed'));
     await settle(200);
     expect(listReads(view.requests)).toBeGreaterThan(read + 1);
   });
@@ -322,14 +321,13 @@ describe('a session list carried by the fleet stream', () => {
     restore = view.restore;
     await settle(200);
     const read = listReads(view.requests);
-    const inputCount = (count: number) => fleet.emit({
-      type: 'session.status',
+    const inputCount = (count: number) => fleet.emit(sseEvent('session.status', {
       session_id: 's1',
       is_live: false,
       is_awaiting_input: count > 0,
       awaiting_input_count: count,
       current_turn_id: null,
-    });
+    }));
 
     await inputCount(3);
     expect(screen.getByText('HITL ×3')).toBeVisible();
@@ -350,13 +348,12 @@ describe('a session list carried by the fleet stream', () => {
     expect(screen.queryByText('LIVE')).toBeNull();
     const read = listReads(view.requests);
 
-    await fleet.emit({
-      type: 'session.status',
+    await fleet.emit(sseEvent('session.status', {
       session_id: 's1',
       is_live: true,
       is_awaiting_input: false,
       current_turn_id: 't1',
-    });
+    }));
 
     expect(screen.getByText('LIVE')).toBeVisible();
     expect(listReads(view.requests)).toBe(read);
@@ -370,22 +367,20 @@ describe('a session list carried by the fleet stream', () => {
     restore = view.restore;
     await settle(50);
 
-    await fleet.emit({
-      type: 'session.status',
+    await fleet.emit(sseEvent('session.status', {
       session_id: 's1',
       is_live: true,
       is_awaiting_input: false,
       current_turn_id: 't1',
-    });
+    }));
     const read = listReads(view.requests);
 
-    await fleet.emit({
-      type: 'session.status',
+    await fleet.emit(sseEvent('session.status', {
       session_id: 's1',
       is_live: false,
       is_awaiting_input: false,
       current_turn_id: null,
-    });
+    }));
     await settle(200);
 
     expect(listReads(view.requests)).toBeGreaterThan(read);
@@ -440,11 +435,10 @@ describe('a session list carried by the fleet stream', () => {
     await settle(50);
     const read = listReads(view.requests);
 
-    await fleet.emit({
-      type: 'session.title_updated',
+    await fleet.emit(sseEvent('session.title_updated', {
       session_id: 's1',
       title: 'Renamed by the engine',
-    });
+    }));
 
     expect(screen.getByText('Renamed by the engine')).toBeVisible();
     expect(listReads(view.requests)).toBe(read);
@@ -470,12 +464,11 @@ describe('a session list carried by the fleet stream', () => {
     fleet.hub.gatewayUrl = view.conns[0]!.url;
     await settle(50);
 
-    await fleet.emit({
-      type: 'session.title_updated',
+    await fleet.emit(sseEvent('session.title_updated', {
       session_id: 's2',
       titled_session_id: 's1',
       title: 'First renamed',
-    });
+    }));
 
     expect(screen.getByText('First renamed')).toBeVisible();
     expect(screen.getByText('Second')).toBeVisible();
@@ -490,13 +483,12 @@ describe('a session list carried by the fleet stream', () => {
     await settle(50);
     const read = listReads(view.requests);
 
-    await fleet.emit({
-      type: 'session.status',
+    await fleet.emit(sseEvent('session.status', {
       session_id: 'somewhere-else',
       is_live: true,
       is_awaiting_input: false,
       current_turn_id: 't9',
-    });
+    }));
     await settle(200);
 
     expect(listReads(view.requests)).toBeGreaterThan(read);
@@ -522,13 +514,12 @@ describe('a session list carried by the fleet stream', () => {
       modified_at: Date.parse('2025-05-01T10:00:00Z'),
     });
     view.setRows(0, [arriving, { ...first, title: 'First revised' }]);
-    await fleet.emit({
-      type: 'session.status',
+    await fleet.emit(sseEvent('session.status', {
       session_id: 'arriving',
       is_live: true,
       is_awaiting_input: false,
       current_turn_id: 'arriving-turn',
-    });
+    }));
     await settle(200);
 
     expect(screen.getByText('Arriving session')).toBeVisible();
@@ -587,7 +578,7 @@ describe('a session list carried by the fleet stream', () => {
     view.setRows(0, [{ ...row, live: true, current_turn_id: 'goal-turn' }]);
     const read = listReads(view.requests);
     await fleet.streaming(true);
-    await fleet.emit({ type: 'stream.ready' });
+    await fleet.emit(sseEvent('stream.ready'));
     await settle(200);
     expect(listReads(view.requests)).toBeGreaterThan(read);
     expect(screen.getByText('LIVE')).toBeVisible();
@@ -607,7 +598,7 @@ describe('a session list carried by the fleet stream', () => {
     routes.listSessions = sessionsWindow(
       [{ ...row, live: true }]
     );
-    await fleet.emit({ type: 'stream.ready' });
+    await fleet.emit(sseEvent('stream.ready'));
     await settle(200);
     expect(screen.getByText('LIVE')).toBeVisible();
     view.releasePages();
@@ -638,7 +629,7 @@ describe('a session list carried by the fleet stream', () => {
     // A stream that starts again can have missed frames: that still reads the window.
     await fleet.streaming(false);
     await fleet.streaming(true);
-    await fleet.emit({ type: 'stream.ready' });
+    await fleet.emit(sseEvent('stream.ready'));
     await settle(1_000);
     expect(listReads(view.requests)).toBe(before + 2);
   });
@@ -695,13 +686,12 @@ describe('a session list carried by the fleet stream', () => {
       view.holdList();
       await settle(30_000);
     }
-    await fleet.emit({
-      type: 'session.status',
+    await fleet.emit(sseEvent('session.status', {
       session_id: 's1',
       is_live: true,
       is_awaiting_input: false,
       current_turn_id: 'goal-turn',
-    });
+    }));
     // The held response already passed the routes seam and still carries IDLE.
     // A read begun after the start receives the gateway's current LIVE row.
     routes.listSessions = sessionsWindow(
@@ -716,13 +706,12 @@ describe('a session list carried by the fleet stream', () => {
     await settle(200);
 
     routes.listSessions = sessionsWindow([row]);
-    await fleet.emit({
-      type: 'session.status',
+    await fleet.emit(sseEvent('session.status', {
       session_id: 's1',
       is_live: false,
       is_awaiting_input: false,
       current_turn_id: null,
-    });
+    }));
     await settle(200);
     expect(screen.queryByText('LIVE')).toBeNull();
   });
@@ -742,12 +731,11 @@ describe('a session list carried by the fleet stream', () => {
         // Every returning snapshot crosses a newer status. Cap the fixture at three
         // announcements so the former retry loop fails a count rather than hanging.
         if (announce && reads <= 3)
-          fleet.dispatch({
-            type: 'session.status',
+          fleet.dispatch(sseEvent('session.status', {
             session_id: 's1',
             is_live: true,
             current_turn_id: `turn-${reads}`,
-          });
+          }));
       }
       return response;
     };
@@ -757,7 +745,7 @@ describe('a session list carried by the fleet stream', () => {
     expect(reads).toBe(2);
 
     announce = false;
-    await fleet.emit({ type: 'session.status', session_id: 's1', is_live: false });
+    await fleet.emit(sseEvent('session.status', { session_id: 's1', is_live: false }));
     await settle(200);
     expect(screen.queryByText('LIVE')).toBeNull();
     expect(reads).toBe(3);
@@ -777,7 +765,7 @@ describe('a session list carried by the fleet stream', () => {
     view.holdList();
     await settle(30_000);
     const read = listReads(view.requests);
-    await fleet.emit({ type: 'session.status', session_id: 's1', is_live: false });
+    await fleet.emit(sseEvent('session.status', { session_id: 's1', is_live: false }));
     routes.listSessions = sessionsWindow(
       [{ ...row, live: false }]
     );
@@ -871,7 +859,7 @@ describe('a session list carried by the fleet stream', () => {
     view.holdList();
     await settle(5_000);
     // A frame on the stream asks for the window while that poll is still open.
-    await fleet.emit({ type: 'stream.ready' } as SseEvent);
+    await fleet.emit(sseEvent('stream.ready'));
     await settle(200);
     view.releaseList();
     await settle(0);

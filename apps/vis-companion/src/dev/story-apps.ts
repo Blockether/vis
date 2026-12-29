@@ -109,7 +109,10 @@ export class StoryAppHost<S> {
   readonly hub = {
     subscribeSession: (sid: string, listener: (event: SseEvent) => void) => {
       this.listeners.add(listener);
-      listener({ type: 'session.attached', session_id: sid, reset: true });
+      listener({
+        type: 'session.attached', session_id: sid, attach_id: 1, epoch: 'story', seq: 0, reset: true,
+        is_live: false, server_time_ms: 0, turn: null,
+      });
       return () => this.listeners.delete(listener);
     },
     subscribeConnection: (listener: (connected: boolean) => void) => {

@@ -5,9 +5,10 @@ import { STORY_GOAL } from '../dev/story-data';
 import gatewaySchema from '../../../../contract/schema/gateway.json';
 import councilWake from '../../../../contract/fixtures/council-wake.json';
 import viewCases from '../../../../contract/fixtures/view.json';
-import type { Session, SessionCreateRequest } from './wire.generated';
+import type { Session, SessionCreateRequest, SessionGoal } from './wire.generated';
 import { gatewayCall, inOrder, mockGateway, reply, sessionMatch, type GatewayCall } from '../test-gateway';
 import { sessionRow } from '../test-wire';
+import { sseEvent } from '../test-events';
 
 class MemoryStorage implements Storage {
   private readonly rows = new Map<string, string>();
@@ -258,9 +259,9 @@ describe('GatewayClient event-stream hard deadline', () => {
   });
 
   it('delivers live frames without a second HTTP read or a reconnect', async () => {
-    const ready = { type: 'stream.ready', stream_id: 'stream', epoch: 'epoch', max_sessions: 32 };
-    const elided = { type: 'event.elided', session_id: 's1', seq: 2, reason: 'frame_size' };
-    const next = { type: 'turn.started', session_id: 's2', seq: 4 };
+    const ready = sseEvent('stream.ready', { stream_id: 'stream', epoch: 'epoch', max_sessions: 32 });
+    const elided = sseEvent('event.elided', { session_id: 's1', seq: 2, reason: 'frame_size' });
+    const next = sseEvent('turn.started', { session_id: 's2', seq: 4 });
     const wire = [ready, elided, next].map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('');
     const gateway = mockGateway({
       streamAttach: () => new Response(new ReadableStream<Uint8Array>({
@@ -2477,19 +2478,7 @@ describe('session goal revisions', () => {
         revision: revision++,
         objective: 'o'.repeat(properties.objective.maxLength),
       };
-      expect(client.noteSessionGoal('s1', goal)?.goal).toEqual(goal);
-    }
-    const current = client.cachedSession('s1')?.goal;
-    for (const invalid of [
-      { objective: 'o'.repeat(properties.objective.maxLength + 1) },
-      { status: 'unknown' },
-      { history: [null] },
-      { history: [{ status: 'active', changed_at: -1, actor: 'user', reason: 'goal_set' }] },
-      { history: [{ status: 'active', changed_at: Number.MAX_SAFE_INTEGER, actor: 'user', reason: 'goal_set' }] },
-    ]) {
-      expect(
-        client.noteSessionGoal('s1', { ...STORY_GOAL, revision: revision++, ...invalid })?.goal,
-      ).toEqual(current);
+      expect(client.noteSessionGoal('s1', goal as SessionGoal)?.goal).toEqual(goal);
     }
   });
   it('keeps live state across replay, stale reads and a cold initial fetch', async () => {
@@ -2507,16 +2496,6 @@ describe('session goal revisions', () => {
     );
     expect((await client.session('s1')).goal).toEqual(live);
     expect(client.noteSessionGoal('s1', STORY_GOAL)?.goal).toEqual(live);
-    expect(
-      client.noteSessionGoal('s1', { ...live, revision: 11, status: 'invalid' })?.goal,
-    ).toEqual(live);
-    for (const invalid of [
-      { ...live, revision: 11, iteration_budget: 0 },
-      { ...live, revision: 11, iterations_used: -1 },
-      { ...live, revision: 11, iterations_used: 1.5 },
-      { ...live, revision: 11, iterations_used: undefined },
-    ])
-      expect(client.noteSessionGoal('s1', invalid)?.goal).toEqual(live);
     const pending = client.session('s1');
     const replacement = { ...STORY_GOAL, id: 'replacement', revision: 12 };
     client.noteSessionGoal('s1', replacement);
@@ -2710,12 +2689,6 @@ it('keeps a missing turn as a 404 without a history fallback', async () => {
   })]);
 });
 
-
-it('keeps shell tasks stopped when their subagent ended', async () => {
-  const { taskFromWire } = await import('./gateway');
-  const { default: task } = await import('../../../../contract/fixtures/task-owner-ended.json');
-  expect(taskFromWire(task)).toMatchObject({ id: 'p1', kind: 'shell', state: 'cancelled', cancel_reason: 'owner_ended' });
-});
 
 it('reads one setting through the batch route and keeps its row status', async () => {
   const row = { id: 'simplified_thinking_modes', type: 'boolean', enabled: false };

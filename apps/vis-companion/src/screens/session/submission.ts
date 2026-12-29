@@ -458,7 +458,7 @@ export function useSessionSubmission({
       // The gateway dropped these rows when it accepted the stop. Take them out of the
       // tray with their text, so the words never show in two places at once. A row
       // whose image bytes this client never held comes back through the
-      // `turn.queued.deleted` frame instead, which carries them.
+      // `turn.queued.deleted` frame instead: its text, and no picture.
       const restored = new Set(backlog.map((row) => row.turnId));
       for (const row of backlog) {
         if (

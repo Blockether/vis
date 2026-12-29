@@ -17,7 +17,7 @@ import { AppAttachmentRow, AppSurface, AppsListDialog } from './AppAttachment';
 import { AppRevealContext, SessionAppViewsContext } from './app-view';
 import { useLiveViews, useSessionAppList, useSessionViews } from '../lib/session-views';
 import { StoryAppHost, TODO, type StoryApp } from '../dev/story-apps';
-import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT } from '../lib/view';
+import { viewClosed, viewOpened } from '../test-events';
 
 afterEach(() => {
   cleanup();
@@ -112,6 +112,7 @@ describe('AppSurface', () => {
         view_id: 'app-1',
         first_seq: 4,
         patch: {
+          view_id: 'app-1',
           seq: 4,
           ops: [
             {
@@ -130,7 +131,7 @@ describe('AppSurface', () => {
     );
     expect(screen.getByText('Patched draft')).toBeInTheDocument();
     act(() =>
-      emit({ type: VIEW_PATCH_EVENT, kind: 'live', view_id: 'app-1', first_seq: 8, patch: { seq: 8, ops: [] } }),
+      emit({ type: VIEW_PATCH_EVENT, kind: 'live', view_id: 'app-1', first_seq: 8, patch: { view_id: 'app-1', seq: 8, ops: [] } }),
     );
     expect(await screen.findByText('From the other client')).toBeInTheDocument();
     expect(liveView).toHaveBeenCalledTimes(2);
@@ -195,7 +196,7 @@ describe('AppSurface', () => {
     fireEvent.change(field, { target: { value: 'Local B' } });
     act(() => emit({
       type: VIEW_PATCH_EVENT, kind: 'live', view_id: 'app-1', first_seq: 4,
-      patch: { seq: 4, ops: [{ op: 'thread', node_id: 'board', thread: { id: 'note', item_id: 'plan', messages: [], draft: 'Saved B' } }] },
+      patch: { view_id: 'app-1', seq: 4, ops: [{ op: 'thread', node_id: 'board', thread: { id: 'note', item_id: 'plan', messages: [], draft: 'Saved B' } }] },
     }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(viewAction).toHaveBeenCalledTimes(1));
@@ -391,12 +392,12 @@ describe('AppSurface controls and keys', () => {
         kind: 'live',
         view_id: 'app-1',
         first_seq: 4,
-        patch: { seq: 4, ops: [{ op: 'shortcuts', shortcuts: [{ key: 'r', action: 'restart', label: 'Restart' }] }] },
+        patch: { view_id: 'app-1', seq: 4, ops: [{ op: 'shortcuts', shortcuts: [{ key: 'r', action: 'restart', label: 'Restart' }] }] },
       }),
     );
     expect(screen.getByRole('toolbar', { name: 'App keys' }).textContent).toContain('Restart');
     fireEvent.keyDown(document.body, { key: 'q' });
-    act(() => emit({ type: VIEW_CLOSE_EVENT, kind: 'live', view_id: 'app-1' }));
+    act(() => emit(viewClosed('app-1')));
     await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'App keys' })).toBeNull());
     fireEvent.keyDown(document.body, { key: 'r' });
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -425,24 +426,14 @@ describe('session app list', () => {
     render(<AppNames client={client} hub={hub} />);
     await waitFor(() => expect(screen.getByTestId('apps').textContent).toBe('Counter:open'));
     act(() =>
-      emit({
-        type: VIEW_OPEN_EVENT,
-        kind: 'live',
-        view_id: 'app-2',
-        view: { id: 'app-2', title: 'Board', placement: 'attachment', seq: 1, nodes: [{ id: 'p', type: 'paragraph', text: 'x' }] },
-      }),
+      emit(viewOpened({ id: 'app-2', title: 'Board', placement: 'attachment', seq: 1, nodes: [{ id: 'p', type: 'paragraph', text: 'x' }] })),
     );
     // A view that is not an app stays out of the list.
     act(() =>
-      emit({
-        type: VIEW_OPEN_EVENT,
-        kind: 'live',
-        view_id: 'run-1',
-        view: { id: 'run-1', title: 'Run', seq: 1, nodes: [{ id: 'p', type: 'paragraph', text: 'x' }] },
-      }),
+      emit(viewOpened({ id: 'run-1', title: 'Run', seq: 1, nodes: [{ id: 'p', type: 'paragraph', text: 'x' }] })),
     );
     expect(screen.getByTestId('apps').textContent).toBe('Counter:open,Board:open');
-    act(() => emit({ type: VIEW_CLOSE_EVENT, kind: 'live', view_id: 'app-2' }));
+    act(() => emit(viewClosed('app-2')));
     expect(screen.getByTestId('apps').textContent).toBe('Counter:open,Board:closed');
     expect(liveViews).toHaveBeenCalledTimes(2);
     act(() => emit(attached('s1', { reset: false })));
@@ -707,12 +698,7 @@ describe('AppSurface focus, names and owner loss', () => {
     expect(viewAction).toHaveBeenCalledTimes(1);
     // The owner adopts the app again: the same picture, now without the stale flag.
     act(() =>
-      emit({
-        type: VIEW_OPEN_EVENT,
-        kind: 'live',
-        view_id: 'app-1',
-        view: { ...wizardWire(), seq: 3 },
-      } as SseEvent),
+      emit(viewOpened({ ...wizardWire(), seq: 3 })),
     );
     await waitFor(() => expect(screen.queryByRole('img', { name: 'Disconnected' })).toBeNull());
     expect(nodeButton('next')).toHaveProperty('disabled', false);
@@ -728,11 +714,11 @@ describe('AppSurface focus, names and owner loss', () => {
     open(client, hub);
     await screen.findByRole('toolbar', { name: 'App keys' });
     act(() =>
-      emit({ type: VIEW_OPEN_EVENT, kind: 'live', view_id: 'app-1', view: { ...wizardWire(), seq: 3, is_stale: true } } as SseEvent),
+      emit(viewOpened({ ...wizardWire(), seq: 3, is_stale: true })),
     );
     expect(await screen.findByRole('img', { name: 'Disconnected' })).toBeInTheDocument();
     expect(screen.queryByRole('toolbar', { name: 'App keys' })).toBeNull();
-    act(() => emit({ type: VIEW_OPEN_EVENT, kind: 'live', view_id: 'app-1', view: { ...wizardWire(), seq: 4 } } as SseEvent));
+    act(() => emit(viewOpened({ ...wizardWire(), seq: 4 })));
     await waitFor(() => expect(screen.queryByRole('img', { name: 'Disconnected' })).toBeNull());
   });
 });
@@ -879,9 +865,9 @@ describe('a global app', () => {
     fireEvent.click(nodeButton('inc'));
     await waitFor(() => expect(globalAppAction).toHaveBeenCalledWith('app-1', { action: 'activate', node_id: 'inc' }));
     const emit = (event: SseEvent) => act(() => fleet.forEach((listener) => listener(event)));
-    emit({ type: VIEW_CLOSE_EVENT, view_id: 'app-1', session_id: 's1', result: {} });
+    emit(viewClosed('app-1', { session_id: 's1' }));
     expect(screen.queryByRole('img', { name: 'Closed' })).toBeNull();
-    emit({ type: VIEW_CLOSE_EVENT, view_id: 'app-1', result: {} });
+    emit(viewClosed('app-1'));
     expect(await screen.findByRole('img', { name: 'Closed' })).toBeInTheDocument();
   });
 });
@@ -1061,9 +1047,8 @@ it('keeps the app draft from the snapshot when an old open is replayed', async (
   }
   render(<Probe />);
   await screen.findByText('My draft');
-  act(() => receive({ type: 'view.open', kind: 'live', view_id: old.id, view: old }));
+  act(() => receive(viewOpened(old)));
   expect(screen.getByText('My draft')).toBeVisible();
-  act(() => receive({ type: 'view.open', kind: 'live', view_id: old.id, seq: 10,
-    view: { ...wire(9), is_stale: true } }));
+  act(() => receive(viewOpened({ ...wire(9), is_stale: true }, { seq: 10 })));
   expect(screen.getByText('My draft (disconnected)')).toBeVisible();
 });

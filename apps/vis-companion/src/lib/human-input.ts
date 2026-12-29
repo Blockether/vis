@@ -11,13 +11,13 @@ import viewSchema from '../../../../contract/schema/view.json';
 import type { SseEvent } from './types';
 import {
   VIEW_CLOSE_EVENT,
-  VIEW_OPEN_EVENT,
   isViewContainerType,
   type ViewFlexLayout,
   type ViewGridLayout,
   viewFlexLayout,
   viewGridLayout,
-  viewKind,
+  isViewEvent,
+  type InputViewEvent,
   viewCommandIcon,
   type ViewComponentOf,
 } from './view';
@@ -556,26 +556,19 @@ export function toggleHumanInputOption(
 }
 
 /** True for lifecycle events owned by the input capability. */
-export function isInputViewEvent(event: SseEvent): boolean {
-  return (
-    viewKind(event) === 'input' &&
-    (event.type === VIEW_OPEN_EVENT || event.type === VIEW_CLOSE_EVENT)
-  );
+export function isInputViewEvent(event: SseEvent): event is InputViewEvent {
+  return isViewEvent(event) && event.kind === 'input';
 }
 
 /** Fold one input View lifecycle event into the open-form list. */
 export function applyInputViewEvent(
   pending: HumanInputRequest[],
-  event: SseEvent,
+  event: InputViewEvent,
 ): HumanInputRequest[] {
-  if (!isInputViewEvent(event)) return pending;
   if (event.type === VIEW_CLOSE_EVENT) {
-    const viewId = text(event.view_id);
-    if (viewId === '') return pending;
-    const kept = pending.filter((request) => request.id !== viewId);
+    const kept = pending.filter((request) => request.id !== event.view_id);
     return kept.length === pending.length ? pending : kept;
   }
-  if (event.type !== VIEW_OPEN_EVENT) return pending;
   const request = humanInputRequestFromWire(event.view);
   if (!request) return pending;
   const index = pending.findIndex((row) => row.id === request.id);

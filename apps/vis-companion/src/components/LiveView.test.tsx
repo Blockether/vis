@@ -20,7 +20,8 @@ import {
 } from '../lib/live-view';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent } from '../lib/types';
-import { VIEW_CLOSE_EVENT, VIEW_PATCH_EVENT } from '../lib/view';
+import { VIEW_PATCH_EVENT } from '../lib/view';
+import { viewClosed } from '../test-events';
 
 afterEach(cleanup);
 
@@ -29,6 +30,11 @@ function opened(): LiveView {
   if (!view) throw new Error('the engine fixture must be paintable');
   return view;
 }
+
+/** The close of the view, with its filed record. */
+const filed = () => viewClosed(opened().id, {
+  result: { view_id: opened().id, is_completed: true, reason: 'completed', is_from_human: false, artifact_id: 'record-1' },
+});
 
 /** The same view with ONE node replaced, wherever a row put it — a run in a different moment. */
 function withNode(view: LiveView, node: LiveNode): LiveView {
@@ -654,12 +660,7 @@ describe('what a run says about its own layout', () => {
     vi.useFakeTimers();
     try {
       act(() =>
-        receive?.({
-          type: VIEW_CLOSE_EVENT,
-          kind: 'live',
-          view_id: opened().id,
-          result: { artifact_id: 'record-1' },
-        }),
+        receive?.(filed()),
       );
 
       expect(onRecordFiled).toHaveBeenCalledTimes(1);
@@ -695,7 +696,7 @@ describe('what a run says about its own layout', () => {
     await waitFor(() => expect(screen.getByText('1')).toBeVisible());
     vi.useFakeTimers();
     try {
-      act(() => receive?.({ type: VIEW_CLOSE_EVENT, kind: 'live', view_id: opened().id, result: { artifact_id: 'record-1' } }));
+      act(() => receive?.(filed()));
       await act(() => vi.advanceTimersByTimeAsync(8_000));
       expect(onRecordFiled).toHaveBeenCalledTimes(2);
       expect(onRecordFiled).toHaveBeenLastCalledWith(opened().id, undefined, expect.any(AbortSignal));
@@ -726,7 +727,7 @@ describe('what a run says about its own layout', () => {
     await waitFor(() => expect(screen.getByText('1')).toBeVisible());
     vi.useFakeTimers();
     try {
-      const close = { type: VIEW_CLOSE_EVENT, kind: 'live', view_id: opened().id };
+      const close = viewClosed(opened().id);
       act(() => receive?.({ ...close, record_turn_id: null }));
       expect(onRecordFiled).not.toHaveBeenCalled();
       act(() => receive?.({ ...close, record_turn_id: 'turn-with-record', seq: 11 }));
@@ -752,7 +753,7 @@ describe('what a run says about its own layout', () => {
     await screen.findByText('1');
     vi.useFakeTimers();
     try {
-      const close = { type: VIEW_CLOSE_EVENT, kind: 'live', view_id: opened().id, record_turn_id: 'turn-with-record', seq: 11 };
+      const close = viewClosed(opened().id, { record_turn_id: 'turn-with-record', seq: 11 });
       await act(async () => receive(close));
       expect(onRecordFiled).toHaveBeenCalledTimes(1);
       await act(() => vi.advanceTimersByTimeAsync(100));
@@ -903,7 +904,7 @@ describe('what a run says about its own layout', () => {
       const { client, answer } = deferredClient([running]);
       const { subscriptions, send } = hub();
       render(<Probe client={client} subscriptions={subscriptions} />);
-      send({ type: VIEW_CLOSE_EVENT, kind: 'live', view_id: running.id, result: {} });
+      send(viewClosed(running.id));
       await answer(0);
       await waitFor(() => expect(screen.getByText('none')).toBeVisible());
     });

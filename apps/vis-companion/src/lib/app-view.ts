@@ -6,12 +6,13 @@
 import {
   applyLivePatch,
   findLiveNode,
+  isLiveViewEvent,
   liveViewFromWire,
   upsertSubmission,
   type LiveView,
 } from './live-view';
 import type { SseEvent } from './types';
-import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT, VIEW_PATCH_EVENT } from './view';
+import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT } from './view';
 import type { ViewAnchor, ViewInputValue, ViewOperatorAction, ViewSubmission } from './wire.generated';
 
 /** What one session event does to an app: fold it in, or read the app again. */
@@ -23,17 +24,15 @@ export interface AppFold {
 
 /** Fold one session event into the app `view`. Events of other views change nothing. */
 export function foldAppEvent(view: LiveView, event: SseEvent): AppFold {
-  const viewId = typeof event.view_id === 'string' ? event.view_id : undefined;
+  if (!isLiveViewEvent(event) || event.view_id !== view.id) return { view, isReread: false };
   if (event.type === VIEW_CLOSE_EVENT) {
-    if (viewId !== view.id) return { view, isReread: false };
     return { view: { ...view, is_closed: true }, isReread: true };
   }
   if (event.type === VIEW_OPEN_EVENT) {
     const opened = liveViewFromWire(event.view);
-    if (!opened || opened.id !== view.id || opened.seq < view.seq) return { view, isReread: false };
+    if (!opened || opened.seq < view.seq) return { view, isReread: false };
     return { view: opened, isReread: false };
   }
-  if (event.type !== VIEW_PATCH_EVENT || viewId !== view.id) return { view, isReread: false };
   const patched = applyLivePatch(view, event);
   if (patched.is_stale) return { view, isReread: true };
   return { view: patched, isReread: false };

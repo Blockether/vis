@@ -8,6 +8,8 @@ import { attachedTurn, blockUpdated, renderSessionScreen, sessionFixture, subscr
 import activityFixture from '../../../../contract/fixtures/activity.json';
 import { STORY_LIVE_VIEW } from '../dev/story-data';
 import type { ActivityProjection } from '../lib/wire.generated';
+import { sseEvent } from '../test-events';
+import type { SseEvent } from '../lib/types';
 
 // The engine opens a view inside a tool call, so the view names that call as its owner.
 const view = { ...STORY_LIVE_VIEW, owner: { invocation_id: 'call-1' } };
@@ -29,7 +31,7 @@ describe('live views on session open', () => {
   // picture showed in a frame, then folded into the step digest when the block arrived.
   it('keeps the picture behind a click while the owning block arrives', async () => {
     const liveViews = vi.fn(() => Promise.resolve([view]));
-    const listeners = new Set<(event: Record<string, unknown>) => void>();
+    const listeners = new Set<(event: SseEvent) => void>();
     renderSessionScreen({
       session: sessionFixture({
         status: 'running',
@@ -41,7 +43,7 @@ describe('live views on session open', () => {
       client: { liveViews },
       subscriptions: {
         subscribeConnection: connected,
-        subscribeSession: (sid: string, on: (event: Record<string, unknown>) => void) => {
+        subscribeSession: (sid: string, on: (event: SseEvent) => void) => {
           listeners.add(on);
           on(attached(sid, { turn: attachedTurn('t-live', [turnStep('t-live')], { request: 'Watch the fleet scan.' }) }));
           return () => listeners.delete(on);
@@ -217,13 +219,13 @@ it('refreshes only the visible Review once per turn, including a queued handoff'
     subscriptions: { ...hub, subscribeConnection: connected },
   });
   let seq = 0;
-  const emit = (type: string, turn_id: string) => hub.emit({ type, turn_id, seq: ++seq, request: turn_id });
+  const emit = (type: 'turn.started' | 'turn.completed', turn_id: string) => hub.emit(sseEvent(type, { turn_id, seq: ++seq }));
   const finish = (id: string, next?: string) => act(async () => {
     rows.push(turnRow({ turn_id: id }));
     emit('turn.completed', id);
     if (next) emit('turn.started', next);
     // A detail frame flushes the session batch immediately.
-    hub.emit({ type: 'session.detail', seq: ++seq });
+    hub.emit(sseEvent('session.detail', { seq: ++seq }));
   });
   const toggle = await screen.findByRole('button', { name: 'Right sidebar' });
   await finish('hidden', 'first');
@@ -236,8 +238,8 @@ it('refreshes only the visible Review once per turn, including a queued handoff'
   await screen.findByRole('button', { name: 'Unstaged' });
   expect(read).toHaveBeenCalledTimes(2);
   await act(async () => {
-    hub.emit({ type: 'step.updated', turn_id: 'first', seq: ++seq, step: turnStep('first') });
-    hub.emit({ type: 'session.detail', seq: ++seq });
+    hub.emit(sseEvent('step.updated', { turn_id: 'first', seq: ++seq, step: turnStep('first') }));
+    hub.emit(sseEvent('session.detail', { seq: ++seq }));
   });
   expect(read).toHaveBeenCalledTimes(2);
   await finish('first', 'second');
@@ -245,7 +247,7 @@ it('refreshes only the visible Review once per turn, including a queued handoff'
   expect(read).toHaveBeenLastCalledWith('review-on-settle', { action: 'read', scope: 'unstaged' }, expect.any(AbortSignal));
   await act(async () => {
     emit('turn.completed', 'first');
-    hub.emit({ type: 'session.detail', seq: ++seq });
+    hub.emit(sseEvent('session.detail', { seq: ++seq }));
   });
   expect(read).toHaveBeenCalledTimes(3);
   fireEvent.click(screen.getByRole('tab', { name: 'Files' }));

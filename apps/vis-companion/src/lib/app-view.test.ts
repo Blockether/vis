@@ -14,9 +14,11 @@ import {
   LIVE_SUBMISSIONS_MAX,
   type LiveView,
 } from './live-view';
-import { VIEW_CLOSE_EVENT, VIEW_PATCH_EVENT } from './view';
+import { VIEW_PATCH_EVENT, type LiveViewEvent } from './view';
+import type { ViewClientOp } from './wire.generated';
 import logRules from '../../../../contract/fixtures/app-log.json';
 import pictures from '../../../../contract/fixtures/app-pictures.json';
+import { viewClosed } from '../test-events';
 
 const PATCH = '--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new';
 
@@ -49,12 +51,12 @@ function app(): LiveView {
   return view;
 }
 
-const patch = (seq: number, ops: unknown[], firstSeq = seq) => ({
+const patch = (seq: number, ops: unknown[], firstSeq = seq): LiveViewEvent => ({
   type: VIEW_PATCH_EVENT,
   kind: 'live',
   view_id: 'app-1',
   first_seq: firstSeq,
-  patch: { seq, ops },
+  patch: { view_id: 'app-1', seq, ops: ops as ViewClientOp[] },
 });
 
 describe('app patch ops', () => {
@@ -144,7 +146,7 @@ describe('foldAppEvent', () => {
   });
 
   it('marks a closed app closed and reads it again', () => {
-    const closed = foldAppEvent(app(), { type: VIEW_CLOSE_EVENT, kind: 'live', view_id: 'app-1' });
+    const closed = foldAppEvent(app(), viewClosed('app-1'));
     expect(closed.view.is_closed).toBe(true);
     expect(closed.isReread).toBe(true);
     expect(appStateWord(closed.view)).toBe('Closed');

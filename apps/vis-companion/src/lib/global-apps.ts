@@ -9,19 +9,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { isAppSurfaceSetting } from './app-surfaces';
 import { appStateWord, foldAppEvent, newerAppView, type AppFold } from './app-view';
 import { onSettingChange, type GatewayClient } from './gateway';
-import { appSummary, liveViewFromWire, type LiveView } from './live-view';
+import { appSummary, isLiveViewEvent, liveViewFromWire, type LiveView } from './live-view';
 import type { SessionSubscriptionHub } from './subscriptions';
 import type { SseEvent } from './types';
-import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT, VIEW_PATCH_EVENT } from './view';
-
-const VIEW_EVENTS: ReadonlySet<string> = new Set([VIEW_OPEN_EVENT, VIEW_PATCH_EVENT, VIEW_CLOSE_EVENT]);
+import { VIEW_OPEN_EVENT, type LiveViewEvent } from './view';
 
 /**
  * A view frame of a global app. Session frames also reach a fleet listener
  * through the shared stream, and they always name their session.
  */
-export function isGlobalAppFrame(event: SseEvent): boolean {
-  return VIEW_EVENTS.has(event.type) && !event.session_id && !event.sid;
+export function isGlobalAppFrame(event: SseEvent): event is LiveViewEvent {
+  return isLiveViewEvent(event) && !event.session_id;
 }
 
 /** The fleet stream is ready again. It carries no replay, so the apps must be read again. */

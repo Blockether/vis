@@ -15,6 +15,7 @@ import type { HeldTurn } from '../lib/types';
 import { stepRevisions } from '../dev/story-steps';
 import { openQueue } from '../test-queue';
 import { attachedTurn, renderSessionScreen, stepUpdated, subscriptionHub, turnEnded, turnRow, turnStep } from './session-screen-harness';
+import { sseEvent } from '../test-events';
 
 let hub: SessionSubscriptionHub | undefined;
 
@@ -164,7 +165,7 @@ it.each([1, 2])('refreshes one session once for %i accepted sends with no frames
   renderSessionScreen({ client: { submitTurn, turnStatus }, subscriptions: bindHub(hub) });
   await act(() => vi.advanceTimersByTimeAsync(0));
   await act(async () => {
-    frame({ type: 'stream.ready', stream_id: 'original-stream', epoch: 'epoch-1', max_sessions: 32 });
+    frame(sseEvent('stream.ready', { stream_id: 'original-stream', epoch: 'epoch-1', max_sessions: 32 }));
     frame(attached('s1', { seq: 7 }));
     await vi.advanceTimersByTimeAsync(0);
   });
@@ -194,8 +195,8 @@ it.each([1, 2])('refreshes one session once for %i accepted sends with no frames
   expect(control).toHaveBeenLastCalledWith({
     attach: [{ session_id: 's1', attach_id: 2, after: 7, epoch: 'epoch-1' }], detach: [],
   });
-  const started = { type: 'turn.started', session_id: 's1', turn_id: 'started', request: 'Hello', seq: 8 };
-  const queued = { type: 'turn.queued', session_id: 's1', turn_id: 'next', request: 'Next message', seq: 9 };
+  const started = sseEvent('turn.started', { session_id: 's1', turn_id: 'started', request: 'Hello', seq: 8 });
+  const queued = sseEvent('turn.queued', { session_id: 's1', turn_id: 'next', request: 'Next message', seq: 9 });
   await act(async () => {
     frame(attached('s1', { attach_id: 2, seq: count === 2 ? 10 : 9, reset: false,
       missed: count === 2 ? [started, queued] : [started],
@@ -260,7 +261,7 @@ it.each([true, false])('does not refresh when a start frame arrives before the s
   await act(() => vi.advanceTimersByTimeAsync(0));
   fireEvent.change(screen.getByLabelText('Message Vis'), { target: { value: 'Hello' } });
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-  const started = { type: 'turn.started', session_id: 's1', turn_id: 'started', request: 'Hello', seq: 1 };
+  const started = sseEvent('turn.started', { session_id: 's1', turn_id: 'started', request: 'Hello', seq: 1 });
   await act(async () => {
     if (beforeReply) t.streams[0].emit(started);
     accept({ turn_id: 'started', status: 'running' });
@@ -284,8 +285,8 @@ function sendMessage(text: string) {
   fireEvent.click(screen.getByRole('button', { name: /^(Send|Queue) message$/ }));
 }
 
-const startTurn = (id: string, seq: number) => ({
-  type: 'turn.started', session_id: 's1', turn_id: id, request: `Request ${id}`, seq,
+const startTurn = (id: string, seq: number) => sseEvent('turn.started', {
+  session_id: 's1', turn_id: id, request: `Request ${id}`, seq,
 });
 const turnSnapshot = (id: string, _seq: number, text?: string) => attachedTurn(
   id, text ? [turnStep(id, 1, { assistant_prose: text })] : [], { request: `Request ${id}` },
@@ -303,7 +304,7 @@ it.each([true, false])('recovers a queued send with other turn progress before i
   const stream = t.streams[0];
   act(() => stream.emit(attached('s1', { seq: 1, turn: turnSnapshot('a', 1) })));
   sendMessage('Wait for turn B');
-  const progress = { type: 'turn.progress', session_id: 's1', turn_id: 'a', iteration: 1, progress: 'provider-call', seq: 2 };
+  const progress = sseEvent('turn.progress', { session_id: 's1', turn_id: 'a', iteration: 1, progress: 'provider-call', seq: 2 });
   await act(async () => {
     if (beforeReply) stream.emit(progress);
     accept('b', 'queued');
@@ -314,7 +315,7 @@ it.each([true, false])('recovers a queued send with other turn progress before i
   expect(t.control).toHaveBeenCalledTimes(2);
   expect(t.control.mock.calls[1][1].attach).toEqual([{ session_id: 's1', attach_id: 2, after: 2, epoch: 'epoch-1' }]);
   act(() => stream.emit(attached('s1', { attach_id: 2, seq: 3, reset: false, turn: turnSnapshot('a', 1), missed: [
-    { type: 'turn.queued', session_id: 's1', turn_id: 'b', request: 'Wait for turn B', seq: 3 },
+    sseEvent('turn.queued', { session_id: 's1', turn_id: 'b', request: 'Wait for turn B', seq: 3 }),
   ] })));
   expect(screen.getByText('Wait for turn B')).toBeInTheDocument();
 });
@@ -360,12 +361,12 @@ it('reads an elided queue row and keeps a newer queue removal', async () => {
   sendMessage(first.request);
   await act(async () => {
     accept('b', 'queued');
-    stream.emit({ type: 'event.elided', session_id: 's1', turn_id: 'b', event_type: 'turn.queued', reason: 'frame_size', seq: 2 });
+    stream.emit(sseEvent('event.elided', { session_id: 's1', turn_id: 'b', event_type: 'turn.queued', reason: 'frame_size', seq: 2 }));
     await vi.advanceTimersByTimeAsync(1);
   });
   expect(queuedTurns).toHaveBeenCalledOnce();
   await act(async () => {
-    stream.emit({ type: 'turn.queued.deleted', session_id: 's1', turn_id: 'c', seq: 3 });
+    stream.emit(sseEvent('turn.queued.deleted', { session_id: 's1', turn_id: 'c', seq: 3 }));
     finishRead({ turns: [first, removed], paused: null });
     await vi.advanceTimersByTimeAsync(16_000);
   });
@@ -385,7 +386,7 @@ it('reads the attach snapshot after an elided start', async () => {
   sendMessage('Long running message');
   await act(async () => {
     accept('b');
-    stream.emit({ type: 'event.elided', session_id: 's1', turn_id: 'b', event_type: 'turn.started', reason: 'frame_size', seq: 2 });
+    stream.emit(sseEvent('event.elided', { session_id: 's1', turn_id: 'b', event_type: 'turn.started', reason: 'frame_size', seq: 2 }));
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(t.control.mock.calls[1][1].attach).toEqual([{ session_id: 's1', attach_id: 2 }]);
@@ -427,7 +428,7 @@ it('keeps newer turn text after a late reply to an ended turn', async () => {
   sendMessage('Start turn A');
   await act(async () => {
     stream.emit(startTurn('a', 1));
-    stream.emit({ type: 'turn.completed', session_id: 's1', turn_id: 'a', seq: 2 });
+    stream.emit(sseEvent('turn.completed', { session_id: 's1', turn_id: 'a', seq: 2 }));
     stream.emit(startTurn('c', 3));
     stream.emit(answerStep('c', 4, 'New text'));
     await vi.advanceTimersByTimeAsync(200);
@@ -449,7 +450,7 @@ it('does not bring an ended send back after the reply', async () => {
   await act(() => vi.advanceTimersByTimeAsync(0));
   sendMessage('Start turn A');
   await act(async () => {
-    t.streams[0].emit({ type: 'turn.completed', session_id: 's1', turn_id: 'a', seq: 1 });
+    t.streams[0].emit(sseEvent('turn.completed', { session_id: 's1', turn_id: 'a', seq: 1 }));
     await vi.advanceTimersByTimeAsync(200);
   });
   await act(async () => {
@@ -475,8 +476,8 @@ it('uses one queue read and one trailing read for a burst of elisions', async ()
   await act(() => vi.advanceTimersByTimeAsync(0));
   await act(async () => {
     for (let seq = 1; seq <= 8; seq++) {
-      t.streams[0].emit({ type: 'event.elided', session_id: 's1', turn_id: `queued-${seq}`,
-        event_type: 'turn.queued', reason: 'frame_size', seq });
+      t.streams[0].emit(sseEvent('event.elided', { session_id: 's1', turn_id: `queued-${seq}`,
+        event_type: 'turn.queued', reason: 'frame_size', seq }));
     }
   });
   expect(queuedTurns).toHaveBeenCalledOnce();
@@ -509,7 +510,7 @@ it.each(['matching', 'matching late', 'idle', 'idle with stored row', 'unproven'
     await act(async () => {
       accept('b');
       await vi.advanceTimersByTimeAsync(14_000);
-      stream.emit({ type: 'event.elided', session_id: 's1', turn_id: 'b', event_type: 'turn.started', reason: 'frame_size', seq: 2 });
+      stream.emit(sseEvent('event.elided', { session_id: 's1', turn_id: 'b', event_type: 'turn.started', reason: 'frame_size', seq: 2 }));
       await vi.advanceTimersByTimeAsync(1_100);
     });
     expect(t.control).toHaveBeenCalledTimes(2);
@@ -540,8 +541,8 @@ it.each(['matching', 'matching late', 'idle', 'idle with stored row', 'unproven'
   });
 
 const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
-const stub = (id: string, seq: number, event_type = 'turn.started') => ({
-  type: 'event.elided', session_id: 's1', turn_id: id, event_type, reason: 'frame_size', seq,
+const stub = (id: string, seq: number, event_type = 'turn.started') => sseEvent('event.elided', {
+  session_id: 's1', turn_id: id, event_type, reason: 'frame_size', seq,
 });
 const stored = (id: string, request: string): HeldTurn => ({
   turn_id: id, status: 'completed', request, steps: [], revisions: [],
@@ -732,7 +733,7 @@ const reconnect = <T extends ReturnType<typeof setup>>(t: T) => {
 
 it.each(['turn.queued.deleted', 'turn.queued.drained', 'turn.queued.moved'])('applies the canonical queue before resuming after %s', async (type) => {
   const row = (id: string) => ({ turnId: id, request: `Queue ${id}`, preview: `Queue ${id}`, attachments: [] });
-  const live = (id: string, seq: number) => ({ type: 'turn.queued', session_id: 's1', turn_id: id, seq, request: `Queue ${id}` });
+  const live = (id: string, seq: number) => sseEvent('turn.queued', { session_id: 's1', turn_id: id, seq, request: `Queue ${id}` });
   let finishQueue!: () => void;
   const queuedTurns = vi.fn(() => new Promise((resolve) => {
     finishQueue = () => resolve({ turns: [row('c'), row('a')], paused: null });
@@ -743,8 +744,8 @@ it.each(['turn.queued.deleted', 'turn.queued.drained', 'turn.queued.moved'])('ap
   await tick();
   act(() => {
     t.stream.emit(live('b', 11));
-    t.stream.emit({ type: 'turn.queued.moved', session_id: 's1', seq: 12, queue: ['a', 'b', 'c'] });
-    t.stream.emit({ type: 'session.detail', session_id: 's1', attach_id: 1 });
+    t.stream.emit(sseEvent('turn.queued.moved', { session_id: 's1', seq: 12, queue: ['a', 'b', 'c'] }));
+    t.stream.emit(sseEvent('session.detail', { session_id: 's1', attach_id: 1 }));
   });
   expect(screen.getByText('Queue b')).toBeInTheDocument();
   // The earlier deltas and the read can be in the same millisecond.
@@ -827,7 +828,7 @@ it.each([false, true])('checks proof at the HTTP slot and keeps unrelated attach
   }
   await tick();
   expect(posts.slice(1)).toEqual(other ? [{ attach: [{ session_id: 's2', attach_id: 3 }], detach: ['old'] }] : []);
-  act(() => stream.emit({ type: 'turn.queued', session_id: 's1', seq: 12, turn_id: 'b', request: 'Still attached' }));
+  act(() => stream.emit(sseEvent('turn.queued', { session_id: 's1', seq: 12, turn_id: 'b', request: 'Still attached' })));
   await tick(200);
   expect(screen.getByText('Still attached')).toBeInTheDocument();
   off?.();
@@ -946,8 +947,8 @@ it('keeps an unbound local send when a queue read drops bound rows', async () =>
   sendMessage('Local pending message');
   expect(screen.getByText('Local pending message')).toBeInTheDocument();
   act(() => {
-    t.stream.emit({ type: 'turn.queued', session_id: 's1', seq: 11, turn_id: 'b', request: 'Old bound row' });
-    t.stream.emit({ type: 'session.detail', session_id: 's1', attach_id: 1 });
+    t.stream.emit(sseEvent('turn.queued', { session_id: 's1', seq: 11, turn_id: 'b', request: 'Old bound row' }));
+    t.stream.emit(sseEvent('session.detail', { session_id: 's1', attach_id: 1 }));
   });
   expect(screen.getByText('Old bound row')).toBeInTheDocument();
   act(() => t.stream.emit(stub('b', 12, 'turn.queued.deleted')));
@@ -975,9 +976,9 @@ it.each([false, true])('does not resurrect a removed row when the queued send re
   act(() => t.stream.emit(stub('b', 11, 'turn.queued')));
   await tick();
   expect(screen.getByText('Message B')).toBeInTheDocument();
-  act(() => t.stream.emit(elided ? stub('b', 12, 'turn.queued.deleted') : {
-    type: 'turn.queued.deleted', seq: 12, session_id: 's1', turn_id: 'b', request: 'Message B', reason: 'cancelled',
-  }));
+  act(() => t.stream.emit(elided ? stub('b', 12, 'turn.queued.deleted') : sseEvent('turn.queued.deleted', {
+    seq: 12, session_id: 's1', turn_id: 'b', request: 'Message B', reason: 'cancelled',
+  })));
   await tick(200);
   expect(screen.queryByText('Message B', NOT_COMPOSER)).not.toBeInTheDocument();
   await act(async () => accept('b', 'queued'));
@@ -1015,13 +1016,13 @@ it.each([false, true])('does not move a removed row when the queued reply is lat
   await editFirstRow();
   sendMessage('Edited message');
   act(() => {
-    t.stream.emit({ type: 'turn.queued', seq: 11, session_id: 's1', turn_id: 'b', request: 'Edited message' });
-    t.stream.emit({ type: 'session.detail', session_id: 's1', attach_id: 1 });
+    t.stream.emit(sseEvent('turn.queued', { seq: 11, session_id: 's1', turn_id: 'b', request: 'Edited message' }));
+    t.stream.emit(sseEvent('session.detail', { session_id: 's1', attach_id: 1 }));
   });
   expect(screen.getByText('Edited message')).toBeInTheDocument();
-  act(() => t.stream.emit(elided ? stub('b', 12, 'turn.queued.deleted') : {
-    type: 'turn.queued.deleted', seq: 12, session_id: 's1', turn_id: 'b', request: 'Edited message', reason: 'cancelled',
-  }));
+  act(() => t.stream.emit(elided ? stub('b', 12, 'turn.queued.deleted') : sseEvent('turn.queued.deleted', {
+    seq: 12, session_id: 's1', turn_id: 'b', request: 'Edited message', reason: 'cancelled',
+  })));
   await tick(200);
   expect(screen.queryByText('Edited message', NOT_COMPOSER)).not.toBeInTheDocument();
   await act(async () => accept('b', 'queued'));
@@ -1087,9 +1088,9 @@ it.each([false, true])('does not use a queued reply after deletion that never bo
   act(() => t.stream.emit(stub('b', 11, 'turn.queued')));
   await tick(200);
   expect(queuedTurns).toHaveBeenCalledOnce();
-  act(() => t.stream.emit(elided ? stub('b', 12, 'turn.queued.deleted') : {
-    type: 'turn.queued.deleted', seq: 12, session_id: 's1', turn_id: 'b', reason: 'cancelled',
-  }));
+  act(() => t.stream.emit(elided ? stub('b', 12, 'turn.queued.deleted') : sseEvent('turn.queued.deleted', {
+    seq: 12, session_id: 's1', turn_id: 'b', reason: 'cancelled',
+  })));
   await tick(200);
   expect(queuedTurns).toHaveBeenCalledTimes(elided ? 2 : 1);
   await act(async () => accept('b', 'queued'));
@@ -1168,8 +1169,8 @@ it('keeps processing the old generation after a refused automatic attach control
   await tick(15_200);
   expect(t.control).toHaveBeenCalledTimes(2);
   act(() => {
-    t.stream.emit({ type: 'turn.queued', session_id: 's1', turn_id: 'b', request: 'Accepted B while A runs', seq: 11 });
-    t.stream.emit({ type: 'session.detail', session_id: 's1', attach_id: 1 });
+    t.stream.emit(sseEvent('turn.queued', { session_id: 's1', turn_id: 'b', request: 'Accepted B while A runs', seq: 11 }));
+    t.stream.emit(sseEvent('session.detail', { session_id: 's1', attach_id: 1 }));
   });
   await tick(40_000);
   expect(t.streams).toHaveLength(1);
@@ -1177,7 +1178,7 @@ it('keeps processing the old generation after a refused automatic attach control
   const controlsBeforeReconnect = t.control.mock.calls.length;
   await reconnect(t);
   act(() => t.stream.emit(attached('s1', { seq: 11, reset: false, turn: turnSnapshot('a', 10), missed: [
-    { type: 'turn.queued', session_id: 's1', turn_id: 'b', request: 'Accepted B while A runs', seq: 11 },
+    sseEvent('turn.queued', { session_id: 's1', turn_id: 'b', request: 'Accepted B while A runs', seq: 11 }),
   ] })));
   await tick(200);
   expect([onOld, controlsBeforeReconnect, !!screen.queryByText('Accepted B while A runs')]).toEqual([true, 2, true]);
@@ -1202,7 +1203,7 @@ it('does not resume an initial cold open whose queue metadata read failed with n
   expect([after, session.mock.calls.length, !!screen.queryByText('Queued before open')]).toEqual([undefined, 2, true]);
 });
 
-it.each(['turn.queued.updated', 'turn.queued.deleted'])('retires old queue elisions after a full %s', async (type) => {
+it.each(['turn.queued.updated', 'turn.queued.deleted'] as const)('retires old queue elisions after a full %s', async (type) => {
   const queuedTurns = vi.fn(async () => { throw new Error('Queue GET failed'); });
   const t = setup({ queuedTurns });
   await tick();
@@ -1213,7 +1214,7 @@ it.each(['turn.queued.updated', 'turn.queued.deleted'])('retires old queue elisi
     t.stream.emit(stub('b', 12, 'turn.queued.updated'));
   });
   await tick();
-  act(() => t.stream.emit({ type, session_id: 's1', seq: 13, turn_id: 'b', request: 'Edited queue request' }));
+  act(() => t.stream.emit(sseEvent(type, { session_id: 's1', seq: 13, turn_id: 'b', request: 'Edited queue request' })));
   await tick(200);
   expect(!!screen.queryByText('Edited queue request')).toBe(type === 'turn.queued.updated');
   await reconnect(t);
@@ -1221,7 +1222,7 @@ it.each(['turn.queued.updated', 'turn.queued.deleted'])('retires old queue elisi
 });
 
 const qrow = (id: string, request = 'Queued ' + id) => ({ turnId: id, request, preview: request, attachments: [] });
-const queueFrame = (id: string, seq: number, request = 'Queued ' + id) => ({ type: 'turn.queued', session_id: 's1', seq, turn_id: id, request });
+const queueFrame = (id: string, seq: number, request = 'Queued ' + id) => sseEvent('turn.queued', { session_id: 's1', seq, turn_id: id, request });
 const attachAfter = (t: ReturnType<typeof setup>) => t.control.mock.calls.at(-1)?.[1].attach?.[0]?.after;
 
 it('no late move after reset removes a bound send without any observed deletion or elision', async () => {
@@ -1273,7 +1274,7 @@ it('keeps other queue elisions after a full removal', async () => {
     t.stream.emit(stub('b', 11, 'turn.queued'));
     t.stream.emit(stub('c', 12, 'turn.queued.updated'));
     t.stream.emit(stub('b', 13, 'turn.queued.moved'));
-    t.stream.emit({ type: 'turn.queued.deleted', session_id: 's1', turn_id: 'b', seq: 14 });
+    t.stream.emit(sseEvent('turn.queued.deleted', { session_id: 's1', turn_id: 'b', seq: 14 }));
   });
   await tick(200);
   expect(hub?.recovery('s1')?.queueElisions().map((item) => item.seq)).toEqual([12, 13]);

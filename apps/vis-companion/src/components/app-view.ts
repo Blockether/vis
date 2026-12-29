@@ -4,7 +4,7 @@ import { foldAppEvent, isAppAway, newerAppView, withSubmission } from '../lib/ap
 import { onSettingChange, type GatewayClient } from '../lib/gateway';
 import { isAppSurfaceSetting, type AppReveal } from '../lib/app-surfaces';
 import { foldGlobalAppView } from '../lib/global-apps';
-import { type LiveView as LiveViewModel } from '../lib/live-view';
+import { isLiveViewEvent, type LiveView as LiveViewModel } from '../lib/live-view';
 import { retryColdRead, type SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent } from '../lib/types';
 import { VIEW_PATCH_EVENT } from '../lib/view';
@@ -160,7 +160,7 @@ export function useAppView(
       }
       const held = viewRef.current;
       if (!held) {
-        if (event.view_id === viewId) rereadAfterEvent(false);
+        if (isLiveViewEvent(event) && event.view_id === viewId) rereadAfterEvent(false);
         return;
       }
       const folded = sid === null ? foldGlobalAppView(held, event) : foldAppEvent(held, event);

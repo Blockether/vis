@@ -7,7 +7,8 @@ import type { GatewayClient } from './gateway';
 import type { SessionSubscriptionHub } from './subscriptions';
 import { liveViewFromWire, type LiveView } from './live-view';
 import type { SseEvent } from './types';
-import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT, VIEW_PATCH_EVENT } from './view';
+import { VIEW_PATCH_EVENT } from './view';
+import { sseEvent, viewClosed, viewOpened } from '../test-events';
 
 const wire = (id: string, scope?: 'global', seq = 1) => ({
   id,
@@ -25,26 +26,17 @@ function global(id: string, seq = 1): LiveView {
   return view;
 }
 
-const open = (id: string, extra: Partial<SseEvent> = {}, scope: 'global' | null = 'global'): SseEvent => ({
-  type: VIEW_OPEN_EVENT,
-  view_id: id,
-  view: wire(id, scope ?? undefined),
-  ...extra,
-});
-const close = (id: string, extra: Partial<SseEvent> = {}): SseEvent => ({
-  type: VIEW_CLOSE_EVENT,
-  view_id: id,
-  result: {},
-  ...extra,
-});
+const open = (id: string, extra: { session_id?: string; seq?: number } = {}, scope: 'global' | null = 'global') =>
+  viewOpened(wire(id, scope ?? undefined), extra);
+const close = viewClosed;
 const patch = (id: string, firstSeq: number): SseEvent => ({
   type: VIEW_PATCH_EVENT,
   kind: 'live',
   view_id: id,
   first_seq: firstSeq,
-  patch: { seq: firstSeq, ops: [] },
+  patch: { view_id: id, seq: firstSeq, ops: [] },
 });
-const ready: SseEvent = { type: 'stream.ready', seq: 0 };
+const ready: SseEvent = sseEvent('stream.ready', { seq: 0 });
 
 // User report: the list showed closed apps and apps whose program was not connected.
 describe('the global apps list', () => {

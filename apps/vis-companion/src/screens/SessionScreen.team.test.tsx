@@ -111,7 +111,8 @@ describe('a subagent that did not start', () => {
 // User report 2026-12-02: the footer of a subagent session listed the Bash tasks of the subagent.
 describe('the Tasks tab', () => {
   const rows = [
-    { id: 't1', session_id: 's1', name: 't1 shell', label: 'npx vitest run', kind: 'shell', state: 'running', view_ids: [], detached: true },
+    { id: 't1', session_id: 's1', name: 't1 shell', label: 'npx vitest run', kind: 'shell', state: 'running', origin: {},
+      started_at: 0, view_ids: [], detached: true },
   ];
   const processes = { name: 'Tasks' };
 

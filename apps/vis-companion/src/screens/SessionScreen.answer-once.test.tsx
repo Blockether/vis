@@ -204,7 +204,6 @@ describe('typed hands-free answer delivery', () => {
     await linger(50);
     expect(painted(content[0].text!)).toBe(1);
     persisted = [row];
-    emit({ type: 'transcript.updated', turn_id: row.turn_id });
     await waitFor(() => expect(persistedRead).toBe(true));
     expect(painted(content[0].text!)).toBe(1);
     expect(painted('Visual verification')).toBe(1);

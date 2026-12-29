@@ -236,14 +236,8 @@ export function useStream(
     (event: SseEvent, gateway: string): boolean => {
       // A copied title frame lives in every watched session's replay ring. Its
       // `session_id` names that ring; `titled_session_id` names the row that changed.
-      const sid =
-        typeof event.titled_session_id === 'string'
-          ? event.titled_session_id
-          : typeof event.session_id === 'string'
-            ? event.session_id
-            : typeof event.sid === 'string'
-              ? event.sid
-              : '';
+      if (event.type !== 'session.status' && event.type !== 'session.title_updated') return false;
+      const sid = (event.type === 'session.title_updated' && event.titled_session_id) || event.session_id;
       if (!sid) return false;
       const keys = new Set(connsRef.current
         .filter((conn) => clientFor(conn).base === gateway)
@@ -253,7 +247,6 @@ export function useStream(
       );
       let update: Partial<Session>;
       if (event.type === 'session.status') {
-        if (typeof event.is_live !== 'boolean') return false;
         const isSettling = !event.is_live && holders.some((machine) =>
           machine.sessions?.some((row) => row.id === sid && row.live === true),
         );
@@ -265,12 +258,11 @@ export function useStream(
         }
         update = {
           live: event.is_live,
-          is_awaiting_input: event.is_awaiting_input === true,
-          awaiting_input_count:
-            typeof event.awaiting_input_count === 'number' ? event.awaiting_input_count : 0,
-          current_turn_id: typeof event.current_turn_id === 'string' ? event.current_turn_id : null,
+          is_awaiting_input: event.is_awaiting_input,
+          awaiting_input_count: event.awaiting_input_count,
+          current_turn_id: event.current_turn_id,
         };
-      } else if (typeof event.title === 'string' && event.title.length > 0) {
+      } else if (event.title) {
         update = { title: event.title };
       } else {
         return false;
@@ -345,7 +337,7 @@ export function useStream(
         return;
       }
       if (!isVisible) {
-        if (event.type === 'session.status' && event.is_live === false) readWindow();
+        if (event.type === 'session.status' && !event.is_live) readWindow();
         return;
       }
       // Ready is sent after the server registered this subscriber. An HTTP open
@@ -365,7 +357,7 @@ export function useStream(
         return;
       }
       if (event.type === 'session.deleted') {
-        const sid = event.session_id ?? event.sid;
+        const sid = event.session_id;
         if (!sid) return;
         for (const machine of machinesRef.current) {
           if (clientFor(machine.conn).base === subscriptions.gatewayUrl) {
@@ -378,13 +370,12 @@ export function useStream(
       // another client made it. The frame names its project root: read the window
       // quietly for the totals, then only that project. Else read the whole window.
       if (event.type === 'session.created') {
-        const root = (event as { root?: unknown }).root;
+        const { root } = event;
         const machine = machinesRef.current.find(
           (held) => clientFor(held.conn).base === subscriptions.gatewayUrl,
         );
         const known =
-          typeof root === 'string' &&
-          root !== '' &&
+          !!root &&
           machine?.overview?.projects.some((project) => project.root === root) === true;
         if (!machine || !known) {
           readWindow();
@@ -445,7 +436,10 @@ export function useStream(
           return;
         }
         sendingRows.current.add(key);
-        applyFleetFrame({ type: 'session.status', session_id: sid, is_live: true }, gateway);
+        applyFleetFrame({
+          type: 'session.status', session_id: sid, is_live: true,
+          is_awaiting_input: false, awaiting_input_count: 0, current_turn_id: null,
+        }, gateway);
       }),
     [applyFleetFrame, refreshGateway, sendingRows],
   );

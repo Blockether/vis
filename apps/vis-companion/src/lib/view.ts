@@ -1,16 +1,17 @@
 /** The shared lifecycle envelope for every operator-facing View. */
 
 import viewSchema from '../../../../contract/schema/view.json';
-import type { SseEvent } from './types';
+import type { EventOf, SseEvent } from './types';
 import type { ViewAppIcon, ViewCommandIcon, ViewComponent, ViewOperatorAction } from './wire.generated';
 
-export const VIEW_KINDS = ['input', 'live'] as const;
 export const VIEW_OPEN_EVENT = 'view.open';
 export const VIEW_PATCH_EVENT = 'view.patch';
 export const VIEW_CLOSE_EVENT = 'view.close';
-export const VIEW_EVENT_TYPES = [VIEW_OPEN_EVENT, VIEW_PATCH_EVENT, VIEW_CLOSE_EVENT] as const;
 
-export type ViewKind = (typeof VIEW_KINDS)[number];
+/** The three events of a View. */
+export type ViewEvent = EventOf<'view.open' | 'view.patch' | 'view.close'>;
+export type LiveViewEvent = Extract<ViewEvent, { kind: 'live' }>;
+export type InputViewEvent = Extract<ViewEvent, { kind: 'input' }>;
 
 /** The component of the contract with the type `T`. */
 export type ViewComponentOf<T extends ViewComponent['type']> = Extract<ViewComponent, { type: T }>;
@@ -111,12 +112,7 @@ export const VIEW_AGENT_NOTE_MAX = viewSchema.$defs.live_view.properties.agent_n
 /** The move of one table row or one `each` item. */
 export type ViewReorderAction = Extract<ViewOperatorAction, { action: 'reorder' }>;
 
-/** Read the CLOSED capability kind without accepting an arbitrary string. */
-export function viewKind(event: SseEvent): ViewKind | null {
-  return event.kind === 'input' || event.kind === 'live' ? event.kind : null;
-}
-
-/** True for one canonical lifecycle frame, irrespective of capability kind. */
-export function isViewEvent(event: SseEvent): boolean {
-  return (VIEW_EVENT_TYPES as readonly string[]).includes(event.type) && viewKind(event) !== null;
+/** True for the open, the patch and the close of a View of each kind. */
+export function isViewEvent(event: SseEvent): event is ViewEvent {
+  return event.type === VIEW_OPEN_EVENT || event.type === VIEW_PATCH_EVENT || event.type === VIEW_CLOSE_EVENT;
 }

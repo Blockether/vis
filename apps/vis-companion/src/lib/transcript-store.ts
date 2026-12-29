@@ -6,8 +6,9 @@
  */
 import { settleActivity } from './activity';
 import { TURN_TERMINAL_EVENTS } from './gateway-vocabulary.generated';
-import type { ActivityProjection, AttachTranscript, TraceRun } from './wire.generated';
-import type { HeldBlock, HeldRevision, HeldStep, SseEvent } from './types';
+import { eventTurnId, isTurnEnd } from './session-stream';
+import type { ActivityProjection, AttachTranscript } from './wire.generated';
+import type { EventOf, HeldBlock, HeldRevision, HeldStep, SseEvent } from './types';
 
 interface StepEntry {
   /** What the gateway last said about the step. */
@@ -95,15 +96,19 @@ function withRunning(state: TranscriptState, running: string | null, now: number
   return changed || state.running !== running ? { ...state, turns, running } : state;
 }
 
-const isTurnEnd = (event: SseEvent): boolean => (TURN_TERMINAL_EVENTS as readonly string[]).includes(
-  event.type === 'event.elided' ? String(event.event_type) : event.type);
+/** True for the end of a turn, also when its frame did not fit the stream. */
+const endsTurn = (event: SseEvent): boolean => isTurnEnd(event) ||
+  (event.type === 'event.elided' && (TURN_TERMINAL_EVENTS as readonly string[]).includes(event.event_type));
+
+const changesStep = (event: SseEvent): boolean => event.type === 'step.updated' || event.type === 'step.text' ||
+  event.type === 'block.updated' || (event.type === 'event.elided' && !!event.step_id);
 
 /** `now` is the device time, which also runs the clocks of running blocks. */
 export function reduceTranscript(before: TranscriptState, action: TranscriptAction, now = Date.now()): TranscriptState {
   const state = action.type === 'attach' ? withRunning(before, action.turnId, now) : before;
   const seq = state.seq + 1;
-  const turnId = action.type === 'event' ? action.event.turn_id : action.turnId;
-  if (typeof turnId !== 'string' || !turnId) return state;
+  const turnId = action.type === 'event' ? eventTurnId(action.event) : action.turnId;
+  if (!turnId) return state;
   const held = state.turns.get(turnId);
   const turn = held ?? NO_TURN;
   const entries = new Map(turn.entries);
@@ -111,8 +116,8 @@ export function reduceTranscript(before: TranscriptState, action: TranscriptActi
   let { stoppedAt } = turn;
   if (action.type === 'attach') stoppedAt = undefined;
   else if (action.type === 'event') {
-    if (isTurnEnd(action.event)) stoppedAt ??= now;
-    else if (action.event.step_id || action.event.type === 'step.updated') stoppedAt = undefined;
+    if (endsTurn(action.event)) stoppedAt ??= now;
+    else if (changesStep(action.event)) stoppedAt = undefined;
   }
   else if (!held && state.running !== undefined && state.running !== turnId) stoppedAt = null;
   let changed = !!held && stoppedAt !== turn.stoppedAt;
@@ -184,8 +189,8 @@ function applyEvent(
   announce: (head: HeldRevision) => void,
 ): void {
   if (event.type === 'step.updated') {
-    const step = event.step as HeldStep;
-    if (event.previous) announce(event.previous as HeldRevision);
+    const { step } = event;
+    if (event.previous) announce(event.previous);
     const entry = entries.get(step.id);
     if (!entry || step.revision > entry.head.revision ||
         (step.revision === entry.head.revision && isStale(entry))) {
@@ -195,7 +200,7 @@ function applyEvent(
   }
   if (event.type === 'event.elided') {
     const id = event.step_id;
-    if (typeof id !== 'string') return;
+    if (!id) return;
     const entry = entries.get(id);
     const head: HeldRevision = entry?.head ??
       { id, position: positionOf(id), revision: 0, status: 'running' };
@@ -203,8 +208,7 @@ function applyEvent(
     return;
   }
   if (event.type === 'block.updated' || event.type === 'step.text') {
-    const id = event.step_id as string;
-    const revision = event.revision as number;
+    const { step_id: id, revision } = event;
     const entry = entries.get(id);
     if (entry && revision <= entry.head.revision) return;
     const head: HeldRevision = {
@@ -219,47 +223,42 @@ function applyEvent(
     put({ head, step: (held && withChange(held, event)) ?? entry?.step });
     return;
   }
-  if ((TURN_TERMINAL_EVENTS as readonly string[]).includes(event.type)) {
-    if (Array.isArray(event.steps)) (event.steps as HeldRevision[]).forEach(announce);
-  }
+  if (isTurnEnd(event)) event.steps?.forEach(announce);
 }
 
 /** A step id is `<turn id>:<position>`. */
 const positionOf = (id: string): number => Number(id.slice(id.lastIndexOf(':') + 1));
 
 /** The step after one `step.text` or `block.updated`. Undefined: the held step misses data. */
-function withChange(step: HeldStep, event: SseEvent): HeldStep | undefined {
+function withChange(step: HeldStep, event: EventOf<'step.text' | 'block.updated'>): HeldStep | undefined {
   const next = event.type === 'step.text' ? withText(step, event) : withBlock(step, event);
-  const run = event.run as TraceRun | undefined;
-  return next && { ...next, revision: event.revision as number, ...(run ? { run } : {}) };
+  return next && { ...next, revision: event.revision, ...(event.run ? { run: event.run } : {}) };
 }
 
 /** `step` after each event that continues its revision. */
 function withEvents(step: HeldStep, events: readonly SseEvent[]): HeldStep {
   let next = step;
   for (const event of events) {
-    if (event.step_id !== step.id || event.base_revision !== next.revision) continue;
     if (event.type !== 'step.text' && event.type !== 'block.updated') continue;
+    if (event.step_id !== step.id || event.base_revision !== next.revision) continue;
     next = withChange(next, event) ?? next;
   }
   return next;
 }
 
 /** `text` replaces all held text after `offset` (UTF-16). Undefined: the held text is too short. */
-function withText(step: HeldStep, event: SseEvent): HeldStep | undefined {
-  const field = event.field as 'thinking' | 'assistant_prose';
+function withText(step: HeldStep, { field, offset, text }: EventOf<'step.text'>): HeldStep | undefined {
   const current = step[field] ?? '';
-  const offset = event.offset as number;
   if (offset > current.length) return undefined;
-  return { ...step, [field]: current.slice(0, offset) + (event.text as string) };
+  return { ...step, [field]: current.slice(0, offset) + text };
 }
 
 /** Replace one block. Undefined: its Activity names a row that is neither held nor sent. */
-function withBlock(step: HeldStep, event: SseEvent): HeldStep | undefined {
-  let block = event.block as HeldBlock;
+function withBlock(step: HeldStep, event: EventOf<'block.updated'>): HeldStep | undefined {
+  let block: HeldBlock = event.block;
   const index = step.blocks.findIndex((held) => held.id === block.id);
-  if (Array.isArray(event.row_ids) && block.activity) {
-    const activity = withRows(block.activity, step.blocks[index]?.activity, event.row_ids as string[]);
+  if (event.row_ids && block.activity) {
+    const activity = withRows(block.activity, step.blocks[index]?.activity, event.row_ids);
     if (!activity) return undefined;
     block = { ...block, activity };
   }

@@ -1,9 +1,7 @@
 /**
  * What the running turn does now (`turn.progress`). It never changes a step.
  */
-import { eventString } from './session-stream';
 import type { TurnProgressPayload } from './wire.generated';
-import type { SseEvent } from './types';
 
 export interface ProviderRetry {
   attempt?: number;
@@ -68,50 +66,30 @@ export interface TurnProgress {
   transcription?: NonNullable<TurnProgressPayload['transcription']>;
 }
 
-const positiveInteger = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isInteger(value) && value > 0;
+/** What `turn.progress` says. `ts` is the gateway time of the frame. */
+type ProgressFrame = TurnProgressPayload & { ts?: number };
 
-function transcriptionFromEvent(event: SseEvent): NonNullable<TurnProgressPayload['transcription']> | undefined {
-  const wait = event.transcription;
-  if (!wait || !positiveInteger(wait.recording) || !positiveInteger(wait.recordings)) return undefined;
-  const percent =
-    typeof wait.percent === 'number' && wait.percent >= 0 && wait.percent <= 100 ? wait.percent : undefined;
-  return { recording: wait.recording, recordings: wait.recordings, ...(percent === undefined ? {} : { percent }) };
-}
-
-function providerWaitFromEvent(event: SseEvent): ProviderWait | undefined {
-  const silentMs = event.silent_ms;
-  if (typeof silentMs !== 'number' || !Number.isFinite(silentMs)) return undefined;
-  const connection = eventString(event, 'connection');
-  const deadlineInMs = event.deadline_in_ms;
+function providerWaitFromEvent(event: ProgressFrame): ProviderWait | undefined {
+  if (event.silent_ms === undefined) return undefined;
   return {
-    silentMs,
+    silentMs: event.silent_ms,
     receivedAt: Date.now(),
     awaitingOutput: event.awaiting_output === true,
-    connection: connection === 'alive' || connection === 'silent' ? connection : undefined,
-    deadline:
-      typeof deadlineInMs === 'number' && Number.isFinite(deadlineInMs)
-        ? {
-            inMs: deadlineInMs,
-            action: eventString(event, 'deadline_action') === 'retry' ? 'retry' : 'timeout',
-          }
-        : undefined,
+    connection: event.connection,
+    deadline: event.deadline_in_ms === undefined
+      ? undefined
+      : { inMs: event.deadline_in_ms, action: event.deadline_action ?? 'timeout' },
   };
 }
 
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
-function blockBusyFromEvent(event: SseEvent, displayLanguage?: string): BlockBusy | undefined {
-  const busyMs = finiteNumber(event.busy_ms);
-  if (busyMs === undefined) return undefined;
+function blockBusyFromEvent(event: ProgressFrame): BlockBusy | undefined {
+  if (event.busy_ms === undefined) return undefined;
   return {
-    busyMs,
-    displayLanguage,
+    busyMs: event.busy_ms,
+    displayLanguage: event.display_language,
     receivedAt: Date.now(),
-    cpuPercent: finiteNumber(event.cpu_percent),
-    deadlineInMs: finiteNumber(event.deadline_in_ms),
+    cpuPercent: event.cpu_percent,
+    deadlineInMs: event.deadline_in_ms,
   };
 }
 
@@ -150,55 +128,34 @@ export function blockBusyDetail(busy: BlockBusy, now: number): string {
   return parts.join(' · ');
 }
 
-function retryFromEvent(event: SseEvent): ProviderRetry {
+/** The progress that one `turn.progress` frame reports. */
+export function progressFromEvent(event: ProgressFrame): TurnProgress {
+  const kind = event.progress;
+  const extensionWait = kind === 'extension-readiness' ? event.extension_wait : undefined;
   return {
-    attempt: finiteNumber(event.attempt),
-    maxRetries: finiteNumber(event.max_retries),
-    delayMs: finiteNumber(event.delay_ms),
-    error: (event.error as { message?: string } | undefined)?.message,
-  };
-}
-
-/** The progress that one `turn.progress` frame reports, if any. */
-export function progressFromEvent(event: SseEvent): TurnProgress | undefined {
-  const kind = eventString(event, 'progress');
-  const displayLanguage = eventString(event, 'display_language') || undefined;
-  const wait = kind === 'extension-readiness' ? event.extension_wait : undefined;
-  const extensionWait =
-    wait &&
-    (wait.stage === 'waiting' || wait.stage === 'preparing') &&
-    Number.isFinite(wait.started_at) &&
-    wait.started_at >= 0
-      ? wait
-      : undefined;
-  // Use the gateway's sampled offset so a clock difference never changes the elapsed time.
-  const extensionWaitStartedAt =
-    extensionWait && typeof event.ts === 'number'
+    kind,
+    iteration: event.iteration,
+    command: event.cmd,
+    operation: event.op,
+    label: event.label,
+    phrase: event.phrase,
+    model: event.model,
+    wait: kind === 'provider-wait' ? providerWaitFromEvent(event) : undefined,
+    busy: kind === 'running-block' ? blockBusyFromEvent(event) : undefined,
+    displayLanguage: event.display_language,
+    extensionWait,
+    // Use the gateway's sampled offset so a clock difference never changes the elapsed time.
+    extensionWaitStartedAt: extensionWait && event.ts !== undefined
       ? Date.now() - Math.max(0, event.ts - extensionWait.started_at)
-      : extensionWait?.started_at;
-  const rawIteration = event.iteration;
-  const iteration =
-    typeof rawIteration === 'number'
-      ? rawIteration
-      : typeof rawIteration === 'string' && rawIteration.trim()
-        ? Number(rawIteration)
-        : undefined;
-  return kind
-    ? {
-        kind,
-        iteration: Number.isFinite(iteration) ? iteration : undefined,
-        command: eventString(event, 'cmd') || undefined,
-        operation: eventString(event, 'op') || undefined,
-        label: eventString(event, 'label') || undefined,
-        phrase: eventString(event, 'phrase') || undefined,
-        model: eventString(event, 'model') || undefined,
-        wait: kind === 'provider-wait' ? providerWaitFromEvent(event) : undefined,
-        busy: kind === 'running-block' ? blockBusyFromEvent(event, displayLanguage) : undefined,
-        displayLanguage,
-        extensionWait,
-        extensionWaitStartedAt,
-        retry: kind === 'provider-retry' ? retryFromEvent(event) : undefined,
-        transcription: kind === 'attachment-transcription' ? transcriptionFromEvent(event) : undefined,
-      }
-    : undefined;
+      : extensionWait?.started_at,
+    retry: kind === 'provider-retry'
+      ? {
+          attempt: event.attempt,
+          maxRetries: event.max_retries,
+          delayMs: event.delay_ms,
+          error: event.error?.message,
+        }
+      : undefined,
+    transcription: kind === 'attachment-transcription' ? event.transcription : undefined,
+  };
 }
