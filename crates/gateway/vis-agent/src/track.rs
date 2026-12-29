@@ -2,38 +2,27 @@
 //! These functions do no I/O.
 use std::fmt;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Track {
-    /// The newest complete stable release.
-    Release,
-    /// The newest published beta, or one named beta build.
-    Beta,
-    /// The newest `main` source, built on this computer with Cargo.
-    Dev,
+vis_contract::vocabulary! {
+    /// Where the builds of an installation come from.
+    Track {
+        /// The newest complete stable release.
+        Release => "release",
+        /// The newest published beta, or one named beta build.
+        Beta => "beta",
+        /// The newest `main` source, built on this computer with Cargo.
+        Dev => "dev",
+    }
 }
 
 impl Track {
     pub(crate) fn parse(text: &str) -> Option<Self> {
-        match text.trim() {
-            "release" => Some(Self::Release),
-            "beta" => Some(Self::Beta),
-            "dev" => Some(Self::Dev),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Release => "release",
-            Self::Beta => "beta",
-            Self::Dev => "dev",
-        }
+        Self::from_wire(text.trim())
     }
 }
 
 impl fmt::Display for Track {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
+        f.write_str(self.wire())
     }
 }
 

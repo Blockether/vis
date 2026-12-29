@@ -133,7 +133,7 @@ fn update_command(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
     };
     match track::target(identifier).map_err(|lines| fail(&lines))? {
         Target::Latest => update(ctx, parsed, None, hidden),
-        Target::Track(track) => update(ctx, parsed, None, Some(track.name())),
+        Target::Track(track) => update(ctx, parsed, None, Some(track.wire())),
         Target::Tag(tag) => update(ctx, parsed, Some(&tag), hidden),
         Target::CommitPrefix(prefix) => {
             let source = Source::new(&ctx.env)?;

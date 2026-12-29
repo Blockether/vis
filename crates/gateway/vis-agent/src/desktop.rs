@@ -102,7 +102,7 @@ pub(crate) fn track_dir(layout: &Layout, track: Track, platform: &Platform) -> P
     let root = layout.file("desktop");
     match track {
         Track::Release => root.join(platform.name),
-        Track::Beta | Track::Dev => root.join(track.name()).join(platform.name),
+        Track::Beta | Track::Dev => root.join(track.wire()).join(platform.name),
     }
 }
 
