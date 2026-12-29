@@ -7,8 +7,10 @@ from pathlib import Path
 
 import pytest
 from blockether.vis import (
+    Shell,
     aio,
     context,
+    contracts,
     errors,
     events,
     fs,
@@ -74,7 +76,21 @@ def test_notice_replaces_same_id_and_ask_returns_answer() -> None:
         answer = hitl.ask("Choose")
         assert answer and answer.values == {"choice": "first"}
         backend.answer_with(None)
-        assert not hitl.ask("Choose again")
+        for reply in backend._answers:
+            contracts.validate("view", reply, definition="answer")
+        refused = hitl.ask("Choose again")
+        assert not refused and refused.request_id != answer.request_id
+
+
+def test_a_local_shell_has_the_record_of_the_gateway() -> None:
+    with (
+        testing.LocalBackend() as backend,
+        backend.bind(owner="board", session_id="one"),
+    ):
+        assert Shell('printf   "hi"').wait().stdout == "hi"
+        [shell] = Shell.list()
+        contracts.validate("gateway", shell._data, definition="sdk_shell")
+        assert shell._data["name"] == 'bash("printf \\"hi\\"")'
 
 
 def test_event_subscription_is_scoped_and_delivers_a_signal() -> None:

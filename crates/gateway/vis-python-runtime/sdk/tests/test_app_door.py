@@ -285,7 +285,12 @@ def test_on_event_streams_on_a_daemon_thread_until_the_app_closes(open_gateway):
         t for t in set(threading.enumerate()) - before if t.name == "vis-view-events"
     )
     assert poller.daemon
-    assert gateway.engine.press_shortcut("r")["shortcut"] == "refresh"
+    assert gateway.engine.press_shortcut("r") == {
+        "is_accepted": True,
+        "action": "shortcut",
+        "view_id": gateway.engine.view_id,
+        "key": "r",
+    }
     assert wait_for(lambda: seen)
     assert (seen[0].type, seen[0].action, seen[0].key) == ("shortcut", "refresh", "r")
     gateway.engine.activate("go")
@@ -495,8 +500,9 @@ def test_recorder_press_shortcut_refuses_unbound_keys_and_closed_apps():
     recorder.host_live(json.dumps({"op": "open", "view": app()}))
     assert recorder.press_shortcut("x") == {
         "is_accepted": False,
+        "action": "shortcut",
+        "view_id": "test-live-view",
         "reason": "unbound",
-        "key": "x",
     }
     recorder.host_live(json.dumps({"op": "close", "view_id": "test-live-view"}))
     assert recorder.press_shortcut("r")["reason"] == "closed"
@@ -514,15 +520,16 @@ def test_recorder_press_shortcut_presses_a_node_like_the_engine():
     ]
     recorder = LiveRecorder(object())
     recorder.host_live(json.dumps({"op": "open", "view": view}))
+    pressed = {"action": "activate", "view_id": "test-live-view"}
     assert recorder.press_shortcut("Enter") == {
         "is_accepted": True,
-        "key": "Enter",
+        **pressed,
         "node_id": "go",
     }
     assert recorder.press_shortcut("d") == {
         "is_accepted": False,
+        **pressed,
         "reason": "disabled",
-        "key": "d",
     }
     assert [(e["type"], e["node_id"]) for e in recorder._events] == [("activate", "go")]
     assert recorder.node("go")["clicks"] == 1
@@ -548,8 +555,40 @@ def test_recorder_select_queues_one_select_event_with_the_row_ids():
     assert [(e["type"], e["node_id"], e["item_ids"]) for e in recorder._events] == [
         ("select", "t", ["r2"])
     ]
-    event = ui.ViewEvent(**heard[0])
+    event = ui.ViewEvent._from_wire(heard[0])
     assert (event.type, event.node_id, event.item_ids) == ("select", "t", ["r2"])
+
+
+def test_the_recorder_answers_and_tells_an_action_as_the_gateway():
+    """Authors test against these records, so each one has the fields of the schema."""
+    view = app()
+    view["nodes"] += [
+        {"id": "port", "type": "plaintext", "label": "Port"},
+        {"id": "send", "type": "button", "label": "Send", "action": "submit"},
+    ]
+    heard = []
+    recorder = LiveRecorder(object())
+    recorder._validate_wait_s = 0.01
+    recorder.host_live(json.dumps({"op": "open", "view": view, "validators": ["port"]}))
+    recorder._listener = heard.append
+    answers = {
+        "activate": recorder.activate("go"),
+        "change": recorder.change("port", "80"),
+        "shortcut": recorder.press_shortcut("r"),
+        "submit": recorder.submit("send"),
+    }
+    for action, answer in answers.items():
+        validate("gateway", "view_outcome", answer)
+        assert (answer["action"], answer["view_id"]) == (action, "test-live-view")
+    assert "submit" not in [event["type"] for event in heard]
+    assert [event["type"] for event in heard] == [
+        "activate",
+        "change",
+        "shortcut",
+        "validate",
+    ]
+    for event in heard:
+        validate("gateway", "sdk_view_event", event)
 
 
 def digits(value):
@@ -575,6 +614,8 @@ def test_validators_run_in_the_extension_before_the_host_accepts_a_submit():
         assert "validate" not in json.dumps(opened["view"])
         assert recorder.submit("send", {"port": "abc"}) == {
             "is_accepted": False,
+            "action": "submit",
+            "view_id": view.id,
             "reason": "invalid",
             "errors": {"port": "must be digits"},
         }
@@ -639,6 +680,8 @@ def test_a_submit_without_an_owner_answer_is_refused():
     )
     assert recorder.submit("send", {"port": "80"}) == {
         "is_accepted": False,
+        "action": "submit",
+        "view_id": "test-live-view",
         "reason": "invalid",
         "errors": {"send": "The app did not answer. Try again."},
     }
@@ -701,6 +744,8 @@ def test_a_submit_asks_the_owner_outside_the_recorder_lock():
     assert answers == [
         {
             "is_accepted": False,
+            "action": "submit",
+            "view_id": "test-live-view",
             "reason": "invalid",
             "errors": {"port": "must be digits"},
         }
