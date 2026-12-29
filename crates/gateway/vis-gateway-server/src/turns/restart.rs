@@ -1,12 +1,11 @@
 //! Drain the host and resume its stored model turns after restart.
 
 use super::*;
-use crate::discovery::has_live_owner;
+use crate::discovery::{has_live_owner, owners_end};
 use crate::store::{restart::Replay, turns::stored_step};
 use std::collections::BTreeSet;
-use std::sync::atomic::Ordering;
 use vis_engine::transcript::Step;
-use vis_store::{PendingKind, PendingTurn};
+use vis_store::{PendingKind, PendingOwner, PendingTurn};
 
 impl NativeTurns {
     /// Wait until no turn runs and each ended one is settled. Returns how many are left.
@@ -67,29 +66,73 @@ impl NativeTurns {
     /// Go on with the work of the last gateway. A client sees each saved queue and its pause at
     /// once. The turns need the keys and the tools of the login shell, so only they wait for it.
     pub(super) async fn restore_turns(&self) -> Result<(), ApiError> {
-        if !login::is_pending() {
-            return self.recover().await;
+        if login::is_pending() {
+            self.load_saved().await?;
+            let host = Arc::downgrade(&self.0);
+            self.0.tasks.lock().spawn(async move {
+                login::ready().await;
+                let Some(this) = host.upgrade().map(Self) else {
+                    return;
+                };
+                if let Err(error) = this.go_on().await {
+                    glog!("Cannot restore pending turns: {error:?}");
+                }
+                let ids: Vec<_> = this.0.sessions.lock().keys().cloned().collect();
+                for sid in ids {
+                    this.start_queued(&sid, false).await;
+                }
+            });
+        } else {
+            self.load_pending().await?;
         }
-        self.load_saved().await?;
+        self.follow_old_gateway();
+        Ok(())
+    }
+
+    /// Start the saved turns when the login shell and the providers are ready.
+    async fn go_on(&self) -> Result<(), ApiError> {
+        login::ready().await;
+        // A gateway that ends opens the wait too. The next one starts these turns.
+        if self.draining() {
+            return Ok(());
+        }
+        if let Some(gateway) = self.gateway() {
+            gateway.services().providers.ready().await;
+        }
+        self.load_pending().await
+    }
+
+    /// Take the sessions of the gateway before this one when it ends.
+    fn follow_old_gateway(&self) {
         let host = Arc::downgrade(&self.0);
         self.0.tasks.lock().spawn(async move {
-            login::ready().await;
-            // A gateway that ends opens the wait too. The next one starts these turns.
-            let Some(this) = host.upgrade().map(Self).filter(|this| !this.draining()) else {
-                return;
-            };
-            if let Some(gateway) = this.gateway() {
-                gateway.services().providers.ready().await;
-            }
-            if let Err(error) = this.recover().await {
-                glog!("Cannot restore pending turns: {error:?}");
-            }
-            let ids: Vec<_> = this.0.sessions.lock().keys().cloned().collect();
-            for sid in ids {
-                this.start_queued(&sid, false).await;
+            while let Some(owners) = Self::old_owners(&host) {
+                owners_end(owners).await;
+                Self::take_over(&host).await;
             }
         });
-        Ok(())
+    }
+
+    /// Who still has a session. `None` when this gateway has all of them, or when it ends.
+    fn old_owners(host: &Weak<Inner>) -> Option<Vec<PendingOwner>> {
+        let this = Self(host.upgrade()?);
+        let owners: Vec<_> = this.0.held.borrow().values().copied().collect();
+        (!owners.is_empty() && !this.draining()).then_some(owners)
+    }
+
+    async fn take_over(host: &Weak<Inner>) {
+        let Some(this) = host.upgrade().map(Self) else {
+            return;
+        };
+        // The first step gives the waiting messages free, also before the shell answers.
+        let taken = async {
+            this.load_saved().await?;
+            this.go_on().await
+        };
+        if let Err(error) = taken.await {
+            glog!("Cannot take the turns of the gateway before this one: {error:?}");
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
     }
 
     /// Start the first message of a queue that waited. One that cannot start stops no other.
@@ -125,27 +168,6 @@ impl NativeTurns {
         Ok(())
     }
 
-    async fn recover(&self) -> Result<(), ApiError> {
-        self.load_pending().await?;
-        if self.0.waiting_for_owner.load(Ordering::SeqCst) {
-            let host = Arc::downgrade(&self.0);
-            self.0.tasks.lock().spawn(async move {
-                loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    let Some(inner) = host.upgrade() else { return };
-                    let this = Self(inner);
-                    if this.draining() || !this.0.waiting_for_owner.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    if let Err(error) = this.load_pending().await {
-                        glog!("Cannot retry turn recovery: {error:?}");
-                    }
-                }
-            });
-        }
-        Ok(())
-    }
-
     /// End each child whose gateway died between the end of its turn and the end of its agent.
     /// Its leader gets the slot back.
     async fn end_left_children(&self) -> Result<(), ApiError> {
@@ -169,22 +191,24 @@ impl NativeTurns {
     async fn load_saved(&self) -> Result<Vec<PendingTurn>, ApiError> {
         let saved = self.0.store.pending_turns().await?;
         let mut turns = saved.turns;
-        let is_foreign = |row: &PendingTurn| row.owner != self.0.owner && has_live_owner(row.owner);
-        let live_foreign: BTreeSet<_> = turns
+        let is_held = |row: &PendingTurn| row.owner != self.0.owner && has_live_owner(row.owner);
+        let held: BTreeMap<_, _> = turns
             .iter()
-            .filter(|row| is_foreign(row))
-            .map(|row| row.session_id.clone())
+            .filter(|row| is_held(row))
+            .map(|row| (row.session_id.clone(), row.owner))
             .collect();
-        self.0
-            .waiting_for_owner
-            .store(!live_foreign.is_empty(), Ordering::SeqCst);
-        turns.retain(|row| !live_foreign.contains(&row.session_id));
+        turns.retain(|row| !held.contains_key(&row.session_id));
         let mut sessions: BTreeSet<_> = saved.holds.into_keys().collect();
-        sessions.retain(|sid| !live_foreign.contains(sid));
+        sessions.extend(self.0.held.borrow().keys().cloned());
+        sessions.retain(|sid| !held.contains_key(sid));
         sessions.extend(turns.iter().map(|row| row.session_id.clone()));
+        self.0.held.send_modify(|all| all.extend(held));
         for sid in sessions {
             let state = self.session(&sid);
             let mut slot = state.lock().await;
+            // The queue has its last state now. A message that waited goes on after this lock.
+            let free = |held: &mut BTreeMap<_, _>| held.remove(&sid).is_some();
+            self.0.held.send_if_modified(free);
             self.load(&mut slot, &sid).await?;
             slot.resumes = slot.queue.running().is_none()
                 && turns.iter().any(|row| {
@@ -207,8 +231,10 @@ impl NativeTurns {
                 continue;
             }
             let sid = row.session_id.clone();
+            // Also the queue behind a cut turn that cannot go on.
+            let is_new_owner = queued.entry(sid.clone()).or_default();
             if row.kind == PendingKind::Queued {
-                *queued.entry(sid).or_default() |= row.owner != self.0.owner;
+                *is_new_owner |= row.owner != self.0.owner;
                 continue;
             }
             if row.owner == self.0.owner {
@@ -249,7 +275,7 @@ impl NativeTurns {
                 );
             }
         }
-        if !self.0.waiting_for_owner.load(Ordering::SeqCst) {
+        if self.0.held.borrow().is_empty() {
             // After the loop above: a parked turn that cannot go on ends there.
             self.end_left_children().await?;
         }

@@ -3681,6 +3681,102 @@ fn a_command_waits_behind_the_turn_that_goes_on_after_the_login_shell() {
     });
 }
 
+/// A second gateway on `home`, while the process of the first one still has its session.
+async fn beside_an_old_gateway(home: &Home) -> (Harness, String, std::process::Child) {
+    let script = Arc::new(Script::default());
+    script.hold("Never.");
+    let factories = |script: &Arc<Script>| Scripted {
+        script: script.clone(),
+        titles: false,
+    };
+    let h = Harness::start(home, factories(&script), "{}").await;
+    let sid = h.session(Some("Old")).await;
+    h.submit(&sid, json!({"request":"work"})).await;
+    h.until(async || script.calls.lock().len() == 1).await;
+    h.submit(&sid, json!({"request":"before"})).await;
+    h.stop().await;
+    let old = std::process::Command::new("sleep").arg("60").spawn();
+    let old = old.unwrap();
+    let again = Arc::new(Script::default());
+    again.hold("Never.");
+    let h = Harness::start(home, factories(&again), "{}").await;
+    h.store.give_pending_turns(owner_of(&old)).await.unwrap();
+    Turns::restore(&h.turns).await.unwrap();
+    (h, sid, old)
+}
+
+fn owner_of(process: &std::process::Child) -> vis_store::PendingOwner {
+    vis_store::PendingOwner {
+        owner_pid: Some(i64::from(process.id())),
+        owner_started_at: i64::try_from(crate::server::wall_ms()).ok(),
+    }
+}
+
+#[test]
+fn a_message_waits_until_the_old_gateway_gives_up_the_session() {
+    run(async {
+        let home = Home::new();
+        let (h, sid, mut old) = beside_an_old_gateway(&home).await;
+        let path = format!("/v1/sessions/{sid}/turns");
+        let queued = format!("{path}?status=queued");
+        let mut message = Box::pin(h.call("POST", &path, json!({"request":"later"})));
+        let waits = h.until(async || h.turns.0.held.receiver_count() == 1);
+        let early = tokio::select! {
+            answer = &mut message => Some(answer),
+            () = waits => None,
+        };
+        // A client reads the session meanwhile, and the old gateway still changes the queue.
+        let (_, list) = h.call("GET", &queued, Value::Null).await;
+        let (turns, _) = h.store.load_queue(sid.clone()).await.unwrap();
+        let hold = vis_contract::turns::QueueHold {
+            reason: vis_contract::turns::QueuePauseReason::TurnFailed,
+            at: 1,
+            ..Default::default()
+        };
+        let saved = h
+            .store
+            .save_queue(sid.clone(), turns, Some(hold), None, vec![], owner_of(&old))
+            .await;
+        old.kill().unwrap();
+        old.wait().unwrap();
+        assert_eq!(early, None);
+        saved.unwrap();
+        assert_eq!(list["turns"][0]["request"], "before", "{list}");
+        let (code, turn) = message.await;
+        assert_eq!((code, &turn["status"]), (202, &json!("queued")), "{turn}");
+        let (_, list) = h.call("GET", &queued, Value::Null).await;
+        assert_eq!(list["queue_paused"]["reason"], "turn_failed", "{list}");
+        let turns = list["turns"].as_array().unwrap().iter();
+        let turns: Vec<_> = turns
+            .map(|turn| turn["request"].as_str().unwrap())
+            .collect();
+        assert_eq!(turns, ["before", "later"]);
+        h.stop().await;
+    });
+}
+
+#[test]
+fn a_message_that_waits_for_an_old_gateway_does_not_hold_the_stop() {
+    run(async {
+        let home = Home::new();
+        let (h, sid, mut old) = beside_an_old_gateway(&home).await;
+        let path = format!("/v1/sessions/{sid}/turns");
+        let message = h.call("POST", &path, json!({"request":"later"}));
+        let close = async {
+            h.until(async || h.turns.0.held.receiver_count() == 1).await;
+            h.turns.close();
+        };
+        let ((code, answer), ()) = tokio::join!(message, close);
+        h.stop().await;
+        old.kill().unwrap();
+        old.wait().unwrap();
+        assert_eq!(
+            (code, &answer["error"]["type"]),
+            (503, &json!("queue-unavailable"))
+        );
+    });
+}
+
 #[test]
 fn a_cut_turn_goes_on_in_a_gateway_with_the_same_process_id() {
     run(async {

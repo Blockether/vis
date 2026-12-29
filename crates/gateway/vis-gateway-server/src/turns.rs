@@ -63,7 +63,7 @@ use std::{
     },
 };
 use tokio::{
-    sync::{Mutex, Notify, oneshot},
+    sync::{Mutex, Notify, oneshot, watch},
     task::JoinSet,
 };
 use vis_engine::{
@@ -90,6 +90,9 @@ use vis_llm_providers::{
 };
 
 pub(crate) type LiveCapabilities = Lock<Option<String>>;
+
+/// Nobody waits longer than this for the gateway before this one. Its stop gives the turns 8 s.
+const OLD_GATEWAY: std::time::Duration = std::time::Duration::from_secs(12);
 
 /// A child that cannot read the context it inherited stops before the model.
 const CHECKPOINT_ERROR: &str = "Cannot read the context inherited from the parent session. No request was sent to the model. Try again.";
@@ -437,7 +440,8 @@ struct Inner {
     /// Activations of direct blocks (POST /v1/sessions/:sid/run), as (session, activation).
     blocks: Lock<HashMap<(String, String), u64>>,
     owner: vis_store::PendingOwner,
-    waiting_for_owner: AtomicBool,
+    /// The sessions whose saved work the gateway before this one still has.
+    held: watch::Sender<BTreeMap<String, vis_store::PendingOwner>>,
     titling: Arc<vis_engine::title::Titling>,
 }
 #[derive(Clone)]
@@ -474,7 +478,7 @@ impl NativeTurns {
             tasks: Default::default(),
             runs: Default::default(),
             blocks: Default::default(),
-            waiting_for_owner: AtomicBool::new(false),
+            held: Default::default(),
             titling: Arc::default(),
         }));
         turns
@@ -569,6 +573,9 @@ impl NativeTurns {
         };
         if owner.is_some() && facts.session.owner_id.as_deref() != owner {
             return Ok(());
+        }
+        if let Err(error) = self.take_session(sid).await {
+            glog!(session = sid; "The work of this person ends without a wait: {error:?}");
         }
         let state = self.session(sid);
         let mut slot = state.lock().await;
@@ -1867,6 +1874,8 @@ impl Turns for NativeTurns {
 
     fn close(&self) {
         self.0.runs.lock().draining = true;
+        // Wakes each request that waits for another gateway.
+        self.0.held.send_modify(|_| ());
     }
 
     fn shutdown(&self) -> ApiFuture<'_, ()> {
@@ -1912,6 +1921,7 @@ impl NativeTurns {
         entry: CouncilEntry,
     ) -> Result<bool, ApiError> {
         let sid = &facts.session.id;
+        self.take_session(sid).await?;
         let state = self.session(sid);
         let mut slot = state.lock().await;
         self.load(&mut slot, sid).await?;
@@ -2131,6 +2141,22 @@ impl NativeTurns {
         Ok(turns)
     }
 
+    /// Wait until the gateway before this one gives up the session. Until its end it can still
+    /// save the queue, and that would delete a message which this gateway accepts.
+    async fn take_session(&self, sid: &str) -> Result<(), ApiError> {
+        let mut held = self.0.held.subscribe();
+        let free = held.wait_for(|held| !held.contains_key(sid) || self.draining());
+        let free = tokio::time::timeout(OLD_GATEWAY, free).await;
+        if matches!(free, Ok(Ok(held)) if !held.contains_key(sid)) {
+            return Ok(());
+        }
+        Err(ApiError::new(
+            503,
+            "queue-unavailable",
+            "The gateway before this one still ends a turn of this session. Try again.",
+        ))
+    }
+
     /// Read the saved queue of a session, once. A client that opens the session sees it from now
     /// on, with its pause.
     async fn load(&self, slot: &mut Session, sid: &str) -> Result<(), ApiError> {
@@ -2138,8 +2164,10 @@ impl NativeTurns {
             return Ok(());
         }
         let (turns, paused) = self.0.store.load_queue(sid.to_owned()).await?;
+        slot.queue = SessionQueue::new(sid.into());
         slot.queue.restore(turns, paused);
-        slot.loaded = true;
+        // Another gateway can still change it, so the next read asks the store again.
+        slot.loaded = !self.0.held.borrow().contains_key(sid);
         let rows = slot.queue.queued().map(Turn::wire).collect();
         self.0.events.set_queue(sid, rows, slot.queue.hold());
         // A hold that outlived the gateway still ends by itself.
@@ -2243,6 +2271,9 @@ impl NativeTurns {
             query,
         } = call;
         let sid = session.session.id.clone();
+        if !matches!(op, Operation::List | Operation::Get) {
+            self.take_session(&sid).await?;
+        }
         let state = self.session(&sid);
         let is_submit = matches!(op, Operation::Submit(_));
         let is_edit = matches!(op, Operation::Edit(_));
