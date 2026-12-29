@@ -67,13 +67,16 @@ def load_language() -> None:
     global asyncio, bindings, evaluation, processes, state, default_imports
     sys.path.insert(0, SOURCE_DIR)
     try:
+        # First: on Windows it loads asyncio without the network probe, which a jail denies.
+        import session_eval as evaluation
+
+        # isort: split
         import base64
         import inspect
         import shlex
         from pathlib import Path
 
         import session_bindings as bindings
-        import session_eval as evaluation
         import session_processes as processes
         import session_state as state
 

@@ -480,6 +480,24 @@ class SessionPeer(unittest.TestCase):
         self.assertEqual(frame["value"]["last_seq"], len(outputs))
         return frame["value"], "".join(outputs)
 
+    def test_the_evaluator_loads_before_the_first_asyncio(self):
+        # On Windows, asyncio opens a socket at its import, and the evaluator prevents that.
+        # An import sorter puts another module first, and then no jailed session starts there.
+        prelude = """
+import sys
+
+def evaluator_first(event, args):
+    if event == 'import' and args[0] == 'asyncio' and 'session_eval' not in sys.modules:
+        raise ImportError('asyncio came before session_eval')
+
+sys.addaudithook(evaluator_first)
+"""
+        host = self.host(prelude=prelude)
+        self.evaluate(host, 3, "print(1)")
+        term, output = self.terminal(host, 3)
+        self.assertEqual(term["status"], "ok", term)
+        self.assertEqual(output, "1\n")
+
     @unittest.skipUnless(os.name == "nt", "Windows LPAC startup")
     def test_windows_await_without_network_sockets(self):
         prelude = """
