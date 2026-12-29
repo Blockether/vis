@@ -2,7 +2,10 @@
 use crate::{catalog::Model, presets::ApiStyle};
 use serde::Serialize;
 use serde_json::{Map, Value};
-use vis_contract::{open::fields_of, turns::ThinkingDisplay};
+use vis_contract::{
+    open::fields_of,
+    turns::{ReasoningEffort, ThinkingDisplay},
+};
 
 const RUNGS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -161,6 +164,28 @@ pub(crate) fn adaptive(provider: &str, style: ApiStyle, model: &Model) -> bool {
     })
 }
 
+/// The place of a simple level: off, light, balanced or deep.
+fn depth(level: &str) -> Option<usize> {
+    match level.trim().to_ascii_lowercase().as_str() {
+        "off" => Some(0),
+        "quick" | "low" => Some(1),
+        "balanced" => Some(2),
+        "deep" => Some(3),
+        _ => None,
+    }
+}
+
+/// The levels of a call. What the call names comes before the exact level that the
+/// configuration of the provider has.
+pub fn chosen<'a>(
+    call: (Option<&'a str>, Option<Effort<'a>>),
+    configured: (Option<&'a str>, Option<&'a str>),
+) -> (Option<&'a str>, Option<Effort<'a>>) {
+    let is_named = call.0.and_then(depth).is_some();
+    let effort = configured.1.filter(|_| !is_named).map(Effort::Exact);
+    (call.0.or(configured.0), call.1.or(effort))
+}
+
 fn at_most(wanted: usize, offered: &[&'static str]) -> Option<&'static str> {
     let mut thinking = offered
         .iter()
@@ -176,13 +201,44 @@ fn at_most(wanted: usize, offered: &[&'static str]) -> Option<&'static str> {
     )
 }
 
+/// The exact thinking level that a call asks for.
+#[derive(Clone, Copy, Debug)]
+pub enum Effort<'a> {
+    /// Only a model that has this level takes it.
+    Exact(&'a str),
+    /// A model without this level takes the nearest one below it, else its lowest.
+    Nearest(ReasoningEffort),
+}
+
+impl Effort<'_> {
+    /// The level that a model with the levels in `offered` takes. They come in rising order.
+    fn of(self, offered: &[&'static str]) -> Option<&'static str> {
+        match self {
+            Self::Exact(name) => {
+                let wanted = rank(name)?;
+                offered
+                    .iter()
+                    .copied()
+                    .find(|rung| rank(rung) == Some(wanted))
+            }
+            Self::Nearest(effort) => {
+                let wanted = rank(effort.wire())?;
+                let below = offered
+                    .iter()
+                    .rfind(|rung| rank(rung).is_some_and(|rank| rank <= wanted));
+                below.or(offered.first()).copied()
+            }
+        }
+    }
+}
+
 /// Produce only controls this route can accept. An explicit extra body can override them.
 pub fn controls(
     provider: &str,
     style: ApiStyle,
     model: &Model,
     level: Option<&str>,
-    effort: Option<&str>,
+    effort: Option<Effort<'_>>,
     display: Option<ThinkingDisplay>,
 ) -> Map<String, Value> {
     if model.reasoning != Some(true) {
@@ -196,26 +252,12 @@ fn resolve(
     style: ApiStyle,
     model: &Model,
     level: Option<&str>,
-    effort: Option<&str>,
+    effort: Option<Effort<'_>>,
     display: Option<ThinkingDisplay>,
 ) -> Controls {
-    let level = match level
-        .map(str::trim)
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "off" => Some(0),
-        "quick" | "low" => Some(1),
-        "balanced" => Some(2),
-        "deep" => Some(3),
-        _ => None,
-    };
+    let level = level.and_then(depth);
     let offered = options(provider, style, model);
-    let exact = effort
-        .and_then(rank)
-        .and_then(|i| RUNGS.get(i).copied())
-        .filter(|rung| offered.contains(rung));
+    let exact = effort.and_then(|effort| effort.of(&offered));
     let mut body = Controls::default();
     let wire = wire(provider, style, model);
     match wire {
@@ -550,7 +592,7 @@ mod tests {
                     style,
                     &model,
                     level,
-                    effort,
+                    effort.map(Effort::Exact),
                     Some(ThinkingDisplay::Omitted)
                 )),
                 expected,
@@ -565,13 +607,64 @@ mod tests {
                         ..model
                     },
                     level,
-                    effort,
+                    effort.map(Effort::Exact),
                     None
                 )
                 .is_empty()
             );
         }
     }
+
+    /// The picker of the clients shows the same level for a saved choice.
+    #[test]
+    fn a_model_without_the_exact_level_takes_the_nearest_one() {
+        use ReasoningEffort::{High, Low, Medium, Minimal, None as Off, Xhigh};
+        for (rungs, wanted, sent) in [
+            ("low medium high", Medium, "medium"),
+            ("low medium high", Xhigh, "high"),
+            ("low high max", Medium, "low"),
+            ("none low high", Minimal, "none"),
+            ("medium high", Low, "medium"),
+            ("low medium", Off, "low"),
+            // Without exact levels the simple one counts.
+            ("", High, "low"),
+        ] {
+            let model = Model {
+                name: "o3".into(),
+                reasoning: Some(true),
+                effort_options: rungs.split_whitespace().map(str::to_owned).collect(),
+                ..Model::default()
+            };
+            let effort = Some(Effort::Nearest(wanted));
+            let style = ApiStyle::Responses;
+            let body = controls("openai", style, &model, Some("quick"), effort, None);
+            assert_eq!(body["reasoning_effort"], sent, "{rungs} {wanted:?}");
+        }
+    }
+
+    #[test]
+    fn the_level_of_a_call_wins_over_the_provider() {
+        let provider = (Some("balanced"), Some("high"));
+        for (level, sent) in [
+            (None, "high"),
+            // No provider knows this word, so the call names no level.
+            (Some("huge"), "high"),
+            (Some("quick"), "low"),
+            (Some("off"), "none"),
+        ] {
+            let model = Model {
+                name: "o3".into(),
+                reasoning: Some(true),
+                effort_options: ["none", "low", "medium", "high"].map(str::to_owned).into(),
+                ..Model::default()
+            };
+            let (level, effort) = chosen((level, None), provider);
+            let style = ApiStyle::Responses;
+            let body = controls("openai", style, &model, level, effort, None);
+            assert_eq!(body["reasoning_effort"], sent, "{level:?}");
+        }
+    }
+
     #[test]
     fn short_answers_leave_room_for_claude_thinking() {
         use crate::canonical::CanonicalRequest;

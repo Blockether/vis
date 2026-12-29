@@ -549,6 +549,30 @@ fn a_compatible_server_gets_no_mark_of_the_conversation() {
     assert!(lifetimes(&session.host.bodies.lock()[0]).is_empty());
 }
 
+#[test]
+fn the_thinking_level_of_a_turn_goes_to_the_provider() {
+    use vis_contract::turns::ReasoningEffort::{High, Minimal};
+    let mut session = Session::new();
+    for (level, effort, sent) in [
+        (None, None, None),
+        (Some("deep"), None, Some("max")),
+        (Some("deep"), Some(High), Some("high")),
+        (None, Some(Minimal), Some("low")),
+    ] {
+        let mut call = session.call(1, &[user("one")]);
+        call.reasoning_default = json!(level);
+        call.turn_features.get_or_insert_default().reasoning_effort = effort;
+        session.post(call);
+        let body = session.host.bodies.lock().pop().unwrap();
+        let config = body.get("output_config").map(|config| &config["effort"]);
+        assert_eq!(
+            config,
+            sent.map(Value::from).as_ref(),
+            "{level:?} {effort:?}"
+        );
+    }
+}
+
 /// The request has the tools of the turn, so the model can answer with a call. Vis never runs it.
 #[test]
 fn a_suggestion_that_calls_a_tool_is_dropped() {

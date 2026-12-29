@@ -48,7 +48,7 @@ use crate::{
     turns::{Execution, Factories, NativeTurns},
 };
 use std::{io, path::PathBuf, sync::Arc};
-use vis_contract::provider::Pricing;
+use vis_contract::{provider::Pricing, turns::TurnFeatures};
 use vis_engine::{
     driver::{Invocation, Tools},
     queue::Turn,
@@ -459,6 +459,8 @@ impl Factories for NativeExecution {
                         facts.project_epoch,
                     ),
                     route: route.clone(),
+                    reasoning_default: turn.input.reasoning_default.clone(),
+                    turn_features: turn.input.turn_features.as_ref().map(TurnFeatures::aside),
                     // Its own run keeps the provider state of the turn.
                     run: vis_engine::driver::Run {
                         session_id: format!("mcp-sampling-{}", facts.session.id),

@@ -5,6 +5,7 @@ mod continued_child;
 mod history;
 mod parallel;
 mod prefix;
+mod settings;
 mod steps;
 
 use super::*;

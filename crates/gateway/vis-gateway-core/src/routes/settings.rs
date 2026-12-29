@@ -4,7 +4,7 @@ use crate::{
     services::{ApiFuture, HostSettings, SettingTarget},
     store::{SettingChanges, SettingOwner, StoreError},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::{
     borrow::Cow,
@@ -28,6 +28,7 @@ use vis_contract::{
         SettingPreview, SettingScope, SettingSource, SettingType, Settings, SettingsExtension,
         SettingsExtensionOrigin, SettingsExtensionStatus, SettingsGroup,
     },
+    turns::TurnFeatures,
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -296,6 +297,87 @@ pub(crate) async fn effective_setting(
     Ok(Some(inputs.builtin(&target, spec)))
 }
 
+/// What a session asks of the model calls of its turns. A value that nobody chose is absent, so
+/// the provider decides.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ResponseSettings {
+    pub reasoning_level: Option<String>,
+    pub features: TurnFeatures,
+}
+
+impl ResponseSettings {
+    /// A broken file can hide that a person turned these off, so no other model answers.
+    pub fn unreadable() -> Self {
+        let features = TurnFeatures {
+            provider_fallback: Some(false),
+            vision_fallback_describe: Some(false),
+            ..TurnFeatures::default()
+        };
+        Self {
+            features,
+            ..Self::default()
+        }
+    }
+}
+
+/// Read all of them once, as the settings route shows them.
+pub async fn response_settings(g: &Gateway, sid: &str) -> Result<ResponseSettings, ApiError> {
+    fn chosen<T: DeserializeOwned>(row: ToggleRow) -> Option<T> {
+        let is_chosen = row.current().source != SettingSource::Default;
+        serde_json::from_value(row.into_value())
+            .ok()
+            .filter(|_| is_chosen)
+    }
+    // A call without these switches has them on.
+    let off = |row: ToggleRow| (row.into_value() == false).then_some(false);
+    let target = target(g, SettingScope::Session, Some(sid)).await?;
+    let inputs = SettingInputs::read(g, &target).await?;
+    let project = inputs.config.project_raw();
+    let layers = inputs.layers(&target, &project);
+    let mut found = ResponseSettings::default();
+    let mut effort = None;
+    let mut is_simplified = true;
+    for spec in settings::builtins() {
+        let row = || {
+            let spec = inputs.with_default(&target, Cow::Borrowed(spec));
+            ToggleRow::resolve(spec, &layers, usize::MAX)
+        };
+        let features = &mut found.features;
+        match spec.id.as_str() {
+            "reasoning_level" => found.reasoning_level = chosen(row()),
+            // With exact levels a session always shows one, so the turn asks for it.
+            "reasoning_effort" => effort = serde_json::from_value(row().into_value()).ok(),
+            "simplified_thinking_modes" => {
+                let modes = simplified_modes(g, &inputs, spec, &layers).await?;
+                is_simplified = modes.into_value() != false;
+            }
+            "codex_fast_mode" => features.codex_fast_mode = chosen(row()),
+            "refusal_fallback" => features.refusal_fallback = off(row()),
+            "provider_fallback" => features.provider_fallback = off(row()),
+            "vision_fallback_describe" => features.vision_fallback_describe = off(row()),
+            _ => {}
+        }
+    }
+    found.features.reasoning_effort = effort.filter(|_| !is_simplified);
+    Ok(found)
+}
+
+/// Only the machine sets this, also for a session that does not take the other machine settings.
+async fn simplified_modes(
+    g: &Gateway,
+    inputs: &SettingInputs,
+    spec: &'static vis_config::SettingSpec,
+    layers: &[Layer<'_>],
+) -> Result<ToggleRow, ApiError> {
+    if inputs.sources.global {
+        return Ok(ToggleRow::resolve(Cow::Borrowed(spec), layers, usize::MAX));
+    }
+    let global = target(g, SettingScope::Global, None).await?;
+    let inputs = SettingInputs::read(g, &global).await?;
+    let layers = inputs.layers(&global, &Value::Null);
+    Ok(ToggleRow::resolve(Cow::Borrowed(spec), &layers, usize::MAX))
+}
+
 /// Resolve routing and footer controls from one read, without loading the host catalog.
 pub(super) struct CreationSettings {
     pub routing: Value,
@@ -328,18 +410,10 @@ pub(super) async fn creation_settings(
     for spec in settings::builtins() {
         let id = spec.id.as_str();
         let row = match id {
-            "simplified_thinking_modes" => if inputs.sources.global {
-                ToggleRow::resolve(Cow::Borrowed(spec), &layers, usize::MAX)
-            } else {
-                let global = target(g, SettingScope::Global, None).await?;
-                let global_inputs = SettingInputs::read(g, &global).await?;
-                ToggleRow::resolve(
-                    Cow::Borrowed(spec),
-                    &global_inputs.layers(&global, &Value::Null),
-                    usize::MAX,
-                )
+            "simplified_thinking_modes" => {
+                let modes = simplified_modes(g, &inputs, spec, &layers).await?;
+                modes.wire(SettingScope::Global)
             }
-            .wire(SettingScope::Global),
             "model_routing" | "provider_fallback" => {
                 let resolved = ToggleRow::resolve(Cow::Borrowed(spec), &layers, usize::MAX);
                 let value = resolved.into_value();

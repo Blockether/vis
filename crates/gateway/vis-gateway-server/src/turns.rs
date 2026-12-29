@@ -70,7 +70,7 @@ use vis_engine::{
     transcript::text_message,
 };
 use vis_gateway_core::{
-    ApiError, Gateway, Response,
+    ApiError, Gateway, Response, ResponseSettings,
     agents::{self, ParentCheckpoint, ParentContext},
     council,
     ports::{Clock as WallClock, Random},
@@ -1290,6 +1290,15 @@ impl NativeTurns {
             }
         }
         self.apply_priority(facts, &mut turn).await?;
+        // The turn keeps these values to its end: another one changes the prefix in the cache.
+        if let Some(gateway) = self.gateway() {
+            let sid = &facts.session.id;
+            let settings = vis_gateway_core::response_settings(&gateway, sid).await;
+            turn.input.take_settings(settings.unwrap_or_else(|error| {
+                glog!(session = sid; "Cannot read the settings of a turn: {}", error.message());
+                ResponseSettings::unreadable()
+            }));
+        }
         let execution = self
             .0
             .factories
@@ -3294,22 +3303,9 @@ impl driver::Policy for TurnPolicy {
         {
             return Ok(request);
         }
-        let Some(gw) = self.host.gateway() else {
-            return Ok(request);
-        };
+        // Only a turn with an image asks for the description of an image that leaves the context.
         let features = request.turn_features.get_or_insert_default();
-        for (key, value) in [
-            (
-                "vision_fallback_describe",
-                &mut features.vision_fallback_describe,
-            ),
-            ("provider_fallback", &mut features.provider_fallback),
-        ] {
-            if value.is_none() {
-                let setting = vis_gateway_core::session_setting(&gw, &self.sid, key).await;
-                *value = setting.map_or(Some(false), |setting| setting.as_bool());
-            }
-        }
+        features.vision_fallback_describe.get_or_insert(true);
         Ok(request)
     }
 

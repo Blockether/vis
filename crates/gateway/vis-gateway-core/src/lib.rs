@@ -18,7 +18,10 @@ pub mod agents;
 pub mod coding;
 mod contract_data;
 pub mod council;
-pub use routes::{VerifiedBlock, events, settings::session_setting};
+pub use routes::{
+    VerifiedBlock, events,
+    settings::{ResponseSettings, response_settings, session_setting},
+};
 pub mod automation;
 pub mod devices;
 pub mod extensions;

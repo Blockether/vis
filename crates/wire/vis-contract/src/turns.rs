@@ -92,6 +92,20 @@ pub fn features<'de, D: serde::Deserializer<'de>>(
     Ok(fields.map(|fields| fitting(fields, &[]).unwrap_or_default()))
 }
 
+impl TurnFeatures {
+    /// What a call beside the turn takes from it. The rest belongs to the route and to the
+    /// answer of the turn.
+    pub fn aside(&self) -> Self {
+        Self {
+            codex_fast_mode: self.codex_fast_mode.clone(),
+            provider_fallback: self.provider_fallback,
+            reasoning_effort: self.reasoning_effort,
+            refusal_fallback: self.refusal_fallback,
+            ..Self::default()
+        }
+    }
+}
+
 /// A person starts a turn, unless the caller names an entry of the Council.
 impl Default for RequestKind {
     fn default() -> Self {

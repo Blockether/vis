@@ -804,6 +804,8 @@ export interface TurnFeatures {
   prefer_providers?: string[];
   /** Another provider or model can answer when the first one fails. */
   provider_fallback?: boolean;
+  /** The exact thinking level to aim for, before `reasoning_default`. */
+  reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   /** The provider can answer a declined request with its fallback model. */
   refusal_fallback?: boolean;
   /** Send a request again after an error. */

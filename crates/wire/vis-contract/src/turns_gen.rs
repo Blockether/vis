@@ -21,6 +21,18 @@ crate::vocab::vocabulary! {
         TurnFailed => "turn_failed",
         TurnInterrupted => "turn_interrupted",
     }
+    /// The exact thinking level to aim for, before `reasoning_default`. A model without this level
+    /// takes the nearest one that it has. A model without exact levels uses `reasoning_default`.
+    /// `gateway.json` `/$defs/turn_features/properties/reasoning_effort`.
+    ReasoningEffort {
+        None => "none",
+        Minimal => "minimal",
+        Low => "low",
+        Medium => "medium",
+        High => "high",
+        Xhigh => "xhigh",
+        Max => "max",
+    }
     /// Who started the turn: the person, or an entry of the Council.
     /// `gateway.json` `/$defs/request_kind`.
     RequestKind {
@@ -900,6 +912,8 @@ pub struct TurnFeatures {
     /// Another provider or model can answer when the first one fails.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_fallback: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<ReasoningEffort>,
     /// The provider can answer a declined request with its fallback model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refusal_fallback: Option<bool>,

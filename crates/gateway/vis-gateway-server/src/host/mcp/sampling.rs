@@ -7,6 +7,7 @@ use super::foreign::{Message as ForeignMessage, rows, word};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{future::poll_fn, sync::Arc};
+use vis_contract::turns::TurnFeatures;
 use vis_engine::driver::{CallRequest, Provider, ProviderFrame, Run};
 use vis_gateway_core::mcp::Sampled;
 use vis_llm_providers::canonical::{CanonicalRequest, Content, FinishReason, Message, Role, Route};
@@ -19,6 +20,9 @@ pub(in crate::host) struct Model {
     pub provider: Arc<dyn Provider>,
     pub route: Option<Route>,
     pub run: Run,
+    /// The thinking level of the turn.
+    pub reasoning_default: Value,
+    pub turn_features: Option<TurnFeatures>,
 }
 
 /// The parameters of `sampling/createMessage`.
@@ -125,10 +129,10 @@ impl Model {
                 stream: true,
                 ..CanonicalRequest::default()
             }),
-            reasoning_default: Value::Null,
+            reasoning_default: self.reasoning_default.clone(),
             standing_context: None,
             extra_body: None,
-            turn_features: None,
+            turn_features: self.turn_features.clone(),
             cache: None,
             history: None,
         };
@@ -244,6 +248,11 @@ mod tests {
                 turn_id: "t".into(),
                 run_id: "r".into(),
             },
+            reasoning_default: "deep".into(),
+            turn_features: Some(TurnFeatures {
+                provider_fallback: Some(false),
+                ..TurnFeatures::default()
+            }),
         };
         let answer = vis_gateway_core::testing::ready(model(&provider).answer(&request)).unwrap();
         assert_eq!(
@@ -263,6 +272,8 @@ mod tests {
             })
         );
         assert!(sent[0].request.tools.is_empty());
+        assert_eq!(sent[0].reasoning_default, "deep");
+        assert_eq!(sent[0].features().provider_fallback, Some(false));
         assert_eq!(shown(&"a".repeat(2001)).len(), 2004);
     }
 }

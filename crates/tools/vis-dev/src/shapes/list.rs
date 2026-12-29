@@ -576,6 +576,11 @@ pub(super) const SHAPES: &[Shape] = &[
     ),
     gateway(
         "turns",
+        "/$defs/turn_features/properties/reasoning_effort",
+        "ReasoningEffort",
+    ),
+    gateway(
+        "turns",
         "/$defs/turn_features/properties/thinking_display",
         "ThinkingDisplay",
     ),

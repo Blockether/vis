@@ -11658,6 +11658,18 @@
           "type": "boolean",
           "description": "Another provider or model can answer when the first one fails."
         },
+        "reasoning_effort": {
+          "enum": [
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "description": "The exact thinking level to aim for, before `reasoning_default`. A model without this level takes the nearest one that it has. A model without exact levels uses `reasoning_default`."
+        },
         "refusal_fallback": {
           "type": "boolean",
           "description": "The provider can answer a declined request with its fallback model."

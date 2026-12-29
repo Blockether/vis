@@ -309,7 +309,7 @@ async fn summarize(
         cache: None,
         history: None,
         standing_context: None,
-        turn_features: None,
+        turn_features: Some(request.features().aside()),
         ..request.clone()
     };
     let route = request.route.clone();

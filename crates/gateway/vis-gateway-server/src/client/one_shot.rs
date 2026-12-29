@@ -1088,6 +1088,64 @@ mod tests {
         }
     }
 
+    /// The gateway test `a_call_has_the_settings_that_its_session_shows` sends the same write.
+    #[test]
+    fn a_toggle_is_a_setting_of_the_session_during_the_run() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = Endpoint {
+            authority: listener.local_addr().unwrap().to_string(),
+            prefix: String::new(),
+            token: None,
+            local_pid: None,
+            lifecycle_min: None,
+            lease: None,
+        };
+        let row = json!({"type":"enum","choices":["quick","balanced","deep"],
+            "source":"default","value":"balanced"});
+        let page = json!({"items":{"reasoning_level":{"setting":row}}}).to_string();
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut piece = [0; 4096];
+                // The body of a write is one object, and a read has none.
+                while !request.ends_with(b"}") && !request.ends_with(b"\r\n\r\n")
+                    || request.starts_with(b"POST") && !request.ends_with(b"}")
+                {
+                    let count = stream.read(&mut piece).unwrap();
+                    assert!(count > 0, "the request ended early");
+                    request.extend_from_slice(&piece[..count]);
+                }
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json";
+                let (count, page) = (page.len(), &page);
+                write!(
+                    stream,
+                    "{head}\r\nContent-Length: {count}\r\nConnection: close\r\n\r\n{page}"
+                )
+                .unwrap();
+                requests.push(String::from_utf8(request).unwrap());
+            }
+            requests
+        });
+        let toggles = toggle_pairs(Some("reasoning_level=deep")).unwrap();
+        with_toggles(&endpoint, "one", &toggles, true, || Ok(Output::default())).unwrap();
+        let requests = server.join().unwrap();
+        let path = "/v1/settings?scope=session&target_id=one&ids=reasoning_level";
+        assert!(requests[0].starts_with(&format!("GET {path} ")));
+        let mut write = json!({"scope":"session","target_id":"one","id":"reasoning_level",
+            "action":"value","value":"deep"});
+        let body = |request: &str| -> Value {
+            assert!(request.starts_with("POST /v1/settings "));
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
+        };
+        assert_eq!(body(&requests[1]), write);
+        write["action"] = "inherit".into();
+        write.as_object_mut().unwrap().remove("value");
+        assert_eq!(body(&requests[2]), write);
+    }
+
     /// A long answer comes in thousands of pieces. A piece reads no earlier text again.
     #[test]
     fn a_long_answer_takes_the_memory_of_its_text() {

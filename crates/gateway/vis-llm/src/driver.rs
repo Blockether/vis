@@ -51,6 +51,7 @@ use vis_llm_providers::{
     limits::{RateWindow, rate_windows},
     ports::{BoxFuture, ClockPort, Headers, HttpPort, HttpRequest, TimerPort},
     presets::{ApiStyle, CodexTier, preset, prompt_cache_ttl},
+    reasoning::{self, Effort},
     router::{self, Accounts, Admission, Health, Listed, Pick, ProbeCache, ProbeKey, RoutePolicy},
     sse::{Event, Reader},
 };
@@ -1773,21 +1774,24 @@ impl ModelDriver {
         let mut style = style_for(&resolved);
         let mut request = call.request.as_ref().clone();
         request.model.clone_from(&model.name);
-        vis_llm_providers::reasoning::reserve_thinking(&mut request);
+        reasoning::reserve_thinking(&mut request);
         request.cache_account = resolved.account.clone().or(request.cache_account);
         let effort = request.reasoning_effort.take();
         let features = call.features();
+        let aim = features.reasoning_effort.map(Effort::Nearest);
+        let (level, effort) = reasoning::chosen(
+            (
+                call.reasoning_default.as_str(),
+                effort.as_deref().map(Effort::Exact).or(aim),
+            ),
+            (
+                def.reasoning_level.as_deref(),
+                def.reasoning_effort.as_deref(),
+            ),
+        );
         let facts_for = |style, resolved: &Resolved| {
-            let controls = vis_llm_providers::reasoning::controls(
-                id,
-                style,
-                model,
-                call.reasoning_default
-                    .as_str()
-                    .or(def.reasoning_level.as_deref()),
-                effort.as_deref().or(def.reasoning_effort.as_deref()),
-                features.thinking_display,
-            );
+            let display = features.thinking_display;
+            let controls = reasoning::controls(id, style, model, level, effort, display);
             let mut facts = def.facts(style, resolved);
             if !def.project
                 && style == ApiStyle::Messages

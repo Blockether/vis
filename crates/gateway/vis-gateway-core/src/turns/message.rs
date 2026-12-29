@@ -1,5 +1,5 @@
 //! What a person or a client sends into a session: a message, and an edit of a queued one.
-use crate::{ApiError, prompt::blank};
+use crate::{ApiError, prompt::blank, routes::settings::ResponseSettings};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use vis_contract::{
@@ -91,6 +91,46 @@ impl Submission {
                 ..TurnFeatures::default()
             }),
             ..Self::default()
+        }
+    }
+
+    /// Take what the message does not name from the settings of its session.
+    pub fn take_settings(&mut self, settings: ResponseSettings) {
+        let ResponseSettings {
+            reasoning_level,
+            features: saved,
+        } = settings;
+        let extra = self.extra_body.as_ref();
+        let names = |keys: &[&str]| {
+            extra.is_some_and(|extra| keys.iter().any(|key| extra.contains_key(*key)))
+        };
+        let has_tier = names(&["service_tier"]);
+        let has_thinking = !self.reasoning_default.is_null()
+            || names(&[
+                "output_config",
+                "reasoning",
+                "reasoning_effort",
+                "thinking",
+                "thinkingConfig",
+            ]);
+        let features = self.turn_features.get_or_insert_default();
+        // One thinking level replaces the other, so a message that names one gets neither.
+        if !has_thinking && features.reasoning_effort.is_none() {
+            self.reasoning_default = reasoning_level.map_or(Value::Null, Value::from);
+            features.reasoning_effort = saved.reasoning_effort;
+        }
+        if !has_tier && features.codex_fast_mode.is_none() {
+            features.codex_fast_mode = saved.codex_fast_mode;
+        }
+        for (value, saved) in [
+            (&mut features.refusal_fallback, saved.refusal_fallback),
+            (&mut features.provider_fallback, saved.provider_fallback),
+            (
+                &mut features.vision_fallback_describe,
+                saved.vision_fallback_describe,
+            ),
+        ] {
+            *value = value.or(saved);
         }
     }
 
