@@ -301,7 +301,7 @@ export function FilePanel({
       className="flex h-full min-h-0 min-w-0 flex-col bg-panel"
     >
       {/* A low bar: the file gets the room. */}
-      <div className="flex min-h-9 shrink-0 items-center icon-row shadow-[inset_0_1px_var(--color-edge-strong),inset_0_-1px_var(--color-edge-strong)] edge-end mouse:min-h-8">
+      <div className="flex min-h-9 shrink-0 items-center icon-row shadow-[inset_0_1px_var(--color-edge-strong),inset_0_-1px_var(--color-edge-strong)] edge-end mouse:min-h-6">
         {tabArrow(true)}
         <div className="relative min-w-0 flex-1 self-stretch">
           <div

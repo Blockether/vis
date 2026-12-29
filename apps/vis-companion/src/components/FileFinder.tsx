@@ -264,7 +264,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
     <>
       {showTools && (
         <SearchInput
-          className="search-band"
+          className="search-band mouse:h-6"
           aria-label="Find files"
           placeholder="Search files"
           value={query}

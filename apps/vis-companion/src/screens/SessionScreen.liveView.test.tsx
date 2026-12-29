@@ -178,6 +178,9 @@ it('toggles native review without a live app and switches to Files', async () =>
   fireEvent.click(toggle);
   const files = await screen.findByRole('tab', { name: 'Files' });
   expect(files.querySelector('svg.lucide-folder-open')).toHaveAttribute('aria-hidden', 'true');
+  for (const name of ['Files', 'Review']) {
+    expect(screen.getByRole('tab', { name }).closest('header')).toHaveClass('pane-header-height');
+  }
   expect(screen.getByRole('tab', { name: 'Review' }).querySelector('svg.lucide-git-pull-request')).toBeInTheDocument();
   expect(files).toHaveAttribute('aria-selected', 'true');
   expect(read).not.toHaveBeenCalled();
