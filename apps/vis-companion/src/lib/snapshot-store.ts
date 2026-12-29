@@ -30,7 +30,7 @@ const INDEX_KEY = 'vis.snapshots';
 const ITEM_PREFIX = `${INDEX_KEY}:`;
 // Raise it when a saved snapshot changes its shape. A cache of another shape stays
 // unread, and the first flush removes it.
-const SHAPE = 3;
+const SHAPE = 4;
 const EMPTY_INDEX = `{"shape":${SHAPE},"keys":[]}`;
 
 /**
