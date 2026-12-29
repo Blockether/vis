@@ -58,7 +58,7 @@ export function loadConnectionsSync(): GatewayConn[] {
   const raw = localGet(CONNS_KEY);
   if (!raw) return [];
   try {
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? orderedConnections(parsed as GatewayConn[]) : [];
   } catch {
     return [];
@@ -101,7 +101,7 @@ export async function loadConnections(): Promise<GatewayConn[]> {
   const raw = await getRaw(CONNS_KEY);
   if (!raw) return [];
   try {
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     const primaryUrl = await getRaw(PRIMARY_KEY);
     const primary = (parsed as GatewayConn[]).find((conn) => conn.url === primaryUrl);

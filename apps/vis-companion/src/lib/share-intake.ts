@@ -16,6 +16,7 @@
 
 import { Preferences } from '@capacitor/preferences';
 import { bridged } from './bridge';
+import { keyed, record, type Unchecked } from './unchecked';
 
 const PENDING_SHARE_KEY = 'vis.pendingShare';
 
@@ -231,11 +232,11 @@ let hydration: Promise<SharedPayload | null> | null = null;
 function parseStored(raw: string | null): SharedPayload | null {
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const parsed = record<SharedPayload>(JSON.parse(raw));
+    if (!parsed) return null;
     const share = normalizeShare(parsed as SharedPayload);
     if (!hasSharedContent(share)) return null;
-    const at = (parsed as SharedPayload).at;
+    const { at } = parsed;
     if (typeof at === 'number' && Date.now() - at > MAX_AGE_MS) return null;
     return { ...share, at: typeof at === 'number' ? at : Date.now() };
   } catch {
@@ -243,19 +244,22 @@ function parseStored(raw: string | null): SharedPayload | null {
   }
 }
 
+function claimedShare(raw: Unchecked<ClaimedShare>): ClaimedShare | null {
+  const { gateway, sid } = record<ShareDestination>(raw.destination) ?? {};
+  if (typeof gateway !== 'string' || typeof sid !== 'string') return null;
+  const share = parseStored(JSON.stringify(raw.share ?? null));
+  return share && { destination: { gateway, sid }, share };
+}
+
 function restoreShares(raw: string | null): SharedPayload | null {
   if (!raw) return null;
   try {
-    const stored = JSON.parse(raw);
+    const stored = record<{ pending: SharedPayload; claimed: ClaimedShare[] }>(JSON.parse(raw));
     if (!Array.isArray(stored?.claimed)) return parseStored(raw);
-    for (const entry of stored.claimed) {
-      const target = entry?.destination;
-      if (typeof target?.gateway !== 'string' || typeof target?.sid !== 'string') continue;
-      const share = parseStored(JSON.stringify(entry.share ?? null));
-      if (!share) continue;
-      const key = destinationKey(target);
+    for (const { destination, share } of keyed(stored.claimed, claimedShare)) {
+      const key = destinationKey(destination);
       const live = claimed.get(key);
-      claimed.set(key, { destination: target, share: live ? mergeShares(share, live.share) : share });
+      claimed.set(key, { destination, share: live ? mergeShares(share, live.share) : share });
     }
     return parseStored(JSON.stringify(stored.pending ?? null));
   } catch {

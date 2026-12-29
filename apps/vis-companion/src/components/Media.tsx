@@ -25,7 +25,7 @@ import {
 } from '../lib/media-frame';
 import { itemStarts, useDragScroll } from '../lib/drag-scroll';
 import { ImageGallery } from '../lib/gallery';
-import type { TranscriptionSegment, TurnAttachment } from '@/lib/wire.generated';
+import type { TranscriptionSegment, TranscriptionStatus } from '@/lib/wire.generated';
 import { ArrowOutIcon, ChevronIcon, DownloadIcon, PauseIcon, PlayIcon, ShareIcon } from './icons';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
@@ -207,7 +207,6 @@ export function MediaShareButton({
  * A memo that nothing could read and a memo that nobody spoke into are two facts, and
  * the reader is owed which one it is. The gateway sends no status until it has read one.
  */
-type TranscriptionStatus = NonNullable<TurnAttachment['transcription_status']>;
 const TRANSCRIPTION_STATUS_LABEL: Record<TranscriptionStatus, string> = {
   unavailable: 'NO TRANSCRIPTION',
   silent: 'NO SPEECH',

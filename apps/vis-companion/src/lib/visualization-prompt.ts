@@ -2,6 +2,7 @@ import type { AnnotationSource } from './paste';
 import type { VisualPick } from './visualization-selection';
 import { createContext } from 'react';
 import type { GatewayClient } from './gateway';
+import { record } from './unchecked';
 import type { VisualControls, VisualEdit, VisualField } from './visualization-settings';
 
 export const VisualizationPrompt = createContext<((text: string, label: string, source?: AnnotationSource) => void) | null>(null);
@@ -102,7 +103,7 @@ function decode(saved: unknown) {
 
 function readCache(key: string) {
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
+    const saved = record<{ edits: SavedEdit[]; pending: boolean }>(JSON.parse(localStorage.getItem(key) ?? 'null'));
     return { changes: decode(saved?.edits), dirty: saved?.pending === true };
   } catch {
     return { changes: new Map<string, SavedEdit>(), dirty: false };

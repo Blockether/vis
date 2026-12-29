@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import limits from '../../../../contract/fixtures/space-agent-limits.json';
-import { SpaceAgent, type SpaceAgentAsk, type SpaceAgentProps } from './SpaceAgent';
+import { SpaceAgent, type SpaceAgentProps } from './SpaceAgent';
+import type { SpaceAgentAsk } from '../lib/wire.generated';
 
 const context = { scope: 'revision-a', space: 'space-a', agent: 'opaque-target', audience: [{ id: 'a', label: 'Owner role' }, { id: 'b', label: 'Member role' }] };
 const file = { scope: context.scope, message: Number.MAX_SAFE_INTEGER, label: 'Reviewed attachment' };

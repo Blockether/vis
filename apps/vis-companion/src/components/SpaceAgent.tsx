@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react';
 import { isSpaceAgentQuestion, type SpaceAgentFileReader } from '../lib/space-agent';
-import type { SpaceAgentEntry, SpaceAgentFile } from '../lib/wire.generated';
+import type { SpaceAgentAsk, SpaceAgentEntry, SpaceAgentFile } from '../lib/wire.generated';
 import { AttachmentFileActions } from './AttachmentFileActions';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
@@ -14,14 +14,6 @@ export interface SpaceAgentScope {
   space: string;
   agent: string;
   audience: readonly AudienceMember[];
-}
-
-export interface SpaceAgentAsk {
-  scope: string;
-  space: string;
-  agent: string;
-  question: string;
-  message?: number;
 }
 
 export type SpaceAgentHistoryEntry = SpaceAgentEntry & { kind: 'agent' };
