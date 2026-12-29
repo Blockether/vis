@@ -1,9 +1,8 @@
 //! Generate text with an installed local model.
 
-use super::gateway::request;
+use super::gateway::{get, post};
 use crate::{CallContext, Error, Result, base64};
 use serde::Serialize;
-use serde_json::Value;
 use vis_contract::generation::GenerationModels;
 pub use vis_contract::generation::{
     Generation, GenerationBackend, GenerationBackendId, GenerationModel,
@@ -82,7 +81,7 @@ impl Generate {
         self
     }
 
-    fn body(self) -> Result<Value> {
+    fn body(self) -> Result<Self> {
         if !(1..=64).contains(&self.model.len())
             || !self
                 .model
@@ -98,27 +97,18 @@ impl Generate {
         {
             return Err(Error::BadArguments);
         }
-        serde_json::to_value(self).map_err(|_| Error::BadArguments)
+        Ok(self)
     }
 }
 
 impl CallContext {
     /// Generate text from a prompt and optional media on the local gateway.
     pub async fn generate(&self, input: Generate) -> Result<Generation> {
-        let reply = request(
-            self,
-            "POST",
-            "/v1/generate".into(),
-            None,
-            Some(input.body()?),
-        )
-        .await?;
-        serde_json::from_value(reply).map_err(|_| Error::InvalidResult)
+        post(self, "/v1/generate", Some(input.body()?)).await
     }
 
     async fn generation_catalog(&self) -> Result<GenerationModels> {
-        let reply = request(self, "GET", "/v1/generate/models".into(), None, None).await?;
-        serde_json::from_value(reply).map_err(|_| Error::InvalidResult)
+        get(self, "/v1/generate/models", None).await
     }
 
     /// List installed models, including those whose backend is unavailable.

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
+pub use vis_contract::activity::{Content, Section, TextFormat, Verdict};
 
 use crate::{CallContext, Result};
 
@@ -7,9 +8,9 @@ use crate::{CallContext, Result};
 pub struct Activity<'a> {
     pub headline: &'a str,
     pub summary: &'a str,
-    pub content: &'a [Value],
+    pub content: &'a [Content],
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub summary_format: Option<&'a str>,
+    pub summary_format: Option<TextFormat>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trail: Option<&'a [&'a str]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -17,11 +18,11 @@ pub struct Activity<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aside: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sections: Option<&'a [Map<String, Value>]>,
+    pub sections: Option<&'a [Section]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handle_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub verdict: Option<&'a str>,
+    pub verdict: Option<Verdict>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]

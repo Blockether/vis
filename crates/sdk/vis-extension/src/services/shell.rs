@@ -3,9 +3,9 @@
 //! The gateway starts and supervises each command. Await a command to start it:
 //! it waits up to ten seconds, then gives a task that keeps running.
 
-use super::gateway::request;
-use crate::{CallContext, Error, Result, encode_result};
-use serde::Deserialize;
+use super::gateway::{get, post};
+use crate::{CallContext, Error, Result};
+use serde::{Deserialize, de::IgnoredAny};
 use std::{
     future::{Future, IntoFuture, poll_fn},
     pin::Pin,
@@ -142,9 +142,7 @@ impl<'a> Shell<'a> {
         }
         let caller: Caller = self.cx.host_call("caller", ()).await?;
         let route = format!("/v1/sessions/{}/shell", segment(&caller.session_id)?);
-        let body = serde_json::to_value(&self.start).map_err(|_| Error::BadArguments)?;
-        let started = request(self.cx, "POST", route.clone(), None, Some(body)).await?;
-        let started: Started = serde_json::from_value(started).map_err(|_| Error::InvalidResult)?;
+        let started: Started = post(self.cx, &route, Some(&self.start)).await?;
         let route = format!("{route}/{}", segment(&started.id)?);
         let mut task = ShellTask {
             cx: self.cx,
@@ -291,8 +289,7 @@ impl ShellTask<'_> {
         while size.is_none_or(|size| offset < size) {
             let stream = stream.wire();
             let query = format!("stream={stream}&offset={offset}&limit={TEXT_PART}");
-            let part = request(self.cx, "GET", route.clone(), Some(query), None).await?;
-            let part: ShellText = serde_json::from_value(part).map_err(|_| Error::InvalidResult)?;
+            let part: ShellText = get(self.cx, &route, Some(&query)).await?;
             text.push_str(&part.text);
             if part.next <= offset {
                 break;
@@ -311,33 +308,27 @@ impl ShellTask<'_> {
 
     /// Stop the command.
     pub async fn cancel(&mut self) -> Result<()> {
-        request(self.cx, "POST", format!("{}/stop", self.route), None, None).await?;
+        let route = format!("{}/stop", self.route);
+        post::<IgnoredAny>(self.cx, &route, None::<()>).await?;
         self.refresh(Duration::ZERO).await
     }
 
     /// Write text to stdin exactly as given, with no newline. `eof` closes stdin.
     pub async fn send(&self, text: impl Into<String>, eof: bool) -> Result<()> {
-        let body = encode_result(ShellInput {
+        let input = ShellInput {
             text: text.into(),
             is_enter: false,
             is_last: eof,
-        })?;
-        request(
-            self.cx,
-            "POST",
-            format!("{}/input", self.route),
-            None,
-            Some(body),
-        )
-        .await
-        .map(drop)
+        };
+        let route = format!("{}/input", self.route);
+        post::<IgnoredAny>(self.cx, &route, Some(input)).await?;
+        Ok(())
     }
 
     async fn refresh(&mut self, wait: Duration) -> Result<()> {
         let millis = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
-        let query = Some(format!("wait_ms={millis}"));
-        let state = request(self.cx, "GET", self.route.clone(), query, None).await?;
-        self.state = serde_json::from_value(state).map_err(|_| Error::InvalidResult)?;
+        let query = format!("wait_ms={millis}");
+        self.state = get(self.cx, &self.route, Some(&query)).await?;
         Ok(())
     }
 }

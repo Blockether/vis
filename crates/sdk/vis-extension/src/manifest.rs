@@ -1,8 +1,8 @@
 //! Generate a declaration on the developer's machine, never at install time.
 
 use schemars::{JsonSchema, generate::SchemaSettings};
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize, de::IgnoredAny};
+use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
@@ -11,6 +11,7 @@ use std::{
 };
 
 use crate::{Error, Extension, Result};
+use vis_contract::foreign;
 
 /// The argument schema used by manifest generation. Derive `ExtensionArgs` on a
 /// named struct; nested field types implement `schemars::JsonSchema`.
@@ -35,32 +36,31 @@ fn settings() -> SchemaSettings {
 
 #[doc(hidden)]
 pub fn tool_declaration<A: ExtensionArgs, T: JsonSchema>(id: &str, doc: &str) -> Result<Value> {
-    let mut arguments = A::schema();
-    arguments.sort_all_objects();
     let mut result = SchemaSettings::draft2020_12()
+        .with(|settings| settings.meta_schema = None)
         .for_serialize()
         .into_generator()
-        .into_root_schema_for::<T>()
-        .to_value();
-    if let Some(fields) = result.as_object_mut() {
-        fields.remove("$schema");
-        fields.remove("title");
-    }
-    let fields = arguments.get("properties").and_then(Value::as_object);
-    if fields.is_none() && arguments.get("type").and_then(Value::as_str) != Some("object") {
+        .into_root_schema_for::<T>();
+    result.remove("title");
+    let arguments = Arguments::deserialize(A::schema())
+        .map_err(|error| Error::Declaration(format!("Check the arguments of {id}: {error}")))?;
+    let is_object = arguments.kind == Some(JsonTypes::One(JsonType::Object));
+    if arguments.properties.is_none() && !is_object {
         return Err(Error::Declaration(format!(
             "Use object arguments for {id}."
         )));
     }
-    let mut parameters = Vec::new();
-    for (name, field) in fields.into_iter().flatten() {
-        parameters.push(parameter(name, field, arguments.get("required"))?);
-    }
+    let required = &arguments.required;
+    let fields = arguments.properties.unwrap_or_default().into_iter();
+    let parameters = fields.map(|(name, field)| {
+        let is_required = required.contains(&name);
+        parameter(name, field, is_required)
+    });
     crate::encode_result(ToolRow {
         id,
         doc,
-        parameters,
-        result,
+        parameters: parameters.collect::<Result<_>>()?,
+        result: result.to_value(),
     })
 }
 
@@ -69,179 +69,245 @@ pub fn tool_declaration<A: ExtensionArgs, T: JsonSchema>(id: &str, doc: &str) ->
 struct ToolRow<'a> {
     id: &'a str,
     doc: &'a str,
-    parameters: Vec<Parameter<'a>>,
+    parameters: Vec<Parameter>,
     result: Value,
 }
 
 /// An argument of a tool. The last three come from its JSON Schema as they are.
 #[derive(Serialize)]
-struct Parameter<'a> {
-    name: &'a str,
+struct Parameter {
+    name: String,
     required: bool,
     #[serde(rename = "type")]
-    kind: JsonTypes<'a>,
+    kind: JsonTypes,
     #[serde(skip_serializing_if = "Option::is_none")]
-    doc: Option<&'a Value>,
+    doc: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    aliases: Option<&'a Value>,
+    aliases: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    default: Option<&'a Value>,
+    default: Option<Value>,
+}
+
+/// The types of JSON Schema, in the order of a declaration.
+#[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum JsonType {
+    Array,
+    Boolean,
+    Integer,
+    Null,
+    Number,
+    Object,
+    String,
+}
+
+impl JsonType {
+    const ALL: [Self; 7] = [
+        Self::Array,
+        Self::Boolean,
+        Self::Integer,
+        Self::Null,
+        Self::Number,
+        Self::Object,
+        Self::String,
+    ];
 }
 
 /// One JSON type, or a list of them.
-#[derive(Serialize)]
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
-enum JsonTypes<'a> {
-    One(&'a str),
-    Many(BTreeSet<&'a str>),
+enum JsonTypes {
+    One(JsonType),
+    Many(BTreeSet<JsonType>),
 }
 
-fn parameter<'a>(
-    name: &'a str,
-    field: &'a Value,
-    required: Option<&Value>,
-) -> Result<Parameter<'a>> {
-    if let Some(problem) = vis_contract::naming::duration_parameter(name) {
+/// The JSON Schema of all arguments of a tool.
+#[derive(Deserialize)]
+struct Arguments {
+    #[serde(rename = "type")]
+    kind: Option<JsonTypes>,
+    properties: Option<BTreeMap<String, Schema>>,
+    #[serde(default)]
+    required: BTreeSet<String>,
+}
+
+/// The JSON Schema of one argument. `true` allows each value.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Schema {
+    Always(bool),
+    Fields(Box<Field>),
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Field {
+    #[serde(rename = "type")]
+    kind: Option<JsonTypes>,
+    any_of: Option<Vec<Schema>>,
+    one_of: Option<Vec<Schema>>,
+    description: Option<String>,
+    #[serde(rename = "x-vis-aliases")]
+    aliases: Option<Vec<String>>,
+    /// The default can be null.
+    #[serde(deserialize_with = "foreign::given")]
+    default: Option<Value>,
+    /// The words that restrict the values in another way.
+    #[serde(flatten)]
+    rest: Map<String, Value>,
+}
+
+impl Schema {
+    fn types(&self, types: &mut BTreeSet<JsonType>) {
+        let field = match self {
+            Self::Always(true) => return types.extend(JsonType::ALL),
+            Self::Always(false) => return,
+            Self::Fields(field) => field,
+        };
+        match (&field.kind, field.any_of.as_ref().or(field.one_of.as_ref())) {
+            (Some(JsonTypes::One(kind)), _) => types.extend([*kind]),
+            (Some(JsonTypes::Many(kinds)), _) => types.extend(kinds),
+            (None, Some(choices)) => choices.iter().for_each(|choice| choice.types(types)),
+            (None, None) if field.rest.is_empty() => types.extend(JsonType::ALL),
+            (None, None) => {}
+        }
+    }
+}
+
+fn parameter(name: String, schema: Schema, required: bool) -> Result<Parameter> {
+    if let Some(problem) = vis_contract::naming::duration_parameter(&name) {
         return Err(Error::Declaration(problem));
     }
     let mut types = BTreeSet::new();
-    json_types(field, &mut types);
-    if types.is_empty() {
-        return Err(Error::Declaration(format!(
-            "Cannot lower parameter {name} to JSON types."
-        )));
-    }
+    schema.types(&mut types);
     let kind = match types.first() {
-        Some(kind) if types.len() == 1 => JsonTypes::One(kind),
-        _ => JsonTypes::Many(types),
+        None => {
+            return Err(Error::Declaration(format!(
+                "Cannot lower parameter {name} to JSON types."
+            )));
+        }
+        Some(kind) if types.len() == 1 => JsonTypes::One(*kind),
+        Some(_) => JsonTypes::Many(types),
     };
-    let required = required
-        .and_then(Value::as_array)
-        .is_some_and(|rows| rows.iter().any(|row| row == name));
+    let field = match schema {
+        Schema::Always(_) => Box::default(),
+        Schema::Fields(field) => field,
+    };
     Ok(Parameter {
         name,
         required,
         kind,
-        doc: field.get("description"),
-        aliases: field.get("x-vis-aliases"),
-        default: field.get("default").filter(|_| !required),
+        doc: field.description,
+        aliases: field.aliases,
+        default: field.default.filter(|_| !required),
     })
 }
 
-fn json_types<'a>(field: &'a Value, types: &mut BTreeSet<&'a str>) {
-    if let Some(kind) = field.get("type").and_then(Value::as_str) {
-        types.insert(kind);
-    } else if let Some(kinds) = field.get("type").and_then(Value::as_array) {
-        types.extend(kinds.iter().filter_map(Value::as_str));
-    } else if let Some(choices) = field
-        .get("anyOf")
-        .and_then(Value::as_array)
-        .or_else(|| field.get("oneOf").and_then(Value::as_array))
-    {
-        for choice in choices {
-            json_types(choice, types);
-        }
-    } else if field == true
-        || field.as_object().is_some_and(|row| {
-            row.keys()
-                .all(|key| matches!(key.as_str(), "description" | "default" | "x-vis-aliases"))
-        })
-    {
-        types.extend([
-            "null", "boolean", "integer", "number", "string", "array", "object",
-        ]);
-    }
+/// The metadata of a package, as its author gives it. `others` has the keys without a use here.
+#[derive(Deserialize)]
+struct Metadata {
+    tools: Option<IgnoredAny>,
+    groups: Option<IgnoredAny>,
+    prompt: Option<String>,
+    context: Option<ContextRow>,
+    #[serde(rename = "$defs", default)]
+    definitions: Map<String, Value>,
+    #[serde(flatten)]
+    others: Map<String, Value>,
 }
 
-/// What the SDK adds to the metadata of a package.
+/// The manifest of a package: its metadata and what the SDK adds.
 #[derive(Serialize)]
-struct Supplied<'a> {
-    tools: Vec<Value>,
+struct Manifest {
+    tools: Vec<DeclaredTool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     groups: Vec<GroupRow>,
-    #[serde(rename = "$defs", skip_serializing_if = "serde_json::Map::is_empty")]
-    definitions: serde_json::Map<String, Value>,
+    #[serde(rename = "$defs", skip_serializing_if = "Map::is_empty")]
+    definitions: Map<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    prompt: Option<&'a str>,
+    prompt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     context: Option<ContextRow>,
+    #[serde(flatten)]
+    others: Map<String, Value>,
+}
+
+/// A tool as [`crate::Tool::declaration`] gives it. Only its result changes here.
+#[derive(Deserialize, Serialize)]
+struct DeclaredTool {
+    result: Value,
+    #[serde(flatten)]
+    others: Map<String, Value>,
 }
 
 #[derive(Serialize)]
 struct GroupRow {
     namespace: &'static str,
-    methods: Vec<Value>,
+    methods: Vec<DeclaredTool>,
 }
 
 /// The callback that answers the context of a turn.
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct ContextRow {
-    handler: &'static str,
+    handler: String,
 }
 
 /// Merge tool rows, the prompt and the context callback into caller-supplied
 /// package metadata. Implementation selection belongs to the package contract.
-pub fn declaration(extension: &Extension, mut metadata: Value) -> Result<Value> {
+pub fn declaration(extension: &Extension, metadata: Value) -> Result<Value> {
     extension.validate()?;
-    let Some(map) = metadata.as_object_mut() else {
-        return Err(Error::Declaration(
-            "Manifest metadata must be an object.".into(),
-        ));
-    };
-    if map.contains_key("tools")
-        || map.contains_key("groups")
-        || (extension.prompt.is_some() && map.contains_key("prompt"))
-        || (extension.context.is_some() && map.contains_key("context"))
+    let metadata = Metadata::deserialize(metadata)
+        .map_err(|error| Error::Declaration(format!("Check the manifest metadata: {error}")))?;
+    if metadata.tools.is_some()
+        || metadata.groups.is_some()
+        || (extension.prompt.is_some() && metadata.prompt.is_some())
+        || (extension.context.is_some() && metadata.context.is_some())
     {
         return Err(Error::Declaration(
             "The SDK supplies tools, the prompt and the context callback.".into(),
         ));
     }
-    let mut definitions = match map.remove("$defs") {
-        Some(Value::Object(definitions)) => definitions,
-        None => serde_json::Map::new(),
-        _ => return Err(Error::Declaration("Use a $defs object.".into())),
-    };
+    let mut definitions = metadata.definitions;
     let (tools, groups) = tool_rows(extension, &mut definitions)?;
     if definitions.len() > 128 {
         return Err(Error::Declaration(
             "Use no more than 128 result definitions.".into(),
         ));
     }
-    if extension.prompt.is_none() && !map.contains_key("prompt") && !extension.tools.is_empty() {
+    let prompt = extension.prompt.clone().or(metadata.prompt);
+    if prompt.is_none() && !extension.tools.is_empty() {
         return Err(Error::Declaration(
             "An extension with tools needs a prompt.".into(),
         ));
     }
-    let supplied = Supplied {
+    let context = extension.context.is_some().then(|| ContextRow {
+        handler: "context".into(),
+    });
+    let mut manifest = crate::encode_result(Manifest {
         tools,
         groups,
         definitions,
-        prompt: extension.prompt.as_deref(),
-        context: extension
-            .context
-            .is_some()
-            .then_some(ContextRow { handler: "context" }),
-    };
-    if let Value::Object(supplied) = crate::encode_result(supplied)? {
-        map.extend(supplied);
-    }
-    metadata.sort_all_objects();
-    Ok(metadata)
+        prompt,
+        context: context.or(metadata.context),
+        others: metadata.others,
+    })?;
+    manifest.sort_all_objects();
+    Ok(manifest)
 }
 
 /// The tools without and with a namespace. The definitions of their results move to the package.
 fn tool_rows(
     extension: &Extension,
-    definitions: &mut serde_json::Map<String, Value>,
-) -> Result<(Vec<Value>, Vec<GroupRow>)> {
+    definitions: &mut Map<String, Value>,
+) -> Result<(Vec<DeclaredTool>, Vec<GroupRow>)> {
     let mut tools = Vec::new();
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for (index, tool) in extension.tools.values().enumerate() {
-        let mut row = tool.declaration()?;
-        if let Some(result) = row.get_mut("result") {
-            collect_definitions(index, result, definitions)?;
-        }
+        let mut row = DeclaredTool::deserialize(tool.declaration()?).map_err(|error| {
+            Error::Declaration(format!("Check the tool {}: {error}", tool.id()))
+        })?;
+        row.result = collect_definitions(index, row.result, definitions)?;
         if let Some(namespace) = tool.namespace() {
             groups.entry(namespace).or_default().push(row);
         } else {
@@ -255,20 +321,30 @@ fn tool_rows(
     Ok((tools, groups))
 }
 
+/// The JSON Schema of a result, apart from its own definitions.
+#[derive(Deserialize)]
+struct ResultSchema {
+    #[serde(rename = "$defs", default)]
+    definitions: BTreeMap<String, Value>,
+    #[serde(flatten)]
+    schema: Map<String, Value>,
+}
+
 // A result is embedded in an extension document, so its local definitions become
 // package definitions. Use short per-tool keys to avoid name collisions.
 fn collect_definitions(
     index: usize,
-    result: &mut Value,
-    definitions: &mut serde_json::Map<String, Value>,
-) -> Result<()> {
-    // Give each result type the same key with or without serde_json/preserve_order.
-    result.sort_all_objects();
-    let Some(Value::Object(local)) = result.as_object_mut().and_then(|row| row.remove("$defs"))
-    else {
-        return Ok(());
-    };
-    let names: BTreeMap<_, _> = local
+    result: Value,
+    definitions: &mut Map<String, Value>,
+) -> Result<Value> {
+    // `true` allows each result.
+    if !result.is_object() {
+        return Ok(result);
+    }
+    let result = ResultSchema::deserialize(result)
+        .map_err(|error| Error::Declaration(format!("Check a result schema: {error}")))?;
+    let names: BTreeMap<_, _> = result
+        .definitions
         .keys()
         .enumerate()
         .map(|(item, key)| {
@@ -276,22 +352,21 @@ fn collect_definitions(
             (pointer, format!("sdk_{index}_{item}"))
         })
         .collect();
-    relocate_refs(result, &names);
-    for (key, mut schema) in local {
+    for (item, mut schema) in result.definitions.into_values().enumerate() {
         relocate_refs(&mut schema, &names);
-        let pointer = key.replace('~', "~0").replace('/', "~1");
-        let name = names
-            .get(&pointer)
-            .ok_or_else(|| Error::Declaration("Missing result definition name.".into()))?;
-        if definitions.insert(name.clone(), schema).is_some() {
+        let name = format!("sdk_{index}_{item}");
+        if definitions.insert(name, schema).is_some() {
             return Err(Error::Declaration(
                 "Result definition name collides with SDK output.".into(),
             ));
         }
     }
-    Ok(())
+    let mut schema = Value::Object(result.schema);
+    relocate_refs(&mut schema, &names);
+    Ok(schema)
 }
 
+// A schema can hold a reference at any depth, so this walks the JSON itself.
 fn relocate_refs(value: &mut Value, names: &BTreeMap<String, String>) {
     match value {
         Value::Object(row) => {

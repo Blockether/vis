@@ -6,8 +6,7 @@
 
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize, Serializer};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize, Serializer, de::DeserializeOwned};
 
 use crate::{CallContext, Error, Result, base64};
 
@@ -332,14 +331,12 @@ pub struct Speech<'a> {
 impl Speech<'_> {
     /// The voices of one engine, or of the selected engine.
     pub async fn voices(&self, engine: Option<&str>) -> Result<Vec<Voice>> {
-        let value = self.call("voices", Voices { engine }).await?;
-        serde_json::from_value(value).map_err(|_| Error::InvalidResult)
+        self.call(Operation::Voices, Voices { engine }).await
     }
 
     /// Speak text.
     pub async fn speak(&self, speak: Speak) -> Result<Audio> {
-        let value = self.call("speak", speak).await?;
-        let spoken: Spoken = serde_json::from_value(value).map_err(|_| Error::InvalidResult)?;
+        let spoken: Spoken = self.call(Operation::Speak, speak).await?;
         base64::decode(&spoken.base64)
             .map(|bytes| Audio { bytes })
             .ok_or(Error::InvalidResult)
@@ -347,32 +344,40 @@ impl Speech<'_> {
 
     /// Transcribe WAV audio.
     pub async fn transcribe(&self, transcribe: Transcribe) -> Result<Transcription> {
-        let value = self.call("transcribe", transcribe).await?;
-        serde_json::from_value(value).map_err(|_| Error::InvalidResult)
+        self.call(Operation::Transcribe, transcribe).await
     }
 
     /// Clone a voice from a recording.
     pub async fn add_voice(&self, voice: AddVoice) -> Result<Voice> {
-        let value = self.call("add-voice", voice).await?;
-        serde_json::from_value(value).map_err(|_| Error::InvalidResult)
+        self.call(Operation::AddVoice, voice).await
     }
 
     /// Change a cloned voice.
     pub async fn update_voice(&self, voice: UpdateVoice) -> Result<Voice> {
-        let value = self.call("update-voice", voice).await?;
-        serde_json::from_value(value).map_err(|_| Error::InvalidResult)
+        self.call(Operation::UpdateVoice, voice).await
     }
 
     /// Delete a cloned voice. False means that the engine had no such voice.
     pub async fn remove_voice(&self, voice_id: &str, engine: Option<&str>) -> Result<bool> {
         let voice = RemoveVoice { engine, voice_id };
-        let value = self.call("remove-voice", voice).await?;
-        value.as_bool().ok_or(Error::InvalidResult)
+        self.call(Operation::RemoveVoice, voice).await
     }
 
-    async fn call(&self, op: &str, options: impl Serialize) -> Result<Value> {
-        self.cx.host_call("speech", json!((op, options))).await
+    async fn call<T: DeserializeOwned>(&self, op: Operation, options: impl Serialize) -> Result<T> {
+        self.cx.host_call("speech", (op, options)).await
     }
+}
+
+/// The first argument of the host service `speech`.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Operation {
+    Voices,
+    Speak,
+    Transcribe,
+    AddVoice,
+    UpdateVoice,
+    RemoveVoice,
 }
 
 /// Wire a time limit as seconds.
@@ -395,7 +400,7 @@ mod tests {
 
     /// The wire text of the options.
     fn sent(options: impl Serialize) -> String {
-        json!(options).to_string()
+        serde_json::to_string(&options).unwrap()
     }
 
     #[test]

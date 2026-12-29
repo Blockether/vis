@@ -174,8 +174,14 @@ struct Reply {
     _id: IgnoredAny,
     #[serde(rename = "value", deserialize_with = "is_there")]
     has_value: bool,
-    #[serde(deserialize_with = "foreign::given")]
-    error: Option<Value>,
+    #[serde(rename = "error", deserialize_with = "is_there")]
+    has_error: bool,
+}
+
+/// The fault of a reply that has one.
+#[derive(Deserialize)]
+struct Refused {
+    error: Fault,
 }
 
 /// The value of a reply that has one.
@@ -188,12 +194,14 @@ pub(crate) struct Answer<T> {
 pub(crate) fn reply(line: &str) -> Result<Option<Fault>> {
     const INVALID: Error = Error::Protocol("Invalid reply envelope.");
     let reply: Reply = serde_json::from_str(line).map_err(|_| INVALID)?;
-    let error = match reply.error {
-        None if reply.has_value => return Ok(None),
-        Some(error) if !reply.has_value => error,
-        _ => return Err(INVALID),
-    };
-    let fault = Fault::deserialize(error).map_err(|_| Error::Protocol("Invalid host fault."))?;
+    if reply.has_value == reply.has_error {
+        return Err(INVALID);
+    }
+    if reply.has_value {
+        return Ok(None);
+    }
+    let Refused { error: fault } =
+        serde_json::from_str(line).map_err(|_| Error::Protocol("Invalid host fault."))?;
     let is_valid = valid_name(&fault.code)
         && !fault.message.trim().is_empty()
         && fault.message.chars().count() <= MESSAGE_CHARS;
