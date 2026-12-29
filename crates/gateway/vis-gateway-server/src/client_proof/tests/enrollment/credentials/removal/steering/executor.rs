@@ -242,6 +242,7 @@ pub(super) async fn exercise<'a>(
     store
         .session_set_model_pref(base.session, Some("local"), Some("local"), None)
         .unwrap();
+    let runtime = store.session_get(base.session).unwrap().unwrap().runtime_id;
     let gateway = Arc::new(Gateway::with_services(
         vis_gateway_core::Config::default(),
         vis_gateway_core::Ports {
@@ -366,7 +367,7 @@ pub(super) async fn exercise<'a>(
             origin,
             epoch: std::num::NonZeroU64::new(generation.get()).unwrap(),
             model: Model {
-                runtime: "python",
+                runtime: &runtime,
                 provider_id: "local",
                 account: None,
                 accepts: &|_| false,
@@ -830,7 +831,7 @@ pub(super) async fn exercise<'a>(
                 }
         };
         let model = || Model {
-            runtime: "python",
+            runtime: &runtime,
             provider_id: "local",
             account: None,
             accepts: &accepts,
