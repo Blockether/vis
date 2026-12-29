@@ -14,7 +14,8 @@ const palettes = [
 ].map(({ value, label }) => ({
   value,
   label,
-  content: <span className="type-appearance">{label}</span>,
+  content: <span className="type-appearance emphasis-strong">{label}</span>,
+  menuContent: <span className="type-appearance">{label}</span>,
 }));
 
 export function GeneralRow({ label, hint, status, children }: { status?: SaveStatus; label: string; hint?: string; children: ReactNode }) {
