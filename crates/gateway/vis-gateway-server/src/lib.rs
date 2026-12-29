@@ -754,7 +754,10 @@ fn serve(
     let rt = gateway_runtime()?;
     #[cfg(windows)]
     shell_profile::begin(&rt);
-    rt.block_on(server::serve(options))
+    let result = rt.block_on(server::serve(options));
+    // Also after an error: `rt` waits for each thread that waits for the shell.
+    vis_contract::env::login::give_up();
+    result
 }
 
 /// One runtime with a worker thread per processor. A connection, a turn or a background

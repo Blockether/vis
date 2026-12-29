@@ -68,6 +68,13 @@ pub fn begin() -> Option<Pending> {
     GATE.set(Gate::default()).ok().map(|()| Pending(()))
 }
 
+/// Let the readers go on without the shell: this process ends.
+pub fn give_up() {
+    if let Some(gate) = gate() {
+        gate.open();
+    }
+}
+
 fn gate() -> Option<&'static Gate> {
     GATE.get()
         .filter(|gate| !gate.is_open.load(Ordering::Acquire))

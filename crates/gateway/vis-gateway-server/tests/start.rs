@@ -683,8 +683,27 @@ fn the_port_opens_before_the_login_shell_answers() {
     }
     let both = ["the first message", "the second message"];
     read(port, &both, Value::Null);
+
+    // The list of the programs waits for the shell. The end of the gateway does not, and it
+    // starts no message: both still wait after the next start.
+    let mut programs = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    for path in ["/healthz", &format!("{session}/fs/openers")] {
+        let request =
+            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 26\r\n\r\n");
+        programs.write_all(request.as_bytes()).unwrap();
+    }
+    let mut programs = BufReader::new(programs);
+    let mut health = String::new();
+    programs.read_line(&mut health).unwrap();
+    assert!(health.starts_with("HTTP/1.1 200 "), "{health}");
+    let asked = Instant::now();
     signal(test.daemon.as_ref().unwrap(), "-TERM");
     test.wait_end();
+    let took = asked.elapsed();
+    assert!(took < Duration::from_secs(5), "the exit took {took:?}");
+    let mut openers = String::new();
+    programs.read_to_string(&mut openers).unwrap();
+    assert!(openers.contains("HTTP/1.1 200 "), "{openers}");
     // The shell of a gateway that ended goes on alone. Let it end too.
     answer(&pipes[0]);
 

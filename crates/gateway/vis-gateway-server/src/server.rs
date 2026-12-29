@@ -1107,6 +1107,10 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         }
     }
     drop(listeners);
+    // A request that waits for the login shell must not hold the exit until its limit. The
+    // turns close first: none may start without the values of the shell.
+    gateway.services().turns.close();
+    vis_contract::env::login::give_up();
     stop.send_replace(true);
     let _ = tokio::time::timeout(Duration::from_secs(2), async {
         while tasks.join_next().await.is_some() {}

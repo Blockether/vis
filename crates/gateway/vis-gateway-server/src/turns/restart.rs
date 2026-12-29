@@ -74,7 +74,8 @@ impl NativeTurns {
         let host = Arc::downgrade(&self.0);
         self.0.tasks.lock().spawn(async move {
             login::ready().await;
-            let Some(this) = host.upgrade().map(Self) else {
+            // A gateway that ends opens the wait too. The next one starts these turns.
+            let Some(this) = host.upgrade().map(Self).filter(|this| !this.draining()) else {
                 return;
             };
             if let Some(gateway) = this.gateway() {

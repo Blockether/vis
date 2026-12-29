@@ -200,6 +200,9 @@ pub trait Turns: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
+    /// Start no turn from here on. The first step of a stop.
+    fn close(&self) {}
+
     fn shutdown(&self) -> ApiFuture<'_, ()> {
         Box::pin(async { Ok(()) })
     }

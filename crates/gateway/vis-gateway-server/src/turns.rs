@@ -1857,6 +1857,10 @@ impl Turns for NativeTurns {
         Box::pin(self.restore_turns())
     }
 
+    fn close(&self) {
+        self.0.runs.lock().draining = true;
+    }
+
     fn shutdown(&self) -> ApiFuture<'_, ()> {
         Box::pin(async move {
             // Also without a turn: from here on nothing starts one.
