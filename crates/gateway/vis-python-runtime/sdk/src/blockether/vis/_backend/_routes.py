@@ -280,7 +280,7 @@ class RouteDispatch:
                     raise TypeError("locked must be True, False or None")
             values["name"] = name.strip()
         if op_id == "Space.delete":
-            values["sessions"] = args["delete_sessions"]
+            values["sessions"] = "delete" if args["delete_sessions"] else "detach"
         if op_id == "Shell.wait":
             values["wait_ms"] = None
         if op_id == "Session.list" and args.get("search") is not None:
