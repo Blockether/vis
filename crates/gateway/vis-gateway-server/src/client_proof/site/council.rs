@@ -211,6 +211,18 @@ impl Council {
             .map_err(|_| Invalid)
     }
 
+    pub(crate) fn shared_rooms(
+        &self,
+        authority: &crate::client_proof::authority::Authority<Roster>,
+        me: IdentityId,
+    ) -> vis_store::Result<HashMap<String, String>> {
+        let desk = self.desk.lock().clone().ok_or(Error::Closed)?;
+        let desk = desk.lock().map_err(|_| Error::Closed)?;
+        authority
+            .registry(|roster| desk.shared_rooms(roster, me))
+            .map_err(|_| Error::Closed)
+    }
+
     pub(crate) fn owner(&self) -> Result<HumanId, Invalid> {
         self.owner.get().ok_or(Invalid)
     }

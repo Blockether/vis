@@ -541,6 +541,14 @@ impl<I: Installation> Site<I> {
         match action {
             "" => {
                 empty(body)?;
+                use super::invitation::admission::Policy;
+                let sharer = if people.is_none() {
+                    let owner = state.authority.registry(|roster| roster.current_owner())?;
+                    let name = state.name(owner).unwrap_or_else(|| "Person".into());
+                    Some(format!("{name} · {}", hex(&owner.as_bytes()[..5])))
+                } else {
+                    None
+                };
                 Ok(Reply::Later(Box::pin(async move {
                     if people.is_none() {
                         let human = caller.target.human;
@@ -555,7 +563,18 @@ impl<I: Installation> Site<I> {
                                 }
                             })
                             .collect();
-                        return Ok(json!({"projects": list}));
+                        #[derive(serde::Serialize)]
+                        struct SharedProjects {
+                            projects: Vec<Value>,
+                            #[serde(skip_serializing_if = "Option::is_none")]
+                            owner: Option<String>,
+                        }
+                        let owner = sharer.filter(|_| !list.is_empty());
+                        return serde_json::to_value(SharedProjects {
+                            projects: list,
+                            owner,
+                        })
+                        .map_err(|_| Invalid);
                     }
                     projects.ready(&caller.authority).await?;
                     let list = rows(projects.all().await?);
@@ -622,17 +641,20 @@ impl<I: Installation> Site<I> {
             }
             "/sessions" => {
                 let OpenProject { project } = read(body)?;
+                let council = self.council()?;
+                let authority = caller.authority.clone();
                 Ok(Reply::Later(Box::pin(async move {
-                    let list = projects
-                        .read(caller, project, |requests, id| {
-                            requests.project_sessions(id)
+                    let sessions = projects
+                        .read(caller, project, move |requests, id| {
+                            let rooms = council.shared_rooms(&authority, target.human)?;
+                            requests.project_sessions(id, &rooms)
                         })
                         .await?;
-                    let list: Vec<_> = list
-                        .into_iter()
-                        .map(|(id, title)| json!({"id": id, "title": title}))
-                        .collect();
-                    Ok(json!({"sessions": list}))
+                    #[derive(serde::Serialize)]
+                    struct Page {
+                        sessions: Vec<crate::store::project_admin::SharedSession>,
+                    }
+                    serde_json::to_value(Page { sessions }).map_err(|_| Invalid)
                 })))
             }
             "/history" => {

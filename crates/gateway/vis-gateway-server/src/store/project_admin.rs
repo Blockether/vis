@@ -34,6 +34,14 @@ pub(crate) mod sharing;
 #[derive(Clone)]
 pub(crate) struct ProjectStore(NativeStore);
 
+#[derive(serde::Serialize)]
+pub(crate) struct SharedSession {
+    id: String,
+    title: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    spaces: Vec<String>,
+}
+
 pub(crate) struct Requests<'a>(&'a mut Worker);
 
 impl ProjectStore {
@@ -148,7 +156,8 @@ impl Requests<'_> {
     pub(crate) fn project_sessions(
         &self,
         project: &str,
-    ) -> vis_store::Result<Vec<(String, Option<String>)>> {
+        rooms: &HashMap<String, String>,
+    ) -> vis_store::Result<Vec<SharedSession>> {
         self.shareable(project)?;
         let mut sessions = Vec::new();
         for row in self.0.db.session_list(None)? {
@@ -156,7 +165,16 @@ impl Requests<'_> {
                 && row.archived_at.is_none()
                 && !self.internal(&row.id, row.external_id.as_deref())?
             {
-                sessions.push((row.id, row.title));
+                let spaces = row
+                    .space_ids
+                    .iter()
+                    .filter_map(|id| rooms.get(id).cloned())
+                    .collect();
+                sessions.push(SharedSession {
+                    id: row.id,
+                    title: row.title,
+                    spaces,
+                });
             }
         }
         Ok(sessions)

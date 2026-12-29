@@ -34,10 +34,24 @@ pub(crate) struct Candidate {
 }
 
 #[derive(Serialize)]
+pub(crate) struct Pin {
+    pub id: String,
+    pub title: Option<String>,
+}
+
+#[derive(Serialize)]
 pub(crate) struct Space {
+    pub pins: Vec<Pin>,
     pub id: String,
     pub name: String,
     pub publish: bool,
+    pub people: Vec<Participant>,
+    /// Who shared the local Space. Council rooms have no local share.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// The local Space ID, visible only to the sharing owner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local: Option<String>,
 }
 
 #[derive(Serialize)]

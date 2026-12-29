@@ -2244,7 +2244,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     let list = post("projects", &bob_auth, json!({})).await.unwrap();
     assert_eq!(
         list,
-        json!({"projects": [{"id": shared, "name": "Analytics", "files": true}]})
+        json!({"projects": [{"id": shared, "name": "Analytics", "files": true}], "owner": format!("Person · {}", hex(&alice.id.as_bytes()[..5]))})
     );
     let sessions = post("projects/sessions", &bob_auth, page.clone())
         .await
@@ -2252,6 +2252,44 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     assert_eq!(
         sessions,
         json!({"sessions": [{"id": chat, "title": "Report review"}]})
+    );
+    // Production project and chat grants. Please keep unshared Space IDs private.
+    let sid = chat.clone();
+    let linked = store
+        .call(move |mut requests| {
+            let db = requests.db();
+            let id = db.space_create(None, "Different name", None)?.id;
+            db.space_add_session(&id, &sid)?;
+            Ok(id)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        post("projects/sessions", &bob_auth, page.clone())
+            .await
+            .unwrap(),
+        sessions
+    );
+    let access = post("chat/access", &auth, json!({"local":linked}))
+        .await
+        .unwrap();
+    let who = &access["people"][0];
+    let change = json!({"local":linked,"person":who["id"],"admission":who["admission"]});
+    post("chat/share", &auth, change.clone()).await.unwrap();
+    let room = post("chat/list", &bob_auth, json!({})).await.unwrap();
+    let rooms = post("projects/sessions", &bob_auth, page.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        rooms["sessions"][0]["spaces"],
+        json!([room["spaces"][0]["id"]])
+    );
+    post("chat/unshare", &auth, change).await.unwrap();
+    assert_eq!(
+        post("projects/sessions", &bob_auth, page.clone())
+            .await
+            .unwrap(),
+        sessions
     );
     let history = post("projects/history", &bob_auth, read(&chat))
         .await
@@ -2420,7 +2458,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
         .unwrap();
     assert_eq!(
         post("projects", &bob_auth, json!({})).await.unwrap(),
-        json!({"projects": [{"id": shared, "name": "Analytics"}]})
+        json!({"projects": [{"id": shared, "name": "Analytics"}], "owner": format!("Person · {}", hex(&alice.id.as_bytes()[..5]))})
     );
     assert_eq!(
         post("projects/sessions", &bob_auth, page.clone()).await,
@@ -3003,6 +3041,22 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     let space = &direct["spaces"][0]["id"];
     assert_ne!(space, &local);
     let history = json!({"space":space});
+    for (viewer, is_owner) in [(&auth, true), (&bob_auth, false)] {
+        let page = post("chat/history", viewer, history.clone()).await.unwrap();
+        let people = &page["people"];
+        assert_eq!(people[0]["id"], hex(alice.id.as_bytes()));
+        assert_eq!(people[0]["mine"], is_owner);
+        assert_eq!(people[1]["id"], hex(bob.id.as_bytes()));
+        assert_eq!(people[1]["mine"], !is_owner);
+        let mut expected = json!({"id":space,"name":"Design","publish":true,"owner":people[0]["name"],"people":people,"pins":[]});
+        if is_owner {
+            expected["local"] = json!(local);
+        }
+        assert_eq!(
+            post("chat/list", viewer, json!({})).await.unwrap(),
+            json!({"spaces":[expected]})
+        );
+    }
     let pin = json!({"space":space,"session":chat,"attached":true});
     let pinned = post("chat/pins", &auth, pin.clone()).await.unwrap();
     assert_eq!(pinned, json!({"sessions":[chat]}));
@@ -3034,6 +3088,13 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
         post("chat/pins", &bob_auth, own.clone()).await.unwrap(),
         json!({"sessions":[private]})
     );
+    // Production sidebar: please keep the private pin boundary in both directions.
+    for (viewer, expected) in [(&auth, &chat), (&bob_auth, &private)] {
+        let list = post("chat/list", viewer, json!({})).await.unwrap();
+        let pins = list["spaces"][0]["pins"].as_array().unwrap();
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0]["id"], *expected);
+    }
     assert!(post("chat/pins", &auth, own).await.is_none());
     assert_eq!(
         post("chat/pins", &auth, history.clone()).await.unwrap(),
@@ -3160,7 +3221,7 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     );
     // An answer that is ready but not yet read waits for the lock too, and a
     // reader that pauses does not stop the next request.
-    let ready = async || {
+    let ready = || {
         crate::server::identity::prepared_body(
             hyper::Request::post("/v1/identity/chat/list")
                 .header("host", "vis.test")
@@ -3171,7 +3232,6 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
                 )))
                 .unwrap(),
         )
-        .await
     };
     let (body, paused) = (ready().await, ready().await);
     let (mut body, mut paused) = (std::pin::pin!(body), std::pin::pin!(paused));
@@ -3193,7 +3253,13 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     assert_eq!(message["mine"], false);
     assert_eq!(message["sender"], page["people"][1]["name"]);
     assert_eq!(message["mentions"][0], page["people"][0]["name"]);
+    let pending_list = ready().await;
     assert!(archive(true).await);
+    assert!(pending_list.await.is_empty());
+    assert_eq!(
+        post("chat/list", &bob_auth, json!({})).await.unwrap(),
+        json!({"spaces":[]})
+    );
     assert!(
         post("chat/history", &bob_auth, history.clone())
             .await
@@ -3298,10 +3364,15 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
         }
         assert!(uses > 0, "read {kind} uses the lock");
     }
-    let room = post("chat/list", &bob_auth, json!({})).await.unwrap()["spaces"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let listed = post("chat/list", &bob_auth, json!({})).await.unwrap();
+    let listed = listed["spaces"][0].as_object().unwrap();
+    let room = listed["id"].as_str().unwrap().to_owned();
+    let page = post("chat/history", &bob_auth, json!({"space":room}))
+        .await
+        .unwrap();
+    assert_eq!(listed["people"], page["people"]);
+    assert!(!listed.contains_key("local"));
+    assert!(!listed.contains_key("owner"));
     let row = seat(&member).await.unwrap();
     let (sid, turn, file) = store
         .call(move |mut requests| {

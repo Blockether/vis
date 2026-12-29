@@ -17,6 +17,7 @@ use std::{
 };
 use vis_codec::{id::SharedSpaceId, lock::Lock};
 use vis_crypto::{IdentityId, jws::Invalid};
+use vis_gateway_core::membership::Role;
 use vis_store::{AttachmentStore, Error, NavigationStore, Result, SessionStore};
 use vis_store_sqlite::spaces::chat::{File, Post};
 
@@ -185,7 +186,7 @@ impl Desk {
             generations: [g[2], g[0]],
         })
     }
-    fn check_session(&self, row: &str, sid: &str) -> Result<()> {
+    fn check_session(&self, row: &str, sid: &str) -> Result<Option<String>> {
         if !self.main.session_is_owned(sid, row)? {
             return Err(Error::Closed);
         }
@@ -202,7 +203,7 @@ impl Desk {
         } else if row != "local" {
             return Err(Error::Closed);
         }
-        Ok(())
+        Ok(record.title)
     }
     fn selected_file(&self, row: &str, source: &Source) -> Result<File> {
         let sid = &source.session;
@@ -257,6 +258,16 @@ impl Desk {
                 hex(&id.as_bytes()[..5])
             )
         };
+        let participants = |room: &Channel| {
+            room.people
+                .iter()
+                .map(|id| answer::Participant {
+                    id: hex(id.as_bytes()),
+                    name: label(id),
+                    mine: *id == me,
+                })
+                .collect()
+        };
         let mut links = Vec::new();
         let wanted = match &action {
             Action::List | Action::Access(_) | Action::Grant(_, _) => None,
@@ -292,7 +303,8 @@ impl Desk {
             }
         }
         let work = |roster: &Roster| {
-            let publish = roster.person(me)?.role != vis_gateway_core::membership::Role::Guest;
+            let role = roster.person(me)?.role;
+            let publish = role != Role::Guest;
             let mut people = Vec::new();
             let mut rooms = self.direct(roster, me, wanted.as_ref())?;
             for link in links {
@@ -311,9 +323,7 @@ impl Desk {
                 });
             }
             if let Action::Access(_) | Action::Grant(_, _) = &action {
-                if me != self.owner.id()
-                    || roster.person(me)?.role != vis_gateway_core::membership::Role::Owner
-                {
+                if me != self.owner.id() || role != Role::Owner {
                     return Err(Invalid);
                 }
                 let owner = roster.person(me)?.admission;
@@ -433,14 +443,33 @@ impl Desk {
             let value = if let Some((_, id)) = receipt {
                 Answer::Posted { id }
             } else if matches!(action, Action::List) {
+                let owner = self.owner.id();
+                let owns_local = me == owner && role == Role::Owner;
                 let spaces: Vec<_> = rooms
                     .iter()
-                    .map(|room| answer::Space {
-                        id: room.space.as_str().to_owned(),
-                        name: room.name.clone(),
-                        publish,
+                    .map(|room| {
+                        let author = room.author(me)?;
+                        let pins = self
+                            .spaces
+                            .private_pins(&room.space, &author, None)
+                            .map_err(|_| Invalid)?
+                            .into_iter()
+                            .filter_map(|id| {
+                                let title = self.check_session(row, &id).ok()?;
+                                Some(answer::Pin { id, title })
+                            })
+                            .collect();
+                        Ok(answer::Space {
+                            pins,
+                            id: room.space.as_str().to_owned(),
+                            name: room.name.clone(),
+                            publish,
+                            people: participants(room),
+                            owner: room.local.as_ref().map(|_| label(&owner)),
+                            local: if owns_local { room.local.clone() } else { None },
+                        })
                     })
-                    .collect();
+                    .collect::<std::result::Result<_, Invalid>>()?;
                 Answer::Spaces { spaces }
             } else {
                 let [room] = rooms.as_slice() else {
@@ -520,15 +549,10 @@ impl Desk {
                             .chat_history(space, &author, after)
                             .map_err(closed)?;
                         let more = rows.len() > 50;
-                        let people = room.people.iter().map(|id| answer::Participant {
-                            id: hex(id.as_bytes()),
-                            name: label(id),
-                            mine: *id == me,
-                        });
                         Answer::History(answer::History {
                             messages: rows.into_iter().take(50).map(Into::into).collect(),
                             more,
-                            people: people.collect(),
+                            people: participants(room),
                             audience: audience_id,
                         })
                     }
@@ -703,6 +727,19 @@ impl Channel {
     }
 }
 impl Desk {
+    /// Only reveal the public room ID, and only to a current participant.
+    pub(crate) fn shared_rooms(
+        &self,
+        roster: &Roster,
+        me: IdentityId,
+    ) -> std::result::Result<std::collections::HashMap<String, String>, Invalid> {
+        Ok(self
+            .direct(roster, me, None)?
+            .into_iter()
+            .filter_map(|room| Some((room.local?, room.space.as_str().to_owned())))
+            .collect())
+    }
+
     pub(super) fn direct(
         &self,
         roster: &impl crate::client_proof::session::steering::Admissions,

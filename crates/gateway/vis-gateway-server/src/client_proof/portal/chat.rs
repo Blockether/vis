@@ -83,7 +83,7 @@ impl<I: Installation> Site<I> {
         let seat = if !owner
             && matches!(
                 action,
-                Action::Review(_) | Action::Send(_) | Action::Pins(_)
+                Action::List | Action::Review(_) | Action::Send(_) | Action::Pins(_)
             ) {
             Some(self.seat(target, &credential)?)
         } else {
