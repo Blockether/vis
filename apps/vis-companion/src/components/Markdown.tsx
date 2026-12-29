@@ -1,3 +1,6 @@
+import { documentHtml } from '../lib/document-html';
+import type { GatewayClient } from '../lib/gateway';
+import { useSessionFile } from '../lib/session-file';
 import {
   Children,
   createContext,
@@ -100,6 +103,54 @@ const AUTHORED_MARKDOWN = markdownRenderer({
   math: AUTHORED_MATH,
 });
 
+function documentRenderer(dark: boolean) {
+  return markdownRenderer({
+    remarkPlugins: MARKDOWN_PLUGINS,
+    rehypePlugins: [documentHtml(dark), ...IMAGE_PLUGINS],
+    urlTransform: markdownUrlTransform,
+  });
+}
+const DOCUMENT_MARKDOWN = { dark: documentRenderer(true), light: documentRenderer(false) };
+
+export type DocumentSource = { client: GatewayClient; sid: string; path: string };
+
+function imagePath(path: string, url: string) {
+  try {
+    const name = decodeURIComponent(url.split(/[?#]/)[0]).replace(/^\.\//, '');
+    if (!isLocalHref(name) || /[\\:\0]/.test(name) || name.split('/').includes('..')) return;
+    if (/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i.test(name)) return path.slice(0, path.lastIndexOf('/') + 1) + name;
+  } catch {
+    return;
+  }
+}
+
+type DocumentPictureProps = {
+  alt: string;
+  title?: string;
+  width?: string | number;
+  height?: string | number;
+};
+
+function DocumentPicture({ src, alt, height, ...props }: DocumentPictureProps & { src: string }) {
+  // Preflight sets height: auto, which overrides the HTML height attribute.
+  const size = typeof height === 'string' && height.endsWith('%') ? height : Number(height);
+  return (
+    <img
+      {...props}
+      src={src}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      style={height == null ? undefined : { height: size }}
+      className="inline-block max-w-full object-contain align-middle"
+    />
+  );
+}
+
+function DocumentImage({ client, sid, path, ...props }: DocumentSource & DocumentPictureProps) {
+  const { picture } = useSessionFile(client, sid, path);
+  return picture ? <DocumentPicture {...props} src={picture} /> : <span>{props.alt}</span>;
+}
+
 /** A message: GitHub markdown, with figures and the links that this app opens. */
 const MESSAGE_MARKDOWN = markdownRenderer({
   remarkPlugins: MARKDOWN_PLUGINS,
@@ -167,6 +218,8 @@ const InlinePreview = createContext(false);
 
 /** How a markdown text renders. All pieces of one text render with the same options. */
 type MarkdownOptions = {
+  documentMode?: 'dark' | 'light';
+  source?: DocumentSource;
   streaming?: boolean;
   compact?: boolean;
   hardBreaks?: boolean;
@@ -197,6 +250,8 @@ function asTyped(line: ReactNode[]): ReactNode[] {
 const MarkdownPiece = memo(function MarkdownPiece({
   children,
   streaming,
+  documentMode,
+  source: fileSource,
   compact = false,
   hardBreaks = false,
   justifyHardBreaks = false,
@@ -240,11 +295,16 @@ const MarkdownPiece = memo(function MarkdownPiece({
       </Button>
     );
   };
-  const renderer = authored ? AUTHORED_MARKDOWN : hardBreaks ? HARD_BREAK_MARKDOWN : MESSAGE_MARKDOWN;
+  const renderer = documentMode ? DOCUMENT_MARKDOWN[documentMode] : authored ? AUTHORED_MARKDOWN : hardBreaks ? HARD_BREAK_MARKDOWN : MESSAGE_MARKDOWN;
   return renderer(children, {
     ...(chips && { 'vis-chip': ({ index }: { index: number }) => <>{chips[index]}</> }),
     a: ({ children, href, title, node }) => {
       if (inlinePreview) return <span>{children}</span>;
+      if (documentMode && node?.children.some(child => child.type === 'element' && child.tagName === 'img')) {
+        if (href && /^https?:/i.test(href)) return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
+        const path = href && fileSource && imagePath(fileSource.path, href);
+        return path && openPath ? <Button variant="plain" onClick={() => openPath(path)}>{children}</Button> : <>{children}</>;
+      }
       // A link to a file shows `name · L12`, as the TUI does (contract file-links.json).
       // `JustifiedProse` splits a link across lines: each part then shows only its own text.
       const whole = hastText(node);
@@ -278,9 +338,13 @@ const MarkdownPiece = memo(function MarkdownPiece({
     // gateway host. Only a web image loads here; a session artifact opens in the reader.
     // Send no Referer: image hosts with hotlink protection (Fandom and others) answer 404
     // to a foreign app origin, but serve the same URL without one.
-    img: ({ src, alt, title, node }) => {
+    img: ({ src, alt, title, node, width, height }) => {
       if (inlinePreview) return <span>{alt || 'image'}</span>;
       const source = typeof src === 'string' ? src : '';
+      const path = fileSource && imagePath(fileSource.path, source);
+      if (fileSource && path) return <DocumentImage {...fileSource} path={path} alt={alt ?? ''} title={title} width={width} height={height} />;
+      if (node?.properties?.dataDocumentImage && /^https?:/i.test(source))
+        return <DocumentPicture src={source} alt={alt ?? ''} title={title} width={width} height={height} />;
       if (/^https?:/i.test(source))
         return (
           <img
@@ -405,8 +469,16 @@ const MarkdownPiece = memo(function MarkdownPiece({
         </ol>
       );
     },
-    p: ({ children: paragraph }) => {
+    p: ({ children: paragraph, node }) => {
       const paragraphClass = `${compact ? 'my-(--layout-sm)' : 'my-(--layout-control)'} ${runningText}`;
+      if (node?.properties?.dataDocumentParagraph) {
+        const align = node.properties.align;
+        return (
+          <p className={cn('my-(--layout-control)', align === 'center' ? 'text-center' : align === 'right' ? 'text-right' : 'text-left')}>
+            {paragraph}
+          </p>
+        );
+      }
       if ((authored || (justifyHardBreaks && hardBreaks)) && !nested) {
         const lines: ReactNode[][] = [[]];
         for (const part of Children.toArray(paragraph)) {

@@ -134,13 +134,13 @@ export function SessionFileView({
   const format = previewFormat(read, file);
   const toggle = format && (
     <Button
-      variant="ghost"
-      size="icon"
+      variant={onClose ? "ghost" : "plain"}
+      size={onClose ? "icon" : undefined}
       data-keep-draft=""
       aria-label={`${format} preview`}
       aria-pressed={preview}
       title={preview ? "Show source" : "Show preview"}
-      className="aria-pressed:text-accent-ink"
+      className={onClose ? "aria-pressed:text-accent-ink" : "grid h-full w-9 place-items-center hover:opacity-80 mouse:w-6"}
       onClick={() => setPreview(!preview)}
     >
       <VisibilityIcon shown={preview} className={onClose ? undefined : "size-(--vis-icon-action)"} />
@@ -161,6 +161,7 @@ export function SessionFileView({
       </FilePathBar>
       <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", preview ? "bg-panel" : "bg-code py-(--layout-xs) face-code type-trace-detail")}>
         <FileBody
+          sid={sid}
           client={client}
           path={file.path}
           line={file.line}
@@ -202,7 +203,7 @@ export function FilePanel({
   onPrompt?: (text: string) => void;
 }) {
   const [openerSlot, setOpenerSlot] = useState<HTMLDivElement | null>(null);
-  const [previewSlot, setPreviewSlot] = useState<HTMLDivElement | null>(null);
+  const [previewSlot, setPreviewSlot] = useState<HTMLSpanElement | null>(null);
   const shown = files.find((file) => file.path === active) ?? files[0];
   const leftArrow = useRef<HTMLButtonElement>(null);
   const rightArrow = useRef<HTMLButtonElement>(null);
@@ -323,6 +324,7 @@ export function FilePanel({
                   icon={<FileTypeIcon path={file.path} />}
                   label={name}
                   selected={isSelected}
+                  action={isSelected && <span ref={setPreviewSlot} className="flex shrink-0 items-center text-accent-foreground empty:hidden" />}
                   open={{
                     ...{ "data-file-tab": file.path },
                     title: homeifyPath(file.path),
@@ -352,7 +354,6 @@ export function FilePanel({
             onSelect={onSelect}
           />
         )}
-        <div ref={setPreviewSlot} className="flex shrink-0 items-center empty:hidden" />
         <div ref={setOpenerSlot} className="flex shrink-0 items-center empty:hidden" />
         {files.length > 1 && <span data-close-rule aria-hidden="true" className="h-3 w-px shrink-0 bg-dialog-hint/40" />}
         {files.length > 1 && (

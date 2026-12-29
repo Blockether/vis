@@ -243,3 +243,29 @@ it('reads a new stream address once when the old one expired', async () => {
   await screen.findByText('Vis cannot play episode.mp3.');
   expect(readPath).toHaveBeenCalledTimes(2);
 });
+
+it('renders document HTML, local images and inline Markdown without active content', async () => {
+  const path = 'docs/README.md';
+  const lines = [
+    '<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="dark.png">',
+    '<img src="logo.png" width="240" alt="Vis" onerror="bad()"></picture></p>',
+    '', 'Read <kbd>**Enter**</kbd> now.', '',
+    '<div style="display:none"><a href="https://example.com"><img src="https://example.com/status.svg" height="40" alt="Status"></a></div>',
+    '', '<script>bad()</script>', '', '<iframe src="https://example.com"></iframe>',
+    '', '<a href="javascript:bad()">Unsafe</a>', '', '`<b>literal</b>`',
+  ];
+  const readPath = vi.fn().mockResolvedValueOnce({kind: 'text', path, first_line: 1, lines, is_truncated: false})
+    .mockResolvedValue({kind: 'image', media_type: 'image/png', data: 'YWJj'});
+  render(<FilePreview client={gateway({readPath})} sid="s1" path={path} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Markdown preview' }));
+  const article = await screen.findByRole('article');
+  const logo = await screen.findByAltText('Vis');
+  expect(logo).toHaveAttribute('src', 'data:image/png;base64,YWJj');
+  expect(logo.closest('.text-center')).not.toBeNull();
+  expect(readPath).toHaveBeenCalledWith('s1', 'docs/logo.png', undefined, expect.anything());
+  expect(article.querySelector('kbd strong')).toHaveTextContent('Enter');
+  expect(article.querySelector('script,iframe,[onerror],a[href^="javascript:"]')).toBeNull();
+  expect(article.querySelector('img[alt="Status"]')).toHaveAttribute('referrerpolicy', 'no-referrer');
+  expect(article.querySelector('img[alt="Status"]')).toHaveStyle({ height: '40px' });
+  expect(article).toHaveTextContent('<b>literal</b>');
+});

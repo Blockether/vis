@@ -299,6 +299,7 @@ function HtmlPreview({ name, source }: { name: string; source: string }) {
  */
 export function FileBody({
   client,
+  sid,
   path,
   line,
   read,
@@ -306,6 +307,7 @@ export function FileBody({
   preview,
 }: {
   client: GatewayClient;
+  sid?: string;
   preview: "Markdown" | "HTML" | null;
   path: string;
   line?: number;
@@ -371,7 +373,7 @@ export function FileBody({
       {preview === "HTML" && (
         <HtmlPreview name={name} source={file.lines.join("\n")} />
       )}
-      {preview === "Markdown" && <MarkdownDocument>{file.lines.join("\n")}</MarkdownDocument>}
+      {preview === "Markdown" && <MarkdownDocument source={sid ? {client, sid, path} : undefined}>{file.lines.join("\n")}</MarkdownDocument>}
       {file.is_truncated ? (
         <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-sm)">
           Partial preview of a long file. Open it on its machine to read the rest.

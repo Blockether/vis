@@ -1,16 +1,30 @@
-import { Markdown } from './Markdown';
+import { useSyncExternalStore } from 'react';
+import { Markdown, type DocumentSource } from './Markdown';
+
+function watchTheme(update: () => void) {
+  const observer = new MutationObserver(update);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  return () => observer.disconnect();
+}
+
+function scheme() {
+  return getComputedStyle(document.documentElement).colorScheme === 'dark' ? 'dark' : 'light';
+}
 
 /** A whole Markdown file, read as a document. Each place that opens one uses this frame. */
 export function MarkdownDocument({
   children,
+  source,
   onOpenAttachment,
 }: {
   children: string;
+  source?: DocumentSource;
   onOpenAttachment?: (attachmentId: string) => void;
 }) {
+  const mode = useSyncExternalStore(watchTheme, scheme, () => 'light' as const);
   return (
     <article className="min-w-0 bg-panel px-(--layout-gutter) py-(--layout-md) face-interface type-document-copy text-foreground">
-      <Markdown onOpenAttachment={onOpenAttachment}>{children}</Markdown>
+      <Markdown documentMode={mode} source={source} onOpenAttachment={onOpenAttachment}>{children}</Markdown>
     </article>
   );
 }
