@@ -18,6 +18,7 @@ afterEach(async () => {
   await setPrivateLinkRoute(null);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 const address = () => screen.getByRole('textbox', { name: 'Address' });
@@ -122,20 +123,37 @@ it('uses the active gateway route in the desktop view and hides it on tab change
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { panel: expect.any(Array), action: { kind: 'close' } }));
 });
 
-it('sends a single search term to Google and allows embedded HTTPS sites to use their own storage', () => {
+it('sends a search and allows embedded HTTPS sites to use their own storage', () => {
+  vi.stubEnv('DEV', false);
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
   render(<Sidebar sid="search" />);
   expect(address()).not.toHaveAttribute('list');
-  enter('warszawa');
-  expect(open).toHaveBeenCalledWith('https://www.google.com/search?q=warszawa', '_blank', 'noopener,noreferrer');
-  enter('wp.pl');
-  expect(open).toHaveBeenCalledWith('https://wp.pl/', '_blank', 'noopener,noreferrer');
-  expect(screen.queryByTitle('Browser page')).toBeNull();
+  for (const refused of ['warszawa', 'wp.pl']) {
+    enter(refused);
+    expect(screen.getByRole('alert')).toHaveTextContent('does not allow');
+    expect(screen.queryByTitle('Browser page')).toBeNull();
+  }
+  // Only the person opens another browser, from the menu.
+  expect(open).not.toHaveBeenCalled();
   enter('onet.pl');
   expect(page()).toHaveAttribute('src', 'https://onet.pl/');
   expect(page().getAttribute('sandbox')).toContain('allow-same-origin');
   enter(window.location.origin);
   expect(page().getAttribute('sandbox')).not.toContain('allow-same-origin');
+});
+
+it('shows sites that refuse frames through the proxy of the dev gateway', () => {
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  render(<Sidebar sid="proxy" />);
+  enter('warszawa');
+  expect(page()).toHaveAttribute('src', 'http://www.google.com.vis-page.localhost:17891/search?q=warszawa');
+  expect(page().getAttribute('sandbox')).toContain('allow-same-origin');
+  expect(address()).toHaveValue('https://www.google.com/search?q=warszawa');
+  enter('sport.wp.pl/a#b');
+  expect(page()).toHaveAttribute('src', 'http://sport.wp.pl.vis-page.localhost:17891/a#b');
+  enter('notwp.pl');
+  expect(page()).toHaveAttribute('src', 'https://notwp.pl/');
+  expect(open).not.toHaveBeenCalled();
 });
 
 it('shares recent pages within the same Space and supports removing one or clearing all', () => {
@@ -234,4 +252,26 @@ it('opens two native views and targets only the second when closing it', async (
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { panel: b, action: { kind: 'close' } }));
   expect(invoke).not.toHaveBeenCalledWith('browser_panel_update', { panel: a, action: { kind: 'close' } });
   expect(address()).toHaveValue('http://localhost:5173/first');
+});
+
+it('records real addresses after a gateway redirect and further navigation in the same frame', () => {
+  render(<Sidebar sid="proxy-history" space="proxy-history" />);
+  enter('wp.pl');
+  const source = (page() as HTMLIFrameElement).contentWindow;
+  const report = (site: string, path: string, title: string, sender = source) => {
+    const origin = 'http://' + site + '.vis-page.localhost:17891';
+    fireEvent(window, new MessageEvent('message', { source: sender, origin, data: {
+      kind: 'vis.history', url: origin + path, title, icon: origin + '/brand.ico',
+    } }));
+  };
+  report('www.wp.pl', '/', 'Wrong frame', window);
+  report('notwp.pl', '/', 'Wrong site');
+  report('www.wp.pl', '/', 'WP home');
+  report('wiadomosci.wp.pl', '/story', 'Article');
+  click('Browser options');
+  fireEvent.click(screen.getByRole('menuitem', { name: 'History' }));
+  expect(screen.getAllByRole('checkbox')).toHaveLength(2);
+  expect(screen.getByText('Article').closest('button')).toHaveAttribute('title', 'https://wiadomosci.wp.pl/story');
+  expect(screen.getByText('WP home').closest('button')?.querySelector('img')).toHaveAttribute('src',
+    'http://www.wp.pl.vis-page.localhost:17891/brand.ico');
 });

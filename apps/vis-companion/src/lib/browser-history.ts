@@ -54,14 +54,14 @@ export function useBrowserHistory(scope: string) {
   }
   return {
     pages,
-    visit(url: string, title?: string) {
+    visit(url: string, title?: string, icon?: string) {
       if (!keep(url)) return;
       const visitedAt = Date.now();
       const today = new Date(visitedAt).setHours(0, 0, 0, 0);
       save(previous => {
         const last = previous.find(page => page.url === url);
         const older = previous.filter(page => page.url !== url || (page.visitedAt !== null && page.visitedAt < today));
-        return [{ url, visitedAt, title: title?.trim().slice(0, 256) || last?.title, icon: last?.icon }, ...older].slice(0, limit);
+        return [{ url, visitedAt, title: title?.trim().slice(0, 256) || last?.title, icon: siteIcon(url, icon) ?? last?.icon }, ...older].slice(0, limit);
       });
     },
     describe(url: string, text: unknown, image?: unknown) {

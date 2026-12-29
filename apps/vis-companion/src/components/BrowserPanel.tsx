@@ -12,7 +12,8 @@ import { desktopInvoke, openExternalUrl } from '../lib/desktop';
 import { randomUuid } from '../lib/uuid';
 import { userAgentFor } from '../lib/browser-viewport';
 import { shellHost } from '../lib/host';
-import { isPrivateLink } from '../lib/private-links';
+import { isPrivateLink, openPrivateLink } from '../lib/private-links';
+import { proxied, proxyVisit, refusesFrames } from '../lib/browser-proxy';
 import { useVisitState } from '../lib/review-memory';
 import { useBrowserHistory } from '../lib/browser-history';
 import { BrowserHistory } from './BrowserHistory';
@@ -105,8 +106,13 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const [reload, setReload] = useState(0);
   const url = history.pages[history.index] ?? '';
   const privateLink = !invoke && isPrivateLink(url);
+  // Keep the frame source stable when the document follows a link or redirects.
+  const [frameSource, setFrameSource] = useState<string>();
+  const firstDocument = useRef(true);
+  const proxy = !invoke && url && refusesFrames(url) ? proxied(url) : null;
   const ready = !!url && !showHistory && !privateLink && !loading;
-  const allowStorage = !!url && shellHost() === 'web' && url.startsWith('https://') && new URL(url).origin !== window.location.origin;
+  const allowStorage = !!proxy
+    || (!!url && shellHost() === 'web' && url.startsWith('https://') && new URL(url).origin !== window.location.origin);
 
   useEffect(() => {
     if (!loading) return;
@@ -152,16 +158,31 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   });
 
   useEffect(() => {
-    if (invoke || !prefs.history || !url || !allowStorage) return;
+    if (invoke || !url || !allowStorage) return;
     const origin = new URL(url).origin;
     function metadata(event: MessageEvent) {
-      if (event.origin !== origin || event.source !== frame.current?.contentWindow ||
-          event.data?.kind !== 'vis.history' || event.data.url !== url) return;
-      recent.describe(url, event.data.title, event.data.icon);
+      if (event.source !== frame.current?.contentWindow || event.data?.kind !== 'vis.history') return;
+      if (!proxy) {
+        if (prefs.history && event.origin === origin && event.data.url === url) {
+          recent.describe(url, event.data.title, event.data.icon);
+        }
+        return;
+      }
+      const page = proxyVisit(url, event.origin, event.data.url, event.data.icon);
+      if (!page || typeof event.data.title !== 'string') return;
+      const replace = firstDocument.current;
+      firstDocument.current = false;
+      setFrameSource(previous => previous ?? proxy);
+      setLoading(false);
+      remember(page.url);
+      setHistory(previous => replace
+        ? { ...previous, pages: previous.pages.map((item, index) => index === previous.index ? page.url : item) }
+        : visit(previous, page.url));
+      if (prefs.history) recent.visit(page.url, event.data.title, page.icon);
     }
     window.addEventListener('message', metadata);
     return () => window.removeEventListener('message', metadata);
-  }, [invoke, prefs.history, url, allowStorage, frame, recent]);
+  }, [invoke, prefs.history, url, allowStorage, frame, recent, proxy, remember]);
 
   // Some engines report the title before the navigation finishes.
   const committedPage = useRef('');
@@ -209,13 +230,18 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     setDraft(null);
     setError('');
     setShowHistory(false);
-    // These sites refuse embedding. A desktop child loads them as a top-level document.
-    const host = new URL(destination).hostname.replace(/^www\./, '');
-    if (!invoke && prefs.history) recent.visit(destination);
-    if (!invoke && (isPrivateLink(destination) || host === 'wp.pl' || host === 'google.com')) {
-      openExternalUrl(destination);
+    if (!invoke && prefs.history && !refusesFrames(destination)) recent.visit(destination);
+    if (!invoke && isPrivateLink(destination)) {
+      void openPrivateLink(destination).catch(() => setError('Could not open this private link.'));
       return;
     }
+    if (!invoke && refusesFrames(destination) && !proxied(destination)) {
+      setError('This site does not allow itself inside another page. Open it in the desktop app.');
+      return;
+    }
+    firstDocument.current = true;
+    if (frameSource && frameSource === proxied(destination) && url !== destination) setReload(value => value + 1);
+    setFrameSource(undefined);
     requested.current = !!invoke;
     setLoading(true);
     remember(destination);
@@ -299,6 +325,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       allowDownloads(false);
       showTools(false);
       setShowHistory(false);
+      setFrameSource(undefined);
       remember('');
       setHistory({ pages: [], index: -1 });
       setDraft(null);
@@ -415,13 +442,18 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
             onError={() => { setLoading(false); setError('Could not open this page. Try opening it in your browser.'); }} />
         ) : (
           <>
-            <iframe ref={frame} key={String(allowStorage) + reload} title="Browser page" src={url} referrerPolicy="no-referrer"
+            <iframe ref={frame} key={String(allowStorage) + reload} title="Browser page" src={proxy ? frameSource ?? proxy : url} referrerPolicy="no-referrer"
               sandbox={'allow-forms allow-scripts' + (allowStorage ? ' allow-same-origin' : '') + (downloads ? ' allow-downloads' : '')}
               hidden={showHistory} className="absolute left-0 top-0 h-full w-full max-w-none origin-top-left border-0"
               style={frameStyle(fit, zoom)}
               onLoad={event => {
                 disconnect();
                 setLoading(false);
+                if (proxy) {
+                  // Firefox does not always expose the parent origin to the document.
+                  event.currentTarget.contentWindow?.postMessage({ kind: 'vis.history.request' }, '*');
+                  return;
+                }
                 if (!prefs.history || !allowStorage || new URL(event.currentTarget.src).origin !== location.origin) return;
                 try {
                   const doc = event.currentTarget.contentDocument;

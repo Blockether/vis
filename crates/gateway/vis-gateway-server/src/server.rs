@@ -184,6 +184,8 @@ pub(crate) async fn stop_detached() {
     }
 }
 
+#[cfg(debug_assertions)]
+mod browser_proxy;
 pub(crate) mod voice;
 mod working_tree;
 pub(crate) use working_tree::vc_files;
@@ -970,6 +972,10 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     let (stop, _) = watch::channel(false);
     let mut event_tasks = JoinSet::new();
     event_tasks.spawn(watch_stalls());
+    #[cfg(debug_assertions)]
+    if options.port == browser_proxy::DEV_GATEWAY {
+        event_tasks.spawn(browser_proxy::run());
+    }
     let (requested, mut shutdown) = watch::channel(false);
     let mut reaper = tokio::time::interval(Duration::from_secs(1));
     reaper.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
