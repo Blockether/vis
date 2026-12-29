@@ -3,58 +3,42 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-macro_rules! keys {
-    ($($key:ident => $word:literal,)*) => {
-        /// A key that Vis reads or writes by its name. Each name is here once.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub enum Key {
-            $($key,)*
-        }
-
-        impl Key {
-            pub const fn wire(self) -> &'static str {
-                match self {
-                    $(Self::$key => $word,)*
-                }
-            }
-        }
-    };
-}
-
-keys! {
-    AccessKeyId => "access_key_id",
-    AccessKeySecret => "access_key_secret",
-    AgentName => "agent_name",
-    Allow => "allow",
-    ApiKey => "api_key",
-    Bash => "bash",
-    // `.mcp.json` of Claude Code.
-    ClaudeServers => "mcpServers",
-    DefaultModel => "default_model",
-    DefaultProvider => "default_provider",
-    DenyExec => "deny_exec",
-    Enabled => "enabled",
-    Environment => "environment",
-    Extensions => "extensions",
-    FallbackModel => "fallback_model",
-    FallbackProvider => "fallback_provider",
-    Filesystem => "filesystem",
-    Id => "id",
-    Jail => "jail",
-    Keychain => "keychain",
-    MachineName => "machine_name",
-    Mcp => "mcp",
-    Network => "network",
-    ProviderAccounts => "provider_accounts",
-    Providers => "providers",
-    ReasoningEffort => "reasoning_effort",
-    ReasoningLevel => "reasoning_level",
-    RemovedProviders => "removed_providers",
-    Roots => "roots",
-    Runtime => "runtime",
-    Servers => "servers",
-    Toggles => "toggles",
-    VisionMemory => "vision_memory",
+vis_contract::vocabulary! {
+    /// A key that Vis reads or writes by its name. Each name is here once.
+    Key {
+        AccessKeyId => "access_key_id",
+        AccessKeySecret => "access_key_secret",
+        AgentName => "agent_name",
+        Allow => "allow",
+        ApiKey => "api_key",
+        // `.mcp.json` of Claude Code.
+        ClaudeServers => "mcpServers",
+        DefaultModel => "default_model",
+        DefaultProvider => "default_provider",
+        DenyExec => "deny_exec",
+        Enabled => "enabled",
+        Environment => "environment",
+        Extensions => "extensions",
+        FallbackModel => "fallback_model",
+        FallbackProvider => "fallback_provider",
+        Filesystem => "filesystem",
+        Id => "id",
+        Jail => "jail",
+        Keychain => "keychain",
+        MachineName => "machine_name",
+        Mcp => "mcp",
+        Network => "network",
+        ProviderAccounts => "provider_accounts",
+        Providers => "providers",
+        ReasoningEffort => "reasoning_effort",
+        ReasoningLevel => "reasoning_level",
+        RemovedProviders => "removed_providers",
+        Roots => "roots",
+        Runtime => "runtime",
+        Servers => "servers",
+        Toggles => "toggles",
+        VisionMemory => "vision_memory",
+    }
 }
 
 impl Key {

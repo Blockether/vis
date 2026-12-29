@@ -3,6 +3,8 @@
 //! `vis-gen` writes the lists from `contract/schema` into the module of their file. Match the
 //! enum. Never compare its word, so there is no `Display` and no `PartialEq<str>`.
 
+/// A closed word list as an enum, with `ALL`, `wire()` and `from_wire()`.
+#[macro_export]
 macro_rules! vocabulary {
     ($($(#[$doc:meta])* $name:ident {
         $($(#[$word:meta])* $variant:ident => $wire:literal,)*
@@ -36,4 +38,4 @@ macro_rules! vocabulary {
     )*};
 }
 
-pub(crate) use vocabulary;
+pub(crate) use crate::vocabulary;

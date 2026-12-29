@@ -81,6 +81,19 @@ pub struct SettingSpec {
     pub is_settings: bool,
 }
 
+include!("builtins_gen.rs");
+
+impl BuiltIn {
+    pub fn spec(self) -> &'static SettingSpec {
+        let is_own = |spec: &&SettingSpec| spec.id == self.wire();
+        #[expect(clippy::expect_used, reason = "both come from builtins.json")]
+        builtins()
+            .iter()
+            .find(is_own)
+            .expect("each built-in setting has a declaration")
+    }
+}
+
 /// Built-in declarations, in registry traversal order.
 pub fn builtins() -> &'static [SettingSpec] {
     static SPECS: LazyLock<Vec<SettingSpec>> = LazyLock::new(|| {
@@ -93,7 +106,7 @@ pub fn builtins() -> &'static [SettingSpec] {
 
 /// On native Windows the `bash` toggle exposes the `powershell` verb.
 fn windows_shell(mut spec: SettingSpec) -> SettingSpec {
-    if cfg!(windows) && spec.id == "bash" {
+    if cfg!(windows) && spec.built_in() == Some(BuiltIn::Bash) {
         spec.label = "PowerShell commands".into();
         spec.description = spec
             .description
@@ -113,6 +126,11 @@ pub fn setting_id(id: &str) -> bool {
 }
 
 impl SettingSpec {
+    /// The setting of Vis with this ID. `None` for one of an extension.
+    pub fn built_in(&self) -> Option<BuiltIn> {
+        BuiltIn::from_wire(&self.id)
+    }
+
     /// Read one row from a reviewed package. The package owns the setting;
     /// only its bound read and write callbacks can make it external.
     pub fn extension(row: &Value, owner: &str, external: bool) -> Option<Self> {
@@ -401,7 +419,7 @@ pub struct ShellSwitch {
 
 impl ShellSwitch {
     pub fn resolve(&mut self, config: &Config, session: &Values) -> Option<bool> {
-        let spec = builtins().iter().find(|spec| spec.id == "bash")?;
+        let spec = BuiltIn::Bash.spec();
         let project = config.project_raw();
         let layers = layers(config, Some(&project), Some(session));
         let mut key = [None; 5];

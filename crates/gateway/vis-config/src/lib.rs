@@ -30,7 +30,7 @@ pub use providers::ProviderConfig;
 pub use sandbox::Sandboxes;
 pub use schema::{Problem, distribution_runtime, validate, validate_at, validate_setting_value};
 
-pub use settings::SettingSpec;
+pub use settings::{BuiltIn, SettingSpec};
 
 #[expect(
     clippy::expect_used,
