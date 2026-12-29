@@ -4686,17 +4686,18 @@ export class GatewayClient {
     const cached = this.cachedSentAttachments(sid, tid);
     if (!metadataOnly && cached?.length && cached.every((row) => !!row.base64)) return cached;
     const key = `${sid}\u0000${tid}\u0000${metadataOnly}`;
-    const inflight = this.attachmentFetches.get(key);
+    const inflight = afterPending && this.attachmentFetches.get(key);
     if (inflight) {
-      if (!afterPending) return inflight;
       await inflight.catch(() => undefined);
       signal?.throwIfAborted();
       return this.fetchTurnAttachments(sid, tid, signal, metadataOnly, true, includeUnstoredMedia);
     }
-    const pending = (async () => {
+    // The queue row of a message starts this read and goes away with a stop. The message that
+    // comes back to the composer still waits for it, so no caller ends it for the others.
+    return sharedRead(this.attachmentFetches, key, async () => {
       const path = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/attachments`;
       const read = async (url: string) =>
-        (await this.request<Partial<TurnAttachments>>('GET', url, undefined, signal)).attachments ?? [];
+        (await this.request<Partial<TurnAttachments>>('GET', url)).attachments ?? [];
       const received = await read(metadataOnly ? `${path}?transcription_only=true` : path);
       const latest = this.cachedSentAttachments(sid, tid) ?? [];
       const sameSlot = (row: HeldAttachment, at: HeldAttachment | undefined) =>
@@ -4730,13 +4731,7 @@ export class GatewayClient {
       }
       this.rememberSentAttachments(sid, tid, rows);
       return rows;
-    })();
-    this.attachmentFetches.set(key, pending);
-    void pending.then(
-      () => this.attachmentFetches.delete(key),
-      () => this.attachmentFetches.delete(key),
-    );
-    return pending;
+    }, signal);
   }
 
   private readonly attachmentFetches = new Map<string, Promise<HeldAttachment[]>>();

@@ -208,3 +208,64 @@ it.each([
   expect(text()).toBe("Compare please");
   expect(screen.queryByRole("button", { name: "Remove shot.png" })).toBeNull();
 });
+
+/** A gateway with one picture of a message that another device queued. It drops the file with the stop. */
+function foreignPicture() {
+  const gateway = recordingGateway();
+  const send = vi.mocked(fetch).getMockImplementation()!;
+  const row = { turnId: "queued-other", request: "[IMAGE #1] what is this", preview: "[IMAGE #1] what is this",
+    attachments: [{ filename: "shot.png", mediaType: "image/png", sizeLabel: "36 B" }] };
+  const file = { ...shot, base64: btoa(String.fromCharCode(...PNG)) };
+  const reads: (() => void)[] = [];
+  let isDropped = false;
+  vi.mocked(fetch).mockImplementation((url, init) => {
+    const { route, params } = gatewayCall(url as string, init);
+    if (route !== "turnAttachments" || params.tid !== row.turnId) return send(url, init);
+    const attachments = isDropped ? [] : [file];
+    return new Promise((resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      reads.push(() => resolve(new Response(JSON.stringify({ attachments }), { status: 200 })));
+    });
+  });
+  const events = subscriptionHub();
+  renderSessionScreen({
+    client: { cachedRunningTurn: runningTurn, ...gateway, cachedQueuedTurns: () => isDropped ? [] : [row],
+      queuedTurns: async () => ({ turns: isDropped ? [] : [row], paused: null }) },
+    subscriptions: events,
+  });
+  return {
+    ...gateway,
+    /** Answer each read of the file that waits. */
+    answer: () => act(async () => reads.splice(0).forEach((give) => give())),
+    waitForRead: () => waitFor(() => expect(reads).not.toHaveLength(0)),
+    /** Another device takes the message out of the queue. The attach starts again in the same moment. */
+    stopAndAttach: () => {
+      isDropped = true;
+      return act(async () => {
+        events.emit(sseEvent("turn.queued.deleted", {
+          session_id: "s1", seq: 100, turn_id: row.turnId, reason: "cancelled", request: row.request,
+          attachments: [{ filename: "shot.png", media_type: "image/png", reference: "[IMAGE #1]", size: 36, size_label: "36 B" }],
+        }));
+        events.emit(attached("s1", { attach_id: 2, seq: 100, turn: attachedTurn("turn-1", [], { request: "Check the logs" }) }));
+      });
+    },
+  };
+}
+
+// The queue row started the read of the picture. The row went away with the stop and ended
+// that read, also for the composer, so the message came back without its picture.
+it.each(["before", "after"])("re-sends a picture that arrives %s a stop and an attach reset", async (when) => {
+  const gateway = foreignPicture();
+  await gateway.waitForRead();
+  if (when === "before") await gateway.answer();
+  await gateway.stopAndAttach();
+  await gateway.answer();
+  const editor = screen.getByLabelText("Message Vis") as HTMLTextAreaElement;
+  await waitFor(() => expect(editor.value).toBe("[IMAGE #1] what is this"));
+  expect(await screen.findByRole("button", { name: "Remove shot.png" })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: /^(Send|Queue) message$/ }));
+  await waitFor(() => expect(gateway.posts).toHaveLength(1));
+  expect(gateway.posts[0]).toMatchObject({ request: "[IMAGE #1] what is this", attachments: [{ filename: "shot.png" }] });
+  expect(await bodyBytes(gateway.uploads[0])).toEqual(Array.from(PNG));
+});
