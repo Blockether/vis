@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping, Sequence
 from typing import Any, Literal, cast
 
 import blockether.vis as _vis
@@ -228,7 +228,7 @@ class Council(Entity):
         ...
 
     @operation("Council.run", kind="method", validate=_run_request)
-    def run(self, tasks: list[dict[str, Any]]) -> list[SubagentTask]:
+    def run(self, tasks: Sequence[Mapping[str, object]]) -> list[SubagentTask]:
         """Start subagent tasks. Each one needs a ``title`` and a ``task``."""
         ...
 

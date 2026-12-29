@@ -33,7 +33,7 @@ from blockether.vis._client import AsyncClient, Client
 from blockether.vis._declare import Extension
 from blockether.vis._ops import mirror_class
 from blockether.vis._wire import JSONValue
-from blockether.vis.types import TurnRecord
+from blockether.vis.types import TurnCancel, TurnRecord
 
 if TYPE_CHECKING:
     from blockether.vis._structured import ResponseModel
@@ -216,7 +216,7 @@ class Turn(_Turn):
             "GET", "/v1/sessions/:sid/turns/:tid", self._path, {}, None, timeout
         )
 
-    def cancel(self) -> Any:
+    def cancel(self) -> TurnCancel:
         """Request cancellation of this turn."""
         return self._backend._request(
             "POST", "/v1/sessions/:sid/turns/:tid/cancel", self._path, {}, None, None
@@ -260,7 +260,7 @@ class AsyncTurn(_Turn):
             "GET", "/v1/sessions/:sid/turns/:tid", self._path, {}, None, timeout
         )
 
-    async def cancel(self) -> Any:
+    async def cancel(self) -> TurnCancel:
         """Request cancellation of this turn."""
         return await self._backend._arequest(
             "POST", "/v1/sessions/:sid/turns/:tid/cancel", self._path, {}, None, None

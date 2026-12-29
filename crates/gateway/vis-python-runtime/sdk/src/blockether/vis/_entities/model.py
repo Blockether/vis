@@ -7,7 +7,11 @@ from typing import TYPE_CHECKING, Any
 
 from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
-from blockether.vis.types import ProviderReport
+from blockether.vis.types import (
+    ProviderModelModalities,
+    ProviderPricing,
+    ProviderReport,
+)
 
 if TYPE_CHECKING:
     from blockether.vis._binding import Binding
@@ -24,7 +28,9 @@ class Model(Entity):
     name: str = field("name", "The name of this model.")
     label: str = field("label", "The label of this model.")
     is_available: bool = field("is_available", "Whether this model is available.")
-    pricing: dict[str, Any] | None = field("pricing", "The rates for this model.", None)
+    pricing: ProviderPricing | None = field(
+        "pricing", "The rates for this model.", None
+    )
     billing: str = field("billing", "The billing method of this model.")
     provider_limits: ProviderReport = field(
         "limits", "The limits report of this provider."
@@ -39,7 +45,7 @@ class Model(Entity):
         "is_vision_supported", "Whether this model accepts images."
     )
     is_default: bool = field("is_default", "Whether this is the default model.")
-    modalities: dict[str, builtins.list[str]] = field(
+    modalities: ProviderModelModalities = field(
         "modalities", "The input and output types of this model."
     )
     pricing_source: str | None = field(

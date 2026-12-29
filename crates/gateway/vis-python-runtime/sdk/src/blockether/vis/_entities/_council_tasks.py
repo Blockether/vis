@@ -26,7 +26,10 @@ from blockether.vis._contracts import validate
 from blockether.vis._task_future import HostFuture
 from blockether.vis.errors import GatewayError, ProtocolError, TransportError
 from blockether.vis.types import (
+    AgentsAgent,
     AgentsRecord,
+    AgentsRecordError,
+    AgentsRecordMessagesItem,
     AgentsSubagentTask,
     CouncilReadiness,
     CouncilWatchTask,
@@ -219,7 +222,7 @@ class Subagent:
     elapsed_ms: int | None = None
 
     @classmethod
-    def from_wire(cls, value: dict[str, Any]) -> Subagent:
+    def from_wire(cls, value: AgentsAgent | Mapping[str, Any]) -> Subagent:
         """Make a subagent from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("agents", "agent", value)
         return cls(
@@ -250,9 +253,9 @@ class SubagentRecord:
     question_entry_id: int | None = None
     iterations_used: int | None = None
     warning: str | None = None
-    error: dict[str, Any] | None = None
+    error: AgentsRecordError | None = None
     notes: list[str] | None = None
-    messages: list[dict[str, Any]] | None = None
+    messages: list[AgentsRecordMessagesItem] | None = None
     step_ms: int | None = None
     elapsed_ms: int | None = None
     alerts: list[str] | None = None
@@ -280,7 +283,7 @@ class SubagentRecord:
     __str__ = __repr__
 
     @classmethod
-    def from_wire(cls, value: AgentsRecord | dict[str, Any]) -> SubagentRecord:
+    def from_wire(cls, value: AgentsRecord | Mapping[str, Any]) -> SubagentRecord:
         """Make a subagent record from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("agents", "record", value)
         return cls(
@@ -288,7 +291,9 @@ class SubagentRecord:
         )
 
     @classmethod
-    def many(cls, value: list[dict[str, Any]]) -> tuple[SubagentRecord, ...]:
+    def many(
+        cls, value: Sequence[AgentsRecord | Mapping[str, Any]]
+    ) -> tuple[SubagentRecord, ...]:
         """Make a tuple of subagent records from a wire list. Raise ValueError when the data does not match the contract schema."""
         validate("agents", "records", value)
         return tuple(cls.from_wire(row) for row in value)

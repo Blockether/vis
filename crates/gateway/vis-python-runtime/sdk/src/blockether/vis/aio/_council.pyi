@@ -10,6 +10,8 @@ from blockether.vis._entities.council import CouncilMember
 from blockether.vis._entities.council import CouncilPage
 from blockether.vis._entities.council import CouncilThread
 from blockether.vis._entities.council import Generator
+from blockether.vis._entities.council import Mapping
+from blockether.vis._entities.council import Sequence
 from blockether.vis._entities.council import Subagent
 from blockether.vis._entities.council import SubagentRecord
 from blockether.vis._ops import Entity
@@ -44,7 +46,9 @@ class Council(Entity):
     async def read(
         self, *, thread_id: int | None = ..., after: int = ..., limit: int = ...
     ) -> CouncilPage[CouncilEntry]: ...
-    async def run(self, tasks: list[dict[str, Any]]) -> list[AsyncSubagentTask]: ...
+    async def run(
+        self, tasks: Sequence[Mapping[str, object]]
+    ) -> list[AsyncSubagentTask]: ...
     @property
     def space_id(self) -> str | None: ...
     async def spawn(

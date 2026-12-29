@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import builtins
 from os import PathLike
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from blockether.vis._ops import operation
+from blockether.vis._wire import _LazyModule
 
 if TYPE_CHECKING:
     from blockether.vis import Session
+    from blockether.vis import _types_generated as _types
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
 
 __all__ = [
     "read",
@@ -99,7 +103,7 @@ def mkdir(path: str | PathLike[str], *, session: Session | None = None) -> bool:
 @operation("fs.stat")
 def stat(
     path: str | PathLike[str], *, session: Session | None = None
-) -> dict[str, Any] | None:
+) -> _types.SdkFsMetadataValue1 | None:
     """Return the kind, size and modification time of a path."""
     ...
 

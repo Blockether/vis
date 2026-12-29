@@ -12,7 +12,7 @@ import inspect
 import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields
-from typing import Any, ClassVar, Literal, Self, TypeAlias, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, TypeAlias, cast
 
 from blockether.vis._contracts import (
     activity_text_bytes,
@@ -22,7 +22,12 @@ from blockether.vis._contracts import (
 )
 
 from ._ops import operation
-from ._wire import freeze, to_wire
+from ._wire import _LazyModule, freeze, to_wire
+
+if TYPE_CHECKING:
+    from . import _types_generated as _types
+else:
+    _types = _LazyModule("blockether.vis._types_generated")
 
 __all__ = [
     "Activity",
@@ -116,9 +121,9 @@ class ActivityRow:
     id: str
     sequence: int
     operation: str
-    presenter: str
-    signal: str
-    state: str
+    presenter: _types.ActivityPresenter
+    signal: _types.ActivitySignal
+    state: _types.ActivityState
     summary: str
     resources: tuple[ActivityResource, ...]
     evidence: tuple[ActivityEvidence, ...]
@@ -129,15 +134,17 @@ class ActivityRow:
     duration_ms: int | None = None
     result_summary: str | None = None
     error_summary: str | None = None
-    summary_format: str | None = None
-    result_format: str | None = None
+    summary_format: _types.ActivityTextFormat | None = None
+    result_format: _types.ActivityTextFormat | None = None
     is_truncated: bool | None = None
     children: tuple[ActivityRow, ...] | None = None
     presentation: Mapping[str, Any] | None = None
     fallback: Mapping[str, str] | None = None
 
     @classmethod
-    def _from_validated(cls, value: Mapping[str, Any]) -> Self:
+    def _from_validated(
+        cls, value: _types.ActivityRow | _types.ActivityRow1 | _types.ActivityRow2
+    ) -> Self:
         evidence = tuple(
             ActivityEvidence(
                 **{
@@ -260,7 +267,7 @@ class ActivityProjection:
     Grouping properties are computed, not stored.
     """
 
-    state: str
+    state: _types.ActivityState
     counts: ActivityCounts
     rows: tuple[ActivityRow, ...]
 
