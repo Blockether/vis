@@ -192,12 +192,12 @@ describe('a queued turn after a failed request', () => {
       } as unknown as SseEvent),
     );
     await advance(150);
-    expect(screen.getByRole('button', { name: `${marks ? 'Next step' : 'Steer'}, queued message 1`, hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Steer, queued message 1', pressed: Boolean(marks), hidden: true })).toBeInTheDocument();
 
     await act(async () => {
       staleRead.resolve();
     });
-    expect(screen.getByRole('button', { name: `${marks ? 'Next step' : 'Steer'}, queued message 1`, hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Steer, queued message 1', pressed: Boolean(marks), hidden: true })).toBeInTheDocument();
     expect(screen.getByText('Next request')).toBeInTheDocument();
   });
 
@@ -217,7 +217,7 @@ describe('a queued turn after a failed request', () => {
     const lines = document.querySelectorAll('[data-paste-body] > :not(:has([data-slot]))');
     expect(Array.from(lines, (line) => line.textContent)).toEqual(['first', 'second']);
     act(() => events.emit({ ...row, type: 'turn.queued.updated', seq: 3, deliver: 'next_iteration' } as unknown as SseEvent));
-    expect(await screen.findByRole('button', { name: 'Next step, queued message 1' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Steer, queued message 1', pressed: true })).toBeVisible();
     expect(screen.getByRole('button', chip)).toBeVisible();
   });
 

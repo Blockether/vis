@@ -209,7 +209,7 @@ To make a message wait for its own turn again, move the line up. Commands starti
 
 ### Send a queued message now
 
-To add a message to the running turn, select **Steer** on a single queued message, or press **C-x q s** for the whole queue. The message shows **Next step** until the turn reads it. Select **Next step** to make it wait again. If the running turn ends first, these messages start the next turn together.
+To add a message to the running turn, select **Steer** on a single queued message, or press **C-x q s** for the whole queue. **Steer** stays pressed until the turn reads the message. Select it again to make the message wait. If the running turn ends first, these messages start the next turn together.
 
 To skip the queue with a new message, hold the send button on a phone or press **Ctrl+Enter** or
 **⌘Enter** on a keyboard.

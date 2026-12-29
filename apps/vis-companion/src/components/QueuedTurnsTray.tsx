@@ -369,17 +369,17 @@ export function QueuedTurnsTray({
                       {(isSteered || isAlone) && (<>
                         <Button
                           type="button"
-                          variant={isSteered ? 'outline' : 'default'}
                           size="inline"
-                          aria-label={`${isSteered ? 'Next step' : 'Steer'}, queued message ${index + 1}`}
+                          aria-pressed={isSteered}
+                          aria-label={`Steer, queued message ${index + 1}`}
                           title={isSteered ? 'Goes into the running turn at its next step. Select to wait for the turn end' : 'Add this message to the running turn at its next step'}
-                          className={cn('shrink-0', PRESS_THROUGH)}
+                          className={cn('shrink-0', isSteered && 'border-accent-foreground bg-accent-foreground text-accent emphasis-brand', PRESS_THROUGH)}
                           disabled={actionsDisabled}
                           onClick={() => onSteer(isSteered
                             ? steered.filter((row) => row !== item).map((row) => row.turnId)
                             : [...steered, item].map((row) => row.turnId))}
                         >
-                          {isSteered ? 'Next step' : 'Steer'}
+                          Steer
                         </Button>
                         <span aria-hidden="true" data-action-divider className="h-3.5 border-l border-code-duration/40" />
                       </>)}

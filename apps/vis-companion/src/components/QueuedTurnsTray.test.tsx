@@ -583,7 +583,7 @@ describe('the line that gathers the next turn', () => {
     const { onSteer, items } = setup([queued[0]]);
     expect(items).toHaveLength(1);
     expect(screen.queryByRole('slider')).toBeNull();
-    const steer = screen.getByRole('button', { name: 'Steer, queued message 1' });
+    const steer = screen.getByRole('button', { name: 'Steer, queued message 1', pressed: false });
     expect(steer).toHaveTextContent(/^Steer$/);
     // User report: Steer looked like plain text. It has the face of a button.
     expect(steer).toHaveClass('bg-accent', 'text-accent-foreground', 'h-(--layout-inline-height)');
@@ -594,9 +594,13 @@ describe('the line that gathers the next turn', () => {
     expect(onSteer).toHaveBeenLastCalledWith(['turn-2']);
     cleanup();
     const back = setup([steered(queued[0])]);
-    const next = screen.getByRole('button', { name: 'Next step, queued message 1' });
-    expect(next).toHaveClass('border-field-edge', 'h-(--layout-inline-height)');
-    fireEvent.click(next);
+    // User choice: a chosen Steer stays in place as a pressed button, bolder and with its colours turned over.
+    const pressed = screen.getByRole('button', { name: 'Steer, queued message 1', pressed: true });
+    expect(pressed).toHaveTextContent(/^Steer$/);
+    expect(pressed).toHaveClass('bg-accent-foreground', 'text-accent', 'emphasis-brand', 'h-(--layout-inline-height)');
+    expect(pressed).not.toHaveClass('bg-accent');
+    expect(pressed).not.toHaveClass('emphasis-strong');
+    fireEvent.click(pressed);
     expect(back.onSteer).toHaveBeenLastCalledWith([]);
     cleanup();
     setup([queued[0], second]);
@@ -608,8 +612,8 @@ describe('the line that gathers the next turn', () => {
 
   it('shows a message that goes into the running turn above the group, and takes it back alone', () => {
     const { onSteer, onGather } = setup([marked(queued[0]), second, steered(third)]);
-    expect(turns()).toEqual([`T1 ${third.preview}Next step`, `T2 ${queued[0].preview}`, `T3 ${second.preview}`]);
-    fireEvent.click(screen.getByRole('button', { name: 'Next step, queued message 1' }));
+    expect(turns()).toEqual([`T1 ${third.preview}Steer`, `T2 ${queued[0].preview}`, `T3 ${second.preview}`]);
+    fireEvent.click(screen.getByRole('button', { name: 'Steer, queued message 1', pressed: true }));
     expect(onSteer).toHaveBeenCalledExactlyOnceWith([]);
     expect(onGather).not.toHaveBeenCalled();
     cleanup();
