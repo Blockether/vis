@@ -1,11 +1,11 @@
 import { createContext, type ReactNode } from 'react';
-import { shellCaption } from '../lib/shell-caption';
+import { shellCaption, type ShellIcon } from '../lib/shell-caption';
 import type { ActivityProjection } from '../lib/wire.generated';
 
 /** One counter in the margin: the words, and the tone that repeats them. */
 export interface ActivityCostPart {
   readonly text: string;
-  readonly icon?: 'failure' | 'cancelled' | 'mutation' | 'observation' | 'verification' | 'command' | 'git' | 'external';
+  readonly icon?: 'failure' | 'cancelled' | 'mutation' | 'observation' | 'verification' | 'external' | ShellIcon;
   readonly running?: number;
   /** Empty for the margin's own ink — a count that needs no colour to be read. */
   readonly tone: string;
@@ -16,12 +16,13 @@ export interface ActivityCostPart {
 // two identical commands can be distinct runs.
 export function activityCostParts(activity?: ActivityProjection): readonly ActivityCostPart[] {
   const handles = new Set<string>();
-  let onlyGit = true;
+  let commandIcon: ShellIcon | undefined;
   const counts = { mutation: 0, observation: 0, verification: 0, command: 0, external: 0 };
   for (const row of activity?.rows ?? []) {
     const signal = row.signal;
     if (signal === 'external' && row.presenter === 'shell') {
-      onlyGit &&= shellCaption(row).icon === 'git';
+      const icon = shellCaption(row).icon;
+      commandIcon = commandIcon && commandIcon !== icon ? 'terminal' : icon;
       const handle = row.handle_id ?? row.presentation?.handle_id;
       if (handle) handles.add(handle);
       else counts.command++;
@@ -36,7 +37,7 @@ export function activityCostParts(activity?: ActivityProjection): readonly Activ
     const count = counts[kind];
     if (!count) return;
     const plural = count === 1 || kind === 'external' ? '' : 's';
-    const icon = kind === 'command' && onlyGit ? 'git' : kind;
+    const icon = kind === 'command' ? commandIcon : kind;
     parts.push({ icon, text: `${count} ${kind}${plural}`, tone });
   }
   add('mutation', 'text-accent-ink');

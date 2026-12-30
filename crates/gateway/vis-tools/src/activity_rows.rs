@@ -56,16 +56,88 @@ pub(crate) fn listing(listings: &[Listing]) -> Row {
     quiet("ls", Signal::Observation, "Listed", &paths.join(", "))
 }
 
-/// Program arguments can contain private paths, headers or commit messages. Show only
-/// a known Git operation and the switches that change its meaning. Never replay this label.
-fn git_label(program: &str, args: &[String]) -> Option<String> {
+/// Arguments may contain credentials, paths and source text. Only publish known
+/// command words. Script text and the program that actually runs stay unchanged.
+fn program_label(program: &str, args: &[String]) -> Option<String> {
     if args.is_empty() {
         return None;
     }
     let name = program.rsplit(['/', '\\']).next()?;
-    if !matches!(name, "git" | "git.exe") {
+    let name = name
+        .strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".cmd"))
+        .unwrap_or(name);
+    if name == "git" {
+        return git_label(args);
+    }
+    if !matches!(
+        name,
+        "gh" | "npm"
+            | "npx"
+            | "cargo"
+            | "rg"
+            | "ripgrep"
+            | "python"
+            | "python3"
+            | "cua-driver"
+            | "vis"
+    ) {
         return None;
     }
+    let mut words = args.iter().map(String::as_str);
+    let mut label = name.to_owned();
+    while let Some(word) = words.next() {
+        match (name, word) {
+            ("gh", "-R" | "--repo") | ("npm", "--prefix" | "-w" | "--workspace") => {
+                if words.next().is_none() {
+                    break;
+                }
+            }
+            ("npm", "-s" | "--silent")
+            | ("npx", "-y" | "--yes")
+            | ("cargo", "-q" | "--quiet" | "+stable" | "+nightly" | "+beta") => {}
+            _ if public_subcommand(&label, word) => {
+                label.push(' ');
+                label.push_str(word);
+            }
+            _ => break,
+        }
+    }
+    (label != name).then_some(label)
+}
+
+fn public_subcommand(command: &str, word: &str) -> bool {
+    let allowed = match command {
+        "gh" => "api pr issue run workflow release repo search",
+        "gh run" => "list view watch rerun cancel download",
+        "gh pr" => "list view create checks diff merge checkout",
+        "gh issue" | "gh repo" | "gh release" => "list view create",
+        "gh workflow" => "list view run",
+        "gh search" => "code repos issues prs",
+        "cargo" => "build b test t check clippy fmt run r doc clean install update tree nextest",
+        "cargo fmt" => "--check",
+        "cargo nextest" | "npx vitest" => "run",
+        "npm" => "run run-script ci install i test t start init publish audit update",
+        "npm run" | "npm run-script" => concat!(
+            "lint typecheck build build:web test test:layout test:spacing test:typography ",
+            "test:design test:overlays dev look format"
+        ),
+        "npx" => "vite vitest tsc eslint oxlint prettier playwright",
+        "npx vite" => "build preview",
+        "npx tsc" => "--noEmit",
+        "cua-driver" => "call",
+        "cua-driver call" => "get_window_state click",
+        "vis" => "web",
+        "npx playwright" => "test",
+        "rg" | "ripgrep" => "--files",
+        "python" | "python3" => "-m",
+        "python -m" | "python3 -m" => "pytest unittest pip",
+        _ => return false,
+    };
+    allowed.split_ascii_whitespace().any(|known| word == known)
+}
+
+fn git_label(args: &[String]) -> Option<String> {
     let mut words = args.iter().map(String::as_str);
     let operation = loop {
         match words.next()? {
@@ -113,7 +185,7 @@ fn git_label(program: &str, args: &[String]) -> Option<String> {
 
 /// The current row of one shell command. `output` has both streams in the order they came.
 pub(crate) fn shell(result: &ShellResult, output: &str, args: &[String]) -> Row {
-    let label = git_label(&result.command, args);
+    let label = program_label(&result.command, args);
     let command = label.as_deref().unwrap_or_else(|| result.command.trim());
     let verb = services::SHELL;
     let head = command.lines().next().unwrap_or(verb);
@@ -214,9 +286,56 @@ mod tests {
     }
 
     #[test]
+    fn activity_names_tools_but_keeps_argv_values_private() {
+        for (program, args, expected) in [
+            ("/bin/gh", &["pr", "view", "private"][..], "gh pr view"),
+            ("gh", &["-R", "private", "run", "list"], "gh run list"),
+            ("gh", &["api", "private"], "gh api"),
+            ("gh", &["api", "list"], "gh api"),
+            ("npx", &["tsc", "--noEmit", "private"], "npx tsc --noEmit"),
+            (
+                "cua-driver",
+                &["call", "click", "private"],
+                "cua-driver call click",
+            ),
+            ("vis", &["web", "private"], "vis web"),
+            ("npm", &["install", "test"], "npm install"),
+            (
+                "npm.cmd",
+                &["--prefix", "private", "run", "lint"],
+                "npm run lint",
+            ),
+            ("cargo", &["fmt", "--check"], "cargo fmt --check"),
+            ("gh", &["unknown", "private"], "gh"),
+            ("cargo", &["+stable", "test", "-p", "private"], "cargo test"),
+            (
+                "npm",
+                &["run", "-s", "test:layout", "--", "private"],
+                "npm run test:layout",
+            ),
+            ("npm", &["run", "private"], "npm run"),
+            (
+                "npx",
+                &["vite", "build", "--config", "private"],
+                "npx vite build",
+            ),
+            ("rg", &["--files", "private"], "rg --files"),
+            ("rg", &["private"], "rg"),
+            ("spel", &["open", "private"], "spel"),
+        ] {
+            let run = crate::shell_tests::result("job-1", program, ShellStatus::Exited);
+            let words = args.iter().copied().map(String::from).collect::<Vec<_>>();
+            let row = shell(&run, "", &words);
+            assert_eq!(row.presentation.as_ref().unwrap().headline, expected);
+            assert!(!json!(row).to_string().contains("private"));
+            assert_eq!(run.command, program);
+        }
+    }
+
+    #[test]
     fn only_known_git_operations_and_switches_are_visible() {
         let label = |words: &[&str]| {
-            git_label(
+            program_label(
                 "/bin/git",
                 &words.iter().copied().map(String::from).collect::<Vec<_>>(),
             )
@@ -243,7 +362,7 @@ mod tests {
         );
         assert_eq!(label(&["-c", "private"]), None);
         assert_eq!(label(&["custom-alias", "log"]), None);
-        assert_eq!(git_label("other", &["log".into()]), None);
+        assert_eq!(program_label("other", &["log".into()]), None);
     }
 
     // User report: `rg` with no match (exit 1) showed a failed mark and "1 failed".

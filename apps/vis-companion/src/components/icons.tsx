@@ -134,6 +134,7 @@ import {
   MessageSquareMore,
   Maximize2,
   Box,
+  Package,
   Workflow,
   Timer,
   MemoryStick,
@@ -473,6 +474,10 @@ export function TestModelIcon({ className }: { className?: string }) {
 
 export function GenerationIcon({ className }: { className?: string }) {
   return <Mark icon={Box} className={className} />;
+}
+
+export function PackageIcon({ className }: { className?: string }) {
+  return <Mark icon={Package} className={className} />;
 }
 
 export function DecisionIcon({ className }: { className?: string }) {

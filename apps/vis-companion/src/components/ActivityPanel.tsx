@@ -6,15 +6,15 @@ import { cn } from '@/lib/utils';
 import { ChevronIcon, CircleCheckIcon, CircleSlashIcon, CircleXIcon } from './icons';
 import { tallySum } from '../lib/view-detail';
 import { iconSize } from './ui/classes';
-import rustLogo from './language-logos/rust.svg';
-import clojureLogo from './language-logos/clojure.svg';
-import pythonLogo from './language-logos/python.svg';
-import javascriptLogo from './language-logos/javascript.svg';
+import rustLogo from './language-logos/rust.svg?inline';
+import clojureLogo from './language-logos/clojure.svg?inline';
+import pythonLogo from './language-logos/python.svg?inline';
+import javascriptLogo from './language-logos/javascript.svg?inline';
 import { keyed } from '../lib/keyed';
 import { ShellView } from './ShellView';
 import { Fragment, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { commandLabel } from '../lib/digest-caption';
-import { shellCaption } from '../lib/shell-caption';
+import { shellCaption, shellLabels, type ShellIcon } from '../lib/shell-caption';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
 import { MARK_INK, TONE_WORD } from '../lib/view-ink';
 import { transcriptEnterClass } from './ChatContent';
@@ -53,7 +53,7 @@ import {
 } from '../lib/activity';
 import { fileName } from '../lib/session-file';
 import { rootRelativePath } from '../lib/path';
-import { AppIcon, ArrowOutIcon, LoadingIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
+import { AppIcon, ArrowOutIcon, GitHubMark, LoadingIcon, ImageIcon, PackageIcon, PencilIcon, SearchIcon, SelectToolIcon } from './icons';
 import { ReviewPathContext, useOpenPath } from '../lib/open-path';
 import { useSessionRoots } from '../lib/session-roots';
 import { type ActivityCostPart, ActivityAttachmentContext, activityStatePart, activityCostParts } from './activity-parts';
@@ -93,7 +93,17 @@ function activityStepHeadline(row: ActivityRow): string {
   return [receiptHeadline(row) ?? row.operation, activityStepObject(row)].filter(Boolean).join(' · ');
 }
 
-const tallyMarks = { observation: 'files', verification: 'checklist', command: 'terminal', git: 'branch', external: 'globe' } as const;
+function TallyMark({ icon }: { icon: NonNullable<ActivityCostPart['icon']> }) {
+  switch (icon) {
+    case 'failure': return <CircleXIcon className="text-err" />;
+    case 'cancelled': return <CircleSlashIcon />;
+    case 'mutation': return <PencilIcon />;
+    case 'observation': return <AppIcon name="files" />;
+    case 'verification': return <AppIcon name="checklist" />;
+    case 'external': return <AppIcon name="globe" />;
+    default: return <ShellMark icon={icon} className={iconSize.text} />;
+  }
+}
 
 function RunningCount({ count, className }: { count: number; className?: string }) {
   return (
@@ -131,13 +141,7 @@ export function ActivityTally({
                 title={part.text}
                 className={`${countPair} align-middle ${index ? 'ml-(--layout-gap)' : ''} ${part.tone}`}
               >
-                {part.icon === 'failure'
-                  ? <CircleXIcon className="text-err" />
-                  : part.icon === 'cancelled'
-                    ? <CircleSlashIcon />
-                    : part.icon === 'mutation'
-                      ? <PencilIcon />
-                      : <AppIcon name={tallyMarks[part.icon]} />}
+                <TallyMark icon={part.icon} />
                 <CountNumber value={part.text.slice(0, split)} />
                 <span className="sr-only">{part.text.slice(split)}</span>
               </IconText>
@@ -880,8 +884,8 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   const tone = stepTone(row);
   const search = row.operation === 'grep' && row.presenter !== 'shell';
   const command = row.presenter === 'shell' ? shellCaption(row) : undefined;
-  const git = command?.icon === 'git';
-  const raw = presentation || git ? '' : activityStepObject(row);
+  const named = command?.icon === 'terminal' ? undefined : command;
+  const raw = presentation || named ? '' : activityStepObject(row);
   const query = raw || presentation?.summary;
   const targets = search && query ? searchCaptionParts(query) : undefined;
   const summary = raw && targets ? targets.prefix + targets.names.join(', ') : raw;
@@ -899,7 +903,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   // The group already has a heading. Its rows need the arguments that
   // distinguish repeated invocations. Let the available width limit the line.
   const groupedShell = row.presenter === 'shell' && groupLabel !== undefined;
-  const lead = git ? command.title : groupedShell
+  const lead = named ? named.title : groupedShell
     ? shell?.command.join(' ') || headline
     : row.presenter === 'shell'
       ? commandPreview(headline)
@@ -962,9 +966,8 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
     singleTest: !nested && groupLabel === undefined && isTestRun(row),
     tone, caption, captionIsOutcome, aside, shell,
     groupedShell, lead, linkedSummary, commandError, delta, duration,
-    gitCommand: git ? commandPreview(command.command) : undefined,
-    gitFile: git && command.file ? fileName(command.file) : undefined,
-    gitInShell: git && groupedShell && groupLabel !== 'Git',
+    named,
+    inlineMark: named && groupedShell && groupLabel === shellLabels.terminal ? named.icon : undefined,
     children, hasChildren, Headline, diffs, patch, outcome,
     touched, object, showsOutcome, showsFiles, openable, argumentOnly, labelGivesWay,
   };
@@ -1044,13 +1047,39 @@ const logosByLanguage = new Map([
   ['rs', rustLogo], ['clj', clojureLogo], ['py', pythonLogo], ['js', javascriptLogo],
 ]);
 
-function LanguageLogo({ language }: { language: string }) {
+function LanguageLogo({ language, className = iconSize.text }: { language: string; className?: string }) {
   const src = logosByLanguage.get(language);
   if (!src) return null;
   return language === 'rs'
-    ? <span data-language-logo={language} aria-hidden="true" className={`${iconSize.text} shrink-0 bg-code-result`}
+    ? <span data-language-logo={language} aria-hidden="true" className={`${className} shrink-0 self-center bg-code-result`}
         style={{ mask: `url("${src}") center / contain no-repeat` }} />
-    : <img data-language-logo={language} aria-hidden="true" alt="" className={`${iconSize.text} shrink-0`} src={src} />;
+    : <img data-language-logo={language} aria-hidden="true" alt="" className={`${className} shrink-0 self-center`} src={src} />;
+}
+
+const shellMarks = {
+  git: 'branch', files: 'files', search: 'search', read: 'book', terminal: 'terminal',
+  process: 'activity', network: 'globe', build: 'tools', image: 'image', vis: 'app',
+} as const;
+
+function ShellMark({ icon, className }: { icon: ShellIcon; className: string }) {
+  switch (icon) {
+    case 'github': return <GitHubMark className={className} />;
+    case 'desktop': return <SelectToolIcon className={className} />;
+    case 'npm': return <PackageIcon className={className} />;
+    case 'cargo': return <LanguageLogo language="rs" className={className} />;
+    case 'node': return <LanguageLogo language="js" className={className} />;
+    case 'python': return <LanguageLogo language="py" className={className} />;
+    default: return <AppIcon name={shellMarks[icon]} className={className} />;
+  }
+}
+
+function CommandName({ action }: { action: ReturnType<typeof shellCaption> }) {
+  if (action.file) return <>{action.icon === 'git' ? 'Reading' : 'Running'} <ActivityTargets names={[fileName(action.file)]} /></>;
+  if (action.query) {
+    const { prefix, names } = searchCaptionParts(action.query);
+    return <>{action.title} {prefix}<ActivityTargets names={names} /></>;
+  }
+  return action.title;
 }
 
 /** The logo names the language, so the text shows only the target. */
@@ -1073,13 +1102,13 @@ function StepName({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boo
   if (presentation?.trail?.length) return <ActivityHeadline headline={lead} trail={presentation.trail} className={shrink} />;
   return (
     <span className={`${column ? 'activity-verb' : 'min-w-0'} ${rich ? '[overflow-wrap:anywhere]' : 'truncate'} ${shrink}`} title={stepNameTitle(row, step)}>
-      {step.gitFile ? <>Reading <ActivityTargets names={[step.gitFile]} /></> : lead}
+      {step.named ? <CommandName action={step.named} /> : lead}
     </span>
   );
 }
 
-function stepNameTitle(row: ActivityRow, { groupedShell, lead, headline, gitCommand }: StepDetails) {
-  if (gitCommand) return gitCommand;
+function stepNameTitle(row: ActivityRow, { groupedShell, lead, headline, named }: StepDetails) {
+  if (named) return commandPreview(named.command);
   if (groupedShell) return lead;
   return lead === headline ? activityStepHeadline(row) : undefined;
 }
@@ -1089,9 +1118,9 @@ function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: bo
   const name = <StepName row={row} step={step} labelGivesWay={labelGivesWay} />;
   // No row draws a state icon. The outcome caption says how it ended; a screen reader hears the word.
   const marked = row.presenter !== 'shell' && (rich || cancelled || testRun);
-  if (step.gitInShell) return (
+  if (step.inlineMark) return (
     <span className="flex min-w-0 items-center gap-(--layout-gap)">
-      <AppIcon name="branch" className={cn(iconSize.row, 'shrink-0 text-code-syntax-special')} />
+      <ShellMark icon={step.inlineMark} className={cn(iconSize.row, 'shrink-0 text-code-syntax-special')} />
       {name}
     </span>
   );
@@ -1158,11 +1187,9 @@ function StepArgument({ row, step }: StepProps) {
   );
 }
 
-function stepTriggerLayout({ openable, groupedShell }: StepDetails, separateSummary: boolean) {
+function stepTriggerLayout({ openable }: StepDetails, separateSummary: boolean) {
   if (!openable) return 'flex gap-x-(--layout-compact)';
   if (separateSummary) return 'min-w-0 w-auto! max-w-[45%]';
-  // Reserve the same space after every chevron, even for short commands.
-  if (groupedShell) return 'grid grid-cols-[minmax(0,1fr)_auto_6em]';
   return 'min-w-0 max-w-full';
 }
 
@@ -1539,7 +1566,9 @@ function groupsByArgument(group: OperationGroup) {
 function previewTarget(row: ActivityRow): string {
   if (row.presenter === 'shell') {
     const caption = shellCaption(row);
-    return caption.icon === 'git' ? caption.title : commandPreview(caption.command);
+    if (caption.query) return searchCaption(caption.query);
+    if (caption.file) return fileName(caption.file);
+    return caption.icon === 'terminal' ? commandPreview(caption.command) : caption.title;
   }
   const shell = row.presentation?.content.find((block) => block.type === 'shell');
   if (shell) return commandPreview(shell.command.join(' '));
@@ -1708,9 +1737,8 @@ function OperationIcon({ group }: { group: OperationGroup }) {
   const size = `${iconSize.row} ${tone}`;
   if (isTestRun(row)) return <AppIcon name="checklist" className={size} />;
   if (row.presenter === 'shell') {
-    const icon = shellCaption(row).icon;
-    const mark = icon === 'git' ? (group.label === 'Git' ? 'branch' : 'terminal') : icon;
-    return <AppIcon name={mark} className={size} />;
+    const icon = group.label === shellLabels.terminal ? 'terminal' : shellCaption(row).icon;
+    return <ShellMark icon={icon} className={size} />;
   }
   if (row.operation === 'grep') return <SearchIcon className={size} />;
   if (row.operation === 'attach') return <ImageIcon className={size} />;
@@ -1723,8 +1751,12 @@ function ActivityThread({ activity }: { activity: ActivityProjection }) {
   return (
     <ol aria-label="Operation groups" data-activity-chronology className="relative min-w-0 before:absolute before:border-l before:border-edge-strong">
       {groups.map((group) => {
-        const git = group.rows.every(row => row.presenter === 'shell' && shellCaption(row).icon === 'git');
-        return <ActivityGroup key={group.id} group={git ? { ...group, label: 'Git' } : group} />;
+        const first = group.rows[0];
+        if (first.presenter !== 'shell') return <ActivityGroup key={group.id} group={group} />;
+        const icon = shellCaption(first).icon;
+        const same = group.rows.every(row => row.presenter === 'shell' && shellCaption(row).icon === icon);
+        const label = shellLabels[same ? icon : 'terminal'];
+        return <ActivityGroup key={group.id} group={{ ...group, label }} />;
       })}
     </ol>
   );

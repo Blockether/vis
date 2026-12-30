@@ -133,7 +133,7 @@ it('keeps a mixed Shell group distinct from a Git group', () => {
     presentation: { headline: 'Shell', summary: '', content: [{ type: 'shell' as const, command: [command], output: [] }] },
   }));
   const view = render(<ActivityPanel inline activity={{ ...base, rows }} />);
-  expect(screen.getByRole('button', { name: /^Shell/ })).toHaveTextContent('Checking Git status, npm run lint');
+  expect(screen.getByRole('button', { name: /^Shell/ })).toHaveTextContent('Checking Git status, Linting code');
   expect(view.container.querySelector('.activity-icon .lucide-square-terminal')).toBeTruthy();
   const log = { ...rows[1], presentation: { ...rows[1].presentation, content: [{ type: 'shell' as const, command: ['git log -1'], output: [] }] } };
   view.rerender(<ActivityPanel inline activity={{ ...base, rows: [rows[0], log] }} />);

@@ -17,7 +17,7 @@ import { activityFrom } from '../test-wire';
 
 afterEach(cleanup);
 
-it.each(['grep', 'find'])('shows the %s command as typed', (tool) => {
+it.each([['grep', 'Search MixedCase'], ['find', 'Listing files']])('shows the original %s command on demand', (tool, title) => {
   const activity = activityProjection();
   const command = `${tool} -i MixedCase src`;
   activity.rows = [{
@@ -28,7 +28,8 @@ it.each(['grep', 'find'])('shows the %s command as typed', (tool) => {
     },
   }];
   paintActivity({ activity });
-  const head = screen.getByRole('button', { name: new RegExp(tool + ' -i MixedCase') });
+  const head = screen.getByRole('button', { name: new RegExp(title) });
+  expect(within(head).getByTitle(command)).toBeVisible();
   fireEvent.click(head);
   expect(screen.getByRole('group', { name: 'Shell' })).toHaveTextContent(command);
 });
@@ -54,8 +55,11 @@ it('names Git commands and keeps their original arguments in the terminal', () =
   for (const [index, command] of commands.entries()) {
     const label = screen.getByTitle(command.join(' '));
     expect(label).toBeVisible();
-    expect(label).toHaveTextContent(index < 2 ? command.join(' ') : 'Reviewing changes');
-    expect(label.closest('button')).toHaveClass('grid-cols-[minmax(0,1fr)_auto_6em]');
+    const trigger = label.closest('button')!;
+    expect(trigger).toHaveClass('flex');
+    expect(trigger.children[1]).toHaveClass('lucide-chevron-right', 'shrink-0');
+    expect(trigger.children[2]).toHaveClass('flex-auto');
+    expect(label).toHaveTextContent(['Checking processes', 'Sending an HTTP request', 'Reviewing changes', 'Reviewing changes'][index]);
   }
   expect(screen.getByTitle('git diff -- MixedCase.ts').closest('button')?.querySelector('.lucide-git-branch')).toBeTruthy();
   fireEvent.click(screen.getByTitle('git diff -- MixedCase.ts'));
@@ -102,9 +106,9 @@ it('keeps chained shell commands short, with one rail and a clock before the tim
   }];
   activity.counts = { running: 0, succeeded: 1, failed: 0, cancelled: 0 };
   paintActivity({ activity });
-  // The head is the command itself. Only the width cuts it.
-  const head = screen.getByRole('button', { name: /gh run cancel/ });
-  expect(within(head).getByTitle(command)).toHaveTextContent(command, { normalizeWhitespace: false });
+  // The first command names the chain. The tooltip keeps the exact text.
+  const head = screen.getByRole('button', { name: /Cancelling a workflow run/ });
+  expect(within(head).getByTitle(command)).toHaveTextContent('Cancelling a workflow run');
   expect(within(head).getByTitle(command)).toHaveClass('truncate');
   const time = within(head).getByLabelText('Duration 50.5s');
   expect(time.firstElementChild).toHaveClass('lucide-clock');
@@ -155,7 +159,7 @@ it('paints a shell block with its outcome, aside and live tail', () => {
   expect(document.querySelector('[data-activity-outcome]')).toHaveTextContent('41 passed');
   expect(document.querySelector('[data-activity-aside]')).toHaveTextContent('~/vis · exit 0');
   expect(document.querySelector('[data-shell-view]')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /npm test && npm run lint/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Running tests and linting/ }));
   const block = screen.getByRole('group', { name: 'Shell' });
   // A phone hides the aside in the head line, so the open step repeats it first.
   expect(document.querySelector('[data-activity-aside-body]')).toHaveTextContent('~/vis · exit 0');
@@ -1126,7 +1130,7 @@ it.each(['running', 'failed', ] as const)(
   },
 );
 
-it('sums the time of a finished Shell group in its heading', () => {
+it('sums the time of a finished file reading group in its heading', () => {
   const activity = activityProjection();
   const shell = (id: string, sequence: number, duration_ms?: number) => ({
     ...activity.rows[0], id, sequence, duration_ms, operation: 'bash', presenter: 'shell' as const,
@@ -1136,7 +1140,7 @@ it('sums the time of a finished Shell group in its heading', () => {
   });
   activity.rows = [49, 26, 62, 132].map((ms, index) => shell(`s${index}`, index + 1, ms));
   const { rerender } = render(<ActivityPanel activity={activity} inline />);
-  const head = () => screen.getByRole('button', { name: /^Shell/ });
+  const head = () => screen.getByRole('button', { name: /^Read/ });
   expect(within(head()).getByLabelText('Duration 269ms')).toBeVisible();
   activity.rows = [...activity.rows.slice(0, 3), shell('s3', 4)];
   rerender(<ActivityPanel activity={{ ...activity }} inline />);

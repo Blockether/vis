@@ -1,5 +1,6 @@
 import { receiptHeadline, searchCaptionParts, testTitle, workTitle } from './activity';
 import { shellCaption } from './shell-caption';
+import { fileName } from './session-file';
 import { attachmentIsArtifact, isVisualization } from './artifacts';
 import type { ActivityRow, IterationAttachment } from './wire.generated';
 import type { HeldBlock } from './types';
@@ -36,7 +37,13 @@ type Caption = string | { prefix: string; names: string[] };
 
 function activityTitle(row: ActivityRow | undefined): Caption {
   if (!row) return '';
-  if (row.presenter === 'shell') return shellCaption(row).title;
+  if (row.presenter === 'shell') {
+    const { title, query, file, icon } = shellCaption(row);
+    if (file && icon !== 'git') return { prefix: 'Running ', names: [fileName(file)] };
+    if (!query) return title;
+    const { prefix, names } = searchCaptionParts(query);
+    return { prefix: title + ' ' + prefix, names };
+  }
   const headline = receiptHeadline(row)?.trim();
   const object = row.fallback?.object;
   if (!row.presentation && object) {

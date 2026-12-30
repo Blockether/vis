@@ -217,19 +217,43 @@ describe('execution grouping', () => {
   });
 
   it.each([
-    ['rg --files src', 'folder'],
-    ['git grep needle', 'git-branch'],
-    ['cargo build', 'square-terminal'],
-  ])('uses the operation icon for %s in Activity, not in the digest', (command, icon) => {
+    ['rg --files src', 'Listing files', '.lucide-folder'],
+    ['grep -n needle src', 'Search needle', '.lucide-search'],
+    ['rg -n needle src', 'Search needle', '.lucide-search'],
+    ['ripgrep needle src', 'Search needle', '.lucide-search'],
+    ['git -C repo grep -n needle', 'Search needle', '.lucide-search'],
+    ['cargo build -p app', 'Building Rust project', '[data-language-logo=rs]'],
+    ['npm run test:layout', 'Testing layout', '.lucide-package'],
+    ['npx vite build', 'Building with Vite', '.lucide-package'],
+    ['gh run list', 'Listing workflow runs', 'svg[viewBox="0 0 16 16"]'],
+    ['node scripts/check.mjs', 'Running check.mjs', '[data-language-logo=js]'],
+    ['python3 scripts/check.py', 'Running check.py', '[data-language-logo=py]'],
+    ['cua-driver call get_window_state', 'Inspecting a window', '.lucide-mouse-pointer-2'],
+    ['vis web --no-open', 'Running Vis web', '.lucide-layout-grid'],
+    ['curl -sI https://example.test', 'Checking HTTP headers', '.lucide-globe'],
+    ['spel open', 'Running spel', '.lucide-square-terminal'],
+  ])('uses the same action and mark for %s in Activity and the digest count', (command, title, mark) => {
     const shell = activity('succeeded', command);
     shell.rows[0].presenter = 'shell';
     shell.rows[0].operation = 'bash';
+    shell.rows[0].signal = 'external';
+    shell.rows[0].presentation = { headline: 'Shell', summary: '', content: [{ type: 'shell', command: [command], output: [] }] };
     const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([
       { code: 'check()', activity: shell, stdout: 'done' },
     ]))} />);
-    const mark = 'svg.lucide-' + icon;
-    expect(view.container.querySelector('[data-step-digest]')?.querySelector(':scope > svg:not(.lucide-chevron-right)')).toBeNull();
-    expect(view.container.querySelector('[data-activity-chronology]')?.querySelector(mark)).toBeTruthy();
+    const digest = view.container.querySelector('[data-step-digest]')!;
+    expect(digest).toHaveAttribute('title', title);
+    expect(digest.querySelector(':scope > svg:not(.lucide-chevron-right)')).toBeNull();
+    expect(digest.querySelector('[data-count-pair] ' + mark)).toBeTruthy();
+    expect(view.container.querySelector('.activity-icon ' + mark)).toBeTruthy();
+    if (command.startsWith('spel')) return;
+    const label = view.getByTitle(command);
+    if (title.startsWith('Search ')) expect(label.querySelector('code')).toHaveTextContent('needle');
+    else if (command.startsWith('node') || command.startsWith('python3')) {
+      expect(label.querySelector('code')).toHaveTextContent('check.');
+      expect(digest.querySelector('code')).toHaveTextContent('check.');
+    }
+    else expect(label).toHaveTextContent(title);
   });
 
   it('shows code and output together without a label or a code toggle', () => {
