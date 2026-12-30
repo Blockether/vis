@@ -357,6 +357,13 @@ impl SettingChange {
     }
 }
 
+/// `gateway.json` `/$defs/settings_item/oneOf/0`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingFound {
+    pub setting: Setting,
+}
+
 /// One scope on the way from the machine to the target of the settings.
 /// `gateway.json` `/$defs/setting_level`.
 /// Other keys are allowed. This type drops them.
@@ -415,6 +422,14 @@ pub struct SettingPreview {
     /// The value of a string setting: one line without control characters.
     /// Bounds: `maxLength` 4096, `pattern` `^[^\u0000-\u001f\u007f]*$`.
     pub value: String,
+}
+
+/// `gateway.json` `/$defs/settings_item/oneOf/1`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingRefused {
+    pub status: i64,
+    pub error: crate::gateway::ErrorBody,
 }
 
 /// Bounds: a rule in `allOf`.
@@ -593,6 +608,41 @@ impl SettingsGroup {
             toggles,
         }
     }
+}
+
+/// One setting, or why the gateway cannot give it.
+/// `gateway.json` `/$defs/settings_item`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged, try_from = "crate::open::Any")]
+pub enum SettingsItem {
+    SettingFound(Box<SettingFound>),
+    SettingRefused(Box<SettingRefused>),
+}
+
+impl TryFrom<crate::open::Any> for SettingsItem {
+    type Error = String;
+
+    fn try_from(value: crate::open::Any) -> Result<Self, String> {
+        match value {
+            crate::open::Any::Object(_) if value.get("status").is_some() => {
+                crate::open::exact(value).map(Self::SettingRefused)
+            }
+            crate::open::Any::Object(_) => crate::open::exact(value).map(Self::SettingFound),
+            crate::open::Any::Null
+            | crate::open::Any::Bool(_)
+            | crate::open::Any::Number(_)
+            | crate::open::Any::String(_)
+            | crate::open::Any::Array(_) => {
+                Err("The value is not one of: object, object.".to_owned())
+            }
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/settings_items`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SettingsItems {
+    pub items: std::collections::BTreeMap<String, SettingsItem>,
 }
 
 /// Bounds: a rule in `allOf`.

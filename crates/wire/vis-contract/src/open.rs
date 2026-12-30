@@ -176,6 +176,17 @@ pub fn fields_of(row: impl Serialize) -> Object {
     }
 }
 
+/// Serde also accepts positional arrays for structs. A strict nullable object does not.
+pub(crate) fn nullable_object<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    from: D,
+) -> Result<Nullable<T>, D::Error> {
+    Option::<Object>::deserialize(from)?
+        .map(|fields| serde_json::from_value(Value::Object(fields)))
+        .transpose()
+        .map(Nullable::from)
+        .map_err(D::Error::custom)
+}
+
 /// A field that its variant must have.
 pub(crate) fn needed<T>(value: Option<T>, name: &str) -> Result<T, String> {
     value.ok_or_else(|| format!("missing field `{name}`"))

@@ -179,6 +179,16 @@ pub struct DrainRequest {
 )]
 pub struct Empty {}
 
+/// `gateway.json` `/$defs/error_body`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ErrorBody {
+    pub r#type: String,
+    pub message: String,
+    #[serde(flatten)]
+    pub error_details: ErrorDetails,
+}
+
 /// What a program can read about an error besides its type and its message. Each error has only the
 /// names that fit it.
 /// `gateway.json` `/$defs/error_details`.

@@ -1,5 +1,6 @@
 use serde_json::Value;
 use std::sync::Arc;
+use vis_contract::settings::{SettingsItem, SettingsItems};
 use vis_gateway_core::{
     Body, Config, Gateway, Header, Ports, Request,
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
@@ -36,6 +37,14 @@ fn default_settings_nest_their_toggles_and_answer_in_batches() {
     vis_testkit::assert_schema("gateway", "settings_read", &batch);
     assert_eq!(batch["items"]["unknown"]["status"], 404);
     assert_eq!(batch["items"]["Invalid"]["status"], 400);
+    let decoded: SettingsItems = serde_json::from_value(batch.clone()).unwrap();
+    let SettingsItem::SettingRefused(refused) = &decoded.items["unknown"] else {
+        panic!("expected a refusal for the unknown setting")
+    };
+    assert_eq!(refused.status, 404);
+    assert_eq!(refused.error.r#type, "unknown-setting");
+    assert_eq!(refused.error.message, "No setting in this scope");
+    assert_eq!(refused.error.error_details.id.as_deref(), Some("unknown"));
     let settings = get("/v1/settings");
     for (state, expected) in [
         (vis_contract::gateway::KeepAwake::Inactive, "inactive"),

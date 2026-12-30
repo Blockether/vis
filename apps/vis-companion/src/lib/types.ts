@@ -2,6 +2,7 @@
 // companion reads are typed; unknown fields are preserved but ignored.
 
 import type {
+  EmptyObject,
   EventPayloads,
   ProviderAuth,
   SessionAttachedPayload,
@@ -270,8 +271,12 @@ interface EventEnvelope {
 
 export type SseEventType = keyof Payloads;
 
-/** The event with the type `T`. */
-export type EventOf<T extends SseEventType> = { [K in T]: { type: K } & Omit<EventEnvelope, keyof Payloads[K]> & Payloads[K] }[T];
+/** The event with the type `T`. A closed empty payload adds no fields to its envelope. */
+export type EventOf<T extends SseEventType> = {
+  [K in T]: { type: K } & (
+    Payloads[K] extends EmptyObject ? EventEnvelope : Omit<EventEnvelope, keyof Payloads[K]> & Payloads[K]
+  );
+}[T];
 
 /** The hub makes this one: a read changed a task. */
 interface TaskRefreshed {

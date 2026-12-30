@@ -53,42 +53,6 @@ fn data(response: &Response) -> Value {
     serde_json::from_slice(bytes).expect("JSON answer")
 }
 
-fn schema_registry() -> jsonschema::Registry<'static> {
-    let schema = vis_testkit::current_workspace()
-        .unwrap()
-        .join("contract/schema");
-    let mut registry = jsonschema::Registry::new();
-    for file in fs::read_dir(schema).unwrap() {
-        let file = file.unwrap().path();
-        if file.extension().is_none_or(|ext| ext != "json") {
-            continue;
-        }
-        let schema: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
-        let id = schema["$id"].as_str().unwrap().to_owned();
-        registry = registry.add(id, schema).unwrap();
-    }
-    registry.prepare().unwrap()
-}
-
-fn validate(definition: &str, body: &Value, registry: &jsonschema::Registry<'_>) {
-    let definition = if definition.contains(".json") {
-        format!("https://vis.blockether.com/schema/{definition}")
-    } else {
-        format!("https://vis.blockether.com/schema/gateway.json#/$defs/{definition}")
-    };
-    let schema =
-        json!({"$schema": "https://json-schema.org/draft/2020-12/schema", "$ref": definition});
-    let validator = jsonschema::options()
-        .with_registry(registry)
-        .build(&schema)
-        .unwrap();
-    let errors = validator
-        .iter_errors(body)
-        .map(|err| err.to_string())
-        .collect::<Vec<_>>();
-    assert!(errors.is_empty(), "{definition}: {errors:?}");
-}
-
 #[test]
 fn review_reaches_the_session_lookup() {
     let (gateway, _) = open();
@@ -110,7 +74,6 @@ fn a_missing_turn_is_not_found() {
 #[test]
 fn lifecycle_handler_answers_match_their_contracts() {
     let (gateway, _) = open();
-    let registry = schema_registry();
     for (method, pattern) in [
         (Method::Get, "/healthz"),
         (Method::Get, "/readyz"),
@@ -133,7 +96,7 @@ fn lifecycle_handler_answers_match_their_contracts() {
         }
         let response = ready(gateway.handle(request));
         assert_eq!(response.status, 200, "{} {path}", route.method.as_str());
-        validate(route.response_schema.unwrap(), &data(&response), &registry);
+        vis_testkit::assert_schema("gateway", route.response_schema.unwrap(), &data(&response));
     }
     let drain = |body: &[u8]| {
         ready(gateway.handle(call("POST", "/v1/admin/drain").with_body(body.to_vec())))
@@ -150,7 +113,7 @@ fn lifecycle_handler_answers_match_their_contracts() {
     ] {
         let response = drain(invalid.as_bytes());
         assert_eq!(response.status, 400);
-        validate("error_response", &data(&response), &registry);
+        vis_testkit::assert_schema("gateway", "error_response", &data(&response));
     }
     let refused = ready(gateway.handle(Request::new("GET", "/v1/admin/status")));
     assert_eq!(refused.status, 426);
@@ -160,7 +123,7 @@ fn lifecycle_handler_answers_match_their_contracts() {
     assert!(message.contains("X-Vis-Protocol"));
     assert!(message.contains("session"));
     assert!(!message.contains("Update this client"));
-    validate("incompatible_protocol", &data(&refused), &registry);
+    vis_testkit::assert_schema("gateway", "incompatible_protocol", &data(&refused));
 }
 
 #[test]
@@ -907,7 +870,7 @@ fn settings_batch_is_atomic_and_uses_a_checked_revision() {
     };
     let (code, before) = send("GET", "/v1/settings", Value::Null);
     assert_eq!(code, 200);
-    validate("settings", &before, &schema_registry());
+    vis_testkit::assert_schema("gateway", "settings", &before);
     let edits = |second: Value| {
         json!({"scope":"global", "revision": before["revision"], "changes":[
             {"id":"sounds", "action":"value", "value":true}, second
@@ -1010,7 +973,7 @@ fn media_tickets_admit_only_the_signed_action_and_path() {
     )));
     assert_eq!(link.status, 200);
     let body = data(&link);
-    validate("turn_attachment_link", &body, &schema_registry());
+    vis_testkit::assert_schema("gateway", "turn_attachment_link", &body);
     let url = body["content_url"].as_str().unwrap();
     assert!(url.starts_with(&path));
     let valid = ready(open().handle(header(Request::new("GET", url), "range", "bytes=1-3")));
@@ -1042,7 +1005,7 @@ fn resources_without_live_owners_are_empty() {
     let response = ready(gateway.handle(call("GET", "/v1/resources")));
     assert_eq!(response.status, 200);
     let body = data(&response);
-    validate("running_processes", &body, &schema_registry());
+    vis_testkit::assert_schema("gateway", "running_processes", &body);
     assert_eq!(body["processes"], json!([]));
     assert_eq!(body["partial"], true);
     assert_eq!(body["gateway"]["rss_bytes"], Value::Null);
@@ -1062,7 +1025,7 @@ fn metrics_count_registrations_and_negotiate_prometheus() {
         "application/json",
     )));
     let metrics = data(&r);
-    validate("gateway_metrics", &metrics, &schema_registry());
+    vis_testkit::assert_schema("gateway", "gateway_metrics", &metrics);
     assert_eq!(metrics["turn_concurrency_limit"], 50);
     assert_eq!(metrics["gateway_client_leases"], 1);
     assert_eq!(metrics["extension_scopes"], 0);
@@ -1083,7 +1046,7 @@ fn metrics_count_registrations_and_negotiate_prometheus() {
     }));
     let r = ready(gateway.handle(call("GET", "/v1/proxy")));
     let proxy = data(&r);
-    validate("proxy", &proxy, &schema_registry());
+    vis_testkit::assert_schema("gateway", "proxy", &proxy);
     assert_eq!(
         proxy,
         json!({"is_enabled":false,"port":null,"allowed_domains":[],"denied_domains":[],"ports":[]})
@@ -1221,7 +1184,6 @@ fn sdk_state_without_the_owner_has_a_public_refusal() {
     let registered = ready(gateway.handle(lease));
     assert_eq!(registered.status, 200);
     let id = data(&registered)["client_id"].as_str().unwrap().to_owned();
-    let registry = schema_registry();
     for (req, message) in [
         (request(), "A live named SDK client lease is required"),
         (
@@ -1232,7 +1194,7 @@ fn sdk_state_without_the_owner_has_a_public_refusal() {
         let response = ready(gateway.handle(req));
         assert_eq!(response.status, 403);
         let actual = data(&response);
-        validate("error_response", &actual, &registry);
+        vis_testkit::assert_schema("gateway", "error_response", &actual);
         assert_eq!(
             actual,
             json!({"error":{"type":"permission-denied","is_public":true,"message":message}})

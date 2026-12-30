@@ -39,6 +39,8 @@ pub(super) enum Form {
         is_open: bool,
         /// The map of the other keys, when their values have a type.
         others: Option<Kind>,
+        /// An open object whose fields join this one through `allOf`.
+        embedded: Option<(String, Kind)>,
     },
     Words(Vec<Word>),
     /// Objects that one word tells apart.
@@ -571,9 +573,10 @@ impl<'a> Types<'a> {
             Form::Words(words)
         } else if schema.contains_key("properties") {
             Form::Structure {
-                fields: self.fields(at, shape.map_or(&[], |shape| shape.ids), None)?,
+                fields: self.fields(at, shape.map_or(&[], |shape| shape.ids), None, true)?,
                 is_open: is_open(at, schema)?,
                 others: self.others(at, schema)?,
+                embedded: self.embedded(at, schema)?,
             }
         } else if let Some(union) = ["anyOf", "oneOf"]
             .iter()
@@ -599,12 +602,73 @@ impl<'a> Types<'a> {
         })
     }
 
+    /// A single open object reference can contribute its own disjoint fields.
+    fn embedded_at(&self, at: &At, schema: &Map<String, Value>) -> Result<Option<At>> {
+        let Some([row]) = schema
+            .get("allOf")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+        else {
+            return Ok(None);
+        };
+        let part = at.child("allOf").child("0");
+        let Some(reference) = row
+            .as_object()
+            .filter(|row| row.len() == 1 && row.contains_key("$ref"))
+        else {
+            return Ok(None);
+        };
+        let place = self.documents.resolved(&target(&part, reference)?)?;
+        let base = self.documents.object(&place)?;
+        let open = |node: &Map<String, Value>| {
+            matches!(
+                node.get("additionalProperties"),
+                None | Some(Value::Bool(true))
+            ) && !node.contains_key("propertyNames")
+        };
+        let Some(base_fields) = base.get("properties").and_then(Value::as_object) else {
+            return part.refuse("the referenced object has no fields");
+        };
+        let own = schema.get("properties").and_then(Value::as_object);
+        if place == *at
+            || !open(schema)
+            || !open(base)
+            || base.contains_key("allOf")
+            || base_fields
+                .keys()
+                .any(|key| own.is_some_and(|own| own.contains_key(key)))
+        {
+            return part.refuse("the two open objects must have disjoint fields");
+        }
+        Ok(Some(place))
+    }
+
+    fn embedded(&mut self, at: &At, schema: &Map<String, Value>) -> Result<Option<(String, Kind)>> {
+        self.embedded_at(at, schema)?
+            .map(|place| {
+                let name = place
+                    .pointer
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned();
+                if schema["properties"].get(&name).is_some() {
+                    return at.refuse(format_args!(
+                        "the embedded object needs the field name {name:?}"
+                    ));
+                }
+                self.named(&place).map(|kind| (name, kind))
+            })
+            .transpose()
+    }
+
     /// The fields of the object at `at`, without `tag`.
     fn fields(
         &mut self,
         at: &At,
         ids: &[(&'static str, &'static str)],
         tag: Option<&str>,
+        can_embed: bool,
     ) -> Result<Vec<Field>> {
         let schema = self.documents.object(at)?;
         let mut known = vec![
@@ -616,6 +680,9 @@ impl<'a> Types<'a> {
             "propertyNames",
         ];
         known.extend(["anyOf", "oneOf"].iter().filter(|key| is_rule(schema, key)));
+        if can_embed && self.embedded_at(at, schema)?.is_some() {
+            known.push("allOf");
+        }
         only(at, schema, &known)?;
         if types(schema) != ["object"] {
             return at.refuse("fields without the type \"object\"");
@@ -763,7 +830,7 @@ impl<'a> Types<'a> {
         let envelope = envelope.map_or(&[][..], |(_, _, keys)| *keys);
         for row in rows {
             let at = self.documents.resolved(row)?;
-            let mut fields = self.fields(&at, &[], Some(&tag))?;
+            let mut fields = self.fields(&at, &[], Some(&tag), false)?;
             fields.retain(|field| !envelope.contains(&field.name.as_str()));
             let mut forms = list::FORMS.iter();
             let form = forms.find(|(file, place, _)| at.file == *file && at.pointer == *place);
@@ -785,7 +852,10 @@ impl<'a> Types<'a> {
         }
         let names = variants.iter().flat_map(|variant| &variant.fields);
         let names: BTreeSet<&str> = names.map(|field| field.name.as_str()).collect();
-        let reader = if names.len() > JOINED {
+        // The strict reader reads each variant separately, so its fields need not be joinable.
+        let is_strict = list::STRICT.contains(&union.file.as_str())
+            || list::STRICT_SHAPES.contains(&(union.file.as_str(), union.pointer.as_str()));
+        let reader = if is_strict || names.len() > JOINED {
             Reader::Word
         } else {
             Reader::Joined(fields_of_all(union, &variants)?)
@@ -839,7 +909,23 @@ impl<'a> Types<'a> {
             };
             self.items.get(at)?.as_ref()
         });
-        let known: BTreeSet<&str> = others.flat_map(|item| item.form.names()).collect();
+        let known: BTreeSet<&str> = others
+            .flat_map(|item| {
+                let embedded = if let Form::Structure {
+                    embedded: Some((_, Kind::Named(at))),
+                    ..
+                } = &item.form
+                {
+                    self.items.get(at).and_then(Option::as_ref)
+                } else {
+                    None
+                };
+                item.form
+                    .names()
+                    .into_iter()
+                    .chain(embedded.into_iter().flat_map(|base| base.form.names()))
+            })
+            .collect();
         let mut own = required(&place, self.documents.object(&place)?)?.into_iter();
         let mark = own.find(|name| !known.contains(name));
         Ok(mark.map(str::to_owned))
@@ -921,14 +1007,19 @@ impl<'a> Types<'a> {
     }
 
     /// The shape that `at` bounds without another field: `$ref` or `allOf` leads to it.
-    fn bounded(&self, at: &At) -> Result<At> {
+    fn bounds_shape(&self, at: &At, shape: &At) -> Result<bool> {
         let mut here = self.documents.resolved(at)?;
-        while let Some(rows) = self.documents.object(&here)?.get("allOf")
+        let mut seen = BTreeSet::new();
+        while &here != shape
+            && let Some(rows) = self.documents.object(&here)?.get("allOf")
             && rows.pointer("/0/$ref").is_some()
         {
+            if !seen.insert(here.clone()) {
+                return here.refuse("this composition leads to itself");
+            }
             here = self.documents.resolved(&here.child("allOf").child("0"))?;
         }
-        Ok(here)
+        Ok(&here == shape)
     }
 
     /// A copy of a shape bounds it, has the same words, or has fewer optional fields and no other
@@ -939,7 +1030,7 @@ impl<'a> Types<'a> {
             if !self.items.contains_key(&shape) {
                 continue;
             }
-            if self.bounded(&copy)? == shape {
+            if self.bounds_shape(&copy, &shape)? {
                 continue;
             }
             let schema = self.documents.object(&copy)?;
@@ -958,8 +1049,8 @@ impl<'a> Types<'a> {
                 self.check_form(&copy, schema, &shape)?;
                 continue;
             }
-            let fields = self.fields(&shape, &[], None)?;
-            let copies = self.fields(&copy, &[], None)?;
+            let fields = self.fields(&shape, &[], None, false)?;
+            let copies = self.fields(&copy, &[], None, false)?;
             let is_equal = |a: &Field, b: &Field| {
                 a.name == b.name
                     && a.kind == b.kind
@@ -1124,9 +1215,17 @@ pub(super) fn floats(items: &[Item]) -> BTreeSet<At> {
 
 fn kinds(item: &Item) -> Vec<&Kind> {
     match &item.form {
-        Form::Structure { fields, others, .. } => {
+        Form::Structure {
+            fields,
+            others,
+            embedded,
+            ..
+        } => {
             let fields = fields.iter().map(|field| &field.kind);
-            fields.chain(others).collect()
+            fields
+                .chain(others)
+                .chain(embedded.iter().map(|(_, kind)| kind))
+                .collect()
         }
         Form::Words(_) => Vec::new(),
         Form::Tagged { variants, .. } => {

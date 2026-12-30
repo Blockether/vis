@@ -5,9 +5,13 @@ use vis_contract::{
     content::Block,
     env::home,
     event::{Kind, StepText, StepTextField, StepUpdated, TurnEnded},
+    nullable::Nullable,
     provider::ModelsCatalog,
     sessions::{ModelPref, SessionCreated, SessionModel},
-    settings::{Setting, SettingAction, SettingEditor, SettingScope, SettingSource, SettingType},
+    settings::{
+        Setting, SettingAction, SettingEditor, SettingRefused, SettingScope, SettingSource,
+        SettingType, SettingWrite, SettingsItem, SettingsItems,
+    },
     steps::{Step, StepStatus},
     turns::{Turn, TurnSettledStatus, TurnStatus},
 };
@@ -721,20 +725,6 @@ fn toggle_pairs(value: Option<&str>) -> io::Result<Vec<(String, String)>> {
     Ok(pairs)
 }
 
-/// The settings of a batch, by their ids.
-#[derive(Deserialize)]
-struct Settings {
-    items: BTreeMap<String, SettingItem>,
-}
-
-/// A setting, or why the gateway did not give it.
-#[derive(Deserialize)]
-struct SettingItem {
-    setting: Option<Setting>,
-    status: Option<u16>,
-    error: Option<Problem>,
-}
-
 /// The wire value of one `--toggles` pair for its setting, as the Vis CLI checks it.
 fn toggle_value(name: &str, raw: &str, setting: &Setting) -> io::Result<Value> {
     match setting.r#type {
@@ -774,33 +764,19 @@ fn toggle_value(name: &str, raw: &str, setting: &Setting) -> io::Result<Value> {
     }
 }
 
-/// The body of a write to `/v1/settings`.
-#[derive(Serialize)]
-struct SettingWrite<'a> {
-    scope: SettingScope,
-    target_id: &'a str,
-    id: &'a str,
-    action: SettingAction,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    value: Option<&'a Value>,
-}
-
-fn setting_write(
-    endpoint: &Endpoint,
-    sid: &str,
-    id: &str,
-    value: Option<&Value>,
-) -> io::Result<()> {
+fn setting_write(endpoint: &Endpoint, sid: &str, id: &str, value: Option<Value>) -> io::Result<()> {
+    let (action, value) = match value {
+        None => (SettingAction::Inherit, Nullable::Absent),
+        Some(Value::Null) => (SettingAction::Value, Nullable::Null),
+        Some(value) => (SettingAction::Value, Nullable::Value(value)),
+    };
     let body = wire(&SettingWrite {
-        scope: SettingScope::Session,
-        target_id: sid,
-        id,
-        action: if value.is_some() {
-            SettingAction::Value
-        } else {
-            SettingAction::Inherit
-        },
+        scope: Some(SettingScope::Session),
+        target_id: Some(sid.to_owned()),
+        id: id.to_owned(),
+        action,
         value,
+        is_locked: None,
     });
     endpoint
         .request::<IgnoredAny>(Method::POST, "/v1/settings", Some(body))
@@ -931,43 +907,41 @@ fn with_toggles(
                 .collect::<Vec<_>>()
                 .join(",");
             let path = format!("/v1/settings?scope=session&target_id={sid}&ids={ids}");
-            items.append(&mut endpoint.get::<Settings>(&path)?.items);
+            items.append(&mut endpoint.get::<SettingsItems>(&path)?.items);
         }
         for (name, raw) in toggles {
             let setting = match items.get(name) {
-                Some(SettingItem {
-                    status: Some(status),
-                    error,
-                    ..
-                }) => return Err(item_error(name, *status, error.as_ref())),
-                Some(SettingItem {
-                    setting: Some(setting),
-                    ..
-                }) => setting,
-                _ => return Err(argument("The gateway did not return a setting.")),
+                Some(SettingsItem::SettingRefused(refused)) => {
+                    return Err(item_error(name, refused));
+                }
+                Some(SettingsItem::SettingFound(found)) => &found.setting,
+                None => return Err(argument("The gateway did not return a setting.")),
             };
             let value = toggle_value(name, raw, setting)?;
             let is_own = setting.source == Some(SettingSource::Session);
             let prior = is_own.then(|| setting.value.value().cloned().unwrap_or_default());
-            setting_write(endpoint, sid, name, Some(&value))?;
+            setting_write(endpoint, sid, name, Some(value))?;
             previous.push((name.clone(), prior));
         }
         Ok(())
     })();
     let result = applied.and_then(|()| run());
     if restore {
-        for (name, prior) in previous.iter().rev() {
-            let _ = setting_write(endpoint, sid, name, prior.as_ref());
+        for (name, prior) in previous.into_iter().rev() {
+            let _ = setting_write(endpoint, sid, &name, prior);
         }
     }
     result
 }
 
 /// The error of a failed item in a batch settings reply.
-fn item_error(name: &str, status: u16, problem: Option<&Problem>) -> io::Error {
+fn item_error(name: &str, item: &SettingRefused) -> io::Error {
+    let Ok(status) = u16::try_from(item.status) else {
+        return io::Error::other("Invalid gateway HTTP status");
+    };
     match hyper::StatusCode::from_u16(status) {
         Ok(hyper::StatusCode::NOT_FOUND) => argument(&format!("Unknown toggle: {name}")),
-        Ok(status) => http_error(status, problem),
+        Ok(status) => http_error(status, Some(&item.error.message)),
         Err(error) => io::Error::other(error),
     }
 }
@@ -1088,6 +1062,16 @@ mod tests {
             let text = text.to_owned();
             let event = StepText::new("t".into(), "t:1".into(), 1, 2, field, offset, text);
             assert_eq!(prose.next(&event).unwrap_or_default(), printed, "{event:?}");
+        }
+    }
+
+    #[test]
+    fn settings_batch_rejects_an_incomplete_error_item() {
+        for page in [
+            r#"{"items":{"reasoning_level":{"status":404}}}"#,
+            r#"{"items":{"reasoning_level":{"status":404,"error":{"type":"unknown-setting"}}}}"#,
+        ] {
+            assert!(read::<SettingsItems>(page.as_bytes()).is_err(), "{page}");
         }
     }
 

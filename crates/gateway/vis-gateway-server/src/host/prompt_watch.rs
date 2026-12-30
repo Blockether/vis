@@ -187,32 +187,66 @@ impl Watch {
     }
 }
 
+fn watch_path(path: PathBuf, recursive: bool) -> notify::PathOp {
+    if recursive {
+        notify::PathOp::watch_recursive(path)
+    } else {
+        notify::PathOp::watch_non_recursive(path)
+    }
+}
+
 impl Registration {
     fn register(&mut self, pending: Vec<(PathBuf, bool)>, global_extensions: PathBuf) {
-        use notify::{RecursiveMode, Watcher};
+        use notify::Watcher;
         if self.watcher.is_none() {
             self.watcher = watcher(global_extensions);
         }
         let Some(active) = self.watcher.as_mut() else {
             return;
         };
-        // FSEvents stops and restarts its run loop on each watch() call.
-        let mut batch = active.paths_mut();
-        for (path, recursive) in pending {
-            let mode = if recursive {
-                RecursiveMode::Recursive
-            } else {
-                RecursiveMode::NonRecursive
+        // FSEvents rebuilds its stream once per batch, not once per path.
+        let mut batch = pending
+            .iter()
+            .map(|(path, recursive)| watch_path(path.clone(), *recursive))
+            .collect();
+        let mut pending = pending.into_iter();
+        loop {
+            let Err(error) = active.update_paths(batch) else {
+                self.watched.extend(pending);
+                return;
             };
-            if batch.add(&path, mode).is_ok() {
-                self.watched.insert((path, recursive));
+            if error.origin.is_none() {
+                break;
             }
+            // Keep the applied prefix, skip the failed path and try the suffix.
+            let Some(applied) = pending
+                .len()
+                .checked_sub(error.remaining.len())
+                .and_then(|n| n.checked_sub(1))
+            else {
+                break;
+            };
+            self.watched.extend(pending.by_ref().take(applied));
+            pending.next();
+            batch = error.remaining;
+            if !batch.is_empty() {
+                continue;
+            }
+            // FSEvents can mask a stream restart failure behind a path
+            // error. A repeat watch only rebuilds a stopped stream.
+            #[cfg(target_os = "macos")]
+            if let Some((path, recursive)) = self.watched.last()
+                && active
+                    .update_paths(vec![watch_path(path.clone(), *recursive)])
+                    .is_err()
+            {
+                break;
+            }
+            return;
         }
-        if batch.commit().is_err() {
-            self.watcher = None;
-            self.watched.clear();
-            bump();
-        }
+        self.watcher = None;
+        self.watched.clear();
+        bump();
     }
 }
 
@@ -287,6 +321,46 @@ mod tests {
         .await
         .unwrap();
         assert!(watch.ensure(&paths, global));
+    }
+
+    #[tokio::test]
+    async fn a_failed_watch_keeps_the_short_lifetime_without_skipping_other_paths() {
+        use crate::server::NativeRandom;
+        use vis_gateway_core::ports::Random;
+
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let root = Scratch(
+            std::env::temp_dir().join(format!("vis-prompt-watch-{}", NativeRandom.uuid().unwrap())),
+        );
+        let global = root.0.join("extensions");
+        let before = (root.0.join("before"), true);
+        let missing = (root.0.join("missing"), false);
+        let after = (root.0.join("after"), true);
+        for (path, _) in [&before, &after] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let working = [before.clone(), after.clone()];
+        let all = [before, missing.clone(), after];
+        let (kick, _) = tokio::sync::mpsc::unbounded_channel();
+        let watch = Watch::new(kick);
+
+        assert!(!watch.ensure(&all, &global));
+        drop(watch.state.lock().await);
+        assert!(watch.ensure(&working, &global));
+        assert!(!watch.ensure(&all, &global));
+        drop(watch.state.lock().await);
+        assert!(watch.ensure(&working, &global));
+
+        std::fs::create_dir(&missing.0).unwrap();
+        assert!(!watch.ensure(&all, &global));
+        drop(watch.state.lock().await);
+        assert!(watch.ensure(&all, &global));
     }
 
     #[test]

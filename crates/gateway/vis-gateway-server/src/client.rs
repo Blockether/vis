@@ -109,8 +109,8 @@ pub(crate) fn escaped(value: &str) -> String {
     text
 }
 
-fn http_error(status: hyper::StatusCode, problem: Option<&Problem>) -> io::Error {
-    let message = problem.map_or("request failed", |problem| &problem.message);
+fn http_error(status: hyper::StatusCode, message: Option<&str>) -> io::Error {
+    let message = message.unwrap_or("request failed");
     io::Error::other(format!("Gateway HTTP {status}: {message}"))
 }
 
@@ -138,7 +138,11 @@ impl Reply {
         if self.status.is_success() {
             return Ok(self.body);
         }
-        Err(http_error(self.status, self.problem().as_ref()))
+        let problem = self.problem();
+        Err(http_error(
+            self.status,
+            problem.as_ref().map(|p| p.message.as_str()),
+        ))
     }
 
     fn problem(&self) -> Option<Problem> {

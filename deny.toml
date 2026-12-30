@@ -83,10 +83,6 @@ crate = "symphonia-metadata@0.6.1"
 # Review each new version of the gateway and fff-search file watchers.
 [[licenses.exceptions]]
 allow = ["CC0-1.0"]
-crate = "notify@8.2.2"
-
-[[licenses.exceptions]]
-allow = ["CC0-1.0"]
 crate = "notify@9.0.1"
 
 [bans]

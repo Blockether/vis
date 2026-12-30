@@ -146,6 +146,9 @@ pub(super) const STRICT_SHAPES: &[(&str, &str)] = &[
         "/$defs/voice-sample_service/properties/payload",
     ),
     ("extension-release", "/$defs/protocol_range"),
+    ("gateway", "/$defs/decision_question"),
+    ("gateway", "/$defs/settings_item/oneOf/0"),
+    ("gateway", "/$defs/settings_item/oneOf/1"),
     ("session-services", "/$defs/app_operation_request"),
     ("session-services", "/$defs/shell_input"),
     ("session-services", "/$defs/shell_launch"),
@@ -527,6 +530,7 @@ pub(super) const SHAPES: &[Shape] = &[
         ..gateway("steps", "/$defs/step_revision", "StepRevision")
     },
     gateway("decisions", "/$defs/decision_model", "DecisionModel"),
+    gateway("decisions", "/$defs/decision_question", "DecisionQuestion"),
     gateway("decisions", "/$defs/decision_precision", "Precision"),
     gateway("decisions", "/$defs/decision_answer", "DecisionAnswer"),
     gateway("decisions", "/$defs/decision_routing", "DecisionRouting"),
@@ -976,6 +980,10 @@ pub(super) const SHAPES: &[Shape] = &[
         "SettingAction",
     ),
     gateway("settings", "/$defs/settings", "Settings"),
+    gateway("settings", "/$defs/settings_item", "SettingsItem"),
+    gateway("settings", "/$defs/settings_item/oneOf/0", "SettingFound"),
+    gateway("settings", "/$defs/settings_item/oneOf/1", "SettingRefused"),
+    gateway("settings", "/$defs/settings_items", "SettingsItems"),
     gateway(
         "settings",
         "/$defs/settings/properties/groups/items",
@@ -1554,6 +1562,7 @@ pub(super) const SHAPES: &[Shape] = &[
     gateway("gateway", "/$defs/keep_awake", "KeepAwake"),
     gateway("gateway", "/$defs/gateway_status", "GatewayStatus"),
     gateway("gateway", "/$defs/public_health", "PublicHealth"),
+    gateway("gateway", "/$defs/error_body", "ErrorBody"),
     gateway("gateway", "/$defs/error_details", "ErrorDetails"),
     gateway("gateway", "/$defs/manifest_field", "ManifestField"),
     gateway("gateway", "/$defs/gateway_stop", "GatewayStop"),
@@ -2088,6 +2097,11 @@ pub(super) const SHAPES: &[Shape] = &[
 /// of a recursive shape, one for each depth, or a union of which Rust makes only this form.
 pub(super) const SAME: &[(&str, &str, &str)] = &[
     (
+        "gateway",
+        "/$defs/error_response/properties/error",
+        "/$defs/error_body",
+    ),
+    (
         "view",
         "/$defs/open_event/oneOf/1/properties/view",
         "/$defs/live_view",
@@ -2197,6 +2211,22 @@ pub(super) const PLAIN: &[(&str, &str, Kind)] = &[
         "gateway",
         "/$defs/mcp_server_write/properties/server",
         Kind::Object,
+    ),
+    // The caller chooses the JSON instructions. The decision route rejects null.
+    (
+        "gateway",
+        "/$defs/decision_question/oneOf/0/properties/instructions",
+        Kind::Any,
+    ),
+    (
+        "gateway",
+        "/$defs/decision_question/oneOf/1/properties/instructions",
+        Kind::Any,
+    ),
+    (
+        "gateway",
+        "/$defs/decision_question/oneOf/2/properties/instructions",
+        Kind::Any,
     ),
     // An event as it went out, with its payload beside the envelope.
     (

@@ -232,6 +232,13 @@
       }
     ]
   },
+  "elided_patch": {
+    "kind": "live",
+    "view_id": "live-one",
+    "first_seq": 1,
+    "is_elided": true,
+    "last_seq": 3
+  },
   "answer": {
     "is_submitted": true,
     "reason": "submitted",

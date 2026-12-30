@@ -874,8 +874,7 @@ fn write(out: &mut String, kind: &Type, indent: &str) {
             value_of(out, value, indent);
             out.push_str(" }");
         }
-        // An index signature of `never` would refuse the fields of the other parts.
-        Type::Object(fields) if fields.is_empty() => out.push_str("object"),
+        Type::Object(fields) if fields.is_empty() => out.push_str("Record<PropertyKey, never>"),
         Type::Object(fields) => object(out, fields, indent),
         Type::Union(kinds) => union(out, kinds, indent),
         Type::Both(kinds) => {

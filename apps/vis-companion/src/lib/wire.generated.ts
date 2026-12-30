@@ -1820,11 +1820,13 @@ export type ManifestField =
   | 'varargs'
   | 'version';
 
+export type ErrorBody = {
+  type: string;
+  message: string;
+} & ErrorDetails;
+
 export interface ErrorResponse {
-  error: {
-    type: string;
-    message: string;
-  } & ErrorDetails;
+  error: ErrorBody;
 }
 
 export interface HttpHeaders {
@@ -3351,7 +3353,7 @@ export interface Upload {
 }
 
 /** An empty acknowledgement. */
-export type EmptyObject = object;
+export type EmptyObject = Record<PropertyKey, never>;
 
 export interface Project {
   id: string;
@@ -4414,7 +4416,7 @@ export interface PromptAuditAcceptRequest {
   note?: string;
 }
 
-export type PromptAuditAuditorRequest = object;
+export type PromptAuditAuditorRequest = Record<PropertyKey, never>;
 
 export interface PromptAuditSendRequest {
   /** The decisions to send. */
@@ -4860,7 +4862,7 @@ export interface SessionCreatedPayload {
 }
 
 /** The payload of session.deleted. */
-export type SessionDeletedPayload = object;
+export type SessionDeletedPayload = Record<PropertyKey, never>;
 
 /** The payload of session.goal_updated. */
 export interface SessionGoalUpdatedPayload {
@@ -5724,10 +5726,7 @@ export type SettingsItem =
     }
   | {
       status: number;
-      error: {
-        type: string;
-        message: string;
-      } & ErrorDetails;
+      error: ErrorBody;
     };
 
 export interface SettingsItems {

@@ -452,17 +452,18 @@ fn projects_live_and_missed_app_frames_before_measuring() {
     );
     wire(&mut stream);
     wire(&mut stream);
-    let mut view = load_fixture("view")["live"].clone();
+    let fixtures = load_fixture("view");
+    let mut view = fixtures["live"].clone();
     view["placement"] = json!("attachment");
     view["nodes"] = json!([{"id":"p","type":"paragraph","text":"x".repeat(1_100_000)}]);
-    let mut patch = load_fixture("view")["patch"].clone();
-    patch["seq"] = json!(1);
+    let mut patch = fixtures["patch"].clone();
+    patch["seq"] = json!(3);
     patch["ops"] = json!([{"op":"append","node_id":"log","lines":["x".repeat(1_120_000)]}]);
     publish(
         &gw,
         A,
         Kind::ViewOpen,
-        json!({"kind":"live","view_id":"app","view":view}),
+        json!({"kind":"live","view_id":"live-one","view":view}),
         true,
     );
     let frame = wire(&mut stream);
@@ -473,10 +474,17 @@ fn projects_live_and_missed_app_frames_before_measuring() {
         &gw,
         A,
         Kind::ViewPatch,
-        json!({"kind":"live","view_id":"app","first_seq":1,"patch":patch}),
+        json!({"kind":"live","view_id":"live-one","first_seq":1,"patch":patch}),
         true,
     );
-    assert_eq!(wire(&mut stream)["is_elided"], true);
+    let check_patch = |event: &Value| {
+        assert_eq!(event["type"], "view.patch");
+        for (field, expected) in fixtures["elided_patch"].as_object().unwrap() {
+            assert_eq!(&event[field], expected, "{field}");
+        }
+        assert!(event.get("patch").is_none());
+    };
+    check_patch(&wire(&mut stream));
     let desired = json!({"session_id":A,"attach_id":2,"after":0,"epoch":hello["epoch"]});
     assert_eq!(
         control(&gw, &hello, json!({"attach":[desired]})).status,
@@ -485,7 +493,7 @@ fn projects_live_and_missed_app_frames_before_measuring() {
     let attached = wire(&mut stream);
     assert_eq!(attached["reset"], false);
     assert_eq!(attached["missed"][0]["view"]["is_summary"], true);
-    assert_eq!(attached["missed"][1]["last_seq"], 1);
+    check_patch(&attached["missed"][1]);
 }
 
 #[test]

@@ -73,6 +73,24 @@ fn the_committed_structs_have_the_style_of_rustfmt() {
 }
 
 #[test]
+fn an_open_object_can_embed_disjoint_fields_from_another() {
+    let files = edited("gateway", |_| ()).unwrap();
+    let gateway = files
+        .iter()
+        .find(|(file, _)| file == "gateway_gen.rs")
+        .unwrap();
+    assert!(
+        gateway
+            .1
+            .contains("#[serde(flatten)]\n    pub error_details: ErrorDetails,")
+    );
+    let error = refusal("gateway", |gateway| {
+        gateway["$defs"]["error_body"]["properties"]["id"] = json!({"type": "string"});
+    });
+    assert!(error.contains("must have disjoint fields"), "{error}");
+}
+
+#[test]
 fn each_change_of_a_field_changes_the_struct() {
     let before = edited("task", |_| ()).unwrap();
     let changes: [(&str, Edit); 7] = [
@@ -780,7 +798,7 @@ fn typescript_types_follow_the_schema() {
         ),
         (
             json!({"type":"object","additionalProperties":false}),
-            "export type Probe = object;",
+            "export type Probe = Record<PropertyKey, never>;",
         ),
         // Any JSON beside the fields says nothing new.
         (

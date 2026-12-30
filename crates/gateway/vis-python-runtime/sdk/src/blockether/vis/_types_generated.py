@@ -6621,8 +6621,6 @@ class ErrorResponseErrorOther(TypedDict):
     error has only the names that fit it.
     """
 
-    type: str
-    message: str
     is_public: NotRequired[Literal[True]]
     id: NotRequired[str]
     session_id: NotRequired[str]
@@ -6659,6 +6657,8 @@ class ErrorResponseErrorOther(TypedDict):
     speech_model: NotRequired[CapabilitySpeechModel]
     job: NotRequired[VoiceJob]
     push: NotRequired[CapabilityPush]
+    type: str
+    message: str
 
 
 class SettingsItemsItemsValueError(TypedDict):

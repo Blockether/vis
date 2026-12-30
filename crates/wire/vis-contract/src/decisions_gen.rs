@@ -101,6 +101,142 @@ pub struct DecisionModels {
     pub models: Vec<DecisionModel>,
 }
 
+/// One question about the state.
+/// `gateway.json` `/$defs/decision_question`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(tag = "type")]
+pub enum DecisionQuestion {
+    #[serde(rename = "choice")]
+    Choice(DecisionQuestionChoice),
+    #[serde(rename = "score")]
+    Score(DecisionQuestionScore),
+    #[serde(rename = "noul")]
+    Noul(DecisionQuestionNoul),
+}
+
+/// The fields of `DecisionQuestion::Choice`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionQuestionChoice {
+    #[serde(deserialize_with = "crate::open::required")]
+    pub instructions: Option<crate::open::Any>,
+    pub criteria: DecisionQuestionChoiceCriteria,
+}
+
+/// The fields of `DecisionQuestion::Score`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionQuestionScore {
+    #[serde(deserialize_with = "crate::open::required")]
+    pub instructions: Option<crate::open::Any>,
+    /// Bounds: `minItems` 2, `maxItems` 10.
+    pub criteria: Vec<String>,
+}
+
+/// The fields of `DecisionQuestion::Noul`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionQuestionNoul {
+    #[serde(deserialize_with = "crate::open::required")]
+    pub instructions: Option<crate::open::Any>,
+    #[serde(
+        default,
+        deserialize_with = "crate::open::nullable_object",
+        skip_serializing_if = "crate::nullable::Nullable::is_absent"
+    )]
+    pub criteria: crate::nullable::Nullable<DecisionQuestionNoulCriteria>,
+}
+
+impl DecisionQuestionNoul {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(instructions: Option<crate::open::Any>) -> Self {
+        Self {
+            instructions,
+            criteria: crate::nullable::Nullable::Absent,
+        }
+    }
+}
+
+crate::vocab::vocabulary! {
+    /// The word that tells what a `DecisionQuestion` is.
+    DecisionQuestionWord {
+        Choice => "choice",
+        Score => "score",
+        Noul => "noul",
+    }
+}
+
+impl DecisionQuestion {
+    #[must_use]
+    pub const fn word(&self) -> DecisionQuestionWord {
+        match self {
+            Self::Choice(_) => DecisionQuestionWord::Choice,
+            Self::Score(_) => DecisionQuestionWord::Score,
+            Self::Noul(_) => DecisionQuestionWord::Noul,
+        }
+    }
+}
+
+impl crate::open::Tagged for DecisionQuestion {
+    type Word = DecisionQuestionWord;
+    const TAG: &'static str = "type";
+
+    fn read<'de, D: serde::Deserializer<'de>>(
+        word: DecisionQuestionWord,
+        fields: D,
+    ) -> Result<Self, D::Error> {
+        match word {
+            DecisionQuestionWord::Choice => {
+                serde::Deserialize::deserialize(fields).map(Self::Choice)
+            }
+            DecisionQuestionWord::Score => serde::Deserialize::deserialize(fields).map(Self::Score),
+            DecisionQuestionWord::Noul => serde::Deserialize::deserialize(fields).map(Self::Noul),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for DecisionQuestion {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        crate::open::tagged(from)
+    }
+}
+
+/// `gateway.json` `/$defs/decision_question/oneOf/0/properties/criteria`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged, try_from = "crate::open::Any")]
+pub enum DecisionQuestionChoiceCriteria {
+    Object(std::collections::BTreeMap<String, String>),
+    List(Vec<String>),
+}
+
+impl TryFrom<crate::open::Any> for DecisionQuestionChoiceCriteria {
+    type Error = String;
+
+    fn try_from(value: crate::open::Any) -> Result<Self, String> {
+        match value {
+            crate::open::Any::Object(_) => crate::open::exact(value).map(Self::Object),
+            crate::open::Any::Array(_) => crate::open::exact(value).map(Self::List),
+            crate::open::Any::Null
+            | crate::open::Any::Bool(_)
+            | crate::open::Any::Number(_)
+            | crate::open::Any::String(_) => {
+                Err("The value is not one of: object, list.".to_owned())
+            }
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/decision_question/oneOf/2/properties/criteria/oneOf/1`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionQuestionNoulCriteria {
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub r#true: String,
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub r#false: String,
+}
+
 /// The answer to one question.
 /// `gateway.json` `/$defs/decision_result`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

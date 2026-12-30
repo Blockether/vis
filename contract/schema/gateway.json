@@ -15196,23 +15196,30 @@
         "version"
       ]
     },
+    "error_body": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "message"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/error_details"
+        }
+      ]
+    },
     "error_response": {
       "type": "object",
       "properties": {
         "error": {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string"
-            },
-            "message": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "message"
-          ],
           "oneOf": [
             {
               "$ref": "#/$defs/decision_input_limit_error"
@@ -15230,7 +15237,7 @@
           ],
           "allOf": [
             {
-              "$ref": "#/$defs/error_details"
+              "$ref": "#/$defs/error_body"
             }
           ]
         }

@@ -4,7 +4,7 @@ use crate::{
     services::{ApiFuture, HostSettings, SettingTarget},
     store::{SettingChanges, SettingOwner, StoreError},
 };
-use serde::{Serialize, Serializer, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
@@ -21,14 +21,16 @@ use vis_config::{
 };
 use vis_contract::{
     config::Sandbox,
+    gateway::ErrorBody,
     ids::SessionId,
     nullable::Nullable,
     projects::Project,
     settings::{
         PreviewPlayed, ProjectExtensions, Setting, SettingAction, SettingChange,
-        SettingChangeAction, SettingLevel, SettingOverride, SettingPreview, SettingScope,
-        SettingSource, SettingType, SettingWrite, Settings, SettingsBatch, SettingsExtension,
-        SettingsExtensionOrigin, SettingsExtensionStatus, SettingsGroup, TargetScope,
+        SettingChangeAction, SettingFound, SettingLevel, SettingOverride, SettingPreview,
+        SettingRefused, SettingScope, SettingSource, SettingType, SettingWrite, Settings,
+        SettingsBatch, SettingsExtension, SettingsExtensionOrigin, SettingsExtensionStatus,
+        SettingsGroup, SettingsItem, SettingsItems, TargetScope,
     },
     turns::TurnFeatures,
 };
@@ -1040,41 +1042,20 @@ async fn read_items(
                 ))
             };
             let row = match item {
-                Ok(setting) => SettingItem::Found {
-                    setting: Box::new(setting),
-                },
-                Err(error) => SettingItem::Refused {
-                    status: error.status,
-                    error,
-                },
+                Ok(setting) => SettingsItem::SettingFound(Box::new(SettingFound { setting })),
+                Err(error) => SettingsItem::SettingRefused(Box::new(SettingRefused {
+                    status: i64::from(error.status),
+                    error: ErrorBody {
+                        r#type: error.kind().to_owned(),
+                        message: error.message().to_owned(),
+                        error_details: error.details().cloned().unwrap_or_default(),
+                    },
+                })),
             };
             (id.to_owned(), row)
         })
         .collect();
-    answer(200, SettingItems { items })
-}
-
-/// The settings that a client asked for by id: `gateway.json` `settings_items`.
-#[derive(Serialize)]
-struct SettingItems {
-    items: BTreeMap<String, SettingItem>,
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum SettingItem {
-    Found {
-        setting: Box<Setting>,
-    },
-    Refused {
-        status: u16,
-        #[serde(serialize_with = "error_body")]
-        error: ApiError,
-    },
-}
-
-fn error_body<S: Serializer>(error: &ApiError, out: S) -> Result<S::Ok, S::Error> {
-    error.body().serialize(out)
+    answer(200, SettingsItems { items })
 }
 
 fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {

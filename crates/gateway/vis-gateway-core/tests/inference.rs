@@ -693,6 +693,10 @@ fn decisions_expose_only_local_models_and_validate_before_dispatch() {
         json!({"state":"ready","questions":{"q":{"type":"score","instructions":"Rate","criteria":["low",42]}}}),
         json!({"state":"ready","questions":{"q":{"type":"choice","instructions":"Choose","criteria":{"option":{}}}}}),
         json!({"state":"ready","questions":{"q":{"type":"noul","instructions":"Choose","criteria":{"yes":"yes","no":"no"}}}}),
+        json!({"state":"ready","questions":{"q":{"type":"noul","instructions":"Choose","criteria":["Yes","No"]}}}),
+        json!({"state":"ready","questions":{"q":{"type":"noul","instructions":"Choose","criteria":{"true":"Yes","false":"No","other":"Maybe"}}}}),
+        json!({"state":"ready","questions":{"q":{"type":"noul","instructions":null}}}),
+        json!({"state":"ready","questions":{"q":{"type":"noul"}}}),
         json!({"state":"ready","task":"relevance","criteria":["relevant"]}),
     ] {
         decision(&g, decide(value), 400, "invalid-request");
@@ -739,6 +743,37 @@ fn decisions_expose_only_local_models_and_validate_before_dispatch() {
         409,
         "model-not-installed",
     );
+}
+
+#[test]
+fn decision_questions_reject_unknown_fields() {
+    let g = stub();
+    let decide = |question| {
+        body(
+            request("POST", "/v1/systemone"),
+            &json!({"state":"ready","questions":{"q":question}}),
+        )
+    };
+    for mut question in [
+        json!({"type":"choice","instructions":{"tone":"direct"},"criteria":{"yes":"Yes"}}),
+        json!({"type":"choice","instructions":false,"criteria":["yes"]}),
+        json!({"type":"score","instructions":"Rate","criteria":["low","high"]}),
+        json!({"type":"noul","instructions":"Choose"}),
+        json!({"type":"noul","instructions":"Choose","criteria":null}),
+        json!({"type":"noul","instructions":"Choose","criteria":{"true":"Yes","false":"No"}}),
+    ] {
+        assert_schema(
+            "gateway",
+            "decision_request",
+            &json!({"state":"ready","questions":{"q":question}}),
+        );
+        decision(&g, decide(question.clone()), 409, "model-not-installed");
+        question
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".into(), Value::Null);
+        decision(&g, decide(question), 400, "invalid-request");
+    }
 }
 
 struct Models {

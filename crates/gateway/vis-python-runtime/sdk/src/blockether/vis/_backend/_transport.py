@@ -356,9 +356,15 @@ class Event:
         view = None
         if event_type in EVENT_DEFINITIONS:
             view_fields = {"kind", "view_id", "view", "patch", "result", "first_seq"}
+            # Elision also appears in the generated ViewPatchData projection.
+            payload_fields = (
+                view_fields | {"is_elided", "last_seq"}
+                if event_type == "view.patch"
+                else view_fields
+            )
             try:
                 view = ViewJournalEvent.from_wire(
-                    event_type, {k: v for k, v in raw.items() if k in view_fields}
+                    event_type, {k: v for k, v in raw.items() if k in payload_fields}
                 )
             except ValueError:
                 raise ProtocolError("invalid View event") from None

@@ -27,7 +27,7 @@
 | `ring` | Sign VAPID, bind live voice tickets, encrypt Web Push, and sign MCP DPoP proofs and client assertions (ES256, RS256) | Shared with TLS. Web Push added 16,688 bytes per edition on macOS arm64 at `f529eb9` |
 | `md5` | Stable UUID v3 voice presentation IDs, for display only | Included in [inference size](../subsystems/inference.md) |
 | `vis-testkit` | Check route answers with the contract | No release cost |
-| `notify` | Make the kept session prompt parts old when a skill, guidance, configuration or extension file changes | FSEvents on macOS, inotify on Linux, ReadDirectoryChanges on Windows. Defaults off except `macos_fsevent`. Unmeasured alone |
+| `notify` | Make the kept session prompt parts old when a skill, guidance, configuration or extension file changes | Shares `notify` 9.0.1 with the search index. FSEvents on macOS, inotify on Linux, ReadDirectoryChanges on Windows. Defaults off; `macos_fsevent` enabled. Unmeasured alone |
 | `qrcode` | Companion pairing QR in the terminal, using the same matrix as ZXing | Defaults off, no dependencies, unmeasured alone |
 | `windows-sys` | Rename a runtime package without replacing an existing package on Windows | Shared bindings only |
 | `serde` | Encode and decode runtime install receipts | Already linked through serialization |

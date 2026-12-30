@@ -15,9 +15,12 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{borrow::Cow, collections::BTreeMap};
+use std::collections::BTreeMap;
 use vis_contract::{
-    decisions::{DecisionModel, DecisionModelVariants, DecisionModelVariantsInt8, DecisionModels},
+    decisions::{
+        DecisionModel, DecisionModelVariants, DecisionModelVariantsInt8, DecisionModels,
+        DecisionQuestion as WireQuestion, DecisionQuestionChoiceCriteria,
+    },
     foreign,
 };
 
@@ -189,18 +192,20 @@ fn preset(task: Preset, options: Option<&Value>) -> Result<DecisionQuestion, Ref
 
 fn choice_options(options: Option<&Value>) -> Result<Value, Refusal> {
     let options = options.ok_or(Refusal::InvalidRequest)?;
-    if options
-        .as_array()
-        .is_some_and(|items| (1..=64).contains(&items.len()) && items.iter().all(non_blank))
-    {
+    if options.as_array().is_some_and(|items| {
+        (1..=64).contains(&items.len())
+            && items
+                .iter()
+                .all(|item| item.as_str().is_some_and(non_blank))
+    }) {
         Ok(options.clone())
     } else {
         Err(Refusal::InvalidRequest)
     }
 }
 
-fn non_blank(value: &Value) -> bool {
-    value.as_str().is_some_and(|text| !text.trim().is_empty())
+fn non_blank(text: &str) -> bool {
+    !text.trim().is_empty()
 }
 
 fn text(value: &Value) -> String {
@@ -220,7 +225,7 @@ struct Body {
     #[serde(default, deserialize_with = "foreign::given")]
     state: Option<Value>,
     #[serde(default, deserialize_with = "foreign::given")]
-    questions: Option<Value>,
+    questions: Option<BTreeMap<String, WireQuestion>>,
     #[serde(default, deserialize_with = "foreign::given")]
     task: Option<Preset>,
     #[serde(default, deserialize_with = "foreign::given")]
@@ -249,7 +254,7 @@ fn input(request: Body) -> Result<DecisionInput, Refusal> {
     if state_text.encode_utf16().count() > 65536 {
         return Err(Refusal::InvalidRequest);
     }
-    let questions = match (request.task, &request.questions, &request.criteria) {
+    let questions = match (request.task, request.questions, request.criteria) {
         (Some(task), None, criteria) => vec![preset(task, criteria.as_ref())?],
         (None, Some(questions), None) => custom_questions(questions)?,
         _ => return Err(Refusal::InvalidRequest),
@@ -289,77 +294,74 @@ fn input(request: Body) -> Result<DecisionInput, Refusal> {
     })
 }
 
-/// A question of a request. A model reads instructions and criteria of each JSON type.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Question<'a> {
-    #[serde(borrow, rename = "type", deserialize_with = "foreign::word")]
-    kind: Option<Cow<'a, str>>,
-    instructions: Value,
-    criteria: Value,
+fn custom_questions(
+    questions: BTreeMap<String, WireQuestion>,
+) -> Result<Vec<DecisionQuestion>, Refusal> {
+    if questions.len() > 16 {
+        return Err(Refusal::InvalidRequest);
+    }
+    questions
+        .into_iter()
+        .map(|(id, question)| custom_question(id, question))
+        .collect()
 }
 
-fn custom_questions(questions: &Value) -> Result<Vec<DecisionQuestion>, Refusal> {
-    questions
-        .as_object()
-        .filter(|q| q.len() <= 16)
-        .ok_or(Refusal::InvalidRequest)?
-        .iter()
-        .map(|(id, q)| {
-            let Question {
-                kind,
-                instructions,
-                criteria,
-            } = foreign::view(q);
-            if id.trim().is_empty() || instructions.is_null() {
-                return Err(Refusal::InvalidRequest);
-            }
-            if text(&instructions).encode_utf16().count() > 4096 {
-                return Err(Refusal::InvalidRequest);
-            }
-            let bound = |items: &[Value]| (1..=64).contains(&items.len());
-            let kind = match kind.as_deref() {
-                Some("choice")
-                    if criteria
-                        .as_array()
-                        .is_some_and(|v| bound(v) && v.iter().all(non_blank))
-                        || criteria.as_object().is_some_and(|v| {
-                            (1..=64).contains(&v.len())
-                                && v.iter().all(|(label, description)| {
-                                    !label.trim().is_empty() && non_blank(description)
-                                })
-                        }) =>
-                {
-                    QuestionKind::Choice
+fn custom_question(id: String, question: WireQuestion) -> Result<DecisionQuestion, Refusal> {
+    let (kind, instructions, criteria) = match question {
+        WireQuestion::Choice(q) => {
+            let valid = match &q.criteria {
+                DecisionQuestionChoiceCriteria::List(items) => labels(items, 1..=64),
+                DecisionQuestionChoiceCriteria::Object(items) => {
+                    (1..=64).contains(&items.len())
+                        && items
+                            .iter()
+                            .all(|(label, description)| non_blank(label) && non_blank(description))
                 }
-                Some("score")
-                    if criteria.as_array().is_some_and(|v| {
-                        (2..=10).contains(&v.len()) && v.iter().all(non_blank)
-                    }) =>
-                {
-                    QuestionKind::Score
-                }
-                Some("noul")
-                    if criteria.is_null()
-                        || criteria.as_object().is_some_and(|v| {
-                            v.len() == 2
-                                && ["true", "false"]
-                                    .iter()
-                                    .all(|&key| v.get(key).is_some_and(non_blank))
-                        }) =>
-                {
-                    QuestionKind::Noul
-                }
-                _ => return Err(Refusal::InvalidRequest),
             };
-            Ok(DecisionQuestion {
-                id: id.into(),
-                kind,
-                instructions,
-                criteria,
-            })
-        })
-        .collect()
+            if !valid {
+                return Err(Refusal::InvalidRequest);
+            }
+            (
+                QuestionKind::Choice,
+                q.instructions,
+                serde_json::to_value(q.criteria).map_err(|_| Refusal::InvalidRequest)?,
+            )
+        }
+        WireQuestion::Score(q) => {
+            if !labels(&q.criteria, 2..=10) {
+                return Err(Refusal::InvalidRequest);
+            }
+            (QuestionKind::Score, q.instructions, Value::from(q.criteria))
+        }
+        WireQuestion::Noul(q) => {
+            let criteria = q.criteria.into_value();
+            if criteria
+                .as_ref()
+                .is_some_and(|row| !non_blank(&row.r#true) || !non_blank(&row.r#false))
+            {
+                return Err(Refusal::InvalidRequest);
+            }
+            (
+                QuestionKind::Noul,
+                q.instructions,
+                serde_json::to_value(criteria).map_err(|_| Refusal::InvalidRequest)?,
+            )
+        }
+    };
+    let instructions = instructions.ok_or(Refusal::InvalidRequest)?;
+    if !non_blank(&id) || text(&instructions).encode_utf16().count() > 4096 {
+        return Err(Refusal::InvalidRequest);
+    }
+    Ok(DecisionQuestion {
+        id,
+        kind,
+        instructions,
+        criteria,
+    })
+}
+
+fn labels(items: &[String], count: std::ops::RangeInclusive<usize>) -> bool {
+    count.contains(&items.len()) && items.iter().all(|item| non_blank(item))
 }
 
 fn decide<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {

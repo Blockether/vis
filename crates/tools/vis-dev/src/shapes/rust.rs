@@ -33,16 +33,17 @@ const ARGUMENTS: usize = 7;
 /// The words that need `r#` as a field name.
 const KEYWORDS: &[&str] = &[
     "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "do", "dyn",
-    "else", "enum", "extern", "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop",
-    "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref", "return", "static",
-    "struct", "trait", "try", "type", "typeof", "unsafe", "unsized", "use", "virtual", "where",
-    "while", "yield",
+    "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in", "let",
+    "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref", "return",
+    "static", "struct", "trait", "true", "try", "type", "typeof", "unsafe", "unsized", "use",
+    "virtual", "where", "while", "yield",
 ];
 
 struct Printer {
     /// The module and the name of each type.
     names: BTreeMap<At, (String, String)>,
     floats: BTreeSet<At>,
+    structures: BTreeSet<At>,
     requests: BTreeSet<At>,
     /// The shapes whose readers take only what the contract has.
     strict: BTreeSet<At>,
@@ -70,6 +71,11 @@ pub(super) fn print(
     let mut printer = Printer {
         names: names.collect(),
         floats: floats(items),
+        structures: items
+            .iter()
+            .filter(|item| matches!(item.form, Form::Structure { .. }))
+            .map(|item| item.place.clone())
+            .collect(),
         requests: of_requests(items, requests.union(&strict).cloned().collect()),
         strict: of_requests(items, strict),
         is_request: false,
@@ -145,7 +151,8 @@ impl Printer {
                     fields,
                     is_open,
                     others,
-                } => self.structure(item, fields, *is_open, others.as_ref()),
+                    embedded,
+                } => self.structure(item, fields, *is_open, others.as_ref(), embedded.as_ref()),
                 // The fields of all variants together would let one have a key of another.
                 Form::Tagged { tag, variants, .. } if self.strict.contains(&item.place) => {
                     self.tagged_by_word(item, tag, variants, false);
@@ -191,14 +198,21 @@ impl Printer {
         self.line("    }");
     }
 
-    fn structure(&mut self, item: &Item, fields: &[Field], is_open: bool, others: Option<&Kind>) {
+    fn structure(
+        &mut self,
+        item: &Item,
+        fields: &[Field],
+        is_open: bool,
+        others: Option<&Kind>,
+        embedded: Option<&(String, Kind)>,
+    ) {
         self.out.push('\n');
         self.about(item, "");
         if is_open && others.is_none() {
             self.doc("", Some(OPEN));
         }
         let mut more = item.derives.to_vec();
-        if fields.iter().all(|field| !field.is_required()) {
+        if embedded.is_none() && fields.iter().all(|field| !field.is_required()) {
             more.push("Default");
         }
         self.derive(item, &more, &["serde::Serialize", "serde::Deserialize"]);
@@ -217,7 +231,7 @@ impl Printer {
                 "#[expect(clippy::struct_excessive_bools, reason = \"The contract has them\")]",
             );
         }
-        if fields.is_empty() {
+        if fields.is_empty() && embedded.is_none() {
             self.line("#[expect(");
             self.line("    clippy::empty_structs_with_brackets,");
             self.line("    reason = \"Its JSON is an empty object\"");
@@ -228,6 +242,11 @@ impl Printer {
         for field in fields {
             self.field(&item.module, field, "    ", "pub ");
         }
+        if let Some((name, kind)) = embedded {
+            let kind = self.kind(&item.module, kind);
+            self.line("    #[serde(flatten)]");
+            self.line(&format!("    pub {}: {kind},", raw(name)));
+        }
         if let Some(others) = others {
             let kind = self.kind(&item.module, others);
             self.line("    #[serde(flatten)]");
@@ -236,7 +255,7 @@ impl Printer {
         self.is_request = false;
         self.is_strict = false;
         self.line("}");
-        if others.is_none() {
+        if others.is_none() && embedded.is_none() {
             self.constructor(&item.name, &item.module, fields);
         }
         if fields.iter().any(is_secret) {
@@ -715,6 +734,11 @@ impl Printer {
             (false, false) => self.line(&format!(
                 "{indent}#[serde(skip_serializing_if = \"Option::is_none\")]"
             )),
+            (false, true) if self.is_strict && matches!(&field.kind, Kind::Named(at) if self.structures.contains(at)) => {
+                self.line(&format!(
+                    "{indent}#[serde(\n{indent}    default,\n{indent}    deserialize_with = \"crate::open::nullable_object\",\n{indent}    skip_serializing_if = \"crate::nullable::Nullable::is_absent\"\n{indent})]"
+                ));
+            }
             (false, true) => self.line(&format!(
                 "{indent}#[serde(default, skip_serializing_if = \"crate::nullable::Nullable::is_absent\")]"
             )),

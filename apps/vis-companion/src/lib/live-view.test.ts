@@ -530,23 +530,25 @@ describe('a patch frame', () => {
   // Report: each step sent the whole patch of a review to a phone that did not show
   // the review. The gateway now leaves out a large app patch (`is_elided`).
   it('marks an opened app stale after an elided frame, and leaves a list entry as it is', () => {
-    const app: LiveView = { ...opened(), placement: 'attachment' };
-    const elided: LiveViewEvent = {
-      type: VIEW_PATCH_EVENT,
-      kind: 'live',
-      view_id: app.id,
-      first_seq: 1,
-      is_elided: true,
-      last_seq: 1,
-    };
-    expect(applyLivePatch(app, elided).is_stale).toBe(true);
+    const view = liveViewFromWire(canonical.live);
+    if (!view) throw new Error('canonical live View must be paintable');
+    const app: LiveView = { ...view, placement: 'attachment' };
+    const { kind, is_elided, ...payload } = canonical.elided_patch;
+    if (kind !== 'live' || is_elided !== true) {
+      throw new Error('canonical patch must be a live elision');
+    }
+    const elided = { ...payload, kind, is_elided, type: VIEW_PATCH_EVENT } satisfies LiveViewEvent;
+    expect(elided.view_id).toBe(app.id);
+    expect(applyLiveViewEvent([app], elided)).toEqual([{ ...app, is_stale: true }]);
+    const partial = { ...app, seq: elided.first_seq };
+    expect(applyLiveViewEvent([partial], elided)).toEqual([{ ...partial, is_stale: true }]);
     // A replayed frame is not news.
-    const read = { ...app, seq: 1 };
-    expect(applyLivePatch(read, elided)).toBe(read);
+    const read = { ...app, seq: elided.last_seq };
+    expect(applyLiveViewEvent([read], elided)[0]).toBe(read);
     const entry = appSummary(app);
     expect(entry.nodes).toEqual([]);
-    expect(applyLivePatch(entry, elided)).toBe(entry);
-    expect(applyLivePatch(entry, frame(app, 1, [{ op: 'set', node_id: 'now', text: 'Scanning db-3' }]))).toBe(entry);
+    expect(applyLiveViewEvent([entry], elided)[0]).toBe(entry);
+    expect(applyLivePatch(entry, frame(app, 1, canonical.patch.ops))).toBe(entry);
   });
 
   // The composer shows the comments of a list entry. A patch that can change them

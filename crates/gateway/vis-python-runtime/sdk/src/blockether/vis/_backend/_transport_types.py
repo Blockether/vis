@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar, Self, TypedDict, cast
+from typing import TYPE_CHECKING, ClassVar, Literal, NotRequired, Self, TypedDict, cast
 
 from blockether.vis._contracts import validate as _validate
 from blockether.vis._wire import FrozenObject, JSONValue, OpenObject, build
@@ -195,14 +195,20 @@ class _EventData(TypedDict):
     kind: str
     view_id: str
     view: object
-    patch: object
+    patch: NotRequired[object]
     first_seq: int
     result: object
+    is_elided: NotRequired[Literal[True]]
+    last_seq: NotRequired[int]
 
 
 @dataclass(frozen=True, slots=True)
 class ViewJournalEvent:
-    """Typed payload of view.open, view.patch or view.close, not its SSE envelope."""
+    """Typed payload of view.open, view.patch or view.close, not its SSE envelope.
+
+    If `is_elided` is true, the gateway omitted the patch operations. Read the
+    current view if you need its state at `last_seq` or later.
+    """
 
     kind: str
     view_id: str
@@ -210,6 +216,8 @@ class ViewJournalEvent:
     patch: LivePatch | None = None
     result: InputResult | LiveResult | None = None
     first_seq: int | None = None
+    is_elided: Literal[True] | None = None
+    last_seq: int | None = None
 
     @classmethod
     def from_wire(cls, event_type: str, value: object) -> ViewJournalEvent:
@@ -231,7 +239,17 @@ class ViewJournalEvent:
             view = model.from_wire(data["view"])
             event, found = cls(kind, identity, view=view), view.id
         elif event_type == "view.patch":
-            patch, first = LivePatch.from_wire(data["patch"]), data["first_seq"]
+            first = data["first_seq"]
+            if "patch" not in data:
+                last = data.get("last_seq")
+                if last is None or first > last:
+                    raise ValueError("invalid View patch sequence")
+                return cls(
+                    kind, identity, first_seq=first, is_elided=True, last_seq=last
+                )
+            if "is_elided" in data or "last_seq" in data:
+                raise ValueError("invalid View patch elision")
+            patch = LivePatch.from_wire(data["patch"])
             if first > patch.seq:
                 raise ValueError("invalid View patch sequence")
             event = cls(kind, identity, patch=patch, first_seq=first)

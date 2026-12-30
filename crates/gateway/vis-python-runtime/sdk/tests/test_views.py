@@ -8,7 +8,7 @@ import blockether.vis as vis
 import pytest
 from blockether.vis import _contracts
 from blockether.vis.errors import ProtocolError
-from blockether.vis.types import Event
+from blockether.vis.types import Event, ViewJournalEvent
 
 
 def fixtures():
@@ -156,10 +156,57 @@ def test_view_events_validate_kind_identity_and_patch_sequence():
                 Event.from_wire({**base, **payload, **changes})
     with pytest.raises(ProtocolError):
         Event.from_wire({**base, **payloads[2], "first_seq": 2})
+    for metadata in ({"is_elided": True}, {"last_seq": 1}):
+        with pytest.raises(ProtocolError):
+            Event.from_wire({**base, **payloads[2], **metadata})
     malformed = copy.deepcopy(payloads[-1])
     malformed["result"]["elided"] = {}
     with pytest.raises(ProtocolError):
         Event.from_wire({**base, **malformed})
+
+
+def test_elided_view_patch_roundtrips_with_its_sequence_range():
+    payload = fixtures()["elided_patch"]
+    event = Event.from_wire(
+        {"type": "view.patch", "session_id": "s", "seq": 5, **payload}
+    )
+    assert event.view == ViewJournalEvent.from_wire("view.patch", payload)
+    assert event.view.to_wire() == payload
+    assert event.view.patch is None
+    assert event.view.is_elided is True
+    assert (event.view.first_seq, event.view.last_seq) == (1, 3)
+    assert event.seq == 5
+    assert event.data == {"is_elided": True, "last_seq": 3}
+
+
+def test_elided_view_patch_rejects_malformed_payloads():
+    samples = fixtures()
+    payload = samples["elided_patch"]
+    malformed = [
+        {k: v for k, v in payload.items() if k != field} for field in payload
+    ] + [
+        {**payload, **changes}
+        for changes in (
+            {"kind": "input"},
+            {"view_id": ""},
+            {"first_seq": -1},
+            {"first_seq": 4},
+            {"is_elided": False},
+            {"is_elided": 1},
+            {"last_seq": -1},
+            {"last_seq": True},
+            {"last_seq": "3"},
+            {"last_seq": None},
+            {"patch": samples["patch"]},
+        )
+    ]
+    for value in malformed:
+        with pytest.raises(ValueError):
+            ViewJournalEvent.from_wire("view.patch", value)
+        with pytest.raises(ProtocolError):
+            Event.from_wire(
+                {"type": "view.patch", "session_id": "s", "seq": 5, **value}
+            )
 
 
 def test_view_actions_are_closed_and_recorder_emits_a_real_result():
