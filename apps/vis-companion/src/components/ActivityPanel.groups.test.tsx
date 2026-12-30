@@ -104,6 +104,24 @@ it('keeps an extension disclosure open when its fallback gains a headline', () =
 });
 
 
+it.each([1, 2])('keeps the Read chevron next to the verb for %i targets', (count) => {
+  const base = activityFrom(groupingCases[0].projection);
+  const rows = ['a.ts', 'b.ts'].slice(0, count).map((summary, sequence) => ({
+    ...base.rows[0], id: summary, sequence, operation: 'cat', summary,
+    presenter: 'observation' as const, signal: 'observation' as const, resources: [],
+    presentation: { headline: 'Read', summary, content: [{ type: 'text' as const, text: 'contents' }] },
+  }));
+  render(<ActivityPanel inline activity={{ ...base, rows }} />);
+  const button = screen.getByRole('button', { name: /^Read/ });
+  const verb = button.querySelector('.activity-verb')!;
+  expect(verb).toHaveTextContent(/^Read$/);
+  expect(verb.lastElementChild).toHaveClass('lucide-chevron-right');
+  expect(button.querySelectorAll('.lucide-chevron-right')).toHaveLength(1);
+  fireEvent.click(button);
+  expect(button).toHaveAttribute('aria-expanded', 'true');
+  expect(verb.lastElementChild).toHaveClass('lucide-chevron-right');
+});
+
 it('previews every fitting target and drops the preview when a group opens', () => {
   const base = activityFrom(groupingCases[0].projection);
   const names = ['a.ts', 'b.ts', 'c.ts', 'd.ts'];

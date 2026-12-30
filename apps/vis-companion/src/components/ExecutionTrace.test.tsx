@@ -263,14 +263,14 @@ describe('execution grouping', () => {
     else expect(label).toHaveTextContent(title);
   });
 
-  it('tracks the command behind the digest title while a mixed group runs and settles', () => {
+  it('keeps every tool in a mixed digest and leads with the command behind its title', () => {
     const trace = (running: number[]) => {
       const state = running.length ? 'running' : 'succeeded';
       const shell = activity(state, '');
-      const commands = ['git status --short', 'npm test', 'osascript -e "display dialog"', 'osascript -e "display dialog"'];
+      const commands = ['git status --short', 'npm test', 'git log -1', 'osascript -e "display dialog"', 'osascript -e "display dialog"'];
       shell.rows = commands.map((command, i) => ({
         ...shell.rows[0], id: String(i), sequence: i, presenter: 'shell', operation: 'bash', signal: 'external',
-        handle_id: i < 2 ? command : 'script', state: running.includes(i) ? 'running' : 'succeeded',
+        handle_id: i < 3 ? command : 'script', state: running.includes(i) ? 'running' : 'succeeded',
         presentation: { headline: 'Shell', summary: '', content: [{ type: 'shell', command: [command], output: [] }] },
       }));
       shell.counts.running = running.length;
@@ -283,15 +283,48 @@ describe('execution grouping', () => {
     const expectCommand = (title: string, mark: string) => {
       const digest = view.container.querySelector('[data-step-digest]')!;
       expect(digest).toHaveAttribute('title', title);
-      const count = digest.querySelector('[data-count-pair]')!;
-      expect(count).toHaveAttribute('title', '3 commands');
-      expect(count.querySelector(mark)).toHaveClass(iconSize.row);
+      const counts = digest.querySelectorAll('[data-count-pair]');
+      expect(counts).toHaveLength(3);
+      for (const pair of counts) expect(pair).toHaveClass('type-activity-meta');
+      expect(counts[0].querySelector(mark)).toHaveClass(iconSize.row);
+      for (const [label, icon, n] of [
+        ['2 Git commands', '.lucide-git-branch', '2'],
+        ['1 npm command', '.lucide-package', '1'],
+        ['1 macOS command', '.lucide-layout-grid', '1'],
+      ]) {
+        expect(digest.getAttribute('aria-label')).toContain(label);
+        const pair = digest.querySelector(`[data-count-pair][title="${label}"]`)!;
+        expect(pair.querySelector(icon)).toHaveClass(iconSize.row);
+        expect(pair.querySelector('[data-count-digits]')).toHaveTextContent(n);
+      }
     };
     expectCommand('Checking changed files', '.lucide-git-branch');
     view.rerender(trace([1]));
     expectCommand('Running tests', '.lucide-package');
     view.rerender(trace([]));
     expectCommand('Running AppleScript', '.lucide-layout-grid');
+    fireEvent.click(view.container.querySelector('[data-step-digest]')!);
+    expectCommand('Running AppleScript', '.lucide-layout-grid');
+  });
+
+  it('keeps the current tool and the busiest counters, then reveals the rest on expand', () => {
+    const shell = activity('succeeded', '');
+    const commands = ['node -v', 'gh pr list', 'git log', 'npm test', 'git status', 'npm test', 'git diff', 'osascript -e "display dialog"'];
+    shell.rows = commands.map((summary, i) => ({
+      ...shell.rows[0], id: String(i), sequence: i, presenter: 'shell', operation: 'bash', signal: 'external', summary,
+    }));
+    shell.counts.succeeded = commands.length;
+    const view = render(<StepTrace whole steps={storySteps(iterations([{ code: 'check()', activity: shell }]))} />);
+    const digest = view.container.querySelector('[data-step-digest]')!;
+    const labels = () => [...digest.querySelectorAll('[data-count-pair]')].map(pair => pair.getAttribute('title'));
+    const visible = ['1 macOS command', '3 Git commands', '2 npm commands'];
+    expect(labels()).toEqual(visible);
+    expect(digest.getAttribute('aria-label')).toContain('1 GitHub command');
+    fireEvent.click(view.getByText('+2'));
+    expect(labels()).toEqual([...visible, '1 Node.js command', '1 GitHub command']);
+    expect(digest).not.toHaveTextContent('+2');
+    fireEvent.click(digest);
+    expect(labels()).toEqual(visible);
   });
 
   it('shows code and output together without a label or a code toggle', () => {

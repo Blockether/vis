@@ -3,7 +3,7 @@ import { PhaseMeta } from './ui/phase-meta';
 import { Dialog, DialogContent } from './ui/dialog';
 import { useTranscriptFold } from '../lib/transcript-fold';
 import { useStepDisclosure } from '../lib/step-disclosure';
-import { showPanelStart } from '../lib/step-heading';
+import { showPanelStart, trackStepHeight } from '../lib/step-heading';
 import { createTimer } from '../lib/timers';
 import { keyed } from '../lib/keyed';
 import { TraceGrowthContext, TraceOpeningContext } from './trace-growth';
@@ -50,7 +50,7 @@ import {
   type LiveView as LiveViewModel,
 } from '../lib/live-view';
 import { ActivityPanel, ActivityTally } from './ActivityPanel';
-import { ActivityAttachmentContext, activityCostParts, activityStatePart } from './activity-parts';
+import { ActivityAttachmentContext, activityIconLimit, activityStatePart, activitySummary } from './activity-parts';
 import { failedVerdicts, mergeActivity, settleActivity } from '../lib/activity';
 import { failedCode, type FailedCode } from '../lib/block-failure';
 import {
@@ -2011,7 +2011,7 @@ function DigestTime({ blocks, live, divided }: { blocks: HeldBlock[]; live: bool
     ? waitClock(total)
     : measured > 0 ? formatDuration(measured) : null;
   if (!duration) return null;
-  return <TimeLabel transcript clock divided={divided} className="ml-auto">{duration}</TimeLabel>;
+  return <TimeLabel inheritTypography clock divided={divided} className="ml-auto type-activity-meta emphasis-regular">{duration}</TimeLabel>;
 }
 
 /**
@@ -2066,45 +2066,47 @@ function StepDigest({
   // A gateway stop is no cancel.
   const stopWord = blocks.some((block) => block.status === 'interrupted') ? 'interrupted' : 'cancelled';
   // The shimmer of the title shows work in progress, so no mark counts the running steps.
-  const parts = [
-    ...activityCostParts(activity),
+  const { parts, hidden } = activitySummary(activity, [
     ...(['failed', 'cancelled'] as const).flatMap((state) =>
       counts[state]
         ? [activityStatePart(counts[state], state === 'cancelled' ? stopWord : state, 'text-err-ink')]
         : [],
     ),
     ...(counts.notRun ? [activityStatePart(counts.notRun, 'not run')] : []),
-  ];
+  ], isOpen);
   const caption = digestCaption(thinking, activity.rows, blocks, attachments, counts);
   const title = typeof caption === 'string' ? caption : caption.prefix + caption.names.join(', ');
+  const many = parts.length > activityIconLimit;
   return (
     <div
       className={cn(
         'isolate flex min-w-0 items-center gap-x-(--layout-gap) py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)',
         // An open step can be many screens long. Its row stays in reach to close it.
         // The code under it paints to the edges of the column, so the row does too.
-        isOpen && 'sticky top-0 z-10 h-(--step-row-height) bg-ink bleed',
+        isOpen && 'sticky top-0 z-10 min-h-(--step-row-min-height) bg-ink bleed',
         enters && transcriptEnterClass,
       )}
       data-digest-row
+      ref={isOpen && parts.length > 1 ? trackStepHeight : undefined}
     >
       <CollapsibleTrigger
         variant="chronology"
         alignsWithMarks
         size="lg"
         open={isOpen}
-        className={`${traceChevron} relative flex-1 min-h-6 rhythm-row after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0`}
+        className={cn(traceChevron, 'relative flex-1 min-h-6 rhythm-row after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0',
+          many && 'flex-wrap gap-y-(--layout-xs)')}
         inlineChevron
         tally={parts.length > 0 && (
-          <span className="ml-auto max-w-[65%] shrink-0 pl-(--layout-sm) text-right [&>span>span]:whitespace-nowrap">
-            <ActivityTally parts={parts} />
+          <span className={cn('ml-auto shrink-0 text-right [&>span>span]:whitespace-nowrap', many ? 'max-w-full' : 'max-w-[65%] pl-(--layout-sm)')}>
+            <ActivityTally parts={parts} hidden={hidden} />
           </span>
         )}
         title={title}
         aria-label={[
           `${isOpen ? 'Collapse' : 'Expand'} steps`,
           title,
-          [...parts.map((part) => part.text), ...(counts.running ? [`${counts.running} running`] : [])].join(' · '),
+          [...parts.map(part => part.text), ...hidden.map(part => part.text), ...(counts.running ? [`${counts.running} running`] : [])].join(' · '),
         ]
           .filter(Boolean)
           .join(': ')}
@@ -2114,6 +2116,7 @@ function StepDigest({
       >
         <LiveText as="span" live={live} rewrites className={cn(
           'min-w-0 truncate type-body slant-aside emphasis-regular',
+          many && 'max-w-[calc(100%_-_var(--icon-mark)_-_var(--layout-gap))]',
           counts.running ? 'shimmer-text text-white' : 'text-code-duration',
         )}>
           {typeof caption === 'string' ? caption : <>{caption.prefix}<ActivityTargets names={caption.names} /></>}

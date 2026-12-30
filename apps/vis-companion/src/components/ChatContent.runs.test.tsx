@@ -82,7 +82,7 @@ describe('gateway runs', () => {
     const row = button.closest('[data-digest-row]')!;
     expect(row).not.toHaveClass('sticky');
     fireEvent.click(button);
-    expect(row).toHaveClass('sticky');
+    expect(row).toHaveClass('sticky', 'min-h-(--step-row-min-height)');
     const tabs = view.getByRole('tablist', { name: 'Step view' });
     expect(tabs).toHaveClass('sticky');
     // Both leave with the step that they name.
@@ -232,6 +232,7 @@ describe('gateway runs', () => {
     expect(digest.parentElement).toHaveTextContent('49ms');
     expect(digest.nextElementSibling).toHaveClass('border-l');
     expect(digest.nextElementSibling?.querySelector('svg.lucide-clock')).toBeTruthy();
+    expect(digest.nextElementSibling).toHaveClass('type-activity-meta');
     view.rerender(trace(first + '\n\n**Bumping the SDK version**\n\nCheck the release.'));
     expect(digest).toHaveTextContent('Checking Git status');
     expect(digest.querySelector('[data-count-pair] .lucide-git-branch')).toBeTruthy();

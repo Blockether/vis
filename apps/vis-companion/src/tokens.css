@@ -779,6 +779,10 @@
     --icon-row: var(--time-label-icon-row, inherit);
   }
 
+  .type-activity-meta {
+    --icon-row: var(--icon-mark);
+  }
+
   [data-slot="phase-meta"] {
     --icon-row: var(--phase-meta-icon-row, inherit);
   }

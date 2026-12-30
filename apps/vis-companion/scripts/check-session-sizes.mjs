@@ -75,7 +75,7 @@ async function checkActivity(page, base, touch) {
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const mouse = !touch && width >= 640;
-    const { row } = expectedScale(width, mouse, touch);
+    const { row, mark } = expectedScale(width, mouse, touch);
     const measured = await page.locator('[data-activity-chronology]').evaluateAll((lists) => {
       const groups = lists.flatMap((list) => [...list.children]);
       return groups.map((group) => {
@@ -87,6 +87,16 @@ async function checkActivity(page, base, touch) {
     });
     assert.ok(measured.length);
     for (const group of measured) assert.deepEqual(group, [touch ? 32 : 24, row, 0, 0], 'Activity at ' + width);
+    const meta = await page.locator(':is([data-activity-axis], [data-digest-row]) :is([data-count-pair], time)').evaluateAll(nodes =>
+      nodes.filter(node => node.offsetWidth).map(node => {
+        const label = node.closest('[data-digest-row]')?.querySelector('[data-step-digest]') ??
+          node.closest('button, h4, p');
+        const size = element => parseFloat(getComputedStyle(element).fontSize);
+        const glyph = node.querySelector('svg, [data-language-logo]');
+        return [size(label) - size(node), glyph.getBoundingClientRect().width];
+      }));
+    assert.ok(meta.length);
+    for (const pair of meta) assert.deepEqual(pair, [1, mark], 'Activity metadata at ' + width);
   }
   const override = await page.addStyleTag({ content: ':root { --height-sm: 48px; --transcript-icon-row: 18px; }' });
   const group = page.locator('[data-activity-group]').first();

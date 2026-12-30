@@ -57,7 +57,7 @@ function openPatches(activity = projection()) {
   return view;
 }
 
-it('names the group once and shows only the paths and equal-size counts under it', () => {
+it('names the group once and uses the same smaller type for file counts, changes and duration', () => {
   const rows = [patchRow(1), patchRow(2, 'other.md')].map((row) => {
     delete row.presentation;
     row.fallback = { headline: 'Edited', object: row.summary };
@@ -67,13 +67,14 @@ it('names the group once and shows only the paths and equal-size counts under it
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
   const group = screen.getByRole('button', { name: /^Patch/ });
   expect(group).not.toHaveTextContent('×');
-  expect(within(group).getByText('2 files · +2 −2').className).not.toMatch(/\btype-/);
-  expect(within(group).getByLabelText('Duration 3ms').className).not.toMatch(/\btype-/);
+  expect(within(group).getByText('2 files · +2 −2')).toHaveClass('type-activity-meta');
+  expect(within(group).getByLabelText('Duration 3ms')).toHaveClass('type-activity-meta');
   fireEvent.click(group);
   const steps = [...document.querySelectorAll('[data-activity-row]')];
   expect(steps).toHaveLength(2);
   for (const step of steps) expect(step).not.toHaveTextContent(/Edited|Patch/);
   expect(steps[1]).toHaveTextContent('other.md');
+  expect(within(steps[1] as HTMLElement).getByText('+1 −1')).toHaveClass('type-activity-meta');
 });
 
 it.each(['Edited', 'Patched', 'Patching'])('calls one patch Patch, also when its receipt says %s', (headline) => {

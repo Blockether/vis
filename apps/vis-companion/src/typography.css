@@ -60,8 +60,8 @@
   .type-tally         { @apply text-scale-meta; }
 }
 
-/* Around the prose and step titles the transcript has one size: tabs, Activity, badges, stamps and
-   footers. A phone reads it one step below the prose, a wider screen at the size of the prose. */
+/* Tabs, Activity and footers share the transcript scale. A phone reads them
+   one step below the prose, a wider screen at the size of the prose. */
 .transcript-column {
   --font-sans: var(--transcript-font, var(--font-app));
   --font-weight-normal: var(--transcript-weight, var(--weight-regular));
@@ -125,7 +125,13 @@
 
 /* The digest uses a shared collapsible trigger with its own default size. */
 @layer utilities {
-  [data-digest-row] :is([data-step-digest], [data-count-pair], .type-tally, time) { @apply text-scale-ui; line-height: var(--text-scale-ui--line-height); }
+  [data-digest-row] [data-step-digest] { @apply text-scale-ui; line-height: var(--text-scale-ui--line-height); }
+}
+
+/* Keep the line box of the row. Its trailing counts and clock use smaller marks. */
+@utility type-activity-meta {
+  font-size: max(var(--small-label-text), calc(var(--text-scale-ui) - var(--layout-pixel)));
+  line-height: var(--text-scale-ui--line-height);
 }
 
 /* Code reads at 13/20, one step above the body text. */

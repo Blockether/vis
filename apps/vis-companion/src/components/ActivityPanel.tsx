@@ -12,7 +12,7 @@ import pythonLogo from './language-logos/python.svg?inline';
 import javascriptLogo from './language-logos/javascript.svg?inline';
 import { keyed } from '../lib/keyed';
 import { ShellView } from './ShellView';
-import { Fragment, useContext, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { commandLabel } from '../lib/digest-caption';
 import { shellCaption, shellLabels, type ShellIcon } from '../lib/shell-caption';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
@@ -56,7 +56,7 @@ import { rootRelativePath } from '../lib/path';
 import { AppIcon, ArrowOutIcon, CameraIcon, DeviceIcon, GitHubMark, LoadingIcon, ImageIcon, PackageIcon, PencilIcon, SearchIcon, SelectToolIcon } from './icons';
 import { ReviewPathContext, useOpenPath } from '../lib/open-path';
 import { useSessionRoots } from '../lib/session-roots';
-import { type ActivityCostPart, ActivityAttachmentContext, activityStatePart, activityCostParts } from './activity-parts';
+import { type ActivityCostPart, ActivityAttachmentContext, activityStatePart, activitySummary } from './activity-parts';
 export type { ActivityCostPart } from './activity-parts';
 
 /** `2 more files`, `3 more steps` — what a rule holds back, counted and named. */
@@ -107,7 +107,7 @@ function TallyMark({ icon }: { icon: NonNullable<ActivityCostPart['icon']> }) {
 
 function RunningCount({ count, className }: { count: number; className?: string }) {
   return (
-    <span className={cn('inline-flex items-center gap-(--layout-xs) align-middle', className)} title={`${count} running`}>
+    <span className={cn('type-activity-meta inline-flex items-center gap-(--layout-xs) align-middle', className)} title={`${count} running`}>
       <LoadingIcon className="size-(--icon-row)" />
       {count > 1 && <span data-running-count aria-hidden="true">{count}</span>}
       <span className="sr-only">{count} running</span>
@@ -116,7 +116,7 @@ function RunningCount({ count, className }: { count: number; className?: string 
 }
 
 // Activity and test counts share the same right-aligned columns.
-const countPair = 'type-compact-control emphasis-regular spacing-default';
+const countPair = 'type-activity-meta emphasis-regular spacing-default';
 function CountNumber({ value }: { value: string }) {
   return <span data-count-digits={value.length} className="text-left">{value}</span>;
 }
@@ -124,9 +124,11 @@ function CountNumber({ value }: { value: string }) {
 export function ActivityTally({
   parts,
   placement,
+  hidden,
 }: {
   parts: readonly ActivityCostPart[];
   placement?: 'inline' | 'trailing';
+  hidden?: readonly ActivityCostPart[];
 }) {
   return (
     <Text variant="tally" className={placement === 'trailing' ? 'ml-auto min-w-0 break-words text-right' : undefined}>
@@ -157,6 +159,11 @@ export function ActivityTally({
           </Fragment>
         );
       })}
+      {hidden && hidden.length > 0 && (
+        <span className="ml-(--layout-gap) type-activity-meta text-code-duration" title={hidden.map(part => part.text).join(' · ')}>
+          +{hidden.length}
+        </span>
+      )}
     </Text>
   );
 }
@@ -821,7 +828,7 @@ const testMarks = {
 
 function ActivityDuration({ duration, className }: { duration: string; className?: string }) {
   return (
-    <TimeLabel clock inheritTypography aria-label={`Duration ${duration}`} className={cn('emphasis-regular', className)}>{duration}</TimeLabel>
+    <TimeLabel clock inheritTypography aria-label={`Duration ${duration}`} className={cn('type-activity-meta emphasis-regular', className)}>{duration}</TimeLabel>
   );
 }
 
@@ -885,6 +892,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   const search = row.operation === 'grep' && row.presenter !== 'shell';
   const command = row.presenter === 'shell' ? shellCaption(row) : undefined;
   const named = command?.icon === 'terminal' ? undefined : command;
+  const gitFile = named?.icon === 'git' ? named.file : undefined;
   const raw = presentation || named ? '' : activityStepObject(row);
   const query = raw || presentation?.summary;
   const targets = search && query ? searchCaptionParts(query) : undefined;
@@ -903,7 +911,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   // The group already has a heading. Its rows need the arguments that
   // distinguish repeated invocations. Let the available width limit the line.
   const groupedShell = row.presenter === 'shell' && groupLabel !== undefined;
-  const lead = named ? named.title : groupedShell
+  const lead = gitFile ? 'Git reading' : named ? named.title : groupedShell
     ? shell?.command.join(' ') || headline
     : row.presenter === 'shell'
       ? commandPreview(headline)
@@ -936,7 +944,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
       resource.id !== summary &&
       !(row.operation === 'patch' && resource.id === presentation?.summary),
   );
-  const object = countsVisibleFiles(summary, Math.min(touched.length, ACTIVITY_FILES_SHOWN))
+  const object = gitFile ? fileName(gitFile) : countsVisibleFiles(summary, Math.min(touched.length, ACTIVITY_FILES_SHOWN))
     ? ''
     : summary;
   const showsOutcome = Boolean(outcome) && (!presentation || failed);
@@ -966,7 +974,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
     singleTest: !nested && groupLabel === undefined && isTestRun(row),
     tone, caption, captionIsOutcome, aside, shell,
     groupedShell, lead, linkedSummary, commandError, delta, duration,
-    named,
+    named, gitFile,
     inlineMark: named && groupedShell && groupLabel !== shellLabels[named.icon] ? named.icon : undefined,
     children, hasChildren, Headline, diffs, patch, outcome,
     touched, object, showsOutcome, showsFiles, openable, argumentOnly, labelGivesWay,
@@ -1013,14 +1021,14 @@ function StepMetadata({ step }: { step: StepDetails }) {
     <>
       {delta.additions + delta.deletions > 0 ? ' ' : null}
       {delta.additions + delta.deletions > 0 && (
-        <span className="ml-(--layout-fixed-5) shrink-0 face-app emphasis-regular text-dialog-hint figures-table">
+        <span className="ml-(--layout-fixed-5) shrink-0 face-app type-activity-meta emphasis-regular text-dialog-hint figures-table">
           +{delta.additions} &minus;{delta.deletions}
         </span>
       )}
       {aside && (
         <span
           data-activity-aside
-          className={`ml-auto hidden min-w-0 max-w-[24ch] shrink truncate face-app emphasis-regular text-dialog-hint [direction:rtl] @min-[40rem]/activity:block ${rich ? 'border border-edge px-(--layout-compact)' : ''}`}
+          className={`ml-auto hidden min-w-0 max-w-[24ch] shrink truncate face-app type-activity-meta emphasis-regular text-dialog-hint [direction:rtl] @min-[40rem]/activity:block ${rich ? 'border border-edge px-(--layout-compact)' : ''}`}
           title={aside}
         >
           {/* Cut the front, so the end state at the end stays. */}
@@ -1033,7 +1041,7 @@ function StepMetadata({ step }: { step: StepDetails }) {
       {running && (
         <span
           aria-label="Running"
-          className={`ml-auto shrink-0 emphasis-regular text-code-duration ${aside ? '@min-[40rem]/activity:ml-0' : ''}`}
+          className={`ml-auto shrink-0 type-activity-meta emphasis-regular text-code-duration ${aside ? '@min-[40rem]/activity:ml-0' : ''}`}
         >
           <LoadingIcon className="inline-block size-(--icon-row) align-middle" />
         </span>
@@ -1080,7 +1088,7 @@ function ShellMark({ icon, className }: { icon: ShellIcon; className: string }) 
 }
 
 function CommandName({ action }: { action: ReturnType<typeof shellCaption> }) {
-  if (action.file) return <>{action.icon === 'git' ? 'Reading' : 'Running'} <ActivityTargets names={[fileName(action.file)]} /></>;
+  if (action.file) return <>Running <ActivityTargets names={[fileName(action.file)]} /></>;
   if (action.query) {
     const { prefix, names } = searchCaptionParts(action.query);
     return <>{action.title} {prefix}<ActivityTargets names={names} /></>;
@@ -1104,11 +1112,10 @@ function StepName({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boo
     return <TestName language={language} lead={lead} />;
   }
   const shrink = labelGivesWay ? 'shrink-[100]' : '';
-  const column = !labelGivesWay && !step.nested && !rich && !step.groupedShell;
   if (presentation?.trail?.length) return <ActivityHeadline headline={lead} trail={presentation.trail} className={shrink} />;
   return (
-    <span className={`${column ? 'activity-verb' : 'min-w-0'} ${rich ? '[overflow-wrap:anywhere]' : 'truncate'} ${shrink}`} title={stepNameTitle(row, step)}>
-      {step.named ? <CommandName action={step.named} /> : lead}
+    <span className={`min-w-0 ${rich ? '[overflow-wrap:anywhere]' : 'truncate'} ${shrink}`} title={stepNameTitle(row, step)}>
+      {step.named && !step.gitFile ? <CommandName action={step.named} /> : lead}
     </span>
   );
 }
@@ -1147,6 +1154,7 @@ function stepDetailLayout({ labelGivesWay, rich }: StepDetails) {
 
 function StepTarget({ row, step }: StepProps) {
   const { object, patch, targets } = step;
+  if (step.gitFile) return <ActivityTargets names={[object]} />;
   if (row.operation === 'cat' || row.operation === 'patch') return <ActivityPath id={object} diff={patch} />;
   if (targets) return <>{targets.prefix}<ActivityTargets names={targets.names} /></>;
   if (row.operation === 'ls') return <code className={MARKDOWN_LOOK.code}>{object}</code>;
@@ -1162,14 +1170,14 @@ function StepDetail({ row, step }: StepProps) {
       {object && (
         <>
         {' '}
-        <span className="min-w-0 flex-1 truncate emphasis-regular text-dialog-hint" title={object}>
+        <span className={cn('min-w-0 flex-1 truncate emphasis-regular text-dialog-hint', step.gitFile && 'type-activity-meta')} title={step.gitFile ?? object}>
           <StepTarget row={row} step={step} />
         </span>
         </>
       )}
       {!rich && !linkedSummary && !commandError && <StepCaption row={row} step={step} />}
       {testRun && step.running && step.firstTally?.total !== undefined && (
-        <span className="shrink-0 text-dialog-hint figures-table">
+        <span className="shrink-0 type-activity-meta text-dialog-hint figures-table">
           {tallySum(step.firstTally.segments)} / {step.firstTally.total}
         </span>
       )}
@@ -1199,6 +1207,16 @@ function stepTriggerLayout({ openable }: StepDetails, separateSummary: boolean) 
   return 'min-w-0 max-w-full';
 }
 
+/** Reserve the column after the chevron so short verbs stay next to it. */
+function ActivityVerb({ open, children }: { open?: boolean; children: ReactNode }) {
+  return (
+    <span className="activity-verb flex max-w-1/2 shrink-0 items-center gap-(--layout-compact)">
+      {children}
+      {open !== undefined && <ChevronIcon open={open} className={cn(iconSize.mark, 'shrink-0')} />}
+    </span>
+  );
+}
+
 function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean; onToggle: () => void }) {
   const { Headline, rich, linkedSummary, nested, openable, argumentOnly, labelGivesWay } = step;
   const label = argumentOnly
@@ -1209,6 +1227,8 @@ function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean;
     <span className="ml-auto flex shrink-0 items-baseline gap-x-(--layout-gap)"><StepMetadata step={step} /></span>
   ) : <StepDetail row={row} step={step} />;
   const separateSummary = linkedSummary && !rich;
+  const column = !argumentOnly && !labelGivesWay && !nested && !rich && !step.named && !step.groupedShell && !step.presentation?.trail?.length;
+  const verb = column ? <ActivityVerb open={openable ? open : undefined}>{label}</ActivityVerb> : label;
   const layout = stepTriggerLayout(step, separateSummary);
   return (
     <Headline
@@ -1222,17 +1242,18 @@ function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean;
           variant="execution"
           size="sm"
           inlineChevron
+          hidesChevron={column}
           className={`min-h-(--layout-activity-row) rhythm-trace after:inset-y-0 ${layout}`}
           tally={detail}
           onClick={onToggle}
         >
-          {label}
+          {verb}
         </CollapsibleTrigger>
       ) : (
         <div
           className={`min-h-(--layout-activity-row) items-center ${layout} ${separateSummary ? 'min-w-0 max-w-[45%]' : ''}`}
         >
-          {label}
+          {verb}
           {detail}
         </div>
       )}
@@ -1521,7 +1542,7 @@ function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
 
 function GroupFacts({ facts, states, failed }: { facts: string; states: ReturnType<typeof groupStates>; failed: boolean }) {
   return (
-    <span className={`ml-auto min-w-0 max-w-1/2 shrink-0 truncate text-right emphasis-regular figures-table ${failed ? 'text-err-ink' : 'text-dialog-hint'}`}>
+    <span className={`ml-auto min-w-0 max-w-1/2 shrink-0 truncate text-right type-activity-meta emphasis-regular figures-table ${failed ? 'text-err-ink' : 'text-dialog-hint'}`}>
       {facts}
       {states.length > 0 && (
         <>
@@ -1705,10 +1726,9 @@ function ActivityGroup({
               {title?.split(' (')[0]} {logos.map((lang) => <LanguageLogo key={lang} language={lang} />)}
             </span>
           </> : verbChevron ? (
-            <span className="activity-verb flex max-w-1/2 shrink-0 items-center gap-(--layout-compact) emphasis-heading">
-              <span className="truncate">{title}</span>
-              <ChevronIcon open={open} className={cn(iconSize.mark, 'shrink-0')} />
-            </span>
+            <ActivityVerb open={open}>
+              <span className="truncate emphasis-heading">{title}</span>
+            </ActivityVerb>
           ) : <span className="max-w-1/2 shrink-0 truncate emphasis-heading">{title}</span>}
           {preview}
         </CollapsibleTrigger>
@@ -1789,14 +1809,13 @@ function operationCount(activity: ActivityProjection): number {
   );
 }
 
-function activityHeadingParts(activity: ActivityProjection, counted: boolean) {
-  if (counted) return [];
+function activityHeadingParts(activity: ActivityProjection, open: boolean) {
   // A check that ran but failed, such as a test run with failures, counts as failed here.
   const stateCounts = { ...activity.counts, failed: activity.counts.failed + failedVerdicts(activity) };
   const states = (['running', 'failed', 'cancelled'] as const).flatMap((state) =>
     stateCounts[state] ? [activityStatePart(stateCounts[state], state)] : [],
   );
-  return [...activityCostParts(activity), ...states];
+  return activitySummary(activity, states, open);
 }
 
 /** Joined execution band. Hiding it retains disclosure state and silences live re-announcements. */
@@ -1823,7 +1842,7 @@ export function ActivityPanel({
             className="min-w-0 flex-1"
             variant="execution"
             inlineChevron
-            tally={<ActivityTally parts={activityHeadingParts(activity, counted)} placement="trailing" />}
+            tally={!counted && <ActivityTally {...activityHeadingParts(activity, open)} placement="trailing" />}
             open={open}
             aria-label={open ? 'Collapse Activity' : 'Expand Activity'}
             onOpenChange={setExpanded}

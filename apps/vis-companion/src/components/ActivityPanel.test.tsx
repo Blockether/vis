@@ -72,7 +72,7 @@ it.each([
   ['git status --short', 'Checking changed files'],
   ['git -C "project dir" --no-pager log -1', 'Reading commit history'],
   ['git diff --cached -- file', 'Reviewing staged changes'],
-  ['git show HEAD:src/main.rs', 'Reading main.rs'],
+  ['git show HEAD:src/async_runtime.py', 'Git reading'],
   ['git commit -m "fix; git push"', 'Committing changes'],
   ['git add . && git commit -m fix && git push', 'Committing and pushing changes'],
 ])('uses the Git mark and an action for %s', (command, label) => {
@@ -85,7 +85,15 @@ it.each([
   expect(document.querySelector('.activity-icon .lucide-git-branch')).toBeTruthy();
   const target = screen.getByTitle(command);
   expect(target).toHaveTextContent(label);
-  if (command.startsWith('git show')) expect(target.querySelector('code')).toHaveTextContent('main.rs');
+  if (command.startsWith('git show')) {
+    const button = target.closest('button')!;
+    const chevron = button.querySelector('.lucide-chevron-right')!;
+    const file = within(button).getByText('async_runtime.py');
+    expect(target).toHaveTextContent(/^Git reading$/);
+    expect(target.nextElementSibling).toBe(chevron);
+    expect(chevron.nextElementSibling).toContainElement(file);
+    expect(file.closest('.type-activity-meta')).toBeTruthy();
+  }
   fireEvent.click(target);
   expect(screen.getByRole('group', { name: 'Shell' })).toHaveTextContent(command);
 });
@@ -113,8 +121,7 @@ it('keeps chained shell commands short, with one rail and a clock before the tim
   expect(within(head).getByTitle(command)).toHaveClass('truncate');
   const time = within(head).getByLabelText('Duration 50.5s');
   expect(time.firstElementChild).toHaveClass('lucide-clock');
-  // The time takes the size of its own row, like the counts beside it.
-  expect(time.className).not.toMatch(/\btype-/);
+  expect(time).toHaveClass('type-activity-meta');
   fireEvent.click(head);
   const shell = screen.getByRole('group', { name: 'Shell' });
   expect(shell).not.toHaveClass('border-l');
@@ -671,6 +678,42 @@ describe('what the iteration cost', () => {
     expect(screen.getByTitle('1 external')).toHaveTextContent('1 external');
     container.querySelectorAll('.sr-only').forEach((node) => node.remove());
     expect(container).toHaveTextContent(/^31$/);
+  });
+
+  it('counts unique shell jobs by tool alongside other activity and repeated commands', () => {
+    const projection = activityProjection();
+    const shell = { ...projection.rows[0], presenter: 'shell' as const, signal: 'external' as const,
+      operation: 'bash', presentation: undefined, fallback: undefined };
+    const parts = activityCostParts({
+      ...projection,
+      rows: [
+        { ...shell, id: 'a', summary: 'git log', handle_id: 'started' },
+        { ...shell, id: 'b', summary: 'npm test' },
+        { ...shell, id: 'c', summary: 'npm test' },
+        { ...shell, id: 'd', summary: 'wait', presentation: { headline: 'wait', handle_id: 'started', summary: '', content: [] } },
+        { ...shell, id: 'e', summary: 'spel open' },
+        { ...projection.rows[0], id: 'f', signal: 'mutation' },
+      ],
+    });
+    expect(parts.map(part => [part.icon, part.text])).toEqual([
+      ['mutation', '1 mutation'], ['npm', '2 npm commands'], ['git', '1 Git command'], ['terminal', '1 Shell command'],
+    ]);
+  });
+
+  it('reserves a place for a failure when the Activity heading is folded', () => {
+    const projection = activityProjection();
+    projection.rows = ['node -v', 'git log', 'git diff', 'npm test', 'osascript -e "display dialog"'].map((summary, i) => ({
+      ...projection.rows[0], id: String(i), sequence: i, presenter: 'shell', signal: 'external',
+      operation: 'bash', summary, state: i ? 'succeeded' : 'failed', presentation: undefined, fallback: undefined,
+    }));
+    projection.counts = { succeeded: 4, failed: 1, running: 0, cancelled: 0 };
+    render(<ActivityPanel activity={projection} />);
+    const band = screen.getByRole('button', { name: 'Expand Activity' });
+    const labels = () => [...band.querySelectorAll('[data-count-pair]')].map(pair => pair.getAttribute('title'));
+    expect(labels()).toEqual(['1 macOS command', '2 Git commands', '1 failed']);
+    fireEvent.click(within(band).getByText('+2'));
+    expect(labels()).toHaveLength(5);
+    expect(band).not.toHaveTextContent('+2');
   });
 
   // Regression, user report: under a digest row that counts the same work, the band
