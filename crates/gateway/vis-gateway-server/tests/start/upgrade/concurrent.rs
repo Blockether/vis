@@ -20,6 +20,24 @@ pub(super) fn slots(home: &Path) -> [PathBuf; 4] {
     .map(|name| home.join(name))
 }
 
+pub(super) fn assert_no_identity(home: &Path) {
+    for path in slots(home) {
+        assert_eq!(
+            fs::symlink_metadata(&path).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound,
+            "{}",
+            path.display()
+        );
+    }
+    assert!(fs::read_dir(home).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("session-owner-")
+    }));
+}
+
 #[test]
 fn fresh_launches_leave_identity_and_space_slots_absent() {
     let root = std::env::temp_dir()
@@ -36,19 +54,7 @@ fn fresh_launches_leave_identity_and_space_slots_absent() {
     super::settings::awake(port, false);
     super::stop(&mut test);
 
-    for path in slots(&home) {
-        assert_eq!(
-            fs::symlink_metadata(path).unwrap_err().kind(),
-            std::io::ErrorKind::NotFound
-        );
-    }
-    assert!(!fs::read_dir(home).unwrap().any(|entry| {
-        entry
-            .unwrap()
-            .file_name()
-            .to_string_lossy()
-            .starts_with("ownership-")
-    }));
+    assert_no_identity(&home);
 }
 
 // Keep handles even before registration. A failed assertion must not leave a

@@ -275,6 +275,23 @@ impl std::fmt::Debug for Binding {
     }
 }
 impl Binding {
+    /// Verify a pinned row without creating, upgrading or recovering a store.
+    pub fn verify_file(&self, file: &std::path::Path) -> crate::Result<()> {
+        use rusqlite::OpenFlags;
+        let db = Connection::open_with_flags(
+            file,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN")?;
+        let generation: i64 =
+            db.query_row("SELECT generation FROM vis_schema WHERE id=1", [], |r| {
+                r.get(0)
+            })?;
+        if generation != crate::GENERATION {
+            return Err(Error::Invalid("unexpected session schema"));
+        }
+        self.check(&db)
+    }
     pub fn verify(&self, store: &SqliteStore) -> vis_store::Result<()> {
         store.read(|db| self.check(db))
     }

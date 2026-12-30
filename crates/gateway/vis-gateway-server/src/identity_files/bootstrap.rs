@@ -17,7 +17,7 @@ pub(crate) use registry::managed;
 pub use registry::personal;
 pub use registry::{
     Activation, ActivationHost, AdmissionAnchor, ClientLog, CredentialAnchor, Evidence, Invitation,
-    Migration, Permission, ProtectionChange, ProtectionGrant, ProtectionHost, SessionPins, Startup,
+    Permission, ProtectionChange, ProtectionGrant, ProtectionHost, SessionPins, Startup,
     StoragePlan, verify_genesis,
 };
 

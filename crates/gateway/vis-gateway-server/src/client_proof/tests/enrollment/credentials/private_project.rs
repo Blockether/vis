@@ -2,8 +2,8 @@
 //! dispatch to policy; it does not exercise a public route or token cutover.
 use super::*;
 use crate::{
-    client_proof::authority::Authority,
-    identity_files::bootstrap::{Activation, Installation, Migration, ProtectionPins},
+    client_proof::{authority::Authority, session::Members},
+    identity_files::bootstrap::SessionPins,
 };
 use std::{collections::BTreeMap, fs, os::unix::fs::DirBuilderExt};
 use vis_gateway_core::membership::{Action, Actor, Role, allows};
@@ -11,8 +11,8 @@ use vis_store::{NavigationStore, NewProject};
 use vis_store_sqlite::SqliteStore;
 
 #[test]
-fn resumed_clients_cannot_swap_tickets_and_policy_keeps_migrated_project_private() {
-    let (_, dir) = crate::host::runtime::scratch::create("vis-migration-").unwrap();
+fn resumed_clients_cannot_swap_tickets_and_policy_keeps_local_project_private() {
+    let (_, dir) = crate::host::runtime::scratch::create("vis-owner-").unwrap();
     let dir = dir.canonicalize().unwrap();
     let [home, slot, db_dir] = ["home", "owner", "credentials"].map(|name| {
         let path = dir.join(name);
@@ -20,13 +20,6 @@ fn resumed_clients_cannot_swap_tickets_and_policy_keeps_migrated_project_private
         path
     });
     let store = SqliteStore::open(home.join("vis.mdb")).unwrap();
-    let project = store
-        .project_create(&NewProject {
-            name: "Private".into(),
-            ..Default::default()
-        })
-        .unwrap();
-    drop(store);
     let gateway = history(Kind::Gateway, 1, 2);
     let owner = Parties {
         gateway: &gateway,
@@ -38,31 +31,18 @@ fn resumed_clients_cannot_swap_tickets_and_policy_keeps_migrated_project_private
         human: &history(Kind::Human, 7, 8),
         client: &history(Kind::Client, 9, 10),
     };
-    // As in the host registry fixture, supply trusted pins independently.
-    let installation = Installation {
-        gateway: gateway.id(),
-        owner: Some(owner.human.id()),
-        protection: ProtectionPins {
-            gateway: [1; 32],
-            owner: Some([2; 32]),
-        },
-    };
-    let migration =
-        Migration::new(&home, &slot, &[], home.join("vis.mdb").to_str().unwrap()).unwrap();
-    let activation = Activation {
-        installation,
-        migration: migration.stage(installation).unwrap(),
-    };
-    let snapshot = migration.verified_snapshot(&activation).unwrap();
-    let [row] = snapshot.inventory.projects.as_slice() else {
-        panic!("expected one project")
-    };
-    assert_eq!(row.id, project.id);
-    let vis_store_sqlite::ownership::Owner::Installation(subject) = &row.owner else {
-        panic!("expected the installation owner");
-    };
-    assert_eq!(subject, owner.human.id().as_bytes());
-    let resource_owner = vis_codec::json::to_string(subject).unwrap();
+    let pins = SessionPins::open(&slot, gateway.id(), |human| human == owner.human.id()).unwrap();
+    pins.provision(&store, owner.human.id()).unwrap();
+    let assigned = pins.owner(gateway.id(), owner.human.id()).unwrap();
+    let project = store
+        .project_create(&NewProject {
+            owner_id: Some(assigned.clone()),
+            name: "Private".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    drop(store);
+    let resource_owner = vis_codec::json::to_string(owner.human.id().as_bytes()).unwrap();
 
     fs::write(db_dir.join("host-slot"), empty_seal()).unwrap();
     let mut db = ledger(&db_dir).unwrap();
@@ -80,7 +60,7 @@ fn resumed_clients_cannot_swap_tickets_and_policy_keeps_migrated_project_private
     let second = restart::login(&auth, &member, 9, 0, None);
     drop(auth);
 
-    migration.verify(&activation).unwrap();
+    assert!(pins.owner(gateway.id(), member.human.id()).is_err());
     let db = ledger(&db_dir).unwrap();
     let mut registry = host(&gateway);
     for (t, p) in [(a, &owner), (b, &member)] {
@@ -118,6 +98,7 @@ fn resumed_clients_cannot_swap_tickets_and_policy_keeps_migrated_project_private
                 .then_some(|| {
                     fetched = true;
                     let saved = store.project_get(&project.id).unwrap().unwrap();
+                    assert_eq!(saved.owner_id, assigned);
                     assert_eq!(saved.name, "Private");
                     Ok(())
                 })

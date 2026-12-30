@@ -1,11 +1,6 @@
-use super::{TestHome, send_json};
+use super::send_json;
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Stdio},
-    time::{Duration, Instant},
-};
+use std::{fs, path::Path, process::Command};
 
 const SHARED: &str = "# Shared by both versions. Keep this comment.
 toggles: {provider_fallback: true}
@@ -99,39 +94,4 @@ pub(super) fn set_override(port: u16, scope: &str, id: &str) {
         200,
     );
     check(port, scope, id, true);
-}
-
-// v1.9.0 can read the shared YAML but cannot open the upgraded database.
-// A listening banner alone does not mean the store opened successfully.
-pub(super) fn refuses_newer_store(test: &mut TestHome, project: &Path, mut cli: Command) {
-    let errors = test.root.join("rollback.stderr");
-    test.daemon = Some(
-        cli.current_dir(project)
-            .env("VIS_GATEWAY_RESOURCES", &test.root)
-            .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
-            .stdout(Stdio::null())
-            .stderr(fs::File::create(&errors).unwrap())
-            .spawn()
-            .unwrap(),
-    );
-    let deadline = Instant::now() + Duration::from_secs(8);
-    let child = test.daemon.as_mut().unwrap();
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            assert_eq!(status.code(), Some(1));
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "older gateway did not refuse the new store"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    test.daemon = None;
-    let message = fs::read_to_string(errors).unwrap();
-    assert!(
-        message.contains("This Vis database is from a newer version. Use a newer Vis."),
-        "{message}"
-    );
-    unchanged(project);
 }

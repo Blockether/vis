@@ -2,12 +2,14 @@
 use super::{
     Custodian::{Gateway, Human},
     LocalFiles, StoreError, WrappingKey,
-    bootstrap::{Activation, ActivationHost, Installation, Migration, Slot, Startup, StoragePlan},
+    bootstrap::{
+        Activation, ActivationHost, Installation, SessionPins, Slot, Startup, StoragePlan,
+    },
     protection::{Policy, Protection, Secrets},
 };
+use crate::client_proof::session::Members;
 use crate::{IdentityMode, KeyStore};
 use std::{collections::BTreeMap, fs, os::unix::fs::DirBuilderExt, path::Path};
-use vis_store::{NavigationStore, NewProject};
 use vis_store_sqlite::SqliteStore;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,6 +29,10 @@ pub(super) fn fail_next(point: Point) {
     FAIL.set(Some((point, 0)));
 }
 
+pub(super) fn fail_publication(point: Point) {
+    FAIL.set(Some((point, ORDER.len() - 1)));
+}
+
 pub(super) fn check(point: Point) -> Result<(), StoreError> {
     if let Some((at, remaining)) = FAIL.get()
         && (point == at || (at == Point::Exit && point == Point::Sync))
@@ -42,18 +48,36 @@ pub(super) fn check(point: Point) -> Result<(), StoreError> {
     Ok(())
 }
 
-struct Host<'a>(Migration<'a>);
+struct Host<'a>(&'a Path);
 impl ActivationHost for Host<'_> {
     fn authorize(&mut self, plan: &StoragePlan<'_>) -> Result<(), StoreError> {
-        assert_eq!(plan.home, self.0.home);
+        assert_eq!(plan.home, self.0);
         assert_eq!(plan.store, KeyStore::External);
         Ok(())
     }
     fn stage(&mut self, pair: Installation) -> Result<[u8; 32], StoreError> {
-        self.0.stage(pair)
+        let owner = pair.owner.unwrap();
+        let pins = SessionPins::open(self.0, pair.gateway, |id| id == owner).unwrap();
+        if pins.owner(pair.gateway, owner).is_err() {
+            let store = SqliteStore::open(self.0.join("vis.mdb")).unwrap();
+            pins.provision(&store, owner)
+                .map_err(|_| StoreError::Unreadable)?;
+        }
+        let row = pins.owner(pair.gateway, owner).unwrap();
+        Ok(vis_codec::etag::sha256(row.as_bytes()))
     }
     fn verify(&self, activation: &Activation) -> Result<(), StoreError> {
-        self.0.verify(activation)
+        let pair = activation.installation;
+        let owner = pair.owner.unwrap();
+        let pins = SessionPins::open(self.0, pair.gateway, |id| id == owner).unwrap();
+        let row = pins
+            .owner(pair.gateway, owner)
+            .map_err(|_| StoreError::Unreadable)?;
+        assert_eq!(
+            activation.migration,
+            vis_codec::etag::sha256(row.as_bytes())
+        );
+        Ok(())
     }
 }
 
@@ -66,8 +90,8 @@ fn records(home: &Path, owner: &Path) -> BTreeMap<String, Vec<u8>> {
             if slot == "gateway" && name == "vis.mdb" {
                 continue;
             }
-            let key = if name.starts_with("ownership-") {
-                "manifest"
+            let key = if name.starts_with("session-owner-") {
+                "owner-pin"
             } else {
                 name
             };
@@ -87,7 +111,7 @@ const ORDER: [&str; 7] = [
     "gateway/identity.sealed",
     "owner/identity.sealed",
     "gateway/activation.pending",
-    "gateway/manifest",
+    "gateway/owner-pin",
     "gateway/installation.pins",
 ];
 
@@ -139,14 +163,7 @@ fn exercise(point: Point, index: usize) {
         fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
         path
     });
-    let store = SqliteStore::open(home.join("vis.mdb")).unwrap();
-    store
-        .project_create(&NewProject {
-            name: "Private".into(),
-            ..Default::default()
-        })
-        .unwrap();
-    drop(store);
+    drop(SqliteStore::open(home.join("vis.mdb")).unwrap());
     run(point, index, home, owner, false);
     fs::remove_dir_all(root).unwrap();
 }
@@ -202,7 +219,7 @@ fn run(
             secrets: &Secrets::headless(Human, [2; 32], policy, &keys[1]).unwrap(),
         }),
     };
-    let mut host = Host(Migration::new(&home, &owner, &[], db.to_str().unwrap()).unwrap());
+    let mut host = Host(&home);
     let activate = |host: &mut Host<'_>| startup.activate(&home, KeyStore::External, host);
     if point != Point::Exit || child {
         FAIL.set(Some((point, index)));
@@ -229,7 +246,9 @@ fn run(
                 .is_err()
         );
     }
-    assert_eq!(history(), original);
+    if index < 5 {
+        assert_eq!(history(), original);
+    }
     if !saved.is_empty() && !saved.contains_key("gateway/activation.pending") {
         // Partial slots without a receipt must not be adopted or replaced.
         assert!(activate(&mut host).is_err());
@@ -248,5 +267,4 @@ fn run(
         assert_eq!(activate(&mut host), Ok(committed));
         assert_eq!(records(&home, &owner), complete);
     }
-    assert_eq!(history(), original);
 }

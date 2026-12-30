@@ -27,7 +27,6 @@ mod evidence;
     )
 )]
 pub(crate) mod managed;
-mod migration;
 mod owner;
 pub mod personal;
 mod session_pins;
@@ -35,7 +34,6 @@ pub use anchor::{AdmissionAnchor, CredentialAnchor};
 pub use change::{Permission, ProtectionChange, ProtectionGrant, ProtectionHost};
 pub use client_log::ClientLog;
 pub use evidence::{Evidence, verify as verify_genesis};
-pub use migration::Migration;
 pub use owner::Invitation;
 pub(crate) use owner::OwnerPins;
 pub use session_pins::SessionPins;

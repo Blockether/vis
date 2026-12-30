@@ -100,7 +100,7 @@ impl<'a> LocalPassphrase<'a> {
 
     /// Explicit operator action only, never called by service startup.
     pub fn activate(&self, host: &mut impl ActivationHost) -> Result<Activation, StoreError> {
-        with_reader(self.root, self.home, self.read, |startup| {
+        with_reader(self.root, self.home, self.read, |startup, _| {
             startup.activate(self.home, KeyStore::Passphrase, host)
         })
     }
@@ -161,7 +161,7 @@ impl<'a> LocalPassphrase<'a> {
         {
             return Err(Conflict);
         }
-        with_reader(self.root, home, self.read, |startup| {
+        with_reader(self.root, home, self.read, |startup, _| {
             startup.activated(home, host)
         })
     }
@@ -202,7 +202,7 @@ pub(in crate::identity_files::protection::host) fn with_reader<T>(
     root: &Path,
     home: &Path,
     read: Reader<'_>,
-    action: impl FnOnce(Startup<'_>) -> Result<T, StoreError>,
+    action: impl FnOnce(Startup<'_>, &Path) -> Result<T, StoreError>,
 ) -> Result<T, StoreError> {
     let gateway = LocalFiles::open(root, Custodian::Gateway)?;
     let (grant, _lock) = Grant::locked(&gateway)?;
@@ -229,16 +229,19 @@ pub(in crate::identity_files::protection::host) fn with_reader<T>(
     };
     let first = Secrets::bind(pair.gateway_slot, pair.policy(), &pair)?;
     let second = Secrets::bind(pair.human_slot, pair.policy(), &pair)?;
-    action(Startup {
-        home: &grant.home,
-        gateway: HostSlot {
-            files: &gateway,
-            secrets: &first,
+    action(
+        Startup {
+            home: &grant.home,
+            gateway: HostSlot {
+                files: &gateway,
+                secrets: &first,
+            },
+            local: Some(HostSlot {
+                files: &human,
+                secrets: &second,
+            }),
+            allow_first_use: grant.allow_first_use,
         },
-        local: Some(HostSlot {
-            files: &human,
-            secrets: &second,
-        }),
-        allow_first_use: grant.allow_first_use,
-    })
+        owner,
+    )
 }

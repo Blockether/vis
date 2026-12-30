@@ -50,7 +50,7 @@ fn open(host: &Host, secret: &[u8], expect: Option<Input>) -> Result<Installatio
         );
         Ok(Zeroizing::new(secret.to_vec()))
     };
-    let result = with_reader(&host.root, &host.home, &read, |startup| {
+    let result = with_reader(&host.root, &host.home, &read, |startup, _| {
         startup.open(&host.home, KeyStore::Passphrase)
     });
     assert_eq!(count.get(), usize::from(expect.is_some()));
@@ -94,7 +94,7 @@ fn local_passphrase_no_prompt_without_authority() {
         &host.root,
         &host.home,
         &password::terminal::input,
-        |startup| {
+        |startup, _| {
             assert!(startup.gateway.secrets.pin(KeyStore::Passphrase).is_ok());
             assert!(startup.gateway.secrets.pin(KeyStore::Platform).is_err());
             Ok(())

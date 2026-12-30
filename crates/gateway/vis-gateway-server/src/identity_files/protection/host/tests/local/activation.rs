@@ -85,7 +85,7 @@ fn local_activation_refuses_physical_overlap_before_input() {
         launcher.activate(&mut approval),
         Err(StoreError::Conflict)
     ));
-    assert!(with_reader(&host.root, &host.home, &read, |_| Ok(())).is_err());
+    assert!(with_reader(&host.root, &host.home, &read, |_, _| Ok(())).is_err());
 }
 
 pub(in crate::identity_files::protection::host) fn redirected_activation() {

@@ -1,8 +1,8 @@
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-mod migration;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod personal;
 mod picker;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod private_project;
 mod purpose;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod removal;
