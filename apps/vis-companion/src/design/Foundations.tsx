@@ -61,16 +61,22 @@ export function Foundations() {
       </dl>
     </Example>
     <Example id="layout" title="Layout" summary="Default heights for mouse and touch." variables={heights.map(({ size }) => '--height-' + size)}>
-      <table className="w-full max-w-xl text-left type-ui">
+      <table className="w-full text-left type-ui">
         <thead className="text-dialog-hint">
-          <tr><th>Size</th><th>Desktop</th><th>Mobile</th><th className="hidden @md/preview:table-cell">Use</th></tr>
+          <tr>
+            <th className="pr-(--layout-sm)">Size</th>
+            <th>Desktop</th>
+            <th>Mobile</th>
+            <th className="hidden @md/preview:table-cell">Use</th>
+            <th className="text-right">Variable</th>
+          </tr>
         </thead>
         <tbody>
           {heights.map(({ size, use, desktop }) => <tr key={size}>
             <th scope="row" className="pt-(--layout-md) emphasis-strong">{size.toUpperCase()}</th>
             {(['desktop', 'mobile'] as const).map(device => (
               <td key={device} className="pt-(--layout-md)">
-                <Button asChild variant="outline" className="pointer-events-none inline-flex items-center justify-center">
+                <Button asChild variant="outline" className="pointer-events-none inline-flex items-center justify-center @max-sm/preview:min-w-0 @max-sm/preview:px-(--layout-sm)">
                   <span data-size={size} style={{ minHeight: device === 'mobile' ? 'var(--_mobile)' : desktop === 24 ? 'var(--_desktop-sm)' : 'var(--_desktop-md)' }}>
                     {device === 'mobile' ? 32 : desktop} px
                   </span>
@@ -78,6 +84,7 @@ export function Foundations() {
               </td>
             ))}
             <td className="hidden pt-(--layout-md) @md/preview:table-cell">{use}</td>
+            <td className="pt-(--layout-md) text-right text-dialog-hint"><code>--height-{size}</code></td>
           </tr>)}
         </tbody>
       </table>

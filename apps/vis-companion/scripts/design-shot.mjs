@@ -47,6 +47,20 @@ async function check(page) {
   await iconVariables.click();
   const heights = ['--height-lg', '--height-md', '--height-sm'];
   assert.deepEqual((await page.locator('#layout').getAttribute('data-roles')).split(' '), heights);
+  assert.deepEqual(await page.locator('#layout tbody tr td:last-child code').allTextContents(), heights);
+  assert.equal(await page.locator('#copy-button, nav a[href="#copy-button"]').count(), 0);
+  const actions = page.locator('#button [data-preview] button');
+  assert.equal(await actions.locator('button').count(), 0);
+  assert.equal(await actions.locator('.lucide-copy').count(), 1);
+  assert.equal(await actions.locator('.lucide-x').count(), 1);
+  if (await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) {
+    assert(await actions.evaluateAll(buttons => buttons.every(button => {
+      const r = button.getBoundingClientRect();
+      button.scrollIntoView({ block: 'center' });
+      const { x, y } = button.getBoundingClientRect();
+      return [-21, 21].every(dy => button.contains(document.elementFromPoint(x + r.width / 2, y + r.height / 2 + dy)));
+    })), 'The whole 44px touch target activates its own button');
+  }
   assert.deepEqual(await page.locator('#layout [data-size]').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
     [28, 32, 28, 32, 24, 32]);
   const fine = await page.evaluate(() => matchMedia('(pointer: fine)').matches);

@@ -90,3 +90,20 @@ it('presses once when the button is disabled for a moment during the press', () 
   fireEvent.click(control, { detail: 0 });
   expect(press).toHaveBeenCalledTimes(3);
 });
+
+it('keeps both icons inside one named action', () => {
+  const press = vi.fn();
+  const view = render(<Button leadingIcon={<span>first</span>} trailingIcon={<span>last</span>} onClick={press}>Save</Button>);
+  const button = view.getByRole('button', { name: 'Save' });
+  expect(button).toHaveTextContent('firstSavelast');
+  fireEvent.click(view.getByText('last'));
+  expect(press).toHaveBeenCalledOnce();
+});
+
+it('keeps the link as the only target when both icons are slotted', () => {
+  const view = render(<Button asChild leadingIcon={<span>first</span>} trailingIcon={<span>last</span>}>
+    <a href="#details">Details</a>
+  </Button>);
+  expect(view.getByRole('link', { name: 'Details' })).toHaveTextContent('firstDetailslast');
+  expect(view.queryByRole('button')).toBeNull();
+});

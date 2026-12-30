@@ -119,3 +119,13 @@ it.each(['write', 'item'])(
     expect(screen.getByRole('button', { name: 'Copy failed. Try again.' })).toBeEnabled();
   },
 );
+
+it('keeps copy confirmation inside the same labelled button', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  render(<CopyButton label="Copy session ID" value="session-42">Copy ID</CopyButton>);
+  const button = screen.getByRole('button', { name: 'Copy session ID' });
+  fireEvent.click(button);
+  expect(button).toContainElement(await screen.findByText('Copied'));
+  expect(writeText).toHaveBeenCalledWith('session-42');
+});

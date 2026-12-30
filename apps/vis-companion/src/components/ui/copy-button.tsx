@@ -10,10 +10,9 @@ import {
   type ReactNode,
 } from 'react';
 import { cn } from '@/lib/utils';
-import { useTapPress } from '../../lib/use-tap-press';
 import { AlertIcon, CheckIcon, CopyIcon, ImageIcon } from '../icons';
-import { copyEdgeClass, copyValueVariants } from './copy-button-variants';
-import { Button, ButtonBase } from '@/components/ui/button';
+import { copyEdgeClass } from './copy-button-variants';
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 
 /** Read the injected Capacitor global to avoid loading a plugin. */
@@ -130,7 +129,6 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function Copy
 }, ref) {
   const { copy, isCopied, isCopying, error } = useCopy({ value, type, label, onClick, onError, disabled });
   const isDisabled = disabled || isCopying;
-  const tapPress = useTapPress(copy, isDisabled, onPointerDown, onPointerUp);
   const { status, statusLabel, statusTitle } = copyStatus({ isCopying, isCopied, error, label, title });
   const failure = <CopyFailure message={onError ? '' : error} />;
   const iconOnly = children === undefined;
@@ -164,26 +162,41 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function Copy
     );
   }
 
-  // The edge reaches into the outer gutter. The visible value keeps its narrower face.
-  const face = iconOnly ? copyEdgeClass : copyValueVariants({ size, status });
-  return (
-    <ButtonBase
+  const showResult = !iconOnly && !compact && !onError && !asChild;
+  const content = !iconOnly && (asChild
+    ? <Slottable child={children}>{(child) => <CopyValue compact={compact}>{child}</CopyValue>}</Slottable>
+    : <CopyValue compact={compact}>{children}</CopyValue>);
+  const control = (
+    <Button
       asChild={asChild}
       ref={ref}
       type={asChild ? undefined : 'button'}
+      variant={iconOnly ? 'plain' : compact ? 'ghost' : 'outline'}
+      nativeClick={!iconOnly}
+      leadingIcon={iconOnly || asChild ? undefined : icon}
       aria-label={statusLabel}
       {...stateProps}
-      {...(iconOnly ? tapPress : { onClick: copy, onPointerDown, onPointerUp })}
-      className={cn(face, className)}
+      onClick={copy}
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerUp}
+      className={cn(iconOnly ? copyEdgeClass : [
+        'max-w-full',
+        compact && 'min-w-(--layout-control-width) px-(--layout-sm) sm:min-w-[6ch]',
+        !compact && isCopied && 'border-ok',
+        !compact && error && 'border-err',
+      ], className)}
       {...props}
     >
-      {icon}
-      {!iconOnly && (asChild
-        ? <Slottable child={children}>{(content) => <CopyValue compact={compact}>{content}</CopyValue>}</Slottable>
-        : <CopyValue compact={compact}>{children}</CopyValue>)}
-      {failure}
-    </ButtonBase>
+      {(iconOnly || asChild) && icon}
+      {showResult ? <span className="relative grid min-w-0">
+        <span className={cn('truncate', isCopied && 'invisible')}>{children}</span>
+        {isCopied && <span role="status" className="absolute inset-0 truncate">Copied</span>}
+      </span> : content}
+      {!showResult && failure}
+    </Button>
   );
+  if (!showResult || !error) return control;
+  return <>{control}<span role="alert">Could not copy. Try again.</span></>;
 });
 CopyButton.displayName = 'CopyButton';
 

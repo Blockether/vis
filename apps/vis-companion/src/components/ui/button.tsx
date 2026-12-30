@@ -23,7 +23,7 @@
  *    `aria-current` — never a colour alone, which a screen reader cannot see and
  *    a colour-blind reader cannot tell apart.
  */
-import { Slot } from '@radix-ui/react-slot';
+import { Slot, Slottable } from '@radix-ui/react-slot';
 import type { VariantProps } from 'class-variance-authority';
 import { forwardRef, type ButtonHTMLAttributes, type LabelHTMLAttributes, type ReactNode, type Ref } from 'react';
 
@@ -83,6 +83,9 @@ export function InlineButton({
 type ButtonStyle = VariantProps<typeof buttonVariants>;
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & ButtonStyle & {
   asChild?: boolean;
+  /** Decorative icons share the label's action and focus target. */
+  leadingIcon?: ReactNode;
+  trailingIcon?: ReactNode;
   /** Wait for the browser's click event, for example when a gesture owns pointer release. */
   nativeClick?: boolean;
 };
@@ -96,6 +99,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     pressEffect,
     asChild = false,
     nativeClick = false,
+    leadingIcon,
+    trailingIcon,
     className,
     type,
     disabled = false,
@@ -121,6 +126,12 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     onPointerUp,
   );
   const handlers = asChild || nativeClick || behavior === 'native' ? { onClick, onPointerDown, onPointerUp } : tapPress;
+  const hasIcons = leadingIcon != null || trailingIcon != null;
+  const content = hasIcons ? [
+    leadingIcon && <span key="leading" aria-hidden="true" className="inline-flex shrink-0">{leadingIcon}</span>,
+    <Slottable key="label">{children}</Slottable>,
+    trailingIcon && <span key="trailing" aria-hidden="true" className="inline-flex shrink-0">{trailingIcon}</span>,
+  ] : children;
   const defaultType = asChild || behavior === 'form' ? undefined : 'button';
 
   return (
@@ -131,11 +142,11 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       data-shaped={behavior === 'form' || undefined}
       type={type ?? defaultType}
       disabled={disabled}
-      className={cn(buttonVariants({ variant: face, size, align, pressEffect }), className)}
+      className={cn(buttonVariants({ variant: face, size, align, pressEffect }), hasIcons && 'inline-flex items-center justify-center gap-(--layout-xs)', className)}
       {...handlers}
       {...props}
     >
-      {asChild ? children : renderButtonContent(face, size, behavior === 'composer', children)}
+      {asChild ? content : renderButtonContent(face, size, behavior === 'composer', content)}
     </ButtonBase>
   );
 });

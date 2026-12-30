@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { reachOf } from '../lib/endpoints';
 import { IDENTITY_TTL_MS } from '../lib/identity-client-clock';
 import { isCodePage, type CodePage } from '../lib/identity-link';
-import { CopyButton } from './CopyButton';
+import { CopyButton } from './ui/copy-button';
 import { QrScanner } from './QrScanner';
 import { ChevronIcon } from './icons';
 import { Button } from './ui/button';
@@ -181,6 +181,7 @@ export function CodePages({ pages, name }: { pages: CodePage[]; name: 'Invitatio
   const [chosen, choose] = useState(() => (open.find(page => reachOf(page.address) !== 'loopback') ?? open[0])?.address);
   const page = open.find(({ address }) => address === chosen);
   if (!page?.link) return null;
+  const copyLabel = `Copy ${name.toLowerCase()} link`;
   return <>
     {open.length > 1 && <ToggleGroup type="single" variant="spaced" aria-label="Address" value={chosen}
       onValueChange={choose} className="gap-(--layout-gap)">
@@ -192,7 +193,7 @@ export function CodePages({ pages, name }: { pages: CodePage[]; name: 'Invitatio
     </ToggleGroup>}
     <LinkCode modules={page.modules} name={name} />
     {reachOf(page.address) === 'loopback' && <p>This link works only on this computer.</p>}
-    <CopyButton key={page.address} text={page.link}>{`Copy ${name.toLowerCase()} link`}</CopyButton>
+    <CopyButton key={page.link} value={page.link} label={copyLabel}>{copyLabel}</CopyButton>
     {closed.length > 0 && <div className="type-control-caption text-muted">
       <p>These addresses need HTTPS before someone can join:</p>
       <ul>{closed.map(({ address }) => <li key={address}><bdi>{address}</bdi></li>)}</ul>

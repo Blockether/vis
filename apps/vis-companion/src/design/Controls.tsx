@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { PlusIcon, ThinkingLevelIcon } from '@/components/icons';
+import { CloseIcon, PlusIcon, ThinkingLevelIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { iconSize } from '@/components/ui/classes';
@@ -31,28 +31,15 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function Buttons() {
-  const actions = [
-    ['default', 'Save'],
-    ['outline', 'Edit'],
-    ['cancel', 'Cancel'],
-    ['ghost', 'Skip'],
-    ['destructive', 'Delete'],
-  ] as const;
   return (
-    <Example id="button" title="Button" summary="Primary, secondary and destructive actions." files={['button']}>
-      {actions.map(([variant, label]) => (
-        <Row compact key={variant} label={variant}>
-          <Button type="button" variant={variant}>{label}</Button>
-        </Row>
-      ))}
-    </Example>
-  );
-}
-
-function CopyButtons() {
-  return (
-    <Example id="copy-button" title="Copy button" summary="Copy a session ID to the clipboard." files={['copy-button']}>
-      <CopyButton value="session-42" label="Copy session ID">session-42</CopyButton>
+    <Example id="button" title="Button" summary="A label with optional icons on either side." files={['button', 'copy-button']}>
+      <Row compact label="default"><Button type="button">Save</Button></Row>
+      <Row compact label="outline"><CopyButton value="session-42" label="Copy session ID">Copy ID</CopyButton></Row>
+      <Row compact label="cancel">
+        <Button type="button" variant="cancel" trailingIcon={<CloseIcon className={iconSize.mark} />}>Cancel</Button>
+      </Row>
+      <Row compact label="ghost"><Button type="button" variant="ghost">Skip</Button></Row>
+      <Row compact label="destructive"><Button type="button" variant="destructive">Delete</Button></Row>
     </Example>
   );
 }
@@ -296,7 +283,6 @@ export function Controls() {
   return (
     <>
       <Buttons />
-      <CopyButtons />
       <Inputs />
       <Textareas />
       <Searches />
