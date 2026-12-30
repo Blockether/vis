@@ -1,10 +1,11 @@
+import { chipKey } from './chip-reference';
 import type { ClipboardEvent } from 'react';
 import { isMessageLink } from './message-links';
 
 export const PASTE_INLINE_MAX_CHARS = 80;
 
 export interface ComposerPaste {
-  id: number;
+  id: string;
   content: string;
   token: string;
 }
@@ -15,9 +16,9 @@ export type UserMessagePart =
   | { type: 'paste'; summary: string; content: string; key: string }
   | { type: 'image'; summary: string; key: string };
 
-const PLACEHOLDER = /\[Pasted #(\d+): [^\]]*?\]/g;
+const PLACEHOLDER = /\[Pasted:([a-z]{12}): [^\]]*?\]/g;
 // Both `vis-paste` (large text) and `vis-image` (a dropped/pasted picture) collapse
-// to a four-backtick fence whose FIRST body line is the `[Pasted #N]` / `[Image #N]`
+// to a four-backtick fence whose FIRST body line is the `[Pasted]` / `[Image]`
 // summary token. The image fence's remaining lines are the temp source path + metadata
 // that the TUI reads to redraw the picture — never shown verbatim to the user.
 const FENCE = /(?:^|\n)````vis-(paste|image)\n([^\n]*)\n([\s\S]*?)\n````(?=\n|$)/g;
@@ -35,15 +36,16 @@ export function shouldCollapsePaste(text: string): boolean {
 export type AnnotationSource = 'Design' | 'Browser';
 
 export function designLabel(token: string): string | undefined {
-  return /^\[Pasted #\d+: ((?:Design|Browser) · [^\]\n]+)\]$/.exec(token)?.[1];
+  return /^\[Pasted:[a-z]{12}: ((?:Design|Browser) · [^\]\n]+)\]$/.exec(token)?.[1];
 }
 
-export function designAnnotation(id: number, content: string, label: string, source: AnnotationSource = 'Design'): ComposerPaste {
+export function designAnnotation(content: string, label: string, source: AnnotationSource = 'Design'): ComposerPaste {
+  const id = chipKey();
   const title = label.replace(/[\][\r\n\u2028\u2029]/g, ' ').trim().slice(0, 80);
-  return { id, content, token: `[Pasted #${id}: ${source} · ${title || 'Preview'}]` };
+  return { id, content, token: `[Pasted:${id}: ${source} · ${title || 'Preview'}]` };
 }
 
-export function createComposerPaste(id: number, content: string): ComposerPaste {
+export function createComposerPaste(content: string, id = chipKey()): ComposerPaste {
   return { id, content, token: pasteSummary(id, content) };
 }
 
@@ -60,24 +62,24 @@ export function insertPasteReference(
   return { text: prefix + value.slice(selectionEnd), caret: prefix.length };
 }
 
-export function pasteSummary(id: number, content: string): string {
+export function pasteSummary(id: string, content: string): string {
   const lines = content.split('\n').length;
-  return `[Pasted #${id}: ${lines} ${lines === 1 ? 'line' : 'lines'}, ${formatBytes(new TextEncoder().encode(content).byteLength)}]`;
+  return `[Pasted:${id}: ${lines} ${lines === 1 ? 'line' : 'lines'}, ${formatBytes(new TextEncoder().encode(content).byteLength)}]`;
 }
 
-export function expandPastePlaceholders(text: string, pastes: Map<number, ComposerPaste>): string {
+export function expandPastePlaceholders(text: string, pastes: Map<string, ComposerPaste>): string {
   return text.replace(
     PLACEHOLDER,
-    (whole, rawId: string) => pastes.get(Number(rawId))?.content ?? whole,
+    (whole, rawId: string) => pastes.get(rawId)?.content ?? whole,
   );
 }
 
 export function collapsePastePlaceholders(
   text: string,
-  pastes: Map<number, ComposerPaste>,
+  pastes: Map<string, ComposerPaste>,
 ): string {
   return text.replace(PLACEHOLDER, (whole, rawId: string) => {
-    const paste = pastes.get(Number(rawId));
+    const paste = pastes.get(rawId);
     if (!paste) return whole;
     return `\n\`\`\`\`vis-paste\n${designLabel(paste.token) ? paste.token : pasteSummary(paste.id, paste.content)}\n${paste.content}\n\`\`\`\`\n`;
   });
@@ -85,20 +87,20 @@ export function collapsePastePlaceholders(
 
 /** Undo the display fences, never a lookalike in the model's plain request. */
 export function queuedPastes(request: string, preview: string) {
-  const pastes = new Map<number, ComposerPaste>();
+  const pastes = new Map<string, ComposerPaste>();
   const text = preview.replace(FENCE, (fence, kind, summary, content) => {
-    const id = Number(/^\[Pasted #(\d+)/.exec(summary)?.[1]);
+    const id = /^\[Pasted:([a-z]{12}): /.exec(summary)?.[1];
     if (kind !== 'paste' || !id) return fence;
-    const paste = designLabel(summary) ? { id, content, token: summary } : createComposerPaste(id, content);
+    const paste = designLabel(summary) ? { id, content, token: summary } : createComposerPaste(content, id);
     pastes.set(id, paste);
     return paste.token;
   });
   if (pastes.size) {
     // Each closing fence adds one newline. Keep newlines authored by the user.
-    const restored = text.replace(/(\[Pasted #\d+: [^\]]+\])\n/g, '$1');
+    const restored = text.replace(/(\[Pasted:[a-z]{12}: [^\]]+\])\n/g, '$1');
     if (expandPastePlaceholders(restored, pastes).trim() === request.trim()) return { text: restored, pastes };
   }
-  return { text: request, pastes: new Map<number, ComposerPaste>() };
+  return { text: request, pastes: new Map<string, ComposerPaste>() };
 }
 
 export function hasPasteFence(text: string): boolean {
@@ -122,7 +124,7 @@ export function parseUserMessage(text: string): UserMessagePart[] {
       parts.push({ type: 'text', text: text.slice(offset, start), key: `text-${index++}` });
     if (match[1] === 'image') {
       // The picture itself renders below from the DB-owned base64 attachment;
-      // here we only surface the `[Image #N: ...]` caption, never the temp path.
+      // here we only surface the `[Image: ...]` caption, never the temp path.
       parts.push({
         type: 'image',
         summary: match[2].trim(),
@@ -187,7 +189,7 @@ const ROW_TAGS = new Set(['P', 'DIV', 'LI', 'PRE', 'BLOCKQUOTE', 'H1', 'H2', 'H3
 
 /**
  * Copy a selection inside the parts of one user message with each closed paste written
- * out whole: the clipboard gets the pasted text, never its `[Pasted #N]` summary. A
+ * out whole: the clipboard gets the pasted text, never its `[Pasted]` summary. A
  * selection that leaves the message bubble or touches no chip keeps the native copy.
  */
 export function copyWithPastes(event: ClipboardEvent<HTMLElement>): void {
@@ -231,7 +233,7 @@ function selectedText(node: Node, range: Range): string {
 }
 
 export function pasteChipLabel(summary: string): string {
-  return designLabel(summary) ?? summary.replace(/^\[|\]$/g, '').replace(/: .*/, '');
+  return designLabel(summary) ?? 'Pasted';
 }
 
 function formatBytes(bytes: number): string {

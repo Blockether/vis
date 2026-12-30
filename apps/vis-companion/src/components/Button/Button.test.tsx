@@ -7,9 +7,9 @@ import { Button, CloseButton, InlineButton, SidebarToggle } from './Button';
 // Chromium needs a non-focusable text surface for drag selection.
 it('keeps the inline label selectable and delegates activation to a native button', () => {
   const press = vi.fn();
-  const view = render(<InlineButton onPress={press}>Pasted #1</InlineButton>);
-  const button = view.getByRole('button', { name: 'Pasted #1' });
-  const chip = view.getByText('Pasted #1');
+  const view = render(<InlineButton onPress={press}>Pasted</InlineButton>);
+  const button = view.getByRole('button', { name: 'Pasted' });
+  const chip = view.getByText('Pasted');
   expect(button.tagName).toBe('BUTTON');
   expect(button.tabIndex).toBe(0);
   expect(chip).toHaveClass('select-text');

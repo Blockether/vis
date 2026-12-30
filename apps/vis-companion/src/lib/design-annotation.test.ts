@@ -3,8 +3,8 @@ import { collapsePastePlaceholders, designAnnotation, expandPastePlaceholders, p
 
 it('keeps design choices in an editable chip and expands them only in the model request', () => {
   const content = 'Player\nTitle = 35px';
-  const chip = designAnnotation(1, content, 'Full');
-  const pastes = new Map([[1, chip]]);
+  const chip = designAnnotation(content, 'Full');
+  const pastes = new Map([[chip.id, chip]]);
   const text = 'Build ' + chip.token;
   const request = expandPastePlaceholders(text, pastes);
   expect(request).toBe('Build ' + content);
@@ -14,8 +14,8 @@ it('keeps design choices in an editable chip and expands them only in the model 
 
 it('expands browser quotes in the model request and preserves the source label in the queue', () => {
   const content = 'Browser quote\n"Łódź"';
-  const chip = designAnnotation(2, content, 'Łódź', 'Browser');
-  const pastes = new Map([[2, chip]]);
+  const chip = designAnnotation(content, 'Łódź', 'Browser');
+  const pastes = new Map([[chip.id, chip]]);
   expect(pasteChipLabel(chip.token)).toBe('Browser · Łódź');
   const request = expandPastePlaceholders(chip.token, pastes);
   expect(request).toBe(content);

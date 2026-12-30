@@ -269,11 +269,11 @@ export function useFileIntake({
 
 export function useComposerPayload({
   route: { client, sid },
-  draft: { composerRef, attachments, attachmentsRef, imageCounterRef, prompt, setPrompt },
+  draft: { composerRef, attachments, attachmentsRef, prompt, setPrompt },
   sessionNotices: { setError },
   draftAttachments: {
     intakeGenerationRef, setAttachments, stageAttachments, pastes, setPastes, editingPaste,
-    setEditingPaste, setComposerNotice, pasteCounterRef,
+    setEditingPaste, setComposerNotice,
   },
   sessionSurfaces: { setHiddenComments, hideComments },
   voiceCapabilities: { capabilities },
@@ -303,7 +303,7 @@ export function useComposerPayload({
     setComposerNotice(null);
   }
 
-  function removePaste(id: number) {
+  function removePaste(id: string) {
     const paste = pastes.get(id);
     if (!paste) return;
     replaceComposerToken(paste.token, '');
@@ -315,7 +315,7 @@ export function useComposerPayload({
     if (editingPaste?.id === id) setEditingPaste(null);
   }
 
-  function openPasteEditor(id: number) {
+  function openPasteEditor(id: string) {
     const paste = pastes.get(id);
     if (!paste) return;
     setEditingPaste(paste);
@@ -360,7 +360,7 @@ export function useComposerPayload({
       closePasteEditor();
       return;
     }
-    const updated = designLabel(editing.token) ? { ...editing, content } : createComposerPaste(editing.id, content);
+    const updated = designLabel(editing.token) ? { ...editing, content } : createComposerPaste(content, editing.id);
     replaceComposerToken(previous.token, updated.token);
     setPastes((current) => new Map(current).set(updated.id, updated));
     closePasteEditor();
@@ -458,7 +458,6 @@ export function useComposerPayload({
     );
     if (remaining.length === attachmentsRef.current.length) return;
     setAttachments(remaining);
-    if (!remaining.some((item) => item.reference)) imageCounterRef.current = 0;
   }
 
   /** A paste replaces the selection, chips included, as typing does. */
@@ -490,12 +489,11 @@ export function useComposerPayload({
     if (!content || !shouldCollapsePaste(content)) return;
     event.preventDefault();
 
-    const id = ++pasteCounterRef.current;
-    const paste = createComposerPaste(id, content);
+    const paste = createComposerPaste(content);
     const input = event.currentTarget;
     deleteComposerSelection(input);
     const { text, caret } = insertPasteReference(input, paste, attachmentsRef.current);
-    setPastes((current) => new Map(current).set(id, paste));
+    setPastes((current) => new Map(current).set(paste.id, paste));
     setPrompt(text);
     input.setSelectionRange(caret, caret);
   }

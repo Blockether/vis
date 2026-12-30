@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixedChipKeys } from '@/lib/chip-reference.fixture';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { gatewayCall, mockGateway, reply, type GatewayCall } from '@/test-gateway';
@@ -6,6 +7,8 @@ import { GatewayClient } from '@/lib/gateway';
 import { attachmentCapabilities } from '@/lib/attachment-fixtures';
 import { clearDraftMessage, draftMessageKey } from '@/lib/draft-messages';
 import { renderSessionScreen } from './session-screen-harness';
+
+fixedChipKeys();
 
 const BASE = 'http://gateway.example.com';
 const PNG = Uint8Array.from([
@@ -190,7 +193,7 @@ it('starts the upload at pick time and joins it with the existing Send progress'
   expect(await screen.findByText('Sending attachments · 50%')).toBeInTheDocument();
   expect(turns).toHaveLength(0);
   await act(async () => uploads[0]?.finish('early'));
-  expect(turns[0]?.attachments).toMatchObject([{ upload_id: 'early', reference: '[IMAGE #1]' }]);
+  expect(turns[0]?.attachments).toMatchObject([{ upload_id: 'early', reference: '[IMAGE:aaaaaaaaaaaa]' }]);
   expect(uploads).toHaveLength(1);
 });
 

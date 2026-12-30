@@ -203,8 +203,14 @@ fn the_source_drops_commands_fences_and_image_tokens() {
         ("/new-session  Plan the port", "Plan the port"),
         ("/new-session", "/new-session"),
         ("/usr/bin/foo is slow", "/usr/bin/foo is slow"),
-        ("[IMAGE #1] [IMAGE #2]", "Image attachment"),
-        ("Look at [IMAGE #1] [IMAGE #0]", "Look at   [IMAGE #0]"),
+        (
+            "[IMAGE:abcdefghijkl] [IMAGE:mnopqrstuvwx]",
+            "Image attachment",
+        ),
+        (
+            "Look at [IMAGE:abcdefghijkl] [IMAGE:bad]",
+            "Look at   [IMAGE:bad]",
+        ),
         (
             "Check this\n```vis-image\n/tmp/clip-1.png\nimage/png\n```\nplease",
             "Check this\n\n\nplease",

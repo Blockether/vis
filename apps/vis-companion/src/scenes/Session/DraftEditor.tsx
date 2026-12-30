@@ -45,7 +45,6 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
   const {
     composerRef,
     attachmentsRef,
-    imageCounterRef,
     prediction,
     prompt,
     setPromptSnapshot,
@@ -132,7 +131,6 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
             const detached = detachLostReferences(text, attachmentsRef.current);
             if (detached !== attachmentsRef.current) {
               setAttachments(detached);
-              if (!detached.some((attachment) => attachment.reference)) imageCounterRef.current = 0;
             }
             recordComposerDraft(text);
             startTransition(() => {
@@ -261,7 +259,6 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
                 if (!recall) {
                   recallDraftRef.current = {
                     attachments: attachmentsRef.current,
-                    counter: imageCounterRef.current,
                   };
                 }
                 promptRecallRef.current = step.recall;

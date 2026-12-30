@@ -42,7 +42,7 @@ it('nests the blocks of a list', () => {
 });
 
 it('reads a chip as one thing without marks', () => {
-  expect(shown('**[Pasted #1: a_b_ *c*]** x', /\[Pasted[^\]]*\]/g)).toEqual([['[Pasted #1: a_b_ *c*]', 'strong'], [' x']]);
+  expect(shown('**[Pasted:aaaaaaaaaaaa: a_b_ *c*]** x', /\[Pasted[^\]]*\]/g)).toEqual([['[Pasted:aaaaaaaaaaaa: a_b_ *c*]', 'strong'], [' x']]);
 });
 
 it('keeps an address in code or behind a label as text', () => {

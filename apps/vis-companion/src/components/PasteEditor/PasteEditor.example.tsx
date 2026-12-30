@@ -8,8 +8,8 @@ export const group = 'Composer';
 
 const steps = 'Steps to reproduce:\n1. Open a long session.\n2. Scroll to the first turn.\n3. Rename the session.\n\nExpected: the list keeps its place.';
 const pastes = [
-  { label: 'Edit pasted text', paste: createComposerPaste(1, steps) },
-  { label: 'Edit design comment', paste: designAnnotation(2, 'Make this button smaller.', 'Header button') },
+  { label: 'Edit pasted text', paste: createComposerPaste(steps) },
+  { label: 'Edit design comment', paste: designAnnotation('Make this button smaller.', 'Header button') },
 ];
 
 export default function PasteEditorExample() {

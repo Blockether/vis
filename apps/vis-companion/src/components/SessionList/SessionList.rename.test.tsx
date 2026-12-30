@@ -47,9 +47,9 @@ function row(rename = vi.fn(async () => {})) {
 }
 
 it.each([
-  ['[IMAGE #1] [IMAGE #2] [IMAGE #3]', '', 'Untitled session'],
-  ['[IMAGE #1] XD to nie wygląda dobrze', '', 'XD to nie wygląda dobrze'],
-  ['', '/plan [Pasted #2: 3 lines, 95 B] popraw tekst', 'popraw tekst'],
+  ['[IMAGE:aaaaaaaaaaaa] [IMAGE:bbbbbbbbbbbb] [IMAGE:cccccccccccc]', '', 'Untitled session'],
+  ['[IMAGE:aaaaaaaaaaaa] XD to nie wygląda dobrze', '', 'XD to nie wygląda dobrze'],
+  ['', '/plan [Pasted:bbbbbbbbbbbb: 3 lines, 95 B] popraw tekst', 'popraw tekst'],
 ])('filters session titles and drafts: %s %s', (title, text, expected) => {
   pointing('fine');
   render(

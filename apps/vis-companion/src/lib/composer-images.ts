@@ -1,3 +1,4 @@
+import { chipKey, imageMarker } from "./chip-reference";
 import type { PendingAttachment } from "./attachments";
 import { withAttachmentReference } from "./attachment-identity";
 
@@ -27,26 +28,31 @@ export function detachLostReferences(
     : attachments;
 }
 
-/** Allocate beyond both previously issued and authored numbers: literals never acquire bytes. */
+function freshReference(reserved: string) {
+  let token: string;
+  do token = `[IMAGE:${chipKey()}]`; while (reserved.includes(token));
+  return token;
+}
+
+/** Never attach bytes to a literal marker someone wrote. */
 export function insertImageReferences(
   text: string,
   caret: number,
   incoming: PendingAttachment[],
-  counter: number,
 ) {
-  for (const match of text.matchAll(/\[IMAGE #(\d+)\]/g))
-    counter = Math.max(counter, Number(match[1]));
-  const attachments = incoming.map((attachment) =>
-    attachment.media_type.startsWith("image/")
-      ? { ...attachment, reference: `[IMAGE #${++counter}]` }
-      : attachment,
-  );
+  let reserved = text;
+  const attachments = incoming.map((attachment) => {
+    if (!attachment.media_type.startsWith("image/")) return attachment;
+    const reference = freshReference(reserved);
+    reserved += reference;
+    return { ...attachment, reference };
+  });
   const tokens = attachments
     .flatMap((attachment) =>
       attachment.reference ? [attachment.reference] : [],
     )
     .join(" ");
-  if (!tokens) return { text, caret, attachments, counter };
+  if (!tokens) return { text, caret, attachments };
   const before = text.slice(0, caret);
   const after = text.slice(caret);
   const inserted = `${before && !/[\s([{]$/.test(before) ? " " : ""}${tokens}${after && !/^[\s)}\]]/.test(after) ? " " : ""}`;
@@ -54,7 +60,6 @@ export function insertImageReferences(
     text: before + inserted + after,
     caret: caret + inserted.length + (after.startsWith(" ") ? 1 : 0),
     attachments,
-    counter,
   };
 }
 
@@ -66,16 +71,14 @@ export function withoutReferences(text: string, references: readonly string[]): 
   );
 }
 
-/** Restore only incoming ownership; existing image numbers and literal tokens stay intact. */
+/** Restore only incoming ownership; existing references and literal tokens stay intact. */
 export function restoreImageReferences(
   currentText: string,
   current: PendingAttachment[],
   text: string,
   incoming: PendingAttachment[],
-  counter: number,
 ) {
-  for (const match of `${currentText}\n${text}`.matchAll(/\[IMAGE #(\d+)\]/g))
-    counter = Math.max(counter, Number(match[1]));
+  let reserved = currentText + text;
   const replacements = new Map<string, string>();
   const attachments = [...current];
   const currentById = new Map<string, PendingAttachment>();
@@ -91,7 +94,8 @@ export function restoreImageReferences(
     }
     const reference = attachment.reference;
     if (reference && currentText.includes(reference)) {
-      const next = `[IMAGE #${++counter}]`;
+      const next = freshReference(reserved);
+      reserved += next;
       replacements.set(reference, next);
       attachments.push(withAttachmentReference(attachment, next));
     } else {
@@ -100,10 +104,9 @@ export function restoreImageReferences(
   }
   return {
     text: text.replace(
-      /\[IMAGE #\d+\]/g,
+      imageMarker,
       (token) => replacements.get(token) ?? token,
     ),
     attachments,
-    counter,
   };
 }

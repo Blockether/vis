@@ -93,7 +93,7 @@ export function useCompletionState({
   }, [slashCommands, turns, runningTurn]);
   const promptRecallRef = useRef<PromptRecall | null>(null);
   // The draft's attachments that the first ↑ put aside, given back with its text.
-  const recallDraftRef = useRef<{ attachments: PendingAttachment[]; counter: number } | null>(null);
+  const recallDraftRef = useRef<{ attachments: PendingAttachment[] } | null>(null);
   const [caret, setCaret] = useState(0);
   const [fileSuggestions, setFileSuggestions] = useState<FileSuggestion[]>([]);
   const [fileIndex, setFileIndex] = useState(0);
@@ -222,12 +222,10 @@ export function buildComposerMarks({
   draft: { attachments, prompt },
   draftAttachments: { pastes },
 }: Pick<SessionParts, 'draft' | 'draftAttachments'>) {
-  const pasteMarkers = new Set(prompt.match(/\[Pasted #\d+: [^\]]*\]/g));
-  const activePastes = Array.from(pastes.values()).filter((paste) => pasteMarkers.has(paste.token));
+  const activePastes = Array.from(pastes.values()).filter((paste) => prompt.includes(paste.token));
   // A picture or paste whose marker is in the text is a chip there; only the rest stay on the shelf.
-  const promptImages = new Set(prompt.match(/\[IMAGE #\d+\]/g));
   const isChip = (attachment: PendingAttachment) =>
-    Boolean(attachment.reference && promptImages.has(attachment.reference) && attachment.media_type.startsWith('image/'));
+    Boolean(attachment.reference && prompt.includes(attachment.reference) && attachment.media_type.startsWith('image/'));
   const composerMarks: ComposerMark[] = [
     ...Array.from(fileReferences(prompt), ({ token, path }): ComposerMark => ({ kind: 'file', token, name: path })),
     ...attachments.filter(isChip).map((attachment): ComposerMark => ({
@@ -241,7 +239,7 @@ export function buildComposerMarks({
       kind: 'paste',
       id: paste.id,
       token: paste.token,
-      name: designLabel(paste.token) ?? `pasted block ${paste.id}`,
+      name: designLabel(paste.token) ?? 'pasted block',
     })),
   ];
   const shelvedAttachments = attachments.filter((attachment) => !isChip(attachment));

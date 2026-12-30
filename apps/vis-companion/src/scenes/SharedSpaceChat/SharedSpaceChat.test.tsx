@@ -1228,7 +1228,7 @@ it('edits Markdown without session commands, file chips or dropped markup', asyn
   gateway(({ params }) => params.action === 'list' ? { spaces: [scope] } : chatPage([]));
   const input = await openTeamChat();
   expect(input).toHaveAttribute('contenteditable', 'true');
-  const text = '/goal **draft** [IMAGE #1] https://example.invalid';
+  const text = '/goal **draft** [IMAGE:aaaaaaaaaaaa] https://example.invalid';
   fireEvent.paste(input, { clipboardData: { getData: (type: string) => type === 'text/plain' ? text : '<img src="https://example.invalid">' } });
   expect(input).toHaveValue(text);
   expect(input.querySelector('[data-source]')).not.toBeNull();

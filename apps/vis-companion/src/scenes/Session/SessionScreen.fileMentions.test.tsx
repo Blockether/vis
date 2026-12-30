@@ -46,7 +46,7 @@ describe('file references in submitted requests', () => {
     fireEvent.paste(composer, {
       clipboardData: { files: [], getData: () => content },
     });
-    expect(composer.value).toMatch(/^\[Pasted #\d+:/);
+    expect(composer.value).toMatch(/^\[Pasted:[a-z]{12}:/);
 
     fireEvent.click(
       screen.getByRole('button', {

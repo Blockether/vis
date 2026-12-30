@@ -1742,7 +1742,7 @@ fn a_model_title_replaces_the_local_title_once() {
         let turn = h
             .submit(
                 &sid,
-                json!({"request":"[IMAGE #1] Reading the output… i nic"}),
+                json!({"request":"[IMAGE:abcdefghijkl] Reading the output… i nic"}),
             )
             .await;
         let tid = turn["turn_id"].as_str().unwrap().to_owned();
@@ -2033,8 +2033,8 @@ fn send_now_keeps_the_message_and_image_in_the_active_turn() {
         let first = h.submit(&sid, json!({"request":"work"})).await;
         let first = first["turn_id"].as_str().unwrap();
         h.until(async || script.calls.lock().len() == 1).await;
-        let queued = h.submit(&sid, json!({"request":"check [IMAGE #1]", "attachments":[
-            {"filename":"shot.png","media_type":"image/png","base64":"iVBORw0KGgo=","reference":"[IMAGE #1]"},
+        let queued = h.submit(&sid, json!({"request":"check [IMAGE:abcdefghijkl]", "attachments":[
+            {"filename":"shot.png","media_type":"image/png","base64":"iVBORw0KGgo=","reference":"[IMAGE:abcdefghijkl]"},
             {"filename":"voice.wav","media_type":"audio/wav","base64":"AQID","native_input":true},
             {"filename":"note.wav","media_type":"audio/wav","base64":"AQ=="},
             {"filename":"more.mp3","media_type":"audio/mpeg","base64":"Bg=="}
@@ -2060,14 +2060,14 @@ fn send_now_keeps_the_message_and_image_in_the_active_turn() {
             .await;
         let messages = &row["steps"][1]["user_input"];
         assert_eq!(messages[0]["queued_turn_id"], id);
-        assert_eq!(messages[0]["request"], "check [IMAGE #1]");
+        assert_eq!(messages[0]["request"], "check [IMAGE:abcdefghijkl]");
         assert_eq!(
             messages[0]["attachment_previews"][0]["filename"],
             "shot.png"
         );
         assert!(!messages.to_string().contains("iVBOR"));
         let sent = format!("{:?}", script.calls.lock()[1]);
-        assert_eq!(sent.matches("check [IMAGE #1]").count(), 1);
+        assert_eq!(sent.matches("check [IMAGE:abcdefghijkl]").count(), 1);
         assert!(sent.contains("data:image/png;base64,iVBORw0KGgo="));
         let (code, stored) = h
             .call(
@@ -2127,9 +2127,9 @@ fn a_queued_image_turn_lists_its_attachment_chips() {
         let queued = h
             .submit(
                 &sid,
-                json!({"request":"look at [IMAGE #1] and drop.png",
+                json!({"request":"look at [IMAGE:abcdefghijkl] and drop.png",
                        "attachments":[{"filename":"shot.png","media_type":"image/png",
-                                       "base64":"iVBORw0KGgo=","reference":"[IMAGE #1]"}]}),
+                                       "base64":"iVBORw0KGgo=","reference":"[IMAGE:abcdefghijkl]"}]}),
             )
             .await;
         let queued = queued["turn_id"].as_str().unwrap().to_owned();
@@ -2150,7 +2150,7 @@ fn a_queued_image_turn_lists_its_attachment_chips() {
         assert_eq!(
             row["attachment_previews"],
             json!([{"filename":"shot.png","media_type":"image/png","size":8,
-                    "size_label":"8B","reference":"[IMAGE #1]"},
+                    "size_label":"8B","reference":"[IMAGE:abcdefghijkl]"},
                    {"filename":"drop.png","media_type":"image/png","size":png.len(),
                     "size_label":format!("{}B", png.len()),
                     "path":std::path::absolute(home.0.join("drop.png")).unwrap()}])

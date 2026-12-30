@@ -36,12 +36,12 @@ const LABEL_MAX = 160;
 
 /**
  * The longest paste, in characters, that a label reads as its words. A longer paste,
- * such as a log or a file, reads as its summary: `[Pasted #1: 60 lines, 1.1KB]`.
+ * such as a log or a file, reads as its summary: `[Pasted: 60 lines, 1.1KB]`.
  */
 const SHORT_PASTE_MAX = 500;
 
-/** The token that the composer puts in a prompt for each image, such as `[IMAGE #1]`. */
-const IMAGE_TOKEN = /\[IMAGE #\d+\]/i;
+/** The token that the composer puts in a prompt for each image, such as `[IMAGE:abcdefghijkl]`. */
+const IMAGE_TOKEN = /\[IMAGE:[a-z]{12}\]/i;
 
 /** The longest answer excerpt that is kept. The preview clamps it to a few lines. */
 const ANSWER_MAX = 400;
@@ -91,7 +91,7 @@ export function promptLabel(request: string | undefined, attachments = 0): strin
         : part.type === 'file' ? part.path
         : part.type === 'paste'
           ? part.content.length > SHORT_PASTE_MAX
-            ? part.summary
+            ? part.summary.replace(/^\[Pasted:[a-z]{12}:/, '[Pasted:')
             : part.content
           : '',
     )

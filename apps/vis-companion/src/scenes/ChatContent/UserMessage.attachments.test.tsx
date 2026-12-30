@@ -161,7 +161,7 @@ it('loads a picture whose bytes its transcript row left in the store', async () 
 
   // A sent picture is a chip in the line; the chip opens it.
   expect(view.container.querySelector('img')).toBeNull();
-  fireEvent.click(view.getByRole('button', { name: 'Image #1' }));
+  fireEvent.click(view.getByRole('button', { name: 'Image' }));
   await waitFor(() =>
     expect(document.body.querySelector('[aria-modal="true"] img')).toHaveAttribute('src', 'blob:attachment-1'),
   );
@@ -179,7 +179,7 @@ it('loads a picture whose bytes its transcript row left in the store', async () 
     </UserMessage>,
   );
   if (!document.body.querySelector('[aria-modal="true"]')) {
-    fireEvent.click(view.getByRole('button', { name: 'Image #1' }));
+    fireEvent.click(view.getByRole('button', { name: 'Image' }));
   }
   await waitFor(() =>
     expect(document.body.querySelector('[aria-modal="true"] img')).toHaveAttribute('src', 'blob:attachment-2'),
@@ -309,7 +309,7 @@ it('aborts an outstanding download and ignores its result after unmount', async 
   );
 
   expect(fetchAttachmentBlob).not.toHaveBeenCalled();
-  fireEvent.click(view.getByRole('button', { name: 'Image #1' }));
+  fireEvent.click(view.getByRole('button', { name: 'Image' }));
   const signal = fetchAttachmentBlob.mock.calls[0]?.[3];
   expect(signal?.aborted).toBe(false);
   view.unmount();

@@ -11,7 +11,7 @@ export function useSessionFiles({
   draft: { composerRef, setPrompt },
   sessionNotices: { setError },
   artifacts: { closeArtifacts },
-  draftAttachments: { setPastes, pasteCounterRef },
+  draftAttachments: { setPastes },
   appViews: { panelKey, setSideTab, setPanelChoice },
   appPicker: { setPickedAppId },
 }: Pick<SessionParts,
@@ -65,12 +65,12 @@ export function useSessionFiles({
   }), [fileComments, addFileComment, dropFileComment, promptFileComments]);
   const promptDesign = useCallback((text: string, label: string, source?: AnnotationSource) => {
     closeArtifacts();
-    const annotation = designAnnotation(++pasteCounterRef.current, text, label, source);
+    const annotation = designAnnotation(text, label, source);
     setPastes(current => new Map(current).set(annotation.id, annotation));
     setPrompt(current => current.trim() === text ? annotation.token :
       [current.trimEnd(), annotation.token].filter(Boolean).join(' '));
     requestAnimationFrame(() => returnFocus(composerRef.current));
-  }, [closeArtifacts, setPrompt, pasteCounterRef, setPastes, composerRef]);
+  }, [closeArtifacts, setPrompt, setPastes, composerRef]);
 
   return {
     sessionRoots, openFiles, setOpenFiles, activeFile, setActiveFile, openPath,

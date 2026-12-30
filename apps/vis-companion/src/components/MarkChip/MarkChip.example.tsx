@@ -7,9 +7,9 @@ export const group = 'Composer';
 
 const picture = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3"><path fill="gray" d="M0 0h4v3H0z"/></svg>')}`;
 const marks: { label: string; mark: ComposerMark }[] = [
-  { label: 'picture', mark: { kind: 'image', id: 'i1', token: '[IMAGE #1]', name: 'screen.png', src: picture } },
-  { label: 'long paste', mark: { kind: 'paste', id: 2, token: '[Pasted #2: 48 lines, 2 KB]', name: 'pasted block 2' } },
-  { label: 'design note', mark: { kind: 'paste', id: 3, token: '[Pasted #3: Design · Session header]', name: 'design note' } },
+  { label: 'picture', mark: { kind: 'image', id: 'i1', token: '[IMAGE:aaaaaaaaaaaa]', name: 'screen.png', src: picture } },
+  { label: 'long paste', mark: { kind: 'paste', id: 'bbbbbbbbbbbb', token: '[Pasted:bbbbbbbbbbbb: 48 lines, 2 KB]', name: 'pasted block' } },
+  { label: 'design note', mark: { kind: 'paste', id: 'cccccccccccc', token: '[Pasted:cccccccccccc: Design · Session header]', name: 'design note' } },
   { label: 'file', mark: { kind: 'file', token: '@src/lib/router.ts', name: 'src/lib/router.ts' } },
 ];
 

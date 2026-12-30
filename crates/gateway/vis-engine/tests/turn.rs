@@ -386,7 +386,7 @@ fn streamed_turn_persists_before_terminal_and_uses_utf16() {
 #[test]
 fn turn_started_shows_the_folded_paste() {
     // User report: a pasted block showed in full in the Companion while its turn ran.
-    let shown = "Look:\n````vis-paste\n[Pasted #1: 2 lines, 7B]\nab\ncd\n````";
+    let shown = "Look:\n````vis-paste\n[Pasted: 2 lines, 7B]\nab\ncd\n````";
     let host = Scripted::new(vec![reply("ok")]);
     let plan = plan_for(json!({"request":"Look:\nab\ncd","display_request":shown}));
     run_ready(run_turn(host.ports(&Ordinary), plan, &Cancel::default())).unwrap();

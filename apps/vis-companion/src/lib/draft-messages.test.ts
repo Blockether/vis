@@ -64,9 +64,9 @@ describe('draft message subscribers', () => {
   });
 
   it('keeps edits to a design annotation when its label stays the same', () => {
-    const token = '[Pasted #1: Design · Full]';
+    const token = '[Pasted:aaaaaaaaaaaa: Design · Full]';
     for (const content of ['35px', '29px']) {
-      writeDraftMessage(key, { text: token, pastes: [{ id: 1, token, content }] });
+      writeDraftMessage(key, { text: token, pastes: [{ id: 'aaaaaaaaaaaa', token, content }] });
     }
     expect(peekDraftMessage(key).pastes[0].content).toBe('29px');
   });
@@ -134,6 +134,20 @@ describe('draft message attachments', () => {
     native.store.clear();
     await hydrateDraftMessages();
     clearDraftMessage(key);
+  });
+
+  it('recovers the body of a saved paste without a usable key', async () => {
+    const token = '[Pasted: unbound]';
+    native.store.set('vis.draftMessages', JSON.stringify({
+      [key]: { text: `before ${token} after`, pastes: [{ token, content: 'unsent words' }] },
+    }));
+    vi.resetModules();
+    const reloaded = await import('./draft-messages');
+    const draft = await reloaded.readDraftMessage(key);
+    expect(draft.pastes[0]?.content).toBe('unsent words');
+    expect(draft.text).toBe(`before ${draft.pastes[0].token} after`);
+    expect(draft.text).not.toContain(token);
+    reloaded.clearDraftMessage(key);
   });
 
   it.each([4, 4_000_004])('restores a native recording (%i chars) and removes its bytes on clear', async (length) => {
@@ -272,16 +286,16 @@ describe('draft message bytes', () => {
   });
 
   it('persists image labels, counters and same-size edited bytes without renumbering', async () => {
-    const image = { ...photo, reference: '[IMAGE #7]' };
-    writeDraftMessage(key, { text: image.reference, attachments: [image], imageCounter: 9 });
+    const image = { ...photo, reference: '[IMAGE:gggggggggggg]' };
+    writeDraftMessage(key, { text: image.reference, attachments: [image] });
     await flushDraftMessages();
     const edited = { ...image, base64: image.base64.replaceAll('A', 'B') };
-    writeDraftMessage(key, { text: image.reference, attachments: [edited], imageCounter: 9 });
+    writeDraftMessage(key, { text: image.reference, attachments: [edited] });
     await flushDraftMessages();
     expect(JSON.parse(native.store.get('vis.draftAttachments')!)[image.id]).toBe(edited.base64);
     const saved = JSON.parse(native.store.get('vis.draftMessages')!)[key];
-    expect(saved.imageCounter).toBe(9);
-    expect(saved.attachments[0].reference).toBe('[IMAGE #7]');
+    expect(saved).not.toHaveProperty('imageCounter');
+    expect(saved.attachments[0].reference).toBe('[IMAGE:gggggggggggg]');
     expect(peekDraftMessage(key).attachments[0].base64).toBe(edited.base64);
   });
 

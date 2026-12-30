@@ -25,7 +25,7 @@ import { PROSE } from '@/components/Text/Text';
  * The message box: Markdown that shows its look while somebody writes it, justified like the
  * message that it becomes. A textarea cannot draw this, so it is an editable box whose markers
  * are chips the caret steps over. Its text is a plain string with the markers and the Markdown
- * marks in it, so the screen, the drafts and the wire still see `[IMAGE #1]` and `**now**`.
+ * marks in it, so the screen, the drafts and the wire still see `[IMAGE:abcdefghijkl]` and `**now**`.
  */
 export function ComposerEditor({
   editorRef,

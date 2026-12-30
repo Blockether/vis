@@ -268,7 +268,7 @@ describe('queued turns tray', () => {
   });
 
   it('opens a paste panel as wide as the queue, not the chip', () => {
-    const preview = ['````vis-paste', '[Pasted #2: 1 line, 40B]', 'Zeby szukac dalej, potrzebuje dwoch rzeczy', '````', ' ddd'].join('\n');
+    const preview = ['````vis-paste', '[Pasted:bbbbbbbbbbbb: 1 line, 40B]', 'Zeby szukac dalej, potrzebuje dwoch rzeczy', '````', ' ddd'].join('\n');
     const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const width = this.hasAttribute('data-chip-frame') ? 600 : 80;
       return { left: 10, top: 10, right: 10 + width, bottom: 30, width, height: 20, x: 10, y: 10, toJSON: () => ({}) } as DOMRect;
@@ -278,7 +278,7 @@ describe('queued turns tray', () => {
         <Tray client={gateway()} sid="session-1" queued={[{ ...second, request: preview, preview }]}
           paused={null} running={false} onMove={() => {}} onEdit={noEdit} onError={() => {}} />,
       );
-      fireEvent.click(screen.getByRole('button', { name: /Pasted #2/ }));
+      fireEvent.click(screen.getByRole('button', { name: /Pasted/ }));
       const panel = document.body.querySelector('[data-slot="popover-content"]') as HTMLElement;
       expect(panel.style.getPropertyValue('--menu-width')).toBe('600px');
     } finally {
@@ -287,7 +287,7 @@ describe('queued turns tray', () => {
   });
 
   it('shows image references once, without a redundant filename badge', async () => {
-    const preview = '[IMAGE #1] Inspect the screenshot';
+    const preview = '[IMAGE:aaaaaaaaaaaa] Inspect the screenshot';
     const fetchTurnAttachments = vi.fn().mockResolvedValue([
       { filename: 'manifest.png', media_type: 'image/png', base64: 'iVBORw0KGgo=' },
     ]);
@@ -304,9 +304,9 @@ describe('queued turns tray', () => {
       />,
     );
 
-    const chip = screen.getByRole('button', { name: 'Image #1' });
+    const chip = screen.getByRole('button', { name: 'Image' });
     expect(chip).toBeVisible();
-    expect(screen.queryByText(/\[IMAGE #1\]/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\[IMAGE:aaaaaaaaaaaa\]/)).not.toBeInTheDocument();
     expect(screen.getByText('Inspect the screenshot')).toBeVisible();
     expect(screen.queryByText('manifest.png')).not.toBeInTheDocument();
     await waitFor(() => expect(fetchTurnAttachments).toHaveBeenCalledWith('session-1', 'turn-2', expect.any(AbortSignal)));

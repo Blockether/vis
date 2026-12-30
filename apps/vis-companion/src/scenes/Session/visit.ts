@@ -14,7 +14,7 @@ export function useSessionVisit({
   route: { client, sid, isMade, fresh },
   conversation: { setSession, setTurns, turns, setTurnsFresh, draftMessageId },
   draft: {
-    composerRef, setAttachmentsSnapshot, attachmentsRef, imageCounterRef, suggestion, setPrediction,
+    composerRef, setAttachmentsSnapshot, attachmentsRef, suggestion, setPrediction,
     setPromptSnapshot, setReadyDraft,
   },
   sessionNotices: { setError },
@@ -30,7 +30,7 @@ export function useSessionVisit({
   },
   historyOffset: { setEarlierRemaining },
   historyRequest: { setLoadingEarlier, setEarlierFailed, setEarlierRetry, resetHistoryRequest },
-  draftAttachments: { setPastes, setEditingPaste, setComposerNotice, pasteCounterRef },
+  draftAttachments: { setPastes, setEditingPaste, setComposerNotice },
   voiceState: {
     setVoicePhase, setVoicePreview, readingRef, voiceAcquisitionRef, voiceHandoffRef, voiceVisitRef,
     setVoiceRequested, shelveRecording, pendingVoiceRef, setVoiceFailures, setLiveVoiceRequest,
@@ -148,8 +148,6 @@ export function useSessionVisit({
     runningTurnSidRef.current = sid;
     const draft = peekDraftMessage(draftMessageId);
     attachmentsRef.current = [...draft.attachments];
-    pasteCounterRef.current = draft.counter;
-    imageCounterRef.current = draft.imageCounter ?? 0;
     readingRef.current = null;
     speechOutput.stop();
     modelPrefRevisionRef.current += 1;
@@ -167,7 +165,7 @@ export function useSessionVisit({
     sid, fresh, draftMessageId, client, shelveRecording, placedVisitRef, voiceVisitRef,
     voiceAcquisitionRef, voiceHandoffRef, pendingVoiceRef, resetHistoryRequest,
     queueDeltasRef, queueOrderRef, runningTurnRef,
-    runningTurnSidRef, attachmentsRef, pasteCounterRef, imageCounterRef, readingRef,
+    runningTurnSidRef, attachmentsRef, readingRef,
     modelPrefRevisionRef, outlineLandingRef, scrollAnchorRef, ballastRef, followingRef,
     initialScrollPendingRef, showJumpRef, remainingMessagesRef,
   ]);

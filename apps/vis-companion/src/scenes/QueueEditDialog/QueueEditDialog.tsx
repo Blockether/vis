@@ -21,7 +21,7 @@ import { useDialogFocus } from '@/lib/ui/use-dialog-focus';
 import { Dialog } from '@/components/Dialog/Dialog';
 
 export type QueueEdit = { sid: string; item: QueuedTurn; token: string };
-type Authored = { request: string; attachments: PendingAttachment[]; pastes: Map<number, ComposerPaste> };
+type Authored = { request: string; attachments: PendingAttachment[]; pastes: Map<string, ComposerPaste> };
 
 async function release(client: GatewayClient, sid: string, tid: string, token: string, refresh: React.RefObject<Promise<void> | null>) {
   if (refresh.current) await refresh.current;
@@ -49,9 +49,6 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
   const [busy, setBusy] = useState(false);
   const [voice, setVoice] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const imageNumber = useRef(0);
-  const [lastPaste] = useState(() => Math.max(0, ...initial.pastes.keys()));
-  const pasteNumber = useRef(lastPaste);
   const mounted = useRef(false);
   const finishing = useRef(false);
   const refresh = useRef<Promise<void> | null>(null);
@@ -124,8 +121,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
       setError(rejectionNotice(result.rejected));
       const field = editor.current;
       if (!field || !result.attachments.length) return;
-      const next = insertImageReferences(field.value, field.selectionStart, result.attachments, imageNumber.current);
-      imageNumber.current = next.counter;
+      const next = insertImageReferences(field.value, field.selectionStart, result.attachments);
       setFiles((current) => [...current, ...next.attachments]);
       write(next.text, next.caret);
     }).catch((cause: Error) => setError(cause.message)).finally(() => setBusy(false));
@@ -142,7 +138,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
       kind: 'image', id: file.id, token: file.reference, name: file.filename, src: file.previewUrl,
     }] : []),
     ...Array.from(pastes.values(), (p): ComposerMark => ({
-      kind: 'paste', id: p.id, token: p.token, name: `pasted block ${p.id}`,
+      kind: 'paste', id: p.id, token: p.token, name: 'pasted block',
     })),
   ];
   const blocked = saving || busy || voice || !ready || (!expandPastePlaceholders(text, pastes).trim() && !files.some((file) => !file.reference));
@@ -150,7 +146,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
     if (finishing.current) return;
     if (paste) {
       if (save) {
-        const next = createComposerPaste(paste.id, inner.current?.value ?? paste.content);
+        const next = createComposerPaste(inner.current?.value ?? paste.content, paste.id);
         setPastes(new Map(pastes).set(next.id, next));
         setText(text.replaceAll(paste.token, next.content ? next.token : ''));
       }
@@ -234,7 +230,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
                 void addFiles(incoming);
               } else if (shouldCollapsePaste(content)) {
                 event.preventDefault();
-                const next = createComposerPaste(++pasteNumber.current, content);
+                const next = createComposerPaste(content);
                 setPastes(new Map(pastes).set(next.id, next));
                 const inserted = insertPasteReference(event.currentTarget, next, files);
                 write(inserted.text, inserted.caret);

@@ -356,8 +356,8 @@ describe('native composer input', () => {
         });
       });
     });
-    expect(composer.value).toMatch(/^Before \[Pasted #1[^\]]*\] after$/);
-    expect(composer.querySelector('[data-mark]')?.textContent).toBe('Pasted #1');
+    expect(composer.value).toMatch(/^Before \[Pasted:[a-z]{12}[^\]]*\] after$/);
+    expect(composer.querySelector('[data-mark]')?.textContent).toBe('Pasted');
   });
 
   it('keeps consecutive pastes together before the suffix and preserves authored spaces on removal', () => {
@@ -401,20 +401,18 @@ describe('native composer input', () => {
         clipboardData: { files: [], getData: () => 'Many lines of text\n'.repeat(30) },
       });
     });
-    await waitFor(() => expect(composer.value).toMatch(/^\[Pasted #\d+:[^\]]*\]$/));
-    // A draft left by an earlier test can advance the paste counter.
-    const id = /^\[Pasted #(\d+)/.exec(composer.value)?.[1];
+    await waitFor(() => expect(composer.value).toMatch(/^\[Pasted:[a-z]{12}:[^\]]*\]$/));
     const marks = composer.querySelector('[data-mark]') as HTMLElement;
     expect(marks).not.toBeNull();
-    expect(marks.contains(screen.getByRole('button', { name: `Edit pasted block ${id}` }))).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: `Edit pasted block ${id}` }));
-    expect(await screen.findByLabelText(`Content of pasted block ${id}`)).toBeInTheDocument();
+    expect(marks.contains(screen.getByRole('button', { name: `Edit pasted block` }))).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: `Edit pasted block` }));
+    expect(await screen.findByLabelText(`Content of pasted block`)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close paste editor' }));
-    fireEvent.click(screen.getByRole('button', { name: `Remove pasted block ${id}` }));
+    fireEvent.click(screen.getByRole('button', { name: `Remove pasted block` }));
     await waitFor(() => expect(composer.value).toBe(''));
   });
 
-  // User report: copying a `[Pasted #N]` token copied the token, not the pasted text.
+  // User report: copying a `[Pasted]` token copied the token, not the pasted text.
   it.each(['copy', 'cut'] as const)('puts the pasted text on the clipboard on %s', async (verb) => {
     await act(async () => {
       renderSessionScreen();

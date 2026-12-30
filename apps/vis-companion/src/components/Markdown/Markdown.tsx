@@ -225,7 +225,7 @@ function imageFence(body: string): { name: string; path: string; meta: string } 
     .split('\n')
     .map((line) => line.trim());
   const name =
-    /^\[Image(?: #\d+)?: (.+?)(?: \d+[×x]\d+)?(?:,[^\]]*)?\]$/.exec(summary)?.[1] ||
+    /^\[Image: (.+?)(?: \d+[×x]\d+)?(?:,[^\]]*)?\]$/.exec(summary)?.[1] ||
     localFilename(path);
   const meta = [mediaMeta({ filename: name, media_type: mime }), dims, size].filter(Boolean);
   return { name, path, meta: meta.join(' · ') };

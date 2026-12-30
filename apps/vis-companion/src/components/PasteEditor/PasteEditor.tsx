@@ -71,7 +71,7 @@ export function PasteEditor({
           autoCapitalize="off"
           autoCorrect="off"
           className="min-h-0 flex-1 resize-none touch-pan-y overflow-y-auto overscroll-contain bg-input px-(--layout-gutter) py-(--layout-section) face-app type-copy text-dialog-foreground outline-none"
-          aria-label={design ?? `Content of pasted block ${paste.id}`}
+          aria-label={design ?? 'Content of pasted block'}
         />
 
         <DraftActions

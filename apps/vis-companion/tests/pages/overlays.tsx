@@ -41,7 +41,7 @@ export function OverlaysPage({ ready }: { ready: () => void }) {
         </DropdownMenuContent>
       </DropdownMenu>}
       {active === 'window' ? <FloatingWindow title="Projects" onClose={close}><div className="overflow-auto p-(--layout-md)">{rows}</div></FloatingWindow>
-        : active === 'paste' ? <PasteEditor paste={createComposerPaste(1, 'Paste text')} onDismiss={close} onSave={noop} />
+        : active === 'paste' ? <PasteEditor paste={createComposerPaste('Paste text')} onDismiss={close} onSave={noop} />
         : active === 'bottom' || active === 'left' || active === 'right'
           ? <Sheet side={active} onOpenChange={close}>{content}</Sheet>
           : active && <Dialog variant={active} onOpenChange={close}>{content}</Dialog>}

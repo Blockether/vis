@@ -931,22 +931,13 @@ fn strip_image_references(request: &str) -> String {
     let mut out = String::with_capacity(request.len());
     let mut found = false;
     let mut rest = request;
-    while let Some(at) = rest.find("[IMAGE #") {
+    while let Some(at) = rest.find(crate::queue::preview::IMAGE_PREFIX) {
         let (head, tail) = rest.split_at(at);
-        let digits = tail.get(8..).unwrap_or("");
-        let count = digits.len().saturating_sub(
-            digits
-                .trim_start_matches(|c: char| c.is_ascii_digit())
-                .len(),
-        );
-        let valid = count > 0
-            && digits.starts_with(|c: char| c != '0')
-            && digits.get(count..).is_some_and(|s| s.starts_with(']'));
         out.push_str(head);
-        if valid {
+        if let Some(after) = crate::queue::preview::after_image_reference(tail) {
             out.push(' ');
             found = true;
-            rest = digits.get(count.saturating_add(1)..).unwrap_or("");
+            rest = after;
         } else {
             out.push('[');
             rest = tail.get(1..).unwrap_or("");

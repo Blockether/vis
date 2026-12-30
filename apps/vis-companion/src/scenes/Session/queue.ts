@@ -133,7 +133,7 @@ export function useTurnQueue({
 export function useQueuedDrafts({
   route: { client, sid },
   conversation: { draftMessageId },
-  draft: { composerRef, attachmentsRef, imageCounterRef, setPrompt },
+  draft: { composerRef, attachmentsRef, setPrompt },
   sessionNotices: { setError },
   turnState: { turnsRef },
   turnQueue: { queued, setQueued, queueOrderRef, queueMove, setQueueMove, noteQueueOrder },
@@ -154,7 +154,7 @@ export function useQueuedDrafts({
       {
         request: string;
         attachments: PendingAttachment[];
-        pastes: Map<number, ComposerPaste>;
+        pastes: Map<string, ComposerPaste>;
       }
     >
   >(new Map());
@@ -163,7 +163,7 @@ export function useQueuedDrafts({
     authored: {
       request: string;
       attachments: PendingAttachment[];
-      pastes: Map<number, ComposerPaste>;
+      pastes: Map<string, ComposerPaste>;
     },
   ) => {
     if (!turnId) return;
@@ -196,9 +196,7 @@ export function useQueuedDrafts({
         attachmentsRef.current,
         text,
         incoming,
-        imageCounterRef.current,
       );
-      imageCounterRef.current = restored.counter;
       const joined = prepend
         ? [restored.text, current].filter(Boolean).join('\n\n')
         : [current.trimEnd(), restored.text].filter(Boolean).join('\n\n');
@@ -206,7 +204,7 @@ export function useQueuedDrafts({
       setAttachments(restored.attachments);
       return joined;
     },
-    [setPrompt, setAttachments, composerRef, attachmentsRef, imageCounterRef],
+    [setPrompt, setAttachments, composerRef, attachmentsRef],
   );
 
   // The turns that the gateway named with the key of a send. The answer to a send can get
@@ -232,14 +230,12 @@ export function useQueuedDrafts({
     if (!recall) {
       recallDraftRef.current = null;
       setAttachments(draft?.attachments ?? []);
-      imageCounterRef.current = draft?.counter ?? 0;
       return;
     }
     const aside = draft?.attachments ?? [];
     const apply = (rows: HeldAttachment[]) => {
       const incoming = rows.filter(hasAttachmentBytes).map(pendingFromGateway);
-      const restored = restoreImageReferences('', [], text, incoming, 0);
-      imageCounterRef.current = restored.counter;
+      const restored = restoreImageReferences('', [], text, incoming);
       setAttachments(restored.attachments, aside);
     };
     const turnId = recallHistory[recall.index]?.turnId;

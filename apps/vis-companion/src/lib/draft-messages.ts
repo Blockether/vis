@@ -7,11 +7,11 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Preferences } from '@capacitor/preferences';
 import { bridged } from './bridge';
-import type { ComposerPaste } from './paste';
+import { createComposerPaste, type ComposerPaste } from './paste';
 import type { PendingAttachment } from './attachments';
 import { readerAt } from './identity-transport';
 import { insertImageReferences, referencedAttachments, restoreImageReferences } from './composer-images';
-import { keyed, optionalNumber, record, savedMap, type Unchecked } from './unchecked';
+import { keyed, optionalNumber, record, savedMap } from './unchecked';
 import type { AttachmentOrigin } from './wire.generated';
 
 const DRAFT_MESSAGES_KEY = 'vis.draftMessages';
@@ -32,7 +32,7 @@ const WRITE_DEBOUNCE_MS = 400;
 // Filter before clipping: a marker can itself be longer than the preview.
 function titleProse(text: string): string {
   return text
-    .replace(/\[(?:IMAGE|Image|Pasted) #\d+(?:: [^\]\n]*)?\]/g, ' ')
+    .replace(/\[(?:IMAGE|Pasted):[a-z]{12}(?:: [^\]\n]*)?\]/g, ' ')
     .trim()
     .replace(/^(?:\/[\p{L}][\p{L}\p{N}_-]*(?:\s+|$))+/u, '')
     .replace(/\s+/g, ' ');
@@ -62,11 +62,8 @@ export interface SendAttempt {
 
 export interface DraftMessage {
   text: string;
-  /** Collapsed pastes referenced by `[Pasted #N]` tokens in `text`. */
+  /** Collapsed pastes referenced by `paste` tokens in `text`. */
   pastes: ComposerPaste[];
-  /** Highest paste id handed out, so a restored composer keeps numbering. */
-  counter: number;
-  imageCounter?: number;
   /** Images and files staged in the composer, unsent work exactly like the text. */
   attachments: PendingAttachment[];
   /** Last touched, for pruning. */
@@ -86,7 +83,6 @@ export const EMPTY_DRAFT_MESSAGE: DraftMessage = {
   text: '',
   pastes: [],
   attachments: [],
-  counter: 0,
   at: 0,
 };
 
@@ -220,25 +216,29 @@ function parseAttempt(value: unknown): SendAttempt | undefined {
   return { key, content, comments };
 }
 
-function parsePaste(raw: Unchecked<ComposerPaste>): ComposerPaste | null {
-  const { id, content, token } = raw;
-  return typeof id === 'number' && typeof content === 'string' && typeof token === 'string' ? { id, content, token } : null;
-}
-
 function parseMessage(value: unknown, bytes: StoredBytes): DraftMessage | null {
   const message = record<DraftMessage>(value);
   if (typeof message?.text !== 'string') return null;
   const { attachments } = message;
+  let text = message.text;
+  const pastes = keyed<ComposerPaste, ComposerPaste>(message.pastes, ({ id, content, token }) => {
+    if (typeof content !== 'string' || typeof token !== 'string' || !token) return null;
+    if (typeof id === 'string' && /^[a-z]{12}$/.test(id) && token.startsWith(`[Pasted:${id}: `))
+      return { id, content, token };
+    // Preserve unsent words when a saved token has lost its binding.
+    if (!text.includes(token)) return null;
+    const paste = createComposerPaste(content);
+    text = text.replaceAll(token, paste.token);
+    return paste;
+  });
   return {
-    text: message.text,
-    pastes: keyed(message.pastes, parsePaste),
+    text,
+    pastes,
     attachments: parseAttachments(attachments, bytes),
     missingRecording: message.missingRecording === true || Array.isArray(attachments) && attachments.some((item) => {
       const file = record<PendingAttachment>(item);
       return file?.native_input === true && !(typeof file.id === 'string' && bytes[file.id]);
     }),
-    counter: optionalNumber(message.counter) ?? 0,
-    imageCounter: optionalNumber(message.imageCounter) ?? 0,
     at: optionalNumber(message.at) ?? 0,
     attempt: parseAttempt(message.attempt),
   };
@@ -316,8 +316,6 @@ export function writeDraftMessage(
     text: string;
     pastes?: Iterable<ComposerPaste>;
     attachments?: Iterable<PendingAttachment>;
-    counter?: number;
-    imageCounter?: number;
     /** Omitted, the draft keeps the one it has. */
     attempt?: SendAttempt;
   },
@@ -351,7 +349,6 @@ export function writeDraftMessage(
       previous.text === text &&
       previous.pastes.length === pastes.length &&
       previous.pastes.every((paste, i) => paste.token === pastes[i].token && paste.content === pastes[i].content) &&
-      (previous.imageCounter ?? 0) === (message.imageCounter ?? 0) &&
       (!message.attempt || previous.attempt?.key === message.attempt.key) &&
       previous.attachments.length === attachments.length &&
       previous.attachments.every((attachment, index) => attachment === attachments[index])
@@ -361,8 +358,6 @@ export function writeDraftMessage(
       text,
       pastes,
       attachments,
-      counter: message.counter ?? 0,
-      imageCounter: message.imageCounter ?? 0,
       at: Date.now(),
       attempt: message.attempt ?? previous?.attempt,
     };
@@ -411,12 +406,11 @@ export async function addToDraft(
     live.add(file, maximum);
     return 'added';
   }
-  const staged = insertImageReferences(draft.text, draft.text.length, [file], draft.imageCounter ?? 0);
+  const staged = insertImageReferences(draft.text, draft.text.length, [file]);
   writeDraftMessage(key, {
     ...draft,
     text: staged.text,
     attachments: [...attachments, ...staged.attachments],
-    imageCounter: staged.counter,
   });
   return 'added';
 }
@@ -430,14 +424,12 @@ export function returnToDraft(key: string, message: UnsentMessage): void {
   }
   const draft = peekDraftMessage(key);
   const restored = restoreImageReferences(
-    draft.text, draft.attachments, message.text, message.attachments, draft.imageCounter ?? 0,
+    draft.text, draft.attachments, message.text, message.attachments,
   );
   writeDraftMessage(key, {
     text: [restored.text, draft.text].filter(Boolean).join('\n\n'),
     pastes: [...message.pastes, ...draft.pastes],
     attachments: restored.attachments,
-    counter: Math.max(draft.counter, ...message.pastes.map((paste) => paste.id)),
-    imageCounter: restored.counter,
     attempt: message.attempt,
   });
 }

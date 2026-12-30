@@ -7,9 +7,9 @@ import { collapsePastePlaceholders, createComposerPaste, expandPastePlaceholders
 import { fakeClient } from './fake-client';
 
 const noop = () => {};
-const paste = createComposerPaste(1, 'Steps to reproduce:\n1. Paste a screenshot.\n2. Queue a message.\n3. Click the pencil.\n\nExpected: caret at end of message.');
-const pastes = new Map([[1, paste]]);
-const text = `[IMAGE #1] Tutaj też nie działa.\n${paste.token} Sprawdź proszę.`;
+const paste = createComposerPaste('Steps to reproduce:\n1. Paste a screenshot.\n2. Queue a message.\n3. Click the pencil.\n\nExpected: caret at end of message.');
+const pastes = new Map([[paste.id, paste]]);
+const text = `[IMAGE:aaaaaaaaaaaa] Tutaj też nie działa.\n${paste.token} Sprawdź proszę.`;
 const preview = collapsePastePlaceholders(text, pastes);
 const item = {
   turnId: 'q', request: expandPastePlaceholders(text, pastes), preview,
@@ -17,7 +17,7 @@ const item = {
 };
 const client = fakeClient({
   fetchTurnAttachments: async () => [{
-    filename: 'screen.png', media_type: 'image/png', base64: 'iVBORw0KGgo=', reference: '[IMAGE #1]',
+    filename: 'screen.png', media_type: 'image/png', base64: 'iVBORw0KGgo=', reference: '[IMAGE:aaaaaaaaaaaa]',
   }],
   editQueuedTurn: async () => item,
 });
@@ -25,7 +25,7 @@ const client = fakeClient({
 export function QueueEditPage({ ready, state }: { ready: () => void; state: string }) {
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (state === 'paste') document.querySelector<HTMLElement>('[aria-label="Edit pasted block 1"]')?.click();
+      if (state === 'paste') document.querySelector<HTMLElement>('[aria-label="Edit pasted block"]')?.click();
       requestAnimationFrame(() => requestAnimationFrame(ready));
     }, 420);
     return () => clearTimeout(timer);

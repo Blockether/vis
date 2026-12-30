@@ -313,7 +313,7 @@ export function QueuedTurnsTray({
                 // One number names the whole group. The other rows keep it for a screen reader.
                 const isRepeat = index > 0 && turnsAhead(rows[index - 1]) === ahead;
                 const isAlone = isSteering && !hasLine && !isSteered && steerable.includes(item);
-                const rich = hasPasteFence(item.preview) || (item.preview.includes('[IMAGE #') && item.attachments.length > 0);
+                const rich = hasPasteFence(item.preview) || (item.preview.includes('[IMAGE:') && item.attachments.length > 0);
                 const editId = `${listId}-edit-${index}`;
                 const label = plainMarkdown(item.preview) || item.attachments.map(file => file.filename).join(', ') || '(empty)';
                 return (

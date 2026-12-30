@@ -36,7 +36,7 @@ it.each([
 
 
 it('renders a leading command beside a paste without changing the text', () => {
-  const { container, rerender } = render(<UserMessage>{'/goal check \n````vis-paste\n[Pasted #2: 1 line, 4B]\ntest\n````\n now'}</UserMessage>);
+  const { container, rerender } = render(<UserMessage>{'/goal check \n````vis-paste\n[Pasted:bbbbbbbbbbbb: 1 line, 4B]\ntest\n````\n now'}</UserMessage>);
   expect(container.querySelector('[data-command]')?.textContent).toBe('GOAL');
   const chips = container.querySelectorAll('[data-command], [data-paste] [data-slot="inline-button"]');
   expect(chips).toHaveLength(2);
@@ -45,7 +45,7 @@ it('renders a leading command beside a paste without changing the text', () => {
     expect(chip).not.toHaveClass('mx-(--layout-hairline)');
     expect(chip.querySelector('svg')).toHaveClass('size-(--icon-chip)');
   }
-  expect(container.querySelector('[data-paste] [data-slot="inline-button"]')?.textContent).toContain('Pasted #2');
+  expect(container.querySelector('[data-paste] [data-slot="inline-button"]')?.textContent).toContain('Pasted');
   rerender(<UserMessage>/goal check this</UserMessage>);
   const message = container.querySelector('[data-search-text]')!;
   expect(message.textContent).toBe('GOAL check this');
@@ -71,7 +71,7 @@ it('renders a sent message as an answer, with its chips in place', () => {
 });
 
 it('shows files inline beside a command and a folded paste', () => {
-  const { container } = render(<UserMessage>{'/goal check [Attached File: src/main.ts] and [Attached File: docs/my file.md]\n````vis-paste\n[Pasted #2: 1 line, 4B]\ntest\n````\n now'}</UserMessage>);
+  const { container } = render(<UserMessage>{'/goal check [Attached File: src/main.ts] and [Attached File: docs/my file.md]\n````vis-paste\n[Pasted:bbbbbbbbbbbb: 1 line, 4B]\ntest\n````\n now'}</UserMessage>);
   expect(container.querySelector('[data-command]')).not.toBeNull();
   expect(Array.from(container.querySelectorAll('[data-file-reference]'), node => node.textContent)).toEqual(['main.ts', 'my file.md']);
   expect(container.querySelector('[data-file-reference]')).toHaveClass('h-4', 'border-transparent', 'align-top');
@@ -180,7 +180,7 @@ describe('a queued message delivered into the turn', () => {
     const [band] = bands(container);
     expect(band?.textContent).toContain('Compare with this [paste 3 lines]');
     expect(band?.textContent).not.toContain('raw paste');
-    expect(band?.textContent).toContain('Image #1');
+    expect(band?.textContent).toContain('Image');
     expect(band?.querySelector('[data-image] [data-slot="inline-button"]')).not.toHaveClass('mx-(--layout-hairline)');
     expect(band?.querySelector('[data-image] [data-slot="inline-button"]')).toHaveClass('h-4', 'border-transparent', 'align-top');
   });
@@ -197,7 +197,7 @@ describe('a queued message delivered into the turn', () => {
               {
                 queued_turn_id: 'q1',
                 request: `${paste}\n PIN THE SDK!`,
-                display_request: ['', '````vis-paste', '[Pasted #1: 1 line, 40B]', paste, '````', ' PIN THE SDK!'].join('\n'),
+                display_request: ['', '````vis-paste', '[Pasted:aaaaaaaaaaaa: 1 line, 40B]', paste, '````', ' PIN THE SDK!'].join('\n'),
               },
             ],
           },
@@ -211,7 +211,7 @@ describe('a queued message delivered into the turn', () => {
     expect(band?.textContent).not.toContain('vis-paste');
     expect(band?.querySelector('details')).toBeNull();
     const chip = band?.querySelector('[data-paste] [data-slot="inline-button"]');
-    expect(chip?.textContent).toBe('Pasted #1');
+    expect(chip?.textContent).toBe('Pasted');
     expect(chip?.querySelector('button')?.getAttribute('aria-expanded')).toBe('false');
     expect(band?.querySelector('[data-paste] code')?.textContent).toBe(paste);
     expect(band?.textContent).toContain('PIN THE SDK!');
@@ -229,7 +229,7 @@ describe('a queued message delivered into the turn', () => {
               {
                 queued_turn_id: 'q1',
                 request: `See ${paste} then fix it`,
-                display_request: ['See ', '````vis-paste', '[Pasted #1: 2 lines, 36B]', paste, '````', ' then fix it'].join('\n'),
+                display_request: ['See ', '````vis-paste', '[Pasted:aaaaaaaaaaaa: 2 lines, 36B]', paste, '````', ' then fix it'].join('\n'),
               },
             ],
           },
@@ -240,13 +240,13 @@ describe('a queued message delivered into the turn', () => {
 
     const chip = bands(container)[0]?.querySelector('[data-paste]') as HTMLElement;
     // The chip and the words around it share one line: no row element around the chip.
-    expect(chip.parentElement?.textContent).toContain('See Pasted #1');
+    expect(chip.parentElement?.textContent).toContain('See Pasted');
     expect(chip.parentElement?.querySelectorAll('p')).toHaveLength(0);
     fireEvent.click(chip.querySelector('[data-slot="inline-button"]') as HTMLElement);
     const panel = document.body.querySelector('[data-slot="popover-content"]') as HTMLElement;
-    expect(panel.getAttribute('aria-label')).toBe('Pasted #1');
+    expect(panel.getAttribute('aria-label')).toBe('Pasted');
     // No header and no copy: the chip names the paste, and close is the one control.
-    expect(panel.textContent).not.toContain('Pasted #1');
+    expect(panel.textContent).not.toContain('Pasted');
     expect(panel.querySelector('[data-slot="copy-button"]')).toBeNull();
     expect(panel.querySelector('[data-slot="close-button"]')).toHaveClass('right-(--layout-gutter)', 'top-(--layout-gutter)');
     const lines = Array.from(panel.querySelectorAll('[data-paste-body] > :not(:has([data-slot]))'), (line) => line.textContent);
@@ -256,7 +256,7 @@ describe('a queued message delivered into the turn', () => {
     expect(document.body.querySelector('[data-slot="popover-content"]')).toBeNull();
   });
 
-  // User report: copying a sent message copied `[Pasted #1: ...]`, not the pasted text.
+  // User report: copying a sent message copied `[Pasted:aaaaaaaaaaaa: ...]`, not the pasted text.
   it('copies the pasted text in place of the chip', () => {
     const paste = 'The run_tests interpreter lacks the SDK.\nSecond line.';
     const { container } = render(
@@ -268,7 +268,7 @@ describe('a queued message delivered into the turn', () => {
               {
                 queued_turn_id: 'q1',
                 request: `Look:${paste} PIN THE SDK!`,
-                display_request: ['Look:', '````vis-paste', '[Pasted #1: 2 lines, 53B]', paste, '````', ' PIN THE SDK!'].join('\n'),
+                display_request: ['Look:', '````vis-paste', '[Pasted:aaaaaaaaaaaa: 2 lines, 53B]', paste, '````', ' PIN THE SDK!'].join('\n'),
               },
             ],
           },
@@ -301,7 +301,7 @@ describe('a queued message delivered into the turn', () => {
               {
                 queued_turn_id: 'q1',
                 request: paste,
-                display_request: ['````vis-paste', '[Pasted #1: 2 lines, 22B]', paste, '````'].join('\n'),
+                display_request: ['````vis-paste', '[Pasted:aaaaaaaaaaaa: 2 lines, 22B]', paste, '````'].join('\n'),
               },
             ],
           },
@@ -314,7 +314,7 @@ describe('a queued message delivered into the turn', () => {
     const label = Array.from(chip.childNodes).find((node) => node.nodeType === Node.TEXT_NODE)!;
     const range = document.createRange();
     range.setStart(label, 1);
-    range.setEnd(label, 8);
+    range.setEnd(label, label.textContent!.length - 1);
     window.getSelection()?.removeAllRanges();
     window.getSelection()?.addRange(range);
     const setData = vi.fn();
@@ -352,7 +352,7 @@ describe('a queued message delivered into the turn', () => {
         await vi.advanceTimersByTimeAsync(ms);
       });
 
-    // User report: the band showed `[IMAGE #1]` as text, then the chip once the bytes came.
+    // User report: the band showed `[IMAGE:aaaaaaaaaaaa]` as text, then the chip once the bytes came.
     it('draws the marker as its chip before the bytes come', async () => {
       const fetchTurnAttachments = vi.fn(() => new Promise<never>(() => {}));
       const client = { fetchTurnAttachments } as unknown as GatewayClient;
@@ -362,17 +362,17 @@ describe('a queued message delivered into the turn', () => {
           user_input: [
             {
               queued_turn_id: 'q-2',
-              request: '[IMAGE #1] look',
-              attachment_previews: [attachmentPreview({ filename: 'shot.png', media_type: 'image/png', reference: '[IMAGE #1]' })],
+              request: '[IMAGE:aaaaaaaaaaaa] look',
+              attachment_previews: [attachmentPreview({ filename: 'shot.png', media_type: 'image/png', reference: '[IMAGE:aaaaaaaaaaaa]' })],
             },
           ],
         },
       ];
       const { container } = render(<StepTrace steps={storySteps(marked)} client={client} sid="s-1" whole />);
       const [band] = bands(container);
-      expect(band?.textContent).not.toContain('[IMAGE #1]');
+      expect(band?.textContent).not.toContain('[IMAGE:aaaaaaaaaaaa]');
       expect(band?.querySelectorAll('[data-image]')).toHaveLength(1);
-      expect(band?.querySelector('[data-image]')?.textContent).toBe('Image #1');
+      expect(band?.querySelector('[data-image]')?.textContent).toBe('Image');
     });
 
     it('paints the stored pictures and asks again while the step stores them', async () => {
@@ -383,7 +383,7 @@ describe('a queued message delivered into the turn', () => {
 
       await settle(0);
       const [band] = bands(container);
-      expect(band?.querySelector('[data-image]')?.textContent).toBe('Image #1');
+      expect(band?.querySelector('[data-image]')?.textContent).toBe('Image');
       expect(band?.querySelector('img')).toBeNull();
 
       await settle(1000);
@@ -412,7 +412,7 @@ describe('a queued message delivered into the turn', () => {
 
       await settle(10_000);
       expect(fetchTurnAttachments).toHaveBeenCalledTimes(4);
-      expect(bands(container)[0]?.querySelector('[data-image]')?.textContent).toBe('Image #1');
+      expect(bands(container)[0]?.querySelector('[data-image]')?.textContent).toBe('Image');
     });
   });
 });

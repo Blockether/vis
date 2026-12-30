@@ -136,7 +136,7 @@ describe('GatewayClient queue order', () => {
     const token = '718fa661-3998-47e8-90fc-963af70b470b';
     const held = await client.editQueuedTurn('sid', 'tid', token, 'hold');
     expect(held).toMatchObject({ turnId: 'tid', request: 'current' });
-    const image = { filename: 'edit.png', media_type: 'image/png', base64: 'data:image/png;base64,YWJj', reference: '[IMAGE #1]' };
+    const image = { filename: 'edit.png', media_type: 'image/png', base64: 'data:image/png;base64,YWJj', reference: '[IMAGE:aaaaaaaaaaaa]' };
     await client.editQueuedTurn('sid', 'tid', token, 'save', {
       request: 'new', displayRequest: 'display', attachments: [image],
     });
@@ -148,7 +148,7 @@ describe('GatewayClient queue order', () => {
     expect(patches.map(({ body }) => body)).toEqual([
       { edit_action: 'hold', edit_token: token },
       { edit_action: 'save', edit_token: token, request: 'new', display_request: 'display',
-        attachments: [{ filename: 'edit.png', media_type: 'image/png', size: 3, upload_id: 'image', reference: '[IMAGE #1]' }] },
+        attachments: [{ filename: 'edit.png', media_type: 'image/png', size: 3, upload_id: 'image', reference: '[IMAGE:aaaaaaaaaaaa]' }] },
       { edit_action: 'hold', edit_token: token },
       { edit_action: 'cancel', edit_token: token },
     ]);
@@ -1625,7 +1625,7 @@ describe('GatewayClient turn cancellation', () => {
           filename: 'tiny.png',
           media_type: 'image/png',
           base64: 'data:image/png;base64,YWJj',
-          reference: '[IMAGE #7]',
+          reference: '[IMAGE:gggggggggggg]',
         },
       ],
     });
@@ -1642,7 +1642,7 @@ describe('GatewayClient turn cancellation', () => {
         filename: 'tiny.png',
         media_type: 'image/png',
         size: 3,
-        reference: '[IMAGE #7]',
+        reference: '[IMAGE:gggggggggggg]',
       },
     ]);
     expect(JSON.stringify(submitBody)).not.toContain('YWJj');

@@ -37,7 +37,6 @@ export function useDraft({
     ...peekDraftMessage(draftMessageId).attachments,
   ]);
   const attachmentsRef = useRef(attachments);
-  const imageCounterRef = useRef(peekDraftMessage(draftMessageId).imageCounter ?? 0);
   // This snapshot drives suggestions, not the native editor. Typing updates it
   // at transition priority so the screen cannot block the next keyboard event.
   const predictionTurn = useRef<string | null>(null);
@@ -73,7 +72,6 @@ export function useDraft({
       if (detached !== attachmentsRef.current) {
         attachmentsRef.current = detached;
         setAttachmentsSnapshot(detached);
-        if (!detached.some((attachment) => attachment.reference)) imageCounterRef.current = 0;
       }
       setPromptSnapshot(next);
     },
@@ -133,7 +131,7 @@ export function useDraft({
 
   return {
     voiceMailboxId, safeBottomStyle, composerRef, attachments, setAttachmentsSnapshot, attachmentsRef,
-    imageCounterRef, predictionTurn, suggestion, prediction, setPrediction, prompt, setPromptSnapshot,
+    predictionTurn, suggestion, prediction, setPrediction, prompt, setPromptSnapshot,
     provisional, confirmedText, dismissPrediction, setPrompt, setReadyDraft, draftMessageReady,
     draftMessageReadyRef, paintPreview,
   };
@@ -142,7 +140,7 @@ export function useDraft({
 export function useDraftAttachments({
   route: { client, subscriptions, sid },
   conversation: { draftMessageId, isArchived },
-  draft: { composerRef, setAttachmentsSnapshot, attachmentsRef, imageCounterRef, setPrompt },
+  draft: { composerRef, setAttachmentsSnapshot, attachmentsRef, setPrompt },
   readStatus: { isActive },
 }: Pick<SessionParts, 'route' | 'conversation' | 'draft' | 'readStatus'>) {
   const intakeGenerationRef = useRef(0);
@@ -181,9 +179,7 @@ export function useDraftAttachments({
         text,
         editor?.selectionStart ?? text.length,
         accepted,
-        imageCounterRef.current,
       );
-      imageCounterRef.current = staged.counter;
       setAttachments([...held, ...staged.attachments]);
       setPrompt(staged.text);
       editor?.setSelectionRange(staged.caret, staged.caret);
@@ -196,12 +192,12 @@ export function useDraftAttachments({
     },
     [
   client, isActive, isArchived, setAttachments, setPrompt, sid, subscriptions, composerRef,
-  attachmentsRef, imageCounterRef,
+  attachmentsRef,
 ],
   );
   // Native hides two distinct acts behind one composer control, so the plus has
   // to ask which one: the OS gallery sheet never opens a shutter.
-  const [pastes, setPastes] = useState<Map<number, ComposerPaste>>(
+  const [pastes, setPastes] = useState<Map<string, ComposerPaste>>(
     () => new Map(peekDraftMessage(draftMessageId).pastes.map((paste) => [paste.id, paste])),
   );
   // A paste chip is a HANDLE on its payload, not a tombstone: tapping it opens the
@@ -216,11 +212,10 @@ export function useDraftAttachments({
   // A drag carrying files is over the composer: the box has to say so, or the
   // reader is guessing where to let go with a file already in hand.
   const [dropActive, setDropActive] = useState(false);
-  const pasteCounterRef = useRef(peekDraftMessage(draftMessageId).counter);
 
   return {
     intakeGenerationRef, setAttachments, stageAttachments, pastes, setPastes, editingPaste,
-    setEditingPaste, notice, setComposerNotice, composerNotice, dropActive, setDropActive, pasteCounterRef,
+    setEditingPaste, notice, setComposerNotice, composerNotice, dropActive, setDropActive,
   };
 }
 
@@ -228,11 +223,11 @@ export function useDraftStorage({
   route: { sid },
   conversation: { draftMessageId },
   draft: {
-    composerRef, attachments, attachmentsRef, imageCounterRef, prompt, confirmedText, setPrompt,
+    composerRef, attachments, attachmentsRef, prompt, confirmedText, setPrompt,
     setReadyDraft, draftMessageReady, draftMessageReadyRef,
   },
   sessionNotices: { setError },
-  draftAttachments: { setAttachments, stageAttachments, pastes, setPastes, pasteCounterRef },
+  draftAttachments: { setAttachments, stageAttachments, pastes, setPastes },
   queuedDrafts: { restoreComposerImages },
 }: Pick<SessionParts,
   'route' | 'conversation' | 'draft' | 'sessionNotices' | 'draftAttachments' | 'queuedDrafts'
@@ -272,8 +267,6 @@ export function useDraftStorage({
             text,
             pastes: held,
             attachments: attachmentsRef.current,
-            imageCounter: imageCounterRef.current,
-            counter: pasteCounterRef.current,
             attempt: sent.attempt,
           });
         },
@@ -290,8 +283,6 @@ export function useDraftStorage({
           ...message.attachments.filter((file) =>
             !current.length || (file.origin && !current.some(({ id }) => id === file.id))),
         ]);
-        pasteCounterRef.current = Math.max(pasteCounterRef.current, message.counter);
-        imageCounterRef.current = Math.max(imageCounterRef.current, message.imageCounter ?? 0);
       }
       draftMessageReadyRef.current = draftMessageId;
       setReadyDraft(draftMessageId);
@@ -305,7 +296,7 @@ export function useDraftStorage({
     };
   }, [
     draftMessageId, setAttachments, setPrompt, draftMessageReadyRef, setError, setPastes,
-    pasteCounterRef, imageCounterRef, setReadyDraft, attachmentsRef, restoreComposerImages,
+    setReadyDraft, attachmentsRef, restoreComposerImages,
   ]);
 
   // Keep the memory draft current before yielding to React. Disk writes remain
@@ -317,11 +308,9 @@ export function useDraftStorage({
         text,
         pastes: pastes.values(),
         attachments: attachmentsRef.current,
-        imageCounter: imageCounterRef.current,
-        counter: pasteCounterRef.current,
       });
     },
-    [draftMessageId, pastes, draftMessageReadyRef, attachmentsRef, imageCounterRef, pasteCounterRef],
+    [draftMessageId, pastes, draftMessageReadyRef, attachmentsRef],
   );
 
   // Hydration, application edits and payload changes also update the draft. Read

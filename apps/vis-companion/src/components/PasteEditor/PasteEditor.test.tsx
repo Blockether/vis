@@ -13,7 +13,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const paste = {id: 1, content: 'one two', token: '[Pasted #1: 1 line, 7B]'};
+const paste = {id: 'aaaaaaaaaaaa', content: 'one two', token: '[Pasted:aaaaaaaaaaaa: 1 line, 7B]'};
 
 it('takes the platform back action before the conversation', () => {
   const close = vi.fn();

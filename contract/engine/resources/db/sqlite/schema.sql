@@ -1076,7 +1076,7 @@ CREATE TABLE session_attachment (
   audience                  TEXT NOT NULL DEFAULT 'both'
                             CHECK (audience IN ('both', 'user', 'model')),
 
-  -- Stable composer token, such as [IMAGE #3], independent of filename and row order.
+  -- Stable composer token independent of filename and row order.
   -- NULL for attachments without a composer reference.
   reference                 TEXT,
 

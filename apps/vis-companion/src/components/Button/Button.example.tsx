@@ -12,7 +12,7 @@ const buttonSamples = [
   { variant: 'cancel', label: 'Cancel', left: 'UndoIcon', right: 'CloseIcon' },
   { variant: 'ghost', label: 'Skip', left: 'ArrowOutIcon', right: 'ChevronIcon' },
   { variant: 'danger', label: 'Delete', left: 'TrashIcon', right: 'TrashIcon' },
-  { variant: 'info', label: 'Image #1', left: 'ImageIcon', right: 'CloseIcon' },
+  { variant: 'info', label: 'Image', left: 'ImageIcon', right: 'CloseIcon' },
 ] as const;
 
 function ButtonRow(sample: typeof buttonSamples[number]) {

@@ -119,6 +119,12 @@ async function check(page) {
   assert.deepEqual(await page.locator('[data-group="Foundations"] [data-example]').evaluateAll(nodes =>
     nodes.map(node => node.id)), ['palette', 'typography', 'spacing', 'layout', 'icon-sizes', 'variables']);
   assert.equal(await page.locator('nav a[href="#layout"]').count(), 1);
+  const directory = page.locator('#variables');
+  const toggleDirectory = directory.getByRole('button', { name: 'All variables' });
+  assert.equal(await toggleDirectory.getAttribute('aria-expanded'), 'false');
+  await toggleDirectory.click();
+  assert.ok(await directory.getByLabel('Filter variables').isVisible());
+  assert.ok(await directory.locator('[data-variable]').count() > 0);
   const icons = page.locator('#icon-sizes');
   const iconRoles = ['--icon-action', '--icon-row', '--icon-mark'];
   assert.equal(await icons.getAttribute('data-roles'), iconRoles.join(' '));
@@ -154,7 +160,7 @@ async function check(page) {
     [fine ? 28 : 32]);
   assert.deepEqual(await page.locator('#button [data-sample] > *').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
     Array(6).fill(fine ? 28 : 32));
-  await page.locator('#button').getByRole('button', { name: 'Image #1' }).click();
+  await page.locator('#button').getByRole('button', { name: 'Image', exact: true }).click();
   await page.locator('#button').getByRole('button', { name: 'Remove image' }).click();
   await page.locator('#button').getByRole('button', { name: 'Restore' }).click();
   for (const id of ['button', 'input', 'search-input', 'select']) {
@@ -195,6 +201,8 @@ async function check(page) {
     sizes.map(size => '--space-' + size.toLowerCase()));
   await spacingVariables.click();
   assert.equal(await page.locator('#variables [data-variable^="--vis-"]').count(), 0);
+  await toggleDirectory.click();
+  assert.ok(await directory.getByLabel('Filter variables').isHidden());
   assert.deepEqual(await spacing.locator('[data-preview] code').allTextContents(),
     sizes.map(size => '--space-' + size.toLowerCase()));
   assert(await page.locator('nav h2').evaluateAll(nodes =>

@@ -239,7 +239,7 @@ fn messages_survive_a_fork_and_a_snapshot() {
         .turn_create(&NewTurn {
             session_id: sid.clone(),
             user_request: Some("firstplum pasted text".into()),
-            display_request: Some("firstplum [Pasted #1]".into()),
+            display_request: Some("firstplum [Pasted]".into()),
             ..Default::default()
         })
         .unwrap();
@@ -253,7 +253,7 @@ fn messages_survive_a_fork_and_a_snapshot() {
     .unwrap();
     let source = messages(&db, &sid);
     assert_eq!(source[0].0.as_deref(), Some("firstplum pasted text"));
-    assert_eq!(source[0].1.as_deref(), Some("firstplum [Pasted #1]"));
+    assert_eq!(source[0].1.as_deref(), Some("firstplum [Pasted]"));
     assert_eq!(source[0].2, ["sentpear", "sentfig"]);
 
     let fork = db

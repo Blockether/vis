@@ -45,7 +45,7 @@ export function useSessionSubmission({
     session, setSession, draftMessageId, setRefusedDraft, isArchived, setUnarchiving, setUnarchiveError,
     archiveRevisionRef,
   },
-  draft: { composerRef, attachmentsRef, imageCounterRef, prompt, setPrompt },
+  draft: { composerRef, attachmentsRef, prompt, setPrompt },
   sessionNotices: { setError },
   turnState: { running, setRunning, runningTurn, setRunningTurn, turnsRef },
   turnQueue: { queued, setQueued, queueDeltasRef, setSendingQueued, sendingQueuedCountRef, noteQueueDelta },
@@ -328,7 +328,6 @@ export function useSessionSubmission({
           setRunningTurn(started);
         }
         if (composerRef.current?.value === '' && !attachmentsRef.current.length) {
-          imageCounterRef.current = 0;
           recordComposerDraft('');
         }
       };
@@ -400,7 +399,6 @@ export function useSessionSubmission({
           setRunning(!ended);
         }
         if (composerRef.current?.value === '' && !attachmentsRef.current.length) {
-          imageCounterRef.current = 0;
           recordComposerDraft('');
         }
       })

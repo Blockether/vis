@@ -11,29 +11,29 @@ import {
 } from './transcript-outline';
 
 /** A paste as the composer sends it: a fence with its summary, then its content. */
-const pasted = (id: number, content: string) =>
-  ['````vis-paste', pasteSummary(id, content), content, '````'].join('\n');
+const pasted = (content: string) =>
+  ['````vis-paste', pasteSummary('aaaaaaaaaaaa', content), content, '````'].join('\n');
 
 describe('promptLabel', () => {
   it('cuts the image tokens of the composer out of the words', () => {
-    expect(promptLabel('[IMAGE #1] cut this token')).toBe('cut this token');
-    expect(promptLabel('look [IMAGE #2] at [Image #3] this')).toBe('look at this');
+    expect(promptLabel('[IMAGE:aaaaaaaaaaaa] cut this token')).toBe('cut this token');
+    expect(promptLabel('look [IMAGE:bbbbbbbbbbbb] at [IMAGE:cccccccccccc] this')).toBe('look at this');
   });
 
   it('drops image captions and image paths', () => {
-    const image = '````vis-image\n[Image #1: shot.png]\n/tmp/vis/shot.png\n````\nfix this';
+    const image = '````vis-image\n[Image: shot.png]\n/tmp/vis/shot.png\n````\nfix this';
     expect(promptLabel(image)).toBe('fix this');
     expect(promptLabel('compare /tmp/shots/a.png with this')).toBe('compare with this');
   });
 
   it('reads a short paste as its words and a long paste as its summary', () => {
-    expect(promptLabel(`see this\n${pasted(1, 'a\nb\nc')}\nand fix it`)).toBe('see this a b c and fix it');
+    expect(promptLabel(`see this\n${pasted('a\nb\nc')}\nand fix it`)).toBe('see this a b c and fix it');
     const log = Array.from({ length: 60 }, (_, line) => `line ${line} of the log`).join('\n');
-    expect(promptLabel(`${pasted(1, log)}\nwhy does this fail?`)).toBe(`${pasteSummary(1, log)} why does this fail?`);
+    expect(promptLabel(`${pasted(log)}\nwhy does this fail?`)).toBe(`${pasteSummary('aaaaaaaaaaaa', log).replace(':aaaaaaaaaaaa', '')} why does this fail?`);
   });
 
   it('names a prompt without words by what it holds', () => {
-    expect(promptLabel('[IMAGE #1]')).toBe('Attachments only');
+    expect(promptLabel('[IMAGE:aaaaaaaaaaaa]')).toBe('Attachments only');
     expect(promptLabel('', 2)).toBe('Attachments only');
     expect(promptLabel('')).toBe('Empty message');
   });
@@ -80,7 +80,7 @@ describe('outlineEntry', () => {
     expect(
       outlineEntry({
         turn_id: 't1',
-        request: '[IMAGE #1] why?',
+        request: '[IMAGE:aaaaaaaaaaaa] why?',
         attachments: [{}],
         status: 'done',
         content: [

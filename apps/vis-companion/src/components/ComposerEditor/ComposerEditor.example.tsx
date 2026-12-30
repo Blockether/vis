@@ -11,8 +11,8 @@ const picture = 'data:image/svg+xml,' + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="teal"/></svg>',
 );
 const staged: ComposerMark[] = [
-  { kind: 'image', token: '[IMAGE #1]', name: 'header.png', id: 'header', src: picture },
-  { kind: 'paste', token: '[Pasted #1]', name: 'pasted block 1', id: 1 },
+  { kind: 'image', token: '[IMAGE:aaaaaaaaaaaa]', name: 'header.png', id: 'header', src: picture },
+  { kind: 'paste', token: '[Pasted:aaaaaaaaaaaa]', name: 'pasted block', id: 'aaaaaaaaaaaa' },
 ];
 const catalog = [{ name: '/review', doc: 'Review the changes of this branch.' }];
 const markdown = 'Fix the **sticky header** first, then run `npm run typecheck`.\n- keep the _spacing_\n- check the phone';
@@ -36,7 +36,7 @@ function Draft({ label, text, disabled = false }: { label: string; text: string;
           commands={{
             openPaste: (id) => setNote(`Pasted text ${id} opens in its editor.`),
             editAttachment: () => setNote('The picture has an edit.'),
-            removePaste: () => remove('[Pasted #1]'), removeAttachment: () => remove('[IMAGE #1]'),
+            removePaste: () => remove('[Pasted:aaaaaaaaaaaa]'), removeAttachment: () => remove('[IMAGE:aaaaaaaaaaaa]'),
           }}
           onEdit={() => setNote('')} />
       </div>
@@ -51,7 +51,7 @@ export default function ComposerEditorExample() {
       <Example component="ComposerEditor" summary="The message field. Markdown shows its look while you type.">
         <Draft label="empty" text="" />
         <Draft label="markdown" text={markdown} />
-        <Draft label="chips" text="/review Compare [IMAGE #1] with [Pasted #1] and tell me what changed." />
+        <Draft label="chips" text="/review Compare [IMAGE:aaaaaaaaaaaa] with [Pasted:aaaaaaaaaaaa] and tell me what changed." />
         <Draft label="disabled" text="This message is on its way." disabled />
       </Example>
     </SlashCatalog>

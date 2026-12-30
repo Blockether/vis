@@ -19,8 +19,8 @@ describe('inline file', () => {
 
   it('uses the conversation chip and opens the supplied picture', () => {
     const container = show('plot.png', 'image/png', 'image');
-    expect(container.querySelector('[data-image]')?.textContent).toBe('Image #1');
-    fireEvent.click(screen.getByText('Image #1'));
+    expect(container.querySelector('[data-image]')?.textContent).toBe('Image');
+    fireEvent.click(screen.getByText('Image'));
     expect(screen.getByAltText('plot.png').getAttribute('src')).toBe('data:image/png;base64,aW1hZ2U=');
   });
 

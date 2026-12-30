@@ -1,3 +1,4 @@
+import { imageMarker } from '@/lib/chip-reference';
 import { TimeLabel } from '@/components/TimeLabel/TimeLabel';
 import { PhaseMeta } from '@/components/PhaseMeta/PhaseMeta';
 import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
@@ -2332,8 +2333,8 @@ function DeliveredMessage({
       <UserMessageParts
         parts={parseUserMessage(deliveredText(message))}
         pictures={pictures}
-        after={keyed(chips, (preview) => preview.filename).map(({ item: preview, key }, index) => (
-          <ImageChip key={key} label={`Image #${pictures.length + index + 1}`} src={null} alt={preview.filename} cue={<p className="type-trace-caption text-dialog-hint">The picture is still on its way.</p>} />
+        after={keyed(chips, (preview) => preview.filename).map(({ item: preview, key }) => (
+          <ImageChip key={key} label="Image" src={null} alt={preview.filename} cue={<p className="type-trace-caption text-dialog-hint">The picture is still on its way.</p>} />
         ))}
       />
     </div>
@@ -5091,7 +5092,7 @@ function UserMessageParts({
   isPlain?: boolean;
 }) {
 
-  // A composer marker such as `[IMAGE #1]` becomes the chip of the picture it names, in place.
+  // A composer marker such as `[IMAGE:abcdefghijkl]` becomes the chip of the picture it names, in place.
   const marked = pictures.length ? markedPictures(parts, pictures) : null;
   const shown = marked?.parts ?? parts;
   const catalog = useContext(SlashCatalog);
@@ -5106,8 +5107,7 @@ function UserMessageParts({
   markers.forEach((part, ordinal) => {
     if (unclaimed[ordinal]) attachmentByPart.set(part.key, unclaimed[ordinal]);
   });
-  const imageCount = markers.length + (marked?.claimed.size ?? 0);
-  // A picture with no `[Image #N]` in the text still becomes a chip, after the words.
+  // A picture with no image marker in the text still becomes a chip, after the words.
   const rest = unclaimed.slice(markers.length);
   const extra = rest.length ? unmarkedPictures(rest) : NO_UNMARKED_PICTURES;
 
@@ -5130,8 +5130,8 @@ function UserMessageParts({
     }
   });
   const last = [
-    ...extra.map(({ attachment, key, ordinal }) => (
-      <StoredImageChip key={key} summary={`Image #${imageCount + ordinal}`} attachment={attachment} stored={stored} sid={sid} turnId={turnId} />
+    ...extra.map(({ attachment, key }) => (
+      <StoredImageChip key={key} summary="Image" attachment={attachment} stored={stored} sid={sid} turnId={turnId} />
     )),
     ...after,
   ];
@@ -5157,8 +5157,6 @@ function UserMessageParts({
   );
 }
 
-/** A composer image marker, as the composer writes it: `[IMAGE #1]`. */
-const COMPOSER_IMAGE = /\[IMAGE #(\d+)\]/g;
 
 /**
  * The composer markers of a user message that name a sent picture, cut out of its text as
@@ -5175,15 +5173,17 @@ function markedPictures(parts: UserMessagePart[], pictures: HeldAttachment[]) {
     const split: UserMessagePart[] = [];
     let offset = 0;
     let index = 0;
-    for (const match of part.text.matchAll(COMPOSER_IMAGE)) {
-      const picture = byReference.get(match[0]) ?? byMarker.get(match[0]) ?? loose.shift();
+    // A stored reference identifies its picture. Only composer keys can claim unbound bytes.
+    for (const match of part.text.matchAll(/\[IMAGE[^[\]\r\n]*\]/g)) {
+      const picture = byReference.get(match[0]) ?? byMarker.get(match[0])
+        ?? (loose.length && match[0].search(imageMarker) === 0 ? loose.shift() : undefined);
       if (!picture) continue;
       byMarker.set(match[0], picture);
       const start = match.index ?? 0;
       if (start > offset)
         split.push({ type: 'text', text: part.text.slice(offset, start), key: `${part.key}-m${index++}` });
       const key = `${part.key}-m${index++}`;
-      split.push({ type: 'image', summary: `Image #${match[1]}`, key });
+      split.push({ type: 'image', summary: 'Image', key });
       byKey.set(key, picture);
       claimed.add(picture);
       offset = start + match[0].length;
@@ -5199,13 +5199,13 @@ function markedPictures(parts: UserMessagePart[], pictures: HeldAttachment[]) {
 /** A picture of a turn that is not stored yet has no ID. Count copies of each descriptor, not positions in the list. */
 function unmarkedPictures(pictures: HeldAttachment[]) {
   const copies = new Map<string, number>();
-  return pictures.map((attachment, index) => {
+  return pictures.map((attachment) => {
     const descriptor = attachment.id ? `id:${attachment.id}` : JSON.stringify([
       attachment.reference, attachment.filename, attachment.media_type, attachment.size,
     ]);
     const copy = copies.get(descriptor) ?? 0;
     copies.set(descriptor, copy + 1);
-    return { attachment, key: `${descriptor}:${copy}`, ordinal: index + 1 };
+    return { attachment, key: `${descriptor}:${copy}` };
   });
 }
 
@@ -5488,13 +5488,12 @@ function StoredImageChip({
   sid?: string;
   turnId?: string;
 }) {
-  const number = /^\[?Image #(\d+)/i.exec(summary)?.[1];
   const src = attachment
     ? stored?.asset(attachment)?.url ?? (hasAttachmentBytes(attachment) ? attachmentSrc(attachment) : null)
     : null;
   return (
     <ImageChip
-      label={number ? `Image #${number}` : 'Image'}
+      label="Image"
       src={src}
       alt={attachment?.filename || summary}
       overlayId={attachment?.id && sid && turnId ? `${sid}/${turnId}/${attachment.id}` : undefined}

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { CloseIcon, SearchIcon, SidebarIcon } from '@/components/Icons/Icons';
+import { ChevronIcon, CloseIcon, SearchIcon, SidebarIcon } from '@/components/Icons/Icons';
 import { iconSize } from '@/lib/ui/classes';
-import { Button } from '@/components/Button/Button';
+import { Button, ButtonBase } from '@/components/Button/Button';
 import { SearchInput } from '@/components/SearchInput/SearchInput';
 import { Section, Variables } from './Example';
 import { names, roles } from './tokens';
@@ -101,13 +101,25 @@ export function Foundations() {
 }
 
 function Directory() {
+  const [expanded, setExpanded] = useState(false);
   const [query, setQuery] = useState('');
   const matching = names.filter(name => name.includes(query.toLowerCase().trim()));
-  return <Section id="variables" title="All variables" summary="Copy a CSS reference. An initial value leaves the choice to the component.">
-    <div className="w-full">
-      <SearchInput placeholder="Filter variables" aria-label="Filter variables" value={query} onClear={() => setQuery('')} onChange={event => setQuery(event.target.value)} />
-      <p className="py-(--layout-sm) text-dialog-hint">{matching.length} of {names.length} variables</p>
-      <Variables names={matching} />
+  return <article id="variables" data-example="All variables" className="min-w-0 border-b border-edge py-(--layout-xxl)">
+    <h3 className="type-subhead emphasis-heading">
+      <ButtonBase type="button" aria-expanded={expanded} aria-controls="variable-list" onClick={() => setExpanded(!expanded)}
+        className="app-focus-ring flex min-h-(--height-lg) w-full items-center gap-(--layout-sm) hover:text-accent-ink">
+        <ChevronIcon open={expanded} className={iconSize.row} />All variables
+      </ButtonBase>
+    </h3>
+    <div id="variable-list" hidden={!expanded}>
+      <p className="mb-(--layout-lg) mt-(--layout-xs) text-dialog-hint">Copy a CSS reference. An initial value leaves the choice to the component.</p>
+      <div className="border border-edge bg-panel">
+        <SearchInput placeholder="Filter variables" aria-label="Filter variables" value={query} onClear={() => setQuery('')} onChange={event => setQuery(event.target.value)} />
+        <div className="px-(--layout-sm) pb-(--layout-sm)">
+          <p className="pb-(--layout-sm) text-dialog-hint">{matching.length} of {names.length} variables</p>
+          {expanded && <Variables names={matching} />}
+        </div>
+      </div>
     </div>
-  </Section>;
+  </article>;
 }

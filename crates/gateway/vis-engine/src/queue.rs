@@ -23,7 +23,7 @@ use vis_gateway_core::{
     turns::{Previews, QueueEdit, Submission},
 };
 
-mod preview;
+pub(crate) mod preview;
 pub use preview::{attachment_previews, format_bytes, request_previews};
 
 fn invalid(message: &'static str) -> ApiError {

@@ -101,14 +101,19 @@ fn inline_preview(row: &RequestFile) -> Option<AttachmentPreview> {
     Some(preview)
 }
 
-/// A composer image token: `[IMAGE #n]`, with `n` from 1.
+/// The opaque key binds an inline picture independently of its position.
+pub(crate) const IMAGE_PREFIX: &str = "[IMAGE:";
+
+pub(crate) fn after_image_reference(text: &str) -> Option<&str> {
+    let (key, tail) = text.strip_prefix(IMAGE_PREFIX)?.split_at_checked(12)?;
+    if !key.bytes().all(|b| b.is_ascii_lowercase()) {
+        return None;
+    }
+    tail.strip_prefix(']')
+}
+
 fn image_reference(text: &str) -> bool {
-    text.strip_prefix("[IMAGE #")
-        .and_then(|rest| rest.strip_suffix(']'))
-        .is_some_and(|n| {
-            n.bytes().next().is_some_and(|b| (b'1'..=b'9').contains(&b))
-                && n.bytes().all(|b| b.is_ascii_digit())
-        })
+    after_image_reference(text) == Some("")
 }
 
 /// A byte count with no separator: `441B`, `1.2KB`, `150KB`, `1.5MB`.
@@ -224,14 +229,14 @@ mod tests {
         let row = |value| serde_json::from_value(value).unwrap();
         let rows: [RequestFile; 5] = [
             row(
-                json!({"filename":"shot.png","media_type":"image/png","base64":"iVBORw0KGgo=","reference":"[IMAGE #1]"}),
+                json!({"filename":"shot.png","media_type":"image/png","base64":"iVBORw0KGgo=","reference":"[IMAGE:abcdefghijkl]"}),
             ),
             row(
-                json!({"filename":"shot.png","media_type":"image/png","base64":"AAAA","reference":"[IMAGE #2]"}),
+                json!({"filename":"shot.png","media_type":"image/png","base64":"AAAA","reference":"[IMAGE:mnopqrstuvwx]"}),
             ),
             row(json!({"filename":"shot.png","base64":"AAAA"})),
             row(
-                json!({"filename":"notes.txt","media_type":" ","base64":"AAAAAAA","reference":"[IMAGE #0]"}),
+                json!({"filename":"notes.txt","media_type":" ","base64":"AAAAAAA","reference":"[IMAGE:bad]"}),
             ),
             row(json!({"filename":" ","media_type":"image/png","base64":"AAAA"})),
         ];
@@ -254,8 +259,8 @@ mod tests {
                 vec![path("notes.txt"), path("shot.png"), path("cat.png")],
             ),
             [
-                shot(8, "[IMAGE #1]"),
-                shot(3, "[IMAGE #2]"),
+                shot(8, "[IMAGE:abcdefghijkl]"),
+                shot(3, "[IMAGE:mnopqrstuvwx]"),
                 AttachmentPreview::new("notes.txt".into(), "image".into(), 5, "5B".into()),
                 path("cat.png"),
             ]

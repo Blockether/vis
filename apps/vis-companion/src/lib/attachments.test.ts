@@ -404,12 +404,12 @@ describe('a gateway attachment back in the composer', () => {
       filename: 'shot.png',
       media_type: 'image/png',
       base64: 'iVBORw0KGgo=',
-      reference: '[IMAGE #1]',
+      reference: '[IMAGE:aaaaaaaaaaaa]',
     });
     expect(pending).toMatchObject({
       base64: 'data:image/png;base64,iVBORw0KGgo=',
       previewUrl: 'data:image/png;base64,iVBORw0KGgo=',
-      reference: '[IMAGE #1]',
+      reference: '[IMAGE:aaaaaaaaaaaa]',
       size: 8,
     });
   });

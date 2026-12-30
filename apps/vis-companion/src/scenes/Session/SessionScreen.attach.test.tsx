@@ -105,20 +105,20 @@ it('paints a cut start, reads the full request once and keeps it', async () => {
 
 it('paints image chips from the attached start before the attachment read finishes', async () => {
   const subscriptions = subscriptionHub();
-  const image = { filename: 'shot.png', media_type: 'image/png', reference: '[IMAGE #2]' };
+  const image = { filename: 'shot.png', media_type: 'image/png', reference: '[IMAGE:bbbbbbbbbbbb]' };
   let finish!: () => void;
   const fetchTurnAttachments = vi.fn(() => new Promise((resolve) => {
     finish = () => resolve([{ ...image, base64: 'iVBORw0KGgo=' }]);
   }));
   const view = renderSessionScreen({ subscriptions, client: { fetchTurnAttachments } });
   act(() => subscriptions.emit(attached('s1', { turn: attachedTurn('picture', [], {
-    request: 'Literal [IMAGE #1] then [IMAGE #2]', attachments: [image],
+    request: 'Literal [IMAGE:aaaaaaaaaaaa] then [IMAGE:bbbbbbbbbbbb]', attachments: [image],
   }) })));
   expect(fetchTurnAttachments).toHaveBeenCalled();
   const message = () => view.container.querySelector('[data-transcript-message]')?.textContent;
-  expect(message()).toContain('Literal [IMAGE #1] then Image #2');
+  expect(message()).toContain('Literal [IMAGE:aaaaaaaaaaaa] then Image');
   await act(async () => finish());
-  expect(screen.getByRole('button', { name: /Image #2/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: /Image/ })).toBeVisible();
 });
 
 it('reads every attachment that a cut start leaves out', async () => {
@@ -145,7 +145,7 @@ it('reads every attachment that a cut start leaves out', async () => {
   expect(await screen.findByText(second.filename)).toBeVisible();
   expect(screen.getByText(first.filename)).toBeVisible();
   // A picture the person sent is a chip in the line; it opens the picture in a panel.
-  fireEvent.click(screen.getByRole('button', { name: 'Image #1' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Image' }));
   expect(await screen.findByRole('img', { name: image.filename })).toHaveAttribute('src', `data:image/png;base64,${base64}`);
   expect(screen.getByText(clip.filename)).toBeVisible();
 });

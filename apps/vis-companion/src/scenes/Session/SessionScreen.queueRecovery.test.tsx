@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixedChipKeys } from '@/lib/chip-reference.fixture';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,6 +12,8 @@ import type { QueuedTurn, SseEvent } from '@/lib/types';
 import { clearDraftMessage, draftMessageKey } from '@/lib/draft-messages';
 import gatewaySchema from '../../../../../contract/schema/gateway.json';
 import { openQueue, showQueue } from '@/test-queue';
+
+fixedChipKeys();
 
 afterEach(() => {
   cleanup();
@@ -209,9 +212,9 @@ describe('a queued turn after a failed request', () => {
     act(() => events.emit({ type: 'turn.started', seq: 1, turn_id: 'live', request: 'Work' } as unknown as SseEvent));
     act(() => events.emit({
       ...row, type: 'turn.queued', seq: 2,
-      display_request: ['Check ', '````vis-paste', '[Pasted #1: 2 lines, 12B]', 'first', 'second', '````'].join('\n'),
+      display_request: ['Check ', '````vis-paste', '[Pasted:aaaaaaaaaaaa: 2 lines, 12B]', 'first', 'second', '````'].join('\n'),
     } as unknown as SseEvent));
-    const chip = { name: /^Pasted #1/ };
+    const chip = { name: /^Pasted/ };
     await showQueue();
     fireEvent.click(await screen.findByRole('button', chip));
     const lines = document.querySelectorAll('[data-paste-body] > :not(:has([data-slot]))');
@@ -516,17 +519,17 @@ describe('queue order', () => {
 
   it('applies a paste inside the held row, then saves it with a dropped image', async () => {
     const editQueuedTurn = vi.fn().mockResolvedValue(other);
-    const paste = createComposerPaste(1, 'first\nsecond');
+    const paste = createComposerPaste('first\nsecond');
     const text = `Intro ${paste.token} after`;
     const updated = {
       ...other, request: `Intro ${paste.content} after`,
-      preview: collapsePastePlaceholders(text, new Map([[1, paste]])),
+      preview: collapsePastePlaceholders(text, new Map([[paste.id, paste]])),
     };
     editQueuedTurn.mockResolvedValueOnce(updated);
     renderSessionScreen({ client: { cachedQueuedTurns: () => [other], editQueuedTurn } });
     await showQueue();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 1' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit pasted block 1' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit pasted block' }));
     const field = screen.getByLabelText('Paste text');
     expect(field).toHaveValue(paste.content);
     fireEvent.change(field, { target: { value: 'changed\ntext' } });
@@ -539,9 +542,9 @@ describe('queue order', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(editor).not.toBeInTheDocument());
     expect(editQueuedTurn.mock.calls[1][4]).toMatchObject({
-      request: 'Intro changed\ntext after [IMAGE #1]',
-      displayRequest: expect.stringContaining('````vis-paste\n[Pasted #1:'),
-      attachments: [expect.objectContaining({ filename: 'shot.png', reference: '[IMAGE #1]' })],
+      request: 'Intro changed\ntext after [IMAGE:bbbbbbbbbbbb]',
+      displayRequest: expect.stringContaining('````vis-paste\n[Pasted:aaaaaaaaaaaa:'),
+      attachments: [expect.objectContaining({ filename: 'shot.png', reference: '[IMAGE:bbbbbbbbbbbb]' })],
     });
     expect(screen.getByLabelText('Message Vis')).toHaveValue('');
   });

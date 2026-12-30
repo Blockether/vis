@@ -1065,7 +1065,7 @@ async fn m1_schema_answers_and_store_writes() {
             w.db.turn_create(&db::NewTurn {
                 session_id,
                 user_request: Some("Second request".into()),
-                display_request: Some("Second [Pasted #1]".into()),
+                display_request: Some("Second [Pasted]".into()),
                 ..Default::default()
             })
         })
@@ -1086,7 +1086,7 @@ async fn m1_schema_answers_and_store_writes() {
     let row = &newest_page["turns"][0];
     assert_eq!(row["turn_id"], newest);
     assert_eq!(row["request"], "Second request");
-    assert_eq!(row["display_request"], "Second [Pasted #1]");
+    assert_eq!(row["display_request"], "Second [Pasted]");
     assert!(row.get("user_request").is_none());
     assert_eq!(row["revisions"], json!([]));
     assert_eq!(row["steps"], json!([]));

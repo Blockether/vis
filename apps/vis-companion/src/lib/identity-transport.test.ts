@@ -280,7 +280,7 @@ it('sends a member attachment as an upload ID on the ordinary signed turn route'
     displayRequest: 'Look', idempotencyKey: 'key', model: 'm',
     extraBody: { custom: true }, turnFeatures: { voice_projection: true },
     comments: [{ view_id: 'view', node_id: 'node', thread_id: 'thread' }],
-    attachments: [{ filename: 'shot.png', media_type: 'image/png', base64: 'AAAA', reference: '[IMAGE #1]' }],
+    attachments: [{ filename: 'shot.png', media_type: 'image/png', base64: 'AAAA', reference: '[IMAGE:aaaaaaaaaaaa]' }],
   });
   const calls = gateway.mock.calls.map(([url, init]) => gatewayCall(new URL(url, location.origin), init));
   const upload = calls.find(({ route }) => route === 'uploadAttachment');

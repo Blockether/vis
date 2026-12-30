@@ -12,9 +12,9 @@ import type { ComposerMark } from '@/components/MarkChip/MarkChip';
 import { sessionRow } from '@/test-wire';
 
 const commands = { openPaste: () => {}, removePaste: () => {}, editAttachment: () => {}, removeAttachment: () => {} };
-const image: ComposerMark = { token: '[IMAGE #1]', name: 'image.png', kind: 'image', id: 'a', src: 'blob:image' };
+const image: ComposerMark = { token: '[IMAGE:aaaaaaaaaaaa]', name: 'image.png', kind: 'image', id: 'a', src: 'blob:image' };
 
-const chips: ComposerMark[] = [image, { kind: 'paste', token: '[Pasted #1]', id: 1, name: 'paste' }];
+const chips: ComposerMark[] = [image, { kind: 'paste', token: '[Pasted:aaaaaaaaaaaa]', id: 'aaaaaaaaaaaa', name: 'paste' }];
 
 function Composer({ marks = [image], onEdit = () => {} }: { marks?: ComposerMark[]; onEdit?: (editor: ComposerEditorElement) => void }) {
   const editor = useRef<ComposerEditorElement>(null);
@@ -54,7 +54,7 @@ describe('ComposerEditor', () => {
   it('treats a mouse drag from a chip as a selection, not a press', () => {
     const openPaste = vi.spyOn(commands, 'openPaste');
     try {
-      const { getByRole } = mount('See [Pasted #1] here', { marks: chips });
+      const { getByRole } = mount('See [Pasted:aaaaaaaaaaaa] here', { marks: chips });
       const chip = getByRole('button', { name: 'Edit paste' });
       fireEvent.mouseDown(chip, { button: 0, clientX: 10, clientY: 5 });
       fireEvent.mouseMove(window, { clientX: 60, clientY: 5 });
@@ -64,7 +64,7 @@ describe('ComposerEditor', () => {
       fireEvent.mouseDown(chip, { button: 0, clientX: 10, clientY: 5 });
       fireEvent.mouseUp(window);
       fireEvent.click(chip);
-      expect(openPaste).toHaveBeenCalledWith(1);
+      expect(openPaste).toHaveBeenCalledWith('aaaaaaaaaaaa');
     } finally {
       openPaste.mockRestore();
     }
@@ -199,15 +199,15 @@ describe('ComposerEditor', () => {
   // User report: the chip was drawn over the marker's unseen characters, so a long
   // marker left a gap and a wide chip covered the words beside it.
   it('puts the chip in the text in place of its marker', () => {
-    const { editor, getByRole } = mount('see [IMAGE #1] here');
+    const { editor, getByRole } = mount('see [IMAGE:aaaaaaaaaaaa] here');
     const [before, chip, after] = [...editor.childNodes];
     expect(editor.childNodes).toHaveLength(3);
     expect(before.textContent).toBe('see ');
-    expect((chip as HTMLElement).dataset.mark).toBe('[IMAGE #1]');
+    expect((chip as HTMLElement).dataset.mark).toBe('[IMAGE:aaaaaaaaaaaa]');
     expect(chip.contains(getByRole('button', { name: 'Open image.png full screen' }))).toBe(true);
     expect(after.textContent).toBe(' here');
     expect(editor.textContent).not.toContain('[IMAGE');
-    expect(editor.value).toBe('see [IMAGE #1] here');
+    expect(editor.value).toBe('see [IMAGE:aaaaaaaaaaaa] here');
   });
 
   it.each(chips)(
@@ -254,7 +254,7 @@ describe('ComposerEditor', () => {
     expect(chip.classList.contains('pr-(--layout-character)')).toBe(false);
   });
 
-  // User report: `([IMAGE #1])` looked like `([IMAGE #1] )`.
+  // User report: `([IMAGE:aaaaaaaaaaaa])` looked like `([IMAGE:aaaaaaaaaaaa] )`.
   it.each([')', ']', '}'])('leaves no gap between a chip and a closing %s', (closing) => {
     const { editor } = mount(`(${image.token}${closing} end`);
     expect(editor.querySelector('[data-mark]')).not.toHaveClass('pr-(--layout-character)');
@@ -272,21 +272,21 @@ describe('ComposerEditor', () => {
   });
 
   it.each(['', 'line\n'])('ignores a browser filler break after deleting text before a chip (%s)', (prefix) => {
-    const { editor } = mount(`${prefix}x[Pasted #1]`, { marks: chips });
+    const { editor } = mount(`${prefix}x[Pasted:aaaaaaaaaaaa]`, { marks: chips });
     editor.focus();
-    const chip = editor.querySelector('[data-mark="[Pasted #1]"]')!;
+    const chip = editor.querySelector('[data-mark="[Pasted:aaaaaaaaaaaa]"]')!;
     const text = chip.previousSibling as Text;
     text.deleteData(text.length - 1, 1);
     const filler = document.createElement('br');
     editor.insertBefore(filler, chip);
     document.getSelection()!.collapse(editor, Array.from(editor.childNodes).indexOf(filler));
     fireEvent.input(editor, { inputType: 'deleteContentBackward' });
-    expect(editor.value).toBe(`${prefix}[Pasted #1]`);
+    expect(editor.value).toBe(`${prefix}[Pasted:aaaaaaaaaaaa]`);
     expect(editor.selectionStart).toBe(prefix.length);
   });
 
   it('restores the caret before the chip when deletion leaves a filler after a newline', () => {
-    const { editor } = mount('line\nx[IMAGE #1]');
+    const { editor } = mount('line\nx[IMAGE:aaaaaaaaaaaa]');
     editor.focus();
     const text = editor.firstChild as Text;
     text.deleteData(text.length - 1, 1);
@@ -295,18 +295,18 @@ describe('ComposerEditor', () => {
     // Chromium can move the native selection past the chip.
     document.getSelection()!.collapse(editor, 3);
     fireEvent.input(editor, { inputType: 'deleteContentBackward' });
-    expect(editor.value).toBe('line\n[IMAGE #1]');
+    expect(editor.value).toBe('line\n[IMAGE:aaaaaaaaaaaa]');
     expect(editor.selectionStart).toBe(5);
   });
 
   it('pastes over a selected chip without a native filler line break', () => {
-    const { editor } = mount('[IMAGE #1][Pasted #1]', { marks: chips });
+    const { editor } = mount('[IMAGE:aaaaaaaaaaaa][Pasted:aaaaaaaaaaaa]', { marks: chips });
     editor.focus();
     editor.setSelectionRange(0, image.token.length);
     Object.defineProperty(document, 'execCommand', { configurable: true, value: () => true });
     try {
       fireEvent.paste(editor, { clipboardData: { files: [], getData: () => 'abc' } });
-      expect(editor.value).toBe('abc[Pasted #1]');
+      expect(editor.value).toBe('abc[Pasted:aaaaaaaaaaaa]');
       expect(editor.selectionStart).toBe(3);
     } finally {
       Reflect.deleteProperty(document, 'execCommand');
@@ -314,7 +314,7 @@ describe('ComposerEditor', () => {
   });
 
   it('keeps an editable gap between adjacent chips through typing and movement', () => {
-    const { editor } = mount('[IMAGE #1][Pasted #1]', { marks: chips });
+    const { editor } = mount('[IMAGE:aaaaaaaaaaaa][Pasted:aaaaaaaaaaaa]', { marks: chips });
     editor.focus();
     fireEvent.keyDown(editor, { key: 'ArrowLeft' });
     const stop = document.getSelection()!.anchorNode!;
@@ -322,44 +322,44 @@ describe('ComposerEditor', () => {
     stop.appendChild(document.createTextNode('  ą'));
     document.getSelection()!.collapse(stop, 1);
     fireEvent.input(editor);
-    expect(editor.value).toBe('[IMAGE #1]  ą[Pasted #1]');
+    expect(editor.value).toBe('[IMAGE:aaaaaaaaaaaa]  ą[Pasted:aaaaaaaaaaaa]');
     expect(editor.selectionStart).toBe(image.token.length + 3);
     fireEvent.keyDown(editor, { key: 'ArrowRight' });
     expect(editor.selectionStart).toBe(editor.textLength);
   });
 
   it.each(['deleteContentBackward', 'deleteContentForward'])('deletes only the adjacent chip on %s', (inputType) => {
-    const { editor } = mount('[IMAGE #1][Pasted #1]', { marks: chips });
+    const { editor } = mount('[IMAGE:aaaaaaaaaaaa][Pasted:aaaaaaaaaaaa]', { marks: chips });
     editor.focus();
     editor.setSelectionRange(image.token.length, image.token.length);
     fireEvent(editor, new InputEvent('beforeinput', { cancelable: true, inputType }));
     const backward = inputType === 'deleteContentBackward';
-    expect(editor.value).toBe(backward ? '[Pasted #1]' : image.token);
+    expect(editor.value).toBe(backward ? '[Pasted:aaaaaaaaaaaa]' : image.token);
     expect(editor.selectionStart).toBe(backward ? 0 : image.token.length);
   });
 
   it('extends and retracts a selection across adjacent chips and replaces just the selection', () => {
-    const { editor } = mount('[IMAGE #1][Pasted #1]', { marks: chips });
+    const { editor } = mount('[IMAGE:aaaaaaaaaaaa][Pasted:aaaaaaaaaaaa]', { marks: chips });
     editor.focus();
     for (const key of ['ArrowLeft', 'ArrowLeft', 'ArrowRight']) fireEvent.keyDown(editor, { key, shiftKey: true });
     expect(editor.selectionStart).toBe(image.token.length);
     expect(editor.selectionEnd).toBe(editor.textLength);
     fireEvent(editor, new InputEvent('beforeinput', { cancelable: true, inputType: 'insertText', data: 'x' }));
-    expect(editor.value).toBe('[IMAGE #1]x');
+    expect(editor.value).toBe('[IMAGE:aaaaaaaaaaaa]x');
     expect(editor.selectionStart).toBe(editor.textLength);
   });
 
   it.each([0, image.token.length])('moves vertically on the same side of each chip at column %i', (column) => {
-    const { editor } = mount('[IMAGE #1]\n[Pasted #1]\n[IMAGE #1]', { marks: chips });
+    const { editor } = mount('[IMAGE:aaaaaaaaaaaa]\n[Pasted:aaaaaaaaaaaa]\n[IMAGE:aaaaaaaaaaaa]', { marks: chips });
     const hosts = editor.querySelectorAll<HTMLElement>('[data-mark]');
     hosts.forEach((host, i) => vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, i * 16, 90, 16)));
     editor.focus();
     editor.setSelectionRange(column, column);
     fireEvent.keyDown(editor, { key: 'ArrowDown' });
-    const middle = column ? 22 : 11;
+    const middle = image.token.length + 1 + (column ? chips[1].token.length : 0);
     expect(editor.selectionStart).toBe(middle);
     fireEvent.keyDown(editor, { key: 'ArrowDown', shiftKey: true });
-    expect([editor.selectionStart, editor.selectionEnd]).toEqual([middle, 23 + column]);
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([middle, editor.value.lastIndexOf(image.token) + column]);
     fireEvent.keyDown(editor, { key: 'ArrowUp', shiftKey: true });
     expect([editor.selectionStart, editor.selectionEnd]).toEqual([middle, middle]);
     fireEvent.keyDown(editor, { key: 'ArrowUp' });
@@ -372,30 +372,31 @@ describe('ComposerEditor', () => {
       vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(i % 2 * 90, Math.floor(i / 2) * 16, 90, 16));
     });
     editor.focus();
-    editor.setSelectionRange(30, 30);
+    editor.setSelectionRange(3 * image.token.length, 3 * image.token.length);
     fireEvent.keyDown(editor, { key: 'ArrowUp' });
-    expect(editor.selectionStart).toBe(10);
+    expect(editor.selectionStart).toBe(image.token.length);
     fireEvent.keyDown(editor, { key: 'ArrowDown', shiftKey: true });
-    expect([editor.selectionStart, editor.selectionEnd]).toEqual([10, 30]);
-    editor.setSelectionRange(60, 60);
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([image.token.length, 3 * image.token.length]);
+    editor.setSelectionRange(6 * image.token.length, 6 * image.token.length);
     fireEvent.keyDown(editor, { key: 'ArrowUp' });
-    expect(editor.selectionStart).toBe(40);
+    expect(editor.selectionStart).toBe(4 * image.token.length);
     fireEvent.keyDown(editor, { key: 'ArrowDown' });
-    expect(editor.selectionStart).toBe(60);
+    expect(editor.selectionStart).toBe(6 * image.token.length);
   });
 
   it('selects only the line break between chips in either direction', () => {
-    const { editor } = mount('[IMAGE #1]\n[Pasted #1]', { marks: chips });
+    const { editor } = mount('[IMAGE:aaaaaaaaaaaa]\n[Pasted:aaaaaaaaaaaa]', { marks: chips });
     editor.focus();
-    for (const [at, key] of [[10, 'ArrowRight'], [11, 'ArrowLeft']] as const) {
+    const end = image.token.length;
+    for (const [at, key] of [[end, 'ArrowRight'], [end + 1, 'ArrowLeft']] as const) {
       editor.setSelectionRange(at, at);
       fireEvent.keyDown(editor, { key, shiftKey: true });
-      expect([editor.selectionStart, editor.selectionEnd]).toEqual([10, 11]);
+      expect([editor.selectionStart, editor.selectionEnd]).toEqual([end, end + 1]);
     }
   });
 
   it('leaves vertical movement to the browser when the next column contains text', () => {
-    const { editor } = mount('[IMAGE #1]\nplain text [IMAGE #1]');
+    const { editor } = mount('[IMAGE:aaaaaaaaaaaa]\nplain text [IMAGE:aaaaaaaaaaaa]');
     editor.querySelectorAll<HTMLElement>('[data-mark]').forEach((host, i) => {
       vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(i * 120, i * 16, 90, 16));
     });
@@ -407,17 +408,17 @@ describe('ComposerEditor', () => {
   it('shows which of several chips is selected, then clears the highlight', () => {
     const { editor } = mount(image.token.repeat(3));
     editor.focus();
-    editor.setSelectionRange(10, 20);
+    editor.setSelectionRange(image.token.length, 2 * image.token.length);
     fireEvent(document, new Event('selectionchange'));
     const hosts = editor.querySelectorAll('[data-mark]');
     expect(Array.from(editor.querySelectorAll('[data-selected]'))).toEqual([hosts[1]]);
-    editor.setSelectionRange(20, 20);
+    editor.setSelectionRange(2 * image.token.length, 2 * image.token.length);
     fireEvent(document, new Event('selectionchange'));
     expect(editor.querySelector('[data-selected]')).toBeNull();
   });
 
   it('uses the text under the chip edge instead of jumping to a later chip on that row', () => {
-    const { editor } = mount('[IMAGE #1]\nplain text [IMAGE #1]');
+    const { editor } = mount('[IMAGE:aaaaaaaaaaaa]\nplain text [IMAGE:aaaaaaaaaaaa]');
     const [first, second] = editor.querySelectorAll<HTMLElement>('[data-mark]');
     vi.spyOn(first, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 90, 16));
     vi.spyOn(second, 'getBoundingClientRect').mockReturnValue(new DOMRect(120, 16, 90, 16));
@@ -428,14 +429,14 @@ describe('ComposerEditor', () => {
     });
     try {
       fireEvent.keyDown(editor, { key: 'ArrowDown' });
-      expect(editor.selectionStart).toBe(11);
+      expect(editor.selectionStart).toBe(image.token.length + 1);
     } finally {
       Reflect.deleteProperty(document, 'caretPositionFromPoint');
     }
   });
 
   it('leaves text, selections and modified arrows to the browser', () => {
-    const { editor } = mount('a[IMAGE #1]b');
+    const { editor } = mount('a[IMAGE:aaaaaaaaaaaa]b');
     editor.focus();
     editor.setSelectionRange(1, 1);
     expect(fireEvent.keyDown(editor, { key: 'ArrowLeft' })).toBe(true);
@@ -445,10 +446,11 @@ describe('ComposerEditor', () => {
   });
 
   it('keeps the caret off the middle of a marker', () => {
-    const { editor } = mount('see [IMAGE #1] here');
+    const { editor } = mount('see [IMAGE:aaaaaaaaaaaa] here');
     editor.focus();
-    editor.setSelectionRange(14, 14);
-    expect(editor.selectionStart).toBe(14);
+    const end = editor.value.indexOf(' here');
+    editor.setSelectionRange(end, end);
+    expect(editor.selectionStart).toBe(end);
     const selection = document.getSelection()!;
     expect(selection.anchorNode?.textContent).toBe(' here');
     editor.setSelectionRange(6, 6);
@@ -457,17 +459,18 @@ describe('ComposerEditor', () => {
   });
 
   it('turns a marker into its chip once the chip is known', () => {
-    const { editor, rerender } = mount('a [IMAGE #1]', { marks: [] });
+    const { editor, rerender } = mount('a [IMAGE:aaaaaaaaaaaa]', { marks: [] });
     expect(editor.querySelector('[data-mark]')).toBeNull();
     act(() => rerender(<Composer marks={[image]} />));
     expect(editor.querySelector('[data-mark]')).not.toBeNull();
-    expect(editor.value).toBe('a [IMAGE #1]');
+    expect(editor.value).toBe('a [IMAGE:aaaaaaaaaaaa]');
   });
 
   it.each(['insertParagraph', 'insertLineBreak'])('keeps two %s breaks after an image at the caret', (inputType) => {
-    const { editor } = mount('[IMAGE #1] text');
+    const { editor } = mount('[IMAGE:aaaaaaaaaaaa] text');
     editor.focus();
-    editor.setSelectionRange(13, 13);
+    const at = image.token.length + 3;
+    editor.setSelectionRange(at, at);
     // Native insertText can split the editable into blocks and reset the selection.
     const native = vi.fn(() => true);
     Object.defineProperty(document, 'execCommand', { configurable: true, value: native });
@@ -475,9 +478,9 @@ describe('ComposerEditor', () => {
       for (let i = 0; i < 2; i++) {
         fireEvent(editor, new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType }));
       }
-      expect(editor.value).toBe('[IMAGE #1] te\n\nxt');
-      expect(editor.selectionStart).toBe(15);
-      expect(editor.selectionEnd).toBe(15);
+      expect(editor.value).toBe('[IMAGE:aaaaaaaaaaaa] te\n\nxt');
+      expect(editor.selectionStart).toBe(at + 2);
+      expect(editor.selectionEnd).toBe(at + 2);
     } finally {
       Reflect.deleteProperty(document, 'execCommand');
     }
@@ -496,13 +499,13 @@ describe('ComposerEditor', () => {
   });
 
   it('keeps pasted markup out: the box holds plain text and chips', () => {
-    const { editor } = mount('a [IMAGE #1]');
+    const { editor } = mount('a [IMAGE:aaaaaaaaaaaa]');
     const bold = document.createElement('b');
     bold.textContent = ' bold';
     editor.append(bold);
     fireEvent.input(editor);
     expect(editor.querySelector('b')).toBeNull();
-    expect(editor.value).toBe('a [IMAGE #1] bold');
+    expect(editor.value).toBe('a [IMAGE:aaaaaaaaaaaa] bold');
     expect(editor.querySelector('[data-mark]')).not.toBeNull();
   });
 
@@ -551,7 +554,7 @@ describe('ComposerEditor', () => {
 
   it('keeps sessions in code literal and sessions inside URLs part of the URL', () => {
     const marker = 'vis_session_id#12f8ed34-e06b-4604-8a57-dc6cc791ffc1';
-    const text = `\`${marker}\` https://example.org/${marker} [IMAGE #1]${marker}`;
+    const text = `\`${marker}\` https://example.org/${marker} [IMAGE:aaaaaaaaaaaa]${marker}`;
     const { editor } = mount(text);
     expect(editor.querySelectorAll('[data-mark]')).toHaveLength(3);
     expect(editor.querySelectorAll('a')[0].getAttribute('href')).toBe(`https://example.org/${marker}`);

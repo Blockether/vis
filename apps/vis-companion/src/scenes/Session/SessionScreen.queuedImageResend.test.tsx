@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixedChipKeys } from '@/lib/chip-reference.fixture';
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { gatewayCall } from "@/test-gateway";
@@ -10,6 +11,8 @@ import { clearDraftMessage, draftMessageKey } from "@/lib/draft-messages";
 import { showQueue } from '@/test-queue';
 import { sseEvent } from "@/test-events";
 import { attachedTurn, renderSessionScreen, sessionFixture, subscriptionHub, turnRow } from "./session-screen-harness";
+
+fixedChipKeys();
 
 // The first bytes of a real PNG: signature, then the IHDR chunk header.
 const PNG = Uint8Array.from([
@@ -71,7 +74,7 @@ function recordingGateway() {
 
 // Reported: a queued message with an image, pulled back into the composer by Esc and sent
 // again, arrived with an image the model could not read. After the screen was opened again,
-// the row came back as the literal text `[IMAGE #1]` with no picture behind it.
+// the row came back as the literal text `[IMAGE:aaaaaaaaaaaa]` with no picture behind it.
 it("re-sends the original image bytes after Esc when the screen was opened again", async () => {
   const events = subscriptionHub();
   const gateway = recordingGateway();
@@ -83,7 +86,7 @@ it("re-sends the original image bytes after Esc when the screen was opened again
   fireEvent.paste(editor(), {
     clipboardData: { files: [new File([PNG], "shot.png", { type: "image/png" })], items: [], getData: () => "" },
   });
-  await waitFor(() => expect(editor().value).toBe("[IMAGE #1]"));
+  await waitFor(() => expect(editor().value).toBe("[IMAGE:aaaaaaaaaaaa]"));
   fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
   // The upload starts before the turn is queued. Wait until the client has the bytes under its turn ID.
   await waitFor(() => expect(gateway.cachedSentAttachments("s1", "queued-1")).toHaveLength(1));
@@ -91,8 +94,8 @@ it("re-sends the original image bytes after Esc when the screen was opened again
 
   const row = {
     turnId: "queued-1",
-    request: "[IMAGE #1]",
-    preview: "[IMAGE #1]",
+    request: "[IMAGE:aaaaaaaaaaaa]",
+    preview: "[IMAGE:aaaaaaaaaaaa]",
     attachments: [{ filename: "shot.png", mediaType: "image/png", sizeLabel: "36 B" }],
   };
   const session = sessionFixture();
@@ -120,20 +123,20 @@ it("re-sends the original image bytes after Esc when the screen was opened again
   // The row is still queued until the stop answers, so the tray keeps it from the cache.
   expect(screen.getByRole("region", { name: "Queued messages" })).toBeInTheDocument();
   await act(async () => acceptStop({ status: "cancelling" }));
-  expect(editor().value).toBe("[IMAGE #1]");
+  expect(editor().value).toBe("[IMAGE:aaaaaaaaaaaa]");
   await act(async () => sendCold(session));
   expect(screen.getByText("Check the stored logs")).toBeVisible();
   expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
-  expect(editor().value).toBe("[IMAGE #1]");
+  expect(editor().value).toBe("[IMAGE:aaaaaaaaaaaa]");
   expect(await screen.findByRole("button", { name: "Remove shot.png" })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: /^(Send|Queue) message$/ }));
   await waitFor(() => expect(gateway.posts).toHaveLength(2));
-  expect(gateway.posts[1]).toMatchObject({ request: "[IMAGE #1]", attachments: [{ filename: "shot.png" }] });
+  expect(gateway.posts[1]).toMatchObject({ request: "[IMAGE:aaaaaaaaaaaa]", attachments: [{ filename: "shot.png" }] });
   expect(await bodyBytes(gateway.uploads[1])).toEqual(Array.from(PNG));
 });
 
-const shot = { filename: "shot.png", media_type: "image/png", base64: "AAAA", reference: "[IMAGE #1]" };
+const shot = { filename: "shot.png", media_type: "image/png", base64: "AAAA", reference: "[IMAGE:aaaaaaaaaaaa]" };
 const notes = { filename: "notes.txt", media_type: "text/plain", base64: "AAAA" };
 
 /** Stop a turn while a message of another device waits: this client did not send its file. */
@@ -176,17 +179,17 @@ async function stopForeignMessage(request: string, file: typeof shot | typeof no
 
 it("gives a stopped message its picture back when another device queued it", async () => {
   let answer!: (rows: HeldAttachment[]) => void;
-  const text = await stopForeignMessage("Compare [IMAGE #1] please", shot, () => new Promise((resolve) => { answer = resolve; }));
+  const text = await stopForeignMessage("Compare [IMAGE:aaaaaaaaaaaa] please", shot, () => new Promise((resolve) => { answer = resolve; }));
   // The words do not wait for the picture.
   expect(text()).toBe("Compare please");
   await act(async () => answer([shot]));
-  expect(text()).toBe("Compare [IMAGE #1] please");
+  expect(text()).toBe("Compare [IMAGE:aaaaaaaaaaaa] please");
   expect(screen.getByRole("button", { name: "Remove shot.png" })).toBeInTheDocument();
 });
 
 it("puts a late picture of a stopped message beside words that changed", async () => {
   let answer!: (rows: HeldAttachment[]) => void;
-  const text = await stopForeignMessage("Compare [IMAGE #1] please", shot, () => new Promise((resolve) => { answer = resolve; }));
+  const text = await stopForeignMessage("Compare [IMAGE:aaaaaaaaaaaa] please", shot, () => new Promise((resolve) => { answer = resolve; }));
   fireEvent.input(screen.getByLabelText("Message Vis"), { target: { value: "Compare it" } });
   await act(async () => answer([shot]));
   expect(text()).toBe("Compare it");
@@ -199,12 +202,12 @@ it("gives a stopped message its text file back", async () => {
   expect(screen.getByRole("button", { name: "Remove notes.txt" })).toBeInTheDocument();
 });
 
-// Without the bytes the message came back with `[IMAGE #1]` and no picture behind it.
+// Without the bytes the message came back with `[IMAGE:aaaaaaaaaaaa]` and no picture behind it.
 it.each([
   ["has no bytes", async () => []],
   ["fails", async () => { throw new Error("Unavailable"); }],
 ])("leaves no marker without a picture when the gateway %s", async (_, read) => {
-  const text = await stopForeignMessage("Compare [IMAGE #1] please", shot, read);
+  const text = await stopForeignMessage("Compare [IMAGE:aaaaaaaaaaaa] please", shot, read);
   expect(text()).toBe("Compare please");
   expect(screen.queryByRole("button", { name: "Remove shot.png" })).toBeNull();
 });
@@ -213,7 +216,7 @@ it.each([
 function foreignPicture() {
   const gateway = recordingGateway();
   const send = vi.mocked(fetch).getMockImplementation()!;
-  const row = { turnId: "queued-other", request: "[IMAGE #1] what is this", preview: "[IMAGE #1] what is this",
+  const row = { turnId: "queued-other", request: "[IMAGE:aaaaaaaaaaaa] what is this", preview: "[IMAGE:aaaaaaaaaaaa] what is this",
     attachments: [{ filename: "shot.png", mediaType: "image/png", sizeLabel: "36 B" }] };
   const file = { ...shot, base64: btoa(String.fromCharCode(...PNG)) };
   const reads: (() => void)[] = [];
@@ -244,7 +247,7 @@ function foreignPicture() {
       return act(async () => {
         events.emit(sseEvent("turn.queued.deleted", {
           session_id: "s1", seq: 100, turn_id: row.turnId, reason: "cancelled", request: row.request,
-          attachments: [{ filename: "shot.png", media_type: "image/png", reference: "[IMAGE #1]", size: 36, size_label: "36 B" }],
+          attachments: [{ filename: "shot.png", media_type: "image/png", reference: "[IMAGE:aaaaaaaaaaaa]", size: 36, size_label: "36 B" }],
         }));
         events.emit(attached("s1", { attach_id: 2, seq: 100, turn: attachedTurn("turn-1", [], { request: "Check the logs" }) }));
       });
@@ -261,11 +264,11 @@ it.each(["before", "after"])("re-sends a picture that arrives %s a stop and an a
   await gateway.stopAndAttach();
   await gateway.answer();
   const editor = screen.getByLabelText("Message Vis") as HTMLTextAreaElement;
-  await waitFor(() => expect(editor.value).toBe("[IMAGE #1] what is this"));
+  await waitFor(() => expect(editor.value).toBe("[IMAGE:aaaaaaaaaaaa] what is this"));
   expect(await screen.findByRole("button", { name: "Remove shot.png" })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: /^(Send|Queue) message$/ }));
   await waitFor(() => expect(gateway.posts).toHaveLength(1));
-  expect(gateway.posts[0]).toMatchObject({ request: "[IMAGE #1] what is this", attachments: [{ filename: "shot.png" }] });
+  expect(gateway.posts[0]).toMatchObject({ request: "[IMAGE:aaaaaaaaaaaa] what is this", attachments: [{ filename: "shot.png" }] });
   expect(await bodyBytes(gateway.uploads[0])).toEqual(Array.from(PNG));
 });

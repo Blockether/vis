@@ -119,9 +119,9 @@ it('copies a sent message with both closed pastes in reading order without a sel
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
   const message = [
-    '````vis-paste', '[Pasted #2: 1 line, 5B]', 'start', '````',
+    '````vis-paste', '[Pasted:bbbbbbbbbbbb: 1 line, 5B]', 'start', '````',
     ' keep going ',
-    '````vis-paste', '[Pasted #1: 2 lines, 7B]', 'the\nend', '````',
+    '````vis-paste', '[Pasted:aaaaaaaaaaaa: 2 lines, 7B]', 'the\nend', '````',
   ].join('\n');
   const view = render(<UserMessage>{message}</UserMessage>);
   try {
@@ -508,7 +508,7 @@ describe('compact diff blocks', () => {
 
 it('keeps a request with an image in the same square column as a named reply', () => {
   const view = render(<>
-    <UserMessage attachments={[{ filename: 'shot.png', media_type: 'image/png' }]}>Check [IMAGE #1]</UserMessage>
+    <UserMessage attachments={[{ filename: 'shot.png', media_type: 'image/png' }]}>Check [IMAGE:aaaaaaaaaaaa]</UserMessage>
     <AssistantMessage agentName="Ada" turn={{ turn_id: 'reply', ...storyTrace() }} />
   </>);
   const [request, reply] = view.container.querySelectorAll('article[data-transcript-message]');
@@ -622,7 +622,7 @@ describe('user bubble pictures', () => {
   it('shows a sent picture as a chip in the line, not a plate', () => {
     const markup = html();
     expect(markup).toContain('data-image');
-    expect(markup).toContain('Image #1');
+    expect(markup).toContain('Image');
     expect(markup).not.toContain('<img');
     expect(markup).not.toContain('aspect-ratio');
   });
