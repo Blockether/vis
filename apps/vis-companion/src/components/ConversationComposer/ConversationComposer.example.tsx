@@ -49,7 +49,7 @@ export default function ConversationComposerExample() {
       <Composer label="default" />
       <Composer label="with a note" note="Could not confirm session access." />
       <Row label="send button">
-        <form className="flex items-center gap-(--layout-md)" onSubmit={(event) => { event.preventDefault(); setSent(sent + 1); }}>
+        <form className="flex items-center icon-row" onSubmit={(event) => { event.preventDefault(); setSent(sent + 1); }}>
           <ComposerSendButton type="submit" label="Submit the form" />
           <ComposerSendButton type="submit" label="Send is off" disabled />
           <span role="status" className="type-ui text-dialog-hint">Submitted: {sent}</span>

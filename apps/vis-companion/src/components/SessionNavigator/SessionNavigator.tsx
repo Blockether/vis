@@ -803,7 +803,7 @@ export function ProjectsHeader({
           onSelect={(id) => onFoldAll(id === 'expand')}
         />
       </span>
-      <span className="flex shrink-0 items-center pr-(--layout-gutter)">
+      <span className="flex shrink-0 items-center pr-(--layout-gutter) row-reach">
         {children}
       </span>
     </div>

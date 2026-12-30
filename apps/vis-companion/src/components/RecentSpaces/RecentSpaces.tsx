@@ -49,7 +49,7 @@ export function RecentSpaces({ spaces, onOpen }: ListProps) {
   const visible = all ? latest : latest.slice(0, 2);
   return (
     <section aria-label="Recent spaces">
-      <Button variant="meta" aria-expanded={expanded} aria-controls={list} onClick={() => setExpanded(!expanded)}>
+      <Button variant="meta" className="after:bottom-0" aria-expanded={expanded} aria-controls={list} onClick={() => setExpanded(!expanded)}>
         <ChevronIcon open={expanded} />
         Spaces
       </Button>
@@ -58,7 +58,7 @@ export function RecentSpaces({ spaces, onOpen }: ListProps) {
           {visible.map(space => <SpaceRow key={space.id} space={space} onOpen={onOpen} />)}
         </ul>
         {spaces.length > 2 && (
-          <Button variant="meta" onClick={() => setAll(!all)}>{all ? 'Show less' : 'Show all'}</Button>
+          <Button variant="meta" className="after:top-0" onClick={() => setAll(!all)}>{all ? 'Show less' : 'Show all'}</Button>
         )}
       </div>
     </section>

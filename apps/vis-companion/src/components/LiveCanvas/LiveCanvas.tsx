@@ -837,7 +837,7 @@ function CanvasToolbar({
         <div
           role="group"
           aria-label="Canvas camera"
-          className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center border border-dialog-edge bg-ink shadow-float"
+          className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center icon-row border border-dialog-edge pl-(--layout-icon-gap) bg-ink shadow-float"
         >
           <Button size="icon" variant="outline" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>
             <MinusIcon className="size-(--icon-action)" />
@@ -845,7 +845,7 @@ function CanvasToolbar({
           <Button
             variant="ghost"
             size="sm"
-            className="min-w-11 figures-table"
+            className="min-w-11 px-0 sm:px-0 figures-table"
             style={{ color: 'var(--palette-fg)' }}
             aria-label="Full size"
             title="Full size"
@@ -859,7 +859,7 @@ function CanvasToolbar({
           <Button
             variant="ghost"
             size="sm"
-            className="min-w-11"
+            className="min-w-11 px-0 sm:px-0"
             style={{ color: 'var(--palette-fg)' }}
             aria-label="Fit the board"
             title="Fit the board"

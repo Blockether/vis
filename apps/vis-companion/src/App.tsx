@@ -396,9 +396,9 @@ function sessionNavigation(
     <SidebarToggle className="w-auto! mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
   );
   const navigation = isRailUp ? (
-    (isScreenUp || spaceOpen) && <div className="edge-start flex shrink-0 items-center gap-(--layout-icon-gap)">{sidebarToggle}{arrows}</div>
+    (isScreenUp || spaceOpen) && <div className="edge-start flex shrink-0 items-center icon-row">{sidebarToggle}{arrows}</div>
   ) : (
-    <div data-window-top data-tauri-drag-region className="edge-start flex shrink-0 items-center gap-(--layout-icon-gap) window-top:pl-(--layout-sheet)">
+    <div data-window-top data-tauri-drag-region className="edge-start flex shrink-0 items-center icon-row window-top:pl-(--layout-sheet)">
       {canSplit ? (
         sidebarToggle
       ) : (
@@ -956,10 +956,10 @@ export function Header({ onSearch, globalApps }: HeaderProps) {
         ))}
         {/* Global destinations share the same labelled icon controls. An icon control has no
             empty face, so the last glyph ends on the bar's inset as the mark starts on it. */}
-        <div data-tauri-drag-region className="ml-auto flex h-12 items-center gap-(--layout-icon-gap)">
+        <div data-tauri-drag-region className="ml-auto flex h-12 items-center icon-row">
           {/* The icon links of a white label. A phone has no room for them beside the mark. */}
           {brand.links && brand.links.length > 0 && (
-            <div className="hidden items-center gap-(--layout-icon-gap) sm:flex">
+            <div className="hidden items-center icon-row sm:flex">
               {brand.links.map((link) => (
                 <Button key={`${link.label} ${link.href}`} asChild variant="external-link">
                   <a href={link.href} target="_blank" rel="noopener noreferrer" aria-label={link.label} title={link.label}>

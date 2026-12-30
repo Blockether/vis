@@ -167,7 +167,7 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
           const media = zipEntryMediaType(entry.name);
           return (
             <li key={`${entry.offset}:${entry.name}`} className="border-b border-edge">
-              <div className="flex items-center gap-(--layout-gap) pr-(--layout-gutter)">
+              <div className="flex items-center gap-(--layout-gap) pr-(--layout-gutter) row-reach">
                 <Item
                   size="sm"
                   selected={isOpen}

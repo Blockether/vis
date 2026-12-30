@@ -376,7 +376,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   if (!active && !url) return null;
   return (
     <section aria-label="Browser" hidden={!active} className="@container flex min-h-0 flex-1 flex-col hidden:hidden">
-      <form inert={clearing} className="flex @max-sm:flex-wrap @max-sm:justify-between shrink-0 items-center gap-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)"
+      <form inert={clearing} className="flex @max-sm:flex-wrap @max-sm:justify-between shrink-0 items-center icon-row gap-y-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)"
         onSubmit={(event) => {
           event.preventDefault();
           const destination = webAddress(draft ?? url, prefs.searchEngine);

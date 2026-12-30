@@ -50,8 +50,8 @@ describe('the header of a white label', () => {
     expect(handbook.getAttribute('target')).toBe('_blank');
     // The icons keep the shared gap and end on the edge of the bar.
     const icons = handbook.parentElement!;
-    expect(icons).toHaveClass('gap-(--layout-icon-gap)');
-    expect(icons.parentElement).toHaveClass('gap-(--layout-icon-gap)');
+    expect(icons).toHaveClass('icon-row');
+    expect(icons.parentElement).toHaveClass('icon-row');
     expect(icons.parentElement!.className).not.toContain('-mr-');
   });
 });

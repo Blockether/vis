@@ -62,7 +62,8 @@ export const Toast = forwardRef<HTMLDivElement, ToastProps>(function Toast({
         </div>
       )}
       {isPaged ? (
-        <div className="flex items-center justify-end text-muted figures-table">
+        // The pager lies above the reach of the close button.
+        <div className="relative flex items-center justify-end text-muted figures-table">
           <ButtonBase type="button" aria-label="Previous notice" title="Previous notice" className={turn} onClick={page.onPrevious}>
             ‹
           </ButtonBase>

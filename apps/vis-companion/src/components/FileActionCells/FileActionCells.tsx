@@ -55,7 +55,7 @@ export function FileActionCells({ verbs, press, isBusy, inMenu, run }: {
     );
   });
   if (inMenu) return <>{cells}</>;
-  return <div className="flex shrink-0 items-center gap-(--layout-icon-gap) self-center px-(--layout-gutter)">{cells}</div>;
+  return <div className="flex shrink-0 items-center icon-row self-center px-(--layout-gutter)">{cells}</div>;
 }
 
 export function FileActionNotice({ status, error }: { status: string; error: string }) {

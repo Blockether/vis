@@ -16,7 +16,7 @@ function Zoom({ zoom, change, ready }: { zoom: number; change: (value: number) =
       aria-label={label} title={label} aria-disabled={disabled} className="aria-disabled:opacity-(--disabled-item-opacity)"
       onClick={() => { if (!disabled) change(value); }}>{icon}</Button>;
   }
-  return <div className="flex items-center gap-(--layout-icon-gap)" onKeyDown={event => {
+  return <div className="flex items-center icon-row" onKeyDown={event => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
     const index = buttons.findIndex(button => button === event.target);
@@ -24,7 +24,7 @@ function Zoom({ zoom, change, ready }: { zoom: number; change: (value: number) =
     event.preventDefault();
     buttons[(index + (event.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length].focus();
   }}>
-    <div className="flex items-center gap-(--layout-icon-gap)">
+    <div className="flex items-center icon-row">
       {step('Zoom out', Math.max(0.5, zoom - 0.25), <MinusIcon className={iconSize.row} />)}
       <span className="min-w-[5ch] text-center tabular-nums" aria-live="polite">{Math.round(zoom * 100)}%</span>
       {step('Zoom in', Math.min(2, zoom + 0.25), <PlusIcon className={iconSize.row} />)}

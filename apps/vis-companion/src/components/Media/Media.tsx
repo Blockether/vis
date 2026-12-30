@@ -191,7 +191,7 @@ export function MediaShareButton({
         aria-label={`${verb} ${name}`}
         title={`${verb} ${name}`}
         disabled={busy}
-        className="-my-(--layout-xs) after:top-0"
+        className="-my-(--layout-xs) after:top-0 after:translate-y-0"
         onClick={() => void share()}
       >
         {verb === 'Share' ? <ShareIcon /> : verb.startsWith('Show in') ? <ArrowOutIcon /> : <DownloadIcon />}

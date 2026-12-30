@@ -821,7 +821,7 @@ function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
   const stop = () => window.clearTimeout(timer.current);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   return (
-    <div className="relative">
+    <div className="relative icon-row">
       <Button
         type="button" size="icon" variant="outline" className={CHOSEN}
         nativeClick aria-label={current.label} title="Choose shape" aria-expanded={shapesOpen} aria-pressed={tool === current.tool}

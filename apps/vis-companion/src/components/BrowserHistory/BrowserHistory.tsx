@@ -71,7 +71,7 @@ export function BrowserHistory({ recent, open, close }: {
         else if (search !== null) setSearch(null);
         else close?.();
       }}>
-      <header className="flex min-h-(--layout-action-row) shrink-0 items-center gap-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-xs)">
+      <header className="flex min-h-(--layout-action-row) shrink-0 items-center icon-row border-b border-edge edge-start edge-end py-(--layout-xs)">
         {selected.length ? <>
           <span className="min-w-0 flex-1 emphasis-heading" role="status">{confirm ? 'Delete ' + selected.length + ' from history?' : selected.length + ' selected'}</span>
           <Button size="inline" variant="ghost" onClick={cancel}>Cancel</Button>
@@ -109,7 +109,7 @@ export function BrowserHistory({ recent, open, close }: {
               const checked = selected.includes(page);
               return (
                 <div key={page.visitedAt + ':' + page.url} data-selected={checked}
-                  className="flex min-h-(--layout-action-row) items-center gap-(--layout-icon-gap) edge-start edge-end hover:bg-hover data-[selected=true]:bg-hover">
+                  className="flex min-h-(--layout-action-row) items-center icon-row edge-start edge-end hover:bg-hover data-[selected=true]:bg-hover">
                   <Checkbox variant="icon" aria-label={'Select ' + page.url} checked={checked}
                     onCheckedChange={on => { setConfirm(false); select(on ? [...selected, page] : selected.filter(item => item !== page)); }} />
                   <span className="shrink-0 type-control-caption text-dialog-hint tabular-nums"

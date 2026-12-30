@@ -5,6 +5,7 @@ import { readdirSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
 import { checkIconPickers } from './check-button-icons.mjs';
+import { checkTouchAreas } from './check-touch.mjs';
 
 const { positionals: only } = parseArgs({ allowPositionals: true });
 const devices = {
@@ -382,6 +383,11 @@ try {
         assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       }
       await (only.length ? checkSections(page, only) : check(page));
+      if (options.hasTouch && theme === 'blockether-light') {
+        // These bars take the focus when they open, so their examples start closed.
+        for (const name of ['BrowserFind', 'DiffSearch']) await page.locator(`[data-component="${name}"] [data-preview] button`).first().click();
+        await checkTouchAreas(page);
+      }
       if (only.includes('Button')) await checkIconPickers(page);
       assert.deepEqual(errors, []);
       console.log('Checked', device, theme);

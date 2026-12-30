@@ -54,7 +54,7 @@ export function ConversationHeader({ navigation, title, actions, children }: {
       <div className="flex min-w-0 flex-1 items-center gap-(--layout-xs) px-(--layout-md)">
         {title}
       </div>
-      <div className={`edge-end flex min-w-0 shrink items-center gap-(--layout-icon-gap) self-center pl-(--layout-xs) ${navigation ? 'max-w-1/2' : ''}`}>
+      <div className={`edge-end flex min-w-0 shrink items-center icon-row self-center pl-(--layout-xs) ${navigation ? 'max-w-1/2' : ''}`}>
         {actions}
       </div>
       {children}

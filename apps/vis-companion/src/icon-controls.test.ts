@@ -100,3 +100,8 @@ it('does not paint icon controls through CSS selectors', () => {
   }
   expect(errors).toEqual([]);
 });
+
+it('spaces a row of icon controls with `icon-row`, so neighbours split the gap', () => {
+  const loose = globSync('src/**/*.tsx').filter(file => /(?<![\w-])gap-\(--layout-icon-gap\)/.test(readFileSync(file, 'utf8')));
+  expect(loose).toEqual([]);
+});

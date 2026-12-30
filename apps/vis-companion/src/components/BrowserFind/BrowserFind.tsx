@@ -56,7 +56,7 @@ export function BrowserFind({ native, searchFrame, close }: Props) {
     else void run();
   }
 
-  return <div className="flex flex-wrap items-center gap-(--layout-xs) edge-start edge-end py-(--layout-xs) border-b border-edge">
+  return <div className="flex flex-wrap items-center icon-row gap-y-(--layout-xs) edge-start edge-end py-(--layout-xs) border-b border-edge">
     <Input ref={field} type="search" aria-label="Find in page" placeholder="Find in page" className="flex-1" htmlSize={1}
       maxLength={512} autoComplete="off" onChange={() => search(false, true)} onKeyDown={event => {
         if (event.key !== 'Enter' && event.key !== 'Escape') return;

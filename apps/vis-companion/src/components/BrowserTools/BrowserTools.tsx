@@ -124,7 +124,7 @@ export function BrowserTools({ inspect, onClose }: Props) {
   }} className="flex min-h-0 basis-2/5 flex-col space-y-0 border-t border-edge-strong bg-panel"
     panelClassName="flex min-h-0 flex-1 flex-col"
     bar={{ compact: true, tabClassName: 'picker-height touch-pan-x', className: 'flex shrink-0 items-stretch border-b border-edge bg-panel-2',
-      actions: <div className="flex shrink-0 items-center gap-(--layout-icon-gap) edge-end">
+      actions: <div className="flex shrink-0 items-center icon-row pl-(--layout-icon-gap) edge-end">
       <Button variant="ghost" size="icon" aria-label="Refresh page diagnostics" title="Refresh" disabled={pending}
         onClick={() => reload(value => value + 1)}><RefreshIcon isBusy={pending} /></Button>
       <CloseButton aria-label="Close page diagnostics" onClick={onClose} />

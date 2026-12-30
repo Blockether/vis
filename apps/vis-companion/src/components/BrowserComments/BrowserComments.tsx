@@ -85,7 +85,7 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose }: Prop
           }} />}
           {!notes.length && <span className="text-dialog-hint">Use Annotate to leave a comment on the page.</span>}
           {notes.map((note, index) => (
-            <div key={note.id} className="flex items-center gap-(--layout-icon-gap)">
+            <div key={note.id} className="flex items-center icon-row">
               <Button size="inline" variant="ghost" className="min-w-0 flex-1 justify-start" onClick={() => onEdit(note)}>
                 <span className="truncate">{index + 1}. {note.label} · {note.comment}</span>
               </Button>

@@ -40,7 +40,7 @@ function Line({ id, text, state, progress, isAnnounced = true, onDismiss, dismis
       </span>
       {hasMeter && <ProgressMeter value={shown} label={text} />}
       {(hasMeter || retry || onDismiss) && (
-        <span className="col-start-3 flex items-center justify-end gap-(--layout-xs)">
+        <span className="col-start-3 flex items-center justify-end icon-row">
           {hasMeter && <span aria-hidden="true" className="figures-table">{Math.round(shown * 100)}%</span>}
           {retry && <Button variant="plain" className="relative vertical-target shrink-0 px-(--layout-sm) text-fg hover:text-accent-ink"
             aria-label={retry.label} disabled={retry.disabled} onMouseDown={keepKeyboard} onClick={retry.run}>Retry</Button>}

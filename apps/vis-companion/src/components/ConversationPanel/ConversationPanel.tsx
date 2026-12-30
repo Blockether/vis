@@ -53,7 +53,7 @@ export function ConversationTabs({ actions, draggable, ...props }: Pick<Componen
     bar={{ compact: true,
       className: cn(sessionBarClass(), 'sidebar-header @container relative border-b-0 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:border-b after:border-edge'),
       tabClassName: cn(workspaceTabClass, draggable && 'cursor-grab active:cursor-grabbing'),
-      actions: <div className="flex shrink-0 items-center gap-(--layout-icon-gap) pl-(--layout-compact) edge-end">{actions}</div>,
+      actions: <div className="flex shrink-0 items-center icon-row pl-(--layout-compact) edge-end">{actions}</div>,
     }}
     panelClassName="flex min-h-0 flex-1 flex-col" />;
 }
