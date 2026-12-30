@@ -348,7 +348,7 @@ it('keeps a leading chevron on every process and groups status with elapsed time
   expect(rows).toHaveLength(2);
   for (const button of rows) {
     expect(button.firstElementChild?.tagName).toBe('svg');
-    expect(button.nextElementSibling?.firstElementChild).toHaveClass('bg-ok');
+    expect(button.parentElement?.querySelector('.bg-ok')).toBeInTheDocument();
   }
 });
 

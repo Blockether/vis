@@ -261,16 +261,21 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
                 <ChevronIcon open={!choosing} className="size-(--vis-icon-row) shrink-0" />
                 <span className="truncate">{name}</span>
               </Button>
-              <span className="inline-flex shrink-0 items-center gap-(--layout-compact) whitespace-nowrap type-trace-caption figures-table text-dialog-hint">
+              {!ended && (
+                <>
+                  <Button variant="destructive" size="icon" className="shrink-0"
+                    aria-label={`Stop ${name}`} title={stopping ? 'Stopping…' : 'Stop'} aria-keyshortcuts={selected ? 'x' : undefined}
+                    disabled={stopping} onClick={() => void cancel(task)}>
+                    <StopIcon className={iconSize.mark} />
+                  </Button>
+                  <span aria-hidden data-stop-rule className="h-(--vis-icon-row) w-px shrink-0 bg-edge-strong" />
+                </>
+              )}
+              <span className="inline-flex shrink-0 items-center justify-end min-w-[9ch] gap-(--layout-compact) whitespace-nowrap type-trace-caption figures-table text-dialog-hint">
                 <span aria-hidden className={`size-(--vis-status-mark-size) shrink-0 ${ended ? 'bg-muted' : stopping ? 'bg-warn' : 'bg-ok'}`} />
                 {elapsed(task.started_at, endedAt ?? clock)}
               </span>
-              {ended ? <span className="text-dialog-hint">ended</span> : (
-                <Button variant="outline" size="sm" className="inline-flex shrink-0 items-center gap-(--layout-compact) border-err-ink/40 text-err-ink enabled:hover:bg-err-surface"
-                  aria-label={`Stop ${name}`} aria-keyshortcuts={selected ? 'x' : undefined} disabled={stopping} onClick={() => void cancel(task)}>
-                  <StopIcon className={iconSize.mark} />{stopping ? 'Stopping…' : 'Stop'}
-                </Button>
-              )}
+              {ended && <span className="text-dialog-hint">ended</span>}
             </div>
           );
         })}
