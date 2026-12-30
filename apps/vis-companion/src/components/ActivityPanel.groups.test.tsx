@@ -113,9 +113,13 @@ it('previews every fitting target and drops the preview when a group opens', () 
   }));
   const view = render(<ActivityPanel inline activity={{ ...base, rows }} />);
   const button = screen.getByRole('button', { name: /^Read/ });
+  const chevron = button.querySelector('.activity-verb svg');
+  expect(chevron).toBeInTheDocument();
+  expect(button.querySelectorAll('svg')).toHaveLength(1);
   expect(button).toHaveTextContent(names.join(', '));
   fireEvent.click(button);
   expect(button).not.toHaveTextContent('a.ts');
+  expect(button.querySelector('.activity-verb svg')).toBe(chevron);
   fireEvent.click(button);
   view.rerender(<ActivityPanel inline activity={{ ...base, rows: rows.map(row => ({ ...row, operation: 'grep' })) }} />);
   expect(screen.queryByRole('button', { name: /^Search/ })).toBeNull();

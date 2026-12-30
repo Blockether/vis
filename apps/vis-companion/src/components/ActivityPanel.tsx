@@ -3,7 +3,7 @@ import { MARKDOWN_LOOK } from './markdown-look';
 import { TimeLabel } from './ui/time-label';
 import { IconText } from './ui/icon-text';
 import { cn } from '@/lib/utils';
-import { CircleCheckIcon, CircleSlashIcon, CircleXIcon } from './icons';
+import { ChevronIcon, CircleCheckIcon, CircleSlashIcon, CircleXIcon } from './icons';
 import { tallySum } from '../lib/view-detail';
 import { iconSize } from './ui/classes';
 import rustLogo from './language-logos/rust.svg';
@@ -1605,6 +1605,7 @@ function ActivityGroup({
       }
     : undefined;
   const search = !singleton && !parent && group.rows[0].operation === 'grep' && group.rows[0].presenter !== 'shell';
+  const verbChevron = !repeated && !logos;
   const expanded = singleton || (open && !search);
   const names = expanded || parent || search ? [] : previewNames(group);
   const description = search ? searchDescription(group.rows.map(previewTarget)) : [];
@@ -1640,7 +1641,7 @@ function ActivityGroup({
         <CollapsibleTrigger
           variant="execution"
           size="sm"
-          inlineChevron
+          hidesChevron={verbChevron}
           open={open}
           className="min-h-(--layout-activity-row) rhythm-trace after:inset-y-0"
           tally={<GroupTally group={group} lone={lone} />}
@@ -1651,7 +1652,12 @@ function ActivityGroup({
             <span aria-hidden="true" className="flex items-center gap-(--layout-xs) emphasis-heading">
               {title?.split(' (')[0]} {logos.map((lang) => <LanguageLogo key={lang} language={lang} />)}
             </span>
-          </> : <span className={cn('max-w-1/2 shrink-0 truncate emphasis-heading', preview && 'activity-verb')}>{title}</span>}
+          </> : verbChevron ? (
+            <span className="activity-verb flex max-w-1/2 shrink-0 items-center gap-(--layout-compact) emphasis-heading">
+              <span className="truncate">{title}</span>
+              <ChevronIcon open={open} className={cn(iconSize.mark, 'shrink-0')} />
+            </span>
+          ) : <span className="max-w-1/2 shrink-0 truncate emphasis-heading">{title}</span>}
           {preview}
         </CollapsibleTrigger>
       )}
