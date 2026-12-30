@@ -60,7 +60,7 @@ export async function checkPhones(browser, base) {
     await search.fill('Theme');
     await page.getByRole('combobox', { name: 'Theme' }).waitFor();
     assert.deepEqual(await page.locator('.settings-view .picker-height:visible').evaluateAll((controls) =>
-      controls.map((el) => el.offsetHeight)), [28, 28, 28], 'Search, Theme and Mode in phone search results');
+      controls.map((el) => el.offsetHeight)), [36, 36, 36], 'Search, Theme and Mode in phone search results');
     await hitArea(search);
     await hitArea(page.getByRole('button', { name: 'Clear settings search' }));
     await page.getByRole('button', { name: 'Clear settings search' }).click();
@@ -71,7 +71,7 @@ export async function checkPhones(browser, base) {
     for (const [width, height] of [[320, 640], [359, 640], [360, 640], [390, 844], [430, 932],
       [568, 320], [639, 640], [640, 640], [740, 716], [844, 390], [768, 1024], [320, 640]]) {
       await page.setViewportSize({ width, height });
-      await checkApplicationRows(page, 28);
+      await checkApplicationRows(page, 36);
       if (width >= 640) await hitArea(search);
       await hitArea(theme);
       const buttons = await page.getByRole('radio').all();
@@ -110,7 +110,7 @@ export async function checkPhones(browser, base) {
     await page.evaluate(() => document.fonts.ready);
     for (const [width, height] of [[640, 480], [740, 716], [832, 720], [833, 720]]) {
       await page.setViewportSize({ width, height });
-      await checkApplicationRows(page, 28);
+      await checkApplicationRows(page, 36);
     }
     await page.setViewportSize({ width: 320, height: 640 });
     assert.equal(await page.getByRole('radiogroup', { name: 'Dark variant' }).count(), 0);
@@ -140,17 +140,17 @@ export async function checkPhones(browser, base) {
       return [theme.width, mode.width, mode.top > theme.top];
     }), [192, 192, true], 'A narrow panel stacks both controls on a wide desktop');
     await narrow.evaluate((el) => el.remove());
-    const override = await desktop.addStyleTag({ content: ':root { --picker-height: 38px; }' });
+    const override = await desktop.addStyleTag({ content: ':root { --height-md: 38px; }' });
     await checkApplicationRows(desktop, 38);
-    const table = await desktop.addStyleTag({ content: ':root { --diagnostics-row-height: 28px; }' });
-    await checkApplicationRows(desktop, 38, 28);
+    const table = await desktop.addStyleTag({ content: ':root { --height-lg: 48px; }' });
+    await checkApplicationRows(desktop, 38, 38);
     await table.evaluate((el) => el.remove());
     await override.evaluate((el) => el.remove());
     for (const [width, height] of [[740, 716], [740, 360], [639, 360], [390, 844], [320, 800], [1280, 900]]) {
       await desktop.setViewportSize({ width, height });
       await checkApplicationRows(desktop, 28);
     }
-    const shared = await desktop.addStyleTag({ content: ':root { --application-row-height: 34px; }' });
+    const shared = await desktop.addStyleTag({ content: ':root { --height-md: 34px; }' });
     await checkApplicationRows(desktop, 34);
     await shared.evaluate((el) => el.remove());
     await checkApplicationRows(desktop, 28);

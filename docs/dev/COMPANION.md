@@ -132,24 +132,25 @@ Keep component defaults at `initial` when they inherit a shared value. Resolve f
 - `--space-*` sets the shared scale. Use `--edge`, `--row-gap` and `--section-gap`
   for pane insets and gaps. Override one component with names such as `--search-margin`,
   `--transcript-inset` or `--composer-inset`. The queue and draft share the composer inset.
-- `--control-height` sizes buttons. `--compact-height` sizes search,
-  single-line inputs and standard selects. Override inputs with `--field-height`
-  or search with `--search-height`. Use `--choice-height` for checkboxes, segments and ranges.
-  Settings, projects, sessions and files share `--navigation-row-height`.
-  The default is 44px on touch and 32px with a fine pointer. Use
-  `--settings-row-height`, `--project-row-height` or `--session-row-height`
-  to override one group. File rows follow sessions.
+- Layout has three heights. Use the same names in Companion and the plugin SDK.
+  Regenerate the SDK with `node scripts/gen-plugin-theme.mjs` from Companion.
+  Replace old component height overrides and rebuild plugins that use them.
 - `--control-radius` and `--surface-radius` set the two corner defaults. Use a component
   role such as `--button-radius` or `--menu-radius` for exceptions. The composer starts
   square in every theme. Icon buttons and full screens stay flat.
-- A fine pointer shortens list rows even in a narrow window. Compact desktop controls need both
-  a fine pointer and 640px of width. Section gaps follow width alone. Preserve safe areas and
+- The pointer sets control heights. Section gaps follow width. Preserve safe areas and
   touch targets. Keep the offscreen session height in sync with its visible row.
+
+| Token | Mouse | Touch | Use |
+|---|---:|---:|---|
+| `--height-sm` | 24px | 32px | Small actions and transcript rows |
+| `--height-md` | 28px | 36px | Buttons, inputs, pickers and sliders |
+| `--height-lg` | 32px | 44px | Headers, tabs and navigation rows |
 
 ```css
 :root {
   --edge: 14px;
-  --control-height: 36px;
+  --height-md: 36px;
   --search-radius: 6px;
 }
 ```
@@ -158,42 +159,25 @@ Run `npm run test:layout` for the defaults, component overrides and reset in Chr
 
 ## Narrow windows
 
-Set the default scale and both phone widths in `src/tokens.css`. The breakpoint is the
-viewport width. A narrow desktop window gets the same visible controls as a phone.
-List density follows the pointer. A wide desktop keeps its compact controls even
-when the conversation is narrow. Settings, the list, the session and its sidebar
-align their headers to the viewport. Set `--session-header-height` to override
-the session bars together. On touch tablets the transcript and composer use the
-conversation width and the same two phone steps. Below 480px of height a wide
-touch conversation also uses the phone step.
+A narrow desktop window keeps mouse heights. A touch tablet keeps touch heights.
+Allow 44px of vertical reach for touch. Reserve space for invisible hit areas.
+Stacked targets can grow to fill that space. Text can wrap.
 
-| Width | Header | Input, search and picker | Action icon | Row icon | Small mark |
-|---|---:|---:|---:|---:|---:|
-| Below 360px | 36 | 32 | 16 | 14 | 12 |
-| 360 to 639px | 40 | 36 | 18 | 15 | 13 |
-| 640px and up, touch | 44 | 44 | 20 | 16 | 14 |
-| 640px and up, mouse | 40 | 28 | 16 | 14 | 12 |
+The viewport sets icon sizes. Touch conversations use their own width for
+the transcript and composer. Below 480px of height a wide touch conversation
+also uses the phone step.
 
-Below 640px the chip and small label steps are 10px and the meta step is 11px. Their line heights stay.
+| Width | Action icon | Row icon | Small mark |
+|---|---:|---:|---:|
+| Below 360px | 16 | 14 | 12 |
+| 360 to 639px | 18 | 15 | 13 |
+| 640px and up, touch | 20 | 16 | 14 |
+| 640px and up, mouse | 16 | 14 | 12 |
 
-These are CSS pixels at the default root size. Keep 44px of vertical reach for touch.
-The model picker is the exception: on a phone its rows are 36px and its sliders 28px.
-Reserve space between rows for the invisible part. In Application, Theme, Mode and
-Diagnostics share `--application-row-height` (28px) at every viewport size.
-Search settings shares it when the appearance controls are visible.
-An explicit `--picker-height` overrides this height. Use `--diagnostics-row-height`
-or `--search-height` to override only the table or search. A diagnostics row has no hit target.
-Theme and Mode share `--settings-picker-width` (176px, 160px below 360px).
-They stack in one column when their panel is narrower than 32rem.
-
-The composer actions and status line use the conversation's compact height.
-Override them separately with `--composer-action-height` and `--footer-height`.
+Below 640px the chip and small label steps are 10px and the meta step is 11px.
+Their line heights stay. Theme and Mode share `--settings-picker-width` (176px,
+160px below 360px). They stack when their panel is narrower than 32rem.
 `--composer-model-inset` moves the model label and its divider together.
-Expanded queue rows use the navigation height unless `--queue-row-height` is set.
-Steer is as tall as a chip (16px) unless `--queue-action-height` is set.
-Message headings, answer actions and tool rows share `--transcript-row-height`.
-Their default leaves room for the gaps on both sides of the touch target.
-Use `--activity-row-height` for tool rows alone. Their icons follow the row centre.
 The available width of the activity list determines where step details appear.
 
 - Give each new shared UI file a named slot and a public variable for its role.
@@ -216,7 +200,7 @@ make two roles interchangeable.
 
 - Use the spacing scale for gaps and insets. Keep row heights, minimum widths and touch
   targets independent. Changing `--space-action` must not resize a field or a settings row.
-  Use `--pane-header-height` for pane headers and `--status-mark-size` for status dots.
+  Use `--height-lg` for pane headers and `--status-mark-size` for status dots.
 - A range uses `--range-thumb-size` and `--range-track-size`. Derive the offset from
   both dimensions. For a virtual list or a menu, keep the JavaScript measurement and the CSS
   dimension together before exposing a new setting.

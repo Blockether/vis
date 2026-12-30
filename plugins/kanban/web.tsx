@@ -9,7 +9,7 @@ const css = `
   --kanban-sm: var(--space-sm, 0.5rem);
   --kanban-md: var(--space-md, 0.75rem);
   --kanban-edge: var(--edge, var(--kanban-md));
-  --kanban-control: var(--control-height, 1.75rem);
+  --kanban-control: var(--height-md, 1.75rem);
   --kanban-icon: var(--icon-row, 0.875rem);
   --kanban-line: 1px solid var(--palette-line);
   --kanban-strong-line: 1px solid var(--palette-line2);
@@ -64,7 +64,7 @@ const css = `
 .kanban .kanban-icon-button:is(:hover, :focus-visible, [aria-expanded='true']):not([aria-disabled='true']) { color: var(--palette-fg); }
 .kanban-icon-button::after {
   content: ''; position: absolute; top: 50%; left: 50%;
-  width: 28px; height: 28px; transform: translate(-50%, -50%);
+  width: var(--kanban-control); height: var(--kanban-control); transform: translate(-50%, -50%);
 }
 .kanban-composer {
   display: flex; flex: none; align-items: center; gap: var(--kanban-sm); margin: 0;
@@ -114,7 +114,7 @@ const css = `
 .kanban-menu hr { margin: 0; border: 0; border-top: var(--kanban-strong-line); }
 .kanban-menu button {
   display: flex; align-items: center; gap: var(--kanban-sm); width: 100%;
-  min-height: var(--menu-row-height, 1.5rem); padding: var(--kanban-xs) var(--kanban-md);
+  min-height: var(--height-sm, 1.5rem); padding: var(--kanban-xs) var(--kanban-md);
   border: 0; background: none; text-align: left;
 }
 .kanban-menu button:is(:hover, :focus-visible) { background: var(--palette-hover); }
@@ -130,7 +130,7 @@ const css = `
 .kanban-dialog::backdrop { background: color-mix(in oklab, var(--palette-bg) 80%, transparent); }
 .kanban-dialog header {
   display: flex; align-items: center; justify-content: space-between; gap: var(--kanban-sm);
-  min-height: 2.5rem; padding: var(--kanban-sm) var(--kanban-edge); border-bottom: var(--kanban-strong-line);
+  min-height: var(--height-lg, 2rem); padding: var(--kanban-sm) var(--kanban-edge); border-bottom: var(--kanban-strong-line);
 }
 .kanban .kanban-dialog h2 { font-size: var(--text-title, 13px); line-height: var(--leading-title, 20px); font-weight: var(--weight-heading, 600); }
 .kanban-dialog form { display: flex; flex-direction: column; gap: var(--kanban-md); margin: 0; padding: var(--kanban-edge); }
@@ -146,7 +146,7 @@ const css = `
   .kanban-card:hover { border-color: var(--palette-line2); }
 }
 @media (pointer: coarse) {
-  .kanban-input, .kanban-button, .kanban-card, .kanban-menu button { min-height: 44px; }
+  .kanban-input, .kanban-button, .kanban-card, .kanban-menu button { min-height: var(--height-lg, 44px); }
   .kanban-icon-button::after { width: 44px; height: 44px; }
   /* iOS zooms into a focused field below 16px. */
   .kanban .kanban-input { font-size: 16px; line-height: 24px; }

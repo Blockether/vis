@@ -25,11 +25,11 @@ async function check(page, selectors, initial, changes) {
 }
 
 // Expected CSS pixels. Keep these independent of the stylesheet under test.
-export function expectedScale(width, mouse) {
-  if (mouse) return { action: 16, row: 14, mark: 12, compact: 28, header: 40 };
-  if (width < 360) return { action: 16, row: 14, mark: 12, compact: 32, header: 36 };
-  if (width < 640) return { action: 18, row: 15, mark: 13, compact: 36, header: 40 };
-  return { action: 20, row: 16, mark: 14, compact: 44, header: 44 };
+export function expectedScale(width, mouse, touch = !mouse) {
+  const size = touch ? { compact: 36, header: 44 } : { compact: 28, header: 32 };
+  if (mouse || width < 360) return { action: 16, row: 14, mark: 12, ...size };
+  if (width < 640) return { action: 18, row: 15, mark: 13, ...size };
+  return { action: 20, row: 16, mark: 14, ...size };
 }
 
 export async function checkControlIcons(page, width, mouse) {

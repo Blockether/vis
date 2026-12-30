@@ -248,7 +248,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
           ))}
         </div>}
         {error && <div role="alert" className="max-h-20 overflow-y-auto px-(--layout-md) type-composer-caption text-warn">{error}</div>}
-        <footer className="flex min-h-[calc(var(--touch-target)+var(--layout-pixel))] shrink-0 items-center icon-row border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-(--layout-sm) text-dialog-hint type-composer-caption">
+        <footer className="flex min-h-[calc(var(--layout-touch-target)+var(--layout-pixel))] shrink-0 items-center icon-row border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-(--layout-sm) text-dialog-hint type-composer-caption">
           {!paste && <QueueEditTools client={client} sid={sid} onFiles={addFiles} onText={insert} onError={setError} onBusy={setVoice} />}
           <div className="flex-1" />
           <Button variant="ghost" size="icon" className="text-accent-ink" aria-label={paste ? 'Apply' : 'Save'}

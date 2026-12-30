@@ -68,25 +68,21 @@ it.each([[IPHONE, true], [ANDROID, false]])('stops the zoom on focus only on iOS
 it('gives stacked menu rows the same touch floor as lists and keeps compact pointer menus', () => {
   const layout = read('src/layout.css');
   const tokens = read('src/tokens.css').split('@variant pointer-fine')[0];
-  expect(tokens).toContain('--row-height: --spacing(11);');
-  expect(layout).toContain('--layout-row: var(--row-height);');
-  // A mouse gets the same compact menu at every width. Adjacent touch targets cannot overlap.
-  expect(read('src/tokens.css')).toMatch(/@variant pointer-fine \{[^}]*--menu-row-height: --spacing\(6\);/);
-  expect(tokens).toContain('--menu-row-height: --spacing(8);');
-  expect(layout).toContain('--layout-stacked-min: var(--touch-target);');
-  expect(layout).toContain('--layout-menu-row: max(var(--layout-stacked-min), var(--menu-row-height));');
-  expect(layout).toMatch(/@variant pointer-fine \{\s*--layout-stacked-min: 0px;/);
-  expect(layout).toContain('--layout-navigation-row: var(--navigation-row-height, var(--layout-row));');
-  expect(layout).toContain('--layout-project-row: var(--project-row-height, var(--layout-navigation-row));');
-  expect(layout).toContain('--layout-project-row: var(--settings-row-height, var(--layout-navigation-row));');
-  expect(layout).toContain('--layout-session-row: var(--session-row-height, var(--layout-navigation-row));');
+  expect(tokens).toContain('--height-lg: var(--_mobile-lg);');
+  expect(layout).toContain('--layout-touch-target: --spacing(11);');
+  expect(layout).toContain('--layout-stacked-min: var(--layout-touch-target);');
+  expect(layout).toContain('--layout-menu-row: max(var(--layout-stacked-min), var(--height-sm));');
+  expect(layout).toMatch(/@variant pointer-fine \{[^}]*--layout-stacked-min: 0px;/);
+  for (const row of ['row', 'navigation-row', 'project-row', 'session-row']) {
+    expect(layout).toContain('--layout-' + row + ': var(--height-lg);');
+  }
 });
 
 it('gives the search row, the project options and the machine switch the reach of a finger', () => {
   const trigger = (file: string, mark: string) => read(file).split(mark)[1].slice(0, 700);
   expect(trigger('src/components/ui/search-input.tsx', 'function SearchTrigger')).toContain('cn(searchRow,');
   expect(trigger('src/layout.css', '@utility picker-height')).toContain('height: var(--layout-compact-height)');
-  expect(read('src/layout.css')).toContain('--layout-compact-min: var(--touch-target);');
+  expect(read('src/layout.css')).toContain('--layout-compact-min: var(--layout-touch-target);');
   expect(trigger('src/components/SessionNavigator.tsx', 'label="Project list options"')).toContain('project-row-height');
   expect(trigger('src/components/SessionNavigator.tsx', 'MACHINE_TAB_CLASS =')).toContain('session-row-height');
 });

@@ -25,11 +25,11 @@ const CALENDAR_DAY_CLASS =
 
 // The date and time field keeps its frame marked while the panel is open.
 const DATE_TIME_TRIGGER_CLASS =
-  "relative flex h-(--layout-picker-height) w-full min-w-0 items-center gap-(--layout-gap) rounded-none border border-field-edge bg-input px-(--layout-control) text-left face-app type-ui text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent-edge focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-accent-edge disabled:text-muted data-[state=open]:border-accent sm:px-(--layout-md) mouse:after:content-none";
+  "relative flex h-(--layout-control-height) w-full min-w-0 items-center gap-(--layout-gap) rounded-none border border-field-edge bg-input px-(--layout-control) text-left face-app type-ui text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent-edge focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-accent-edge disabled:text-muted data-[state=open]:border-accent sm:px-(--layout-md) mouse:after:content-none";
 
 // Center two digits in a fixed box with no side padding.
 const TIME_SEGMENT_CLASS =
-  'h-(--layout-picker-height) w-9 rounded-none border border-field-edge bg-input text-center face-app type-calendar figures-table text-white transition-[border-color,box-shadow] focus:border-accent-edge focus:outline-none focus:ring-(length:--focus-thin-width) focus:ring-accent-edge disabled:text-muted motion-reduce:transition-none';
+  'h-(--layout-control-height) w-9 rounded-none border border-field-edge bg-input text-center face-app type-calendar figures-table text-white transition-[border-color,box-shadow] focus:border-accent-edge focus:outline-none focus:ring-(length:--focus-thin-width) focus:ring-accent-edge disabled:text-muted motion-reduce:transition-none';
 
 const DAY_MS = 86_400_000;
 

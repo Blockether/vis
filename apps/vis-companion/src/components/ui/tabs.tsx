@@ -72,7 +72,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
           aria-label={digest ? choice.label : undefined}
           title={choice.hint}
           className={cn(
-            'app-focus-ring shrink-0 face-app type-ui',
+            'app-focus-ring min-h-(--height-lg) shrink-0 face-app type-ui',
             !digest && 'px-(--layout-md)',
             choice.icon && 'inline-flex items-center gap-(--layout-compact)',
             // The chosen tab of a bar has the accent as its ground, so accent ink would vanish on it.
@@ -82,8 +82,8 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
               ? index === selectedAt
                 ? 'bg-accent text-accent-foreground'
                 : 'text-dialog-hint'
-              : cn('border-b border-transparent text-dialog-hint', !digest && 'py-(--layout-sm)', index === selectedAt && 'border-accent text-fg'),
-            digest && 'min-h-(--layout-digest-tab) flex-none flex-row gap-(--layout-xs) whitespace-nowrap @lg:min-h-(--layout-digest-tab-wide) p-0 type-digest-tab rhythm-row',
+              : cn('border-b border-transparent text-dialog-hint', index === selectedAt && 'border-accent text-fg'),
+            digest && 'flex-none flex-row gap-(--layout-xs) whitespace-nowrap p-0 type-digest-tab rhythm-row',
             digest && index === selectedAt && 'border-current',
             digest && index < choices.length - 1 &&
               'relative after:absolute after:top-1/2 after:-right-2 after:h-3 after:-translate-y-1/2 after:border-r after:border-edge-strong @lg:after:-right-2.5',

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { SearchIcon } from '../components/icons';
 import { iconSize } from '../components/ui/classes';
+import { Button } from '../components/ui/button';
 import { Closable } from '../components/ui/closable';
 import { DictateButton } from '../components/ui/dictate-button';
 import { DraftActions } from '../components/ui/draft-actions';
@@ -16,6 +17,12 @@ const scale = [
 const scaleVariables = scale.flatMap(({ name }) => ['--text-' + name, '--leading-' + name]);
 
 const spacing = ['xs', 'sm', 'md', 'lg', 'xl', 'xxl'].map(size => '--space-' + size);
+
+const heights = [
+  { size: 'sm', desktop: 24, mobile: 32, use: 'Small actions' },
+  { size: 'md', desktop: 28, mobile: 36, use: 'Buttons and fields' },
+  { size: 'lg', desktop: 32, mobile: 44, use: 'Headers, tabs and rows' },
+] as const;
 
 export function Foundations() {
   return <>
@@ -46,6 +53,28 @@ export function Foundations() {
           </dd>
         </div>)}
       </dl>
+    </Example>
+    <Example id="layout" title="Layout" summary="Default heights for mouse and touch." variables={heights.map(({ size }) => '--height-' + size)}>
+      <table className="w-full max-w-xl text-left type-ui">
+        <thead className="text-dialog-hint">
+          <tr><th>Size</th><th>Desktop</th><th>Mobile</th><th className="hidden @md/preview:table-cell">Use</th></tr>
+        </thead>
+        <tbody>
+          {heights.map(({ size, use, ...values }) => <tr key={size}>
+            <th scope="row" className="pt-(--layout-md) emphasis-strong">{size.toUpperCase()}</th>
+            {(['desktop', 'mobile'] as const).map(device => (
+              <td key={device} className="pt-(--layout-md)">
+                <Button asChild variant="outline" className="pointer-events-none inline-flex items-center justify-center">
+                  <span data-size={size} style={{ minHeight: 'var(--_' + device + '-' + size + ')' }}>
+                    {values[device]} px
+                  </span>
+                </Button>
+              </td>
+            ))}
+            <td className="hidden pt-(--layout-md) @md/preview:table-cell">{use}</td>
+          </tr>)}
+        </tbody>
+      </table>
     </Example>
     <Example id="icons" title="Icons" summary="Choose a size by its use in the interface." variables={roles('icon')}>
       {Object.entries(iconSize).map(([name, size]) => <div className="flex items-center gap-(--layout-sm)" key={name}>

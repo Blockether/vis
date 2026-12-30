@@ -112,12 +112,12 @@ it('uses square defaults and keeps the Modern radii independent of spacing', () 
 
 it('keeps the larger touch defaults and uses pointer-only sizing for list rows', () => {
   // User report: menu rows grew in a narrow window with a mouse. Their size follows the pointer only.
-  expect([...fine.keys()].sort()).toEqual(['--menu-padding', '--menu-row-height', '--row-height']);
-  expect([...mouse.keys()].sort()).toEqual([
-    'action-row-height', 'compact-height', 'control-height', 'disclosure-height', 'header-height', 'icon-action', 'icon-chip',
-    'icon-mark', 'icon-row', 'inline-button-height', 'item-small-height',
-    'model-picker-row-height', 'slider-height', 'touch-target',
-  ].map((role) => `--${role}`));
+  expect([...fine.keys()]).toEqual(['--menu-padding']);
+  expect([...mouse.keys()].sort()).toEqual(['--icon-action', '--icon-chip', '--icon-mark', '--icon-row']);
+  expect([...names(tokens)].filter(name => name.includes('height') || name === '--touch-target'))
+    .toEqual(['--height-sm', '--height-md', '--height-lg']);
+  expect(['sm', 'md', 'lg'].map(size => touch.get('--_desktop-' + size))).toEqual([6, 7, 8]);
+  expect(['sm', 'md', 'lg'].map(size => touch.get('--_mobile-' + size))).toEqual([8, 9, 11]);
   for (const [name, value] of [...mouse, ...fine]) expect(touch.get(name), name).toBeGreaterThanOrEqual(value);
   // User report: the smaller gap of the desktop put the header arrows too close together.
   expect(touch.get('--action-gap')).toBe(3);
@@ -201,13 +201,8 @@ it('accounts for every component size at both phone widths', () => {
   const regular = sizes(phone);
   const small = sizes(narrow);
   const fixed = new Set([
-    // Touch rows, fields and targets keep their pointer rules.
-    'row-height', 'application-row-height', 'control-height', 'inline-button-height', 'item-height', 'item-small-height',
-    'disclosure-height', 'action-row-height', 'radio-row-height', 'menu-row-height',
-    'model-picker-row-height', 'composer-min-height',
-    'textarea-height', 'small-action-size', 'touch-target', 'session-header-height',
-    // Marks, meters and image sizes stay independent of screen width.
-    'switch-height', 'switch-small-height', 'choice-mark-size', 'range-thumb-size', 'range-track-size',
+    'small-action-size',
+    'choice-mark-size', 'range-thumb-size', 'range-track-size',
     'avatar-small-size', 'avatar-size', 'avatar-large-size', 'toast-meter-size', 'status-mark-size',
     'focus-width', 'focus-thin-width', 'diff-add-rail-width',
     'selection-edge-width', 'file-bar-edge-width',
@@ -218,7 +213,7 @@ it('accounts for every component size at both phone widths', () => {
   const shared = dimensions.map(([name]) => name).filter((name) => !regular.has(name));
   expect(shared.sort()).toEqual([...fixed].sort());
   for (const name of small.keys()) expect(regular.has(name), name).toBe(true);
-  for (const name of ['header-height', 'pane-header-height', 'compact-height', 'icon-action', 'icon-row', 'icon-mark', 'icon-chip']) {
+  for (const name of ['icon-action', 'icon-row', 'icon-mark', 'icon-chip']) {
     expect(regular.has(name), name).toBe(true);
     expect(small.has(name), name).toBe(true);
   }

@@ -32,18 +32,24 @@ async function check(page) {
   assert.deepEqual(sections.filter(item => item.overflow > 1), [], 'Clipped sections');
   assert.doesNotMatch(await page.locator('main').innerText(), /\b(?:kanban|boards?)\b/i);
   assert.deepEqual(await page.locator('[data-group="Foundations"] [data-example]').evaluateAll(nodes =>
-    nodes.map(node => node.id)), ['palette', 'typography', 'spacing', 'icons']);
-  assert.equal(await page.locator('nav a[href="#layout"]').count(), 0);
-  const heights = ['--control-height', '--compact-height', '--touch-target', '--row-height', '--header-height'];
-  const heightRoles = async id => (await page.locator('#' + id).getAttribute('data-roles')).split(' ')
-    .filter(role => heights.includes(role)).sort();
-  assert.deepEqual(await heightRoles('button'), ['--control-height', '--touch-target']);
-  for (const id of ['input', 'search-input', 'select']) {
-    assert.deepEqual(await heightRoles(id), ['--compact-height', '--touch-target']);
+    nodes.map(node => node.id)), ['palette', 'typography', 'spacing', 'layout', 'icons']);
+  assert.equal(await page.locator('nav a[href="#layout"]').count(), 1);
+  const heights = ['--height-sm', '--height-md', '--height-lg'];
+  assert.deepEqual((await page.locator('#layout').getAttribute('data-roles')).split(' '), heights);
+  assert.deepEqual(await page.locator('#layout [data-size]').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
+    [24, 32, 28, 36, 32, 44]);
+  const fine = await page.evaluate(() => matchMedia('(pointer: fine)').matches);
+  assert.deepEqual(await page.locator('#tabs [role="tab"]').evaluateAll(nodes => [...new Set(nodes.map(n => n.offsetHeight))]),
+    [fine ? 32 : 44]);
+  assert.deepEqual(await page.locator('#button [data-preview] button').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
+    Array(5).fill(fine ? 28 : 36));
+  for (const id of ['button', 'input', 'search-input', 'select']) {
+    assert((await page.locator('#' + id).getAttribute('data-roles')).split(' ').includes('--height-md'));
   }
-  assert((await heightRoles('item')).includes('--row-height'));
-  assert((await heightRoles('dialog')).includes('--header-height'));
-  assert.deepEqual(await heightRoles('spinner'), []);
+  for (const id of ['item','dialog','tabs']) {
+    assert((await page.locator('#' + id).getAttribute('data-roles')).split(' ').includes('--height-lg'));
+  }
+  assert.equal(await page.locator('#variables [data-variable$="-height"], #variables [data-variable="--touch-target"]').count(), 0);
   const typography = page.locator('#typography');
   const steps = ['display', 'head', 'subhead', 'message', 'title', 'body', 'ui'];
   const samples = typography.locator('[data-preview] dl > div');
@@ -217,7 +223,7 @@ async function check(page) {
   await save.focus();
   assert(await save.evaluate(node => node === document.activeElement));
   await button.getByRole('button', { name: 'Variables' }).click();
-  await button.locator('[data-variable="--button-height"]').waitFor();
+  await button.locator('[data-variable="--height-md"]').waitFor();
   await page.locator('#dialog [data-preview] button').first().click();
   await page.getByRole('dialog').first().waitFor();
   await page.keyboard.press('Escape');

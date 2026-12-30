@@ -208,8 +208,8 @@ it('gives every bar the shared edge', () => {
 // User report: a taller phone header must not make the footer rows taller.
 it('keeps the header height apart from the footer rows', () => {
   const css = readFileSync('src/layout.css', 'utf8');
-  expect(css).toContain('--layout-header: var(--header-height);');
-  expect(css).toContain('--layout-footer-height: var(--footer-height, var(--layout-field));');
+  expect(css).toContain('--layout-header: var(--height-lg);');
+  expect(css).toContain('--layout-footer-height: var(--height-md);');
   expect(css).toMatch(/@utility footer-row-height \{[^}]*height: calc\(var\(--layout-footer-height\) - var\(--layout-pixel\)\);/);
 });
 

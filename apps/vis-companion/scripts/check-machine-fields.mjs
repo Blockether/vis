@@ -15,7 +15,7 @@ async function checkFields(browser, base, touch) {
     await page.getByLabel('Bearer token', { exact: true }).waitFor();
     for (const width of [1280, 640, 639, 390, 360, 359, 320, 1280]) {
       await page.setViewportSize({ width, height: 800 });
-      const { compact } = expectedScale(width, !touch && width >= 640);
+      const { compact } = expectedScale(width, !touch && width >= 640, touch);
       const heights = await fields.evaluateAll((inputs) => inputs.map((el) => el.offsetHeight));
       assert.deepEqual(heights, [compact, compact], 'Machine fields at ' + width);
       if (touch) {

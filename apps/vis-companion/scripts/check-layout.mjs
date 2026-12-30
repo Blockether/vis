@@ -153,25 +153,25 @@ async function checkControls(page, width, touch, modern) {
       icon: box('[data-slot=search-input] button'),
     };
   });
-  const control = mouse ? 28 : 32;
-  const { compact, mark } = expectedScale(width, mouse);
+  const control = touch ? 36 : 28;
+  const { compact, mark } = expectedScale(width, mouse, touch);
   const radius = modern ? 8 : 0;
   const initial = await read();
   const inset = width < 640 ? 10 : 12;
   assert.deepEqual(initial, {
     search: [compact, 12, radius], trigger: [compact, 12, radius],
-    theme: [28, 8, radius], mode: [28, 0, radius],
+    theme: [compact, 8, radius], mode: [compact, 0, radius],
     select: [compact, 8, radius], field: [compact, 12, radius], button: [control, inset, radius],
     track: [20, 2, radius], thumb: [16, 0, radius], icon: [mark, 0, 0],
   });
   const inline = page.getByRole('button', { name: 'Edit', exact: true });
-  assert.equal(await inline.evaluate((el) => el.offsetHeight), mouse ? 20 : 24);
-  await override(page, '--space-sm: 10px; --control-height: 38px; --inline-button-height: 30px;', async () => {
+  assert.equal(await inline.evaluate((el) => el.offsetHeight), touch ? 32 : 24);
+  await override(page, '--space-sm: 10px; --height-md: 38px; --height-sm: 30px;', async () => {
     const shared = await read();
-    assert.deepEqual(shared.theme, [28, 10, radius]);
-    assert.deepEqual(shared.select, [compact, 10, radius]);
+    assert.deepEqual(shared.theme, [38, 10, radius]);
+    assert.deepEqual(shared.select, [38, 10, radius]);
     assert.deepEqual(shared.button, [38, inset, radius]);
-    assert.deepEqual(shared.field, initial.field);
+    assert.deepEqual(shared.field, [38, 12, radius]);
     assert.equal(await inline.evaluate((el) => el.offsetHeight), 30);
     assert.equal(await page.locator('button.search-band').evaluate((el) => el.parentElement.clientWidth - el.offsetWidth), 20);
   });
@@ -187,28 +187,28 @@ async function checkControls(page, width, touch, modern) {
       return box;
     }), ['9px', 'clip']);
   });
-  if (!mouse) {
-    await override(page, '--control-height: 18px; --field-height: 16px; --compact-height: 20px;', async () => {
+  if (touch) {
+    await override(page, '--height-md: 18px;', async () => {
       const adjusted = await read();
-      const floor = width < 640 ? 32 : 44;
+      const floor = 32;
       for (const name of ['search', 'trigger', 'field', 'select']) assert.equal(adjusted[name][0], floor);
-      assert.deepEqual(adjusted.theme, initial.theme);
-      assert.deepEqual(adjusted.mode, initial.mode);
-      assert.deepEqual(adjusted.button, initial.button);
+      assert.equal(adjusted.theme[0], floor);
+      assert.equal(adjusted.mode[0], floor);
+      assert.equal(adjusted.button[0], floor);
     });
   }
   const preview = page.locator('[data-transcript-preview]');
   const corner = (node) => node.evaluate((el) => getComputedStyle(el).borderTopLeftRadius);
   assert.equal(await corner(preview), modern ? '12px' : '0px');
-  await override(page, '--control-radius: 6px; --surface-radius: 15px; --compact-height: 48px; --edge: 16px;', async () => {
+  await override(page, '--control-radius: 6px; --surface-radius: 15px; --height-md: 48px; --edge: 16px;', async () => {
     const edited = await read();
     assert.deepEqual(edited.search, [48, 16, 6]);
-    assert.deepEqual(edited.mode, [28, 0, 6]);
+    assert.deepEqual(edited.mode, [48, 0, 6]);
     assert.deepEqual(edited.field, [48, 16, 6]);
     assert.deepEqual(edited.icon, initial.icon);
     assert.equal(await corner(preview), '15px');
-    await override(page, '--search-margin: 11px; --search-height: 50px; --search-inset: 17px; --search-radius: 3px;', async () => {
-      const search = [50, 17, 3];
+    await override(page, '--search-margin: 11px; --search-inset: 17px; --search-radius: 3px;', async () => {
+      const search = [48, 17, 3];
       assert.deepEqual(await read(), { ...edited, search, trigger: search });
       const trigger = page.locator('button.search-band');
       assert.equal(await trigger.evaluate((el) => el.parentElement.clientWidth - el.offsetWidth), 22);
@@ -217,10 +217,10 @@ async function checkControls(page, width, touch, modern) {
     assert.deepEqual(await read(), edited);
   });
   await override(page, `
-    --picker-height: 46px; --picker-inset: 13px; --picker-radius: 5px;
-    --menu-row-height: 38px; --menu-inset: 17px; --menu-radius: 7px;
+    --picker-inset: 13px; --picker-radius: 5px;
+    --height-sm: 38px; --menu-inset: 17px; --menu-radius: 7px;
   `, async () => {
-    assert.deepEqual(await read(), { ...initial, theme: [46, 13, 5], mode: [46, 0, 5], select: [46, 13, 5] });
+    assert.deepEqual(await read(), { ...initial, theme: [compact, 13, 5], mode: [compact, 0, 5], select: [compact, 13, 5] });
     const options = page.locator('button.type-picker-value');
     assert.deepEqual(await options.evaluateAll((items) => items.map((item) => {
       const style = getComputedStyle(item);
@@ -242,12 +242,12 @@ async function checkControls(page, width, touch, modern) {
     await page.keyboard.press('Escape');
   });
   await override(page, `
-    --field-height: 40px; --field-inset: 19px; --field-radius: 4px;
-    --button-height: 36px; --button-inset: 14px; --button-radius: 2px;
-    --switch-height: 24px; --switch-radius: 9px;
+    --field-inset: 19px; --field-radius: 4px;
+    --button-inset: 14px; --button-radius: 2px;
+    --switch-radius: 9px;
   `, async () => {
-    assert.deepEqual(await read(), { ...initial, field: [!mouse && width >= 640 ? 44 : 40, 19, 4], button: [36, 14, 2],
-      track: [24, 2, 9], thumb: [20, 0, 9] });
+    assert.deepEqual(await read(), { ...initial, field: [compact, 19, 4], button: [compact, 14, 2],
+      track: [20, 2, 9], thumb: [16, 0, 9] });
   });
   assert.deepEqual(await read(), initial);
   await checkSearchInsets(page, mouse);
@@ -360,11 +360,11 @@ async function checkSession(page, width, touch) {
   });
   const initial = await session();
   const border = width < 640 ? 0 : 1;
-  assert.deepEqual(initial, ['12px', border ? '11px' : '12px', '8px', border ? '8px' : '6px', '0px', '28px', '84px']);
+  assert.deepEqual(initial, ['12px', border ? '11px' : '12px', '8px', border ? '8px' : '6px', '0px', touch ? '36px' : '28px', '84px']);
   await override(page, `
     --transcript-inset: 17px; --composer-gap: 11px; --composer-padding: 7px;
     --composer-inset: 20px; --composer-radius: 6px;
-    --composer-min-height: 34px; --composer-line-padding: 9px;
+    --height-md: 34px; --composer-line-padding: 9px;
   `, async () => {
     assert.deepEqual(await session(), ['17px', (20 - border) + 'px', '7px', '11px', '6px', '34px', '90px']);
   });
@@ -399,14 +399,14 @@ async function checkSession(page, width, touch) {
   const mouse = width >= 640 && !touch;
   const defaults = {
     session: touch ? 44 : 32, project: touch ? 44 : 32, settings: touch ? 44 : 32,
-    header: expectedScale(width, mouse).header, section: width < 640 ? 12 : 16, choice: mouse ? 28 : 44,
+    header: expectedScale(width, mouse, touch).header, section: width < 640 ? 12 : 16, choice: touch ? 44 : 28,
   };
   assert.deepEqual(await rows(), defaults);
   await override(page, `
-    --session-row-height: 50px; --project-row-height: 48px; --section-gap: 14px;
-    --settings-row-height: 46px; --settings-header-height: 56px; --choice-height: 52px;
+    --height-lg: 50px; --section-gap: 14px;
+    --height-md: 52px;
   `, async () => {
-    assert.deepEqual(await rows(), { session: 50, project: 48, settings: 46, header: 56, section: 14, choice: 52 });
+    assert.deepEqual(await rows(), { session: 50, project: 50, settings: 50, header: 50, section: 14, choice: 52 });
   });
   assert.deepEqual(await rows(), defaults);
 }
@@ -422,17 +422,14 @@ async function checkModels(page, width, touch) {
       ...['.picker-provider', '.picker-add', '.level-slider'].map((selector) => document.querySelector(selector).offsetHeight)];
   });
   const initial = await read();
-  // Reported: a provider was too tight and a model too loose at one shared height.
-  const isTablet = touch && width >= 640;
-  const row = isTablet ? 44 : mouse ? 28 : 36;
-  const provider = width >= 640 ? 48 : row;
-  const slider = isTablet ? 44 : mouse ? 32 : 28;
-  assert.deepEqual(initial, [row + 'px', '12px', '12px', provider, slider + 1, slider]);
+  const row = touch ? 44 : 32;
+  const slider = touch ? 36 : 28;
+  assert.deepEqual(initial, [row + 'px', '12px', '12px', row, slider + 1, slider]);
   await override(page, `
-    --model-picker-row-height: 45px; --model-picker-inset: 8px; --model-picker-gap: 9px;
-    --provider-row-height: 51px; --slider-height: 40px;
+    --height-md: 45px; --model-picker-inset: 8px; --model-picker-gap: 9px;
+    --height-lg: 51px;
   `, async () => {
-    assert.deepEqual(await read(), ['45px', '9px', '8px', 51, isTablet ? 45 : 41, isTablet ? 44 : 40]);
+    assert.deepEqual(await read(), ['51px', '9px', '8px', 51, 46, 45]);
   });
   assert.deepEqual(await read(), initial);
 }

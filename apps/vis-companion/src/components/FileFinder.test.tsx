@@ -43,7 +43,7 @@ it('gives the file search the same field as the model search, without a focus ba
   expect(rule).not.toContain('border-block:');
   const height = readFileSync('src/layout.css', 'utf8').split('@utility picker-height {')[1]?.split('@utility ')[0];
   expect(height).toContain('height: var(--layout-compact-height)');
-  expect(readFileSync('src/tokens.css', 'utf8').split('@variant mouse')[1]).toContain('--compact-height: --spacing(7);');
+  expect(readFileSync('src/tokens.css', 'utf8').split('@variant pointer-fine')[1]).toContain('--height-md: var(--_desktop-md);');
   expect(rule).not.toContain('focus');
 });
 

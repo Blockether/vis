@@ -165,7 +165,7 @@ export function FloatingWindow({
           {actions}
           <CloseButton
             aria-label={`Close ${title.toLowerCase()}`}
-            className="size-(--touch-target) self-center"
+            className="size-(--layout-touch-target) self-center"
             onClick={onClose}
           />
         </header>
@@ -176,7 +176,7 @@ export function FloatingWindow({
             aria-label="Resize window"
             aria-orientation="horizontal"
             tabIndex={0}
-            className="absolute right-0 bottom-0 grid size-(--touch-target) cursor-nwse-resize touch-none place-items-end text-dialog-hint focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-accent-edge"
+            className="absolute right-0 bottom-0 grid size-(--layout-touch-target) cursor-nwse-resize touch-none place-items-end text-dialog-hint focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-accent-edge"
             onPointerDown={size}
             onKeyDown={sizeByKey}
           >

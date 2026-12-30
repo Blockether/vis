@@ -114,98 +114,50 @@
     --section-gap: initial;
     --row-gap: initial;
     --transcript-inset: initial;
-    --transcript-row-height: initial;
-    --activity-row-height: initial;
     --activity-verb-width: initial;
     --visualization-inset: 8px;
 
     /* === Rows and controls === */
-    --row-height: --spacing(11);
-    --navigation-row-height: initial;
-    --project-row-height: initial;
-    --project-item-height: initial;
-    --session-row-height: initial;
-    --settings-row-height: initial;
-    --application-row-height: --spacing(7);
-    --diagnostics-row-height: initial;
-    --settings-header-height: initial;
-    --session-header-height: --spacing(8);
     --settings-gap: initial;
     --settings-picker-width: initial;
-    --footer-height: initial;
-    --queue-row-height: initial;
-    --queue-action-height: initial;
-    --control-height: --spacing(8);
-    --compact-height: --spacing(11);
-    --choice-height: initial;
-    --button-height: initial;
     --button-inset: initial;
     --button-padding: initial;
-    --inline-button-height: --spacing(6);
-    --field-height: initial;
     --field-inset: initial;
     --field-padding: initial;
-    --switch-height: --spacing(5);
-    --switch-small-height: --spacing(4);
     --switch-inset: --spacing(0.5);
 
     --control-min-width: initial;
-    --pane-header-height: --spacing(13);
     --choice-mark-size: --spacing(4);
     --range-thumb-size: --spacing(3);
     --range-track-size: --spacing(1);
-    --textarea-height: --spacing(20);
     --textarea-grow-min: initial;
     --textarea-grow-max: --spacing(40);
     --avatar-small-size: --spacing(6);
     --avatar-size: --spacing(9);
     --avatar-large-size: --spacing(12);
-    --item-height: --spacing(12);
-    --item-small-height: --spacing(9);
-    --disclosure-height: --spacing(8);
-    --action-row-height: --spacing(9);
     --small-action-size: --spacing(6);
-    --confirm-height: initial;
-    --option-height: initial;
-    --radio-row-height: --spacing(9);
-    --digest-tab-height: initial;
-    --window-bar-height: initial;
-    --dialog-height: initial;
-    --queue-editor-height: initial;
-    --queue-paste-height: initial;
-    --calendar-day-height: initial;
-    --menu-action-height: initial;
-    --alert-height: initial;
     --toast-meter-size: --spacing(1);
     --status-mark-size: --spacing(1.5);
 
     /* === Search, pickers and menus === */
-    --search-height: initial;
     --search-margin: initial;
     --search-inset: initial;
     --search-gap: initial;
-    --picker-height: initial;
     --picker-inset: initial;
     --picker-gap: initial;
-    --menu-row-height: --spacing(8);
     --menu-inset: initial;
     --menu-gap: initial;
     --menu-padding: --spacing(1);
-    --model-picker-row-height: --spacing(9);
     --model-picker-inset: initial;
     --model-picker-gap: initial;
-    --provider-row-height: initial;
     --provider-selected-background: initial;
-    --slider-height: --spacing(9);
 
     /* === Composer === */
     --composer-gap: initial;
-    --composer-action-height: initial;
     --composer-model-inset: initial;
     --composer-padding: initial;
     --composer-inset: initial;
     --composer-line-padding: initial;
-    --composer-min-height: --spacing(7);
 
     /* === Emphasis and depth === */
     --focus-width: 2px;
@@ -556,59 +508,49 @@
 
     /* === Controls === */
     /* The invisible reach of an icon control. */
-    --touch-target: --spacing(11);
     /* The space between two icon controls of a bar. */
     --action-gap: --spacing(3);
 
     /* Phone defaults also apply to a narrow conversation on a tablet. */
-    --phone-header-height: --spacing(10);
-    --phone-compact-height: --spacing(9);
     --phone-icon-action: --spacing(4.5);
     --phone-icon-row: --spacing(3.75);
     --phone-icon-mark: --spacing(3.25);
     --phone-icon-chip: --spacing(3);
-    --narrow-header-height: --spacing(9);
-    --narrow-compact-height: --spacing(8);
     --narrow-icon-action: --spacing(4);
     --narrow-icon-row: --spacing(3.5);
     --narrow-icon-mark: --spacing(3);
     --narrow-icon-chip: --spacing(2.75);
 
-    /* === Bars === */
-    --header-height: --spacing(11);
+    /* One scale for all single-line surfaces. Width only changes the icon scale. */
+    --_desktop-sm: --spacing(6);
+    --_desktop-md: --spacing(7);
+    --_desktop-lg: --spacing(8);
+    --_mobile-sm: --spacing(8);
+    --_mobile-md: --spacing(9);
+    --_mobile-lg: --spacing(11);
+    --height-sm: var(--_mobile-sm);
+    --height-md: var(--_mobile-md);
+    --height-lg: var(--_mobile-lg);
 
     /* A narrow window with a mouse still has short list and menu rows. */
     @variant pointer-fine {
-      --row-height: --spacing(9);
-      --menu-row-height: --spacing(6);
+      --height-sm: var(--_desktop-sm);
+      --height-md: var(--_desktop-md);
+      --height-lg: var(--_desktop-lg);
       --menu-padding: --spacing(0.5);
     }
 
     @variant mouse {
-      --control-height: --spacing(7);
-      --compact-height: --spacing(7);
-      --inline-button-height: --spacing(5);
-      --item-small-height: --spacing(8);
-      --disclosure-height: --spacing(6);
-      --action-row-height: --spacing(7);
-      --model-picker-row-height: --spacing(7);
-      --slider-height: --spacing(8);
       --icon-action: --spacing(4);
       --icon-row: --spacing(3.5);
       --icon-mark: --spacing(3);
       --icon-chip: --spacing(2.75);
-      --touch-target: --spacing(8);
-      --header-height: --spacing(10);
     }
   }
 
-  /* Width controls the visible scale. Pointer density controls the hit area.
-     Small windows get the same scale on a phone and on a desktop. */
+  /* Narrow viewports use smaller icons. */
   @media (width < 40rem) {
     :root {
-      --header-height: var(--phone-header-height);
-      --pane-header-height: --spacing(11);
-      --compact-height: var(--phone-compact-height);
       /* A phone has no label below 10px. The line heights stay, so no row grows. */
       --text-chip: 10px;
       --small-label-text: 10px;
@@ -617,7 +559,6 @@
       --icon-row: var(--phone-icon-row);
       --icon-mark: var(--phone-icon-mark);
       --icon-chip: var(--phone-icon-chip);
-      --slider-height: --spacing(7);
       --settings-picker-width: --spacing(44);
       --picker-inset: var(--space-sm);
       --settings-gap: --spacing(1.5);
@@ -626,9 +567,6 @@
 
   @media (width < 22.5rem) {
     :root {
-      --header-height: var(--narrow-header-height);
-      --pane-header-height: --spacing(10);
-      --compact-height: var(--narrow-compact-height);
       --icon-action: var(--narrow-icon-action);
       --icon-row: var(--narrow-icon-row);
       --icon-mark: var(--narrow-icon-mark);
@@ -656,7 +594,6 @@
 
     @container session (width < 40rem) or (height < 30rem) {
       [data-session-surface] > :not([data-session-header]) {
-        --panel-compact-height: var(--phone-compact-height);
         --panel-icon-action: var(--phone-icon-action);
         --panel-icon-row: var(--phone-icon-row);
         --panel-icon-mark: var(--phone-icon-mark);
@@ -665,7 +602,6 @@
     }
     @container session (width < 22.5rem) {
       [data-session-surface] > :not([data-session-header]) {
-        --panel-compact-height: var(--narrow-compact-height);
         --panel-icon-action: var(--narrow-icon-action);
         --panel-icon-row: var(--narrow-icon-row);
         --panel-icon-mark: var(--narrow-icon-mark);

@@ -359,7 +359,7 @@ export function QueuedTurnsTray({
                       {rich && (
                         <label htmlFor={isReadOnly ? undefined : editId} className="block min-h-(--layout-queue-row) cursor-pointer content-center text-white [&_*]:select-none">
                           {/* A chip that does not fit wraps out of the one visible line. It is never cut in half. */}
-                          <span className="line-clamp-1 break-all"><QueuedPreview item={item} client={client} sid={sid} /></span>
+                          <span className="line-clamp-1 break-all [&_.type-inline-chip]:h-(--height-sm)"><QueuedPreview item={item} client={client} sid={sid} /></span>
                         </label>
                       )}
                     </div>

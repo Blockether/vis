@@ -4,7 +4,7 @@ export function properties(...sheets: string[]) {
   for (const sheet of sheets) {
     const css = sheet.replace(/\/\*[\s\S]*?\*\//g, '');
     for (const [, name] of css.matchAll(/(--[\w-]+)\s*:/g)) {
-      if (!/^--(?:phone-|narrow-|panel-(?:compact-|icon-)|color-space-)/.test(name)) names.add(name);
+      if (!/^--(?:_|phone-|narrow-|panel-(?:compact-|icon-)|color-space-)/.test(name)) names.add(name);
     }
   }
   return [...names];

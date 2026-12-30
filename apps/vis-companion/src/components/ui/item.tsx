@@ -264,9 +264,9 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
       data-slot="item-choice-cell"
       aria-pressed={selected}
       className={cn(
-        'flex min-h-(--touch-target) min-w-0 items-center gap-(--layout-md) text-left transition-[background-color,color,transform,translate,scale,rotate] focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge active:scale-[0.99] disabled:opacity-(--disabled-choice-opacity) motion-reduce:transition-none',
+        'flex min-h-(--layout-touch-target) min-w-0 items-center gap-(--layout-md) text-left transition-[background-color,color,transform,translate,scale,rotate] focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge active:scale-[0.99] disabled:opacity-(--disabled-choice-opacity) motion-reduce:transition-none',
         inset,
-        isLeaf ? 'mouse:min-h-(--touch-target)' : 'justify-between py-(--layout-sm) mouse:min-h-(--row-height)',
+        isLeaf ? 'mouse:min-h-(--layout-touch-target)' : 'justify-between py-(--layout-sm) mouse:min-h-(--height-lg)',
         fill,
         className,
       )}
@@ -284,7 +284,7 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
         aria-label={leadingAction.label}
         disabled={leadingAction.disabled}
         onClick={leadingAction.onClick}
-        className={cn(iconControlClass, 'grid min-h-(--touch-target) place-items-center transition-colors disabled:opacity-(--disabled-choice-opacity) motion-reduce:transition-none mouse:min-h-(--touch-target)', selected ? 'text-accent-ink hover:text-white' : 'text-dialog-hint hover:text-accent-ink')}
+        className={cn(iconControlClass, 'grid min-h-(--layout-touch-target) place-items-center transition-colors disabled:opacity-(--disabled-choice-opacity) motion-reduce:transition-none mouse:min-h-(--layout-touch-target)', selected ? 'text-accent-ink hover:text-white' : 'text-dialog-hint hover:text-accent-ink')}
       >
         {leadingAction.icon}
       </ButtonBase>

@@ -69,11 +69,13 @@
     --layout-safe-top-xl: max(var(--layout-xl), env(safe-area-inset-top));
 
     /* Stacked controls cannot extend their hit boxes into the next row. */
-    --layout-stacked-min: var(--touch-target);
+    --layout-touch-target: --spacing(11);
+    --layout-stacked-min: var(--layout-touch-target);
     @variant pointer-fine {
+      --layout-touch-target: --spacing(8);
       --layout-stacked-min: 0px;
     }
-    --layout-menu-row: max(var(--layout-stacked-min), var(--menu-row-height));
+    --layout-menu-row: max(var(--layout-stacked-min), var(--height-sm));
     --layout-menu-gap: var(--menu-gap, var(--layout-compact));
     --layout-menu-inset: var(--menu-inset, var(--layout-gutter));
     --layout-menu-back-inset: calc(var(--layout-menu-inset) - var(--layout-menu-gap));
@@ -83,82 +85,63 @@
     --layout-field-inset: var(--field-inset, var(--layout-gutter));
     --layout-field-nested: calc(var(--layout-field-inset) + var(--layout-indent));
     --layout-field-block: var(--field-padding, var(--layout-compact));
-    --layout-footer-height: var(--footer-height, var(--layout-field));
+    --layout-footer-height: var(--height-md);
     --layout-icon-gap: var(--action-gap);
-    --layout-header: var(--header-height);
+    --layout-header: var(--height-lg);
 
     --layout-inline-inset: var(--button-inset, var(--layout-sm));
     --layout-button-inset: var(--button-inset, var(--layout-control));
     --layout-button-wide-inset: var(--button-inset, var(--layout-md));
     --layout-button-padding: var(--button-padding, var(--layout-hairline));
-    --layout-inline-height: var(--inline-button-height);
+    --layout-inline-height: var(--height-sm);
     --layout-search-margin: var(--search-margin, var(--layout-sm));
     --layout-picker-inset: var(--picker-inset, var(--layout-sm));
     --layout-segment-inset: var(--picker-inset, var(--layout-control));
     --layout-picker-gap: var(--picker-gap, var(--layout-compact));
     --layout-model-inset: var(--model-picker-inset, var(--layout-gutter));
     --layout-model-gap: var(--model-picker-gap, var(--layout-md));
-    /* User request: 44px rows made the model picker too tall on a phone, so its rows keep their
-       own height there. A touch tablet keeps the full target. */
-    --layout-picker-min: 0px;
-    @variant sm {
-      --layout-picker-min: var(--layout-stacked-min);
-    }
-    --layout-model-height: max(var(--layout-picker-min), var(--model-picker-row-height));
-    --layout-slider-height: max(var(--layout-picker-min), var(--slider-height));
+    --layout-model-height: var(--height-lg);
+    --layout-small-action: var(--small-action-size);
+    --layout-slider-height: var(--height-md);
 
     /* A compact field can extend its touch target beyond the visible frame. */
-    --layout-control-min: calc(var(--touch-target) - --spacing(3));
-    --layout-compact-min: var(--touch-target);
-    @variant mouse {
+    --layout-control-min: calc(var(--layout-touch-target) - --spacing(3));
+    --layout-compact-min: var(--layout-touch-target);
+    @variant pointer-fine {
       --layout-control-min: 0px;
       --layout-compact-min: 0px;
     }
-    --layout-control-height: max(var(--layout-control-min), var(--control-height));
-    --layout-choice-height: max(var(--layout-compact-min), var(--choice-height, var(--control-height)));
-    --layout-button-height: max(var(--layout-control-min), var(--button-height, var(--control-height)));
-    --layout-calendar-day: max(var(--layout-stacked-min), var(--calendar-day-height, var(--layout-navigation-row)));
-    --layout-dialog-height: var(--dialog-height, 38rem);
-    --layout-queue-editor: var(--queue-editor-height, --spacing(40));
-    --layout-queue-paste: var(--queue-paste-height, --spacing(60));
-    --layout-visible-min: var(--layout-compact-min);
-    @variant max-sm {
-      --layout-visible-min: var(--layout-control-min);
-    }
-    --layout-compact-height: max(var(--layout-visible-min), var(--compact-height));
-    --layout-input-height: max(var(--layout-visible-min), var(--field-height, var(--layout-compact-height)));
-    --layout-input-reach: max(0px, calc((var(--touch-target) - var(--layout-input-height)) / 2));
+    --layout-control-height: max(var(--layout-control-min), var(--height-md));
+    --layout-choice-height: max(var(--layout-stacked-min), var(--height-md));
+    --layout-calendar-day: var(--height-lg);
+    --layout-dialog-height: 38rem;
+    --layout-queue-editor: --spacing(40);
+    --layout-queue-paste: --spacing(60);
+    --layout-compact-height: var(--layout-control-height);
+    --layout-input-reach: max(0px, calc((var(--layout-touch-target) - var(--layout-control-height)) / 2));
     --layout-input-gap: max(var(--layout-sm), calc(2 * var(--layout-input-reach)));
-    --layout-picker-height: max(var(--layout-visible-min), var(--picker-height, var(--layout-compact-height)));
     --layout-settings-picker-width: var(--settings-picker-width, --spacing(44));
-    --layout-inline-reach: max(0px, calc((var(--touch-target) - var(--layout-inline-height)) / 2));
+    --layout-inline-reach: max(0px, calc((var(--layout-touch-target) - var(--layout-inline-height)) / 2));
     --layout-control-width: max(var(--layout-compact-min), var(--control-min-width, --spacing(7)));
-    --layout-action-row: var(--action-row-height);
-    --layout-menu-action: max(var(--layout-stacked-min), var(--menu-action-height, var(--layout-action-row)));
-    --layout-item: var(--item-height);
-    --layout-item-small: var(--item-small-height);
-    --layout-small-action: var(--small-action-size);
-    --layout-digest-tab: var(--digest-tab-height, --spacing(6));
-    --layout-digest-tab-wide: var(--digest-tab-height, --spacing(7));
-    --layout-option: var(--option-height, --spacing(9));
-    --layout-confirm: var(--confirm-height, var(--layout-item));
-    --layout-window-bar: var(--window-bar-height, var(--touch-target));
-    @variant mouse {
-      --layout-option: var(--option-height, --spacing(6));
-      --layout-confirm: var(--confirm-height, var(--touch-target));
-      --layout-window-bar: var(--window-bar-height, var(--row-height));
-    }
-    --layout-alert: var(--alert-height, var(--layout-item));
-    --layout-disclosure: var(--disclosure-height);
+    --layout-action-row: var(--height-md);
+    --layout-menu-action: max(var(--layout-stacked-min), var(--height-md));
+    --layout-item: var(--height-lg);
+    --layout-item-small: var(--height-md);
+    --layout-option: max(var(--layout-stacked-min), var(--height-sm));
+    --layout-confirm: var(--height-lg);
+    --layout-window-bar: var(--height-lg);
+    --layout-alert: var(--height-lg);
+    --layout-disclosure: var(--height-sm);
+    --layout-textarea-default: --spacing(20);
     --layout-textarea-min: var(--textarea-grow-min, var(--layout-field));
     --layout-range-offset: calc((var(--range-thumb-size) - var(--range-track-size)) / 2);
-    --layout-switch-height: var(--switch-height);
+    --layout-switch-height: --spacing(5);
     --layout-switch-inset: var(--switch-inset);
 
     --layout-composer-padding: var(--composer-padding, var(--layout-sm));
     --layout-composer-gap: var(--composer-gap, var(--layout-compact));
     --layout-composer-line-padding: var(--composer-line-padding, var(--layout-compact));
-    --layout-composer-min: var(--composer-min-height);
+    --layout-composer-min: var(--height-md);
     --layout-composer-max: calc(4lh + 2 * var(--layout-composer-line-padding));
 
     /* A row in a list, a dialog or a menu starts on the same line as a pane header. */
@@ -167,15 +150,12 @@
     --layout-edge: var(--edge, var(--layout-md));
     --layout-gap: var(--row-gap, var(--layout-sm));
     --layout-icon: max(var(--layout-lg), var(--icon-row));
-    --layout-row: var(--row-height);
-    --layout-navigation-row: var(--navigation-row-height, var(--layout-row));
-    --layout-project-row: var(--project-row-height, var(--layout-navigation-row));
-    --layout-session-row: var(--session-row-height, var(--layout-navigation-row));
-    --layout-queue-row: var(--queue-row-height, var(--layout-navigation-row));
+    --layout-row: var(--height-lg);
+    --layout-navigation-row: var(--height-lg);
+    --layout-project-row: var(--height-lg);
+    --layout-session-row: var(--height-lg);
+    --layout-queue-row: var(--height-lg);
 
-    @variant pointer-fine {
-      --layout-navigation-row: var(--navigation-row-height, --spacing(8));
-    }
     --layout-indent: calc(var(--layout-icon) + var(--layout-gap));
     /* Keep room for names in deep trees, even in a narrow sidebar. */
     --layout-depth-limit: 40%;
@@ -188,14 +168,9 @@
   }
 }
 
-/* Use the pane scale for the conversation and the viewport scale for its header. */
-:root, .transcript-column, .composer-insets {
-  --layout-conversation-height: var(--panel-compact-height, var(--layout-compact-height));
-  /* The hit area also includes the two gaps around a message heading. */
-  --layout-transcript-row: var(--transcript-row-height, max(
-    calc(var(--touch-target) - 2 * var(--layout-sm)),
-    calc(var(--layout-conversation-height) - var(--layout-sm))
-  ));
+:root {
+  --layout-conversation-height: var(--height-md);
+  --layout-transcript-row: var(--height-sm);
 }
 
 @utility transcript-row-height {
@@ -204,7 +179,7 @@
 
 /* Align both the rail and the leading icon with the first operation. */
 [data-activity-axis] {
-  --layout-activity-row: var(--activity-row-height, var(--layout-transcript-row));
+  --layout-activity-row: var(--layout-transcript-row);
   --layout-activity-centre: calc(var(--layout-hairline) + var(--layout-activity-row) / 2);
 }
 [data-activity-chronology]::before {
@@ -239,7 +214,7 @@
 /* Shift a trailing action's target inside the gutter without moving the glyph. */
 @utility edge-end-action {
   &.icon-control::after {
-    left: min(50%, calc(100% + var(--layout-gutter) - var(--touch-target) / 2));
+    left: min(50%, calc(100% + var(--layout-gutter) - var(--layout-touch-target) / 2));
   }
 }
 /* A band in the column paints to the edges of the column, and its text keeps the line of the column.
@@ -266,8 +241,8 @@
 /* On a phone a band of the footer reaches both edges, and its text keeps the line of the transcript. */
 @utility composer-insets {
   --layout-inner-inset: var(--composer-inset);
-  --layout-footer-height: var(--footer-height, var(--layout-conversation-height));
-  --layout-composer-action-height: var(--composer-action-height, var(--layout-conversation-height));
+  --layout-footer-height: var(--height-md);
+  --layout-composer-action-height: var(--height-md);
   --layout-composer-model-inset: var(--composer-model-inset, var(--layout-md));
   @variant max-sm {
     --layout-composer-model-inset: var(--composer-model-inset, var(--layout-compact));
@@ -292,7 +267,7 @@
     inset-inline: 0;
     top: 50%;
     translate: 0 -50%;
-    height: var(--touch-target);
+    height: var(--layout-touch-target);
   }
 }
 @utility edge-inner {
@@ -311,7 +286,7 @@
   width: calc(var(--layout-switch-height) + var(--layout-switch-thumb));
 }
 @utility switch-small {
-  --layout-switch-height: var(--switch-small-height);
+  --layout-switch-height: --spacing(4);
 }
 
 /* The frame supplies the top border. Keep the fold divider inside the row. */
@@ -334,7 +309,7 @@
 }
 
 @utility rail-header-layout {
-  --rail-band: var(--session-header-height, var(--layout-header));
+  --rail-band: var(--height-lg);
 
   @variant window-top {
     --rail-band: max(var(--layout-touch), var(--layout-header));
@@ -367,11 +342,6 @@
     height: calc(var(--layout-compact-height) + var(--layout-pixel));
     margin: 0;
     border-width: 0 0 1px;
-
-    /* Lower than the other fields of a phone: it has no frame. */
-    @variant max-sm {
-      --layout-compact-height: var(--search-height, --spacing(7.5));
-    }
 
     &:not(:focus-within) {
       border-color: var(--search-border, var(--color-dialog-edge));
@@ -442,9 +412,9 @@
 
 /* Compact fields share a baseline and keep the full touch target. */
 @utility input-height {
-  height: var(--layout-input-height);
+  height: var(--layout-control-height);
   /* Leave the whole line visible, including the larger iOS field font. */
-  padding-block: clamp(0px, calc((var(--layout-input-height) - 1lh) / 2 - var(--layout-pixel)), var(--layout-field-block));
+  padding-block: clamp(0px, calc((var(--layout-control-height) - 1lh) / 2 - var(--layout-pixel)), var(--layout-field-block));
 }
 
 @utility picker-height {
@@ -453,7 +423,7 @@
   }
 
   &[data-slot="select-trigger"], &[data-slot="toggle-group"] {
-    height: var(--layout-picker-height);
+    height: var(--layout-control-height);
   }
 }
 
@@ -461,7 +431,6 @@
   --layout-icon: var(--icon-row);
   --layout-rail-inset: var(--search-inset, var(--layout-gutter));
   --layout-rail-gap: var(--search-gap, var(--layout-icon-gap));
-  --layout-compact-height: max(var(--layout-visible-min), var(--search-height, var(--compact-height)));
 
   background: var(--color-input);
 
@@ -526,16 +495,10 @@
   align-items: center;
   gap: var(--layout-model-gap);
   min-width: 0;
-  --provider-height: var(--layout-model-height);
-  min-height: max(var(--layout-picker-min), var(--provider-row-height, var(--provider-height)));
+  min-height: var(--height-lg);
   /* The search, the logos, the plus and the slider share one indent. */
   padding-inline: var(--layout-gutter);
   text-align: left;
-
-  /* The name and the number of models are two lines, so the row is taller than a model. */
-  @variant sm {
-    --provider-height: --spacing(12);
-  }
 
   &:hover {
     background: var(--color-hover);
@@ -622,7 +585,7 @@
 }
 
 @utility project-list {
-  --layout-row: var(--project-item-height, var(--layout-navigation-row));
+  --layout-row: var(--height-lg);
 }
 
 @utility project-row-height {
@@ -637,16 +600,7 @@
 }
 
 @utility settings-view {
-  --layout-project-row: var(--settings-row-height, var(--layout-navigation-row));
-  --layout-application-row: var(--picker-height, var(--application-row-height));
-
-  & .appearance-choices {
-    --layout-picker-height: var(--layout-application-row);
-  }
-
-  & > [data-slot="dialog-header"] {
-    --layout-header: var(--settings-header-height, var(--header-height));
-  }
+  --layout-application-row: var(--layout-control-height);
 
   & [data-slot="select-trigger"] {
     --layout-settings-picker-gap: var(--picker-gap, var(--layout-gap));
@@ -658,27 +612,17 @@
   }
 }
 
-/* Search and the open section share a height when both are visible. */
+/* Search and fields share MD, including within split settings. */
 @utility settings-split {
-  &:has(.appearance-choices) nav .search-band {
-    --layout-compact-height: var(--search-height, var(--layout-application-row));
-    /* Keep the search centre and the rows below it fixed across sections. */
-    margin-block: calc(var(--layout-search-margin) + max(0px, (var(--compact-height) - var(--layout-compact-height)) / 2));
-
-    & input {
-      min-height: var(--layout-stacked-min);
-    }
-  }
+  --layout-compact-height: var(--layout-control-height);
 }
 
-/* A queue action is as tall as the chips in its row. Its touch target stays full. */
 @utility queue-action {
-  --layout-inline-height: var(--queue-action-height, --spacing(4));
-  --layout-inline-reach: max(0px, calc((var(--touch-target) - var(--layout-inline-height)) / 2));
+  --layout-inline-height: var(--height-sm);
 }
 
 @utility settings-content {
-  --layout-diagnostics-row: var(--diagnostics-row-height, var(--layout-application-row));
+  --layout-diagnostics-row: var(--layout-application-row);
   --layout-row: var(--layout-project-row);
   --layout-section: var(--settings-gap, var(--layout-sm));
 }
@@ -768,15 +712,15 @@
 
 /* Compact faces have the same touch reach as a full row. The visible frame and
    the hit area share a centre. A border sits outside the positioning box. */
-@media (width < 40rem) {
+@media (pointer: coarse) {
   .search-band input {
-    height: max(100%, var(--touch-target));
+    height: max(100%, var(--layout-touch-target));
   }
 }
 @media (width < 40rem), (pointer: coarse) {
   button.search-band {
     position: relative;
-    --layout-hit-height: var(--touch-target);
+    --layout-hit-height: var(--layout-touch-target);
   }
   .picker-height[data-slot='toggle-group'] {
     overflow: visible;
@@ -792,11 +736,6 @@
     inset-inline: 0;
     inset-block: min(0px, calc((100% - var(--layout-hit-height, var(--layout-stacked-min))) / 2));
   }
-}
-
-/* The session title must not size the bar to the height of its hit area. */
-[data-session-header], .sidebar-header, .file-tab-bar {
-  --layout-header: var(--session-header-height, var(--header-height));
 }
 
 /* The tab strip is the panel header. Its divider is painted inside the bar. */
@@ -828,7 +767,7 @@
   /* Reserve the rest of the header's target before the first field. Grow
      downwards from the safe area, never into the notch or the first row. */
   [data-session-header], [data-slot='dialog-header'], .sidebar-header, .file-tab-bar {
-    --layout-header-reach: max(0px, calc(var(--touch-target) - var(--layout-header)));
+    --layout-header-reach: max(0px, calc(var(--layout-touch-target) - var(--layout-header)));
     position: relative;
     z-index: 1;
     overflow: visible;
@@ -856,7 +795,7 @@
     content: '';
     position: absolute;
     inset-inline: 0;
-    height: var(--touch-target);
+    height: var(--layout-touch-target);
     translate: 0 -50%;
   }
   /* Split the gap evenly between neighbouring buttons. */
@@ -888,6 +827,6 @@
     position: absolute;
     inset-inline: 0;
     inset-block-start: 0;
-    height: max(100%, var(--touch-target));
+    height: max(100%, var(--layout-touch-target));
   }
 }

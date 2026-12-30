@@ -263,7 +263,7 @@ test('release controls retain pointer and touch targets, including native no-JS 
   const rules = [...style.sheet.cssRules],
     touch = [...rules.find((rule) => rule.conditionText === '(pointer: coarse)').cssRules];
   for (const [selector, property, value] of [
-    ['.version-picker select', 'height', 'var(--field-height)'],
+    ['.version-picker select', 'height', 'var(--height-lg)'],
     ['.release-history a', 'min-height', '1.75rem'],
     ['.install-section summary', 'min-height', '1.75rem'],
   ])
@@ -279,8 +279,8 @@ test('release controls retain pointer and touch targets, including native no-JS 
   document.body.append(theme);
   const themeRules = [...theme.sheet.cssRules],
     height = (list) =>
-      list.find((rule) => rule.selectorText === ':root').style.getPropertyValue('--field-height');
-  expect(height(themeRules)).toBe('2.375rem');
+      list.find((rule) => rule.selectorText === ':root').style.getPropertyValue('--height-lg');
+  expect(height(themeRules)).toBe('2rem');
   expect(
     height([...themeRules.find((rule) => rule.conditionText === '(pointer: coarse)').cssRules]),
   ).toBe('2.75rem');

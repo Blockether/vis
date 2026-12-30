@@ -1429,14 +1429,8 @@ iframe[data-scaled-preview] {
 }
 /* The app's menus are toolbar controls, not fields: no frame, the height of the row. */
 :is(.diff-toolbar, [data-diff-band]) [data-view-control] > button[aria-haspopup='menu'] {
-  min-height: var(--diff-control-height, 32px);
+  min-height: var(--height-md);
   border-color: transparent;
-}
-@media (width >= 40rem) and (pointer: fine) {
-  .diff-toolbar,
-  [data-diff-band] {
-    --diff-control-height: 28px;
-  }
 }
 .diff-commands > .diff-base {
   margin-left: var(--layout-compact);

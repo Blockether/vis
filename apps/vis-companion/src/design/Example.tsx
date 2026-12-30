@@ -59,7 +59,7 @@ export function Example({ id, title, summary, children, files = [], variables = 
     const Icon = name === 'Variables' ? ViewOptionsIcon : CodeIcon;
     return <ButtonBase type="button" aria-label={name} title={name} aria-pressed={detail === name}
       aria-controls={id + '-detail'} onClick={() => setDetail(detail === name ? undefined : name)}
-      className="app-focus-ring inline-flex h-(--touch-target) px-(--layout-xs) sm:px-(--layout-sm) items-center justify-center gap-(--layout-xs) type-ui emphasis-strong text-dialog-hint hover:text-accent-ink aria-pressed:text-accent-ink mouse:h-(--control-height)">
+      className="app-focus-ring inline-flex h-(--height-lg) px-(--layout-xs) sm:px-(--layout-sm) items-center justify-center gap-(--layout-xs) type-ui emphasis-strong text-dialog-hint hover:text-accent-ink aria-pressed:text-accent-ink">
       <Icon className={iconSize.mark} />{name}
     </ButtonBase>;
   }
@@ -102,7 +102,7 @@ export function Example({ id, title, summary, children, files = [], variables = 
       {variants ? <Tabs label={title + ' variants'} choices={variants.choices} selected={variants.selected}
         onSelect={value => { setDetail(undefined); variants.onSelect(value); }}
         className="space-y-0" bar={{ actions, className: 'flex flex-wrap items-stretch border-b border-edge [&>[role=tablist]]:flex-auto',
-          tabClassName: 'min-h-(--touch-target) min-w-11 px-(--layout-xs) emphasis-strong sm:min-w-16 sm:px-(--layout-md) mouse:min-h-(--control-height)' }}>
+          tabClassName: 'min-h-(--height-lg) min-w-11 px-(--layout-xs) emphasis-strong sm:min-w-16 sm:px-(--layout-md)' }}>
         {preview}
       </Tabs> : preview}
     </div>

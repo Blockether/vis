@@ -13,3 +13,9 @@ it('keeps transport keys unique and stable for installed plugins', () => {
   expect(themeBindings).toContainEqual({ name: '--palette-fg', key: '--vis-color-fg' });
   expect(themeBindings).toContainEqual({ name: '--space-md', key: '--vis-space-md' });
 });
+
+it('exposes only the three shared heights', () => {
+  expect(theme('height-md')).toBe('var(--height-md)');
+  expect(themeBindings.map(item => item.name).filter(name => name.includes('height')).sort())
+    .toEqual(['--height-lg', '--height-md', '--height-sm']);
+});

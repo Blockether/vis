@@ -32,11 +32,11 @@ async function checkComposer(page, scale, mouse, size) {
       inset: [box(draft).left - box(card).left, box(card).right - box(draft).right, box(row).left - box(card).left],
       missed,
     };
-  }, mouse);
+  }, !size.touch);
   assert.deepEqual(actual, {
     heights: [scale.compact], icons: [scale.action], mark: scale.mark,
     model: [size.width < 640 || (size.touch && size.pane < 640) ? '6px' : '12px', true],
-    header: Math.max(mouse ? 20 : 28, scale.compact - 8),
+    header: size.touch ? 32 : 24,
     queue: scale.row, overflow: false, inset: [12, 12, 12], missed: [],
   }, JSON.stringify({ ...size, actual }));
 }
@@ -48,7 +48,7 @@ async function checkMessages(page, base, touch) {
   for (const width of [320, 360, 390, 639, 640, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const mouse = !touch && width >= 640;
-    const { mark, compact } = expectedScale(width, mouse);
+    const { mark } = expectedScale(width, mouse, touch);
     const measured = await page.evaluate((mouse) => {
       const buttons = [...document.querySelectorAll('[data-message-actions] button, [data-code-copy] button')];
       const headings = [...document.querySelectorAll('article[data-transcript-message] > :first-child, [data-assistant-footer]')];
@@ -62,8 +62,8 @@ async function checkMessages(page, base, touch) {
           return !(mouse ? [0] : [-21, 0, 21]).every((dy) => el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2 + dy)));
         }).map((el) => el.ariaLabel),
       };
-    }, mouse);
-    const row = Math.max(mouse ? 20 : 28, compact - 8);
+    }, !touch);
+    const row = touch ? 32 : 24;
     assert.deepEqual(measured, { rows: [row, row, row], insets: [12, 12, 12], marks: Array(4).fill(mark), missed: [] }, 'Messages at ' + width);
   }
 }
@@ -75,7 +75,7 @@ async function checkActivity(page, base, touch) {
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const mouse = !touch && width >= 640;
-    const { compact, row } = expectedScale(width, mouse);
+    const { row } = expectedScale(width, mouse, touch);
     const measured = await page.locator('[data-activity-chronology]').evaluateAll((lists) => {
       const groups = lists.flatMap((list) => [...list.children]);
       return groups.map((group) => {
@@ -86,9 +86,9 @@ async function checkActivity(page, base, touch) {
       });
     });
     assert.ok(measured.length);
-    for (const group of measured) assert.deepEqual(group, [Math.max(mouse ? 20 : 28, compact - 8), row, 0, 0], 'Activity at ' + width);
+    for (const group of measured) assert.deepEqual(group, [touch ? 32 : 24, row, 0, 0], 'Activity at ' + width);
   }
-  const override = await page.addStyleTag({ content: ':root { --activity-row-height: 48px; --transcript-icon-row: 18px; }' });
+  const override = await page.addStyleTag({ content: ':root { --height-sm: 48px; --transcript-icon-row: 18px; }' });
   const group = page.locator('[data-activity-group]').first();
   assert.deepEqual(await group.evaluate((node) => [node.querySelector('button').offsetHeight, node.firstElementChild.offsetWidth]), [48, 18]);
   await override.evaluate((node) => node.remove());
@@ -155,8 +155,8 @@ export async function checkSessionSizes(browser, base) {
         await page.setViewportSize({ width, height });
         const style = pane && await page.addStyleTag({ content: '[data-session-surface] { max-width: ' + pane + 'px; }' });
         const mouse = !touch && width >= 640;
-        const scale = expectedScale(width, mouse);
-        const conversation = expectedScale(Math.min(pane ?? width, touch && height < 480 ? 639 : width), mouse);
+        const scale = expectedScale(width, mouse, touch);
+        const conversation = expectedScale(Math.min(pane ?? width, touch && height < 480 ? 639 : width), mouse, touch);
         const metrics = await page.evaluate((mouse) => {
           const surface = document.querySelector('[data-session-surface]');
           const header = surface.querySelector('[data-session-header]');
@@ -181,24 +181,24 @@ export async function checkSessionSizes(browser, base) {
           return { header: bar.height, title: getComputedStyle(header.querySelector('h1')).fontSize,
             action: icon(header, '.lucide-panel-right'), row: icon(header, '.lucide-chevron-down'),
             send: icon(card, '.lucide-arrow-up'), contained, missed };
-        }, mouse);
-        assert.deepEqual(metrics, { header: 32, title: '13px', action: scale.action, row: scale.row, send: conversation.action,
+        }, !touch);
+        assert.deepEqual(metrics, { header: scale.header, title: '13px', action: scale.action, row: scale.row, send: conversation.action,
           contained: true, missed: [] }, JSON.stringify({ width, height, pane, touch, metrics }));
         await checkComposer(page, conversation, mouse, { width, height, pane, touch });
         if (style) await style.evaluate((node) => node.remove());
       }
       await page.setViewportSize({ width: 320, height: 640 });
       const override = await page.addStyleTag({ content: `:root {
-        --transcript-row-height: 34px; --composer-action-height: 48px;
-        --composer-model-inset: 10px; --footer-height: 46px;
+        --height-sm: 34px; --height-md: 48px;
+        --composer-model-inset: 10px;
       }` });
       assert.deepEqual(await page.evaluate(() => {
         const model = document.querySelector('[data-composer-controls]');
         return [document.querySelector('[data-message-actions]').parentElement.offsetHeight,
           model.offsetHeight, getComputedStyle(model).paddingLeft, document.querySelector('[data-live-phase]').offsetHeight];
-      }), [34, 48, '10px', 46]);
+      }), [34, 48, '10px', 48]);
       await override.evaluate((node) => node.remove());
-      await checkComposer(page, expectedScale(320, false), false, { width: 320, touch });
+      await checkComposer(page, expectedScale(320, false, touch), false, { width: 320, touch });
       await checkQueue(page, touch);
       await page.setViewportSize({ width: 320, height: 640 });
       const draft = page.locator('[data-composer-card] [role=textbox]');

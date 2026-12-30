@@ -24,17 +24,15 @@ const shared: { [stem: string]: string[] } = {
 };
 
 // Shared heights resolved through layout.css and variant classes outside the example source.
-const control = ['--control-height', '--touch-target'] as const;
-const compact = ['--compact-height', '--touch-target'] as const;
-const choice = [...control, '--choice-height'] as const;
-const picker = [...compact, '--picker-height'] as const;
+const md = ['--height-md'] as const;
+const lg = ['--height-lg'] as const;
 const heights: { [stem: string]: readonly ThemeProperty[] } = {
-  button: choice, 'copy-button': control, toggle: control,
-  checkbox: choice, collapsible: choice, 'range-slider': choice, item: choice,
-  input: compact, 'search-input': compact, select: picker,
-  'toggle-group': [...choice, ...picker], 'dropdown-menu': [...choice, ...picker],
-  dialog: ['--header-height'], sheet: ['--header-height'],
-  'floating-window': ['--row-height'],
+  button: ['--height-sm', '--height-md'], 'copy-button': md, toggle: md,
+  checkbox: md, collapsible: ['--height-sm', '--height-md'], 'range-slider': md, 'level-slider': md,
+  input: md, 'search-input': md, select: ['--height-sm', '--height-md'],
+  'toggle-group': md, 'dropdown-menu': ['--height-sm', '--height-md'],
+  dialog: lg, sheet: lg, tabs: lg, item: ['--height-md', '--height-lg'], 'floating-window': lg,
+  alert: lg, 'radio-group': lg,
 };
 
 export function componentRoles(stems: string[]) {

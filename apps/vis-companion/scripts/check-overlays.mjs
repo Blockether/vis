@@ -63,14 +63,12 @@ async function checkPicker(page, base, touch) {
     else assert.ok(sizes.rail <= 40 && Math.abs(sizes.centre) <= 1, label);
     assert.deepEqual(sizes.tick, [2, true], label);
     // Reported: the search was too tall. It is a compact field and the line below it.
-    // On a phone it is lower still.
-    assert.equal(sizes.search, (width < 640 ? 30 : expectedScale(width, mouse).compact) + 1, label);
+    assert.equal(sizes.search, expectedScale(width, mouse, touch).compact + 1, label);
     assert.ok(sizes.inset >= 11 && sizes.overflow === 0, label);
     assert.ok(sizes.readable && sizes.marks === 5, label);
     assert.ok(sizes.visible >= sizes.targets[0] * 2, label);
-    if (touch && width >= 640) assert.ok(sizes.targets.every((size) => size >= 44), label);
-    // Reported: 44px rows were too tall on a phone, and sliders of 36px too.
-    if (width < 640) assert.deepEqual(sizes.targets, [36, 36, 29, 28], label);
+    const md = touch ? 36 : 28;
+    assert.deepEqual(sizes.targets, [touch ? 44 : 32, touch ? 44 : 32, md + 1, md], label);
     await search.press('ArrowDown');
     assert.ok(await panel.locator('.picker-model').first().evaluate((el) => el === document.activeElement), label);
     await page.keyboard.press('ArrowUp');
@@ -97,7 +95,7 @@ async function checkSurfaces(page, base, touch) {
   for (const [width, height] of [[320, 568], [390, 844], [568, 320], [640, 740], [844, 240], [768, 1024], [1440, 900]]) {
     await page.setViewportSize({ width, height });
     const mouse = !touch && width >= 640;
-    const { header, action, compact } = expectedScale(width, mouse);
+    const { header, action, compact } = expectedScale(width, mouse, touch);
     const context = width + ' ' + (touch ? 'touch' : 'fine');
     for (const name of ['Project', 'Options', 'Date']) {
       const trigger = name === 'Project' ? page.getByRole('combobox') : button(name);

@@ -71,7 +71,7 @@
 /* Reserve space for each touch target outside its visible frame. */
 @media (pointer: coarse) {
   .appearance-choice {
-    min-height: var(--touch-target);
+    min-height: var(--layout-touch-target);
   }
   .appearance-choices {
     row-gap: 0;

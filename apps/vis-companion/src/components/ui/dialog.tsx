@@ -146,7 +146,7 @@ export const DialogPaneHeader = forwardRef<HTMLElement, DialogPaneHeaderProps>(f
       {...props}
       ref={ref}
       data-slot="dialog-pane-header"
-      className={cn('pane-header edge-start edge-end flex shrink-0 items-center icon-row text-fg', wrapActions ? 'app-header-wrap min-h-(--pane-header-height)' : 'h-(--pane-header-height)', className)}
+      className={cn('pane-header edge-start edge-end flex shrink-0 items-center icon-row text-fg', wrapActions ? 'app-header-wrap min-h-(--height-lg)' : 'h-(--height-lg)', className)}
     >
       {leading}
       <DialogTitle className="pane-header-title flex h-6 min-w-0 shrink items-center bg-hover px-(--layout-sm) type-pane-title rhythm-row emphasis-label">

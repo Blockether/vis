@@ -57,7 +57,7 @@ export async function checkSidebars(browser, base) {
           const compact = await search(field);
           await add.click();
           const standard = await search(field);
-          assert.deepEqual(compact, { ...standard, height: 28 }, 'Application search at ' + width);
+          assert.deepEqual(compact, { ...standard, height: touch ? 36 : 28 }, 'Application search at ' + width);
           assert.deepEqual(await application.boundingBox(), position, 'Settings rail moved at ' + width);
           settings.set(width, standard);
           await nav.getByRole('button', { name: 'Cancel adding a machine' }).click();
@@ -103,7 +103,7 @@ export async function checkSidebars(browser, base) {
       await checkTabClose(page, panel.getByRole('tablist', { name: 'Session sidebar' }), touch);
       for (const width of widths) {
         await resize(width);
-        const header = 32;
+        const header = rowHeight;
         const { row, action, mark } = expectedScale(width, !touch && width >= 640);
         assert.deepEqual(await search(panel.locator('.search-band')), settings.get(width), 'Find files at ' + width);
         const spacing = await panel.getByRole('tab').evaluateAll(tabs => tabs.map(tab => {
@@ -139,7 +139,7 @@ export async function checkSidebars(browser, base) {
           'Session sidebar at ' + width);
         // User report: no hole above the search, and the menu shows its last row.
         assert.equal(await panel.evaluate((node) => node.querySelector('.search-band').getBoundingClientRect().top
-          - node.querySelector('header').getBoundingClientRect().bottom), touch ? width < 360 ? 18 : width < 640 ? 16 : 12 : 8, 'Gap above the file search at ' + width);
+          - node.querySelector('header').getBoundingClientRect().bottom), touch ? 4 : 8, 'Gap above the file search at ' + width);
         if ([320, 390, 768, 1280].includes(width)) {
           await panel.getByRole('button', { name: 'Group actions', exact: true }).click();
           const menu = page.getByRole('menu', { name: 'Group actions' });
@@ -156,7 +156,7 @@ export async function checkSidebars(browser, base) {
             await tab(name).click();
             const height = await panel.locator(selector).first().evaluate((el) => el.offsetHeight);
             // Task rows are compact headers over their output.
-            const compact = width < 360 ? 32 : width < 640 ? 36 : touch ? 44 : 28;
+            const compact = touch ? 36 : 28;
             assert.equal(height, name === 'Tasks' ? compact : rowHeight, name + ' at ' + width);
           }
           await tab('Files').click();
@@ -184,11 +184,11 @@ export async function checkSidebars(browser, base) {
       }
       await panel.getByRole('button', { name: 'Close routes.ts' }).click();
       await resize(widths.at(-1));
-      const style = await page.addStyleTag({ content: ':root { --navigation-row-height: 48px; --session-header-height: 52px; --sidebar-icon-row: 17px; }' });
+      const style = await page.addStyleTag({ content: ':root { --height-lg: 48px; --sidebar-icon-row: 17px; }' });
       assert.deepEqual(await panel.evaluate((node) => [
         node.querySelector('header').offsetHeight, node.querySelector('nav button').offsetHeight,
         node.querySelector('nav button .lucide-folder').getBoundingClientRect().width,
-      ]), [52, 48, 17]);
+      ]), [48, 48, 17]);
       await style.evaluate((node) => node.remove());
       await panel.getByRole('button', { name: 'Group actions', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Browser', exact: true }).click();

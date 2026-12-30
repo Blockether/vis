@@ -336,7 +336,7 @@ button.quiet {
   width: 100%;
 }
 .install-controls select {
-  height: var(--field-height);
+  height: var(--height-lg);
   font-size: var(--text-small);
   border: 1px solid var(--line);
 }
@@ -503,7 +503,7 @@ dialog form label {
   min-width: 0;
   max-width: 100%;
   width: 16rem;
-  height: var(--field-height);
+  height: var(--height-lg);
   padding: 0 0.5rem;
   font: inherit;
   color: var(--fg);

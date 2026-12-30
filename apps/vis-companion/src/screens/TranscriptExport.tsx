@@ -62,7 +62,7 @@ export function TranscriptExport({ data, client }: { data: TranscriptExportData;
       {opened.length > 0 && (
         <nav
           aria-label="Subagent path"
-          className="flex min-h-(--pane-header-height) shrink-0 items-stretch border-b border-edge-strong bg-panel-2"
+          className="flex min-h-(--height-lg) shrink-0 items-stretch border-b border-edge-strong bg-panel-2"
         >
           <Button
             variant="sidebar"

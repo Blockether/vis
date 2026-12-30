@@ -64,7 +64,7 @@ function Inputs() {
       <Field label="Default"><Input aria-label="Name" placeholder="Name" /></Field>
       <Field label="With action">
         <Input aria-label="Project name" placeholder="Project name" value={name} onChange={event => setName(event.target.value)}
-          actionOutside action={<Button type="button" className="h-(--layout-input-height)" disabled={!name} onClick={() => setName('')}>Clear</Button>} />
+          actionOutside action={<Button type="button" className="h-(--layout-control-height)" disabled={!name} onClick={() => setName('')}>Clear</Button>} />
       </Field>
       <Field label="Password"><Input aria-label="Password" type="password" autoComplete="off" defaultValue="example" /></Field>
     </Example>

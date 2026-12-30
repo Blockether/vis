@@ -55,15 +55,15 @@ export function DraftActions({
   }
   return (
     <div data-slot="draft-actions" className="shrink-0 border-t border-edge">
-      <div className="flex min-h-(--touch-target) items-center justify-between text-muted mouse:min-h-(--touch-target)">
-        <Button nativeClick type="button" variant="ghost" size="icon" className="size-(--touch-target) mouse:size-(--touch-target)"
+      <div className="flex min-h-(--layout-touch-target) items-center justify-between text-muted mouse:min-h-(--layout-touch-target)">
+        <Button nativeClick type="button" variant="ghost" size="icon" className="size-(--layout-touch-target) mouse:size-(--layout-touch-target)"
           aria-label={cancelLabel} title={cancelLabel} onClick={onCancel}>
           <CloseIcon className="size-(--icon-action)" />
         </Button>
         <div className="flex items-center gap-(--layout-icon-gap)">
           {mic}
           <Button nativeClick type="button" variant="ghost" size="icon"
-            className="size-(--touch-target) text-accent-ink" disabled={saving || disabled}
+            className="size-(--layout-touch-target) text-accent-ink" disabled={saving || disabled}
             aria-label={submitLabel} title={submitLabel} onMouseDown={keepKeyboard} onClick={onSave}>
             <CheckIcon className="size-(--icon-action)" />
           </Button>

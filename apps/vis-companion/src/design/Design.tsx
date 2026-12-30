@@ -37,7 +37,7 @@ function Navigation({ entries, current, close }: { entries: Entry[]; current: st
         )}
         <a href={'#' + id} ref={current === id ? active : undefined} onClick={close}
           aria-current={current === id ? 'location' : undefined}
-          className="flex min-h-(--row-height) items-center px-(--layout-lg) hover:bg-hover aria-[current=location]:bg-accent aria-[current=location]:text-accent-foreground">
+          className="flex min-h-(--height-lg) items-center px-(--layout-lg) hover:bg-hover aria-[current=location]:bg-accent aria-[current=location]:text-accent-foreground">
           {label}
         </a>
       </div>)}
