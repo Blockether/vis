@@ -8390,7 +8390,7 @@ class RuntimeProtocolHostCallRequest(TypedDict):
     op: Literal["host_call"]
     package: NotRequired[RuntimeProtocolPackageName]
     call: RuntimeProtocolCallId
-    service: RuntimeProtocolName
+    service: ExtensionHostHostService
     payload: JSONValue
 
 
