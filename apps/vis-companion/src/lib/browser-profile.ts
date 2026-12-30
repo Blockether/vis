@@ -37,8 +37,10 @@ export function browserProfile(scope: string) {
   const tabs = new Map<string, ReturnType<typeof createTab>>();
   let clearing: Promise<unknown> | undefined;
 
-  function clear(remove: () => Promise<unknown>) {
-    if (clearing) return clearing;
+  let selection: string | undefined;
+  function clear(key: string, remove: () => Promise<unknown>) {
+    if (clearing) return selection === key ? clearing : Promise.reject(new Error('A different deletion is already in progress.'));
+    selection = key;
     // Flush every reset first. DesktopPage's layout cleanup synchronously
     // queues the native close behind that tab's remaining work.
     flushSync(() => {

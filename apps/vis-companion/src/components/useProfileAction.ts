@@ -3,8 +3,9 @@ import { nativeTab } from '../lib/browser-profile';
 import type { HostInvoke } from '../lib/private-links';
 
 export type BrowserHost = 'web' | 'desktop' | 'mac';
-type ProfileAction = { kind: 'downloads' | 'openDownloads' | 'clearData' | 'passwords' | 'autofillSettings'
+type ProfileAction = { kind: 'downloads' | 'openDownloads' | 'passwords' | 'autofillSettings'
     | 'passwordImportOptions' | 'receivePasswords' | 'clearPasswords' }
+  | { kind: 'clearData'; data: 'sites' | 'cache' | 'both'; since: number }
   | { kind: 'importPasswords'; source: 'safari' | 'chrome' }
   | { kind: 'revealDownload'; id: string };
 
@@ -27,7 +28,7 @@ export function useProfileAction(session: string, scope: string, invoke: HostInv
       action: action.kind === 'clearData' || importing || action.kind === 'clearPasswords'
         ? { ...action, profile: profile.id } : action,
     });
-    if (action.kind === 'clearData') return profile.clear(update);
+    if (action.kind === 'clearData') return profile.clear(action.data + '/' + action.since, update);
     return new Promise<unknown>((resolve, reject) => {
       tab.enqueue(async () => { resolve(await update()); }, reject);
     });

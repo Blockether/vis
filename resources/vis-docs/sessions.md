@@ -175,14 +175,17 @@ Open a second tab in the same Space to keep a site login. On macOS 14 or later, 
 Vis keeps site data on this device across restarts. Tabs share a profile when the gateway address and the set of Spaces match.
 A session in two Spaces has its own profile. A session without a Space keeps a separate profile.
 
-**Browser options** → **Clear browsing data** starts with history selected. On Mac, clearing site data closes
-pages in the profile and signs you out. Removing imported passwords requires separate confirmation.
-On the web, manage site data and logins in the host browser.
+**Browser options** → **Clear browsing data** opens in the Browser panel. It starts with history from the
+last hour. Choose a time range and the data to remove, then select **Delete data**.
+On Mac, clearing cookies and site data or cached files closes pages in the profile.
+Deleting cookies can sign you out. On the web, manage site data and logins in the host browser.
+To remove imported passwords on desktop, choose **All time**, select **Imported passwords**
+and confirm **Remove passwords** in the panel. This leaves the originals in Safari and Chrome.
 
 Choose **Browser options** → **Import from browser** in the Space that should receive the logins.
 
 - **Transfer** appears on macOS 26 or later in builds signed for Apple Credential Exchange.
-  Choose **Receive passwords**. Within two minutes, start a transfer in a compatible password manager.
+  Choose **Import**. Within two minutes, start a transfer in a compatible password manager.
   Choose Vis and confirm in Vis. Only password logins with a single HTTPS address qualify.
 - **Safari** accepts the ZIP exported by Safari on Mac or a passwords CSV.
 - **Chrome** accepts a CSV from **Google Password Manager** → **Settings** → **Export passwords**.

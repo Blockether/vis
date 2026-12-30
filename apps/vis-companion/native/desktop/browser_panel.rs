@@ -439,6 +439,14 @@ fn selection(url: &Url, page: &Url) -> Option<Page> {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WebsiteData {
+    Sites,
+    Cache,
+    Both,
+}
+
+#[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
     Navigate {
@@ -471,6 +479,8 @@ pub enum Action {
     OpenDownloads,
     ClearData {
         profile: ProfileId,
+        data: WebsiteData,
+        since: u64,
     },
     PasswordImportOptions,
     ReceivePasswords {
@@ -771,16 +781,20 @@ pub async fn browser_panel_update(
                 .map(|summary| summary.map(Update::Imported));
         }
         Action::ClearPasswords { profile } => {
-            return passwords::clear(&webview, profile)
-                .await
-                .map(|cleared| Some(Update::Found(cleared)));
+            return passwords::clear(&webview, profile).await.map(|()| None);
         }
         Action::Autofill { profile } => {
             return passwords::autofill(&child()?, panel, profile).await;
         }
         #[cfg(target_os = "macos")]
-        Action::ClearData { profile } => {
-            return macos::clear_data(&webview, profile).await.map(|()| None);
+        Action::ClearData {
+            profile,
+            data,
+            since,
+        } => {
+            return macos::clear_data(&webview, profile, data, since)
+                .await
+                .map(|()| None);
         }
         #[cfg(target_os = "macos")]
         Action::FindInPage { text, backwards } => {
@@ -896,7 +910,8 @@ mod tests {
             r#"{"kind":"downloads"}"#,
             r#"{"kind":"revealDownload","id":"abc"}"#,
             r#"{"kind":"openDownloads"}"#,
-            r#"{"kind":"clearData","profile":[0,1,2,3,4,5,64,7,128,9,10,11,12,13,14,15]}"#,
+            r#"{"kind":"clearData","data":"cache","since":1740000000000,"profile":[0,1,2,3,4,5,64,7,128,9,10,11,12,13,14,15]}"#,
+            r#"{"kind":"clearPasswords","profile":[0,1,2,3,4,5,64,7,128,9,10,11,12,13,14,15]}"#,
             r#"{"kind":"passwordImportOptions"}"#,
             r#"{"kind":"receivePasswords","profile":[0,1,2,3,4,5,64,7,128,9,10,11,12,13,14,15]}"#,
             r#"{"kind":"importPasswords","source":"chrome","profile":[0,1,2,3,4,5,64,7,128,9,10,11,12,13,14,15]}"#,
@@ -909,11 +924,13 @@ mod tests {
         for action in [
             r#"{"kind":"findInPage","text":"Warszawa"}"#,
             r#"{"kind":"revealDownload","path":"/tmp/other"}"#,
+            r#"{"kind":"clearData","profile":[0,1,2,3,4,5,64,7,128,9,10,11,12,13,14,15]}"#,
+            r#"{"kind":"clearData","data":"everything","since":0,"profile":[0,1,2,3,4,5,64,7,128,9,10,11,12,13,14,15]}"#,
             r#"{"kind":"clearData"}"#,
-            r#"{"kind":"clearData","profile":[1,2,3]}"#,
-            r#"{"kind":"clearData","profile":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}"#,
-            r#"{"kind":"clearData","profile":[0,1,2,3,4,5,64,7,0,9,10,11,12,13,14,15]}"#,
-            r#"{"kind":"clearData","profile":[0,1,2,3,4,5,32,7,128,9,10,11,12,13,14,15]}"#,
+            r#"{"kind":"clearData","since":0,"data":"both","profile":[1,2,3]}"#,
+            r#"{"kind":"clearData","since":0,"data":"both","profile":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}"#,
+            r#"{"kind":"clearData","since":0,"data":"both","profile":[0,1,2,3,4,5,64,7,0,9,10,11,12,13,14,15]}"#,
+            r#"{"kind":"clearData","since":0,"data":"both","profile":[0,1,2,3,4,5,32,7,128,9,10,11,12,13,14,15]}"#,
             r#"{"kind":"openPassword","name":"example"}"#,
         ] {
             assert!(serde_json::from_str::<Action>(action).is_err());

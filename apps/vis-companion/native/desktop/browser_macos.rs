@@ -1,9 +1,12 @@
 //! Browser menu operations in WebKit. Only the shell can request them.
-use super::ProfileId;
+use super::{ProfileId, WebsiteData};
 use block2::RcBlock;
 use objc2::{MainThreadMarker, rc::Retained};
-use objc2_foundation::{NSDate, NSString, NSUUID};
-use objc2_web_kit::{WKFindConfiguration, WKFindResult, WKWebView, WKWebsiteDataStore};
+use objc2_foundation::{NSDate, NSMutableSet, NSSet, NSString, NSUUID};
+use objc2_web_kit::{
+    WKFindConfiguration, WKFindResult, WKWebView, WKWebsiteDataStore, WKWebsiteDataTypeDiskCache,
+    WKWebsiteDataTypeMemoryCache,
+};
 use std::{path::Path, process::Command, ptr::NonNull, time::Duration};
 use tauri::Webview;
 use tokio::sync::mpsc;
@@ -73,9 +76,30 @@ pub(super) async fn find(view: &Webview, search: Search) -> Result<bool, String>
         .ok_or_else(|| "Browser closed.".into())
 }
 
+fn selected_types(all: &NSSet<NSString>, data: WebsiteData) -> Retained<NSSet<NSString>> {
+    // HTTP cache only. Keep service worker storage and Cache Storage with site data.
+    // SAFETY: Both immutable WebKit constants are available since macOS 10.11.
+    let cache =
+        unsafe { NSSet::from_slice(&[WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]) };
+    match data {
+        WebsiteData::Cache => cache,
+        WebsiteData::Sites => {
+            let sites = NSMutableSet::setWithSet(all);
+            sites.minusSet(&cache);
+            Retained::into_super(sites)
+        }
+        WebsiteData::Both => NSSet::setWithSet(all),
+    }
+}
+
 // An empty tab has no live webview. Select the same named Space store as open,
 // never the shell's default store.
-pub(super) async fn clear_data(owner: &Webview, profile: ProfileId) -> Result<(), String> {
+pub(super) async fn clear_data(
+    owner: &Webview,
+    profile: ProfileId,
+    data: WebsiteData,
+    since: u64,
+) -> Result<(), String> {
     if !objc2::available!(macos = 14.0) {
         return Err("Clearing Browser data requires macOS 14 or later.".into());
     }
@@ -93,12 +117,13 @@ pub(super) async fn clear_data(owner: &Webview, profile: ProfileId) -> Result<()
             // The API copies the completion block and never returns site data to Vis.
             unsafe {
                 let store = WKWebsiteDataStore::dataStoreForIdentifier(&id, main);
-                let types = WKWebsiteDataStore::allWebsiteDataTypes(main);
-                store.removeDataOfTypes_modifiedSince_completionHandler(
-                    &types,
-                    &NSDate::distantPast(),
-                    &complete,
-                );
+                let types = selected_types(&WKWebsiteDataStore::allWebsiteDataTypes(main), data);
+                let cutoff = if since == 0 {
+                    NSDate::distantPast()
+                } else {
+                    NSDate::dateWithTimeIntervalSince1970(since as f64 / 1000.0)
+                };
+                store.removeDataOfTypes_modifiedSince_completionHandler(&types, &cutoff, &complete);
             }
         })
         .map_err(|error| error.to_string())?;
@@ -135,6 +160,26 @@ pub(super) fn open(panel: SystemPanel) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_does_not_include_logins_or_site_storage() {
+        let cookies = NSString::from_str("cookies");
+        // SAFETY: Immutable WebKit constants available on all supported Macs.
+        let all = unsafe {
+            NSSet::from_slice(&[
+                WKWebsiteDataTypeDiskCache,
+                WKWebsiteDataTypeMemoryCache,
+                &cookies,
+            ])
+        };
+        let cache = selected_types(&all, WebsiteData::Cache);
+        assert_eq!(cache.len(), 2);
+        assert!(!cache.containsObject(&cookies));
+        let sites = selected_types(&all, WebsiteData::Sites);
+        assert_eq!(sites.len(), 1);
+        assert!(sites.containsObject(&cookies));
+        assert_eq!(selected_types(&all, WebsiteData::Both).len(), 3);
+    }
 
     #[test]
     fn clearing_data_requires_a_specific_browser_profile() {

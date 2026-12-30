@@ -109,20 +109,10 @@ pub(super) async fn receive(
 // even when custom labels were requested.
 const STANDARD_RESPONSES: bool = cfg!(any(windows, target_os = "linux"));
 
-pub(super) async fn clear(owner: &Webview, profile: ProfileId) -> Result<bool, String> {
-    let result = AsyncMessageDialog::new().set_parent(&owner.window())
-        .set_title("Remove imported passwords from this Space?")
-        .set_description("This removes all logins imported into this Browser profile on this device. Safari and Chrome are unchanged.")
-        .set_buttons(MessageButtons::OkCancelCustom("Remove passwords".into(), "Cancel".into())).show().await;
-    let confirmed = matches!(&result, MessageDialogResult::Custom(text) if text == "Remove passwords")
-        || (STANDARD_RESPONSES && result == MessageDialogResult::Ok);
-    if !confirmed {
-        return Ok(false);
-    }
+// The owner confirms removal in the Browser panel. Page commands cannot request it.
+pub(super) async fn clear(owner: &Webview, profile: ProfileId) -> Result<(), String> {
     let root = root(owner)?;
-    blocking(move || vault::clear(&root, profile))
-        .await
-        .map(|()| true)
+    blocking(move || vault::clear(&root, profile)).await
 }
 
 enum Choice {

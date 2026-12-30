@@ -343,7 +343,7 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
     /^(objc2-web-kit = \{[^}\n]*features = \[)([^\]]*)\]/m,
     (_, prefix, features) => {
       const flags = ['WKWebView', 'WKSnapshotConfiguration', 'WKContentWorld', 'WKFrameInfo', 'WKFindConfiguration',
-        'WKFindResult', 'WKWebsiteDataStore', 'block2', 'objc2-app-kit'];
+        'WKFindResult', 'WKWebsiteDataStore', 'WKWebsiteDataRecord', 'block2', 'objc2-app-kit'];
       const missing = flags.filter(flag => !features.includes('"' + flag + '"'));
       return prefix + missing.map(flag => `\n  "${flag}",`).join('') + features + ']';
     },

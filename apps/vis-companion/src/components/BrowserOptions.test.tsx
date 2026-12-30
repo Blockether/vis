@@ -70,13 +70,17 @@ it('clears local history only after confirmation and preserves the page', () => 
     origin, data: { kind: 'vis.history', url: origin + '/', title: 'Example' } }));
   options();
   item('Clear browsing data');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  const panel = screen.getByRole('region', { name: 'Browser' });
+  expect(within(panel).getByRole('heading', { name: 'Delete browsing data' })).toBeVisible();
+  expect(frame).not.toBeVisible();
   const key = 'vis.browserHistory.erase';
   expect(localStorage.getItem(key)).toContain('example.org');
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(localStorage.getItem(key)).toContain('example.org');
   options();
   item('Clear browsing data');
-  fireEvent.click(screen.getByRole('button', { name: 'Clear data' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete data' }));
   expect(localStorage.getItem(key)).toBeNull();
   expect(screen.getByTitle('Browser page')).toBe(frame);
 });
@@ -178,18 +182,19 @@ it('uses the same native panel for Mac settings and clearing an empty tab', asyn
   await waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
   options();
   item('Clear browsing data');
-  const sites = screen.getByRole('checkbox', { name: /Cookies, site data/ });
+  fireEvent.click(screen.getByRole('radio', { name: 'All time' }));
+  const sites = screen.getByRole('checkbox', { name: /Cookies and other site data/ });
   expect(sites).not.toBeChecked();
   fireEvent.click(sites);
   expect(invoke).toHaveBeenCalledTimes(2);
-  fireEvent.click(screen.getByRole('button', { name: 'Clear data' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete data' }));
   await waitFor(() => expect(invoke).toHaveBeenCalledTimes(3));
   const panel = invoke.mock.calls[0][1].panel;
   expect(panel).toHaveLength(16);
   expect(invoke.mock.calls).toEqual([
     ['browser_panel_update', { panel, action: { kind: 'passwords' } }],
     ['browser_panel_update', { panel, action: { kind: 'autofillSettings' } }],
-    ['browser_panel_update', { panel, action: { kind: 'clearData', profile: expect.any(Array) } }],
+    ['browser_panel_update', { panel, action: { kind: 'clearData', profile: expect.any(Array), data: 'sites', since: 0 } }],
   ]);
 });
 
@@ -229,8 +234,9 @@ it('waits for a user-authorized transfer and lets the user retry after cancellat
   const dialog = openImport();
   fireEvent.click(await dialog.findByRole('radio', { name: 'Transfer' }));
   expect(dialog.getByText(/supported password manager.*choose Vis/i)).toBeVisible();
-  const receive = () => dialog.getByRole('button', { name: 'Receive passwords…' });
+  const receive = () => dialog.getByRole('button', { name: 'Import' });
   expect(invoke).toHaveBeenCalledOnce();
+  expect(receive().parentElement).toHaveClass('justify-center');
   fireEvent.click(receive());
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', {
     panel: expect.any(Array), action: { kind: 'receivePasswords', profile: expect.any(Array) },
@@ -244,8 +250,7 @@ it('waits for a user-authorized transfer and lets the user retry after cancellat
 });
 
 it.each(['Win32', 'Linux x86_64'])('imports and clears passwords on %s without offering Mac system actions', async platform => {
-  const invoke = vi.fn().mockResolvedValueOnce({ imported: 1, skipped: 0 }).mockResolvedValueOnce(null)
-    .mockResolvedValueOnce(true);
+  const invoke = vi.fn().mockResolvedValueOnce({ imported: 1, skipped: 0 }).mockResolvedValueOnce(null);
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
   vi.stubGlobal('__TAURI__', { core: { invoke } });
   render(<BrowserPanel active slot={platform} session={platform} scope={platform} />);
@@ -263,15 +268,19 @@ it.each(['Win32', 'Linux x86_64'])('imports and clears passwords on %s without o
   options();
   item('Clear browsing data');
   expect(screen.queryByRole('checkbox', { name: /Cookies/ })).toBeNull();
+  fireEvent.click(screen.getByRole('radio', { name: 'All time' }));
   const passwords = screen.getByRole('checkbox', { name: /Imported passwords/ });
   expect(passwords).not.toBeChecked();
   fireEvent.click(passwords);
-  const clear = screen.getByRole('button', { name: 'Clear data' });
+  const clear = screen.getByRole('button', { name: 'Delete data' });
   fireEvent.click(clear);
-  await waitFor(() => expect(clear).toBeEnabled());
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(invoke).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Back to data types' }));
   expect(passwords).toBeChecked();
-  fireEvent.click(clear);
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: 'Delete data' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove passwords' }));
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Delete browsing data' })).toBeNull());
   const { panel, action } = invoke.mock.calls[0][1];
   expect(action.kind).toBe('importPasswords');
   expect(action.source).toBe('chrome');
@@ -326,7 +335,43 @@ it.each(['Safari', 'Transfer'])('does not import from %s into an ephemeral profi
   render(<BrowserPanel active slot="full" session="full" scope="full" />);
   const dialog = openImport();
   fireEvent.click(await dialog.findByRole('radio', { name: source }));
-  fireEvent.click(dialog.getByRole('button', { name: /Choose CSV or ZIP|Receive passwords/ }));
+  fireEvent.click(dialog.getByRole('button', { name: /Choose CSV or ZIP|^Import$/ }));
   expect(await screen.findByText(/requires persistent storage/)).toBeVisible();
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
+it('filters history in the current Browser and keeps older and undated entries', () => {
+  const key = 'vis.browserHistory.by-time';
+  const recent = { url: 'https://recent.test/', visitedAt: Date.now() - 60_000 };
+  const old = { url: 'https://old.test/', visitedAt: Date.now() - 3_600_000 * 3 };
+  const undated = { url: 'https://undated.test/', visitedAt: null };
+  localStorage.setItem(key, JSON.stringify([recent, old, undated]));
+  render(<BrowserPanel active slot="by-time" session="by-time" scope="by-time" />);
+  options();
+  item('Clear browsing data');
+  fireEvent.click(screen.getByRole('radio', { name: 'Last hour' }));
+  expect(screen.getByText('1 item')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Delete data' }));
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual([old, undated]);
+});
+
+it('limits cache deletion to the selected time and drops a previous all-time password selection', async () => {
+  const invoke = vi.fn().mockResolvedValue(null);
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  vi.stubGlobal('__TAURI__', { core: { invoke } });
+  render(<BrowserPanel active slot="partial" session="partial" scope="partial" />);
+  options();
+  item('Clear browsing data');
+  fireEvent.click(screen.getByRole('radio', { name: 'All time' }));
+  const login = screen.getByRole('checkbox', { name: /Imported passwords/ });
+  fireEvent.click(login);
+  fireEvent.click(screen.getByRole('radio', { name: 'Last 15 minutes' }));
+  expect(login).toBeDisabled();
+  expect(login).not.toBeChecked();
+  fireEvent.click(screen.getByRole('checkbox', { name: /Cached images and files/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete data' }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', {
+    panel: expect.any(Array), action: { kind: 'clearData', profile: expect.any(Array), data: 'cache', since: expect.any(Number) },
+  }));
   expect(invoke).toHaveBeenCalledOnce();
 });

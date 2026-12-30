@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { record } from '../lib/unchecked';
 import { Button } from './ui/button';
-import { Checkbox } from './ui/checkbox';
 import { Dialog, DialogContent } from './ui/dialog';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
 import { ArrowOutIcon, RefreshIcon } from './icons';
@@ -9,7 +8,6 @@ import { browserError, type BrowserHost, type useProfileAction } from './useProf
 
 const titles = {
   downloads: 'Downloads',
-  clear: 'Clear browsing data',
   import: 'Import from browser',
   passwords: 'Password manager',
   autofillSettings: 'Autofill settings',
@@ -20,7 +18,7 @@ type Profile = ReturnType<typeof useProfileAction>;
 const importLabels = {
   safari: 'Choose CSV or ZIP…',
   chrome: 'Choose CSV file…',
-  passwords: 'Receive passwords…',
+  passwords: 'Import',
 };
 type Source = keyof typeof importLabels;
 
@@ -79,7 +77,7 @@ function PasswordImport({ call, mac, pending, busy }: {
       {exchange && <ToggleGroupItem className="flex-1" value="passwords">Transfer</ToggleGroupItem>}
     </ToggleGroup>
     {direct ? <>
-      <p>Select Receive, then start a transfer in a supported password manager and choose Vis. Return to Vis to confirm this Space.</p>
+      <p>Select Import, then start a transfer in a supported password manager and choose Vis. Confirm the import in this Space.</p>
       <p>Vis waits up to two minutes. You can cancel in the transfer window.</p>
     </> : <>
       {source === 'safari' ? <>
@@ -92,7 +90,7 @@ function PasswordImport({ call, mac, pending, busy }: {
     <p className="text-dialog-hint">To fill a login, turn off agent control and choose Passwords and autofill → AutoFill login.</p>
     {summary && <p role="status">{summary}</p>}
     {error && <p role="alert">{error}</p>}
-    <div className="flex flex-wrap justify-end gap-(--layout-sm)">
+    <div className="flex flex-wrap justify-center gap-(--layout-sm)">
       {mac && source === 'safari' && <Button variant="ghost" disabled={pending}
         onClick={() => void call({ kind: 'passwords' }).catch(reason => fail(browserError(reason)))}>Open Passwords</Button>}
       <Button disabled={pending} onClick={() => void start()}>{pending ? progress : importLabels[source]}</Button>
@@ -151,39 +149,13 @@ type Props = {
   downloads: boolean;
   toggleDownloads(): void;
   revision: number;
-  clearHistory(): void;
   close(): void;
 };
 
-export function BrowserData({ sheet, host, call, canDownload, downloads, toggleDownloads, revision, clearHistory, close }: Props) {
+export function BrowserData({ sheet, host, call, canDownload, downloads, toggleDownloads, revision, close }: Props) {
   const desktop = host !== 'web';
   const mac = host === 'mac';
-  const [history, selectHistory] = useState(true);
-  const [sites, selectSites] = useState(false);
-  const [passwords, selectPasswords] = useState(false);
   const [pending, busy] = useState(false);
-  const [error, fail] = useState('');
-  async function clear() {
-    busy(true);
-    fail('');
-    let removed = false;
-    try {
-      if (passwords && desktop) {
-        if (await call({ kind: 'clearPasswords' }) !== true) {
-          busy(false);
-          return;
-        }
-        selectPasswords(false);
-        removed = true;
-      }
-      if (sites && mac) await call({ kind: 'clearData' });
-      if (history) clearHistory();
-      close();
-    } catch (reason) {
-      fail((removed ? 'Imported passwords removed. ' : '') + browserError(reason));
-      busy(false);
-    }
-  }
   function dismiss() { if (!pending) close(); }
 
   return <Dialog variant="fit" onOpenChange={dismiss}>
@@ -196,24 +168,10 @@ export function BrowserData({ sheet, host, call, canDownload, downloads, toggleD
             <Button onClick={toggleDownloads}>{downloads ? 'Block downloads and reload' : 'Allow downloads and reload'}</Button>
           </>}
         </>)}
-        {sheet === 'clear' && <>
-          <Checkbox disabled={pending} checked={history} onCheckedChange={selectHistory}>Browsing history for this Space on this device</Checkbox>
-          {mac && <>
-            <Checkbox disabled={pending} checked={sites} onCheckedChange={selectSites}>Cookies, site data and cache for this Space profile</Checkbox>
-            {sites && <p>This closes pages in this profile and signs you out of its sites.</p>}
-          </>}
-          {desktop ? <Checkbox disabled={pending} checked={passwords} onCheckedChange={selectPasswords}>Imported passwords for this Space profile</Checkbox>
-            : <p>Manage cookies, site data and cache in the browser that runs Vis.</p>}
-          <div className="flex justify-end gap-(--layout-sm)">
-            <Button variant="ghost" disabled={pending} onClick={dismiss}>Cancel</Button>
-            <Button disabled={pending || (!history && !sites && !passwords)} onClick={() => void clear()}>{pending ? 'Clearing…' : 'Clear data'}</Button>
-          </div>
-        </>}
         {sheet === 'import' && (desktop ? <PasswordImport mac={mac} call={call} pending={pending} busy={busy} />
           : <p>Use your browser’s password manager to import saved logins. To import passwords for this Space, open the Vis desktop app.</p>)}
         {sheet === 'passwords' && <p>Open the password manager of the browser that runs Vis to view or change saved logins.</p>}
         {sheet === 'autofillSettings' && <p>Open your browser’s settings and choose Autofill to manage suggestions for passwords, addresses and payment details.</p>}
-        {error && <p role="alert">{error}</p>}
       </div>
     </DialogContent>
   </Dialog>;

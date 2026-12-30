@@ -118,8 +118,9 @@ it('closes every live view first and queues a reopen until the native store is e
   const scope = JSON.stringify([base, ['clear']]);
   const caller = renderHook(() => useProfileAction('clear-blank', scope, invoke, vi.fn()));
   let done!: Promise<unknown>;
-  act(() => { done = caller.result.current({ kind: 'clearData' }); });
-  expect(caller.result.current({ kind: 'clearData' })).toBe(done);
+  act(() => { done = caller.result.current({ kind: 'clearData', data: 'both', since: 0 }); });
+  expect(caller.result.current({ kind: 'clearData', data: 'both', since: 0 })).toBe(done);
+  await expect(caller.result.current({ kind: 'clearData', data: 'cache', since: 1234 })).rejects.toThrow('already');
   await waitFor(() => expect(actions('close')).toHaveLength(2));
   expect(actions('close').map(call => call.panel)).toEqual(expect.arrayContaining([one.panel, two.panel]));
   expect(a).toHaveValue('');
@@ -129,7 +130,7 @@ it('closes every live view first and queues a reopen until the native store is e
   navigate(first.container, 'https://after.test/');
   close();
   await waitFor(() => expect(actions('clearData')).toHaveLength(1));
-  expect(actions('clearData')[0].action).toEqual({ kind: 'clearData', profile: one.profile });
+  expect(actions('clearData')[0].action).toEqual({ kind: 'clearData', data: 'both', since: 0, profile: one.profile });
   expect(opened()).toHaveLength(3);
   clear();
   await act(async () => { await done; });
@@ -147,7 +148,7 @@ it('does not erase site data if an attached view fails to close', async () => {
   const scope = JSON.stringify([base, ['stuck']]);
   const caller = renderHook(() => useProfileAction('stuck-blank', scope, invoke, vi.fn()));
   await act(async () => {
-    await expect(caller.result.current({ kind: 'clearData' })).rejects.toThrow('still attached');
+    await expect(caller.result.current({ kind: 'clearData', data: 'both', since: 0 })).rejects.toThrow('still attached');
   });
   expect(actions('clearData')).toHaveLength(0);
 });
