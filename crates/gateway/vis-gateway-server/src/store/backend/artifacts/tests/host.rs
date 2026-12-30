@@ -1525,6 +1525,27 @@ fn check_clients<const N: usize>(
         policy.replace(&host, [review(&rows[0], &rows[1])]).unwrap();
         let grants = |_: crate::store::backend::council::Locked<'_>| Ok(());
         if personal {
+            db.dispatch(
+                (
+                    clients.client(0),
+                    Caller {
+                        session: &from,
+                        incarnation: rows[0].incarnation,
+                        access: access(&author, 1, Publish),
+                    },
+                ),
+                &host,
+                &mut spaces,
+                assigned,
+                || Ok(&policy),
+                |attachments| {
+                    assert!(attachments.linked(&host, &from, rows[0].incarnation.get()));
+                    assert!(!attachments.linked(&host, &from, rows[1].incarnation.get()));
+                    assert!(!attachments.linked(&host, &to, rows[1].incarnation.get()));
+                    Ok(())
+                },
+            )
+            .unwrap();
             let mut swapped = [rows[0], rows[1]];
             swapped[1].store = &store;
             assert!(

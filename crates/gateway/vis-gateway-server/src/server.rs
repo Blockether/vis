@@ -1430,7 +1430,7 @@ async fn answer(
         any(target_os = "macos", target_os = "linux")
     ))]
     if let Some((login, entrant)) = login.clone() {
-        recheck = Some(Box::pin(login.is_still(entrant)));
+        recheck = Some(Box::pin(login.matches_admission(entrant)));
     }
     let heal = parts.method == hyper::Method::GET
         && matches!(request.path.as_str(), "/healthz" | "/readyz")

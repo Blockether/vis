@@ -27,7 +27,13 @@ fn managed_project_is_bound_to_login_creator_and_admission() {
         for bad in ["../Reports", "/tmp/reports", "a\\b", "C:Reports", " ", "."] {
             assert!(Managed::create(alice(), &base, &owner, bad).is_err());
         }
-        let first = Managed::create(alice(), &base, &owner, "Reports").unwrap();
+        let first = Managed::create_requested(
+            alice(),
+            &base,
+            &owner,
+            br#"{"createManaged":{"name":"Reports"}}"#,
+        )
+        .unwrap();
         let other = Managed::create(alice(), &base, &owner, "Reports").unwrap();
         assert_ne!(first.id, other.id);
         assert!(vis_codec::id::is_uuid(&first.id));

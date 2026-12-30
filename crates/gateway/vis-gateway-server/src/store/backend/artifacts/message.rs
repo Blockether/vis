@@ -53,6 +53,7 @@ fn hash(value: &impl serde::Serialize) -> Result<String> {
     ))
 }
 
+#[cfg(test)]
 pub(super) fn sender_tag(message: &NewCouncilEntry) -> Result<&str> {
     message
         .fingerprint
@@ -202,6 +203,7 @@ impl Archive {
         self.deliver_attachment(reader, receiver, &message, deliver)
     }
 
+    #[cfg(test)]
     pub(super) fn deliver_attachment(
         &self,
         reader: Session<'_>,
@@ -220,6 +222,7 @@ impl Archive {
         result
     }
 
+    #[cfg(test)]
     fn resolve_attachment(
         &self,
         message: &NewCouncilEntry,

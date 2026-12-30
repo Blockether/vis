@@ -1066,6 +1066,221 @@ impl Requests<'_> {
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod selection_tests {
+    use super::*;
+    use crate::{
+        client_proof::{
+            authority::picker::{Directory, Operator, Scope},
+            credentials::provision,
+            enrollment::{Registration, Registry},
+            tests::{enrollment::credentials::council::with_people, pair},
+        },
+        store::backend::Backend,
+    };
+    use std::{fs, os::unix::fs::DirBuilderExt, sync::Arc};
+    use vis_crypto::{
+        IdentityId,
+        genesis::history::{Journal, Record},
+        jws::{Context, Invalid, Purpose},
+    };
+    use vis_gateway_core::membership::Role;
+    use vis_store_sqlite::credentials::{Anchor, Credentials, empty_seal};
+
+    struct Approval(Registration);
+
+    impl Journal for Approval {
+        fn current(&self, id: IdentityId, head: [u8; 32]) -> bool {
+            let target = self.0.target;
+            [target.gateway, target.human, target.client].contains(&id) && *id.as_bytes() == head
+        }
+
+        fn append(&mut self, _: IdentityId, _: [u8; 32], _: [u8; 32], _: &Record) -> bool {
+            false
+        }
+    }
+
+    impl Registry for Approval {
+        fn gateway(&self) -> IdentityId {
+            self.0.target.gateway
+        }
+
+        fn registered(&self, id: IdentityId) -> std::result::Result<bool, Invalid> {
+            Ok(self.0.target.client == id)
+        }
+
+        fn key_owner(&self, key: [u8; 32]) -> std::result::Result<Option<IdentityId>, Invalid> {
+            Ok(self.0.components.get(&key).copied())
+        }
+
+        fn insert(&mut self, _: &Registration) -> std::result::Result<(), Invalid> {
+            Err(Invalid)
+        }
+    }
+
+    impl Approved for Approval {
+        fn approved(&self, id: IdentityId) -> std::result::Result<Target, Invalid> {
+            (self.0.target.client == id)
+                .then_some(self.0.target)
+                .ok_or(Invalid)
+        }
+    }
+
+    struct Slot([u8; 32]);
+
+    impl Anchor for Slot {
+        fn current(&self, expected: [u8; 32]) -> bool {
+            self.0 == expected
+        }
+
+        fn advance(&mut self, expected: [u8; 32], next: [u8; 32]) -> bool {
+            if !self.current(expected) {
+                return false;
+            }
+            self.0 = next;
+            true
+        }
+    }
+
+    #[derive(Clone)]
+    struct Owner(Arc<Directory>);
+
+    impl Membership for Owner {
+        fn installation(&self) -> &[Directory] {
+            std::slice::from_ref(self.0.as_ref())
+        }
+
+        fn current<T>(
+            &self,
+            _: IdentityId,
+            _: IdentityId,
+            use_role: impl FnOnce(Role, u64) -> std::result::Result<T, Invalid>,
+        ) -> std::result::Result<T, Invalid> {
+            use_role(Role::Owner, 1)
+        }
+    }
+
+    #[tokio::test]
+    async fn folder_record_pins_the_offered_directory() {
+        let (_, base) = crate::host::runtime::scratch::create("vis-project-offer-").unwrap();
+        let base = base.canonicalize().unwrap();
+        let home = base.join("gateway");
+        let personal = home.join("personal");
+        let work = base.join("work");
+        let selected = work.join("reports");
+        let credentials = base.join("login");
+        for path in [
+            &home,
+            &personal,
+            &home.join("council"),
+            &work,
+            &selected,
+            &credentials,
+        ] {
+            fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+        }
+        let mut identity = None;
+        with_people(|clients, people| {
+            identity = Some((clients.client(0).target.gateway, people[0]))
+        });
+        let (gateway, owner) = identity.unwrap();
+        let (store, mut admin, worker) =
+            ProjectAdmin::fixture(Backend::SqliteMemory, home.clone(), gateway)
+                .await
+                .unwrap();
+        admin
+            .protect_personal(File::open(&personal).unwrap())
+            .await
+            .unwrap();
+        let directory = File::open(&selected).unwrap();
+        let (device, inode) = object(&directory).unwrap();
+        let offer = admin
+            .prepare_folder(owner, directory.try_clone().unwrap())
+            .unwrap();
+        let project = offer.project().to_owned();
+        let record = store
+            .call(move |mut requests| {
+                let mut record = None;
+                with_people(|clients, _| {
+                    let Client {
+                        target, parties, ..
+                    } = clients.client(0);
+                    let row = Registration {
+                        target,
+                        gateway_epoch: 0,
+                        human_epoch: 0,
+                        client_epoch: 0,
+                        client_head: *target.client.as_bytes(),
+                        components: [parties.gateway, parties.human, parties.client]
+                            .into_iter()
+                            .flat_map(|h| {
+                                h.key_fingerprints()
+                                    .into_iter()
+                                    .map(move |key| (key, h.id()))
+                            })
+                            .collect(),
+                    };
+                    let mut db = Credentials::open(&credentials, Slot(empty_seal())).unwrap();
+                    provision(&mut db, &row).unwrap();
+                    let mut operator = Operator::new(
+                        db,
+                        Approval(row),
+                        Owner(Arc::new(Directory::pin(&home).unwrap())),
+                    );
+                    operator.protect(&[personal]).unwrap();
+                    operator.approve(target, Scope::Scoped(work)).unwrap();
+                    let authority = operator.authority();
+                    let exchange = authority.issue(target, parties, None).unwrap();
+                    let proof = pair(5)
+                        .sign(
+                            Context {
+                                signer: target.client,
+                                epoch: 0,
+                                purpose: Purpose::ClientProof,
+                            },
+                            exchange.document().unwrap(),
+                        )
+                        .unwrap();
+                    let credential = authority.finish(exchange, target, parties, &proof).unwrap();
+                    let client = || Client {
+                        authority,
+                        credential: &credential,
+                        target,
+                        parties,
+                    };
+                    let picker = operator.picker();
+                    let folders = Folders::new(&picker, client(), &["reports"]).unwrap();
+                    let (_, saved) = requests
+                        .bind_selected(
+                            offer,
+                            &folders,
+                            &picker,
+                            client(),
+                            br#"{"chooseFolder":"reports"}"#,
+                        )
+                        .unwrap();
+                    assert!(requests.has_root(saved.project()));
+                    record = Some(saved);
+                });
+                Ok(record.unwrap())
+            })
+            .await
+            .unwrap();
+        assert_eq!(record.project(), project);
+        assert_eq!(record.chain.last(), Some(&(device, inode.into())));
+        assert!(
+            admin
+                .reoffer_folder(&record, owner, File::open(base.join("work")).unwrap())
+                .is_err()
+        );
+        let retry = admin.reoffer_folder(&record, owner, directory).unwrap();
+        assert_eq!(retry.project(), project);
+        drop((retry, store, admin));
+        worker.join().unwrap();
+        fs::remove_dir_all(base).unwrap();
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 #[tokio::test]
 async fn cold_reopen_preserves_history_without_restoring_host_access() {
     use crate::{

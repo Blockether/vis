@@ -187,16 +187,16 @@ impl<R> std::fmt::Debug for Authority<R> {
 
 impl<R: Approved> Authority<R> {
     pub fn new(db: Credentials, registry: R) -> Self {
-        Self {
-            0: Mutex::new(State {
+        Self(
+            Mutex::new(State {
                 db,
                 registry,
                 clocks: Default::default(),
                 streams: Default::default(),
             }),
             #[cfg(test)]
-            1: std::sync::atomic::AtomicI64::new(-1),
-        }
+            std::sync::atomic::AtomicI64::new(-1),
+        )
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, State<R>>, Invalid> {

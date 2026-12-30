@@ -306,14 +306,33 @@ mod tests {
                         );
                         assert_eq!(call(&mut notes, 0, &project, preview(name)), no);
                     }
-                    clients.login_again(1, 9);
-                    let stale = json!({"project":project,"action":save("text")});
-                    notes.dispatch(
+                    let mut files = super::super::files::Files::new(
+                        &clients.client(1),
+                        &project,
+                        shared,
+                        "Shared",
+                        "Owner",
+                    );
+                    files.dispatch(
                         &mut requests,
                         clients.client(1),
-                        &serde_json::to_vec(&stale).unwrap(),
-                        |reply| assert_eq!(json!(reply), no),
+                        br#"{"discover":true}"#,
+                        |reply| {
+                            let Answer::Shared(Some(view)) = reply else {
+                                panic!("expected a shared directory");
+                            };
+                            assert_eq!(view.paths, [path]);
+                        },
                     );
+                    let save_own = json!({"project":project,"action":save("text")});
+                    let body = serde_json::to_vec(&save_own).unwrap();
+                    files.dispatch(&mut requests, clients.client(1), &body, |reply| {
+                        assert!(matches!(reply, Answer::Saved(_)))
+                    });
+                    clients.login_again(1, 9);
+                    notes.dispatch(&mut requests, clients.client(1), &body, |reply| {
+                        assert_eq!(json!(reply), no)
+                    });
                 });
                 Ok(())
             })

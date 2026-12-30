@@ -1844,7 +1844,7 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
         found.collect::<Vec<_>>()
     };
     let personal = ("Personal".to_owned(), files.to_str().map(str::to_owned));
-    assert_eq!(projects(Some(&row)), [personal.clone()]);
+    assert_eq!(projects(Some(&row)), std::slice::from_ref(&personal));
     assert_eq!(projects(None), []);
 
     let personal_spaces = || {
@@ -1893,7 +1893,7 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
         assert_eq!(seat(&member).await, expected, "another store: {is_other}");
         if !is_other {
             assert_eq!(personal_spaces(), spaces);
-            assert_eq!(projects(Some(&row)), [personal.clone()]);
+            assert_eq!(projects(Some(&row)), std::slice::from_ref(&personal));
             if !spaces.is_empty() {
                 assert!(open("main").space_delete(&space_id).unwrap());
                 spaces.clear();
@@ -1936,9 +1936,13 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
     };
     let (_, removed, ended) = tokio::join!(busy, post("people/remove", &auth, remove), unstick);
     removed.unwrap();
-    assert_eq!(ended, [row.clone()], "the work waited for the store");
+    assert_eq!(
+        ended,
+        std::slice::from_ref(&row),
+        "the work waited for the store"
+    );
     assert_eq!(seat(&member).await, None);
-    assert_eq!(*ENDED_WORK.lock(), [row.clone()]);
+    assert_eq!(*ENDED_WORK.lock(), std::slice::from_ref(&row));
     assert!(!member::belongs(files.to_str().unwrap(), &row));
     assert!(member::bind(&files, &row).is_err(), "a late seat");
     stop(store, worker);

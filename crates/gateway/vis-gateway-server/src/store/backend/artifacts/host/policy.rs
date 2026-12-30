@@ -119,6 +119,7 @@ impl Policy {
         Ok([publish, share.fetch.grant.clone()])
     }
 
+    #[cfg(test)]
     pub(super) fn reads(
         &self,
         reader: &message::Session<'_>,

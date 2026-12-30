@@ -218,6 +218,7 @@ impl Archive {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(in crate::store) fn fetch(
         &self,
         request: Request,

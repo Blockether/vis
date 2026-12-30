@@ -427,7 +427,7 @@ impl Login {
     }
 
     /// Whether the login still belongs to the same admission.
-    pub(crate) async fn is_still(self, entrant: Entrant) -> bool {
+    pub(crate) async fn matches_admission(self, entrant: Entrant) -> bool {
         self.checked().await == Some(entrant)
     }
 
@@ -436,7 +436,7 @@ impl Login {
         let Entrant::Member(admission) = entrant else {
             return false;
         };
-        if row.is_empty() || row == "local" || !self.is_still(entrant).await {
+        if row.is_empty() || row == "local" || !self.matches_admission(entrant).await {
             return false;
         }
         crate::host::spawn_blocking(move || {
@@ -475,7 +475,7 @@ impl Login {
         let Body::Stream(mut stream) = body else {
             return body;
         };
-        let check = move || self.clone().is_still(entrant);
+        let check = move || self.clone().matches_admission(entrant);
         let next = move |cx: &mut Context<'_>| stream.as_mut().poll_next(cx);
         watched(next, since, CHECK, CHECK + ANSWER, check)
     }

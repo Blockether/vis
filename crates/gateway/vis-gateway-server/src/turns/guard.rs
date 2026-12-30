@@ -817,6 +817,7 @@ pub(crate) mod tests {
         );
     }
 
+    #[cfg(all(unix, feature = "identity-bootstrap"))]
     pub(crate) async fn shared_send_stream(sharing: Sharing) -> Stream {
         let gateway = gateway_with_jail(Arc::new(Finds::default()));
         let provider = shared(
