@@ -127,11 +127,14 @@ fn execute(
             Ok(Output::stdout("LOCAL owner device paired.\n"))
         }
         Action::Start => {
-            launcher.with_site(db, |_| Ok(())).map_err(
-                |_| "LOCAL unlock failed. Check the installation, database and device records.",
-            )?;
-            // AUTH-12 must install the authenticated policy before any server start.
-            Err("LOCAL unlocked. Authenticated serving is not enabled. No listener started.")
+            launcher
+                .with_site(db, |site| {
+                    Ok(crate::server::identity::local::LocalHttp::new(site).start(&options))
+                })
+                .map_err(
+                    |_| "LOCAL unlock failed. Check the installation, database and device records.",
+                )??;
+            Ok(Output::stdout(""))
         }
     }
 }

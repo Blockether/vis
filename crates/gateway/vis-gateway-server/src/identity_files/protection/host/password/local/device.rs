@@ -1,6 +1,8 @@
 //! Isolated Fresh-store checks for host-only device recovery.
 #![cfg(test)]
 
+mod http;
+
 use super::{Conflict, GROUP, LocalPassphrase, StoreError, terminal::Input};
 use crate::{
     client_proof::tests::pair,

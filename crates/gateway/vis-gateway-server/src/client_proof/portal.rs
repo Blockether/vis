@@ -339,8 +339,8 @@ fn text(document: Vec<u8>) -> Result<String, Invalid> {
     String::from_utf8(document).map_err(|_| Invalid)
 }
 
-impl<I: Installation + Send> Portal for Site<I> {
-    fn call(
+impl<I: Installation> Site<I> {
+    pub(crate) fn dispatch_http(
         &mut self,
         operation: &str,
         bearer: Option<Bearer>,
@@ -384,6 +384,17 @@ impl<I: Installation + Send> Portal for Site<I> {
             })),
             ready => ready,
         })
+    }
+}
+
+impl<I: Installation + Send> Portal for Site<I> {
+    fn call(
+        &mut self,
+        operation: &str,
+        bearer: Option<Bearer>,
+        body: &[u8],
+    ) -> Result<Reply, Invalid> {
+        self.dispatch_http(operation, bearer, body)
     }
 
     fn attach(&mut self, projects: Projects, places: Places) -> Result<(), Invalid> {

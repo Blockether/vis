@@ -1,5 +1,6 @@
 //! HTTP entry of an activated gateway. An ordinary installation never installs
 //! a portal, so these paths stay unknown there.
+pub(crate) mod local;
 use super::{Body, HttpRequest, HttpResponse, WireBody};
 use crate::client_proof::authority::{RegistryAccess, busy_refusals};
 use crate::client_proof::portal::{Bearer, ChatResponse, Entrant, Portal, Reply};
@@ -587,6 +588,23 @@ pub(super) async fn answer<B: hyper::body::Body>(request: HttpRequest<B>) -> Htt
 where
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
+    route(
+        request,
+        |operation, bearer, body| PORTAL.lock().as_mut()?.call(operation, bearer, body).ok(),
+        |bearer| PORTAL.lock().as_ref()?.enter(bearer).ok(),
+    )
+    .await
+}
+
+// Both launchers use the same origin, framing, credential and response rules.
+async fn route<B: hyper::body::Body>(
+    request: HttpRequest<B>,
+    dispatch: impl Fn(&str, Option<Bearer>, &[u8]) -> Option<Reply>,
+    chat_login: impl Fn(&Bearer) -> Option<Entrant>,
+) -> HttpResponse<WireBody>
+where
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
     let (parts, body) = request.into_parts();
     if parts.method == hyper::Method::GET
         && parts.uri.query().is_none()
@@ -618,7 +636,7 @@ where
         let started = std::time::Instant::now();
         // Do not poll the larger body before authenticating the ticket. The chat action
         // checks it again after reading the body, under its normal admission fences.
-        let verify = || PORTAL.lock().as_ref()?.enter(&bearer).ok();
+        let verify = || chat_login(&bearer);
         match retry_login(|| std::future::ready(verify())).await {
             Ok(_) => CHAT_WRITE_LIMIT,
             Err(RegistryAccess::Refused) => return denied(),
@@ -650,15 +668,7 @@ where
             | "chat/session-history"
     );
     let text = |value: serde_json::Value| value.to_string().into_bytes();
-    let prepare = || {
-        let bearer = login();
-        let reply = PORTAL
-            .lock()
-            .as_mut()?
-            .call(operation, bearer, &body)
-            .ok()?;
-        Some(reply)
-    };
+    let prepare = || dispatch(operation, login(), &body);
     let attempt = || {
         async {
             // Chat writes start only when the returned future is polled. Recheck a busy

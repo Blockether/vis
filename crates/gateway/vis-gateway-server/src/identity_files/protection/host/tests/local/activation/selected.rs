@@ -79,6 +79,14 @@ fn interrupted_publication_never_adopts_or_overwrites_a_partial_store() {
     assert!(!host.root.join("installation.pins").exists());
     assert!(host.root.join("activation.pending").exists());
     assert!(attempt(&host, None, None, |launcher| launcher.reopen_store(&db)).is_err());
+    assert!(
+        attempt(&host, None, None, |launcher| {
+            launcher.with_site(&db, |_| -> Result<(), StoreError> {
+                panic!("partial activation reached HTTP")
+            })
+        })
+        .is_err()
+    );
     refused(&host, &db);
     assert_eq!(fs::read(file).unwrap(), original);
     assert!(!host.root.join("installation.pins").exists());
