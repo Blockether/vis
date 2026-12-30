@@ -29,7 +29,7 @@ export const SCENES: Record<string, Scene> = {
     load: async () => (await import('./live-form')).LiveFormScene,
   },
   LiveVoice: {
-    states: ['failed', 'connecting', 'no-speech', 'downloading', 'download-failed'],
+    states: ['failed', 'connecting', 'downloading'],
     load: async () => (await import('./live-voice')).LiveVoiceScene,
   },
   ModelPicker: {

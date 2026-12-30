@@ -30,6 +30,8 @@ export function useVoiceState({
   const voicePhaseRef = useRef(voicePhase);
   const retryPendingVoiceRef = useRef<(() => Promise<void>) | null>(null);
   const [liveVoiceActive, setLiveVoiceActive] = useState(false);
+  // The speech model that a hands-free start waits for.
+  const [speechDownload, setSpeechDownload] = useState<VoiceModel | null>(null);
   const [voiceToolbar, setVoiceToolbar] = useState<HTMLDivElement | null>(null);
   const [voiceControlsTarget, setVoiceControlsTarget] = useState<HTMLDivElement | null>(null);
   const [voiceStarting, setVoiceStarting] = useState(false);
@@ -81,7 +83,7 @@ export function useVoiceState({
   return {
     securePage, dictationPressRef, dictationPressedRef, settleDictationPress, voicePhase, setVoicePhase,
     dictationPreview, setVoicePreview, readingRef, voicePhaseRef, retryPendingVoiceRef, liveVoiceActive,
-    setLiveVoiceActive, voiceToolbar, setVoiceToolbar, voiceControlsTarget, setVoiceControlsTarget,
+    setLiveVoiceActive, speechDownload, setSpeechDownload, voiceToolbar, setVoiceToolbar, voiceControlsTarget, setVoiceControlsTarget,
     voiceStarting, setVoiceStarting, voiceAcquisitionRef, voiceHandoffRef, voiceVisitRef, voiceMountedRef,
     liveVoiceRequest, setLiveVoiceRequest, reportDictation, dictatingElsewhere, deviceVoice, isVoiceHere,
     isVoiceElsewhere, isVoicePanelShown, voiceProgress, setVoiceProgress, voiceRequested,

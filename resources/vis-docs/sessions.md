@@ -10,13 +10,13 @@ Vis saves each conversation as a session you can reopen or fork. To manage sessi
 
 ## Use hands-free voice
 
-Hands-free voice listens while answers play. Without a speech engine, Vis answers in text only.
+Hands-free voice listens while answers play. Vis answers aloud, so it needs a voice.
 
 The gateway finds speech in the microphone stream and submits a complete utterance after 1,100 milliseconds of silence. Partial transcripts never start work. Spoken follow-ups reach the running voice task at its next step. Other requests use the normal queue.
 
 ### Start a conversation
 
-Use Companion in a desktop browser with local GigaAM streaming ASR on the gateway. For spoken answers, add Pokka or a provider engine. If the gateway has no voice model, select **Download voice** in the voice panel. Vis starts to speak when the download ends. Each gateway supports one live voice session.
+Use Companion in a desktop browser with local GigaAM streaming ASR on the gateway. For spoken answers, add Pokka or a provider engine. If the gateway has no voice, the first start downloads Pokka and shows the progress. The microphone opens when the voice is ready. Each gateway supports one live voice session.
 
 1. Open a session and choose **Start hands-free voice**.
 2. Allow microphone access if the browser asks. Voice starts without a second press. Speak when you see **Listening**.

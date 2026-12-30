@@ -33,6 +33,7 @@ import { readPendingVoice, savePendingVoice } from '../lib/pending-voice';
 import { startWavRecording } from '../lib/voice';
 import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
 import { skipWaits } from '../test-clock';
+import { voiceCapabilities } from '../test-live-voice';
 
 const capabilities = {
   version: 1,
@@ -524,6 +525,29 @@ describe('dictation acquisition ownership', () => {
     expect(screen.queryByText('Old microphone failed')).not.toBeInTheDocument();
     expect(editor()).not.toHaveAttribute('aria-placeholder', 'Starting microphone…');
     expect(screen.getByRole('button', { name: /Dictate message/ })).toBeInTheDocument();
+  });
+
+  // User report: hands-free started without a voice. It now downloads first, with the notice of dictation.
+  it('shows the download of the voice above the composer before hands-free starts', async () => {
+    const caps = voiceCapabilities();
+    caps.engines.tts.available = false;
+    const startLiveVoice = vi.fn();
+    renderSessionScreen({ client: {
+      cachedCapabilities: () => capabilities,
+      capabilities: async () => capabilities,
+      liveVoiceCapabilities: async () => caps,
+      speechModel: async () => ({ status: 'downloading', engine: 'pokka-local', progress: 42 }),
+      startLiveVoice,
+    } });
+    const start = await screen.findByRole('button', { name: 'Start hands-free voice' });
+    fireEvent.change(editor(), { target: { value: '' } });
+    fireEvent.click(start);
+    // The notice for the eye and the status of the toolbar for a screen reader.
+    expect(await screen.findAllByText('Downloading voice model · 42%')).toHaveLength(2);
+    expect(editor()).toHaveAttribute('aria-placeholder', 'Voice starts after the download');
+    expect(startLiveVoice).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'End voice mode' }));
+    await waitFor(() => expect(screen.queryByText('Downloading voice model · 42%')).not.toBeInTheDocument());
   });
 
   it('waits for pending recorder cancellation before requesting hands-free', async () => {

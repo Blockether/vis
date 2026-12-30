@@ -16,7 +16,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/component
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { LiveVoiceSpeech, type SpeechModelSource } from './LiveVoiceSpeech';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import {
   createLiveVoiceAudio,
@@ -24,6 +23,8 @@ import {
   liveVoiceNeedsVerification,
 } from '../lib/live-voice-audio';
 import { LiveVoiceSession, cancellableVoiceTurn, liveVoiceStatus } from '../lib/live-voice';
+import { prepareSpeech, voiceModelLabel, type SpeechModelSource } from '../lib/live-voice-model';
+import type { VoiceModel } from '../lib/wire.generated';
 import type { LiveVoiceView, LiveVoiceGateway } from '../lib/live-voice';
 import {
   claimLiveVoice,
@@ -73,6 +74,7 @@ export function LiveVoicePanel({
   toolbar,
   onActive,
   onBegin,
+  onDownload,
 }: {
   client: LiveVoiceGateway & SpeechModelSource & { readonly base: string };
   sid: string;
@@ -83,12 +85,15 @@ export function LiveVoicePanel({
   toolbar?: Element | null;
   onActive: (active: boolean) => void;
   onBegin: () => void;
+  /** The speech model that a start waits for. Null when nothing downloads. */
+  onDownload?: (model: VoiceModel | null) => void;
 }) {
   // A restart hides the closed view of the voice that it replaces.
   const [dismissed, setDismissed] = useState<object | null>(null);
   const { mine, mineSession, view } = useSessionVoice(client.base, sid, title, dismissed);
   const [reason, setReason] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [download, setDownload] = useState<VoiceModel | null>(null);
   const [requested, setRequested] = useState(false);
   const muted = useRef(false);
   const [mobile] = useState(liveVoiceNeedsVerification);
@@ -104,6 +109,11 @@ export function LiveVoicePanel({
   const [handledRequest, setHandledRequest] = useState(0);
   const pending = useRef(false);
   const reportActivity = useEffectEvent(onActive);
+  const reportDownload = useCallback((model: VoiceModel | null) => {
+    setDownload(model);
+    onDownload?.(model);
+  }, [onDownload]);
+  const dropDownload = useEffectEvent(() => onDownload?.(null));
   // Only a pending start ends with the screen. A started voice belongs to the device.
   useEffect(() => {
     const stop = watchVoiceActivity(client.base, sid, reportActivity);
@@ -112,6 +122,7 @@ export function LiveVoicePanel({
       attempt.current += 1;
       pending.current = false;
       reportActivity(false);
+      dropDownload();
     };
   }, [client, sid]);
   const active = view && (view.phase === 'starting' || view.phase === 'live');
@@ -150,6 +161,10 @@ export function LiveVoicePanel({
       if (!capabilities.enabled || !capabilities.available) {
         throw new Error(capabilities.reason ?? 'Hands-free voice is unavailable on this gateway.');
       }
+      // A conversation without a voice is no hands-free voice. The microphone waits for the model too.
+      await prepareSpeech(client, capabilities, () => attempt.current === id, reportDownload);
+      if (attempt.current !== id) return;
+      reportDownload(null);
       const next = new LiveVoiceSession({
         gateway: client,
         sid,
@@ -163,6 +178,7 @@ export function LiveVoicePanel({
     };
     await connect().catch((error: unknown) => {
       if (attempt.current !== id) return;
+      reportDownload(null);
       setReason(error instanceof Error ? error.message : 'Could not connect to voice. Try again.');
       onActive(false);
     }).finally(() => {
@@ -171,7 +187,7 @@ export function LiveVoicePanel({
         setLoading(false);
       }
     });
-  }, [client, sid, title, disabled, mobile, onActive, onBegin, ownSession]);
+  }, [client, sid, title, disabled, mobile, onActive, onBegin, ownSession, reportDownload]);
   if (startRequest && handledRequest !== startRequest) {
     setHandledRequest(startRequest);
     if (!isLiveVoiceActive(mine)) {
@@ -196,6 +212,7 @@ export function LiveVoicePanel({
       <LiveVoicePanelContent
         view={null}
         connecting
+        waiting={download && voiceModelLabel(download)}
         toolbar={ownToolbar}
         disabled={disabled}
         reason={null}
@@ -209,6 +226,7 @@ export function LiveVoicePanel({
           pending.current = false;
           setLoading(false);
           setRequested(false);
+          reportDownload(null);
           onActive(false);
         }}
       />,
@@ -224,9 +242,6 @@ export function LiveVoicePanel({
       allowMobileTest={consent}
       onAllowMobileTest={setConsent}
       reason={reason}
-      speechNotice={view?.phase === 'live' && !view.speaks
-        ? <LiveVoiceSpeech client={client} view={view} onReady={() => void start()} />
-        : null}
       onStart={() => void start()}
       onMute={(next) => {
         muted.current = next;
@@ -251,10 +266,10 @@ export function LiveVoicePanel({
 export function LiveVoicePanelContent({
   view,
   connecting = false,
+  waiting = null,
   toolbar,
   disabled,
   reason,
-  speechNotice,
   onStart,
   onMute,
   onOutputMute,
@@ -269,11 +284,11 @@ export function LiveVoicePanelContent({
   view: LiveVoiceView | null;
   /** The gateway has no session yet. Only End is available. */
   connecting?: boolean;
+  /** What the connection waits for, such as a download. */
+  waiting?: string | null;
   toolbar?: Element | null;
   disabled: boolean;
   reason: string | null;
-  /** Why the answers stay text, while the voice is live. */
-  speechNotice?: ReactNode;
   onStart: () => void;
   onMute: (muted: boolean) => void;
   onOutputMute: (muted: boolean) => void;
@@ -287,7 +302,7 @@ export function LiveVoicePanelContent({
   onAllowMobileTest?: (allowed: boolean) => void;
 }) {
   const [menu, setMenu] = useState<MenuPosition | null>(null);
-  const { status, stopped, cancelTarget, face, details, live, stoppable } = voicePresentation({ connecting, view, reason });
+  const { status, stopped, cancelTarget, face, details, live, stoppable } = voicePresentation({ connecting, waiting, view, reason });
   const actions = status && face && (
     <VoiceActions {...{
       toolbar, face, details, live, status, onMute, stoppable, onStopSpeech, onEnd, menu, setMenu, view,
@@ -299,7 +314,6 @@ export function LiveVoicePanelContent({
       <>
         {createPortal(actions, toolbar)}
         {view?.message && <p role="status" className="type-detail">{view.message}</p>}
-        {speechNotice}
       </>
     );
   }
@@ -333,13 +347,13 @@ export function LiveVoicePanelContent({
         view, reason, status, face, stopped, mobile, allowMobileTest, onAllowMobileTest, onDismiss,
         disabled, onStart,
       }} />
-      {speechNotice}
     </section>
   );
 }
 
-function voicePresentation({ connecting, view, reason }: {
+function voicePresentation({ connecting, waiting, view, reason }: {
   connecting: boolean;
+  waiting: string | null;
   view: LiveVoiceView | null;
   reason: string | null;
 }) {
@@ -362,7 +376,7 @@ function voicePresentation({ connecting, view, reason }: {
           : null;
   const face = status
     ? {
-        connecting: { title: 'Connecting…', Icon: LoadingIcon, ink: 'text-muted' },
+        connecting: { title: waiting ?? 'Connecting…', Icon: LoadingIcon, ink: 'text-muted' },
         listening: { title: 'Listening', Icon: MicIcon, ink: 'text-ok-ink' },
         speaking: { title: 'Speaking', Icon: SpeakerIcon, ink: 'text-warn' },
         muted: { title: 'Microphone muted', Icon: MicOffIcon, ink: 'text-muted' },

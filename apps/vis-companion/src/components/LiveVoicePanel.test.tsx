@@ -3,10 +3,10 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LiveVoicePanel, LiveVoicePanelContent } from './LiveVoicePanel';
 import type { LiveVoiceGateway } from '../lib/live-voice';
-import type { SpeechModelSource } from './LiveVoiceSpeech';
+import type { SpeechModelSource } from '../lib/live-voice-model';
 import { currentLiveVoice } from '../lib/live-voice-owner';
 import { LIVE_VOICE_LIMITS } from '../lib/live-voice-protocol';
-import type { VoiceLiveCapabilities, VoiceState } from '../lib/wire.generated';
+import type { VoiceLiveCapabilities, VoiceModel, VoiceState } from '../lib/wire.generated';
 import { voiceCapabilities } from '../test-live-voice';
 
 const media = vi.hoisted(() => ({
@@ -210,50 +210,49 @@ describe('hands-free panel', () => {
     expect(screen.getByText('Cancel voice task')).toBeInTheDocument();
     expect(screen.queryByText(/mute speech/i)).toBeNull();
   });
-  /** A live voice on a gateway without a speech model. Its controls are in the toolbar, as on a desktop. */
-  async function mute(client: ReturnType<typeof gateway>) {
+  /** A gateway without the speech model, as after a new installation. */
+  function silentGateway(model: () => VoiceModel) {
+    const client = gateway();
     const caps = voiceCapabilities();
     caps.engines.tts.available = false;
-    const opened = await client.startLiveVoice('s', 'c', false);
-    vi.mocked(client.startLiveVoice).mockClear().mockResolvedValueOnce({ ...opened, capabilities: caps });
-    const toolbar = document.body.appendChild(document.createElement('div'));
-    const view = render(<LiveVoicePanel title="Chat" client={client} sid="s" startRequest={1} toolbar={toolbar} disabled={false} onActive={vi.fn()} onBegin={vi.fn()} />);
-    await waitFor(() => expect(client.startLiveVoice).toHaveBeenCalledOnce());
-    await send({ type: 'session.ready', state: { ...state, output: 'muted' }, capabilities: {}, limits: {} });
-    return () => { view.unmount(); toolbar.remove(); };
+    vi.mocked(client.liveVoiceCapabilities).mockResolvedValue(caps);
+    vi.mocked(client.speechModel).mockImplementation(async () => model());
+    return client;
   }
-  const send = (event: object) => act(async () => { Socket.last.onmessage?.({ data: JSON.stringify(event) }); });
-  // User report: hands-free voice answered in text only, and nothing on the screen said why.
-  it('offers the missing speech model and speaks after the download, between two requests', async () => {
-    const client = gateway();
-    vi.mocked(client.speechModel).mockImplementation(async ({ start } = {}) => ({ status: start ? 'downloading' : 'absent', engine: 'pokka-local', progress: 40 }));
-    const leave = await mute(client);
-    expect(await screen.findByText('Vis cannot speak yet. The voice model is not on this gateway.')).toBeVisible();
-    await send({ type: 'session.state', state: { ...state, output: 'muted', agent: 'running', running_turn_id: 't' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Download voice' }));
-    expect(await screen.findByText('Downloading the voice, 40%. Answers stay in text until then.')).toBeVisible();
+  // User report: hands-free voice started without a speech model and answered in text only.
+  it('downloads a missing speech model first and opens the microphone only when it is ready', async () => {
+    let model: VoiceModel = { status: 'downloading', engine: 'pokka-local', progress: 40 };
+    const client = silentGateway(() => model);
+    const onDownload = vi.fn();
+    render(<LiveVoicePanel title="Chat" client={client} sid="s" startRequest={1} disabled={false} onActive={vi.fn()} onBegin={vi.fn()} onDownload={onDownload} />);
+    expect(await screen.findByText('Downloading voice model · 40%')).toBeVisible();
     expect(client.speechModel).toHaveBeenCalledWith({ start: true, engine: 'pokka-local' });
-    vi.mocked(client.speechModel).mockResolvedValue({ status: 'ready', engine: 'pokka-local' });
-    expect(await screen.findByText('The voice is ready. Vis speaks after this request.', {}, { timeout: 3000 })).toBeVisible();
-    expect(client.startLiveVoice).toHaveBeenCalledOnce();
-    await send({ type: 'session.state', state: { ...state, output: 'muted', agent: 'terminal' } });
-    await waitFor(() => expect(client.startLiveVoice).toHaveBeenCalledTimes(2));
-    leave();
+    expect(onDownload).toHaveBeenLastCalledWith(model);
+    expect(client.startLiveVoice).not.toHaveBeenCalled();
+    expect(media.factory).not.toHaveBeenCalled();
+    model = { status: 'ready', engine: 'pokka-local' };
+    await waitFor(() => expect(client.startLiveVoice).toHaveBeenCalledOnce(), { timeout: 3000 });
+    expect(onDownload).toHaveBeenLastCalledWith(null);
   });
-  it('does not restart in a loop when the model is ready but the voice stays silent', async () => {
-    const client = gateway();
-    const leave = await mute(client);
-    fireEvent.click(await screen.findByRole('button', { name: 'Turn on speech' }));
-    await waitFor(() => expect(client.startLiveVoice).toHaveBeenCalledTimes(2));
-    leave();
+  it('does not open the microphone after End during the download', async () => {
+    let model: VoiceModel = { status: 'downloading', engine: 'pokka-local' };
+    const client = silentGateway(() => model);
+    const onDownload = vi.fn();
+    render(<LiveVoicePanel title="Chat" client={client} sid="s" startRequest={1} disabled={false} onActive={vi.fn()} onBegin={vi.fn()} onDownload={onDownload} />);
+    await screen.findByText('Downloading voice model…');
+    fireEvent.click(screen.getByRole('button', { name: 'End voice mode' }));
+    expect(onDownload).toHaveBeenLastCalledWith(null);
+    model = { status: 'ready', engine: 'pokka-local' };
+    await new Promise((done) => setTimeout(done, 1500));
+    expect(client.startLiveVoice).not.toHaveBeenCalled();
   });
-  it('says why a download failed and offers it again', async () => {
-    const client = gateway();
-    vi.mocked(client.speechModel).mockResolvedValue({ status: 'failed', engine: 'pokka-local', error: 'The disk is full.' });
-    const leave = await mute(client);
-    expect(await screen.findByText('The voice did not download. The disk is full.')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
-    leave();
+  it('says why the download failed and starts it again', async () => {
+    const client = silentGateway(() => ({ status: 'failed', engine: 'pokka-local', error: 'The disk is full.' }));
+    render(<LiveVoicePanel title="Chat" client={client} sid="s" startRequest={1} disabled={false} onActive={vi.fn()} onBegin={vi.fn()} />);
+    expect(await screen.findByText('Voice model failed · The disk is full.')).toBeVisible();
+    expect(client.startLiveVoice).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry voice' }));
+    await waitFor(() => expect(client.speechModel).toHaveBeenCalledTimes(2));
   });
   it('stays hidden and does not request media before a microphone action', async () => {
     const client = gateway();

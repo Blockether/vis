@@ -25,9 +25,10 @@ function supportsPrediction(model: SessionViewModel) {
 
 function editorPlaceholder(model: SessionViewModel, showPrediction: boolean) {
   const { liveView, inVoice } = model.speechTranscription;
-  const { voicePhase, voiceStarting } = model.voiceState;
+  const { voicePhase, voiceStarting, speechDownload } = model.voiceState;
   const { sessionAgentName, running } = model.turnState;
   if (inVoice) {
+    if (speechDownload) return 'Voice starts after the download';
     if (!liveView || liveView.phase === 'starting') return 'Connecting…';
     if (liveView.muted) return 'Microphone muted';
     if (liveView.state?.output === 'playing' && !liveView.outputMuted) return 'Speaking…';

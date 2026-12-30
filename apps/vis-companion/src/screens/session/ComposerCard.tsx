@@ -14,18 +14,19 @@ import {
 import { StopIcon } from '../../components/icons';
 import { downloadArtifact } from '../../lib/artifact-share';
 import { keepKeyboard } from '../../lib/keyboard';
+import { voiceModelLabel } from '../../lib/live-voice-model';
 import { MemberModelPicker } from '../RouterScreen';
 import { DraftEditor } from './DraftEditor';
 import type { SessionViewModel } from './model';
 
 function ComposerNotice({ model }: { model: SessionViewModel }) {
   const { notice, setComposerNotice, composerNotice } = model.draftAttachments;
-  const { securePage, voiceRequested } = model.voiceState;
+  const { securePage, voiceRequested, speechDownload } = model.voiceState;
   const { voiceModel } = model.voiceCapabilities;
 
   return (
     <>
-      {(composerNotice ||
+      {(composerNotice || speechDownload ||
         (securePage && voiceModel?.status === 'downloading') ||
         (voiceRequested && voiceModel?.status !== 'ready')) && (
         <div className="pointer-events-none absolute bottom-full left-0 mb-(--layout-sm) flex max-w-full items-center max-sm:left-(--layout-edge) max-sm:max-w-[calc(100%-2*var(--layout-edge))] gap-(--layout-xs) whitespace-pre-line border border-dialog-edge bg-panel px-(--layout-sm) py-(--layout-hairline) face-app type-session-badge text-dialog-hint transition-[opacity,transform,translate,scale,rotate] starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
@@ -222,19 +223,7 @@ export function ComposerCard({ model }: { model: SessionViewModel }) {
 
 function VoiceModelNotice({ model }: { model: SessionViewModel }) {
   const { voiceModel } = model.voiceCapabilities;
-
-  if (voiceModel?.status === 'downloading') {
-    const action = voiceModel.phase === 'extracting' ? 'Unpacking' : 'Downloading';
-    const progress = voiceModel.progress == null ? '…' : ` · ${Math.round(voiceModel.progress)}%`;
-    return (
-      <>
-        {action} voice model{progress}
-      </>
-    );
-  }
-  if (voiceModel?.status === 'failed') {
-    return <>Voice model failed{voiceModel.error ? ` · ${voiceModel.error}` : ''}</>;
-  }
-  if (voiceModel?.status === 'absent') return <>Tap the microphone to install the local voice model</>;
-  return null;
+  const waiting = model.voiceState.speechDownload ?? voiceModel;
+  if (waiting?.status === 'absent') return <>Tap the microphone to install the local voice model</>;
+  return waiting && voiceModelLabel(waiting);
 }
