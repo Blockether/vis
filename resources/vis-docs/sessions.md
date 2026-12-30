@@ -16,7 +16,7 @@ The gateway finds speech in the microphone stream and submits a complete utteran
 
 ### Start a conversation
 
-Use Companion in a desktop browser with local GigaAM streaming ASR on the gateway. For spoken answers, add Pokka or a provider engine. Each gateway supports one live voice session.
+Use Companion in a desktop browser with local GigaAM streaming ASR on the gateway. For spoken answers, add Pokka or a provider engine. If the gateway has no voice model, select **Download voice** in the voice panel. Vis starts to speak when the download ends. Each gateway supports one live voice session.
 
 1. Open a session and choose **Start hands-free voice**.
 2. Allow microphone access if the browser asks. Voice starts without a second press. Speak when you see **Listening**.

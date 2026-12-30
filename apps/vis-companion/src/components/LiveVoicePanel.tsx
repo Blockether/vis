@@ -16,6 +16,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/component
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { LiveVoiceSpeech, type SpeechModelSource } from './LiveVoiceSpeech';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import {
   createLiveVoiceAudio,
@@ -73,7 +74,7 @@ export function LiveVoicePanel({
   onActive,
   onBegin,
 }: {
-  client: LiveVoiceGateway & { readonly base: string };
+  client: LiveVoiceGateway & SpeechModelSource & { readonly base: string };
   sid: string;
   title: string;
   disabled: boolean;
@@ -223,6 +224,9 @@ export function LiveVoicePanel({
       allowMobileTest={consent}
       onAllowMobileTest={setConsent}
       reason={reason}
+      speechNotice={view?.phase === 'live' && !view.speaks
+        ? <LiveVoiceSpeech client={client} view={view} onReady={() => void start()} />
+        : null}
       onStart={() => void start()}
       onMute={(next) => {
         muted.current = next;
@@ -250,6 +254,7 @@ export function LiveVoicePanelContent({
   toolbar,
   disabled,
   reason,
+  speechNotice,
   onStart,
   onMute,
   onOutputMute,
@@ -267,6 +272,8 @@ export function LiveVoicePanelContent({
   toolbar?: Element | null;
   disabled: boolean;
   reason: string | null;
+  /** Why the answers stay text, while the voice is live. */
+  speechNotice?: ReactNode;
   onStart: () => void;
   onMute: (muted: boolean) => void;
   onOutputMute: (muted: boolean) => void;
@@ -292,6 +299,7 @@ export function LiveVoicePanelContent({
       <>
         {createPortal(actions, toolbar)}
         {view?.message && <p role="status" className="type-detail">{view.message}</p>}
+        {speechNotice}
       </>
     );
   }
@@ -325,6 +333,7 @@ export function LiveVoicePanelContent({
         view, reason, status, face, stopped, mobile, allowMobileTest, onAllowMobileTest, onDismiss,
         disabled, onStart,
       }} />
+      {speechNotice}
     </section>
   );
 }
