@@ -112,6 +112,10 @@ trait Provider {
     fn check_disabled(&self, _: Slot) -> Result<(), StoreError> {
         Err(Locked)
     }
+    #[cfg(feature = "identity-bootstrap")]
+    fn prepare(&self, _enrolled: bool) -> Result<(), StoreError> {
+        Ok(())
+    }
     fn policy(&self) -> Policy;
     fn resolve(&self, slot: Slot) -> Result<Option<Box<dyn Operation + '_>>, StoreError>;
     fn provision(&self, _: Slot) -> Result<(), StoreError> {
@@ -282,6 +286,7 @@ impl<'a> Secrets<'a> {
 
     #[cfg(feature = "identity-bootstrap")]
     pub(super) fn probe(&self, enrolled: bool) -> Result<(), StoreError> {
+        self.provider.prepare(enrolled)?;
         let found = self.lookup()?.is_some();
         // External material is supplied by the host. A pre-existing platform
         // item is not authority to adopt it into a new installation.

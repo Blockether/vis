@@ -7,6 +7,37 @@ const OWNER: Custodian = Custodian::Human;
 const PASSWORD: &[u8] = b"isolated test passphrase";
 const PAYLOAD: &[u8] = b"private hybrid test material";
 
+#[test]
+fn local_passphrase_distinct_keys_and_salts_clear_one_input() {
+    let gateway = Slot {
+        owner: Custodian::Gateway,
+        id: [1; 32],
+    };
+    let human = Slot {
+        owner: Custodian::Human,
+        id: ID,
+    };
+    let mut bytes = PASSWORD.to_vec();
+    let pair = LocalKeys::derive(gateway, human, &mut bytes, None).unwrap();
+    assert!(bytes.iter().all(|b| *b == 0));
+    assert_ne!(pair.gateway.salt, pair.human.salt);
+    assert_ne!(
+        pair.gateway.key.fingerprint(b"test").as_ref(),
+        pair.human.key.fingerprint(b"test").as_ref()
+    );
+    for slot in [
+        gateway,
+        Slot {
+            id: gateway.id,
+            ..human
+        },
+    ] {
+        let mut bytes = PASSWORD.to_vec();
+        assert!(LocalKeys::derive(gateway, slot, &mut bytes, None).is_err());
+        assert!(bytes.iter().all(|b| *b == 0));
+    }
+}
+
 fn create() -> super::super::Prepared {
     let mut password = PASSWORD.to_vec();
     let provider = Passphrase::fresh(OWNER, ID, &mut password).unwrap();

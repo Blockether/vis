@@ -1,4 +1,6 @@
-//! Only for remote installations explicitly provisioned with group `passphrase`.
+//! Local terminal and remote operator pipe are separate trust boundaries.
+pub(crate) mod local;
+pub(crate) mod terminal;
 use super::super::Passphrase;
 use super::{
     Access, Conflict, Custodian, Grant, HostSlot, Installed, LocalFiles, Mode, Policy, Protection,

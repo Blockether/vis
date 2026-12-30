@@ -49,13 +49,17 @@ impl std::fmt::Debug for Passphrase {
 }
 
 impl Passphrase {
+    pub(super) const NAMESPACE: &'static str = "argon2id";
     /// Call only after explicit consent to create a new record. Both constructors
     /// wipe the supplied buffer, including on failure. Use 1..=1024 opaque bytes.
     pub fn fresh(owner: Custodian, id: [u8; 32], password: &mut [u8]) -> Result<Self, StoreError> {
-        let password = Input(password);
+        Self::fresh_input(Slot { owner, id }, &Input(password))
+    }
+
+    fn fresh_input(slot: Slot, password: &Input<'_>) -> Result<Self, StoreError> {
         let mut salt = [0; SALT];
         getrandom::fill(&mut salt).map_err(|_| StoreError::EntropyUnavailable)?;
-        Self::derive(Slot { owner, id }, password, salt, State::Vacant)
+        Self::derive(slot, password, salt, State::Vacant)
     }
 
     /// Save this public salt with the trusted migration approval before staging.
@@ -77,7 +81,7 @@ impl Passphrase {
         approved: &[u8; 32],
     ) -> Result<Self, StoreError> {
         use vis_gateway_core::ports::identity::IdentitySecrets;
-        let provider = Self::derive(Slot { owner, id }, Input(password), salt, State::Ready)?;
+        let provider = Self::derive(Slot { owner, id }, &Input(password), salt, State::Ready)?;
         let secrets = provider.secrets(Policy::both(Protection::Software))?;
         let pin = secrets.pin(crate::KeyStore::Passphrase)?;
         if secrets.lookup()?.ok_or(Locked)?.commitment(&pin).as_ref() != approved {
@@ -93,10 +97,13 @@ impl Passphrase {
         password: &mut [u8],
         record: &Sealed,
     ) -> Result<Self, StoreError> {
-        let password = Input(password);
+        Self::unlock_input(Slot { owner, id }, &Input(password), record)
+    }
+
+    fn unlock_input(slot: Slot, password: &Input<'_>, record: &Sealed) -> Result<Self, StoreError> {
         let (salt, body) = split(record)?;
-        let provider = Self::derive(Slot { owner, id }, password, salt, State::ReadOnly)?;
-        provider.key.open(owner, &id, &body)?;
+        let provider = Self::derive(slot, password, salt, State::ReadOnly)?;
+        provider.key.open(slot.owner, &slot.id, &body)?;
         Ok(provider)
     }
 
@@ -106,7 +113,7 @@ impl Passphrase {
 
     fn derive(
         slot: Slot,
-        password: Input<'_>,
+        password: &Input<'_>,
         salt: [u8; SALT],
         state: State,
     ) -> Result<Self, StoreError> {
@@ -134,6 +141,43 @@ impl Passphrase {
     }
 }
 
+/// Both providers live only for one host operation. Never release just one.
+pub(super) struct LocalKeys {
+    pub gateway: Passphrase,
+    pub human: Passphrase,
+}
+
+impl LocalKeys {
+    pub fn derive(
+        gateway: Slot,
+        human: Slot,
+        password: &mut [u8],
+        records: Option<(&Sealed, &Sealed)>,
+    ) -> Result<Self, StoreError> {
+        let input = Input(password);
+        if !matches!(gateway.owner, Custodian::Gateway)
+            || !matches!(human.owner, Custodian::Human)
+            || gateway.id == human.id
+        {
+            return Err(Locked);
+        }
+        let (gateway, human) = match records {
+            None => (
+                Passphrase::fresh_input(gateway, &input)?,
+                Passphrase::fresh_input(human, &input)?,
+            ),
+            Some((first, second)) => (
+                Passphrase::unlock_input(gateway, &input, first)?,
+                Passphrase::unlock_input(human, &input, second)?,
+            ),
+        };
+        if gateway.salt == human.salt {
+            return Err(Locked);
+        }
+        Ok(Self { gateway, human })
+    }
+}
+
 fn split(record: &Sealed) -> Result<([u8; SALT], Sealed), StoreError> {
     let (header, bytes) = record
         .ciphertext()
@@ -149,7 +193,7 @@ fn split(record: &Sealed) -> Result<([u8; SALT], Sealed), StoreError> {
 
 impl Provider for Passphrase {
     fn store(&self) -> (crate::KeyStore, &str) {
-        (crate::KeyStore::Passphrase, "argon2id")
+        (crate::KeyStore::Passphrase, Self::NAMESPACE)
     }
     fn policy(&self) -> Policy {
         Policy::both(Protection::Software)
