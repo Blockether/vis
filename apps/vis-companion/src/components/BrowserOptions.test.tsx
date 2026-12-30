@@ -65,6 +65,9 @@ it('clears local history only after confirmation and preserves the page', () => 
   open('erase');
   const frame = screen.getByTitle('Browser page');
   fireEvent.load(frame);
+  const origin = 'http://example.org.vis-page.localhost:17891';
+  fireEvent(window, new MessageEvent('message', { source: (frame as HTMLIFrameElement).contentWindow,
+    origin, data: { kind: 'vis.history', url: origin + '/', title: 'Example' } }));
   options();
   item('Clear browsing data');
   const key = 'vis.browserHistory.erase';
@@ -147,7 +150,7 @@ it('uses the device preferences without recording a visit when history is off', 
     fireEvent.change(address, { target: { value: 'blue sky' } });
     fireEvent.submit(address.closest('form')!);
     const frame = screen.getByTitle('Browser page');
-    expect(frame).toHaveAttribute('src', 'https://duckduckgo.com/?q=blue+sky');
+    expect(frame).toHaveAttribute('src', 'http://duckduckgo.com.vis-page.localhost:17891/?q=blue+sky');
     expect(frame.style.transform).toBe('scale(1.1)');
     fireEvent.load(frame);
     expect(localStorage.getItem('vis.browserHistory.address-prefs')).toBeNull();

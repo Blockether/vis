@@ -54,10 +54,10 @@ it('allows web addresses only and handles history, reload, and keyboard navigati
     expect(screen.queryByTitle('Browser page')).toBeNull();
   }
   enter('example.org');
-  expect(page()).toHaveAttribute('src', 'https://example.org/');
+  expect(page()).toHaveAttribute('src', 'http://example.org.vis-page.localhost:17891/');
   enter('http://[::1]:8000/');
   click('Back');
-  expect(page()).toHaveAttribute('src', 'https://example.org/');
+  expect(page()).toHaveAttribute('src', 'http://example.org.vis-page.localhost:17891/');
   click('Forward');
   const frame = page();
   click('Reload');
@@ -128,11 +128,8 @@ it('sends a search and allows embedded HTTPS sites to use their own storage', ()
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
   render(<Sidebar sid="search" />);
   expect(address()).not.toHaveAttribute('list');
-  for (const refused of ['warszawa', 'wp.pl']) {
-    enter(refused);
-    expect(screen.getByRole('alert')).toHaveTextContent('does not allow');
-    expect(screen.queryByTitle('Browser page')).toBeNull();
-  }
+  enter('warszawa');
+  expect(page()).toHaveAttribute('src', 'https://www.google.com/search?q=warszawa');
   // Only the person opens another browser, from the menu.
   expect(open).not.toHaveBeenCalled();
   enter('onet.pl');
@@ -142,7 +139,7 @@ it('sends a search and allows embedded HTTPS sites to use their own storage', ()
   expect(page().getAttribute('sandbox')).not.toContain('allow-same-origin');
 });
 
-it('shows sites that refuse frames through the proxy of the dev gateway', () => {
+it('uses the local proxy for public HTTPS pages across domains', () => {
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
   render(<Sidebar sid="proxy" />);
   enter('warszawa');
@@ -152,11 +149,12 @@ it('shows sites that refuse frames through the proxy of the dev gateway', () => 
   enter('sport.wp.pl/a#b');
   expect(page()).toHaveAttribute('src', 'http://sport.wp.pl.vis-page.localhost:17891/a#b');
   enter('notwp.pl');
-  expect(page()).toHaveAttribute('src', 'https://notwp.pl/');
+  expect(page()).toHaveAttribute('src', 'http://notwp.pl.vis-page.localhost:17891/');
   expect(open).not.toHaveBeenCalled();
 });
 
 it('shares recent pages within the same Space and supports removing one or clearing all', () => {
+  vi.stubEnv('DEV', false);
   const panel = render(<Sidebar sid="history-first" space="alpha" />);
   enter('example.org/one');
   enter('example.org/two');
@@ -266,7 +264,8 @@ it('records real addresses after a gateway redirect and further navigation in th
     } }));
   };
   report('www.wp.pl', '/', 'Wrong frame', window);
-  report('notwp.pl', '/', 'Wrong site');
+  fireEvent(window, new MessageEvent('message', { source, origin: 'http://notwp.pl.vis-page.localhost:17891',
+    data: { kind: 'vis.history', url: 'http://wp.pl.vis-page.localhost:17891/forged', title: 'Wrong site' } }));
   report('www.wp.pl', '/', 'WP home');
   report('wiadomosci.wp.pl', '/story', 'Article');
   click('Browser options');
@@ -275,4 +274,32 @@ it('records real addresses after a gateway redirect and further navigation in th
   expect(screen.getByText('Article').closest('button')).toHaveAttribute('title', 'https://wiadomosci.wp.pl/story');
   expect(screen.getByText('WP home').closest('button')?.querySelector('img')).toHaveAttribute('src',
     'http://www.wp.pl.vis-page.localhost:17891/brand.ico');
+});
+
+it('switches the current article at the viewport breakpoint, independently of its domain', async () => {
+  let resize = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(run: () => void) { resize = run; }
+    observe() {}
+    disconnect() {}
+  });
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(420);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(720);
+  render(<Sidebar sid="fluid" />);
+  enter('news.example.org');
+  const origin = 'http://news.example.org.vis-mobile.localhost:17891';
+  expect(page()).toHaveAttribute('src', origin + '/');
+  const source = (page() as HTMLIFrameElement).contentWindow;
+  fireEvent(window, new MessageEvent('message', { source, origin, data: {
+    kind: 'vis.history', url: origin + '/story?q=1', title: 'News',
+  } }));
+  width.mockReturnValue(600);
+  act(resize);
+  expect(page()).toHaveAttribute('src', origin + '/');
+  width.mockReturnValue(1100);
+  act(resize);
+  await waitFor(() => expect(page()).toHaveAttribute('src', 'http://news.example.org.vis-page.localhost:17891/story?q=1'));
+  width.mockReturnValue(420);
+  act(resize);
+  await waitFor(() => expect(page()).toHaveAttribute('src', origin + '/story?q=1'));
 });

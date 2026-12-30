@@ -7,14 +7,14 @@ import { BrowserData, type BrowserSheet } from './BrowserData';
 import { browserError, useProfileAction } from './useProfileAction';
 import { BrowserTools } from './BrowserTools';
 import { useBrowserPage } from './useBrowserPage';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { desktopInvoke, openExternalUrl } from '../lib/desktop';
 import { record } from '../lib/unchecked';
 import { randomUuid } from '../lib/uuid';
 import { userAgentFor } from '../lib/browser-viewport';
 import { shellHost } from '../lib/host';
 import { isPrivateLink, openPrivateLink } from '../lib/private-links';
-import { proxied, proxyVisit, refusesFrames } from '../lib/browser-proxy';
+import { proxied, proxyVisit, type PageLayout } from '../lib/browser-proxy';
 import { useVisitState } from '../lib/review-memory';
 import { useBrowserHistory } from '../lib/browser-history';
 import { BrowserHistory } from './BrowserHistory';
@@ -110,9 +110,12 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const url = history.pages[history.index] ?? '';
   const privateLink = !invoke && isPrivateLink(url);
   // Keep the frame source stable when the document follows a link or redirects.
-  const [frameSource, setFrameSource] = useState<string>();
+  const [{ layout, source: frameSource }, setFrame] = useState<{ layout: PageLayout; source?: string }>({ layout: 'desktop' });
   const firstDocument = useRef(true);
-  const proxy = !invoke && url && refusesFrames(url) ? proxied(url) : null;
+  const changeLayout = useCallback((next: PageLayout) => {
+    setFrame(previous => previous.layout === next ? previous : { layout: next });
+  }, []);
+  const proxy = !invoke && url && !privateLink ? proxied(url, layout) : null;
   const ready = !!url && !showHistory && !privateLink && !loading;
   const allowStorage = !!proxy
     || (!!url && shellHost() === 'web' && url.startsWith('https://') && new URL(url).origin !== window.location.origin);
@@ -157,7 +160,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const { control, frame, searchFrame, inspect, disconnect, javascript, allowJavascript, reply } = useBrowserPage(slot, native, {
     inspecting: tools || finding,
     focused: active && focused, back: history.pages[history.index - 1], forward: history.pages[history.index + 1],
-    url, loading, error, desktop: !!invoke, obstructed: picking || showHistory || comments || !!sheet || privatePage, go,
+    url, proxy, loading, error, desktop: !!invoke, obstructed: picking || showHistory || comments || !!sheet || privatePage, go,
   });
 
   useEffect(() => {
@@ -171,11 +174,11 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
         }
         return;
       }
-      const page = proxyVisit(url, event.origin, event.data.url, event.data.icon);
+      const page = proxyVisit(layout, event.origin, event.data.url, event.data.icon);
       if (!page || typeof event.data.title !== 'string') return;
       const replace = firstDocument.current;
       firstDocument.current = false;
-      setFrameSource(previous => previous ?? proxy);
+      setFrame(previous => previous.source || previous.layout !== layout ? previous : { layout, source: proxy });
       setLoading(false);
       remember(page.url);
       setHistory(previous => replace
@@ -185,7 +188,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     }
     window.addEventListener('message', metadata);
     return () => window.removeEventListener('message', metadata);
-  }, [invoke, prefs.history, url, allowStorage, frame, recent, proxy, remember]);
+  }, [invoke, prefs.history, url, allowStorage, frame, recent, proxy, remember, layout]);
 
   // Some engines report the title before the navigation finishes.
   const committedPage = useRef('');
@@ -233,18 +236,14 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     setDraft(null);
     setError('');
     setShowHistory(false);
-    if (!invoke && prefs.history && !refusesFrames(destination)) recent.visit(destination);
+    if (!invoke && prefs.history && !isPrivateLink(destination) && !proxied(destination)) recent.visit(destination);
     if (!invoke && isPrivateLink(destination)) {
       void openPrivateLink(destination).catch(() => setError('Could not open this private link.'));
       return;
     }
-    if (!invoke && refusesFrames(destination) && !proxied(destination)) {
-      setError('This site does not allow itself inside another page. Open it in the desktop app.');
-      return;
-    }
     firstDocument.current = true;
-    if (frameSource && frameSource === proxied(destination) && url !== destination) setReload(value => value + 1);
-    setFrameSource(undefined);
+    if (frameSource && frameSource === proxied(destination, layout) && url !== destination) setReload(value => value + 1);
+    setFrame({ layout });
     requested.current = !!invoke;
     setLoading(true);
     if (!privatePage) remember(destination);
@@ -345,7 +344,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       allowDownloads(false);
       showTools(false);
       setShowHistory(false);
-      setFrameSource(undefined);
+      setFrame({ layout });
       remember('');
       setHistory({ pages: [], index: -1 });
       setDraft(null);
@@ -449,7 +448,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       {error && <div role="alert" className="edge-start edge-end py-(--layout-sm) type-control-detail text-fg">{error}</div>}
       {showHistory && <BrowserHistory recent={recent} open={go} close={() => setShowHistory(false)} />}
       <div className={showHistory ? 'hidden' : 'contents'}>
-      <PageSurface enabled={devices} device={device} choose={chooseDevice} native={!!invoke}>{fit =>
+      <PageSurface enabled={devices} device={device} choose={chooseDevice} native={!!invoke} onLayout={changeLayout} zoom={zoom}>{fit =>
         !url || privateLink ? !showHistory && (
           <div className="flex h-full w-full flex-col">
             {!privateLink && recent.pages.length > 0 ? <BrowserHistory recent={recent} open={go} /> : (

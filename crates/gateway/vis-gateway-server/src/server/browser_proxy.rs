@@ -20,7 +20,30 @@ type Reply = Response<Full<Bytes>>;
 pub(super) const DEV_GATEWAY: u16 = 17890;
 const PORT: u16 = 17891;
 /// After the name of the site in the `Host` header.
-const SUFFIX: &str = ".vis-page.localhost:17891";
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    Desktop,
+    Mobile,
+}
+
+impl Layout {
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Desktop => ".vis-page.localhost:17891",
+            Self::Mobile => ".vis-mobile.localhost:17891",
+        }
+    }
+
+    fn site(host: &str) -> Option<(&str, Self)> {
+        [Self::Desktop, Self::Mobile]
+            .into_iter()
+            .find_map(|layout| {
+                let name = host.strip_suffix(layout.suffix())?;
+                is_site(name).then_some((name, layout))
+            })
+    }
+}
+const DESKTOP_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 /// Who can frame a page: the site itself and the Vis of this machine.
 const FRAMES: &str = "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*";
 const MAX_ANSWER: usize = 16 * 1024 * 1024;
@@ -92,25 +115,26 @@ fn is_site(host: &str) -> bool {
 }
 
 /// The site that the `Host` header names.
-fn site(headers: &HeaderMap) -> Option<&str> {
+fn site(headers: &HeaderMap) -> Option<(&str, Layout)> {
     let host = headers.get(header::HOST)?.to_str().ok()?;
-    host.strip_suffix(SUFFIX).filter(|site| is_site(site))
+    Layout::site(host)
 }
 
 /// The address in the proxy for an absolute address of a site.
-fn proxied(url: &str) -> Option<String> {
+fn proxied(url: &str, layout: Layout) -> Option<String> {
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (host, path) = rest.split_at(end);
-    is_site(host).then(|| format!("http://{host}{SUFFIX}{path}"))
+    is_site(host).then(|| format!("http://{host}{}{path}", layout.suffix()))
 }
 
 /// The address of the site for an address in the proxy.
 fn original(url: &str) -> Option<String> {
-    let (host, path) = url.strip_prefix("http://")?.split_once(SUFFIX)?;
-    is_site(host).then(|| format!("https://{host}{path}"))
+    let (host, path) = url.strip_prefix("http://")?.split_once('/')?;
+    let (site, _) = Layout::site(host)?;
+    Some(format!("https://{site}/{path}"))
 }
 
 fn reply(status: StatusCode, body: impl Into<Bytes>) -> Reply {
@@ -126,7 +150,14 @@ fn reply(status: StatusCode, body: impl Into<Bytes>) -> Reply {
 }
 
 /// Only these headers of the browser leave the machine.
-fn upstream(method: Verb, url: String, site: &str, from: &HeaderMap, body: Vec<u8>) -> HttpRequest {
+fn upstream(
+    method: Verb,
+    url: String,
+    site: &str,
+    layout: Layout,
+    from: &HeaderMap,
+    body: Vec<u8>,
+) -> HttpRequest {
     let mut headers = Headers::new();
     for name in [
         header::ACCEPT,
@@ -149,17 +180,20 @@ fn upstream(method: Verb, url: String, site: &str, from: &HeaderMap, body: Vec<u
             headers.insert_named(name, value.to_owned());
         }
     }
-    // WP chooses a fixed 980px desktop document on the server. Its phone
-    // document reflows inside the frame without reloading on every resize.
-    if (site == "wp.pl" || site.ends_with(".wp.pl"))
-        && from.get(FETCH_DEST).is_some_and(|dest| dest == "iframe")
-        && headers
+    // Keep browser identity per frame, even when two panels show the same site.
+    if from.get(FETCH_DEST).is_some_and(|dest| dest == "iframe") {
+        let mobile = layout == Layout::Mobile;
+        if headers
             .get(Header::UserAgent)
-            .is_some_and(|agent| !agent.contains("Mobile"))
-    {
-        headers.insert(Header::UserAgent, PHONE_AGENT);
+            .is_some_and(|agent| agent.contains("Mobile") != mobile)
+        {
+            headers.insert(
+                Header::UserAgent,
+                if mobile { PHONE_AGENT } else { DESKTOP_AGENT },
+            );
+        }
         if from.contains_key(MOBILE_HINT) {
-            headers.insert_named(MOBILE_HINT, "?1");
+            headers.insert_named(MOBILE_HINT, if mobile { "?1" } else { "?0" });
         }
     }
     let referrer = from.get(header::REFERER).and_then(|v| v.to_str().ok());
@@ -168,7 +202,7 @@ fn upstream(method: Verb, url: String, site: &str, from: &HeaderMap, body: Vec<u
     }
     headers.insert(Header::AcceptEncoding, "identity");
     // A form of another website gets no origin, so the site can refuse it.
-    let own = format!("http://{site}{SUFFIX}");
+    let own = format!("http://{site}{}", layout.suffix());
     if from
         .get(header::ORIGIN)
         .is_some_and(|origin| *origin == *own)
@@ -188,7 +222,7 @@ async fn answer<B: Body<Error: Into<Box<dyn std::error::Error + Send + Sync>>>>(
     fetch: impl AsyncFnOnce(HttpRequest) -> Result<(u16, Headers, Vec<u8>), PortError>,
 ) -> Reply {
     let (head, body) = request.into_parts();
-    let Some(site) = site(&head.headers) else {
+    let Some((site, layout)) = site(&head.headers) else {
         return reply(StatusCode::NOT_FOUND, "Unknown site");
     };
     let verb = match head.method {
@@ -201,19 +235,26 @@ async fn answer<B: Body<Error: Into<Box<dyn std::error::Error + Send + Sync>>>>(
     };
     let path = head.uri.path_and_query().map_or("/", |path| path.as_str());
     let url = format!("https://{site}{path}");
-    let out = upstream(verb, url, site, &head.headers, body.to_bytes().into());
+    let out = upstream(
+        verb,
+        url,
+        site,
+        layout,
+        &head.headers,
+        body.to_bytes().into(),
+    );
     match timeout(Duration::from_secs(20), fetch(out)).await {
-        Ok(Ok((status, headers, body))) => document(status, &headers, body),
+        Ok(Ok((status, headers, body))) => document(status, &headers, body, layout),
         Ok(Err(_)) => reply(StatusCode::BAD_GATEWAY, "The site did not answer"),
         Err(_) => reply(StatusCode::GATEWAY_TIMEOUT, "The site took too long"),
     }
 }
 
-fn document(status: u16, headers: &Headers, body: Vec<u8>) -> Reply {
+fn document(status: u16, headers: &Headers, body: Vec<u8>, layout: Layout) -> Reply {
     let is_page = headers
         .get(Header::ContentType)
         .is_some_and(|media| media.starts_with("text/html"));
-    let body = if is_page { page(body) } else { body };
+    let body = if is_page { page(body, layout) } else { body };
     let mut response = reply(
         StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
         body,
@@ -231,7 +272,7 @@ fn document(status: u16, headers: &Headers, body: Vec<u8>) -> Reply {
             | header::X_CONTENT_TYPE_OPTIONS
             | header::REFERRER_POLICY => vec![value.to_owned()],
             _ if name == "accept-ch" => vec![value.to_owned()],
-            header::LOCATION => vec![proxied(value).unwrap_or_else(|| value.to_owned())],
+            header::LOCATION => vec![proxied(value, layout).unwrap_or_else(|| value.to_owned())],
             header::CONTENT_SECURITY_POLICY => value.split(',').map(without_framing).collect(),
             header::SET_COOKIE => cookies(value).into_iter().map(own_cookie).collect(),
             _ => continue,
@@ -297,7 +338,7 @@ fn own_cookie(cookie: &str) -> String {
 }
 
 /// The page with links and forms that stay in the panel. Images and scripts keep their address.
-fn page(body: Vec<u8>) -> Vec<u8> {
+fn page(body: Vec<u8>, layout: Layout) -> Vec<u8> {
     let text = match String::from_utf8(body) {
         Ok(text) => text,
         Err(other) => return other.into_bytes(),
@@ -312,7 +353,7 @@ fn page(body: Vec<u8>) -> Vec<u8> {
         let (before, tag) = rest.split_at(at);
         let (tag, after) = tag.split_at(tag.find('>').unwrap_or(tag.len()));
         out.push_str(before);
-        link(&mut out, tag);
+        link(&mut out, tag, layout);
         rest = after;
     }
     out.push_str(rest);
@@ -333,7 +374,7 @@ fn page(body: Vec<u8>) -> Vec<u8> {
     out.into_bytes()
 }
 
-fn link(out: &mut String, tag: &str) {
+fn link(out: &mut String, tag: &str, layout: Layout) {
     let mut rest = tag;
     while let Some((before, value)) = rest.split_once("=\"") {
         let Some((value, after)) = value.split_once('"') else {
@@ -344,7 +385,7 @@ fn link(out: &mut String, tag: &str) {
             out.push_str(before);
             out.push_str("=\"");
             let is_link = name.ends_with("href") || name.ends_with("action");
-            match proxied(value).filter(|_| is_link) {
+            match proxied(value, layout).filter(|_| is_link) {
                 Some(address) => out.push_str(&address),
                 None => out.push_str(value),
             }
@@ -373,7 +414,7 @@ mod tests {
         for (name, value) in headers {
             upstream.append_named(name, value);
         }
-        document(status, &upstream, body.into())
+        document(status, &upstream, body.into(), Layout::Desktop)
     }
 
     fn all(response: &Reply, name: HeaderName) -> Vec<&str> {
@@ -431,8 +472,16 @@ mod tests {
             .header(header::ORIGIN, "https://evil.example")
             .body(())
             .unwrap();
-        let send =
-            |from: &HeaderMap| upstream(Verb::Get, String::new(), "www.wp.pl", from, Vec::new());
+        let send = |from: &HeaderMap| {
+            upstream(
+                Verb::Get,
+                String::new(),
+                "www.wp.pl",
+                Layout::Desktop,
+                from,
+                Vec::new(),
+            )
+        };
         let sent = send(request.headers());
         assert_eq!(sent.headers.get(Header::UserAgent), Some("Vis test"));
         assert!(!sent.headers.has(Header::Authorization));
@@ -481,36 +530,51 @@ mod tests {
         );
     }
 
-    #[test]
-    fn embedded_wp_documents_get_the_fluid_layout_only() {
-        let request = |site, dest| {
-            let from = Request::get("/")
-                .header(header::USER_AGENT, "Desktop")
-                .header(FETCH_DEST, dest)
-                .header(MOBILE_HINT, "?0")
-                .body(())
-                .unwrap();
-            upstream(Verb::Get, String::new(), site, from.headers(), Vec::new()).headers
-        };
-        for site in ["wp.pl", "www.wp.pl", "wiadomosci.wp.pl"] {
-            let page = request(site, "iframe");
-            assert!(page.get(Header::UserAgent).unwrap().contains("Mobile"));
-            assert_eq!(page.get_named(MOBILE_HINT), Some("?1"));
-        }
-        for (site, dest) in [
-            ("notwp.pl", "iframe"),
-            ("wp.pl", "image"),
-            ("wp.pl", "document"),
+    #[tokio::test]
+    async fn frame_width_selects_the_layout_for_any_site() {
+        for (host, mobile) in [
+            ("news.example.vis-mobile.localhost:17891", true),
+            ("www.wp.pl.vis-page.localhost:17891", false),
         ] {
-            let other = request(site, dest);
-            assert_eq!(other.get(Header::UserAgent), Some("Desktop"));
-            assert_eq!(other.get_named(MOBILE_HINT), Some("?0"));
+            let request = Request::get("/story")
+                .header(header::HOST, host)
+                .header(header::USER_AGENT, "Desktop")
+                .header(FETCH_DEST, "iframe")
+                .header(MOBILE_HINT, "?0")
+                .body(Full::<Bytes>::default())
+                .unwrap();
+            let response = answer(request, async |out| {
+                assert_eq!(
+                    out.headers
+                        .get(Header::UserAgent)
+                        .unwrap()
+                        .contains("Mobile"),
+                    mobile
+                );
+                assert_eq!(
+                    out.headers.get_named(MOBILE_HINT),
+                    Some(if mobile { "?1" } else { "?0" })
+                );
+                let mut headers = Headers::new();
+                headers.insert_named("location", "https://news.example/next");
+                Ok((302, headers, Vec::new()))
+            })
+            .await;
+            assert_eq!(response.status(), StatusCode::FOUND);
+            let suffix = if mobile { "vis-mobile" } else { "vis-page" };
+            assert_eq!(
+                all(&response, header::LOCATION),
+                [format!("http://news.example.{suffix}.localhost:17891/next")]
+            );
         }
     }
 
     #[test]
     fn proxied_documents_keep_a_narrow_scrollbar() {
-        let body = page(b"<html><head></head><body></body></html>".to_vec());
+        let body = page(
+            b"<html><head></head><body></body></html>".to_vec(),
+            Layout::Desktop,
+        );
         let html = std::str::from_utf8(&body).unwrap();
         assert!(html.contains("scrollbar-width: thin"));
         assert!(html.contains("::-webkit-scrollbar"));
@@ -522,6 +586,7 @@ mod tests {
     fn history_uses_the_rendered_document() {
         let html = String::from_utf8(page(
             b"<!doctype html><html><head><title>News</title></head></html>".to_vec(),
+            Layout::Desktop,
         ))
         .unwrap();
         assert!(html.starts_with("<!doctype html>"));

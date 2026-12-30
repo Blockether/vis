@@ -174,6 +174,16 @@ describe('the side panel', () => {
 
   // User report 2026-11-09: the review sidebar opened 384px wide, so the review
   // toolbar hid its menus; and the first width was stored, so no new default applied.
+  it('captures the drag before the pointer crosses an iframe', () => {
+    render(<ResizablePanel>body</ResizablePanel>);
+    const edge = screen.getByRole('separator', { name: 'Resize live views' });
+    const capture = vi.fn();
+    edge.setPointerCapture = capture;
+    fireEvent.pointerDown(edge, { pointerId: 7 });
+    fireEvent.pointerUp(window, { pointerId: 7 });
+    expect(capture).toHaveBeenCalledWith(7);
+  });
+
   it('opens at 42% of the window within 360 to 560 px, and keeps only a width that the person chose', () => {
     expect([800, 1280, 1600].map(initialPanelWidth)).toEqual([360, 538, 560]);
     window.localStorage.clear();

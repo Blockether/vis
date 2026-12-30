@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { PageLayout } from '../lib/browser-proxy';
 import { fitViewport, viewports, type BrowserViewport } from '../lib/browser-viewport';
 import { RotateLeftIcon } from './icons';
 import { Button } from './ui/button';
@@ -28,16 +29,18 @@ type Props = {
   device: Viewport;
   choose: (next: Viewport) => void;
   native: boolean;
+  onLayout: (layout: PageLayout) => void;
+  zoom: number;
   children: (size: Fit | null) => ReactNode;
 };
 
 // The native child must stay inside the panel. Offer only scales that fit both axes.
-export function PageSurface({ enabled, device, choose, native, children }: Props) {
+export function PageSurface({ enabled, device, choose, native, onLayout, zoom, children }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState({ width: 0, height: 0 });
   const [percent, setPercent] = useState<number | null>(null);
   useLayoutEffect(() => {
-    if (!enabled) return;
+    if ((!enabled && native) || typeof ResizeObserver === 'undefined') return;
     const node = box.current!;
     const size = () => {
       const { clientWidth: width, clientHeight: height } = node;
@@ -47,7 +50,7 @@ export function PageSurface({ enabled, device, choose, native, children }: Props
     observer.observe(node);
     size();
     return () => observer.disconnect();
-  }, [enabled]);
+  }, [enabled, native]);
 
   const selected = enabled ? device : null;
   const fixed = selected && selected !== 'width' ? selected : null;
@@ -55,6 +58,22 @@ export function PageSurface({ enabled, device, choose, native, children }: Props
   const limit = layout(selected, available, null).scale * 100;
   const width = Math.round(fit.width / fit.scale);
   const height = Math.round(fit.height / fit.scale);
+  // The iframe itself resizes continuously. Only switch the server-rendered
+  // document once the person has stopped dragging across the breakpoint.
+  const measured = useRef(false);
+  useLayoutEffect(() => {
+    if (native || !width) return;
+    const mobile = fixed && fixed.id !== 'responsive'
+      ? fixed.agent !== 'desktop' : selected !== 'width' && width / zoom < 992;
+    const apply = () => onLayout(mobile ? 'mobile' : 'desktop');
+    if (!measured.current) {
+      measured.current = true;
+      apply();
+      return;
+    }
+    const timer = setTimeout(apply, 220);
+    return () => clearTimeout(timer);
+  }, [native, width, zoom, selected, fixed, onLayout]);
   const responsive = (w: number, h: number) => {
     setPercent(null);
     choose({ id: 'responsive', width: w, height: h, agent: 'desktop' });

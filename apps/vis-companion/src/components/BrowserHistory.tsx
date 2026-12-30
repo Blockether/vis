@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { proxied, refusesFrames } from '../lib/browser-proxy';
+import { proxied } from '../lib/browser-proxy';
 import { isPrivateLink } from '../lib/private-links';
 import type { BrowserVisit, useBrowserHistory } from '../lib/browser-history';
 import { DropdownChevronIcon, MoreIcon, SearchIcon, WebLinkIcon } from './icons';
@@ -42,7 +42,7 @@ function SiteIcon({ page }: { page: BrowserVisit }) {
   const root = new URL('/favicon.ico', page.url).href;
   const src = [page.icon, root].find(value => value && !failed.includes(value));
   if (!src || isPrivateLink(page.url)) return <WebLinkIcon className={iconSize.row + ' shrink-0 text-dialog-hint'} />;
-  const image = refusesFrames(src) ? proxied(src) ?? src : src;
+  const image = proxied(src) ?? src;
   return <img key={src} className={iconSize.row + ' shrink-0 object-contain'} src={image} alt="" loading="lazy"
     referrerPolicy="no-referrer" onError={() => setFailed(previous => [...previous, src])} />;
 }

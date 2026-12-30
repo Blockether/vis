@@ -76,7 +76,7 @@ it('reopens the session Browser from a callback and leaves the same page in the 
   fireEvent.click(screen.getByRole('button', { name: 'Close right sidebar' }));
   const pending = send('browser.tabs.open', { url: 'https://example.com/' });
   const page = await screen.findByTitle('Browser page');
-  expect(page).toHaveAttribute('src', 'https://example.com/');
+  expect(page).toHaveAttribute('src', 'http://example.com.vis-page.localhost:17891/');
   fireEvent.load(page);
   expect(await pending).toMatchObject({ status: 'success' });
   expect(screen.getByTitle('Browser page')).toBe(page);

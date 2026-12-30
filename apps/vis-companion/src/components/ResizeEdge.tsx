@@ -29,6 +29,8 @@ export function ResizeEdge({ label, side, bounds, width, onWidth }: ResizeEdgePr
     width ?? edge.parentElement?.getBoundingClientRect().width ?? bounds.min;
   const drag = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
+    // A cross-origin frame would otherwise take the move and release events.
+    event.currentTarget.setPointerCapture?.(event.pointerId);
     const startX = event.clientX;
     const startWidth = heldWidth(event.currentTarget);
     const move = (moved: PointerEvent) => onWidth(startWidth + sign * (moved.clientX - startX));

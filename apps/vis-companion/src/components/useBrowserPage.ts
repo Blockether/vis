@@ -12,6 +12,7 @@ type Page = {
   inspecting: boolean;
   focused: boolean;
   url: string;
+  proxy: string | null;
   back?: string;
   forward?: string;
   loading: boolean;
@@ -164,13 +165,14 @@ export function useBrowserPage(slot: string, native: RefObject<PageHandle | null
           command.kind === 'trace.start')) {
           const iframe = frame.current;
           if (!iframe?.contentWindow) return abort();
-          if (new URL(iframe.src).origin !== new URL(url).origin) {
+          const target = new URL(current.current.proxy ?? url).origin;
+          if (!current.current.proxy && new URL(iframe.src).origin !== target) {
             return finish(false, 'Use the desktop Browser to control this page.');
           }
           const channel = new MessageChannel();
           port.current = channel.port1;
           port.current.onmessage = event => receive.current?.(event.data);
-          const origin = iframe.getAttribute('sandbox')?.split(/\s+/).includes('allow-same-origin') ? new URL(url).origin : '*';
+          const origin = iframe.getAttribute('sandbox')?.split(/\s+/).includes('allow-same-origin') ? target : '*';
           iframe.contentWindow.postMessage({ kind: 'vis.browser' }, { targetOrigin: origin, transfer: [channel.port2] });
         }
         if (!port.current) return finish(false, 'Take a snapshot of the visible tab first.');
