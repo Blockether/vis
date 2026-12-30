@@ -91,24 +91,6 @@ class Host(Protocol):
         """Show one toast in the session, or in every open session for a global scope."""
         ...
 
-    def bus_publish(self, topic: str, data_json: str, scope: str) -> int:
-        """Give one signal to the subscribers that get it. Return their count."""
-        ...
-
-    def bus_subscribe(
-        self, pattern: str, listener: Callable[[object], object], scope: str | None
-    ) -> str:
-        """Call `listener` with each later signal of `pattern`. Return the subscription ID.
-
-        A signal is a dict of `topic`, `data_json` (the JSON text of the publisher),
-        `scope` and `published_at`.
-        """
-        ...
-
-    def bus_unsubscribe(self, subscription_id: str) -> bool:
-        """End one subscription of this extension. Return True when it was open."""
-        ...
-
     def request(self, frame: str) -> str:
         """Send one SDK request frame as JSON. Return the reply envelope as JSON."""
         ...

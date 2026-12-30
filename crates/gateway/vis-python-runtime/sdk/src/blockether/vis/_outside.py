@@ -12,7 +12,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-import queue
 import secrets
 import shutil
 import subprocess
@@ -34,7 +33,7 @@ from typing import (
 )
 
 from blockether.vis import _contracts
-from blockether.vis._wire import Keywords, _SignalWire
+from blockether.vis._wire import Keywords
 
 if TYPE_CHECKING:
     from blockether.vis._extension_contract import SettingSpec
@@ -259,107 +258,6 @@ def notify(
         f"[vis notify/{str(level).lower()}] {head}{text}", file=sys.stderr, flush=True
     )
     return None
-
-
-# -- Bus ----------------------------------------------------------------------
-# Outside Vis there is one process, so one extension, and no session. The bus
-# delivers as the engine does: `publish` does not wait for a handler, one thread of
-# the bus runs one handler at a time, each subscription gets its signals in publish
-# order, and a subscription with `bus_backlog` waiting signals does not get the next
-# one. `vis.bus` checks the names, the scope and the size before it calls here.
-
-
-_SUBSCRIBERS: dict[str, _Subscriber] = {}  # subscription ID -> _Subscriber
-_DELIVERIES: queue.SimpleQueue[tuple[str, _Subscriber, _SignalWire]] = (
-    queue.SimpleQueue()
-)  # (subscription ID, _Subscriber, signal)
-_BUS_LOCK = threading.Lock()  # guards the waiting counts and the thread of the bus
-_BUS_THREAD = []
-
-
-class _Subscriber:
-    __slots__ = ("pattern", "listener", "scope", "waiting")
-
-    def __init__(
-        self, pattern: str, listener: Callable[[_SignalWire], object], scope: str | None
-    ) -> None:
-        self.pattern = pattern
-        self.listener = listener
-        self.scope = scope
-        self.waiting = 0
-
-
-def _bus_matches(pattern: str, topic: str) -> bool:
-    """True when `topic` is one of the topics of `pattern`, as in the engine."""
-    if (pattern.split(".", 1)[0] == "vis") != (topic.split(".", 1)[0] == "vis"):
-        return False
-    words, topic_words = pattern.split("."), topic.split(".")
-    for index, word in enumerate(words):
-        if word == "#":
-            return True
-        if index >= len(topic_words) or word not in ("*", topic_words[index]):
-            return False
-    return len(words) == len(topic_words)
-
-
-def _bus_deliver() -> Never:
-    """Run the handlers, one at a time, in the order of the signals."""
-    while True:
-        subscription_id, row, signal = _DELIVERIES.get()
-        try:
-            # As in the engine, no delivery starts after `close()` returns.
-            if subscription_id in _SUBSCRIBERS:
-                row.listener(signal)
-        except BaseException as error:  # the engine logs each Throwable and goes on
-            log("warn", f"A signal subscriber failed: {signal['topic']}: {error!r}")
-        finally:
-            with _BUS_LOCK:
-                row.waiting -= 1
-
-
-def bus_publish(topic: str, data_json: str, scope: str) -> int:
-    signal: _SignalWire = {
-        "topic": topic,
-        "data_json": data_json,
-        "scope": scope,
-        "published_at": int(time.time() * 1000),
-    }
-    backlog = _contracts.definition("gateway", "bus_backlog")["maximum"]
-    targets = [
-        (subscription_id, row)
-        for subscription_id, row in list(_SUBSCRIBERS.items())
-        if row.scope in (None, scope) and _bus_matches(row.pattern, topic)
-    ]
-    dropped = 0
-    with _BUS_LOCK:
-        for subscription_id, row in targets:
-            if row.waiting >= backlog:
-                dropped += 1
-                continue
-            row.waiting += 1
-            _DELIVERIES.put((subscription_id, row, signal))
-        if targets and not (_BUS_THREAD and _BUS_THREAD[0].is_alive()):
-            thread = threading.Thread(target=_bus_deliver, name="vis-bus", daemon=True)
-            _BUS_THREAD[:] = [thread]
-            thread.start()
-    for _ in range(dropped):
-        log(
-            "warn",
-            f"A signal subscriber is too far behind; it does not get this signal: {topic}",
-        )
-    return len(targets)
-
-
-def bus_subscribe(
-    pattern: str, listener: Callable[[_SignalWire], object], scope: str | None
-) -> str:
-    subscription_id = str(uuid.uuid4())
-    _SUBSCRIBERS[subscription_id] = _Subscriber(pattern, listener, scope)
-    return subscription_id
-
-
-def bus_unsubscribe(subscription_id: str) -> bool:
-    return _SUBSCRIBERS.pop(str(subscription_id), None) is not None
 
 
 # -- Secrets ------------------------------------------------------------------
@@ -1320,9 +1218,6 @@ _IMPLEMENTATIONS = {
     "state_keys": state_keys,
     "log": log,
     "notify": notify,
-    "bus_publish": bus_publish,
-    "bus_subscribe": bus_subscribe,
-    "bus_unsubscribe": bus_unsubscribe,
     "call_env": call_env,
     "tool_call_provider": tool_call_provider,
     "is_detached": lambda: False,

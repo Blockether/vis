@@ -739,13 +739,6 @@ def _signal(event: object) -> FrozenObject | None:
     )
     if not isinstance(event, Mapping) or "topic" not in event:
         return None
-    if "data_json" in event:
-        import json
-
-        try:
-            return {**event, "data": json.loads(event["data_json"])}
-        except (ValueError, TypeError):
-            raise errors.ProtocolError("invalid signal JSON") from None
     return event
 
 

@@ -686,18 +686,3 @@ def test_a_nap_answers_a_surface_the_moment_it_touches_the_view(
     assert not watch.done()
     watch.cancel()
     view.close()
-
-
-# -- The bus ------------------------------------------------------------------
-
-_BUS_PATTERNS = json.loads(
-    (_contracts._DATA / "fixtures" / "bus-patterns.json").read_text(encoding="utf-8")
-)["cases"]
-
-
-@pytest.mark.parametrize(
-    "case", _BUS_PATTERNS, ids=lambda case: f"{case['pattern']}->{case['topic']}"
-)
-def test_a_bus_pattern_gives_the_answer_of_the_engine(case):
-    # `bus-test/topic-pattern-test` runs the same cases in the engine.
-    assert _outside._bus_matches(case["pattern"], case["topic"]) is case["matches"]
