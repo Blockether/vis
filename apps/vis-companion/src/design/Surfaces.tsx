@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react';
-import { CopyIcon, FolderIcon, MoreIcon, PencilIcon, RefreshIcon, TrashIcon } from '../components/icons';
+import { CopyIcon, FolderIcon, LogIcon, SidebarTabIcon, MoreIcon, PencilIcon, RefreshIcon, TrashIcon } from '../components/icons';
 import { Alert } from '../components/ui/alert';
 import { Avatar } from '../components/ui/avatar';
 import { Button } from '../components/ui/button';
@@ -27,7 +27,7 @@ import { TimeLabel } from '../components/ui/time-label';
 import { Toast } from '../components/ui/toast';
 import { Tooltip } from '../components/ui/tooltip';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
-import { Example } from './Example';
+import { Example, Row } from './Example';
 
 const levels = ['default', 'success', 'warning', 'destructive'] as const;
 const folds = ['step', 'thinking', 'muted', 'caption', 'branch', 'chronology', 'execution'] as const;
@@ -37,8 +37,8 @@ const panels = ['menu', 'browse', 'rows'] as const;
 const texts = ['page', 'band', 'group', 'heading', 'section', 'label', 'option', 'description', 'meta', 'setting-value', 'band-label', 'tally'] as const;
 const inks = ['default', 'inherit', 'hint', 'error'] as const;
 const projects = ['Companion', 'Gateway', 'Contract'] as const;
-const views = [{ id: 'files', label: 'Files' }, { id: 'review', label: 'Review' }, { id: 'log', label: 'Log' }];
-const iconViews = views.map((view) => ({ ...view, icon: <FolderIcon open={false} /> }));
+const views = [{ id: 'files', label: 'Files' }, { id: 'review', label: 'Review' }, { id: 'log', label: 'Log' }] as const;
+const iconViews = views.map((view) => ({ ...view, icon: view.id === 'log' ? <LogIcon /> : <SidebarTabIcon tab={view.id} /> }));
 const hint = 'type-control-detail text-dialog-hint';
 const column = 'flex w-full min-w-0 flex-col gap-(--layout-sm)';
 
@@ -149,18 +149,28 @@ function ItemExample() {
   );
 }
 
-function TabsExample() {
+function TabVariant({ variant }: { variant: 'default' | 'bar' | 'digest' }) {
   const [selected, setSelected] = useState('files');
-  const label = views.find((view) => view.id === selected)?.label;
-  const panel = <p className={hint}>{label} panel</p>;
+  const label = views.find(view => view.id === selected)?.label;
+  const bar = variant === 'bar' ? { className: 'flex items-stretch border-b border-edge bg-panel-2', tabClassName: 'picker-height' } : undefined;
+  return (
+    <Row label={variant}>
+      <div className="w-full min-w-0 overflow-hidden">
+        <Tabs label={variant + ' tabs'} choices={bar ? iconViews : views} selected={selected} onSelect={setSelected}
+          bar={bar} digest={variant === 'digest'}>
+          <p className={`py-(--layout-sm) ${hint}`}>{label} panel</p>
+        </Tabs>
+      </div>
+    </Row>
+  );
+}
+
+function TabsExample() {
   return (
     <Example id="tabs" title="Tabs" summary="Views that share one panel. Arrow keys move between them." files={['tabs']}>
-      <div className="flex w-full min-w-0 flex-col gap-(--layout-lg)">
-        <Tabs label="Default tabs" choices={views} selected={selected} onSelect={setSelected}>{panel}</Tabs>
-        <Tabs label="Bar tabs" choices={iconViews} selected={selected} onSelect={setSelected}
-          bar={{ className: 'flex items-stretch border-b border-edge bg-panel-2', tabClassName: 'picker-height' }}>{panel}</Tabs>
-        <Tabs label="Digest tabs" digest choices={views} selected={selected} onSelect={setSelected}>{panel}</Tabs>
-      </div>
+      <TabVariant variant="default" />
+      <TabVariant variant="bar" />
+      <TabVariant variant="digest" />
     </Example>
   );
 }
@@ -328,17 +338,14 @@ export function Surfaces() {
         ))}
       </Example>
       <Example id="spinner" title="Spinner" summary="Work in progress, with the patterns of the terminal." files={['spinner']}>
-        <Spinner />
-        <Spinner variant="accent" />
+        <Row label="default"><Spinner /><Spinner variant="accent" /></Row>
         {(['braille', 'dots', 'line', 'pulse'] as const).map((pattern) => (
-          <span key={pattern} className={`inline-flex items-center gap-(--layout-xs) ${hint}`}><Spinner pattern={pattern} variant="accent" />{pattern}</span>
+          <Row key={pattern} label={pattern}><Spinner pattern={pattern} /><Spinner pattern={pattern} variant="accent" /></Row>
         ))}
       </Example>
       <Example id="skeleton" title="Skeleton" summary="The place of content that loads." files={['skeleton']}>
-        <div className="grid w-full gap-(--layout-lg) sm:grid-cols-2">
-          <Skeleton variant="text" lines={3} />
-          <Skeleton variant="block" lines={1} />
-        </div>
+        <Row label="text"><div className="w-full"><Skeleton variant="text" lines={3} /></div></Row>
+        <Row label="block"><div className="w-full"><Skeleton variant="block" lines={1} /></div></Row>
       </Example>
       <Example id="tooltip" title="Tooltip" summary="A note on mouse hover or keyboard focus." files={['tooltip']}>
         <Tooltip content="This note opens on hover."><Text variant="label">Hover this label</Text></Tooltip>

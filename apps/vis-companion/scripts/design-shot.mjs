@@ -28,6 +28,24 @@ async function check(page) {
   assert.equal(new Set(sections.map(item => item.id)).size, sections.length);
   assert.deepEqual(files.filter(file => !sections.some(item => item.files.includes(file))), [], 'Missing UI examples');
   assert.deepEqual(sections.filter(item => item.overflow > 1), [], 'Clipped sections');
+  assert.doesNotMatch(await page.locator('main').innerText(), /\b(?:kanban|boards?)\b/i);
+  const group = page.locator('#toggle-group');
+  assert.equal(await group.getByRole('radiogroup').count(), 1);
+  const picker = group.getByRole('radiogroup', { name: 'Location' });
+  assert.equal(await picker.getByRole('radio').count(), 3);
+  assert(await picker.getByRole('radio', { name: 'Remote' }).isDisabled());
+  await picker.getByRole('radio', { name: 'Local' }).press('ArrowRight');
+  const shared = picker.getByRole('radio', { name: 'Shared' });
+  assert(await shared.evaluate(node => node === document.activeElement));
+  await shared.press('Space');
+  assert.equal(await shared.getAttribute('aria-checked'), 'true');
+  const labels = await page.locator('#button [data-variant-label]').evaluateAll(nodes =>
+    nodes.map(node => ({ text: node.textContent, x: node.getBoundingClientRect().left, weight: Number(getComputedStyle(node).fontWeight) })));
+  assert.deepEqual(labels.slice(0, 4).map(label => label.text), ['default', 'outline', 'cancel', 'ghost']);
+  assert(labels.every(label => label.x === labels[0].x && label.weight >= 600));
+  const tabs = page.locator('#tabs [role="tablist"]');
+  await tabs.nth(1).getByRole('tab', { name: 'Review' }).click();
+  assert.deepEqual(await tabs.locator('[aria-selected=true]').allTextContents(), ['Files', 'Review', 'Files']);
   const palette = await page.locator('#color-picker').getAttribute('data-roles');
   assert(palette.includes('--vis-swatch-picker-foreground') && palette.includes('--vis-swatch-editor-background'));
   const navigation = page.getByRole('button', { name: 'Design navigation' });

@@ -27,6 +27,15 @@ export function Variables({ names }: { names: string[] }) {
   </dl>;
 }
 
+export function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid w-full min-w-0 items-center gap-x-(--layout-lg) gap-y-(--layout-sm) @md/preview:grid-cols-[8rem_minmax(0,1fr)]">
+      <span data-variant-label className="type-control-detail emphasis-strong wrap-anywhere">{label}</span>
+      <div className="flex min-w-0 flex-wrap items-center gap-(--layout-md)">{children}</div>
+    </div>
+  );
+}
+
 export function Example({ id, title, summary, children, files = [], variables = componentRoles(files) }: {
   id: string; title: string; summary: string; children: ReactNode; files?: string[]; variables?: string[];
 }) {
@@ -35,7 +44,7 @@ export function Example({ id, title, summary, children, files = [], variables = 
     className="min-w-0 border-b border-edge py-(--layout-xxl)">
     <h3 className="type-band emphasis-heading"><a href={'#' + id} className="hover:text-accent-ink">{title}</a></h3>
     <p className="mb-(--layout-lg) mt-(--layout-xs) text-dialog-hint">{summary}</p>
-    <div data-preview className="flex min-w-0 flex-wrap items-center gap-(--layout-lg) border border-edge bg-panel p-(--layout-lg)">
+    <div data-preview className="@container/preview flex min-w-0 flex-wrap items-center gap-(--layout-lg) border border-edge bg-panel p-(--layout-lg)">
       {children}
     </div>
     {!!(files.length || variables.length) && <details className="mt-(--layout-sm)" onToggle={event => setExpanded(event.currentTarget.open)}>

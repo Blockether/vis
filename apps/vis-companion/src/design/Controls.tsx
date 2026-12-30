@@ -1,6 +1,6 @@
 import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import {
-  ArrowOutIcon, ChevronIcon, CodeIcon, MicIcon, PlusIcon, SearchIcon, SendIcon, SideBySideIcon, StackedIcon, StopIcon,
+  ArrowOutIcon, ChevronIcon, CodeIcon, MicIcon, PlusIcon, SearchIcon, SendIcon, StopIcon,
   ThinkingLevelIcon, TimelineIcon,
 } from '@/components/icons';
 import { Button, CloseButton, InlineButton, LoadMore, SidebarToggle } from '@/components/ui/button';
@@ -22,7 +22,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Toggle } from '@/components/ui/toggle';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Example } from './Example';
+import { Example, Row } from './Example';
 
 const metaSizes = ['default', 'sm', 'inline'] as const;
 const composerFaces = [
@@ -32,7 +32,6 @@ const composerFaces = [
   ['composer-send', 'Send', <SendIcon key="send" />],
   ['composer-stop', 'Stop', <StopIcon key="stop" />],
 ] as const;
-const groupVariants = ['default', 'segments', 'picker', 'spaced'] as const;
 const saveStates = ['idle', 'dirty', 'saving', 'saved', 'error'] as const;
 const levels = ['low', 'medium', 'high', 'max'] as const;
 const levelHints = new Map<string, string>([['low', 'Fast'], ['medium', 'Balanced'], ['high', 'Thorough'], ['max', 'Hard problems']]);
@@ -41,22 +40,8 @@ const options = [
   { value: 'remote', label: 'Remote' },
   { value: 'shared', label: 'Shared' },
 ];
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex w-full min-w-0 flex-wrap items-center gap-(--layout-md)">
-      <span className="w-full shrink-0 face-app type-control-caption text-dialog-hint sm:w-24">{label}</span>
-      {children}
-    </div>
-  );
-}
-
 function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid w-64 max-w-full min-w-0 content-start gap-(--layout-xs)">
-      <span className="face-app type-control-caption text-dialog-hint">{label}</span>
-      {children}
-    </div>
-  );
+  return <Row label={label}><div className="grid w-full min-w-0 max-w-sm">{children}</div></Row>;
 }
 
 function Buttons() {
@@ -68,16 +53,16 @@ function Buttons() {
       {faces.map((variant) => (
         <Row key={variant} label={variant}>
           <div className="flex flex-wrap items-center gap-(--layout-sm)">
-          {textSizes.map((size) => <Button key={size} type="button" variant={variant} size={size} onClick={press}>{size}</Button>)}
-          <Button type="button" variant={variant} disabled>disabled</Button>
+            {textSizes.map((size) => <Button key={size} type="button" variant={variant} size={size} onClick={press}>{size}</Button>)}
           </div>
-          <div className="flex items-center gap-(--layout-icon-gap)">
-          {iconSizes.map((size) => (
-            <Button key={size} variant={variant} size={size} aria-label={`${variant} ${size}`} title={size} onClick={press}>
-              <PlusIcon className={iconSize.action} />
-            </Button>
-          ))}
-          <Button variant={variant} size="icon" aria-label={`${variant} disabled`} title="disabled" disabled><PlusIcon className={iconSize.action} /></Button>
+          <div className="flex flex-wrap items-center gap-(--layout-icon-gap)">
+            <Button type="button" variant={variant} disabled>disabled</Button>
+            {iconSizes.map((size) => (
+              <Button key={size} variant={variant} size={size} aria-label={`${variant} ${size}`} title={size} onClick={press}>
+                <PlusIcon className={iconSize.action} />
+              </Button>
+            ))}
+            <Button variant={variant} size="icon" aria-label={`${variant} disabled`} title="disabled" disabled><PlusIcon className={iconSize.action} /></Button>
           </div>
         </Row>
       ))}
@@ -130,12 +115,16 @@ function Buttons() {
         <Button variant="diff-action" onClick={press}>Diff action</Button>
         <Button variant="team-timeline" aria-label="Timeline" title="Timeline" aria-pressed={open} onClick={() => setOpen(!open)}><TimelineIcon className={iconSize.row} /></Button>
       </Row>
-      <Row label="row">
-        <div className="grid min-w-0 flex-1 gap-(--layout-sm) face-app type-control-detail">
-          <Button variant="execution" onClick={press}>execution</Button>
-          <Button variant="agent-row" onClick={press}>agent-row</Button>
-          <div className="relative border border-edge p-(--layout-sm)">surface<Button variant="surface" aria-label="Surface" onClick={press} /></div>
-          <div className="relative p-(--layout-sm)">team-fold<Button variant="team-fold" aria-label="Team fold" onClick={press} /></div>
+      <Row label="execution"><Button variant="execution" onClick={press}>Run command</Button></Row>
+      <Row label="agent-row"><Button variant="agent-row" onClick={press}>Review changes</Button></Row>
+      <Row label="surface">
+        <div className="relative w-full border border-edge p-(--layout-sm)">Open project<Button variant="surface" aria-label="Surface" onClick={press} /></div>
+      </Row>
+      <Row label="team-fold">
+        <div className="relative p-(--layout-sm)">Team activity<Button variant="team-fold" aria-label="Team fold" onClick={press} /></div>
+      </Row>
+      <Row label="load more">
+        <div className="grid w-full min-w-0 gap-(--layout-sm)">
           <LoadMore aria-label="Load more" onClick={press}>Load 20 more</LoadMore>
           <LoadMore aria-label="Retry loading" variant="destructive" onClick={press}>Retry loading</LoadMore>
           <LoadMore aria-label="All items loaded">All 40 items</LoadMore>
@@ -251,14 +240,20 @@ function Checkboxes() {
   const [mixed, setMixed] = useState<boolean | 'indeterminate'>('indeterminate');
   return (
     <Example id="checkbox" title="Checkbox" summary="An independent choice, with a mixed state." files={['checkbox']}>
-      <div className="grid w-64 max-w-full gap-(--layout-sm)">
-        <Checkbox checked={checked} onCheckedChange={setChecked}>Row</Checkbox>
-        <Checkbox checked={mixed} onCheckedChange={setMixed}>Mixed</Checkbox>
+      <Field label="row">
+        <Checkbox checked={checked} onCheckedChange={setChecked}>Notifications</Checkbox>
+        <Checkbox checked={mixed} onCheckedChange={setMixed}>All channels</Checkbox>
         <Checkbox checked={false} disabled>Disabled</Checkbox>
-      </div>
-      <Checkbox variant="bare" checked={checked} onCheckedChange={setChecked}>Bare</Checkbox>
-      <Checkbox variant="bare" checked disabled>Bare disabled</Checkbox>
-      <Checkbox variant="icon" aria-label="Icon only" checked={checked} onCheckedChange={setChecked} />
+      </Field>
+      <Row label="bare">
+        <Checkbox variant="bare" checked={checked} onCheckedChange={setChecked}>Notifications</Checkbox>
+        <Checkbox variant="bare" checked disabled>Disabled</Checkbox>
+      </Row>
+      <Row label="icon">
+        <Checkbox variant="icon" aria-label="Notifications" checked={checked} onCheckedChange={setChecked} />
+        <Checkbox variant="icon" aria-label="Unavailable" disabled checked={false} />
+        <Checkbox variant="icon" aria-label="Required" disabled checked />
+      </Row>
     </Example>
   );
 }
@@ -276,44 +271,31 @@ function RadioGroups() {
 }
 
 function Toggles() {
-  const [pressed, setPressed] = useState(true);
+  const [pressed, setPressed] = useState(false);
   return (
     <Example id="toggle" title="Toggle" summary="A button that stays pressed." files={['toggle']}>
-      <Toggle pressed={pressed} onPressedChange={setPressed}>{pressed ? 'Pressed' : 'Released'}</Toggle>
-      <Toggle>Uncontrolled</Toggle>
-      <Toggle disabled>Disabled</Toggle>
-      <Toggle pressed disabled>Pressed disabled</Toggle>
+      <Row label="outline">
+        <Toggle pressed={pressed} onPressedChange={setPressed}>Pin</Toggle>
+        <Toggle defaultPressed>Follow</Toggle>
+      </Row>
+      <Row label="disabled">
+        <Toggle disabled>Pin</Toggle>
+        <Toggle pressed disabled>Follow</Toggle>
+      </Row>
     </Example>
   );
 }
 
 function ToggleGroups() {
   const [value, setValue] = useState('local');
-  const [values, setValues] = useState(['local', 'shared']);
-  const [layout, setLayout] = useState('stacked');
-  const items = options.map((option) => <ToggleGroupItem key={option.value} value={option.value}>{option.label}</ToggleGroupItem>);
   return (
-    <Example id="toggle-group" title="Toggle group" summary="Joined or spaced choices with arrow keys." files={['toggle-group']}>
-      {groupVariants.map((variant) => (
-        <Row key={variant} label={variant}>
-          <ToggleGroup type="single" variant={variant} aria-label={variant} value={value} onValueChange={setValue}>{items}</ToggleGroup>
-        </Row>
-      ))}
-      <Row label="plain">
-        <ToggleGroup type="single" variant="plain" aria-label="Layout" className="icon-row" value={layout} onValueChange={setLayout}>
-          <ToggleGroupItem value="stacked" asChild>
-            <Button variant="ghost" size="icon" aria-label="Stacked" title="Stacked" className="aria-checked:text-accent-ink"><StackedIcon className={iconSize.action} /></Button>
-          </ToggleGroupItem>
-          <ToggleGroupItem value="split" asChild>
-            <Button variant="ghost" size="icon" aria-label="Split" title="Split" className="aria-checked:text-accent-ink"><SideBySideIcon className={iconSize.action} /></Button>
-          </ToggleGroupItem>
+    <Example id="toggle-group" title="Toggle group" summary="Pick one location. Arrow keys skip unavailable options." files={['toggle-group']}>
+      <Row label="picker">
+        <ToggleGroup type="single" variant="picker" aria-label="Location" value={value} onValueChange={setValue}>
+          {options.map(({ value, label }) => (
+            <ToggleGroupItem key={value} value={value} disabled={value === 'remote'}>{label}</ToggleGroupItem>
+          ))}
         </ToggleGroup>
-      </Row>
-      <Row label="multiple">
-        <ToggleGroup type="multiple" aria-label="Multiple" value={values} onValueChange={setValues}>{items}</ToggleGroup>
-      </Row>
-      <Row label="disabled">
-        <ToggleGroup type="single" disabled aria-label="Disabled" value={value} onValueChange={setValue}>{items}</ToggleGroup>
       </Row>
     </Example>
   );
