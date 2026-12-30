@@ -7798,6 +7798,27 @@ export interface ShellResultStreamBytes {
   eof: boolean;
 }
 
+/** How to reach a running gateway: the file `<key>.json`. */
+export interface StateGatewayRegistry {
+  pid: number;
+  port: number;
+  /** The address that the gateway listens on. */
+  host: string;
+  /** The token of the gateway. */
+  secret: string;
+  /** The canonical path of the store. */
+  db: string;
+  /** Milliseconds since the Unix epoch. */
+  created_at: number;
+}
+
+/** A gateway that a launcher started and that is not in the registry yet: the file `<key>.boot.json`. */
+export interface StateGatewayBoot {
+  pid: number;
+  /** Milliseconds since the Unix epoch. */
+  started_at: number;
+}
+
 export type Symbol = SymbolDeclaration;
 
 export interface SymbolType {

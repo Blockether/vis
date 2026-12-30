@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import type { StateGatewayRegistry } from '../src/lib/wire.generated.ts';
 
 export interface DevGatewayConnection {
   url: string;
@@ -22,7 +23,7 @@ function browserHost(host: string): string {
   return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
 }
 
-/** One `<key>.json` entry that the gateway writes: host, port, secret and created_at. */
+/** One `<key>.json` entry that the gateway writes. */
 function registryEntry(source: string): RegistryEntry | null {
   let value: unknown;
   try {
@@ -31,15 +32,11 @@ function registryEntry(source: string): RegistryEntry | null {
     return null;
   }
   if (!value || typeof value !== 'object') return null;
-  const { host, port, secret, created_at: createdAt } = value as Record<string, unknown>;
+  const { host, port, secret, created_at: createdAt } = value as Partial<StateGatewayRegistry>;
   if (typeof host !== 'string' || !host || typeof secret !== 'string' || !secret) return null;
-  if (!Number.isSafeInteger(port) || (port as number) < 1 || (port as number) > 65_535) return null;
-  if (!Number.isSafeInteger(createdAt)) return null;
-  return {
-    url: `http://${browserHost(host)}:${port as number}`,
-    token: secret,
-    createdAt: createdAt as number,
-  };
+  if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65_535) return null;
+  if (typeof createdAt !== 'number' || !Number.isSafeInteger(createdAt)) return null;
+  return { url: `http://${browserHost(host)}:${port}`, token: secret, createdAt };
 }
 
 async function gatewayResponds(connection: DevGatewayConnection): Promise<boolean> {

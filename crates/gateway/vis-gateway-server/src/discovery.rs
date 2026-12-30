@@ -1,7 +1,7 @@
 //! Stable credentials and the shared native daemon registry.
 
 use crate::server::{NativeRandom, host_name};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
+use vis_contract::state::{GatewayBoot, GatewayRegistry};
 use vis_gateway_core::ports::Random;
 use vis_store::PendingOwner;
 use vis_tools::worker::host::exit;
@@ -315,24 +316,6 @@ pub(crate) async fn owners_end(owners: Vec<PendingOwner>) {
 #[cfg(not(any(unix, windows)))]
 compile_error!("This platform does not provide native gateway process observation");
 
-/// How to reach a running gateway. It has the token, so it has no `Debug`.
-#[derive(PartialEq, Serialize, Deserialize)]
-pub(crate) struct Entry {
-    pub pid: i64,
-    pub port: Option<u16>,
-    pub host: Option<String>,
-    pub secret: Option<String>,
-    pub db: Option<String>,
-    pub created_at: Option<u64>,
-}
-
-/// A daemon that a launcher started and that is not in the registry yet.
-#[derive(Serialize, Deserialize)]
-pub(crate) struct Boot {
-    pub pid: i64,
-    pub started_at: Option<u64>,
-}
-
 /// The record in the file `path`. `None` when there is none, or when it has another shape.
 pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
@@ -342,7 +325,7 @@ pub(crate) struct Registry {
     path: PathBuf,
     lock_path: PathBuf,
     boot_path: PathBuf,
-    entry: Entry,
+    entry: GatewayRegistry,
 }
 
 impl Registry {
@@ -366,26 +349,26 @@ impl Registry {
             path: dir.join(format!("{key}.json")),
             lock_path: dir.join(format!("{key}.registry.lock")),
             boot_path: dir.join(format!("{key}.boot.json")),
-            entry: Entry {
+            entry: GatewayRegistry {
                 pid: std::process::id().into(),
-                port: Some(port),
-                host: Some(host.into()),
-                secret: Some(token.into()),
-                db: Some(db.into()),
-                created_at: Some(now),
+                port: port.into(),
+                host: host.into(),
+                secret: token.into(),
+                db: db.into(),
+                created_at: now,
             },
         };
         registry.publish()?;
         Ok(Some(registry))
     }
 
-    fn is_live_other(&self, current: &Entry) -> bool {
+    fn is_live_other(&self, current: &GatewayRegistry) -> bool {
         current.pid != self.entry.pid && pid_alive(current.pid)
     }
 
     fn publish(&self) -> io::Result<()> {
         let _lock = lock(&self.lock_path)?;
-        let current: Option<Entry> = read(&self.path);
+        let current: Option<GatewayRegistry> = read(&self.path);
         if current.is_some_and(|entry| self.is_live_other(&entry) && endpoint_listening(&entry)) {
             return Err(io::Error::new(
                 io::ErrorKind::AddrInUse,
@@ -393,7 +376,7 @@ impl Registry {
             ));
         }
         self.write_entry()?;
-        let boot: Option<Boot> = read(&self.boot_path);
+        let boot: Option<GatewayBoot> = read(&self.boot_path);
         if boot.is_some_and(|boot| boot.pid == self.entry.pid) {
             let _ = fs::remove_file(&self.boot_path);
         }
@@ -406,7 +389,7 @@ impl Registry {
 
     /// The file has this entry, or the one of another live gateway.
     fn is_settled(&self) -> bool {
-        let current: Option<Entry> = read(&self.path);
+        let current: Option<GatewayRegistry> = read(&self.path);
         current.is_some_and(|entry| entry == self.entry || self.is_live_other(&entry))
     }
 
@@ -436,14 +419,11 @@ impl Drop for Registry {
     }
 }
 
-fn endpoint_listening(entry: &Entry) -> bool {
-    let Some(host) = entry.host.as_deref() else {
+fn endpoint_listening(entry: &GatewayRegistry) -> bool {
+    let Ok(port @ 1..) = u16::try_from(entry.port) else {
         return false;
     };
-    let Some(port) = entry.port.filter(|port| *port != 0) else {
-        return false;
-    };
-    let host = match host_name(host) {
+    let host = match host_name(&entry.host) {
         "" | "0.0.0.0" => "127.0.0.1",
         "::" => "::1",
         h => h,

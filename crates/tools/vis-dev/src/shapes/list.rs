@@ -1163,6 +1163,9 @@ pub(super) const SHAPES: &[Shape] = &[
     session_service("/$defs/task_wait_request/properties/mode", "TaskWaitMode"),
     session_service("/$defs/task_wait_reply", "TaskWaitReply"),
     session_service("/$defs/app_operation_request", "AppOperation"),
+    // The files of a Vis home that several programs read.
+    shape("state", "/$defs/gateway_registry", "GatewayRegistry"),
+    shape("state", "/$defs/gateway_boot", "GatewayBoot"),
     session_service(
         "/$defs/view_media_request/properties/operation",
         "MediaRule",

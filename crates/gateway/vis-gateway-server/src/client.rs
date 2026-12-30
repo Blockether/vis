@@ -24,7 +24,12 @@ use vis_cli::{
     SessionAction, Sessions,
 };
 use vis_codec::id::is_uuid;
-use vis_contract::{env::Var, gateway::GatewayState, header::Header};
+use vis_contract::{
+    env::Var,
+    gateway::GatewayState,
+    header::Header,
+    state::{GatewayBoot, GatewayRegistry},
+};
 use vis_tools::worker::host::exit;
 
 mod media;
@@ -459,24 +464,26 @@ impl<'a> Target<'a> {
             .join(format!("{}{suffix}", self.key))
     }
 
-    fn entry(&self) -> Option<discovery::Entry> {
+    fn entry(&self) -> Option<GatewayRegistry> {
         discovery::read(&self.path(".json"))
     }
 
     fn discover(&self) -> io::Result<Option<(Endpoint, Peer)>> {
-        let Some(discovery::Entry {
+        let Some(GatewayRegistry {
             pid,
-            port: Some(port),
-            host: Some(host),
-            secret: Some(secret),
-            db: Some(db),
+            port,
+            host,
+            secret,
+            db,
             ..
         }) = self.entry()
         else {
             return Ok(None);
         };
-        if !discovery::pid_alive(pid) || port == 0 || secret.is_empty() || self.db != Path::new(&db)
-        {
+        let Ok(port @ 1..) = u16::try_from(port) else {
+            return Ok(None);
+        };
+        if !discovery::pid_alive(pid) || secret.is_empty() || self.db != Path::new(&db) {
             return Ok(None);
         }
         // Every concrete native bind serves loopback too, which also avoids routing the credential off this host.
@@ -544,8 +551,8 @@ impl<'a> Target<'a> {
             }
         }
         let boot = self.path(".boot.json");
-        let live_boot = discovery::read(&boot)
-            .is_some_and(|boot: discovery::Boot| discovery::pid_alive(boot.pid));
+        let live_boot =
+            discovery::read(&boot).is_some_and(|boot: GatewayBoot| discovery::pid_alive(boot.pid));
         let port = Var::GatewayStartPort
             .text()
             .map(|v| v.parse())
@@ -638,9 +645,9 @@ impl<'a> Target<'a> {
             cmd.process_group(0);
         }
         let mut child = cmd.spawn()?;
-        let record = discovery::Boot {
+        let record = GatewayBoot {
             pid: child.id().into(),
-            started_at: Some(started_at),
+            started_at,
         };
         if let Err(err) = discovery::write_atomic(boot, crate::json_text(&record).as_bytes()) {
             let _ = child.kill();

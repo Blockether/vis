@@ -24,6 +24,10 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("task", "/$defs/status", "TaskStatusRecord"),
 ];
 
+/// The files that the Companion reads beside the answers of the gateway: its dev server finds a
+/// running gateway in the registry.
+const FILES: &[&str] = &["state"];
+
 /// The map from the word of an event to its payload.
 const EVENTS: &str = "EventPayloads";
 
@@ -133,7 +137,7 @@ pub(super) fn print(documents: &Documents) -> Result<String> {
     Ok(out)
 }
 
-/// The names of `GATEWAY` and of each schema file that it leads to.
+/// The names of `GATEWAY`, of [`FILES`] and of each schema file that these lead to.
 fn reached(documents: &Documents) -> Result<Vec<String>> {
     fn references(value: &Value, found: &mut VecDeque<String>) {
         match value {
@@ -150,7 +154,7 @@ fn reached(documents: &Documents) -> Result<Vec<String>> {
         }
     }
     let mut others = BTreeSet::new();
-    let mut found = VecDeque::new();
+    let mut found: VecDeque<_> = FILES.iter().map(|file| (*file).to_owned()).collect();
     references(documents.value(&At::new(GATEWAY, ""))?, &mut found);
     while let Some(file) = found.pop_front() {
         if file != GATEWAY && !others.contains(&file) {

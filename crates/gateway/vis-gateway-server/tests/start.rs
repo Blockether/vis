@@ -11,6 +11,7 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use vis_contract::state::GatewayRegistry;
 
 struct TestHome {
     root: PathBuf,
@@ -929,19 +930,19 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
         "{}.json",
         vis_codec::etag::sha256_hex(db.to_str().unwrap().as_bytes())
     ));
-    let registry: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    assert_eq!(registry["pid"], test.daemon.as_ref().unwrap().id());
-    assert_eq!(registry["host"], "127.0.0.1");
-    assert_eq!(registry["port"], port);
-    assert_eq!(registry["db"], db.to_str().unwrap());
+    let registry: GatewayRegistry = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(registry.pid, i64::from(test.daemon.as_ref().unwrap().id()));
+    assert_eq!(registry.host, "127.0.0.1");
+    assert_eq!(registry.port, u64::from(port));
+    assert_eq!(registry.db, db.to_str().unwrap());
     let token_path = test.root.join(".vis/gateway.token");
     assert_eq!(
         fs::metadata(&token_path).unwrap().permissions().mode() & 0o777,
         0o600
     );
     assert!(
-        registry["secret"].as_str().is_some_and(|s| !s.is_empty()
-            && fs::read_to_string(&token_path).is_ok_and(|token| s == token.trim()))
+        !registry.secret.is_empty()
+            && fs::read_to_string(&token_path).is_ok_and(|token| registry.secret == token.trim())
     );
     let refused = exchange(port, b"POST /v1/clients HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\nContent-Length: 100\r\nConnection: close\r\n\r\n");
     assert!(refused.starts_with("HTTP/1.1 426 Upgrade Required\r\n"));
@@ -986,10 +987,8 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
     assert!(
         String::from_utf8_lossy(&duplicate.stderr).contains("A gateway already serves this DB")
     );
-    assert_eq!(
-        registry["pid"],
-        serde_json::from_slice::<serde_json::Value>(&fs::read(&file).unwrap()).unwrap()["pid"]
-    );
+    let kept: GatewayRegistry = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(registry.pid, kept.pid);
 
     let pid = test.daemon.as_ref().unwrap().id();
     // SAFETY: this is the child that the test started above.
@@ -1212,9 +1211,15 @@ fn launcher_retries_a_missed_probe_without_spawning() {
     let pid = std::process::id();
     fs::write(
         registry.join(format!("{key}.json")),
-        serde_json::json!({"db": db, "created_at": 0, "pid": pid,
-            "host": "127.0.0.1", "port": listener.local_addr().unwrap().port(), "secret": "fixture"})
-            .to_string(),
+        serde_json::to_vec(&GatewayRegistry {
+            pid: pid.into(),
+            port: listener.local_addr().unwrap().port().into(),
+            host: "127.0.0.1".into(),
+            secret: "fixture".into(),
+            db: db.to_str().unwrap().into(),
+            created_at: 0,
+        })
+        .unwrap(),
     )
     .unwrap();
     listener.set_nonblocking(true).unwrap();
