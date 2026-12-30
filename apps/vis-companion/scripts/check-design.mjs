@@ -349,14 +349,17 @@ async function check(page) {
   await page.getByRole('dialog').first().waitFor({ state: 'hidden' });
   if (await navigation.isVisible()) await navigation.click();
   await page.getByRole('searchbox', { name: 'Find a component' }).fill('Tooltip');
-  await page.getByRole('link', { name: 'Tooltip', exact: true }).click();
+  await page.locator('nav').getByRole('link', { name: 'Tooltip', exact: true }).click();
   await page.waitForURL('**#tooltip');
 }
 
 if (!only.length) {
-  // An example must not be the only user of a component.
+  // Both the app and the standalone transcript export ship components.
   const { build } = await import('vite');
-  const bundle = await build({ logLevel: 'error', build: { write: false } });
+  const bundle = await build({
+    logLevel: 'error',
+    build: { write: false, rolldownOptions: { input: ['index.html', 'transcript-export.html'] } },
+  });
   const modules = new Set(bundle.output.flatMap(chunk => Object.keys(chunk.modules ?? {}))
     .map(file => file.replaceAll('\\', '/').match(/\/components\/(\w+)\/\1\.tsx$/)?.[1]).filter(Boolean));
   assert.deepEqual(components.filter(name => !modules.has(name)), [], 'Components absent from the Companion build');

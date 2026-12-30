@@ -42,7 +42,7 @@ function Line({ id, text, state, progress, isAnnounced = true, onDismiss, dismis
       {(hasMeter || retry || onDismiss) && (
         <span className="col-start-3 flex items-center justify-end gap-(--layout-xs)">
           {hasMeter && <span aria-hidden="true" className="figures-table">{Math.round(shown * 100)}%</span>}
-          {retry && <Button variant="plain" className="vertical-target shrink-0 px-(--layout-sm) text-fg hover:text-accent-ink"
+          {retry && <Button variant="plain" className="relative vertical-target shrink-0 px-(--layout-sm) text-fg hover:text-accent-ink"
             aria-label={retry.label} disabled={retry.disabled} onMouseDown={keepKeyboard} onClick={retry.run}>Retry</Button>}
           {onDismiss && <CloseButton type="button" size="sm" aria-label={dismissLabel ?? 'Dismiss notice'} onMouseDown={keepKeyboard} onClick={onDismiss} />}
         </span>

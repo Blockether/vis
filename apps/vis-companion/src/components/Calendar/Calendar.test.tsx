@@ -2,9 +2,9 @@
 import { useState } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { Calendar, DateTimeField } from './Calendar';
+import { Calendar, DateTimeField, NativeDateTimeField } from './Calendar';
 
 const day = (value: string) => document.querySelector<HTMLButtonElement>(`[data-day="${value}"]`);
 
@@ -27,6 +27,25 @@ function Field({ initial }: { initial: string }) {
     </>
   );
 }
+
+describe('NativeDateTimeField', () => {
+  it.each([
+    ['date', 'date', '2026-10-12', '2026-10-12'],
+    ['time', 'time', '13:45:00', '13:45'],
+    ['datetime', 'datetime-local', '2026-10-12T13:45:00', '2026-10-12T13:45'],
+  ] as const)('keeps native %s bounds and writes the expected precision', (mode, type, value, expected) => {
+    const change = vi.fn();
+    render(<NativeDateTimeField mode={mode} aria-label="When" value="" min={expected} max={expected}
+      aria-invalid onValueChange={change} />);
+    const input = screen.getByLabelText('When');
+    expect(input).toHaveAttribute('type', type);
+    expect(input).toHaveAttribute('min', expected);
+    expect(input).toHaveAttribute('max', expected);
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(input, { target: { value } });
+    expect(change).toHaveBeenCalledWith(expected);
+  });
+});
 
 describe('Calendar', () => {
   it('draws only the days of the month, Monday first, and marks today, the choice and the days before min', async () => {

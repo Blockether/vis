@@ -12,6 +12,7 @@ import {
 } from '@/components/ViewLayout/ViewLayout';
 import { Alert } from '@/components/Alert/Alert';
 import { Button } from '@/components/Button/Button';
+import { NativeDateTimeField } from '@/components/Calendar/Calendar';
 import { Checkbox } from '@/components/Checkbox/Checkbox';
 import { DialogContent, Dialog } from '@/components/Dialog/Dialog';
 import { Input } from '@/components/Input/Input';
@@ -46,14 +47,13 @@ import {
   originLabel,
   toggleHumanInputOption,
   HUMAN_INPUT_CHOICE_MARKS,
-  HUMAN_INPUT_DATETIME_FORMS,
   HUMAN_INPUT_SELECT_FOLD_AT,
   type HumanInputField,
   type HumanInputForm,
   type HumanInputRequest,
   type HumanInputValues,
 } from '@/lib/human-input';
-import type { ViewDatetimeMode, ViewInputReason, ViewOperatorAction } from '@/lib/wire.generated';
+import type { ViewInputReason, ViewOperatorAction } from '@/lib/wire.generated';
 
 /** Keep non-secret answers in memory when the operator leaves an open request. */
 const humanInputDrafts = new Map<string, Map<string, HumanInputValues>>();
@@ -400,13 +400,6 @@ function RequiredMark({ field }: { field: HumanInputField }) {
     </>
   );
 }
-
-/** The native control that asks for each mode of a `datetime` field. */
-const DATETIME_CONTROLS: Record<ViewDatetimeMode, 'date' | 'time' | 'datetime-local'> = {
-  date: 'date',
-  time: 'time',
-  datetime: 'datetime-local',
-};
 
 /**
  * A choice of two to four short words fits one strip of cells, also on a phone. A long
@@ -1164,14 +1157,11 @@ function DateTimeField({ field, controlId, error, disabled, text, describedBy, o
   describedBy: string | undefined;
   onChange: (id: string, value: HumanInputValues[string]) => void;
 }) {
-  // The native control of the platform picks the date or the time. It writes
-  // the form of the mode, which is the form that the engine reads.
-  const mode = field.mode ?? humanInputDatetimeMode(undefined);
   return (
     <FieldShell field={field} controlId={controlId} {...(error ? { error } : {})}>
-      <Input
+      <NativeDateTimeField
         id={controlId}
-        type={DATETIME_CONTROLS[mode]}
+        mode={field.mode ?? humanInputDatetimeMode(undefined)}
         className="sm:max-w-xs"
         disabled={disabled}
         value={text}
@@ -1180,9 +1170,7 @@ function DateTimeField({ field, controlId, error, disabled, text, describedBy, o
         aria-required={field.is_required}
         {...(field.earliest ? { min: field.earliest } : {})}
         {...(field.latest ? { max: field.latest } : {})}
-        onChange={(event) =>
-          onChange(field.id, event.target.value.slice(0, HUMAN_INPUT_DATETIME_FORMS[mode].length))
-        }
+        onValueChange={value => onChange(field.id, value)}
       />
     </FieldShell>
   );

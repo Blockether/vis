@@ -31,6 +31,15 @@ it('shows a failure without a bar and lets the user dismiss it', () => {
   expect(onDismiss).toHaveBeenCalledOnce();
 });
 
+it('anchors the extended retry target to its own button', () => {
+  const retry = { label: 'Retry the download', disabled: false, run: vi.fn() };
+  render(<StatusLines lines={[{ id: 'a', text: 'Download failed', state: 'failed', retry }]} />);
+  const button = screen.getByRole('button', { name: retry.label });
+  expect(button).toHaveClass('relative', 'vertical-target');
+  fireEvent.click(button);
+  expect(retry.run).toHaveBeenCalledOnce();
+});
+
 it('leaves the announcement to another control', () => {
   render(<StatusLines lines={[{ id: 'a', text: 'Preparing', state: 'running', isAnnounced: false }]} />);
   expect(screen.queryByRole('status')).toBeNull();

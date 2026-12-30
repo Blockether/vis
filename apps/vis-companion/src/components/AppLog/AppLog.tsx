@@ -124,7 +124,7 @@ export function AppBandMenu({
  * touch row is 44px high, so the detail control of each row is a full touch target.
  */
 const ROW =
-  'flex min-h-11 w-full min-w-0 items-start gap-(--layout-gap) py-(--layout-md) text-left face-app type-detail casing-original spacing-default mouse:min-h-6 mouse:py-(--layout-xs)';
+  'flex min-h-(--layout-touch-target) w-full min-w-0 items-start gap-(--layout-gap) py-(--layout-md) text-left face-app type-detail casing-original spacing-default mouse:min-h-(--height-sm) mouse:py-(--layout-xs)';
 
 /** One entry: chevron slot, time, level, source and message; a detail opens under it in mono. */
 function LogEntryRow({ entry }: { entry: ViewLogEntry }) {

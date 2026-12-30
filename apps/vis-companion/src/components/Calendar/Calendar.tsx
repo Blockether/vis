@@ -9,15 +9,37 @@
  * `YYYY-MM-DDTHH:mm` value that a `datetime-local` input gives. Day arithmetic runs in
  * UTC, so a daylight-saving change never moves a day.
  */
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type AriaAttributes, type KeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useBackLayer } from '@/lib/edge-back';
+import { HUMAN_INPUT_DATETIME_FORMS } from '@/lib/human-input';
+import type { ViewDatetimeMode } from '@/lib/wire.generated';
 import { CalendarIcon, ChevronIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
 import { Input } from '@/components/Input/Input';
 import { useAnchoredLayer } from '@/lib/ui/use-anchored-layer';
 import { cn } from '@/lib/utils';
 import { pad, localDay } from './calendar-day';
+
+/** Use the platform picker for forms with native date, time or local datetime bounds. */
+export function NativeDateTimeField({ mode, onValueChange, ...props }: AriaAttributes & {
+  id?: string;
+  mode: ViewDatetimeMode;
+  className?: string;
+  value: string;
+  min?: string;
+  max?: string;
+  disabled?: boolean;
+  onValueChange: (value: string) => void;
+}) {
+  return (
+    <Input
+      {...props}
+      type={mode === 'datetime' ? 'datetime-local' : mode}
+      onChange={event => onValueChange(event.target.value.slice(0, HUMAN_INPUT_DATETIME_FORMS[mode].length))}
+    />
+  );
+}
 
 // Each day fills its cell and keeps the focus ring inside it.
 const CALENDAR_DAY_CLASS =
