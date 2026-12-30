@@ -48,9 +48,9 @@ export const SCENES: Record<string, Scene> = {
     states: ['menu', 'select', 'actions', 'shift'],
     load: async () => (await import('./sessions-live')).SessionsLiveScene,
   },
-  SessionsPolish: {
-    states: ['now', 'polish', 'gap', 'band', 'next', 'chip', 'real', 'rowsA', 'rowsB', 'line', 'tight', 'rail', 'plain', 'ink', 'mark'],
-    load: async () => (await import('./sessions-polish')).SessionsPolishScene,
+  Sessions: {
+    states: ['list'],
+    load: async () => (await import('./sessions')).SessionsScene,
   },
   SessionStatus: {
     states: ['rows'],
@@ -87,10 +87,6 @@ export const SCENES: Record<string, Scene> = {
   Typography: {
     states: ['controls', 'embedded'],
     load: async () => (await import('./typography')).TypographyScene,
-  },
-  TeamIdeas: {
-    states: ['all'],
-    load: async () => (await import('./team-ideas')).TeamIdeasScene,
   },
   TeamBlock: {
     states: ['closed', 'open', 'timeline', 'mix'],

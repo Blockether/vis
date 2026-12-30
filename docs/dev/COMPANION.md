@@ -26,7 +26,8 @@
 Open [the design system](http://127.0.0.1:15274/) on the dev machine. It uses Companion's
 stylesheet and React controls. Search the left navigation by component, slot, variable or screen
 state. On a phone the sidebar icon opens navigation. Switch the theme in the header.
-Open an example's variables to read the current values, copy a CSS reference or inspect the source.
+Use V to inspect variables and copy a CSS reference. Use S to read or copy component source.
+Press the same control again to return to the example. Variant tabs keep the current input.
 An unset override shows `initial`. The control supplies the fallback.
 
 Each new shared control needs a live example. Add a default export to
@@ -48,6 +49,8 @@ export default function Retry() {
 }
 ```
 
+Use the `variants` prop of `Example` for alternative views of one control. Pass choices, selected and onSelect.
+Keep design proposals outside the catalogue. Show controls and states that ship in Companion.
 For a screen that needs its own viewport or focus, register its states in `src/look/registry.ts`.
 Expand it under Screens to interact inline. Full screen opens that state alone.
 

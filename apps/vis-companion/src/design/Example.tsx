@@ -1,4 +1,8 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { CodeIcon, ViewOptionsIcon } from '../components/icons';
+import { iconSize } from '../components/ui/classes';
+import { ButtonBase } from '../components/ui/button';
+import { Tabs } from '../components/ui/tabs';
 import { CopyButton } from '../components/ui/copy-button';
 import { componentRoles, source } from './tokens';
 
@@ -36,28 +40,65 @@ export function Row({ label, children }: { label: string; children: ReactNode })
   );
 }
 
-export function Example({ id, title, summary, children, files = [], variables = componentRoles(files) }: {
+type Variants = {
+  choices: readonly { id: string; label: string }[];
+  selected: string;
+  onSelect: (id: string) => void;
+};
+
+export function Example({ id, title, summary, children, files = [], variables = componentRoles(files), variants }: {
   id: string; title: string; summary: string; children: ReactNode; files?: string[]; variables?: string[];
+  variants?: Variants;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [detail, setDetail] = useState<'Variables' | 'Source'>();
+  function action(name: 'Variables' | 'Source') {
+    const Icon = name === 'Variables' ? ViewOptionsIcon : CodeIcon;
+    return <ButtonBase type="button" aria-label={name} title={name} aria-pressed={detail === name}
+      aria-controls={id + '-detail'} onClick={() => setDetail(detail === name ? undefined : name)}
+      className="app-focus-ring inline-flex h-(--vis-touch-target) min-w-11 items-center justify-center gap-(--layout-xs) type-control-detail emphasis-strong text-dialog-hint hover:text-accent-ink aria-pressed:text-accent-ink mouse:h-(--vis-control-height)">
+      <Icon className={iconSize.mark} />{name[0]}
+    </ButtonBase>;
+  }
+  const actions = (variables.length > 0 || files.length > 0) && (
+    <div className="ml-auto flex shrink-0 items-center">
+      {variables.length > 0 && action('Variables')}
+      {variables.length > 0 && files.length > 0 &&
+        <span role="separator" aria-orientation="vertical" className="h-(--vis-icon-row) border-l border-edge-strong" />}
+      {files.length > 0 && action('Source')}
+    </div>
+  );
+  const preview = <>
+    <div hidden={!!detail}>
+      <div data-preview className={'@container/preview flex min-w-0 flex-wrap items-center gap-(--layout-lg) p-(--layout-lg)' +
+        (variants ? ' min-h-40 justify-center' : '')}>
+        {children}
+      </div>
+    </div>
+    <div id={id + '-detail'} hidden={!detail} className="min-w-0 p-(--layout-lg)">
+      {detail === 'Variables' && <Variables names={variables} />}
+      {detail === 'Source' && files.map(file => <div key={file} className="mb-(--layout-md) last:mb-0">
+        <div className="flex items-center justify-between gap-(--layout-sm) pb-(--layout-sm)">
+          <code className="break-all emphasis-strong">src/components/ui/{file}.tsx</code>
+          <CopyButton size="sm" label={'Copy ' + file + ' source'} value={source(file)} />
+        </div>
+        <pre className="max-h-96 overflow-auto bg-ink p-(--layout-md)">{source(file)}</pre>
+      </div>)}
+    </div>
+  </>;
   return <article id={id} data-example={title} data-files={files.join(' ')} data-roles={variables.join(' ')}
     className="min-w-0 border-b border-edge py-(--layout-xxl)">
-    <h3 className="type-band emphasis-heading"><a href={'#' + id} className="hover:text-accent-ink">{title}</a></h3>
-    <p className="mb-(--layout-lg) mt-(--layout-xs) text-dialog-hint">{summary}</p>
-    <div data-preview className="@container/preview flex min-w-0 flex-wrap items-center gap-(--layout-lg) border border-edge bg-panel p-(--layout-lg)">
-      {children}
+    <div className="flex items-center gap-(--layout-sm)">
+      <h3 className="type-band emphasis-heading"><a href={'#' + id} className="hover:text-accent-ink">{title}</a></h3>
+      {!variants && actions}
     </div>
-    {!!(files.length || variables.length) && <details className="mt-(--layout-sm)" onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary className="cursor-pointer py-(--layout-xs) text-dialog-hint hover:text-white">
-        {variables.length} variables{files.length > 0 && ' · Source'}
-      </summary>
-      {expanded && <>
-        {files.map(file => <details className="my-(--layout-sm)" key={file}>
-          <summary className="cursor-pointer break-all"><code>src/components/ui/{file}.tsx</code></summary>
-          <pre className="max-h-96 overflow-auto bg-panel p-(--layout-md)">{source(file)}</pre>
-        </details>)}
-        <Variables names={variables} />
-      </>}
-    </details>}
+    <p className="mb-(--layout-lg) mt-(--layout-xs) text-dialog-hint">{summary}</p>
+    <div className="min-w-0 border border-edge bg-panel">
+      {variants ? <Tabs label={title + ' variants'} choices={variants.choices} selected={variants.selected}
+        onSelect={value => { setDetail(undefined); variants.onSelect(value); }}
+        className="space-y-0" bar={{ actions, className: 'flex items-stretch border-b border-edge',
+          tabClassName: 'min-w-11 px-(--layout-xs) emphasis-strong sm:min-w-16 sm:px-(--layout-md)' }}>
+        {preview}
+      </Tabs> : preview}
+    </div>
   </article>;
 }

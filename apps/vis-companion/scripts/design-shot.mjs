@@ -29,6 +29,43 @@ async function check(page) {
   assert.deepEqual(files.filter(file => !sections.some(item => item.files.includes(file))), [], 'Missing UI examples');
   assert.deepEqual(sections.filter(item => item.overflow > 1), [], 'Clipped sections');
   assert.doesNotMatch(await page.locator('main').innerText(), /\b(?:kanban|boards?)\b/i);
+  assert.deepEqual(sections.filter(item => /Ideas|SessionsPolish/.test(item.id)), []);
+  assert.equal(await page.locator('#screen-Sessions').getAttribute('data-states'), 'list');
+  assert(await page.locator('nav h2').evaluateAll(nodes =>
+    nodes.length > 0 && nodes.every(node => {
+      const css = getComputedStyle(node);
+      return Number(css.fontWeight) >= 600 && parseFloat(css.borderBottomWidth) > 0
+        && parseFloat(css.borderTopWidth) > 0 && css.borderTopColor !== css.borderBottomColor
+        && node.style.borderTopColor === 'var(--color-edge-strong)';
+    })));
+  const checkbox = page.locator('#checkbox');
+  assert.deepEqual(await checkbox.getByRole('tab').allTextContents(), ['row', 'bare', 'icon']);
+  await checkbox.getByRole('tab', { name: 'bare' }).click();
+  await checkbox.getByRole('checkbox', { name: 'Notifications' }).click();
+  await checkbox.getByRole('tab', { name: 'icon' }).click();
+  assert.equal(await checkbox.getByRole('checkbox', { name: 'Notifications' }).isChecked(), false);
+  const toolbar = checkbox.locator('header');
+  const aligned = await toolbar.evaluate(node => {
+    const rects = [...node.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+    return rects.every(rect => rect.top === rects[0].top && rect.bottom === rects[0].bottom)
+      && rects[2].right <= rects[3].left && rects[4].right === node.getBoundingClientRect().right;
+  });
+  assert(aligned, 'Variants and inspectors must share one toolbar');
+  const vars = checkbox.getByRole('button', { name: 'Variables' });
+  const code = checkbox.getByRole('button', { name: 'Source', exact: true });
+  assert.equal(await vars.innerText(), 'V');
+  assert.equal(await code.innerText(), 'S');
+  assert.equal(await vars.locator('svg').count(), 1);
+  assert.equal(await code.locator('svg').count(), 1);
+  assert.equal(await toolbar.getByRole('separator').count(), 1);
+  await vars.click();
+  await checkbox.locator('[data-variable]').first().waitFor();
+  await code.click();
+  assert.equal(await checkbox.locator('[data-variable]').count(), 0);
+  assert.match(await checkbox.locator('pre').innerText(), /Checkbox/);
+  await code.click();
+  assert.equal(await checkbox.locator('pre').count(), 0);
+  assert.equal(await checkbox.getByRole('tab', { selected: true }).innerText(), 'icon');
   const group = page.locator('#toggle-group');
   assert.equal(await group.getByRole('radiogroup').count(), 1);
   const picker = group.getByRole('radiogroup', { name: 'Location' });
@@ -46,7 +83,7 @@ async function check(page) {
   const tabs = page.locator('#tabs [role="tablist"]');
   await tabs.nth(1).getByRole('tab', { name: 'Review' }).click();
   assert.deepEqual(await tabs.locator('[aria-selected=true]').allTextContents(), ['Files', 'Review', 'Files']);
-  const widths = page.locator('#button [data-preview] > div:first-child button:not([aria-label]), #toggle button');
+  const widths = page.locator('#button [data-preview] > div:first-child button:not([aria-label]), #toggle [data-preview] button');
   const measure = () => widths.evaluateAll(nodes => nodes.map(node => node.offsetWidth));
   assert((await measure()).every(width => width >= 64), 'Short labels need a minimum width');
   await page.locator('main').evaluate(node => node.style.setProperty('--vis-control-min-width', '86px'));
@@ -78,11 +115,11 @@ async function check(page) {
   assert.equal(await page.locator('header').first().evaluate(header => header.getBoundingClientRect().top), 0,
     'Section links must keep the navigation and theme picker in view');
   const button = page.locator('#button');
-  await button.locator('button').first().click();
+  await button.locator('[data-preview] button').first().click();
   await button.getByText('Pressed 1').waitFor();
-  await button.locator('summary').click();
+  await button.getByRole('button', { name: 'Variables' }).click();
   await button.locator('[data-variable="--vis-button-height"]').waitFor();
-  await page.locator('#dialog button').first().click();
+  await page.locator('#dialog [data-preview] button').first().click();
   await page.getByRole('dialog').first().waitFor();
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').first().waitFor({ state: 'hidden' });
@@ -121,7 +158,7 @@ try {
           const viewport = page.viewportSize();
           if (target) {
             assert.equal(await target.count(), 1, 'Unknown section: ' + id);
-            if (values.variables) await target.locator(':scope > details > summary').click();
+            if (values.variables) await target.getByRole('button', { name: 'Variables', exact: true }).click();
             // Locator screenshots clip at the scroll pane. Keep the requested width and
             // pointer but give a tall specimen enough space for every row.
             const extra = await target.evaluate(node => node.offsetHeight - node.closest('main').clientHeight);

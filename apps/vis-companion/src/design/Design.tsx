@@ -28,7 +28,10 @@ function Navigation({ entries, current, close }: { entries: Entry[]; current: st
     <nav aria-label="Design sections" className="min-h-0 flex-1 overflow-auto pb-(--layout-hero)">
       {!filtered.length && <p className="p-(--layout-md) text-dialog-hint">No matching sections</p>}
       {filtered.map(({ group, label, id }, index) => <div key={id}>
-        {group !== filtered[index - 1]?.group && <h2 className="px-(--layout-lg) pb-(--layout-sm) pt-(--layout-lg) type-control-caption text-dialog-hint">{group}</h2>}
+        {group !== filtered[index - 1]?.group && (
+          <h2 className="border-y border-edge px-(--layout-lg) py-(--layout-sm) type-control-detail emphasis-strong"
+            style={{ borderTopColor: 'var(--color-edge-strong)' }}>{group}</h2>
+        )}
         <a href={'#' + id} ref={current === id ? active : undefined} onClick={close}
           aria-current={current === id ? 'location' : undefined}
           className="flex min-h-(--vis-row-height) items-center px-(--layout-lg) hover:bg-hover aria-[current=location]:bg-accent aria-[current=location]:text-accent-foreground">

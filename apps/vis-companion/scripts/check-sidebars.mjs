@@ -68,7 +68,7 @@ export async function checkSidebars(browser, base) {
         assert.equal(await close.evaluate((el) => el.getBoundingClientRect().width), expectedScale(width, !touch && width >= 640).action);
       }
       await resize(390);
-      await scene('SessionsPolish', 'now');
+      await scene('Sessions', 'list');
       for (const width of widths) {
         await resize(width);
         const trigger = page.locator('.project-list .search-band');

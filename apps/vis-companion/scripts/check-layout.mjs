@@ -315,7 +315,7 @@ async function checkStates(page) {
     await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=' + name + '&state=' + state);
     await page.waitForSelector('body[data-scene-ready=' + state + ']');
   };
-  await scene('SessionsPolish', 'now');
+  await scene('Sessions', 'list');
   assert.ok(await page.locator('[data-session-row]').count());
   await scene('CouncilReply', 'completed');
   assert.ok(await page.locator('[data-council]').count());

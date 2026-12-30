@@ -17,7 +17,6 @@ import { RadioGroup } from '@/components/ui/radio-group';
 import { RangeSlider } from '@/components/ui/range-slider';
 import { SearchInput, SearchTrigger } from '@/components/ui/search-input';
 import { Select } from '@/components/ui/select';
-import { Tabs } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Toggle } from '@/components/ui/toggle';
@@ -229,25 +228,29 @@ function Searches() {
   );
 }
 
+const checkboxChoices = ['row', 'bare', 'icon'].map(id => ({ id, label: id }));
+
 function Checkboxes() {
+  const [selected, setSelected] = useState('row');
   const [checked, setChecked] = useState(true);
   const [mixed, setMixed] = useState<boolean | 'indeterminate'>('indeterminate');
   return (
-    <Example id="checkbox" title="Checkbox" summary="An independent choice, with a mixed state." files={['checkbox']}>
-      <Field label="row">
+    <Example id="checkbox" title="Checkbox" summary="An independent choice, with a mixed state." files={['checkbox']}
+      variants={{ choices: checkboxChoices, selected, onSelect: setSelected }}>
+      {selected === 'row' && <div className="grid w-full max-w-sm">
         <Checkbox checked={checked} onCheckedChange={setChecked}>Notifications</Checkbox>
         <Checkbox checked={mixed} onCheckedChange={setMixed}>All channels</Checkbox>
         <Checkbox checked={false} disabled>Disabled</Checkbox>
-      </Field>
-      <Row label="bare">
+      </div>}
+      {selected === 'bare' && <>
         <Checkbox variant="bare" checked={checked} onCheckedChange={setChecked}>Notifications</Checkbox>
         <Checkbox variant="bare" checked disabled>Disabled</Checkbox>
-      </Row>
-      <Row label="icon">
+      </>}
+      {selected === 'icon' && <>
         <Checkbox variant="icon" aria-label="Notifications" checked={checked} onCheckedChange={setChecked} />
         <Checkbox variant="icon" aria-label="Unavailable" disabled checked={false} />
         <Checkbox variant="icon" aria-label="Required" disabled checked />
-      </Row>
+      </>}
     </Example>
   );
 }
@@ -320,22 +323,17 @@ const levelChoices = [
   { id: 'plain', label: 'Plain' },
   { id: 'fixed', label: 'Fixed' },
 ];
-const previewBar = { className: 'flex border-b border-edge', tabClassName: 'picker-height flex-1 px-(--layout-xs)' };
-const previewPanel = 'flex min-h-40 items-center justify-center gap-(--layout-lg) p-(--layout-lg)';
-
 function RangeSliders() {
   const [value, setValue] = useState(40);
   const [selected, setSelected] = useState(rangeChoices[0].id);
   const vertical = selected === 'vertical';
   return (
-    <Example id="range-slider" title="Range slider" summary="Change the track without losing the current value." files={['range-slider']}>
-      <Tabs label="Range variants" choices={rangeChoices} selected={selected} onSelect={setSelected}
-        className="w-full" bar={previewBar} panelClassName={previewPanel}>
-        <RangeSlider aria-label="Value" aria-orientation={vertical ? 'vertical' : 'horizontal'}
-          className={vertical ? 'h-28 w-11' : 'w-full max-w-sm'} disabled={selected === 'disabled'}
-          min={0} max={100} value={value} onChange={event => setValue(event.target.valueAsNumber)} />
-        <output className="w-8 shrink-0 text-right emphasis-strong">{value}</output>
-      </Tabs>
+    <Example id="range-slider" title="Range slider" summary="Change the track without losing the current value." files={['range-slider']}
+      variants={{ choices: rangeChoices, selected, onSelect: setSelected }}>
+      <RangeSlider aria-label="Value" aria-orientation={vertical ? 'vertical' : 'horizontal'}
+        className={vertical ? 'h-28 w-11' : 'min-w-0 max-w-sm flex-1'} disabled={selected === 'disabled'}
+        min={0} max={100} value={value} onChange={event => setValue(event.target.valueAsNumber)} />
+      <output className="w-8 shrink-0 text-right emphasis-strong">{value}</output>
     </Example>
   );
 }
@@ -344,16 +342,14 @@ function LevelSliders() {
   const [level, setLevel] = useState('medium');
   const [selected, setSelected] = useState(levelChoices[0].id);
   return (
-    <Example id="level-slider" title="Level slider" summary="Choose a level. Wider tracks also show a hint." files={['level-slider']}>
-      <Tabs label="Level variants" choices={levelChoices} selected={selected} onSelect={setSelected}
-        className="w-full" bar={previewBar} panelClassName={previewPanel}>
-        <div className="w-full min-w-0 max-w-sm">
-          {selected === 'fixed' ? <LevelSlider label="Fixed effort" levels={['standard']} value="standard" onPick={() => {}} /> :
-            <LevelSlider label={selected === 'hint' ? 'Thinking' : 'Effort'} levels={levels} value={level} onPick={setLevel}
-              icon={selected === 'hint' ? <ThinkingLevelIcon className={iconSize.row} /> : undefined}
-              hint={selected === 'hint' ? next => levelHints.get(next) : undefined} />}
-        </div>
-      </Tabs>
+    <Example id="level-slider" title="Level slider" summary="Choose a level. Wider tracks also show a hint." files={['level-slider']}
+      variants={{ choices: levelChoices, selected, onSelect: setSelected }}>
+      <div className="w-full min-w-0 max-w-sm">
+        {selected === 'fixed' ? <LevelSlider label="Fixed effort" levels={['standard']} value="standard" onPick={() => {}} /> :
+          <LevelSlider label={selected === 'hint' ? 'Thinking' : 'Effort'} levels={levels} value={level} onPick={setLevel}
+            icon={selected === 'hint' ? <ThinkingLevelIcon className={iconSize.row} /> : undefined}
+            hint={selected === 'hint' ? next => levelHints.get(next) : undefined} />}
+      </div>
     </Example>
   );
 }
