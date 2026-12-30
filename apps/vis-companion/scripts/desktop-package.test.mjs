@@ -46,7 +46,7 @@ vi.mock('node:fs', async (importOriginal) => {
         return `let mut window_builder = WebviewWindowBuilder::new(app, label, url)\n        .title(effective_title);\n    {\n        window_builder = window_builder.title_bar_style(title_bar_style);\n    }\n`;
       }
       if (String(args[0]).endsWith('Cargo.toml')) {
-        return '[package]\n\n[dependencies]\nserde = "1"\ntauri = { version = "2", features = [\n  "tray-icon",\n] }\nobjc2-web-kit = { version = "0.3", features = [\n  "std",\n  "WKWebViewConfiguration",\n] }\n';
+        return '[package]\n\n[dependencies]\nserde = "1"\ntauri = { version = "2", features = [\n  "tray-icon",\n] }\n[target.\'cfg(windows)\'.dependencies]\n[target.\'cfg(target_os = "linux")\'.dependencies]\n[target.\'cfg(target_os = "macos")\'.dependencies]\nobjc2-web-kit = { version = "0.3", features = [\n  "std",\n  "WKWebViewConfiguration",\n] }\n';
       }
       if (String(args[0]).endsWith('tauri.windows.conf.json')) {
         return JSON.stringify({
@@ -237,6 +237,14 @@ describe('desktop package', () => {
       expect(file('Cargo.toml').match(/"WKContentWorld"/g)).toHaveLength(1);
       expect(file('Cargo.toml').match(/security-framework = /g)).toHaveLength(1);
       expect(file('Cargo.toml').match(/csv = /g)).toHaveLength(1);
+      expect(file('Cargo.toml').split('[target.')[0]).toContain('zip = ');
+      expect(file('Cargo.toml').split('[target.')[0]).toContain('csv = ');
+      expect(file('Cargo.toml').match(/keyring = /g)).toHaveLength(2);
+      expect(file('Cargo.toml')).toContain('"windows-native"');
+      expect(file('Cargo.toml')).toContain('"sync-secret-service"');
+      expect(file('browser_panel.rs')).toContain('PasswordImportOptions');
+      expect(file('browser_panel.rs')).toContain('ReceivePasswords');
+      expect(file('browser_archive.rs')).toContain('fn passwords(');
       expect(file('Cargo.toml')).toContain('features = [\n  "unstable",\n  "devtools",\n  "tray-icon",\n] }');
       expect(file('window.rs').match(/\.devtools\(false\)/g)).toHaveLength(1);
       expect(file('proxy_browser.rs').match(/\.devtools\(false\)/g)).toHaveLength(1);

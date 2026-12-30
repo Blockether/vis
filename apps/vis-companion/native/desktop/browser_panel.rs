@@ -1,18 +1,24 @@
 //! Each browser tab owns a child webview under its address bar.
 //! Only the owner receives page events. The page has no Vis command access.
 
+#[path = "browser_archive.rs"]
+mod archive;
 #[cfg(target_os = "macos")]
 #[path = "browser_capture.rs"]
 mod browser_capture;
 #[path = "browser_downloads.rs"]
 mod downloads;
 #[cfg(target_os = "macos")]
+#[path = "browser_exchange.rs"]
+mod exchange;
+#[cfg(not(target_os = "macos"))]
+#[path = "browser_fill.rs"]
+mod fill;
+#[cfg(target_os = "macos")]
 #[path = "browser_macos.rs"]
 mod macos;
-#[cfg(target_os = "macos")]
 #[path = "browser_passwords.rs"]
 mod passwords;
-#[cfg(target_os = "macos")]
 #[path = "browser_vault.rs"]
 mod vault;
 
@@ -466,8 +472,13 @@ pub enum Action {
     ClearData {
         profile: ProfileId,
     },
+    PasswordImportOptions,
+    ReceivePasswords {
+        profile: ProfileId,
+    },
     ImportPasswords {
         profile: ProfileId,
+        source: vault::Source,
     },
     ClearPasswords {
         profile: ProfileId,
@@ -538,7 +549,6 @@ fn close(owner: &Webview, panel: PanelId) -> Result<(), String> {
         view.close().map_err(|error| error.to_string())?;
     }
     close_panel_proxy(panel);
-    #[cfg(target_os = "macos")]
     passwords::closed(panel);
     Ok(())
 }
@@ -693,12 +703,9 @@ pub async fn browser_panel_open(
 pub enum Update {
     Image(String),
     Found(bool),
-    #[cfg(target_os = "macos")]
+    PasswordImportOptions { exchange: bool },
     Imported(vault::Summary),
-    #[cfg(target_os = "macos")]
-    Protected {
-        error: Option<String>,
-    },
+    Protected { error: Option<String> },
     Downloads(Vec<downloads::Download>),
     Saved(downloads::Download),
 }
@@ -711,7 +718,6 @@ pub async fn browser_panel_update(
 ) -> Result<Option<Update>, String> {
     // The start page has no child view. Its owner still manages the profile and downloads.
     let child = || webview.get_webview(&panel.label()).ok_or("Browser closed.");
-    #[cfg(target_os = "macos")]
     if matches!(
         &action,
         Action::Browser { .. }
@@ -741,19 +747,34 @@ pub async fn browser_panel_update(
         Action::AutofillSettings => {
             return macos::open(macos::SystemPanel::Autofill).map(|()| None);
         }
-        #[cfg(target_os = "macos")]
-        Action::ImportPasswords { profile } => {
-            return passwords::import(&webview, profile)
+        Action::PasswordImportOptions => {
+            #[cfg(target_os = "macos")]
+            let exchange = exchange::available();
+            #[cfg(not(target_os = "macos"))]
+            let exchange = false;
+            return Ok(Some(Update::PasswordImportOptions { exchange }));
+        }
+        Action::ReceivePasswords { profile } => {
+            #[cfg(target_os = "macos")]
+            return passwords::receive(&webview, profile)
+                .await
+                .map(|summary| summary.map(Update::Imported));
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = profile;
+                return Err("Direct transfer requires a supported Mac build.".into());
+            }
+        }
+        Action::ImportPasswords { profile, source } => {
+            return passwords::import(&webview, profile, source)
                 .await
                 .map(|summary| summary.map(Update::Imported));
         }
-        #[cfg(target_os = "macos")]
         Action::ClearPasswords { profile } => {
             return passwords::clear(&webview, profile)
                 .await
                 .map(|cleared| Some(Update::Found(cleared)));
         }
-        #[cfg(target_os = "macos")]
         Action::Autofill { profile } => {
             return passwords::autofill(&child()?, panel, profile).await;
         }
@@ -787,9 +808,6 @@ pub async fn browser_panel_update(
         #[cfg(not(target_os = "macos"))]
         Action::Passwords
         | Action::AutofillSettings
-        | Action::ImportPasswords { .. }
-        | Action::ClearPasswords { .. }
-        | Action::Autofill { .. }
         | Action::ClearData { .. }
         | Action::FindInPage { .. }
         | Action::StopFind
@@ -879,6 +897,9 @@ mod tests {
             r#"{"kind":"revealDownload","id":"abc"}"#,
             r#"{"kind":"openDownloads"}"#,
             r#"{"kind":"clearData","profile":[0,1,2,3,4,5,64,7,128,9,10,11,12,13,14,15]}"#,
+            r#"{"kind":"passwordImportOptions"}"#,
+            r#"{"kind":"receivePasswords","profile":[0,1,2,3,4,5,64,7,128,9,10,11,12,13,14,15]}"#,
+            r#"{"kind":"importPasswords","source":"chrome","profile":[0,1,2,3,4,5,64,7,128,9,10,11,12,13,14,15]}"#,
             r#"{"kind":"passwords"}"#,
             r#"{"kind":"autofillSettings"}"#,
         ] {

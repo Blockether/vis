@@ -1,10 +1,9 @@
-//! Local Vis logins only. The Mac Keychain holds a random encryption key per profile.
+//! Local Vis logins only. The OS stores one random encryption key per Space.
 use super::ProfileId;
 use ring::{
     aead,
     rand::{SecureRandom, SystemRandom},
 };
-use security_framework::passwords;
 use std::{
     collections::BTreeMap,
     fs,
@@ -17,11 +16,16 @@ use zeroize::{Zeroize, Zeroizing};
 
 const LIMIT: u64 = 16 * 1024 * 1024;
 const SERVICE: &str = "com.blockether.vis.browser.vault";
+#[cfg(target_os = "macos")]
 const LOCKED: &str = "Could not unlock this profile. Allow Vis access to its key in Keychain.";
+#[cfg(target_os = "windows")]
+const LOCKED: &str = "Could not unlock this profile. Check Windows Credential Manager.";
+#[cfg(target_os = "linux")]
+const LOCKED: &str =
+    "Could not unlock this profile. Enable Secret Service and unlock your keyring.";
 const STORAGE: &str = "Could not save this Space’s logins.";
-const FORMAT: &str =
-    "Choose a Safari or Chrome passwords CSV with URL, username and password columns.";
-const INPUT: &str = "Choose a regular CSV file up to 16 MB.";
+const FORMAT: &str = "Choose a password export with URL, username and password columns. If the headings are translated, export in English.";
+const INPUT: &str = "Choose a regular CSV or ZIP file up to 16 MB.";
 const EMPTY: &str = "No imported login for this HTTPS site in this Space.";
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -29,6 +33,24 @@ static LOCK: Mutex<()> = Mutex::new(());
 pub struct Summary {
     imported: usize,
     skipped: usize,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Incoming {
+    pub url: String,
+    pub username: String,
+    pub password: String,
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        self.url.zeroize();
+        self.username.zeroize();
+        self.password.zeroize();
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -73,14 +95,22 @@ fn merge(data: &[u8], logins: &mut Logins) -> Result<Summary> {
     };
     for row in csv.records() {
         let row = row.map_err(|_| FORMAT)?;
-        summary.skipped += 1;
         if row.len() != headers.len() {
+            summary.skipped += 1;
             continue;
         }
-        let Some(host) = Url::parse(&row[site]).ok().as_ref().and_then(origin) else {
-            continue;
+        summary.add(logins, &row[site], &row[user], &row[secret]);
+    }
+    Ok(summary)
+}
+
+impl Summary {
+    // Both import paths keep existing accounts and match only the exact HTTPS origin.
+    fn add(&mut self, logins: &mut Logins, site: &str, username: &str, password: &str) {
+        self.skipped += 1;
+        let Some(host) = Url::parse(site).ok().as_ref().and_then(origin) else {
+            return;
         };
-        let (username, password) = (&row[user], &row[secret]);
         if username.trim().is_empty()
             || username.len() > 512
             || username.chars().any(char::is_control)
@@ -88,20 +118,19 @@ fn merge(data: &[u8], logins: &mut Logins) -> Result<Summary> {
             || password.len() > 4096
             || password.contains(['\0', '\n', '\r'])
         {
-            continue;
+            return;
         }
         let accounts = logins.entry(host).or_default();
         if accounts.iter().any(|entry| entry.username == username) {
-            continue;
+            return;
         }
         accounts.push(Login {
             username: username.into(),
             password: password.into(),
         });
-        summary.skipped -= 1;
-        summary.imported += 1;
+        self.skipped -= 1;
+        self.imported += 1;
     }
-    Ok(summary)
 }
 
 fn read(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
@@ -122,16 +151,78 @@ fn read(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
     Ok(data)
 }
 
+#[cfg(target_os = "macos")]
+mod keys {
+    use super::{LOCKED, Result, SERVICE};
+    use security_framework::passwords;
+
+    const ITEM_NOT_FOUND: i32 = -25300;
+
+    pub(super) fn get(account: &str) -> Result<Option<Vec<u8>>> {
+        match passwords::get_generic_password(SERVICE, account) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.code() == ITEM_NOT_FOUND => Ok(None),
+            Err(_) => Err(LOCKED),
+        }
+    }
+
+    pub(super) fn set(account: &str, bytes: &[u8]) -> Result<()> {
+        passwords::set_generic_password(SERVICE, account, bytes).map_err(|_| LOCKED)
+    }
+
+    pub(super) fn remove(account: &str) -> Result<()> {
+        match passwords::delete_generic_password(SERVICE, account) {
+            Ok(()) => Ok(()),
+            Err(error) if error.code() == ITEM_NOT_FOUND => Ok(()),
+            Err(_) => Err(LOCKED),
+        }
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod keys {
+    use super::{LOCKED, Result, SERVICE};
+    #[cfg(target_os = "linux")]
+    use keyring::secret_service::SsCredential as Credential;
+    #[cfg(target_os = "windows")]
+    use keyring::windows::WinCredential as Credential;
+    use keyring::{Error, credential::CredentialApi};
+
+    // Choose the persistent OS backend explicitly. Missing features must fail the build.
+    fn item(account: &str) -> Result<Credential> {
+        Credential::new_with_target(None, SERVICE, account).map_err(|_| LOCKED)
+    }
+
+    pub(super) fn get(account: &str) -> Result<Option<Vec<u8>>> {
+        match item(account)?.get_secret() {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(Error::NoEntry) => Ok(None),
+            Err(_) => Err(LOCKED),
+        }
+    }
+
+    pub(super) fn set(account: &str, bytes: &[u8]) -> Result<()> {
+        item(account)?.set_secret(bytes).map_err(|_| LOCKED)
+    }
+
+    pub(super) fn remove(account: &str) -> Result<()> {
+        match item(account)?.delete_credential() {
+            Ok(()) | Err(Error::NoEntry) => Ok(()),
+            Err(_) => Err(LOCKED),
+        }
+    }
+}
+
 fn key(account: &str, create: bool) -> Result<aead::LessSafeKey> {
-    let bytes = match passwords::get_generic_password(SERVICE, account) {
-        Ok(stored) => Zeroizing::new(stored),
-        Err(e) if create && e.code() == -25300 => {
+    let bytes = match keys::get(account)? {
+        Some(stored) => Zeroizing::new(stored),
+        None if create => {
             let mut fresh = Zeroizing::new(vec![0; aead::AES_256_GCM.key_len()]);
             SystemRandom::new().fill(&mut fresh).map_err(|_| STORAGE)?;
-            passwords::set_generic_password(SERVICE, account, &fresh).map_err(|_| LOCKED)?;
+            keys::set(account, &fresh)?;
             fresh
         }
-        Err(_) => return Err(LOCKED),
+        None => return Err(LOCKED),
     };
     aead::UnboundKey::new(&aead::AES_256_GCM, &bytes)
         .map(aead::LessSafeKey::new)
@@ -180,8 +271,64 @@ fn account(profile: ProfileId) -> String {
     format!("{:032x}", u128::from_be_bytes(profile.0))
 }
 
-pub(super) fn import(root: &Path, profile: ProfileId, path: &Path) -> Result<Summary> {
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    Chrome,
+    Safari,
+}
+
+fn table(path: &Path, source: Source) -> Result<Zeroizing<Vec<u8>>> {
     let data = read(path)?;
+    if data.starts_with(b"PK\x03\x04") {
+        return match source {
+            Source::Safari => super::archive::passwords(&data),
+            Source::Chrome => Err("Choose a CSV exported by Google Password Manager."),
+        };
+    }
+    Ok(data)
+}
+
+pub(super) fn import(
+    root: &Path,
+    profile: ProfileId,
+    path: &Path,
+    source: Source,
+) -> Result<Summary> {
+    let data = table(path, source)?;
+    update(root, profile, |entries| merge(&data, entries))
+}
+
+#[cfg(target_os = "macos")]
+fn merge_exchange(logins: Vec<Incoming>, skipped: usize, entries: &mut Logins) -> Result<Summary> {
+    skipped.checked_add(logins.len()).ok_or(FORMAT)?;
+    let mut summary = Summary {
+        imported: 0,
+        skipped,
+    };
+    for login in logins {
+        summary.add(entries, &login.url, &login.username, &login.password);
+    }
+    Ok(summary)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn exchange(
+    root: &Path,
+    profile: ProfileId,
+    logins: Vec<Incoming>,
+    skipped: usize,
+) -> Result<Summary> {
+    update(root, profile, |entries| {
+        merge_exchange(logins, skipped, entries)
+    })
+}
+
+fn update(
+    root: &Path,
+    profile: ProfileId,
+    merge: impl FnOnce(&mut Logins) -> Result<Summary>,
+) -> Result<Summary> {
     let _guard = LOCK.lock().map_err(|_| LOCKED)?;
     let account = account(profile);
     let file = root.join(&account);
@@ -194,7 +341,7 @@ pub(super) fn import(root: &Path, profile: ProfileId, path: &Path) -> Result<Sum
         Some(key) => load(&file, profile, key)?,
         None => Logins::new(),
     };
-    let summary = merge(&data, &mut entries)?;
+    let summary = merge(&mut entries)?;
     if summary.imported > 0 {
         let key = match existing {
             Some(key) => key,
@@ -224,11 +371,7 @@ pub(super) fn clear(root: &Path, profile: ProfileId) -> Result<()> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(STORAGE),
         _ => {}
     }
-    match passwords::delete_generic_password(SERVICE, &account) {
-        Ok(()) => Ok(()),
-        Err(e) if e.code() == -25300 => Ok(()),
-        Err(_) => Err(LOCKED),
-    }
+    keys::remove(&account)
 }
 
 #[cfg(test)]
@@ -236,6 +379,63 @@ mod tests {
     use super::*;
     const CHROME: &[u8] = b"name,url,username,password,note\r\ndemo,https://demo.invalid/account,person,\"demo,one\",\"a\nb\"\r\n";
     const SAFARI: &[u8] = b"\xef\xbb\xbfTitle,URL,Username,Password,Notes,OTPAuth\nDemo,https://DEMO.invalid:443/,person,duplicate,,\nDemo,https://demo.invalid,other,test,,\n";
+
+    #[test]
+    fn import_errors_explain_accepted_files_and_localized_exports() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = read(dir.path()).unwrap_err();
+        assert!(err.contains("CSV or ZIP"));
+        let result = merge("adres,login,hasło\n".as_bytes(), &mut Logins::new());
+        assert!(result.err().unwrap().contains("English"));
+    }
+
+    #[test]
+    fn archive_selection_depends_on_content_not_file_name() {
+        use zip::{ZipWriter, write::SimpleFileOptions};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("export.csv");
+        let mut archive = ZipWriter::new(fs::File::create(&path).unwrap());
+        archive
+            .start_file("Hasła.csv", SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(SAFARI).unwrap();
+        drop(archive.finish().unwrap());
+        assert!(table(&path, Source::Chrome).is_err());
+        assert_eq!(table(&path, Source::Safari).unwrap().as_slice(), SAFARI);
+        fs::write(&path, b"PK\x03\x04broken").unwrap();
+        assert!(table(&path, Source::Safari).is_err());
+        let path = dir.path().join("export.zip");
+        fs::write(&path, CHROME).unwrap();
+        assert_eq!(table(&path, Source::Chrome).unwrap().as_slice(), CHROME);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn consent_exchange_shares_csv_origin_checks_and_preserves_existing_accounts() {
+        let mut entries = Logins::new();
+        merge(CHROME, &mut entries).unwrap();
+        let batch = serde_json::from_str::<Vec<Incoming>>(
+            r#"[
+            {"url":"https://DEMO.invalid:443/path","username":"person","password":"duplicate"},
+            {"url":"https://demo.invalid:8080","username":"person","password":"separate"},
+            {"url":"https://demo.invalid","username":"日本語","password":"sample"},
+            {"url":"https://demo.invalid","username":"日本語","password":"duplicate"},
+            {"url":"http://demo.invalid","username":"test","password":"sample"},
+            {"url":"https://user@demo.invalid","username":"test","password":"sample"},
+            {"url":"https://demo.invalid","username":" ","password":"sample"},
+            {"url":"https://demo.invalid","username":"test","password":"bad\nline"}
+        ]"#,
+        )
+        .unwrap();
+        let counts = merge_exchange(batch, 3, &mut entries).unwrap();
+        assert_eq!((counts.imported, counts.skipped), (2, 9));
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries.get("https://demo.invalid:8080").unwrap().len(), 1);
+        let accounts = entries.get("https://demo.invalid").unwrap();
+        assert_eq!(accounts.len(), 2);
+        assert!(accounts[0].password == "demo,one");
+        assert!(accounts[1].password == "sample");
+    }
 
     #[test]
     fn imports_official_columns_without_overwriting_or_returning_logins() {
@@ -290,10 +490,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(read(dir.path()).is_err());
         let file = dir.path().join("file");
-        let link = dir.path().join("link");
         fs::write(&file, CHROME).unwrap();
-        std::os::unix::fs::symlink(&file, &link).unwrap();
-        assert!(read(&link).is_err());
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert!(read(&link).is_err());
+        }
         fs::File::create(&file).unwrap().set_len(LIMIT + 1).unwrap();
         assert!(read(&file).is_err());
     }

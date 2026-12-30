@@ -78,7 +78,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const invoke = desktopInvoke();
   const [prefs] = useBrowserPreferences();
   const profile = useProfileAction(session, scope, invoke, () => menu('new'));
-  const mac = !!invoke && /Mac/i.test(navigator.platform);
+  const host = !invoke ? 'web' : /Mac/i.test(navigator.platform) ? 'mac' : 'desktop';
   const [privatePage, protect] = useState(false);
   const [sheet, setSheet] = useState<BrowserSheet | null>(null);
   const [downloads, allowDownloads] = useState(false);
@@ -274,13 +274,13 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     setDevice(next);
   }
 
-  const canFill = mac && ready && active && focused && url.startsWith('https://') && !error
+  const canFill = !!invoke && ready && active && focused && url.startsWith('https://') && !error
     && !control?.enabled && !javascript && !tools && !finding && !picking && !comments;
 
   function menu(id: string) {
     reportInspector('');
     if (id === 'autofill' && canFill) {
-      // The menu hides the native child. Place it before asking WebKit for the login.
+      // Protect the native page before asking for a login.
       protect(true);
       void native.current?.perform({ kind: 'autofill' }).then(filled => {
         if (filled === null) return protect(privatePage);
@@ -305,8 +305,8 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     }
     if (id === 'downloads' || id === 'clear' || id === 'import') setSheet(id);
     if (id === 'passwords' || id === 'autofillSettings') {
-      if (invoke) void profile({ kind: id }).catch(reason => reportInspector(browserError(reason)));
-      else setSheet(id);
+      if (host === 'mac') void profile({ kind: id }).catch(reason => reportInspector(browserError(reason)));
+      if (host === 'web') setSheet(id);
     }
     if (id === 'devtools' || id === 'capture' || id === 'print') {
       const page = frame.current;
@@ -417,11 +417,11 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
           { id: 'copy', label: 'Copy URL', icon: <CopyIcon />, disabled: !url },
         ]} />
         <BrowserOptions session={session} focused={active && focused && (control?.visible ?? true)}
-          autofill={mac ? canFill : undefined} ready={ready} zoom={zoom} changeZoom={setZoom} devices={devices} device={device}
+          host={host} autofill={canFill} ready={ready} zoom={zoom} changeZoom={setZoom} devices={devices} device={device}
           choose={(next, enabled) => { chooseDevice(next); showDevices(enabled); }} onSelect={menu} />
       </form>
       {finding && ready && active && focused && <BrowserFind native={native} searchFrame={searchFrame} close={() => find(false)} />}
-      {sheet && <BrowserData sheet={sheet} desktop={!!invoke} mac={mac} call={profile} canDownload={ready}
+      {sheet && <BrowserData key={scope} sheet={sheet} host={host} call={profile} canDownload={ready}
         downloads={downloads} revision={revision} toggleDownloads={() => {
           setSheet(null);
           allowDownloads(!downloads);

@@ -1,4 +1,4 @@
-// Runs in the main frame of a dedicated WebKit world. Never return field values.
+// Runs in the main frame of an isolated browser world. Never return field values.
 if (!window.isSecureContext || window !== window.top || document.visibilityState !== 'visible'
     || location.origin !== site || location.href !== address) return false;
 const visible = field => !field.matches(':disabled') && !field.readOnly

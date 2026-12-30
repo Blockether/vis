@@ -41,6 +41,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, 
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { browserScript } from './browser-script.ts';
+import { withBrowserExchange } from './browser-exchange.mjs';
 import { checkDesktopDist, checkDesktopPake, runAuditedPake } from './desktop-license.mjs';
 import { appDir, syncPackageVersion } from './version.mjs';
 
@@ -318,12 +319,24 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
   if (!tauriFeatures) throw new Error('Pake Cargo.toml changed');
   const missing = ['unstable', 'devtools'].filter(flag => !tauriFeatures[2].includes('"' + flag + '"'));
   patchedCargo = patchedCargo.replace(TAURI_FEATURES, '$1' + missing.map(flag => `\n  "${flag}",`).join('') + '$2]');
-  // The Vis vault exists only on Mac. Reuse the WebKit target section.
-  if (!/^security-framework = /m.test(patchedCargo)) {
-    patchedCargo = patchedCargo.replace(/^objc2-web-kit = /m, [
-      'csv = "1.4"', 'ring = "0.17"', 'security-framework = "3.7"', 'tempfile = "3"', 'zeroize = "1"',
-      'objc2-web-kit = ',
-    ].join('\n'));
+  // Rebuild the generated vault dependencies in their native target sections.
+  if (/^objc2-web-kit = /m.test(patchedCargo)) {
+    const common = ['csv = "1.4"', 'ring = "0.17"', 'tempfile = "3"', 'zeroize = "1"',
+      'zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }'];
+    const target = (os, lines) => {
+      const header = `[target.'cfg(${os})'.dependencies]`;
+      patchedCargo = patchedCargo.replace(header + '\n', [header, ...lines, ''].join('\n'));
+    };
+    patchedCargo = patchedCargo
+      .replace(/^(?:csv|ring|tempfile|zeroize|zip|security-framework|keyring|javascriptcore-rs|gtk|windows-core) = .*\n/gm, '')
+      .replace(/^(tauri = )/m, common.join('\n') + '\n$1');
+    target('target_os = "macos"', ['security-framework = "3.7"']);
+    target('target_os = "linux"', [
+      'keyring = { version = "3.6.3", default-features = false, features = ["sync-secret-service", "crypto-rust", "vendored"] }',
+      'gtk = "0.18"', 'javascriptcore-rs = "1.1"',
+    ]);
+    patchedCargo = patchedCargo.replace(/^(webkit2gtk = .*)"v2_38"/m, '$1"v2_40"');
+    target('windows', ['windows-core = "0.61"', 'keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }']);
   }
   // Use native WebKit callbacks and snapshots. Reuse Pake's existing macOS bindings.
   patchedCargo = patchedCargo.replace(
@@ -362,7 +375,8 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
   if (!capability.permissions.includes(ZOOM_PERMISSION)) capability.permissions.push(ZOOM_PERMISSION);
   writeFileSync(capabilityPath, `${JSON.stringify(capability, null, 2)}\n`);
   for (const name of [...HOST_MODULES.map(([host]) => `${host}.rs`), 'browser_selection.js', 'browser_capture.rs',
-    'browser_macos.rs', 'browser_downloads.rs', 'browser_passwords.rs', 'browser_vault.rs', 'browser_autofill.js',
+    'browser_macos.rs', 'browser_downloads.rs', 'browser_archive.rs', 'browser_exchange.rs',
+    'browser_fill.rs', 'browser_passwords.rs', 'browser_vault.rs', 'browser_autofill.js',
     'web_content.rs', 'notifications.rs']) {
     const source = readFileSync(new URL(`../native/desktop/${name}`, import.meta.url), 'utf8');
     writeFileSync(join(sourceDir, name), name === 'proxy_browser.rs' ? disableWindowDevtools(source) : source);
@@ -433,6 +447,7 @@ export function packageDesktop({
       process.env.CARGO_TARGET_DIR || join(appDir, 'build', 'desktop-target'),
     ),
   };
+  delete env.VIS_EXCHANGE_BUILT;
   if (dev) {
     for (const name of [
       'APPLE_SIGNING_IDENTITY',
@@ -477,7 +492,9 @@ export function packageDesktop({
     } else {
       const npmLock = checkDesktopPake(toolsDir);
       try {
-        run = runAuditedPake(pakeCli, args, { cwd: outDir, env }, releaseCargoTargets(platform, arch));
+        run = withBrowserExchange({ platform, toolsDir, env, version }, () =>
+          runAuditedPake(pakeCli, args, { cwd: outDir, env }, releaseCargoTargets(platform, arch)),
+        );
       } finally {
         if (checkDesktopPake(toolsDir) !== npmLock) throw new Error('Pake npm lock changed during packaging');
       }

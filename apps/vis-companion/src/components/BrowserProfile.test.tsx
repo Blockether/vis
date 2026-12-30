@@ -161,12 +161,16 @@ it('uses one profile for password actions, keeping each tab ID separate', async 
   render(<DesktopPage ref={page} session="secret-b" scope="secrets" active invoke={invoke}
     url="https://example.test/" userAgent={null} scale={1} onPage={vi.fn()} onError={vi.fn()} />);
   await waitFor(() => expect(opened()).toHaveLength(1));
-  await first.result.current({ kind: 'importPasswords' });
+  await first.result.current({ kind: 'passwordImportOptions' });
+  await first.result.current({ kind: 'importPasswords', source: 'safari' });
+  await first.result.current({ kind: 'receivePasswords' });
   await page.current!.perform({ kind: 'autofill' });
   await second.result.current({ kind: 'clearPasswords' });
   const profile = actions('importPasswords')[0].action?.profile;
   expect(profile).toHaveLength(16);
   expect(opened()[0].profile).toEqual(profile);
+  expect(actions('passwordImportOptions')[0].action).toEqual({ kind: 'passwordImportOptions' });
+  expect(actions('receivePasswords')[0].action).toEqual({ kind: 'receivePasswords', profile });
   expect(actions('autofill')[0].panel).toEqual(opened()[0].panel);
   expect(actions('autofill')[0].action?.profile).toEqual(profile);
   expect(actions('clearPasswords')[0].action?.profile).toEqual(profile);

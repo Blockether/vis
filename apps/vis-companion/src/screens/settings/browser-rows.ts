@@ -28,7 +28,8 @@ export const rows = {
   },
   autofill: {
     label: 'Autofill',
-    detail: 'On Mac, choose Browser options → Import passwords for a Safari or Chrome CSV. Use AutoFill login on HTTPS pages with agent control off.',
+    detail: 'On desktop, choose Browser options → Import from browser to import Safari or Chrome passwords. Use AutoFill login on HTTPS pages with agent control off.',
+    terms: 'CSV ZIP Passwords credential exchange',
   },
 };
 

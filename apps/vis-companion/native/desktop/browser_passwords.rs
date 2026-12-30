@@ -1,22 +1,30 @@
-//! User actions in the Mac shell. No file paths or login data cross the Vis bridge.
+//! User actions in the desktop shell. No file paths or login data cross the Vis bridge.
 use super::{PanelId, ProfileId, vault};
+#[cfg(target_os = "macos")]
 use block2::RcBlock;
+#[cfg(target_os = "macos")]
 use objc2::{MainThreadMarker, runtime::AnyObject};
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSDictionary, NSError, NSNumber, NSString};
+#[cfg(target_os = "macos")]
 use objc2_web_kit::{WKContentWorld, WKWebView};
 use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult};
+#[cfg(target_os = "macos")]
+use std::time::Duration;
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{LazyLock, Mutex},
-    time::Duration,
 };
-use tauri::{Manager, Url, Webview};
+#[cfg(target_os = "macos")]
+use tauri::Url;
+use tauri::{Manager, Webview};
+#[cfg(target_os = "macos")]
 use tokio::sync::mpsc;
 
 const UNAVAILABLE: &str = "Browser password storage is unavailable.";
-const CHANGED: &str = "Focus the original secure HTTPS page and try again.";
-const FORM: &str = "AutoFill needs one visible login form with a username and empty password that posts to this site.";
+pub(super) const CHANGED: &str = "Focus the original secure HTTPS page and try again.";
+pub(super) const FORM: &str = "AutoFill needs one visible login form with a username and empty password that posts to this site.";
 const PRIVATE: &str = "Agent tools and AutoFill need separate pages. Choose New page first.";
 
 // A view can retain scripts and forms even through back/forward navigation.
@@ -62,34 +70,76 @@ async fn blocking<T: Send + 'static>(
 pub(super) async fn import(
     owner: &Webview,
     profile: ProfileId,
+    source: vault::Source,
 ) -> Result<Option<vault::Summary>, String> {
     let root = root(owner)?;
+    let extensions: &[&str] = match source {
+        vault::Source::Chrome => &["csv"],
+        vault::Source::Safari => &["csv", "zip"],
+    };
     let Some(file) = AsyncFileDialog::new()
         .set_parent(&owner.window())
-        .set_title("Import passwords into this Space on this Mac")
-        .add_filter("Safari or Chrome passwords", &["csv"])
+        .set_title("Import passwords into this Space on this device")
+        .add_filter("Password exports", extensions)
         .pick_file()
         .await
     else {
         return Ok(None);
     };
-    blocking(move || vault::import(&root, profile, file.path()))
+    blocking(move || vault::import(&root, profile, file.path(), source))
         .await
         .map(Some)
 }
 
+#[cfg(target_os = "macos")]
+pub(super) async fn receive(
+    owner: &Webview,
+    profile: ProfileId,
+) -> Result<Option<vault::Summary>, String> {
+    let root = root(owner)?;
+    let Some(transfer) = super::exchange::receive(owner).await? else {
+        return Ok(None);
+    };
+    blocking(move || vault::exchange(&root, profile, transfer.logins, transfer.skipped))
+        .await
+        .map(Some)
+}
+
+// RFD's GTK3 async dialog and Windows fallback return standard button IDs
+// even when custom labels were requested.
+const STANDARD_RESPONSES: bool = cfg!(any(windows, target_os = "linux"));
+
 pub(super) async fn clear(owner: &Webview, profile: ProfileId) -> Result<bool, String> {
     let result = AsyncMessageDialog::new().set_parent(&owner.window())
         .set_title("Remove imported passwords from this Space?")
-        .set_description("This removes all logins imported into this Browser profile on this Mac. Safari and Chrome are unchanged.")
+        .set_description("This removes all logins imported into this Browser profile on this device. Safari and Chrome are unchanged.")
         .set_buttons(MessageButtons::OkCancelCustom("Remove passwords".into(), "Cancel".into())).show().await;
-    if !matches!(result, MessageDialogResult::Custom(text) if text == "Remove passwords") {
+    let confirmed = matches!(&result, MessageDialogResult::Custom(text) if text == "Remove passwords")
+        || (STANDARD_RESPONSES && result == MessageDialogResult::Ok);
+    if !confirmed {
         return Ok(false);
     }
     let root = root(owner)?;
     blocking(move || vault::clear(&root, profile))
         .await
         .map(|()| true)
+}
+
+enum Choice {
+    Fill,
+    Next,
+    Cancel,
+}
+
+fn prompt_choice(result: &MessageDialogResult, more: bool, standard: bool) -> Choice {
+    match result {
+        MessageDialogResult::Custom(text) if text == "Fill login" => Choice::Fill,
+        MessageDialogResult::Custom(text) if text == "Next account" && more => Choice::Next,
+        MessageDialogResult::Ok if standard && !more => Choice::Fill,
+        MessageDialogResult::Yes if standard && more => Choice::Fill,
+        MessageDialogResult::No if standard && more => Choice::Next,
+        _ => Choice::Cancel,
+    }
 }
 
 pub(super) async fn autofill(
@@ -102,28 +152,36 @@ pub(super) async fn autofill(
     }
     let url = view.url().map_err(|_| CHANGED)?;
     let origin = vault::origin(&url).ok_or(CHANGED)?;
-    // Verify the live WebKit profile before unlocking its vault. Verify again
+    // Verify the live Browser profile before unlocking its vault. Verify again
     // after confirmation because the tab may have navigated in the meantime.
-    let (send, mut receive) = mpsc::channel(1);
-    let expected = url.clone();
-    view.with_webview(move |platform| {
-        // SAFETY: Tauri provides this tab’s live WKWebView on the main thread.
-        let native = unsafe { &*platform.inner().cast::<WKWebView>() };
-        let _ = send.try_send(current(native, profile, &expected));
-    })
-    .map_err(|_| CHANGED)?;
-    if !matches!(
-        tokio::time::timeout(Duration::from_secs(5), receive.recv()).await,
-        Ok(Some(true))
-    ) {
+    #[cfg(not(target_os = "macos"))]
+    if !super::fill::current(view, panel, profile, &url).await {
         return Err(CHANGED.into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (send, mut receive) = mpsc::channel(1);
+        let expected = url.clone();
+        view.with_webview(move |platform| {
+            // SAFETY: Tauri provides this tab’s live WKWebView on the main thread.
+            let native = unsafe { &*platform.inner().cast::<WKWebView>() };
+            let _ = send.try_send(current(native, profile, &expected));
+        })
+        .map_err(|_| CHANGED)?;
+        if !matches!(
+            tokio::time::timeout(Duration::from_secs(5), receive.recv()).await,
+            Ok(Some(true))
+        ) {
+            return Err(CHANGED.into());
+        }
     }
     let site = origin.clone();
     let root = root(view)?;
     let entries = blocking(move || vault::matches(&root, profile, &site)).await?;
     let count = entries.len();
     for (index, login) in entries.into_iter().enumerate() {
-        let buttons = if index + 1 == count {
+        let more = index + 1 < count;
+        let buttons = if !more {
             MessageButtons::OkCancelCustom("Fill login".into(), "Cancel".into())
         } else {
             MessageButtons::YesNoCancelCustom(
@@ -132,24 +190,35 @@ pub(super) async fn autofill(
                 "Cancel".into(),
             )
         };
+        let help = if cfg!(windows) && more {
+            "\n\nChoose Yes to fill this account, No for the next account or Cancel to stop."
+        } else {
+            ""
+        };
         let result = AsyncMessageDialog::new().set_parent(&view.window())
             .set_title(format!("Fill login on {origin}?"))
-            .set_description(format!("Account: {}\n\nThis website will receive your login. Vis will not submit the form.", login.username))
+            .set_description(format!("Account: {}\n\nThis website will receive your login. Vis will not submit the form.{help}", login.username))
             .set_buttons(buttons).show().await;
-        match result {
-            MessageDialogResult::Custom(text) if text == "Fill login" => {
+        match prompt_choice(&result, more, STANDARD_RESPONSES) {
+            Choice::Fill => {
                 claim(panel, Mode::Login)?;
-                // Keep the tab private even if WebKit times out after filling.
+                // Keep the tab private even if the native callback times out after filling.
+                #[cfg(target_os = "macos")]
                 let error = fill(view, profile, url, origin, login).await.err();
+                #[cfg(not(target_os = "macos"))]
+                let error = super::fill::fill(view, panel, profile, url, origin, login)
+                    .await
+                    .err();
                 return Ok(Some(super::Update::Protected { error }));
             }
-            MessageDialogResult::Custom(text) if text == "Next account" => continue,
-            _ => break,
+            Choice::Next => continue,
+            Choice::Cancel => break,
         }
     }
     Ok(None)
 }
 
+#[cfg(target_os = "macos")]
 fn current(view: &WKWebView, profile: ProfileId, url: &Url) -> bool {
     if !objc2::available!(macos = 14.0) {
         return false;
@@ -172,6 +241,7 @@ fn current(view: &WKWebView, profile: ProfileId, url: &Url) -> bool {
     }
 }
 
+#[cfg(target_os = "macos")]
 async fn fill(
     view: &Webview,
     profile: ProfileId,
@@ -233,6 +303,25 @@ async fn fill(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn windows_and_gtk_prompts_require_the_expected_positive_button() {
+        use MessageDialogResult::{Cancel, Custom, No, Ok, Yes};
+        assert!(matches!(prompt_choice(&Ok, false, true), Choice::Fill));
+        assert!(matches!(prompt_choice(&Yes, true, true), Choice::Fill));
+        assert!(matches!(prompt_choice(&No, true, true), Choice::Next));
+        assert!(matches!(prompt_choice(&Ok, false, false), Choice::Cancel));
+        for (result, more) in [
+            (Cancel, true),
+            (Cancel, false),
+            (Custom("Cancel".into()), true),
+            (Ok, true),
+            (Yes, false),
+            (No, false),
+        ] {
+            assert!(matches!(prompt_choice(&result, more, true), Choice::Cancel));
+        }
+    }
+
     #[test]
     fn login_and_agent_are_exclusive_until_the_view_is_destroyed() {
         let tab = PanelId([123; 16]);

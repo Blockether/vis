@@ -3,6 +3,7 @@ import { BrowserComposer } from '../lib/browser-composer';
 import { OpenBrowserSettings } from '../lib/open-settings';
 import { viewports } from '../lib/browser-viewport';
 import type { Viewport } from './BrowserViewport';
+import type { BrowserHost } from './useProfileAction';
 import { MinusIcon, MoreIcon, PlusIcon, RefreshIcon } from './icons';
 import { Button } from './ui/button';
 import { iconSize } from './ui/classes';
@@ -36,7 +37,8 @@ type Props = {
   session: string;
   focused: boolean;
   ready: boolean;
-  autofill?: boolean;
+  host: BrowserHost;
+  autofill: boolean;
   zoom: number;
   changeZoom: (factor: number) => void;
   devices: boolean;
@@ -45,7 +47,7 @@ type Props = {
   onSelect: (id: string) => void;
 };
 
-export function BrowserOptions({ session, focused, ready, autofill, zoom, changeZoom, devices, device, choose, onSelect }: Props) {
+export function BrowserOptions({ session, focused, ready, host, autofill, zoom, changeZoom, devices, device, choose, onSelect }: Props) {
   const settings = useContext(OpenBrowserSettings);
   const composer = useContext(BrowserComposer);
   const hidden = composer?.hiddenBy === session;
@@ -77,10 +79,12 @@ export function BrowserOptions({ session, focused, ready, autofill, zoom, change
     ].map(row => ({ ...row, indicator: 'radio', checked: selected === row.id })) },
     { id: 'capture', label: 'Take a screenshot', disabled: !ready },
     { id: 'before-profile', label: '', isSeparator: true },
-    { id: 'import', label: 'Import passwords…' },
+    { id: 'import', label: 'Import from browser…' },
     { id: 'credentials', label: 'Passwords and autofill', children: [
-      ...(autofill === undefined ? [] : [{ id: 'autofill', label: 'AutoFill login…', disabled: !autofill }]),
-      { id: 'passwords', label: 'Password manager' }, { id: 'autofillSettings', label: 'Autofill settings' },
+      ...(host === 'web' ? [] : [{ id: 'autofill', label: 'AutoFill login…', disabled: !autofill }]),
+      ...(host === 'desktop' ? [] : [
+        { id: 'passwords', label: 'Password manager' }, { id: 'autofillSettings', label: 'Autofill settings' },
+      ]),
     ] },
     { id: 'downloads', label: 'Downloads' },
     { id: 'history', label: 'History' },

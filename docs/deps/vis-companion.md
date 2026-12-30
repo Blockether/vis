@@ -29,13 +29,30 @@ The markdown renderer (`apps/vis-companion/src/lib/markdown-render.ts`) uses the
 | `rehype-katex@7.0.1` | Render formulas in the cached message tree. | 4.1 KiB plugin source plus HTML helpers. |
 | `katex@0.16.47` | Typeset math offline with local fonts. | 266 KiB minified JS, 23 KiB CSS and 254 KiB WOFF2 fonts. |
 
-## Mac Browser
+## Desktop Browser
+
+Linux builds require WebKitGTK 2.40 or later for isolated AutoFill.
 
 | Rust dependency | Reason | Size cost |
 | --- | --- | --- |
 | `csv` | Read quoted Safari and Chrome exports. | 504 KiB of Rust source including `csv-core`. |
 | `security-framework` | Keep each profile key in the Mac Keychain. | 576 KiB of Rust source including the system bindings. |
 | `ring`, `zeroize`, `tempfile` | Encrypt local logins, wipe buffers and replace the file atomically. | Already in the desktop lockfile. No web bundle cost. |
+| `zip` | Read the password CSV in a Safari ZIP in memory. | 1.1 MiB of Rust source plus the deflate backend. |
+| `keyring` | Keep each profile key in Windows Credential Manager or Linux Secret Service. | 180 KiB of Rust source plus 140 KiB for Secret Service on Linux and its D-Bus backend. |
+| `gtk`, `javascriptcore-rs`, `windows-core` | Pass approved logins to a separate script world in the active page. | Already in the desktop lockfile. No web bundle cost. |
+
+### Optional Apple Credential Exchange
+
+Run `node scripts/browser-exchange.mjs` in the Companion directory on macOS 26 or later
+with Xcode 26 or later. It builds and checks both Mac architectures using synthetic data.
+
+For a signed desktop build, set `VIS_EXCHANGE_APP_PROFILE` and `VIS_EXCHANGE_PROVIDER_PROFILE`
+to Developer ID provisioning profile paths for `com.blockether.viscompanion.desktop` and
+`com.blockether.viscompanion.desktop.credentials`. Both require the AutoFill Credential Provider
+entitlement and the same team as `APPLE_SIGNING_IDENTITY`. The app receives the transfer.
+The extension advertises the capability. Without both profiles, leave both variables unset.
+The normal build supports file import.
 
 ## Bundled fonts
 

@@ -264,6 +264,13 @@ pub fn panel_proxy(
     Ok(url)
 }
 
+#[cfg(not(target_os = "macos"))]
+pub fn owns_profile(panel: PanelId, profile: ProfileId) -> bool {
+    panels()
+        .get(&panel)
+        .is_some_and(|entry| entry.profile == profile)
+}
+
 /// Updating a live policy must preserve form input, zoom and history.
 pub fn set_panel_route(panel: PanelId, options: Option<ProxyRouteOptions>) -> Result<(), String> {
     panels()

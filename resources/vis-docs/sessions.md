@@ -169,30 +169,35 @@ and screenshots in `Downloads/Vis Browser`. On the web, Print includes the visib
 To save a screenshot in a supported desktop browser, select the current Vis tab when prompted.
 To let a site download files on the web, choose **Downloads** → **Allow downloads and reload**.
 
-### Space profiles and AutoFill on Mac
+### Desktop Space profiles and AutoFill
 
-Open a second tab in the same Space to keep a site login. Vis on macOS 14 or later keeps site data
-on this Mac across restarts. Tabs share a profile when the gateway address and the set of Spaces match.
+Open a second tab in the same Space to keep a site login. On macOS 14 or later, Windows and Linux,
+Vis keeps site data on this device across restarts. Tabs share a profile when the gateway address and the set of Spaces match.
 A session in two Spaces has its own profile. A session without a Space keeps a separate profile.
 
-**Browser options** → **Clear browsing data** starts with history selected. Clearing site data closes
+**Browser options** → **Clear browsing data** starts with history selected. On Mac, clearing site data closes
 pages in the profile and signs you out. Removing imported passwords requires separate confirmation.
 On the web, manage site data and logins in the host browser.
 
-Use a Safari or Chrome password export to add logins to this profile.
+Choose **Browser options** → **Import from browser** in the Space that should receive the logins.
 
-1. Export passwords from Safari or Google Password Manager. Unzip a Safari export first.
-2. Choose **Browser options** → **Import passwords** → **Choose CSV file**. Choose the CSV up to 16 MB.
-3. Check the counts. Vis skips existing accounts, incomplete rows and sites without HTTPS.
-   Delete the unencrypted export and any archive that contains it.
+- **Transfer** appears on macOS 26 or later in builds signed for Apple Credential Exchange.
+  Choose **Receive passwords**. Within two minutes, start a transfer in a compatible password manager.
+  Choose Vis and confirm in Vis. Only password logins with a single HTTPS address qualify.
+- **Safari** accepts the ZIP exported by Safari on Mac or a passwords CSV.
+- **Chrome** accepts a CSV from **Google Password Manager** → **Settings** → **Export passwords**.
 
-Vis encrypts the imported logins locally and keeps the profile key in your Mac’s Keychain.
-Vis does not copy sign-in cookies or update passwords in Safari or Chrome.
-**Passwords and autofill** also opens the system password manager and settings.
+Exports contain readable passwords. Choose a file up to 16 MB. Check the counts and delete the export.
+Vis skips existing accounts, incomplete rows and sites without HTTPS. It leaves Safari and Chrome unchanged.
+It does not import cookies, passkeys, notes or verification codes.
+
+Vis encrypts the logins locally. The profile key stays in Mac Keychain, Windows Credential Manager
+or Linux Secret Service. On Linux, unlock your keyring first. On Mac, **Passwords and autofill**
+also opens the system password manager and settings.
 
 Turn off agent control. If you used page tools, choose **Page tools** → **New page** first.
 Open the login page and choose **Browser options** → **Passwords and autofill** → **AutoFill login**.
-Check the account and site in the Mac dialog. The scheme, host and port must match the imported site.
+Check the account and site in the system dialog. The scheme, host and port must match the imported site.
 Vis fills one visible username and password form that posts to the same site. You submit it.
 Choose **New page** before sharing the tab again. Other tabs in the same profile can use a signed-in site.
 
