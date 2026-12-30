@@ -557,6 +557,25 @@ it('drains queued microphone frames before closing a worklet recording', async (
   expect(port.close).toHaveBeenCalledOnce();
 });
 
+// The audio before the capture node connects is lost. A slow link must not add its download to that.
+it('loads the capture module while the microphone still opens', async () => {
+  fakeAudio();
+  let open = (_: unknown) => {};
+  const stream = await getUserMedia();
+  getUserMedia.mockReturnValue(new Promise((resolve) => { open = resolve; }));
+  const load = vi.fn(async () => new Response(''));
+  vi.stubGlobal('fetch', load);
+  Object.assign(AudioContext.prototype, { audioWorklet: { addModule: async () => {} } });
+  vi.stubGlobal('AudioWorkletNode', class {
+    port = { onmessage: null, postMessage: () => {}, close: () => {} };
+    disconnect() {}
+  });
+  const pending = startWavRecording({ onSegment: async () => {} });
+  await vi.waitFor(() => expect(load).toHaveBeenCalledWith(expect.stringContaining('dictation-worklet')));
+  open(stream);
+  await (await pending).cancel();
+});
+
 it('streams every microphone frame at once and never waits for a reply', async () => {
   const feed = dictationAudio();
   const sent: number[][] = [];

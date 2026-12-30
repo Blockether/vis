@@ -274,7 +274,7 @@ impl Transcriber {
             && asr::has_room_for_lead(lead, pcm)
         {
             let reading = asr::without_lead(read(&[lead, pcm].concat(), expected)?, lead, pcm);
-            if asr::covers(&reading.text, live) {
+            if asr::covers(&reading.text, live) && !asr::loses_edge(live, &reading, lexicon) {
                 return Ok(reading);
             }
         }
@@ -288,7 +288,11 @@ impl Transcriber {
                 ..recovered
             };
         }
-        Ok(reading)
+        // No reading may take back words that the speaker saw.
+        Ok(match live {
+            Some(live) => asr::keep_seen(live, reading, lexicon),
+            None => reading,
+        })
     }
 
     pub(crate) fn sweep(&self, now: Instant, idle: &ModelIdle, pressure: bool) {

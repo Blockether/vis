@@ -20,6 +20,7 @@ use vis_inference_c::{Reader, Reading};
 
 use crate::{
     AsrResult, ConfidenceMethod, TimedWord, TranscriptMode,
+    lexicon::Lexicon,
     live_language::Expected,
     live_text::{LiveText, Spares},
     lock,
@@ -95,7 +96,7 @@ struct Spoken<'a> {
 pub(crate) struct Final<'a> {
     pub(crate) mode: TranscriptMode,
     pub(crate) confidence_method: ConfidenceMethod,
-    pub(crate) lexicon: &'a crate::lexicon::Lexicon,
+    pub(crate) lexicon: &'a Lexicon,
     /// The text prefers software words over others that sound the same.
     pub(crate) software: bool,
     pub(crate) speech: &'a (dyn Fn(&[f32]) -> crate::regions::Regions + Sync),
@@ -351,13 +352,7 @@ pub(crate) fn without_lead(mut reading: AsrResult, lead: &[f32], pcm: &[f32]) ->
     let mut reading = timing::unpad(reading, lead.len(), pcm.len());
     // The final before this one ends as a sentence, so this one starts as a sentence.
     if let Some(word) = reading.words.first_mut() {
-        let mut chars = word.text.chars();
-        word.text = chars
-            .next()
-            .into_iter()
-            .flat_map(char::to_uppercase)
-            .chain(chars)
-            .collect();
+        word.text = recase(&word.text, |c| c.to_uppercase().collect());
     }
     reading.text = crate::transcript::text(&reading.words);
     let start = u64::try_from(lead.len() / MS).unwrap_or(u64::MAX);
@@ -478,6 +473,103 @@ pub(crate) fn recover_short_final(
         .collect();
     (words(&alternative.text).count() >= count.saturating_add(2) && shared.len() >= 2)
         .then_some(alternative)
+}
+
+/// How many words of `live` come before and after `text`. Two words at an edge of `text` name its place in `live`.
+/// Without them the readings differ in more than their edges, and nothing is known to be lost.
+fn lost_edges(live: &[String], text: &[String]) -> (usize, usize) {
+    let size = text.len().min(2);
+    let (Some(first), Some(last)) = (text.get(..size), text.len().checked_sub(size)) else {
+        return (0, 0);
+    };
+    if size == 0 {
+        return (0, 0);
+    }
+    let last = text.get(last..).unwrap_or_default();
+    let head = live.windows(size).position(|run| run == first);
+    let tail = live.windows(size).rev().position(|run| run == last);
+    // The model writes a repeated word once.
+    let head = head.filter(|&head| live.get(head.wrapping_sub(1)) != text.first());
+    let tail = tail.filter(|&tail| live.get(live.len().saturating_sub(tail)) != text.last());
+    (head.unwrap_or(0), tail.unwrap_or(0))
+}
+
+/// The key of each word, as `lost_edges` compares them.
+fn word_keys(line: &[TimedWord]) -> Vec<String> {
+    let key = |word: &TimedWord| words(&word.text).collect::<String>().to_lowercase();
+    line.iter().map(key).collect()
+}
+
+/// `live` with the spelling of a final, and without its fillers.
+fn seen_words(live: &str, text: &str, lexicon: &Lexicon) -> Vec<TimedWord> {
+    let line = live
+        .split_whitespace()
+        .filter(|word| words(word).next().is_some())
+        .map(|word| TimedWord {
+            text: word.to_owned(),
+            start_seconds: 0.,
+            end_seconds: 0.,
+            confidence: None,
+        })
+        .collect();
+    let language = crate::live_language::detect(text);
+    AsrResult::from_windows([line], TranscriptMode::Clean, language.as_deref(), lexicon).words
+}
+
+/// The speaker saw words before or after all words of `text`.
+pub(crate) fn loses_edge(live: &str, reading: &AsrResult, lexicon: &Lexicon) -> bool {
+    let live = word_keys(&seen_words(live, &reading.text, lexicon));
+    lost_edges(&live, &word_keys(&reading.words)) != (0, 0)
+}
+
+/// Puts back the first and last words that the speaker saw and `reading` dropped.
+pub(crate) fn keep_seen(live: &str, mut reading: AsrResult, lexicon: &Lexicon) -> AsrResult {
+    let mut head = seen_words(live, &reading.text, lexicon);
+    let (before, after) = lost_edges(&word_keys(&head), &word_keys(&reading.words));
+    if (before, after) == (0, 0) {
+        return reading;
+    }
+    let mut tail = head.split_off(head.len().saturating_sub(after));
+    let next = head.get(before).map(|word| word.text.clone());
+    head.truncate(before);
+    let is_lower = |word: &str| word.chars().next().is_some_and(char::is_lowercase);
+    if before > 0
+        && let Some(first) = reading.words.first_mut()
+    {
+        for word in &mut head {
+            word.start_seconds = first.start_seconds;
+            word.end_seconds = first.start_seconds;
+        }
+        // It no longer starts the sentence.
+        if next.as_deref().is_some_and(is_lower) {
+            first.text = recase(&first.text, |c| c.to_lowercase().collect());
+        }
+    }
+    if let (Some(last), Some(end)) = (reading.words.last_mut(), tail.last_mut()) {
+        // The end of the sentence moves to the new last word.
+        let kept = last.text.trim_end_matches(['.', '!', '?', '…']).len();
+        end.text.push_str(&last.text.split_off(kept));
+        let at = last.end_seconds;
+        for word in &mut tail {
+            word.start_seconds = at;
+            word.end_seconds = at;
+        }
+    }
+    head.append(&mut reading.words);
+    head.append(&mut tail);
+    if let Some(first) = head.first_mut().filter(|_| before > 0) {
+        first.text = recase(&first.text, |c| c.to_uppercase().collect());
+    }
+    reading.text = crate::transcript::text(&head);
+    reading.words = head;
+    reading
+}
+
+/// `word` with another first letter.
+fn recase(word: &str, change: impl Fn(char) -> String) -> String {
+    let mut chars = word.chars();
+    let first = chars.next().map(change).unwrap_or_default();
+    first + chars.as_str()
 }
 
 fn numbers(words: &[String]) -> impl Iterator<Item = &String> {
@@ -1494,6 +1586,36 @@ mod tests {
         );
         assert!(retry("W tym raście, więc to nie jest tak, że to zwiększy.").is_none());
         assert!(retry(text).is_none());
+    }
+
+    // User report: the first two words, or the last one, were on screen and the final dropped them.
+    #[test]
+    fn a_final_keeps_the_edges_that_the_speaker_saw() {
+        let lexicon = crate::lexicon::Lexicon::default();
+        let keep = |live: &str, text: &str| keep_seen(live, reading(text), &lexicon).text;
+        for (live, text, whole) in [
+            (
+                "Mam problem z wisem mam problem",
+                "Z wisem? Mam problem.",
+                "Mam problem z wisem? Mam problem.",
+            ),
+            (
+                "to jest cały tekst teraz",
+                "To jest cały tekst.",
+                "To jest cały tekst teraz.",
+            ),
+            ("Mam problem", "Problem.", "Mam problem."),
+            // Joined words, corrected words, numbers and repeats are not lost words.
+            ("Zrób co mi t", "Zrób commit.", "Zrób commit."),
+            ("Dobra sobić to", "Dobra, zrobić to.", "Dobra, zrobić to."),
+            ("Mam dwadzieścia pięć", "Mam 25.", "Mam 25."),
+            ("To to jest tekst", "To jest tekst.", "To jest tekst."),
+            ("Yyy to jest tekst", "To jest tekst.", "To jest tekst."),
+            ("", "Tekst.", "Tekst."),
+            ("Tekst", "", ""),
+        ] {
+            assert_eq!(keep(live, text), whole, "{live}");
+        }
     }
 
     #[test]

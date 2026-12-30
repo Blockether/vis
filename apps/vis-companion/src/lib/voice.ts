@@ -570,6 +570,15 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
     if (heldAndroidRoute) await releaseAndroidBluetoothMicrophone();
   };
 
+  // Audio is lost until the capture node connects. Download its module while the microphone opens:
+  // `addModule` then takes it from the cache.
+  const captureModule = import.meta.env.MODE !== 'export' && options.onSegment && typeof AudioWorkletNode !== 'undefined'
+    ? import('./dictation-worklet?worker&url').then(({ default: url }) => {
+        void fetch(url).then((module) => module.arrayBuffer()).catch(() => undefined);
+        return url;
+      }).catch(() => undefined)
+    : undefined;
+
   let stream: MediaStream;
   try {
     stream = await navigator.mediaDevices
@@ -597,10 +606,10 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   const source = context.createMediaStreamSource(stream);
   const frameSize = 4096;
   let capture: AudioWorkletNode | undefined;
-  if (import.meta.env.MODE !== 'export' && options.onSegment && context.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+  const captureUrl = context.audioWorklet && await captureModule;
+  if (captureUrl) {
     try {
-      const { default: url } = await import('./dictation-worklet?worker&url');
-      await context.audioWorklet.addModule(url);
+      await context.audioWorklet.addModule(captureUrl);
       capture = new AudioWorkletNode(context, 'vis-dictation', {
         numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit',
       });
