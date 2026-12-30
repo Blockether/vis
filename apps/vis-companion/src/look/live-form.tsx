@@ -1,6 +1,7 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { useEffect } from 'react';
-import { LivePanel, ResizablePanel } from '../components/LivePanel';
+import { LivePanel } from '../components/LivePanel';
+import { ResizablePanel } from '../components/ConversationPanel';
 import { liveViewFromWire } from '../lib/live-view';
 import type { ViewOutcome } from '../lib/wire.generated';
 import { fakeClient } from './fake-client';

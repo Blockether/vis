@@ -335,6 +335,29 @@ it.each(['unchanged', 'text', 'audience', 'session', 'revision'] as const)(
   },
 );
 
+it('keeps the private draft across panel tabs and removes it when access ends', async () => {
+  let granted = true;
+  gateway(({ params }) => params.action === 'sessions' ? { sessions: granted ? [{ ...planner, send: false,
+    permissions: [{ human: sharingPeople[1].id, right: 'direct', state: 'granted' }] }] : [] } : sharingPage(), true);
+  render(<SpaceConversation space={scope} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  fireEvent.click(await screen.findByRole('button', { name: `Open private session ${planner.title}` }));
+  const field = () => screen.getByRole('textbox', { name: 'Private message' });
+  fireEvent.change(field(), { target: { value: 'Keep until revoked' } });
+  const tab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
+  tab('People');
+  expect(screen.queryByRole('textbox', { name: 'Private message' })).toBeNull();
+  tab('Sessions');
+  await screen.findByRole('button', { name: `Leave Direct for ${planner.title}` });
+  expect(field()).toHaveValue('Keep until revoked');
+  tab('People');
+  granted = false;
+  tab('Sessions');
+  await screen.findByText('No sessions available to share here.');
+  expect(screen.queryByDisplayValue('Keep until revoked')).toBeNull();
+});
+
 it('keeps Direct, Read, Interrupt and Approve independent of room Send', async () => {
   let accepted = false;
   let completed = false;
@@ -1265,6 +1288,47 @@ it.each([false, true])('tracks an identical paste over a recipient as a separate
   await act(async () => {});
   expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)
     .toMatchObject({ mentions: redo ? [] : [people[0].id] });
+});
+
+it('mentions a current room participant from People without sending or opening a session', async () => {
+  const server = gateway(({ params }) => params.action === 'list' ? { spaces: [scope] }
+    : params.action === 'write' ? { id: 1 } : chatPage([]));
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: 'Notes' } });
+  click('People');
+  const panel = screen.getByRole('complementary', { name: 'Space sidebar' });
+  expect(within(panel).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['People', 'Sessions']);
+  expect(within(panel).getByRole('tab', { name: 'People' })).toHaveFocus();
+  expect(within(panel).queryByRole('button', { name: `Mention ${people[1].name}` })).toBeNull();
+  click(`Mention ${people[0].name}`);
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue(`Notes @${people[0].name} `);
+  expect(panel).not.toBeInTheDocument();
+  expect(server.to('identityChat').some(call => ['write', 'sessions'].includes(call.params.action))).toBe(false);
+  click('Send message');
+  await act(async () => {});
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)
+    .toMatchObject({ mentions: [people[0].id] });
+});
+
+it('keeps People read-only, restores focus on Escape and clears the roster on refusal', async () => {
+  let denied = false;
+  gateway(() => denied ? reply(403, {}) : chatPage([]));
+  render(<SpaceConversation space={reader} />);
+  await screen.findByText('No messages in this chat.');
+  click('People');
+  const panel = screen.getByRole('complementary', { name: 'Space sidebar' });
+  expect(within(panel).getByText(people[0].name)).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Transcript' }).closest('[data-conversation]')).toHaveAttribute('inert');
+  expect(within(panel).queryByRole('button', { name: /^Mention/ })).toBeNull();
+  fireEvent.keyDown(within(panel).getByRole('tab', { name: 'People' }), { key: 'Escape' });
+  expect(button('People')).toHaveFocus();
+  click('People');
+  denied = true;
+  fireEvent(window, new Event('online'));
+  await screen.findByText('Could not load this chat.');
+  expect(screen.queryByText(people[0].name)).toBeNull();
+  expect(button('People')).toBeDisabled();
 });
 
 // Production transcript and signed transport. Please keep these regression tests.

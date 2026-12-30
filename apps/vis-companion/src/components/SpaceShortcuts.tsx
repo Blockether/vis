@@ -1,10 +1,9 @@
-import { ConversationHeader } from './ConversationLayout';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { ConversationSidebar, ConversationTabs, ResizablePanel } from './ConversationPanel';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { changeSessionSharing, permissionRight, type SharedSession, type SessionShareAction, type SpaceAudience } from '../lib/identity-chat';
 import type { SpacePermission, SpaceRight } from '../lib/wire.generated';
-import { DropdownChevronIcon } from './icons';
 import { PrivateSpaceSession } from './PrivateSpaceSession';
-import { Button } from './ui/button';
+import { Button, CloseButton } from './ui/button';
 import { Select } from './ui/select';
 
 const rightLabels: Record<SpaceRight, string> = {
@@ -41,35 +40,48 @@ function PersonRights({ person, title, pending, permissions, initialRight = 'sen
 type Row = { id: string; title?: string | null };
 export type Shortcuts = { load: (signal: AbortSignal) => Promise<Row[]>; open: (id: string) => void };
 
-export function SpaceShortcuts({ generation, title, refresh, source, space, members, paused, sessions, failed, catalogEpoch, onOpen, onChange, onRefusal }: {
-  generation: number;
-  title: ReactNode;
-  refresh: ReactNode;
+type SpaceTab = 'people' | 'sessions';
+
+export function SpaceShortcuts({ docked, tab, onTab, onClose, mention, source, space, members, paused, sessions, failed, catalogEpoch, onChange, onRefusal }: {
+  docked: boolean;
+  tab: SpaceTab;
+  onTab: (tab: SpaceTab) => void;
+  onClose: () => void;
+  mention?: (id: string) => boolean;
   source?: Shortcuts;
   space: string;
-  members?: SpaceAudience;
+  members: SpaceAudience;
   paused: boolean;
   sessions?: SharedSession[];
   failed: boolean;
   catalogEpoch: number;
-  onOpen: () => void;
   onChange: (signal: AbortSignal) => () => void;
   onRefusal: () => void;
 }) {
-  const [openedAt, setOpenedAt] = useState<number>();
-  const open = openedAt === generation;
-  return <>
-    <ConversationHeader title={title} actions={<>
-      <Button variant="outline" aria-expanded={open && Boolean(members) && !paused} disabled={!members || paused} onClick={() => {
-        if (!open) onOpen();
-        setOpenedAt(open ? undefined : generation);
-      }}>
-        <span className="flex items-center gap-(--layout-xs)">Sessions<DropdownChevronIcon className={open ? 'size-(--vis-icon-mark)! rotate-180' : 'size-(--vis-icon-mark)!'} /></span>
-      </Button>
-      {refresh}
-    </>} />
-    {open && members && <SessionSharing key={JSON.stringify([space, members.audience, catalogEpoch])} {...{ source, space, members, paused, sessions, failed, onChange, onRefusal }} />}
-  </>;
+  const [visited, setVisited] = useState(false);
+  if (tab === 'sessions' && !visited) setVisited(true);
+  const tabs = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!paused) tabs.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+  }, [paused, tab, docked]);
+  return <ResizablePanel hidden={paused} docked={docked} panelKey="space" resizeLabel="Resize Space sidebar">
+    <ConversationSidebar label="Space sidebar" overlay={!docked} onEscape={onClose}>
+      <ConversationTabs ref={tabs} label="Space sidebar" selected={tab}
+        choices={[{ id: 'people', label: 'People' }, { id: 'sessions', label: 'Sessions' }]}
+        onSelect={id => { if (id === 'people' || id === 'sessions') onTab(id); }}
+        actions={<CloseButton aria-label="Close right sidebar" onClick={onClose} />}>
+        {tab === 'people' && !paused && <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          {members.people.map(person => <li key={person.id} className="flex items-center gap-(--layout-sm) border-b border-edge px-(--layout-md) py-(--layout-sm)">
+            <span className="min-w-0 flex-1 wrap-anywhere"><bdi>{person.name}</bdi>{person.mine && ' · You'}</span>
+            {!person.mine && mention && <Button variant="ghost" aria-label={`Mention ${person.name}`}
+              onClick={() => mention(person.id)}>Mention</Button>}
+          </li>)}
+        </ul>}
+        {visited && <SessionSharing key={JSON.stringify([space, members.audience, catalogEpoch])}
+          paused={paused || tab !== 'sessions'} {...{ source, space, members, sessions, failed, onChange, onRefusal }} />}
+      </ConversationTabs>
+    </ConversationSidebar>
+  </ResizablePanel>;
 }
 
 type PrivateAccess = { session: string; revision: string; owner: string; viewer: string; direct: boolean; read: boolean; interrupt: boolean };
@@ -153,7 +165,7 @@ function SessionSharing({ source, space, members, paused, sessions, failed, onCh
   // Keep the selected panel's state during a failed check, but no catalog row or
   // private content. An authoritative roster or a refusal still drops access.
   const listed = sessions ?? (selection ? [selection] : []);
-  return <section hidden={paused} aria-label="Session sharing" className="max-h-[45dvh] w-full overflow-y-auto overscroll-contain border-t border-edge pt-(--layout-sm) [&_button[data-shaped]:focus-visible]:ring-inset">
+  return <section hidden={paused} aria-label="Session sharing" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-(--layout-md) pt-(--layout-sm) [&_button[data-shaped]:focus-visible]:ring-inset">
     <h4 className="type-navigation-section">Share in this Space</h4>
     <p className="type-label-compact text-dialog-hint">Attach an existing session, then invite people to each right separately. Send allows room mentions. Direct allows private messages. Read shows session questions, final answers, and turn status, without tools or files. Interrupt can stop a running turn you can see. Approve actions are not available here yet.</p>
     {unconfirmed && <p role="alert">Could not confirm the change. Check the current access before trying again.</p>}
@@ -182,7 +194,7 @@ function SessionSharing({ source, space, members, paused, sessions, failed, onCh
               select(privateOpen ? undefined : access);
             }}>{privateOpen ? 'Close private session' : 'Open private session'}</Button>}
         </div>
-        {access && privateOpen && panel(access, title, pending)}
+        {access && privateOpen && panel(access, title, pending || paused)}
         {!item.mine && <ul aria-label={`Rights for ${title}`} className="pb-(--layout-sm)">
           {own.map(entry => {
             const right = permissionRight(entry);

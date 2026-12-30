@@ -2,17 +2,18 @@ import type { ReactNode, Ref } from 'react';
 import { sessionBarClass } from './session-bar';
 
 // Keep overlays inside their conversation, never over the dock next to it.
-export function ConversationLayout({ header, transcript, composer, panel, surfaceRef, label }: {
+export function ConversationLayout({ header, transcript, composer, panel, covered, surfaceRef, label }: {
   header: ReactNode;
   transcript: ReactNode;
   composer?: ReactNode;
   panel?: ReactNode;
+  covered?: boolean;
   surfaceRef?: Ref<HTMLElement>;
   label?: string;
 }) {
   return (
     <div className="relative flex h-full min-h-0 min-w-0 w-full">
-      <section ref={surfaceRef} aria-label={label} data-conversation data-hover-note-bounds
+      <section inert={covered} ref={surfaceRef} aria-label={label} data-conversation data-hover-note-bounds
         data-session-surface={surfaceRef ? true : undefined}
         className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-ink ${surfaceRef ? 'overflow-hidden' : 'overflow-y-auto wrap-anywhere'}`}>
         {header}

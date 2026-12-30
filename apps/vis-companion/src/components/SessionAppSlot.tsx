@@ -7,7 +7,7 @@ import type { GatewayClient } from '../lib/gateway';
 import type { SessionAppSlot as Slot } from '../lib/app-surfaces';
 import type { LiveView } from '../lib/live-view';
 import { AppSurface } from './AppAttachment';
-import { ResizablePanel } from './LivePanel';
+import { ResizablePanel } from './ConversationPanel';
 
 export function SessionAppSlot({
   client,

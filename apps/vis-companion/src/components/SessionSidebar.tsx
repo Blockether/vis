@@ -7,7 +7,6 @@ import { WorkspaceDivider } from './WorkspaceDivider';
 import { BrowserContext } from '../lib/browser-control';
 import { browserScope } from '../lib/browser-profile';
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { EDGE_EASING, EDGE_PARALLAX, EDGE_SETTLE_MS } from '../lib/edge-back';
 import type { GatewayClient } from '../lib/gateway';
 import { cn } from '../lib/utils';
 import { MoreIcon, PlusIcon, SidebarTabIcon } from './icons';
@@ -16,8 +15,7 @@ import { FileFinder } from './FileFinder';
 import { PanelLoading } from './PanelLoading';
 import { Button, CloseButton } from './ui/button';
 import { CloseAction } from './ui/closable';
-import { sessionBarClass, workspaceTabClass } from './session-bar';
-import { Tabs } from './ui/tabs';
+import { ConversationSidebar, ConversationTabs } from './ConversationPanel';
 
 type Props = {
   under?: RefObject<HTMLElement | null>;
@@ -36,19 +34,6 @@ type Props = {
 };
 
 export function SessionSidebar({ under, client, sid, spaceIds, selected, onSelect, onOpen, onClose, files, fileGroup, review, processes, live }: Props) {
-  const pane = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    if (!under || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    const timing = { duration: EDGE_SETTLE_MS, easing: EDGE_EASING };
-    const slide = pane.current?.animate?.([{ transform: 'translateX(100%)' }, { transform: 'none' }], timing);
-    const retreat = under.current?.animate?.([
-      { transform: 'none' }, { transform: `translateX(-${EDGE_PARALLAX * 100}%)` },
-    ], timing);
-    return () => {
-      slide?.cancel();
-      retreat?.cancel();
-    };
-  }, [under]);
   const scope = browserScope(client.base, sid, spaceIds);
   const storage = JSON.stringify(['workspace', scope ?? ['loading', client.base], sid]);
   const kinds: Kind[] = ['files'];
@@ -57,16 +42,13 @@ export function SessionSidebar({ under, client, sid, spaceIds, selected, onSelec
   if (processes) kinds.push('processes');
   if (live) kinds.push('live');
   return (
-    <aside ref={pane} aria-label="Session sidebar" className={cn(
-      'session-sidebar flex h-full min-h-0 min-w-0 flex-col bg-panel text-fg',
-      under ? 'absolute inset-0 z-30' : 'relative',
-    )}>
+    <ConversationSidebar label="Session sidebar" under={under}>
       <Workspace key={storage} {...{ fileGroup, storage, kinds, scope, selected, onSelect, onClose, sid }}
         panels={{ processes, review, live, files: <>
           <FileFinder key={sid} client={client} sid={sid} onOpen={onOpen} hasFiles={!!files} />
           {files && <div className="min-h-0 flex-1">{files}</div>}
         </> }} />
-    </aside>
+    </ConversationSidebar>
   );
 }
 
@@ -237,11 +219,8 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
             split('right');
           }
         }}>
-        <Tabs label="Session sidebar" choices={choices} selected={current.id} onSelect={id => activate(tree, id)}
-          className="flex min-h-0 flex-1 flex-col space-y-0"
-          bar={{ compact: true, className: cn(sessionBarClass(), 'sidebar-header @container relative border-b-0 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:border-b after:border-edge'),
-            tabClassName: cn(workspaceTabClass, 'cursor-grab active:cursor-grabbing'),
-            actions: <div className="flex shrink-0 items-center gap-(--layout-icon-gap) pl-(--layout-compact) edge-end">
+        <ConversationTabs label="Session sidebar" choices={choices} selected={current.id} onSelect={id => activate(tree, id)}
+          draggable actions={<>
               <Button nativeClick size="icon" variant="ghost" aria-label="New browser" title="New browser"
                 onKeyDown={event => {
                   if (event.repeat && event.key === 'Enter') event.preventDefault();
@@ -270,11 +249,10 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
               }} />
               {((zoom && active) || (!zoom && box.y === 0 && box.x + box.w >= 99.999)) &&
                 <CloseButton aria-label="Close right sidebar" onClick={onClose} />}
-            </div> }}
-          panelClassName="flex min-h-0 flex-1 flex-col">
+          </>}>
           {current.kind === 'files' && current.id !== 'files' && fileGroup ? fileGroup(current.id)
             : current.kind !== 'browser' && panels[current.kind]}
-        </Tabs>
+        </ConversationTabs>
         {moving && preview?.group.id === group.id && <div className="pointer-events-none absolute inset-x-0 bottom-0 top-(--vis-header-height) z-20">
           <div className={cn('pointer-events-none absolute inset-0 bg-accent/20',
             preview.edge === 'left' && 'right-1/2', preview.edge === 'right' && 'left-1/2',

@@ -1,11 +1,12 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, type Ref, useImperativeHandle, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useMediaMatch } from '../lib/fit-rows';
 import { linkSignals } from '../lib/gateway';
 import {
   openSharedFile, permissionRight, SpaceChatRefused, SpaceChatUnavailable, spaceHistory, spaceSessions, withdrawSharedFile, writeSpaceMessage,
   type SharedFile, type SharedSession, type SharedSpace, type SpaceAudience, type SpaceMessage, type SpaceWrite,
 } from '../lib/identity-chat';
 import { randomUuid } from '../lib/uuid';
-import { RefreshIcon } from './icons';
+import { AppIcon, RefreshIcon } from './icons';
 import { AttachmentFileActions } from './AttachmentFileActions';
 import { SpaceShortcuts, type Shortcuts } from './SpaceShortcuts';
 import { Button } from './ui/button';
@@ -13,7 +14,7 @@ import { SharedTranscriptMessage } from './ChatContent';
 import { ConversationTranscript } from './ConversationTranscript';
 import { useListTranscript } from './use-list-transcript';
 import { audienceClass } from './space-composer';
-import { ConversationLayout } from './ConversationLayout';
+import { ConversationHeader, ConversationLayout } from './ConversationLayout';
 import { ComposerSendButton, ConversationComposerActions, ConversationComposerBody, ConversationComposerFrame } from './ConversationComposer';
 import { spaceTurnStatusLabel } from './space-turn-status';
 import { ComposerEditor } from './ComposerEditor';
@@ -234,24 +235,38 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
     setRevision(value => value + 1);
   }
 
+  const [sidebar, setSidebar] = useState<{ generation: number; tab: 'people' | 'sessions' }>();
+  const tab = sidebar?.generation === generation ? sidebar.tab : undefined;
+  const docked = useMediaMatch('(min-width: 48rem)');
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const restoreOpener = useRef(false);
+  useLayoutEffect(() => {
+    if (!tab && restoreOpener.current) opener.current?.focus();
+    restoreOpener.current = false;
+  }, [tab]);
+  function selectTab(next: 'people' | 'sessions') {
+    if (next === 'sessions' && next !== tab) {
+      setWantSessions(true);
+      setSessionCheck(value => value + 1);
+    }
+    setSidebar({ generation, tab: next });
+  }
+  function toggle(next: 'people' | 'sessions', button: HTMLButtonElement) {
+    opener.current = button;
+    if (tab === next) setSidebar(undefined);
+    else selectTab(next);
+  }
   const header = (
-    <SpaceShortcuts generation={generation}
+    <ConversationHeader
       title={<h3 ref={heading} tabIndex={-1} className="type-navigation-title min-w-0 flex-1 truncate" title={space.name}><bdi>{checking ? 'Chat' : space.name}</bdi></h3>}
-      refresh={<Button variant="ghost" size="icon" className="min-w-(--vis-touch-target) mouse:min-w-0" aria-label="Refresh chat" title="Refresh chat" disabled={!checking && loading}
-        onClick={checking ? retryAccess : () => requestHistory()}><RefreshIcon isBusy={!checking && loading} /></Button>}
-      source={shortcuts} space={space.id} members={checking ? undefined : history} paused={stale} catalogEpoch={catalogEpoch}
-      sessions={currentSessions?.rows} failed={Boolean(currentSessions && !currentSessions.rows)} onRefusal={deny}
-      onOpen={() => { setWantSessions(true); setSessionCheck(value => value + 1); }}
-      onChange={signal => {
-        // A lost response does not imply the server kept the previous permissions.
-        setChangingCatalog(catalogScope);
-        setSessionCheck(value => value + 1);
-        return () => {
-          if (pinnedCatalog.current !== catalogScope) return;
-          setChangingCatalog(undefined);
-          if (!signal.aborted && !read.current) void reload();
-        };
-      }} />
+      actions={<>
+        <Button size="icon" variant="ghost" aria-label="People" title="People" disabled={!members}
+          aria-expanded={!!members && tab === 'people'} onClick={event => toggle('people', event.currentTarget)}><AppIcon name="users" /></Button>
+        <Button variant="outline" disabled={!members} aria-expanded={!!members && tab === 'sessions'}
+          onClick={event => toggle('sessions', event.currentTarget)}>Sessions</Button>
+      <Button variant="ghost" size="icon" className="min-w-(--vis-touch-target) mouse:min-w-0" aria-label="Refresh chat" title="Refresh chat" disabled={!checking && loading}
+        onClick={checking ? retryAccess : () => requestHistory()}><RefreshIcon isBusy={!checking && loading} /></Button>
+      </>} />
   );
   const transcript = <>
     {unconfirmed && <div role="alert">
@@ -270,7 +285,35 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
         <MessageRow onRefusal={deny} stale={stale} key={message.id} space={space.id} message={message} onWithdraw={withdraw} />)}
     </ConversationTranscript>
   </>;
-  const composer = space.publish && <MessageComposer key={space.id} space={space.id} members={members}
+  const insert = useRef<((id: string) => boolean) | null>(null);
+  function layout(composer: ReactNode, canMention = false) {
+    const panel = tab && !checking && history && (
+      <SpaceShortcuts docked={docked} tab={tab} onTab={selectTab} onClose={() => {
+        setSidebar(undefined);
+        restoreOpener.current = true;
+      }} mention={canMention ? id => {
+        if (!insert.current?.(id)) return false;
+        setSidebar(undefined);
+        return true;
+      } : undefined}
+        source={shortcuts} space={space.id} members={history} paused={stale} catalogEpoch={catalogEpoch}
+        sessions={currentSessions?.rows} failed={Boolean(currentSessions && !currentSessions.rows)} onRefusal={deny}
+        onChange={signal => {
+          // A lost response does not imply the server kept the previous permissions.
+          setChangingCatalog(catalogScope);
+          setSessionCheck(value => value + 1);
+          return () => {
+            if (pinnedCatalog.current !== catalogScope) return;
+            setChangingCatalog(undefined);
+            if (!signal.aborted && !read.current) void reload();
+          };
+        }} />
+    );
+    return <ConversationLayout label={checking ? 'Chat' : `Chat in ${space.name}`}
+      header={header} covered={Boolean(panel && !stale && !docked)} panel={panel} transcript={transcript} composer={composer} />;
+  }
+  if (!space.publish) return layout(null);
+  return <MessageComposer insert={insert} layout={layout} key={space.id} space={space.id} members={members}
       sessions={currentSessions?.rows} sessionUnavailable={Boolean(currentSessions && !currentSessions.rows)}
       onMention={() => setWantSessions(true)}
       loading={loading} onRefusal={deny} refresh={id => {
@@ -279,8 +322,6 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
         target.current = id;
         setRevision(value => value + 1);
       }} />;
-  return <ConversationLayout label={checking ? 'Chat' : `Chat in ${space.name}`}
-    header={header} transcript={transcript} composer={composer} />;
 }
 
 type PersonChoice = SpaceAudience['people'][number];
@@ -326,7 +367,9 @@ function hasMention(text: string, name: string) {
   return false;
 }
 
-function MessageComposer({ space, members, sessions, sessionUnavailable, onMention, loading, refresh, onRefusal }: {
+function MessageComposer({ insert, layout, space, members, sessions, sessionUnavailable, onMention, loading, refresh, onRefusal }: {
+  insert: Ref<(id: string) => boolean>;
+  layout: (composer: ReactNode, canMention?: boolean) => ReactNode;
   sessions?: SharedSession[];
   sessionUnavailable: boolean;
   onMention: () => void;
@@ -412,11 +455,30 @@ function MessageComposer({ space, members, sessions, sessionUnavailable, onMenti
     if (picked) next.push(picked);
     setSelected(restored ?? next);
     setDraft(text);
-    if (text.includes('@')) onMention();
+    if (!picked && text.includes('@')) onMention();
     setReviewed(held => held ?? audience);
     setCaret(position);
     setActiveIndex(0);
   }
+
+  const allowMention = Boolean(members && !changed && !refused && !pending && !sending && !loading && count < MESSAGE_LIMIT && mentions.length < MENTION_LIMIT);
+  const focusDraft = useRef(false);
+  useLayoutEffect(() => {
+    if (focusDraft.current) editor.current?.focus();
+    focusDraft.current = false;
+  });
+  useImperativeHandle(insert, () => (id: string) => {
+    const person = others.find(candidate => candidate.id === id);
+    if (!allowMention || !person || !editor.current) return false;
+    const prefix = draft && !/\s$/u.test(draft) ? `${draft} ` : draft;
+    const text = `${prefix}@${person.name} `;
+    if ([...text].length > MESSAGE_LIMIT) return false;
+    editDraft(text, text.length, undefined, { ...person, at: prefix.length });
+    setCaret(undefined);
+    editor.current.complete(text, text.length);
+    focusDraft.current = true;
+    return true;
+  });
 
   function choose(person: Choice) {
     if (query === undefined || caret === undefined) return;
@@ -502,7 +564,7 @@ function MessageComposer({ space, members, sessions, sessionUnavailable, onMenti
     setSending(false);
   }
 
-  if (!members && !draft && !pending) return null;
+  if (!members && !draft && !pending) return layout(null);
   const editorField = (
     <div className="relative min-w-0">
       {!!suggestions.length && <div id={pickerId} role="listbox" aria-label="Mention a person or session"
@@ -544,7 +606,7 @@ function MessageComposer({ space, members, sessions, sessionUnavailable, onMenti
       <ComposerSendButton type="submit" disabled={!canSend} label={label} title={label} />
     </ConversationComposerActions>
   );
-  return <form className="min-w-0 shrink-0 wrap-anywhere" onSubmit={event => { event.preventDefault(); void send(); }}>
+  return layout(<form className="min-w-0 shrink-0 wrap-anywhere" onSubmit={event => { event.preventDefault(); void send(); }}>
     <ConversationComposerFrame>
       <ConversationComposerBody editor={editorField} actions={actions}>
         {unselectedSession && !suggestions.length && <p className={audienceClass} role="status">Choose a session from the @ menu or remove the session address.</p>}
@@ -572,7 +634,7 @@ function MessageComposer({ space, members, sessions, sessionUnavailable, onMenti
           }}>Use this audience</Button>}
       </ConversationComposerBody>
     </ConversationComposerFrame>
-  </form>;
+  </form>, allowMention);
 }
 
 function MessageRow({ space, message, onWithdraw, stale, onRefusal }: {
