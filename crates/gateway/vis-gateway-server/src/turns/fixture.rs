@@ -138,7 +138,7 @@ async fn await_task(
                 vis_gateway_core::agents::GuestTask::Await,
             )
             .await?;
-            if outcome.state != vis_gateway_core::agents::GuestState::Running {
+            if outcome.state != vis_contract::services::OutcomeState::Running {
                 return Ok(serde_json::json!(outcome));
             }
             let recheck = std::time::Duration::from_secs(1);

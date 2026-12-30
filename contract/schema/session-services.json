@@ -13,35 +13,54 @@
       },
       "required": ["id", "token"]
     },
+    "task_value": {
+      "description": "What a Council task gives: the record of a subagent, or the news of a watch.",
+      "anyOf": [
+        {"$ref": "agents.json#/$defs/record"},
+        {"$ref": "gateway.json#/$defs/council_readiness"}
+      ]
+    },
     "task_outcome": {
+      "description": "The state of a Council task for the session that owns it.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "state": {"enum": ["running", "done", "failed", "cancelled", "detached", "missing"]},
-        "value": {"$ref": "runtime-protocol.json#/$defs/json_value"},
-        "snapshot": {"$ref": "runtime-protocol.json#/$defs/json_value"},
-        "error": {"$ref": "runtime-protocol.json#/$defs/json_value"},
-        "error_data": {"$ref": "runtime-protocol.json#/$defs/json_value"},
-        "message": {"type": "string", "minLength": 0, "maxLength": 4096},
-        "cancelling": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807}
+        "state": {
+          "description": "`detached` means that the leader went on without the running attempt.",
+          "enum": ["running", "done", "cancelled", "detached", "missing"]
+        },
+        "value": {
+          "description": "What the task gave at its end. A cancelled task gives none.",
+          "$ref": "#/$defs/task_value"
+        },
+        "snapshot": {
+          "description": "The value as it is now. Only the operation `snapshot` has it.",
+          "$ref": "#/$defs/task_value"
+        }
       },
       "required": ["state"]
     },
     "task_operation_request": {
+      "description": "What a session asks of one of its Council tasks.",
       "type": "object",
       "additionalProperties": false,
       "properties": {"handle": {"$ref": "#/$defs/handle"}, "operation": {"enum": ["snapshot", "cancel"]}},
       "required": ["handle", "operation"]
     },
     "task_wait_request": {
+      "description": "Wait for Council tasks. The answer comes when one of them ends, or with `all` when each of them ended.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "handles": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/handle"}},
         "timeout": {
+          "description": "Seconds. An absent or null value is the longest wait.",
           "anyOf": [{"type": "number", "minimum": 0, "maximum": 1800}, {"type": "null"}]
         },
-        "mode": {"enum": ["one", "first", "all"]}
+        "mode": {
+          "description": "`one` takes one handle. `first` and `all` take several.",
+          "enum": ["one", "first", "all"]
+        }
       },
       "required": ["handles", "mode"],
       "if": {"properties": {"mode": {"const": "one"}}},
@@ -298,6 +317,7 @@
       ]
     },
     "app_operation_request": {
+      "description": "What a session worker does with its app.",
       "oneOf": [
         {
           "type": "object",
@@ -387,7 +407,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "operation": {"enum": ["picture", "media"]},
+        "operation": {
+          "description": "The rule of `view.json` that the medium follows.",
+          "enum": ["picture", "media"]
+        },
         "request": {
           "type": "object",
           "additionalProperties": false,

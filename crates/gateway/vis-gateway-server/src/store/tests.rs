@@ -1635,8 +1635,9 @@ async fn leader_cancels_children_without_handles() {
 
 async fn cancel_child_case(by_id: bool) {
     use vis_contract::agents::{AgentCreate, AgentRole, AgentStatus};
+    use vis_contract::services::OutcomeState;
     use vis_gateway_core::{
-        agents::{GuestState, GuestTask, ParentContext, guest_task, stop_children},
+        agents::{GuestTask, ParentContext, guest_task, stop_children},
         testing::host_call,
         turns::{Call, Operation, Turns},
     };
@@ -1755,7 +1756,7 @@ async fn cancel_child_case(by_id: bool) {
         let reply = guest_task(&g, &parent, "active", watch_id, GuestTask::Await)
             .await
             .unwrap();
-        assert_eq!(reply.state, GuestState::Done);
+        assert_eq!(reply.state, OutcomeState::Done);
         assert_eq!(json!(reply)["value"]["requests"], json!([]));
         assert_eq!(*turns.0.lock(), ["queued", "waiting", "child"]);
     } else {

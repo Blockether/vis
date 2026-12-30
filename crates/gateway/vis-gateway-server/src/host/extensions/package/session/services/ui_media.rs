@@ -9,6 +9,7 @@ use vis_contract::{
     extension_host::{MediaFields, MediaType},
     foreign::{given, present},
     open::Object,
+    services::MediaRule,
     view::{MediaMediaType, Picture, PictureMediaType},
 };
 
@@ -536,11 +537,10 @@ impl Request {
 }
 
 /// The fields of the View node with this picture or medium.
-pub(in crate::host) fn fields(rule: &str, request: Request) -> Result<Fields, String> {
+pub(in crate::host) fn fields(rule: MediaRule, request: Request) -> Result<Fields, String> {
     match rule {
-        "picture" => picture(&CONTRACT.rules.picture, request),
-        "media" => media(&CONTRACT.rules.media, &request),
-        _ => Err("Give the picture or media rule.".into()),
+        MediaRule::Picture => picture(&CONTRACT.rules.picture, request),
+        MediaRule::Media => media(&CONTRACT.rules.media, &request),
     }
 }
 
@@ -565,7 +565,7 @@ mod tests {
         .unwrap();
         for case in tests["cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
-            let rule = case["rule"].as_str().unwrap();
+            let rule = MediaRule::from_wire(case["rule"].as_str().unwrap()).unwrap();
             let mut request = case["request"].clone();
             let row = request.as_object_mut().unwrap();
             if let Some(data) = row.get("data").and_then(Value::as_str) {
@@ -595,13 +595,16 @@ mod tests {
             }
         }
         assert_eq!(
-            fields("picture", Request::read(&json!({"path":"/image.gif"})))
-                .err()
-                .unwrap(),
+            fields(
+                MediaRule::Picture,
+                Request::read(&json!({"path":"/image.gif"}))
+            )
+            .err()
+            .unwrap(),
             "a picture is bytes or a file path"
         );
         assert_eq!(
-            fields("media", Request::read(&json!({"data":"494433"})))
+            fields(MediaRule::Media, Request::read(&json!({"data":"494433"})))
                 .err()
                 .unwrap(),
             "media is bytes, a file path or a web address"

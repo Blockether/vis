@@ -4,13 +4,13 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{borrow::Cow, collections::BTreeMap};
 use vis_codec::lock::Lock;
-use vis_contract::{foreign, ids::SessionId, open::Object};
+use vis_contract::{foreign, ids::SessionId, open::Object, shell::TaskHandle};
 use vis_gateway_core::{ApiError, Gateway};
 
 const MAX_HANDLES: usize = 1024;
 
-/// A handle as the guest holds it: a subagent task `a2` or a watch `w1`. A word that it does not
-/// have is empty.
+/// A handle as the code of a model wrote it, before the contract checks it: a subagent task `a2` or
+/// a watch `w1`. A word that it does not have is empty.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Handle<'a> {
@@ -67,9 +67,9 @@ impl Handles {
     }
 
     /// Whether this guest got `handle`.
-    pub(super) fn owns(&self, handle: &Handle<'_>) -> bool {
+    pub(super) fn owns(&self, handle: &TaskHandle) -> bool {
         let handles = self.0.lock();
-        let issued = handles.get(handle.id.as_ref());
+        let issued = handles.get(&handle.id);
         issued.is_some_and(|issued| issued.token == handle.token)
     }
 

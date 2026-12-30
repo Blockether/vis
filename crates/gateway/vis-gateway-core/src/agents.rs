@@ -48,6 +48,7 @@ use vis_contract::{
     nullable::Nullable,
     open::Object,
     refs::Ref,
+    services::{OutcomeState, TaskOutcome, TaskValue},
     sessions::{ModelPref, TurnRoute},
     steps::StepStatus,
     task::{Task, TaskKind, TaskOrigin, TaskState, TaskStatus},
@@ -2208,61 +2209,19 @@ pub async fn cancel_task(
     Ok(!cancel_child(gw, row).await?.cancelled.is_empty())
 }
 
-/// The state of a Task for the guest that owns it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum GuestState {
-    Running,
-    Done,
-    Cancelled,
-    /// The leader continued without the running attempt.
-    Detached,
-    Missing,
-}
-
-/// What a Task of `council.run` or `council.changed` gives.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum GuestValue {
-    Record(Box<AgentRecord>),
-    Batch(CouncilReadiness),
-}
-
-/// `session-services.json` `/$defs/task_outcome`, for the Tasks of the Council.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct GuestOutcome {
-    pub state: GuestState,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub value: Option<GuestValue>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub snapshot: Option<GuestValue>,
-}
-
-impl From<GuestState> for GuestOutcome {
-    fn from(state: GuestState) -> Self {
-        Self {
-            state,
-            value: None,
-            snapshot: None,
-        }
+fn done(value: TaskValue) -> TaskOutcome {
+    TaskOutcome {
+        value: Some(value),
+        ..TaskOutcome::new(OutcomeState::Done)
     }
 }
 
-impl GuestOutcome {
-    fn done(value: GuestValue) -> Self {
-        Self {
-            value: Some(value),
-            ..GuestState::Done.into()
-        }
-    }
-
-    /// The end of a subagent. A cancelled one gives no value.
-    fn ended(record: AgentRecord) -> Self {
-        if record.status == AgentRecordStatus::Cancelled {
-            GuestState::Cancelled.into()
-        } else {
-            Self::done(GuestValue::Record(Box::new(record)))
-        }
+/// The end of a subagent. A cancelled one gives no value.
+fn ended(record: AgentRecord) -> TaskOutcome {
+    if record.status == AgentRecordStatus::Cancelled {
+        TaskOutcome::new(OutcomeState::Cancelled)
+    } else {
+        done(TaskValue::AgentRecord(Box::new(record)))
     }
 }
 
@@ -2273,38 +2232,41 @@ pub async fn guest_task(
     activation: &str,
     id: &str,
     mode: GuestTask,
-) -> Result<GuestOutcome, ApiError> {
+) -> Result<TaskOutcome, ApiError> {
     require_activation(gw, sid, activation)?;
     let key = format!("{sid}:{id}");
     let Some(attempt) = gw.team().attempts.lock().get(&key).cloned() else {
         return guest_watch(gw, sid, id, mode).await;
     };
     let is_inspected = mode == GuestTask::Inspect;
-    let with_snapshot = |outcome: GuestOutcome, record: AgentRecord| GuestOutcome {
-        snapshot: is_inspected.then(|| GuestValue::Record(Box::new(record))),
+    let with_snapshot = |outcome: TaskOutcome, record: AgentRecord| TaskOutcome {
+        snapshot: is_inspected.then(|| TaskValue::AgentRecord(Box::new(record))),
         ..outcome
     };
     if let Some(record) = attempt.record {
-        return Ok(with_snapshot(GuestOutcome::ended(record.clone()), record));
+        return Ok(with_snapshot(ended(record.clone()), record));
     }
     let Some(row) = gw.services().store.agent_get(attempt.child.clone()).await? else {
-        return Ok(GuestState::Missing.into());
+        return Ok(TaskOutcome::new(OutcomeState::Missing));
     };
     if row.status.is_terminal() {
         let record = record(gw, &row).await?;
-        return Ok(with_snapshot(GuestOutcome::ended(record.clone()), record));
+        return Ok(with_snapshot(ended(record.clone()), record));
     }
     if is_inspected {
         let record = record(gw, &row).await?;
-        return Ok(with_snapshot(GuestState::Running.into(), record));
+        return Ok(with_snapshot(
+            TaskOutcome::new(OutcomeState::Running),
+            record,
+        ));
     }
     if !gw.team().requests.lock().contains_key(&attempt.child) {
-        return Ok(GuestState::Running.into());
+        return Ok(TaskOutcome::new(OutcomeState::Running));
     }
     if let Some(attempt) = gw.team().attempts.lock().get_mut(&key) {
         attempt.detached = true;
     }
-    Ok(GuestState::Detached.into())
+    Ok(TaskOutcome::new(OutcomeState::Detached))
 }
 
 async fn guest_watch(
@@ -2312,19 +2274,19 @@ async fn guest_watch(
     sid: &str,
     id: &str,
     mode: GuestTask,
-) -> Result<GuestOutcome, ApiError> {
+) -> Result<TaskOutcome, ApiError> {
     let key = (sid.into(), id.into());
     if !gw.team().watches.lock().contains_key(&key) {
-        return Ok(GuestState::Missing.into());
+        return Ok(TaskOutcome::new(OutcomeState::Missing));
     }
     Ok(match ready_watch(gw, sid, id).await? {
-        None => GuestState::Running.into(),
-        Some(Ready::Cancelled) => GuestState::Cancelled.into(),
+        None => TaskOutcome::new(OutcomeState::Running),
+        Some(Ready::Cancelled) => TaskOutcome::new(OutcomeState::Cancelled),
         Some(Ready::Batch(batch)) => {
-            let batch = GuestValue::Batch(batch);
-            GuestOutcome {
+            let batch = TaskValue::CouncilReadiness(Box::new(batch));
+            TaskOutcome {
                 snapshot: (mode == GuestTask::Inspect).then(|| batch.clone()),
-                ..GuestOutcome::done(batch)
+                ..done(batch)
             }
         }
     })

@@ -1,7 +1,7 @@
 //! The calls that go to the gateway, to an MCP server or to an installed extension.
 
 use super::{super::calls::OwnCall, *};
-use vis_contract::sessions::GoalEnd;
+use vis_contract::{sessions::GoalEnd, shell::TaskHandle};
 use vis_gateway_core::{
     agents::{Done, GuestAnswer},
     council,
@@ -230,7 +230,7 @@ impl Routed<'_> {
             }
             GuestAnswer::Watch(watch) => {
                 let token = issue(gw, bindings, &watch.id, None)?;
-                self.frame.write(&WatchHandle {
+                self.frame.write(&TaskHandle {
                     id: watch.id,
                     token,
                 })

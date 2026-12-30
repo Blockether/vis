@@ -36,6 +36,7 @@ use std::{
 use vis_contract::{
     extension_host::{StateEntry, StateKey},
     extensions::StateUpdate,
+    services::MediaRule,
     worker::{CallId, HostService},
 };
 use vis_gateway_core::{ApiError, extensions::AuthPrint, turns::State};
@@ -593,6 +594,9 @@ impl HostCalls for Services {
                     return Err(HostFailure);
                 };
                 let rule = rule.as_str().ok_or(HostFailure)?;
+                let Some(rule) = MediaRule::from_wire(rule) else {
+                    return Ok(problem("Give the picture or media rule."));
+                };
                 ui_media::fields(rule, ui_media::Request::read(request))
                     .map_or_else(problem, HostResult::value)
             }

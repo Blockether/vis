@@ -270,13 +270,6 @@ struct Dispatch {
     fold: Mutex<()>,
 }
 
-/// The handle of a watch of the Council.
-#[derive(Serialize)]
-struct WatchHandle {
-    id: String,
-    token: String,
-}
-
 /// The handle of one child attempt, from a run or publish result.
 fn owned(
     gw: &Gateway,
@@ -653,15 +646,16 @@ mod tests {
             task_door: true,
             ..Default::default()
         };
+        let read = |handle: &Value| serde_json::from_value(handle.clone()).unwrap();
         let handle = json!(owned(&gw, &bindings, id, child.clone()).unwrap());
         assert_eq!(handle["id"], "a2");
         assert_eq!(handle.as_object().unwrap().len(), 2, "{handle}");
-        assert!(bindings.handles.owns(&foreign::view(&handle)));
+        assert!(bindings.handles.owns(&read(&handle)));
         let again = owned(&gw, &bindings, id, child).unwrap();
         assert_eq!(json!(again), handle, "a follow-up run keeps the handle");
         let mut forged = handle;
         forged["token"] = "forged".into();
-        assert!(!bindings.handles.owns(&foreign::view(&forged)));
+        assert!(!bindings.handles.owns(&read(&forged)));
     }
 
     #[test]

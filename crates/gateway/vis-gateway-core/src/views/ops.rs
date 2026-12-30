@@ -146,6 +146,13 @@ impl PatchBody {
         }
     }
 
+    pub(super) fn ops(ops: Sent<Vec<Value>>) -> Self {
+        Self {
+            ops,
+            ..Self::default()
+        }
+    }
+
     /// The bounds of an SDK request: nodes or operations, and not both.
     pub(crate) fn is_strict(&self) -> bool {
         let has_ops = self.ops.value().is_some_and(|ops| !ops.is_empty());

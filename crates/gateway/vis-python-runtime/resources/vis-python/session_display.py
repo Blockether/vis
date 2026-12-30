@@ -729,11 +729,10 @@ def task_line(index: object, outcome: JSONObject, detailed: bool = False) -> str
     held = outcome.get("value")
     if held is None:
         held = outcome.get("snapshot")
-    message = one_line(outcome.get("message")) or reason(outcome.get("error"))
-    if is_agent(held) and not message and state in ("done", "running"):
+    if is_agent(held) and state in ("done", "running"):
         return agent_summary(held, detailed)
     head = f"#{index} {state}" if index is not None else state
-    return line_of(head, message or (shown(held) if held is not None else ""))
+    return line_of(head, shown(held) if held is not None else "")
 
 
 def council_entry(row: JSONObject) -> str:

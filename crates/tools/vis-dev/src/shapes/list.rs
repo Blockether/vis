@@ -45,6 +45,14 @@ const fn runtime_session(pointer: &'static str, name: &'static str) -> Shape {
     }
 }
 
+/// What a session worker sends to a service of its session, or what it gets.
+const fn session_service(pointer: &'static str, name: &'static str) -> Shape {
+    Shape {
+        module: "services",
+        ..shape("session-services", pointer, name)
+    }
+}
+
 /// The result of a language tool, or a shape inside one.
 const fn language(pointer: &'static str, name: &'static str) -> Shape {
     Shape {
@@ -138,6 +146,7 @@ pub(super) const STRICT_SHAPES: &[(&str, &str)] = &[
         "/$defs/voice-sample_service/properties/payload",
     ),
     ("extension-release", "/$defs/protocol_range"),
+    ("session-services", "/$defs/app_operation_request"),
     ("session-services", "/$defs/shell_input"),
     ("session-services", "/$defs/shell_launch"),
     ("session-services", "/$defs/shell_list_options"),
@@ -145,6 +154,8 @@ pub(super) const STRICT_SHAPES: &[(&str, &str)] = &[
     ("session-services", "/$defs/shell_operation_request"),
     ("session-services", "/$defs/shell_start_request"),
     ("session-services", "/$defs/shell_wait_request"),
+    ("session-services", "/$defs/task_operation_request"),
+    ("session-services", "/$defs/task_wait_request"),
     ("symbol", "/$defs/callable"),
     ("symbol", "/$defs/parameter"),
 ];
@@ -1140,6 +1151,22 @@ pub(super) const SHAPES: &[Shape] = &[
         module: "shell",
         ..shape("shell-result", "/$defs/stream_bytes", "StreamBytes")
     },
+    session_service("/$defs/task_outcome", "TaskOutcome"),
+    session_service("/$defs/task_outcome/properties/state", "OutcomeState"),
+    session_service("/$defs/task_value", "TaskValue"),
+    session_service("/$defs/task_operation_request", "TaskOperationRequest"),
+    session_service(
+        "/$defs/task_operation_request/properties/operation",
+        "TaskOperation",
+    ),
+    session_service("/$defs/task_wait_request", "TaskWaitRequest"),
+    session_service("/$defs/task_wait_request/properties/mode", "TaskWaitMode"),
+    session_service("/$defs/task_wait_reply", "TaskWaitReply"),
+    session_service("/$defs/app_operation_request", "AppOperation"),
+    session_service(
+        "/$defs/view_media_request/properties/operation",
+        "MediaRule",
+    ),
     shape("provider", "/$defs/report", "LimitsReport"),
     shape(
         "provider",

@@ -1,10 +1,10 @@
 //! The services that a session calls: one declaration for a runtime, one typed call and one
 //! typed answer for the host. The name that a model writes is the name of the service.
 
-use crate::runtime::{ParameterKind, ToolParameter};
-use crate::{open::Object, runtime::ToolBinding};
-use serde::Deserialize;
+use crate::runtime::{ParameterKind, ToolBinding, ToolParameter};
 use serde_json::Value;
+
+include!("services_gen.rs");
 
 mod answer;
 mod arguments;
@@ -20,7 +20,7 @@ pub use arguments::{Arguments, Extent};
 pub use error::Error;
 pub use search::{GREP_DOC, Grep};
 
-use crate::shell::{ShellOperation, TaskHandle};
+use crate::shell::ShellOperation;
 use attachments::{Attach, Target};
 use discovery::{Apropos, Doc};
 use files::{Edit, Ls, Show};
@@ -41,6 +41,19 @@ pub const SHELL_WAIT: &str = if cfg!(windows) {
 } else {
     "bash_wait"
 };
+
+impl AppOperation {
+    /// The app that the call is about.
+    #[must_use]
+    pub fn view_id(&self) -> &str {
+        match self {
+            Self::Events(call) => &call.view_id,
+            Self::Watch(call) => &call.view_id,
+            Self::Patch(call) => &call.view_id,
+            Self::Close(call) => &call.view_id,
+        }
+    }
+}
 
 /// A service that the native host of a session answers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -290,7 +303,7 @@ pub enum SessionCall {
     Shell(Box<Launch>),
     ShellOperation(ShellOperation),
     /// Look which of the shells ended.
-    ShellWait(Vec<TaskHandle>),
+    ShellWait(Vec<crate::shell::TaskHandle>),
 }
 
 /// A call that its reader refuses.
@@ -341,7 +354,7 @@ impl SessionCall {
     ///
     /// # Errors
     /// An argument is not what the service takes.
-    pub fn read(service: Service, arguments: Object) -> Result<Self, Refused> {
+    pub fn read(service: Service, arguments: crate::open::Object) -> Result<Self, Refused> {
         let call = match service {
             Service::Show => return Show::read(arguments).map(Self::Show),
             Service::Edit => return Edit::read(arguments).map(Self::Edit),
@@ -394,7 +407,7 @@ Optional in the request: description, submit_label, cancel_label, is_cancellable
 Returns is_submitted, reason and values by the id of each node."#;
 
 /// The required fields of an activity card.
-#[derive(Deserialize)]
+#[derive(serde::Deserialize)]
 struct ActivityText<'a> {
     headline: &'a str,
     summary: &'a str,
@@ -419,7 +432,7 @@ pub fn activity_presentation(value: &Value) -> bool {
             ]
             .contains(&key.as_str())
         })
-    }) && ActivityText::deserialize(value)
+    }) && <ActivityText as serde::Deserialize>::deserialize(value)
         .is_ok_and(|card| text(card.headline) && text(card.summary) && card.content.is_array())
 }
 

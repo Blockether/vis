@@ -692,13 +692,14 @@ class ToolSummaryTest(unittest.TestCase):
         self.assertEqual(120, len(repr(row).split(" · ")[1]))
         self.assertEqual(800, len(row["value"]["answer"]))
 
-    def test_task_operations_preserve_failure_and_snapshot(self):
+    def test_task_operations_show_their_end_and_snapshot(self):
         result = session_bindings.result
         self.assertIs(result("task.operation", True), True)
-        bad = result(
-            "task.operation", {"state": "failed", "error": {"message": "boom"}}
-        )
-        self.assertIn("failed · boom", str(bad))
+        gone = result("task.operation", {"state": "cancelled"})
+        self.assertEqual("cancelled", str(gone))
+        failed = {"id": "a3", "status": "failed", "error": {"message": "boom"}}
+        bad = result("task.operation", {"state": "done", "value": failed})
+        self.assertIn("boom", str(bad))
         live = result(
             "task.operation",
             {
@@ -748,11 +749,11 @@ class ToolSummaryTest(unittest.TestCase):
             "pending": [2],
             "outcomes": [
                 {"state": "done", "value": 42},
-                {"state": "failed", "message": "boom"},
+                {"state": "missing"},
             ],
         }
         self.assertEqual(
-            ["2 done · 1 running", "#0 done · 42", "#1 failed · boom", "#2 running"],
+            ["2 done · 1 running", "#0 done · 42", "#1 missing", "#2 running"],
             repr(session_bindings.result("task.wait", value)).splitlines(),
         )
 

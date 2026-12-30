@@ -2,9 +2,10 @@
 
 use super::*;
 use vis_contract::council::{CouncilMemberState, CouncilReplyState};
+use vis_contract::services::OutcomeState;
 use vis_gateway_core::council::Member;
 use vis_gateway_core::{
-    agents::{GuestState, GuestTask, ParentContext, guest_task},
+    agents::{GuestTask, ParentContext, guest_task},
     testing::host_call,
 };
 
@@ -84,7 +85,7 @@ async fn a_ping_ends_the_watch_of_a_session_without_children() {
     let waiting = guest_task(&g, reader, &activation, task, GuestTask::Inspect)
         .await
         .unwrap();
-    assert_eq!(waiting.state, GuestState::Running);
+    assert_eq!(waiting.state, OutcomeState::Running);
     let entry = publish(
         &g,
         author,

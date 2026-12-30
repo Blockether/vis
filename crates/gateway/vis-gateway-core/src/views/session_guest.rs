@@ -1,26 +1,7 @@
 //! The native session app port has no SDK lease, global scope or callbacks.
 
 use super::*;
-
-/// What a session worker does with its app.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Operation {
-    view_id: Sent<String>,
-    operation: Sent<String>,
-    options: Value,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Options {
-    after: Sent<u64>,
-    after_seq: Sent<u64>,
-    public_only: Sent<bool>,
-    nodes: Sent<Vec<Value>>,
-    patch: Sent<Value>,
-    ending: Value,
-}
+use vis_contract::{open::Object, services::AppOperation};
 
 impl ViewRegistry {
     pub async fn guest_app_open(
@@ -45,43 +26,49 @@ impl ViewRegistry {
         gw: &Gateway,
         (sid, activation): (&str, &str),
         generation_owner: &str,
-        args: Value,
+        call: AppOperation,
         waiting: &(dyn Fn(bool) + Sync),
         recheck: &(dyn Fn() -> Result<(), ApiError> + Sync),
     ) -> Result<ViewAnswer, ApiError> {
-        let invalid = || invalid_patch("Invalid session app operation.");
-        let args: Operation = fields(args);
-        let id = args.view_id.text().ok_or_else(invalid)?;
+        let id = call.view_id();
         let entry = self.load_guest_app(gw, sid, generation_owner, id).await?;
         // Loading a stored view can outlive the worker's eval scope.
         recheck()?;
-        let options: Options = fields(args.options);
-        let after = options.after.value().copied().unwrap_or_default();
-        match args.operation.value().map(String::as_str) {
-            Some("events") if options.public_only.value().copied().unwrap_or(true) => {
+        match call {
+            AppOperation::Events(call) => {
+                let after = call.options.and_then(|options| options.after);
+                let after = after.unwrap_or_default();
                 let mut page = Desk::of(gw).read(&entry, after, 0, true).await;
-                page.view_id = Some(id.to_owned());
+                page.view_id = Some(call.view_id);
                 return Ok(ViewAnswer::Events(page.into()));
             }
-            Some("watch") => {
-                let after_seq = options.after_seq.into_value().unwrap_or_default();
-                let since = ViewWatch { after, after_seq };
+            AppOperation::Watch(call) => {
+                let options = call.options.unwrap_or_default();
+                let since = ViewWatch {
+                    after: options.after.unwrap_or_default(),
+                    after_seq: options.after_seq.unwrap_or_default(),
+                };
                 let input = gw.services().turns.wait_for_input(sid, activation);
                 wait_app(&entry, &*gw.ports().clock, &since, waiting, input).await;
                 recheck()?;
             }
-            Some("patch") => {
-                let body = if options.patch.is_absent() && !options.nodes.is_absent() {
-                    PatchBody::nodes(options.nodes)
-                } else if options.nodes.is_absent() && !options.patch.is_absent() {
-                    fields(options.patch.into_value().unwrap_or_default())
-                } else {
-                    return Err(invalid());
+            AppOperation::Patch(call) => {
+                let rows = |rows: Vec<Object>| {
+                    let rows: Vec<Value> = rows.into_iter().map(Value::Object).collect();
+                    rows.into()
+                };
+                let body = match (call.options.patch, call.options.nodes) {
+                    (None, Some(nodes)) => PatchBody::nodes(rows(nodes)),
+                    (Some(patch), None) => PatchBody::ops(rows(patch.ops)),
+                    (Some(_), Some(_)) | (None, None) => {
+                        return Err(invalid_patch("Give nodes or a patch."));
+                    }
                 };
                 self.patch(gw, &entry, Patch::read(body)?).await?;
             }
-            Some("close") => {
-                let ending = Ending::read(options.ending)?;
+            AppOperation::Close(call) => {
+                let ending = call.options.and_then(|options| options.ending);
+                let ending = Ending::read(ending.map_or(Value::Null, Value::Object))?;
                 let closed = self.close(gw, &entry, ending, false).await?;
                 let state = ViewState {
                     result: closed.result,
@@ -89,7 +76,6 @@ impl ViewRegistry {
                 };
                 return Ok(ViewAnswer::State(state.into()));
             }
-            _ => return Err(invalid()),
         }
         Ok(ViewAnswer::State(entry.state().into()))
     }

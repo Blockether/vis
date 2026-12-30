@@ -1,25 +1,24 @@
 use super::super::{calls::OwnCall, tasks::Handle};
 use super::{route::Routed, *};
-use crate::{
-    host::{
-        extensions::{self, Definition, media},
-        mcp::resources as mcp_resources,
-        runtime::bindings::{APP_OPEN, APP_OPERATION, TASK_OPERATION, TASK_WAIT, VIEW_MEDIA},
-    },
-    turns::task_wait::Waited,
+use crate::host::{
+    extensions::{self, Definition, media},
+    mcp::resources as mcp_resources,
+    runtime::bindings::{APP_OPEN, APP_OPERATION, TASK_OPERATION, TASK_WAIT, VIEW_MEDIA},
 };
 use std::{num::NonZeroU64, time::Instant};
 use vis_contract::{
     runtime::FileErrorEnvelope,
     services::{
-        self as native, Lane, Refused, Service, SessionCall,
+        self as native, AppOperation, Lane, MediaRule, OutcomeState, Refused, Service, SessionCall,
+        TaskOperation, TaskOperationRequest, TaskOutcome, TaskWaitMode, TaskWaitReply,
+        TaskWaitRequest,
         attachments::{Attach, Part, Reading, SessionFile, Source, Target, filename},
         shell::{ShellAnswer, ShellWait},
     },
+    shell::TaskHandle,
     turns::AttachmentAudience,
 };
 use vis_gateway_core::{
-    agents::{GuestOutcome, GuestState},
     services::WorkCall,
     views::{Owner, ViewAnswer},
 };
@@ -66,45 +65,18 @@ enum Found {
     Session(Native),
 }
 
-/// A `task_wait_request`.
+/// The handle of a `task_operation_request`, before the contract checks it.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct TaskWait<'a> {
-    #[serde(borrow, deserialize_with = "foreign::rows")]
-    handles: Vec<Handle<'a>>,
-    #[serde(deserialize_with = "foreign::number")]
-    timeout: Option<f64>,
-    mode: Option<WaitMode>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum WaitMode {
-    One,
-    First,
-    All,
-}
-
-/// A `task_operation_request`.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct TaskOperation<'a> {
+struct Held<'a> {
     #[serde(borrow, deserialize_with = "foreign::object")]
     handle: Handle<'a>,
-    operation: Option<Operation>,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Operation {
-    Snapshot,
-    Cancel,
 }
 
 /// A checked `view_media_request`.
 #[derive(Deserialize)]
 struct MediaCall {
-    operation: String,
+    operation: MediaRule,
     request: MediaSource,
 }
 
@@ -124,14 +96,6 @@ pub(super) struct MediaReply {
     /// The file that the medium comes from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attachment_id: Option<String>,
-}
-
-/// The operation of an app call.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct AppCall<'a> {
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    operation: std::borrow::Cow<'a, str>,
 }
 
 /// The arguments of `app.open`.
@@ -610,12 +574,10 @@ impl Services {
 
     async fn view_media(&self, request: &Request<'_>, args: Object) -> Result<Output, ApiError> {
         const MAX_BYTES: i64 = 700_000;
-        let args = Value::Object(args);
-        require_shape(Definition::ViewMedia, &args)?;
         let MediaCall {
             operation,
             request: source,
-        } = serde_json::from_value(args).map_err(|_| invalid())?;
+        } = checked(Definition::ViewMedia, args)?;
         let (data, attachment_id) = if let Some(path) = source.path {
             let attach = Attach {
                 audience: AttachmentAudience::User,
@@ -644,7 +606,7 @@ impl Services {
         } else {
             (source.base64, None)
         };
-        let fields = media::fields(&operation, source.request.with_data(data))
+        let fields = media::fields(operation, source.request.with_data(data))
             .map_err(|message| ApiError::new(400, "invalid-media", message))?;
         Frame::of(request.reply).write(&MediaReply {
             fields,
@@ -659,31 +621,27 @@ impl Services {
         args: Object,
     ) -> Result<Output, ApiError> {
         let frame = Frame::of(request.reply);
-        let is_read = {
-            let AppCall { operation } = foreign::view(&args);
-            matches!(operation.as_ref(), "watch" | "events")
-        };
-        let _ordered = if is_read {
-            None
-        } else {
-            Some(self.app_writes.lock().await)
-        };
-        self.scope.recheck(request.scope)?;
         let views = request.gw.views();
         let sid = &self.dispatch.sid;
         if tool == APP_OPEN {
+            let _ordered = self.app_writes.lock().await;
+            self.scope.recheck(request.scope)?;
             let AppOpen { view } = foreign::view(args);
             let opened = views.guest_app_open(request.gw, sid, &self.view_owner, view);
             return frame.write(&ViewAnswer::from(opened.await?));
         }
-        let body = Value::Object(args);
-        require_shape(Definition::AppOperation, &body)?;
+        let call: AppOperation = checked(Definition::AppOperation, args)?;
+        let _ordered = match call {
+            AppOperation::Events(_) | AppOperation::Watch(_) => None,
+            AppOperation::Patch(_) | AppOperation::Close(_) => Some(self.app_writes.lock().await),
+        };
+        self.scope.recheck(request.scope)?;
         let result = views
             .guest_app_operation(
                 request.gw,
                 (sid, &self.dispatch.activation),
                 &self.view_owner,
-                body,
+                call,
                 &|waiting| request.reply.waiting(waiting),
                 &|| {
                     if request.cancel.is_cancelled() || !request.reply.live() {
@@ -776,9 +734,9 @@ fn handle_fault(handle: &Handle<'_>) -> Option<ApiError> {
 }
 
 /// `mode` decides how many handles a wait takes; a count alone reads as a broken schema.
-fn mode_fault(wait: &TaskWait<'_>) -> Option<ApiError> {
+fn mode_fault(wait: &TaskWaitRequest) -> Option<ApiError> {
     let count = wait.handles.len();
-    (wait.mode == Some(WaitMode::One) && count != 1).then(|| {
+    (wait.mode == TaskWaitMode::One && count != 1).then(|| {
         refuse(
             "mode",
             format!("mode=\"one\" waits for one handle, {count} given"),
@@ -799,20 +757,17 @@ async fn wait_tasks(
     args: Object,
 ) -> Result<Output, ApiError> {
     let args = Value::Object(args);
-    let asked: TaskWait<'_> = foreign::view(&args);
-    if let Some(fault) = mode_fault(&asked) {
+    let asked = TaskWaitRequest::deserialize(&args);
+    if let Some(fault) = asked.as_ref().ok().and_then(mode_fault) {
         return Err(fault);
     }
     require_shape(Definition::TaskWait, &args)?;
-    let TaskWait {
+    let TaskWaitRequest {
         handles: owned,
         timeout,
-        mode: Some(mode),
-    } = asked
-    else {
-        return Err(invalid());
-    };
-    let timeout = timeout.map_or(Ok(WAIT_MAX), |seconds| {
+        mode,
+    } = asked.map_err(|_| invalid())?;
+    let timeout = timeout.into_value().map_or(Ok(WAIT_MAX), |seconds| {
         Duration::try_from_secs_f64(seconds).map_err(|_| invalid())
     })?;
     let end = Instant::now().checked_add(timeout).ok_or_else(invalid)?;
@@ -821,12 +776,13 @@ async fn wait_tasks(
         if !handles.owns(handle) {
             return Err(lost_handle(request.gw, sid, handle, index).await);
         }
-        ids.push(handle.id.as_ref());
+        ids.push(handle.id.as_str());
     }
     let request = &request;
     let ids = &ids;
-    let wait = |pick: Vec<usize>| async move {
-        let ids: Vec<&str> = pick.iter().filter_map(|i| ids.get(*i).copied()).collect();
+    let wait = |pick: Vec<u64>| async move {
+        let ids = (0..).zip(ids).filter(|(index, _)| pick.contains(index));
+        let ids: Vec<&str> = ids.map(|(_, id)| *id).collect();
         crate::turns::task_wait::wait(
             request.gw,
             sid,
@@ -839,47 +795,57 @@ async fn wait_tasks(
         .await?
         .ok_or_else(stale)
     };
-    let waited = if mode == WaitMode::All {
-        wait_all(ids.len(), wait).await?
-    } else {
-        wait((0..ids.len()).collect()).await?
+    let every = (0..).zip(ids).map(|(index, _)| index).collect();
+    let waited = match mode {
+        TaskWaitMode::All => wait_all(every, wait).await?,
+        TaskWaitMode::One | TaskWaitMode::First => wait(every).await?,
     };
     Frame::of(request.reply).write(&waited)
 }
 
 /// Wait until every task ends. An open child question, a timeout or new
 /// input returns at once with what has ended so far, in handle order.
-async fn wait_all<F, Fut>(count: usize, wait: F) -> Result<Waited, ApiError>
+async fn wait_all<F, Fut>(every: Vec<u64>, wait: F) -> Result<TaskWaitReply, ApiError>
 where
-    F: Fn(Vec<usize>) -> Fut,
-    Fut: Future<Output = Result<Waited, ApiError>>,
+    F: Fn(Vec<u64>) -> Fut,
+    Fut: Future<Output = Result<TaskWaitReply, ApiError>>,
 {
-    let mut outcomes = vec![None; count];
+    let mut tasks: Vec<(u64, Option<TaskOutcome>)> =
+        every.into_iter().map(|index| (index, None)).collect();
     loop {
-        let pending: Vec<usize> = (0..count)
-            .filter(|i| outcomes.get(*i).is_some_and(Option::is_none))
-            .collect();
-        if pending.is_empty() {
+        let mut open: Vec<_> = tasks.iter_mut().filter(|(_, end)| end.is_none()).collect();
+        if open.is_empty() {
             break;
         }
-        let reply = wait(pending.clone()).await?;
-        let is_asking = |outcome: &GuestOutcome| outcome.state == GuestState::Detached;
+        let reply = wait(open.iter().map(|(index, _)| *index).collect()).await?;
+        let is_asking = |outcome: &TaskOutcome| outcome.state == OutcomeState::Detached;
         let is_over = reply.done.is_empty() || reply.outcomes.iter().any(is_asking);
-        for (at, outcome) in reply.done.into_iter().zip(reply.outcomes) {
-            let index = pending.get(at).copied();
-            let slot = index.and_then(|index| outcomes.get_mut(index));
-            *slot.ok_or_else(failed)? = Some(outcome);
+        // The answer counts the tasks of this wait alone.
+        let mut ended: BTreeMap<u64, _> = reply.done.into_iter().zip(reply.outcomes).collect();
+        for (at, (_, end)) in (0..).zip(&mut open) {
+            *end = ended.remove(&at);
+        }
+        if !ended.is_empty() {
+            return Err(failed());
         }
         if is_over {
             break;
         }
     }
-    let (done, pending) = (0..count).partition(|i| outcomes.get(*i).is_some_and(Option::is_some));
-    Ok(Waited {
-        done,
-        pending,
-        outcomes: outcomes.into_iter().flatten().collect(),
-    })
+    let mut waited = TaskWaitReply {
+        done: Vec::new(),
+        pending: Vec::new(),
+        outcomes: Vec::new(),
+    };
+    for (index, end) in tasks {
+        if let Some(outcome) = end {
+            waited.done.push(index);
+            waited.outcomes.push(outcome);
+        } else {
+            waited.pending.push(index);
+        }
+    }
+    Ok(waited)
 }
 
 async fn task_operation(
@@ -890,20 +856,19 @@ async fn task_operation(
     args: Object,
 ) -> Result<Output, ApiError> {
     let frame = Frame::of(request.reply);
-    let body = Value::Object(args);
-    let TaskOperation { handle, operation } = foreign::view(&body);
+    let Held { handle } = foreign::view(&args);
     if let Some(fault) = handle_fault(&handle) {
         return Err(fault);
     }
-    require_shape(Definition::TaskOperation, &body)?;
+    let TaskOperationRequest { handle, operation } = checked(Definition::TaskOperation, args)?;
     if !handles.owns(&handle) {
         let turn = ended_turn(request.gw, sid, &handle).await;
         return Err(turn.map_or_else(task_not_found, |turn| task_ended_with(&turn)));
     }
     let (gw, id) = (request.gw, &handle.id);
-    match operation.ok_or_else(invalid)? {
-        Operation::Cancel => frame.write(&agents::cancel_task(gw, sid, activation, id).await?),
-        Operation::Snapshot => {
+    match operation {
+        TaskOperation::Cancel => frame.write(&agents::cancel_task(gw, sid, activation, id).await?),
+        TaskOperation::Snapshot => {
             let look = agents::GuestTask::Inspect;
             frame.write(&agents::guest_task(gw, sid, activation, id, look).await?)
         }
@@ -915,12 +880,12 @@ fn task_not_found() -> ApiError {
 }
 
 /// The cancelled leader turn that took this handle with it, if any.
-async fn ended_turn(gw: &Gateway, sid: &str, handle: &Handle<'_>) -> Option<String> {
+async fn ended_turn(gw: &Gateway, sid: &str, handle: &TaskHandle) -> Option<String> {
     let id = task(&handle.id)?;
     agents::cancelled_turn(gw, sid, id).await.ok().flatten()
 }
 
-async fn lost_handle(gw: &Gateway, sid: &str, handle: &Handle<'_>, index: usize) -> ApiError {
+async fn lost_handle(gw: &Gateway, sid: &str, handle: &TaskHandle, index: usize) -> ApiError {
     ended_turn(gw, sid, handle)
         .await
         .map_or_else(|| task_not_owned(index), |turn| task_ended_with(&turn))
@@ -944,6 +909,16 @@ fn task_not_owned(index: usize) -> ApiError {
     )
 }
 
+/// The arguments of a service as their type, after the contract checked them.
+fn checked<T: serde::de::DeserializeOwned>(
+    definition: Definition,
+    args: Object,
+) -> Result<T, ApiError> {
+    let args = Value::Object(args);
+    require_shape(definition, &args)?;
+    serde_json::from_value(args).map_err(|_| invalid())
+}
+
 /// Refuses `value` with the contract fault lines, so the caller sees which field broke.
 fn require_shape(definition: Definition, value: &Value) -> Result<(), ApiError> {
     let problems = definition.problems(value).map_err(|_| failed())?;
@@ -962,7 +937,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     use vis_contract::council::CouncilReadiness;
-    use vis_gateway_core::agents::GuestValue;
+    use vis_contract::services::TaskValue;
 
     fn refusal(args: Value) -> String {
         let error = require_shape(Definition::TaskWait, &args).unwrap_err();
@@ -983,7 +958,10 @@ mod tests {
 
     #[test]
     fn a_one_handle_wait_names_the_mode_that_takes_several() {
-        let fault = |args: Value| mode_fault(&foreign::view(&args)).map(message);
+        let fault = |args: Value| {
+            let asked = serde_json::from_value(args).ok();
+            asked.as_ref().and_then(mode_fault).map(message)
+        };
         let several = [handle("a18"), handle("a19"), handle("a20")];
         let text = fault(json!({"handles": several, "mode": "one"})).unwrap();
         assert!(text.contains("/mode"), "{text}");
@@ -1004,7 +982,7 @@ mod tests {
     fn a_task_operation_names_a_handle_that_is_an_id_or_has_no_token() {
         let fault = |handle: Value| {
             let body = json!({"handle": handle, "operation": "snapshot"});
-            let TaskOperation { handle, .. } = foreign::view(&body);
+            let Held { handle } = foreign::view(&body);
             handle_fault(&handle).map(message)
         };
         let id = fault(json!("a18")).unwrap();
@@ -1018,19 +996,19 @@ mod tests {
     }
 
     /// The tasks that each wait call asked for.
-    type Picks = Arc<Lock<Vec<Vec<usize>>>>;
+    type Picks = Arc<Lock<Vec<Vec<u64>>>>;
 
     /// A wait that answers each call with the next scripted reply.
     fn scripted(
-        replies: Vec<Waited>,
+        replies: Vec<TaskWaitReply>,
     ) -> (
         Picks,
-        impl Fn(Vec<usize>) -> std::future::Ready<Result<Waited, ApiError>>,
+        impl Fn(Vec<u64>) -> std::future::Ready<Result<TaskWaitReply, ApiError>>,
     ) {
         let seen = Arc::new(Lock::new(Vec::new()));
         let replies = Lock::new(replies.into_iter());
         let log = seen.clone();
-        let wait = move |pick: Vec<usize>| {
+        let wait = move |pick: Vec<u64>| {
             log.lock().push(pick);
             std::future::ready(Ok(replies.lock().next().unwrap()))
         };
@@ -1044,8 +1022,8 @@ mod tests {
             .block_on(future)
     }
 
-    fn waited(done: &[usize], pending: &[usize], outcomes: Vec<GuestOutcome>) -> Waited {
-        Waited {
+    fn waited(done: &[u64], pending: &[u64], outcomes: Vec<TaskOutcome>) -> TaskWaitReply {
+        TaskWaitReply {
             done: done.to_vec(),
             pending: pending.to_vec(),
             outcomes,
@@ -1053,15 +1031,15 @@ mod tests {
     }
 
     /// The end of a watch, with a cursor to tell it from another one.
-    fn ready(cursor: &str) -> GuestOutcome {
+    fn ready(cursor: &str) -> TaskOutcome {
         let value = CouncilReadiness {
             cursor: cursor.into(),
             pings: vec![],
             requests: vec![],
         };
-        GuestOutcome {
-            value: Some(GuestValue::Batch(value)),
-            ..GuestState::Done.into()
+        TaskOutcome {
+            value: Some(TaskValue::CouncilReadiness(Box::new(value))),
+            ..TaskOutcome::new(OutcomeState::Done)
         }
     }
 
@@ -1069,9 +1047,13 @@ mod tests {
     fn mode_all_waits_for_every_task_and_keeps_handle_order() {
         let (seen, wait) = scripted(vec![
             waited(&[1], &[0, 2], vec![ready("b")]),
-            waited(&[0, 1], &[], vec![ready("a"), GuestState::Cancelled.into()]),
+            waited(
+                &[0, 1],
+                &[],
+                vec![ready("a"), TaskOutcome::new(OutcomeState::Cancelled)],
+            ),
         ]);
-        let reply = json!(block_on(wait_all(3, wait)).unwrap());
+        let reply = json!(block_on(wait_all(vec![0, 1, 2], wait)).unwrap());
         assert_eq!(*seen.lock(), vec![vec![0, 1, 2], vec![0, 2]]);
         assert_eq!(reply["done"], json!([0, 1, 2]));
         assert_eq!(reply["pending"], json!([]));
@@ -1084,12 +1066,12 @@ mod tests {
 
     #[test]
     fn mode_all_returns_at_once_on_a_question_or_a_timeout() {
-        let detached = || waited(&[0], &[1], vec![GuestState::Detached.into()]);
+        let detached = || waited(&[0], &[1], vec![TaskOutcome::new(OutcomeState::Detached)]);
         let (seen, wait) = scripted(vec![detached()]);
-        assert_eq!(block_on(wait_all(2, wait)).unwrap(), detached());
+        assert_eq!(block_on(wait_all(vec![0, 1], wait)).unwrap(), detached());
         assert_eq!(seen.lock().len(), 1);
         let (_, wait) = scripted(vec![waited(&[], &[0, 1], vec![])]);
-        let reply = block_on(wait_all(2, wait)).unwrap();
+        let reply = block_on(wait_all(vec![0, 1], wait)).unwrap();
         assert_eq!(reply, waited(&[], &[0, 1], vec![]));
     }
 

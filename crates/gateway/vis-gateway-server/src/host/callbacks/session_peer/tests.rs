@@ -1092,7 +1092,7 @@ async fn apps_are_generation_owned_and_media_uses_the_view_port() {
         let opened = finish(&mut rx).await.1.unwrap();
         let id = opened["view_id"].as_str().unwrap();
         let read = json!({"view_id":id,"operation":"events"});
-        assert_eq!(gw.views().guest_app_operation(&gw, ("session", "activation"), "other", read.clone(), &|_| {}, &|| Ok(())).await.unwrap_err().status, 404);
+        assert_eq!(gw.views().guest_app_operation(&gw, ("session", "activation"), "other", serde_json::from_value(read.clone()).unwrap(), &|_| {}, &|| Ok(())).await.unwrap_err().status, 404);
         send(&bridge, &tx, 2, "app.operation", read);
         let events = finish(&mut rx).await.1.unwrap();
         assert_eq!(events["events"], json!([]));
@@ -1101,7 +1101,7 @@ async fn apps_are_generation_owned_and_media_uses_the_view_port() {
         let body = json!({"url":"https://example.com/image.png", "kind":"image"});
         send(&bridge, &tx, 3, "view.media", json!({"operation":"media","request":body}));
         let media = crate::host::extensions::media::Request::read(&body);
-        let fields = crate::host::extensions::media::fields("media", media).unwrap();
+        let fields = crate::host::extensions::media::fields(vis_contract::services::MediaRule::Media, media).unwrap();
         assert_eq!(finish(&mut rx).await.1.unwrap(), json!({"fields":fields}));
         send(&bridge, &tx, 4, "view.media", json!({"operation":"media","request":{"url":"https://example.com/image.png","path":"foo"}}));
         assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 400);
@@ -1160,7 +1160,7 @@ async fn a_revoked_callback_cannot_close_a_view_after_loading_it() {
         assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 409);
         assert!(views.1.lock().is_empty());
         assert!(store.row.lock().as_ref().unwrap().result.is_none());
-        let closed = gw.views().guest_app_operation(&gw, ("session", "activation"), "gen", close, &|_| {}, &|| Ok(())).await.unwrap();
+        let closed = gw.views().guest_app_operation(&gw, ("session", "activation"), "gen", serde_json::from_value(close).unwrap(), &|_| {}, &|| Ok(())).await.unwrap();
         let closed = json!(closed);
         assert_eq!((&closed["is_open"], &closed["result"]), (&json!(false), &json!("Done.")));
     }.await;
