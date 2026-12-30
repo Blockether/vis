@@ -8,6 +8,19 @@ const CHILD_CASE: &str = "VIS_TEST_TERMINAL_CASE";
 const UNLOCK: &[u8] = b"Unlock Vis identity: ";
 const CHOOSE: &[u8] = b"Choose Vis passphrase: ";
 const CONFIRM: &[u8] = b"Confirm Vis passphrase: ";
+const WEB_LINK: &str = "http://127.0.0.1:51390/pair#example-invitation";
+const BROWSER_CODE: &str = "012345";
+
+fn browser_target() -> Target {
+    use vis_crypto::IdentityId;
+    Target {
+        gateway: IdentityId::from_genesis(br#"{"test":"gateway"}"#).unwrap(),
+        human: IdentityId::from_genesis(br#"{"test":"owner"}"#).unwrap(),
+        client: IdentityId::from_genesis(br#"{"test":"client"}"#).unwrap(),
+        surface: Surface::Browser,
+        client_purpose: ClientPurpose::Interactive,
+    }
+}
 const TIMEOUT: Duration = Duration::from_secs(5);
 static DELIVERED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
@@ -98,6 +111,54 @@ fn terminal_child() {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+        return;
+    }
+    if matches!(case.as_str(), "unattached" | "background") {
+        assert!(matches!(show_pair_link(WEB_LINK), Err(Conflict)));
+    }
+    if matches!(case.as_str(), "redirected" | "unattached" | "background") {
+        assert!(matches!(
+            approve_browser(
+                browser_target(),
+                BROWSER_CODE,
+                std::time::Instant::now() + Duration::from_secs(30)
+            ),
+            Err(Conflict)
+        ));
+    }
+    if matches!(case.as_str(), "browser-approved" | "browser-denied") {
+        let stdin = std::io::stdin();
+        let before = attributes(stdin.as_fd()).unwrap();
+        assert!(matches!(
+            show_pair_link("http://localhost/\x1b[2J"),
+            Err(Conflict)
+        ));
+        for malformed in ["12345", "1234567", "１２３４５６", "1234 6"] {
+            assert!(matches!(
+                approve_browser(browser_target(), malformed, std::time::Instant::now()),
+                Err(Conflict)
+            ));
+        }
+        let mut wrong_target = browser_target();
+        wrong_target.surface = Surface::Native;
+        assert!(matches!(
+            approve_browser(
+                wrong_target,
+                BROWSER_CODE,
+                std::time::Instant::now() + Duration::from_secs(30)
+            ),
+            Err(Conflict)
+        ));
+        if case == "browser-approved" {
+            show_pair_link(WEB_LINK).unwrap();
+        }
+        let result = approve_browser(
+            browser_target(),
+            BROWSER_CODE,
+            std::time::Instant::now() + Duration::from_secs(30),
+        );
+        assert_eq!(result.is_ok(), case == "browser-approved");
+        assert_attributes(&before, &attributes(stdin.as_fd()).unwrap());
         return;
     }
     let signal = external_signal(&case);
@@ -209,13 +270,19 @@ impl Pty {
                 slave.try_clone().unwrap().into()
             })
             .stderr(slave.try_clone().unwrap());
+        let controlling_fd = if case.starts_with("browser-") {
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            libc::STDIN_FILENO
+        } else {
+            libc::STDERR_FILENO
+        };
         // SAFETY: the post-fork closure uses only async-signal-safe syscalls and no allocation.
         unsafe {
             command.pre_exec(move || {
                 if libc::setsid() == -1 {
                     return Err(io::Error::last_os_error());
                 }
-                if controlling && libc::ioctl(libc::STDERR_FILENO, libc::TIOCSCTTY as _, 0) == -1 {
+                if controlling && libc::ioctl(controlling_fd, libc::TIOCSCTTY as _, 0) == -1 {
                     return Err(io::Error::last_os_error());
                 }
                 Ok(())
@@ -244,6 +311,7 @@ impl Pty {
         }
     }
 
+    #[track_caller]
     fn output(&mut self, length: usize) -> Zeroizing<Vec<u8>> {
         let deadline = Instant::now() + TIMEOUT;
         let mut buffer = Zeroizing::new(Vec::with_capacity(length));
@@ -332,6 +400,20 @@ impl Pty {
             String::from_utf8_lossy(&unexpected)
         );
         assert_eq!(status.signal(), signal);
+        if let Some(stdout) = self.process.0.stdout.take() {
+            let mut output = String::new();
+            // The test harness itself writes status lines to stdout.
+            let mut stdout = stdout;
+            stdout.read_to_string(&mut output).unwrap();
+            assert!(!output.contains(WEB_LINK));
+            assert!(!output.contains("Pair Companion Web"));
+            assert!(!output.contains(BROWSER_CODE));
+        }
+        if let Some(mut stderr) = self.process.0.stderr.take() {
+            let mut output = Vec::new();
+            stderr.read_to_end(&mut output).unwrap();
+            assert!(output.is_empty(), "unexpected stderr");
+        }
         assert!(
             unexpected.is_empty(),
             "unexpected terminal output: {}",
@@ -418,6 +500,50 @@ fn local_device_changes_require_terminal_confirmation() {
         pty.write(b"\r");
     }
     pty.finish();
+}
+
+fn expect_browser_prompt(pty: &mut Pty) {
+    use crate::client_proof::portal::hex;
+    let target = browser_target();
+    let expected = format!(
+        "Pair Companion Web as LOCAL owner. This browser can sign in as the owner.\
+         Gateway: {}Owner: {}Client: {}Surface: Browser / Interactive\
+         Type the 6-digit code shown in Companion Web (input hidden): ",
+        hex(target.gateway.as_bytes()),
+        hex(target.human.as_bytes()),
+        hex(target.client.as_bytes()),
+    );
+    pty.expect_prompt(expected.as_bytes());
+}
+
+#[test]
+fn browser_pairing_displays_link_and_qr_then_accepts_exact_hidden_code() {
+    use qrcode::{EcLevel, QrCode, render::unicode::Dense1x2};
+    let mut pty = Pty::start("browser-approved");
+    let heading = format!("Open this link in Companion Web, or scan the QR code:{WEB_LINK}");
+    assert_eq!(pty.output(heading.len()).as_slice(), heading.as_bytes());
+    let qr = QrCode::with_error_correction_level(WEB_LINK, EcLevel::L)
+        .unwrap()
+        .render::<Dense1x2>()
+        .build();
+    for row in qr.lines() {
+        let expected = format!("\x1b[30;107m{row}\x1b[0m");
+        assert_eq!(pty.output(expected.len()).as_slice(), expected.as_bytes());
+    }
+    expect_browser_prompt(&mut pty);
+    pty.write(BROWSER_CODE.as_bytes());
+    pty.write(b"\r");
+    pty.finish();
+}
+
+#[test]
+fn browser_pairing_rejects_mismatch_and_cancel_without_echoing_code() {
+    for input in [b"123456\r".as_slice(), b"012345 \r", b"012345\x03"] {
+        let mut pty = Pty::start("browser-denied");
+        expect_browser_prompt(&mut pty);
+        pty.write(input);
+        pty.finish();
+    }
 }
 
 #[test]

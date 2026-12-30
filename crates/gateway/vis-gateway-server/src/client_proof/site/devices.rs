@@ -16,9 +16,31 @@ const LIFETIME: u64 = 5 * 60 * 1000;
 
 /// It belongs to the device that made the code. A login is renewed meanwhile.
 pub(super) struct Desk {
-    owner: Target,
+    owner: Approver,
     ends: u64,
     phase: Phase,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Approver {
+    Browser(Target),
+    Terminal(IdentityId),
+}
+
+impl Approver {
+    fn parties<'a>(self, state: &'a State, client: &'a History) -> Result<Parties<'a>, Invalid> {
+        match self {
+            Self::Browser(owner) => Ok(Parties {
+                client,
+                ..state.people.parties(owner)?
+            }),
+            Self::Terminal(owner) => Ok(Parties {
+                gateway: state.people.gateway(),
+                human: state.people.human(owner).ok_or(Invalid)?,
+                client,
+            }),
+        }
+    }
 }
 
 enum Phase {
@@ -109,7 +131,7 @@ impl<I: Installation> Site<I> {
                 owner,
                 phase: Phase::Asked(request),
                 ..
-            } if *owner == target && request.proof.is_some() => Ok(request),
+            } if *owner == Approver::Browser(target) && request.proof.is_some() => Ok(request),
             _ => Err(Invalid),
         }
     }
@@ -121,9 +143,13 @@ impl<I: Installation> Site<I> {
         credential: &Credential,
     ) -> Result<[u8; 32], Invalid> {
         self.check_owner(target, credential)?;
+        self.offer(Approver::Browser(target))
+    }
+
+    fn offer(&mut self, owner: Approver) -> Result<[u8; 32], Invalid> {
         let secret = random()?;
         self.device = Some(Desk {
-            owner: target,
+            owner,
             ends: ticks()?.checked_add(LIFETIME).ok_or(Invalid)?,
             phase: Phase::Offered(secret),
         });
@@ -148,17 +174,17 @@ impl<I: Installation> Site<I> {
         let client = original(verify_genesis(Kind::Client, &evidence).map_err(|_| Invalid)?)?;
         let state = self.state.as_ref().ok_or(Invalid)?;
         check_unknown(state, client.id())?;
-        let known = state.people.parties(owner)?;
-        let parties = Parties {
-            client: &client,
-            ..known
-        };
+        let parties = owner.parties(state, &client)?;
         let enrollment = state
             .authority
             .registry(|roster| Enrollment::issue(browser(&parties), nonce, &parties, roster))?;
         let document = enrollment.document()?.to_vec();
         let attempt = random()?;
-        self.live_desk()?.phase = Phase::Asked(Box::new(Request {
+        let desk = self.live_desk()?;
+        if matches!(desk.owner, Approver::Terminal(_)) {
+            desk.ends = desk.ends.min(ticks()?.checked_add(60_000).ok_or(Invalid)?);
+        }
+        desk.phase = Phase::Asked(Box::new(Request {
             attempt,
             enrollment,
             client,
@@ -189,10 +215,7 @@ impl<I: Installation> Site<I> {
         if request.attempt != *attempt || request.proof.is_some() {
             return Err(Invalid);
         }
-        let parties = Parties {
-            client: &request.client,
-            ..state.people.parties(*owner)?
-        };
+        let parties = owner.parties(state, &request.client)?;
         state
             .authority
             .registry(|roster| request.enrollment.check_client(&parties, roster, &proof))?;
@@ -324,10 +347,81 @@ impl<I: Installation> Site<I> {
                 roster.drop_device(device, db)
             })?;
         // A code of the removed device ends too.
-        self.device = self
-            .device
-            .take()
-            .filter(|desk| desk.owner.client != device);
+        self.device = self.device.take().filter(
+            |desk| !matches!(desk.owner, Approver::Browser(owner) if owner.client == device),
+        );
         Ok(())
+    }
+}
+
+impl Site<crate::identity_files::bootstrap::LocalOwner<'_>> {
+    pub(crate) fn offer_browser(&mut self) -> Result<[u8; 32], Invalid> {
+        let owner = self
+            .state
+            .as_ref()
+            .ok_or(Invalid)?
+            .authority
+            .registry(|roster| {
+                use crate::client_proof::invitation::admission::Policy;
+                roster.current_owner()
+            })?;
+        self.offer(Approver::Terminal(owner))
+    }
+
+    /// Only the foreground operator can consume this request. A refusal burns it.
+    pub(crate) fn confirm_browser(
+        &mut self,
+        confirm: impl FnOnce(Target, &str, std::time::Instant) -> Result<(), Invalid>,
+    ) -> Result<bool, Invalid> {
+        let desk = self.live_desk()?;
+        if !matches!(&desk.phase, Phase::Asked(request) if request.proof.is_some()) {
+            return Ok(false);
+        }
+        let Desk {
+            owner: owner @ Approver::Terminal(_),
+            ends,
+            phase: Phase::Asked(request),
+        } = self.device.take().ok_or(Invalid)?
+        else {
+            return Err(Invalid);
+        };
+        let state = self.state.as_mut().ok_or(Invalid)?;
+        let parties = owner.parties(state, &request.client)?;
+        let target = browser(&parties);
+        let remaining = ends.checked_sub(ticks()?).ok_or(Invalid)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(remaining);
+        confirm(target, &request.number()?, deadline)?;
+        if ticks()? >= ends {
+            return Err(Invalid);
+        }
+        check_unknown(state, target.client)?;
+        let approval = self
+            .installation
+            .approve_browser(target, &request.enrollment)?;
+        let human = original(
+            state
+                .evidence
+                .load(Kind::Human, target.human.as_bytes())
+                .map_err(|_| Invalid)?,
+        )?;
+        state
+            .evidence
+            .save(Kind::Client, &request.evidence)
+            .map_err(|_| Invalid)?;
+        if ticks()? >= ends {
+            return Err(Invalid);
+        }
+        state.authority.enroll_browser(
+            request.enrollment,
+            &parties,
+            [&approval, request.proof.as_deref().ok_or(Invalid)?],
+        )?;
+        state.people.insert(human, request.client);
+        Ok(true)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn expire_browser(&mut self) {
+        self.device.as_mut().unwrap().ends = 0;
     }
 }

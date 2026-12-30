@@ -1,5 +1,6 @@
-//! Interactive passphrase input for a local installation. Never reads a pipe.
+//! Interactive input and display for a local installation. Never reads a pipe.
 use super::{Conflict, StoreError};
+use crate::client_proof::enrollment::{ClientPurpose, Surface, Target};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
@@ -80,7 +81,90 @@ pub(crate) fn consent(
     Ok(())
 }
 
+/// Display the private invitation as a link and QR code only on the controlling TTY.
+pub(crate) fn show_pair_link(link: &str) -> Result<(), StoreError> {
+    use qrcode::{EcLevel, QrCode, render::unicode::Dense1x2};
+
+    // Only print an ASCII URI, never terminal controls or extra lines.
+    if link.is_empty() || !link.bytes().all(|byte| matches!(byte, b'!'..=b'~')) {
+        return Err(Conflict);
+    }
+    let qr = QrCode::with_error_correction_level(link.as_bytes(), EcLevel::L)
+        .map_err(|_| Conflict)?
+        .render::<Dense1x2>()
+        .build();
+    use std::fmt::Write as _;
+    let mut display =
+        format!("Open this link in Companion Web, or scan the QR code:\r\n{link}\r\n");
+    // Black modules on white, independent of the terminal theme. Reset before each newline.
+    for row in qr.lines() {
+        write!(display, "\x1b[30;107m{row}\x1b[0m\r\n").map_err(|_| Conflict)?;
+    }
+    with_terminal_output(|tty| write_pair_display(tty, display.as_bytes()))
+}
+
+fn write_pair_display(tty: &mut File, mut bytes: &[u8]) -> Result<(), StoreError> {
+    use std::time::{Duration, Instant};
+
+    // A dense QR may fill the nonblocking TTY's buffer. Bound the wait and recheck foreground.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !bytes.is_empty() {
+        foreground(tty.as_fd())?;
+        if Instant::now() >= deadline {
+            return Err(Conflict);
+        }
+        match tty.write(bytes) {
+            Ok(count) if count > 0 => bytes = &bytes[count..],
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => (),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            _ => return Err(Conflict),
+        }
+    }
+    Ok(())
+}
+
+/// Require the operator to confirm LOCAL owner access using the code shown in the browser.
+pub(crate) fn approve_browser(
+    target: Target,
+    number: &str,
+    deadline: std::time::Instant,
+) -> Result<(), StoreError> {
+    use crate::client_proof::portal::hex;
+
+    if target.surface != Surface::Browser
+        || target.client_purpose != ClientPurpose::Interactive
+        || number.len() != 6
+        || !number.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(Conflict);
+    }
+    let message = format!(
+        "Pair Companion Web as LOCAL owner. This browser can sign in as the owner.\r\n\
+         Gateway: {}\r\nOwner: {}\r\nClient: {}\r\nSurface: {:?} / {:?}\r\n\
+         Type the 6-digit code shown in Companion Web (input hidden): ",
+        hex(target.gateway.as_bytes()),
+        hex(target.human.as_bytes()),
+        hex(target.client.as_bytes()),
+        target.surface,
+        target.client_purpose,
+    );
+    if timed_input(message.as_bytes(), false, Some(deadline))?.as_slice() != number.as_bytes() {
+        return Err(Conflict);
+    }
+    Ok(())
+}
+
 fn hidden_input(message: &[u8], confirm: bool) -> Result<Zeroizing<Vec<u8>>, StoreError> {
+    timed_input(message, confirm, None)
+}
+
+fn timed_input(
+    message: &[u8],
+    confirm: bool,
+    deadline: Option<std::time::Instant>,
+) -> Result<Zeroizing<Vec<u8>>, StoreError> {
     let _reader = READER.try_lock().map_err(|_| Conflict)?;
     let source = File::from(
         std::io::stdin()
@@ -89,33 +173,48 @@ fn hidden_input(message: &[u8], confirm: bool) -> Result<Zeroizing<Vec<u8>>, Sto
             .map_err(|_| Conflict)?,
     );
     foreground(source.as_fd())?;
-    let mut terminal = OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
-        .open("/dev/tty")
-        .map_err(|_| Conflict)?;
     let _mask = JobControl::block()?;
+    let mut terminal = terminal_output()?;
     let signals = Signals::install()?;
     let mut hidden = Hidden::enter(source.as_fd())?;
-    let result = read_passphrase(message, confirm, &source, &mut terminal, &hidden.original);
+    let result = read_passphrase(
+        message,
+        confirm,
+        deadline,
+        &source,
+        &mut terminal,
+        &hidden.original,
+    );
     hidden.restore()?;
     signals.finish()?;
     result
 }
 
 pub(super) fn display_recovery(key: &[u8]) -> Result<(), StoreError> {
+    with_terminal_output(|tty| {
+        tty.write_all(b"Save this Recovery Key offline. It will not be shown again.\r\n")
+            .and_then(|()| tty.write_all(key))
+            .and_then(|()| tty.write_all(b"\r\n"))
+            .map_err(|_| Conflict)
+    })
+}
+
+fn with_terminal_output(
+    write: impl FnOnce(&mut File) -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
     let _reader = READER.try_lock().map_err(|_| Conflict)?;
     let _mask = JobControl::block()?;
-    let mut tty = OpenOptions::new()
+    write(&mut terminal_output()?)
+}
+
+fn terminal_output() -> Result<File, StoreError> {
+    let tty = OpenOptions::new()
         .write(true)
         .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
         .open("/dev/tty")
         .map_err(|_| Conflict)?;
     foreground(tty.as_fd())?;
-    tty.write_all(b"Save this Recovery Key offline. It will not be shown again.\r\n")
-        .and_then(|()| tty.write_all(key))
-        .and_then(|()| tty.write_all(b"\r\n"))
-        .map_err(|_| Conflict)
+    Ok(tty)
 }
 
 pub(crate) fn available() -> bool {
@@ -332,6 +431,7 @@ impl Drop for Signals {
 }
 
 struct Keys<'a> {
+    deadline: Option<std::time::Instant>,
     settings: &'a libc::termios,
     disabled: libc::cc_t,
 }
@@ -353,6 +453,7 @@ impl Keys<'_> {
 fn read_passphrase(
     message: &[u8],
     confirm: bool,
+    deadline: Option<std::time::Instant>,
     source: &File,
     terminal: &mut File,
     original: &libc::termios,
@@ -360,6 +461,7 @@ fn read_passphrase(
     // SAFETY: source is live and _PC_VDISABLE asks for its disabled control-character value.
     let disabled = unsafe { libc::fpathconf(source.as_raw_fd(), libc::_PC_VDISABLE) };
     let keys = Keys {
+        deadline,
         settings: original,
         disabled: u8::try_from(disabled).map_err(|_| Conflict)?,
     };
@@ -394,7 +496,7 @@ fn line(mut source: &File, keys: &Keys<'_>) -> Result<Zeroizing<Vec<u8>>, StoreE
     let mut byte = Zeroizing::new([0_u8]);
     let mut invalid = false;
     loop {
-        wait_for_input(source)?;
+        wait_for_input(source, keys.deadline)?;
         let count = match source.read(byte.as_mut()) {
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
             result => result.map_err(|_| Conflict)?,
@@ -418,14 +520,16 @@ fn line(mut source: &File, keys: &Keys<'_>) -> Result<Zeroizing<Vec<u8>>, StoreE
     }
 }
 
-fn wait_for_input(source: &File) -> Result<(), StoreError> {
+fn wait_for_input(source: &File, deadline: Option<std::time::Instant>) -> Result<(), StoreError> {
     let mut fd = libc::pollfd {
         fd: source.as_raw_fd(),
         events: libc::POLLIN,
         revents: 0,
     };
     loop {
-        if INTERRUPTED.load(Ordering::Relaxed) != 0 {
+        if deadline.is_some_and(|end| std::time::Instant::now() >= end)
+            || INTERRUPTED.load(Ordering::Relaxed) != 0
+        {
             return Err(Conflict);
         }
         foreground(source.as_fd())?;

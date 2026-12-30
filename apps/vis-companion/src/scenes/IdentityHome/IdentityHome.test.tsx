@@ -135,10 +135,13 @@ it('adds this device only after a click and shows the number until the approval'
   });
   render(<IdentityHome signer={signer} invite={deviceLink} />);
   const add = await screen.findByRole('button', { name: 'Add this device' });
+  expect(screen.getByText('Add this device to your gateway? You’ll need to confirm the pairing.')).toBeVisible();
   expect(client.addDevice).not.toHaveBeenCalled();
   expect(client.signIn).not.toHaveBeenCalled();
   fireEvent.click(add);
   expect(await screen.findByLabelText('Number')).toHaveTextContent('042137');
+  expect(screen.getByText('Type these six digits in the terminal that displayed the pairing link.')).toBeVisible();
+  expect(screen.getByText('If the link came from another browser, compare the numbers there and approve only if they match.')).toBeVisible();
   expect(client.addDevice.mock.calls[0][1]).toBe('ab'.repeat(32));
   expect(screen.queryByText('Opening People settings…')).toBeNull();
   approve();

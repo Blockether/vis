@@ -145,11 +145,23 @@ async fn stored<T: Send + 'static>(
 }
 
 pub(crate) fn web_root() -> Option<PathBuf> {
-    let root = Var::WebDir
-        .path()
-        .or_else(|| bundled_web(&std::env::current_exe().ok()?))?
-        .canonicalize()
-        .ok()?;
+    checked_web(
+        Var::WebDir
+            .path()
+            .or_else(|| bundled_web(&std::env::current_exe().ok()?))?,
+    )
+}
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "linux", target_os = "macos")
+))]
+pub(crate) fn local_web_root() -> Option<PathBuf> {
+    checked_web(std::env::current_exe().ok()?.parent()?.join("vis-web"))
+}
+
+fn checked_web(path: PathBuf) -> Option<PathBuf> {
+    let root = path.canonicalize().ok()?;
     let index = root.join("index.html").canonicalize().ok()?;
     (index.starts_with(&root) && index.is_file()).then_some(root)
 }
@@ -292,6 +304,15 @@ pub(crate) async fn web_asset(
     path: &str,
     headers: &hyper::HeaderMap,
 ) -> Option<vis_gateway_core::Response> {
+    web_asset_from(method, path, headers, web_root).await
+}
+
+pub(crate) async fn web_asset_from(
+    method: &hyper::Method,
+    path: &str,
+    headers: &hyper::HeaderMap,
+    root: fn() -> Option<PathBuf>,
+) -> Option<vis_gateway_core::Response> {
     let (file, mime) = web_file(path)?;
     // A browser keeps a file whose name changes with its content. It asks for the others again.
     let cache = if is_named_by_content(file) {
@@ -311,7 +332,7 @@ pub(crate) async fn web_asset(
         }
     }
     let mut response = tokio::task::spawn_blocking(move || {
-        let root = web_root()?;
+        let root = root()?;
         let file = root.join(file).canonicalize().ok()?;
         if !file.starts_with(&root) {
             return None;

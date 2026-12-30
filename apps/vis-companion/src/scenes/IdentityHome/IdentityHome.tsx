@@ -123,16 +123,17 @@ export function IdentityHome({ signer, invite = null }: { signer: Signer; invite
   if ('secret' in view) {
     return <main className="mx-auto flex min-w-0 max-w-2xl flex-col gap-(--layout-md) [overflow-wrap:anywhere]">
       <h1 className="type-navigation-title"><bdi>{location.host}</bdi></h1>
-      <p>Add this device to your gateway? You approve it in the browser that shows the code.</p>
+      <p>Add this device to your gateway? You’ll need to confirm the pairing.</p>
       <Button nativeClick className="self-start" onClick={() => add(view.secret)}>Add this device</Button>
     </main>;
   }
   if ('number' in view) {
     return <main className="mx-auto flex min-w-0 max-w-2xl flex-col gap-(--layout-md) [overflow-wrap:anywhere]">
       <h1 className="type-navigation-title"><bdi>{location.host}</bdi></h1>
-      <p>Compare this number with the browser that shows the code. Approve there within one minute.</p>
+      <p>Type these six digits in the terminal that displayed the pairing link.</p>
+      <p>If the link came from another browser, compare the numbers there and approve only if they match.</p>
       <output aria-label="Number" className="type-navigation-title">{view.number}</output>
-      <output>Waiting for the approval…</output>
+      <output>Waiting for approval (up to one minute)…</output>
     </main>;
   }
   if (view.phase === 'busy') return <output>Connecting…</output>;

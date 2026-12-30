@@ -86,11 +86,6 @@ fn execute(
     {
         return Err("LOCAL requires direct passphrase access, not remote or legacy flags.");
     }
-    if action == Action::Pair && !args.flag(Name::Exchange) {
-        return Err(
-            "Use gateway pair --db PATH --exchange DIR for LOCAL. Bearer QR pairing is disabled.",
-        );
-    }
     if args.repeated(Name::Db).count() > 1 || (action != Action::Start && !args.flag(Name::Db)) {
         return Err("Specify one explicit --db PATH for LOCAL.");
     }
@@ -117,7 +112,7 @@ fn execute(
                 "LOCAL passphrase replaced. Both identities are unchanged.\n",
             ))
         }
-        Action::Pair => {
+        Action::Pair if args.flag(Name::Exchange) => {
             let exchange = args
                 .value(Name::Exchange)
                 .ok_or("Missing LOCAL exchange directory.")?;
@@ -126,10 +121,11 @@ fn execute(
             )?;
             Ok(Output::stdout("LOCAL owner device paired.\n"))
         }
-        Action::Start => {
+        Action::Start | Action::Pair => {
             launcher
                 .with_site(db, |site| {
-                    Ok(crate::server::identity::local::LocalHttp::new(site).start(&options))
+                    Ok(crate::server::identity::local::LocalHttp::new(site)
+                        .start(&options, action == Action::Pair))
                 })
                 .map_err(
                     |_| "LOCAL unlock failed. Check the installation, database and device records.",

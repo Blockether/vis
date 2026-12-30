@@ -94,7 +94,7 @@ pub(in crate::identity_files::protection::host) fn terminal_operator() {
         &args,
     )
     .unwrap();
-    assert!(refused.stderr.contains("--exchange"));
+    assert!(refused.stderr.contains("--db"));
     assert_eq!(invoke("recover", &[]).code, 0);
     assert!(invoke("start", &[]).stderr.contains("unlock failed"));
     let verified = invoke("start", &[]);

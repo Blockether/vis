@@ -185,6 +185,21 @@ impl<R> std::fmt::Debug for Authority<R> {
     }
 }
 
+impl Authority<super::roster::Roster> {
+    /// A signed LOCAL owner approval, never an invitation or a host grant.
+    pub(super) fn enroll_browser(
+        &self,
+        enrollment: super::enrollment::Enrollment,
+        parties: &Parties<'_>,
+        proofs: [&[u8]; 2],
+    ) -> Result<(), Invalid> {
+        let State { db, registry, .. } = &mut *self.lock()?;
+        registry
+            .enroll_owner(enrollment, parties, db, proofs)
+            .map(|_| ())
+    }
+}
+
 impl<R: Approved> Authority<R> {
     pub fn new(db: Credentials, registry: R) -> Self {
         Self(

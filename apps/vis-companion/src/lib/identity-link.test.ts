@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { deviceSecret, identityLink, isElsewhere, takeIdentityLink } from './identity-link';
+import { deviceSecret, identityLink, isCodePage, isElsewhere, takeIdentityLink } from './identity-link';
 
 const secret = `${'ab'.repeat(32)}#${'cd'.repeat(32)}`;
 const invitation = `vis://invite/person/${secret}`;
@@ -45,6 +45,29 @@ it('reads the link of a new device and takes its secret out of the address bar',
   const win = page(at);
   expect(takeIdentityLink(win)).toBe(at);
   expect(win.history.replaceState).toHaveBeenCalledExactlyOnceWith(null, '', '/#/identity');
+});
+
+it.each(['http://127.0.0.1:8765', 'http://[::1]:8765'])(
+  'accepts a LOCAL device QR on %s and clears its fragment before enrollment', origin => {
+    const code = 'cd'.repeat(32);
+    const link = new URL(`/#/identity?device=${code}`, origin);
+    const modules = Array<boolean>(21 * 21).fill(true);
+    expect(isCodePage({ address: origin, link: link.href, modules }, 'device')).toBe(true);
+    expect(isElsewhere(link.href, origin)).toBe(false);
+    expect(isElsewhere(link.href, 'http://localhost:8765')).toBe(true);
+    const anotherPort = new URL(origin);
+    anotherPort.port = '8766';
+    expect(isElsewhere(link.href, anotherPort.origin)).toBe(true);
+    const win = page(link.hash);
+    expect(deviceSecret(takeIdentityLink(win) ?? '')).toBe(code);
+    expect(win.history.replaceState).toHaveBeenCalledExactlyOnceWith(null, '', '/#/identity');
+  },
+);
+
+it('rejects a plaintext device QR outside loopback', () => {
+  const address = 'http://192.168.1.10:8765';
+  const link = `${address}/#/identity?device=${'cd'.repeat(32)}`;
+  expect(isCodePage({ address, link, modules: Array<boolean>(21 * 21).fill(true) }, 'device')).toBe(false);
 });
 
 it('knows a link that opens another address', () => {

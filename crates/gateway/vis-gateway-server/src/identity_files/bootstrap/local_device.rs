@@ -197,6 +197,8 @@ impl Startup<'_> {
         let (active, owner) = self.local_authority(root, host)?;
         let local = LocalOwner {
             slot: &self.gateway,
+            human: self.local.as_ref().ok_or(Conflict)?,
+            verify: &|| host.verify(&active),
             pair: active.installation,
             owner,
         };
@@ -257,9 +259,48 @@ impl Startup<'_> {
 
 /// A committed LOCAL owner is fixed. No invitation or remote claim can set it.
 pub(crate) struct LocalOwner<'a> {
+    human: &'a Slot<'a>,
+    verify: &'a dyn Fn() -> Result<(), StoreError>,
     slot: &'a Slot<'a>,
     pair: Installation,
     owner: IdentityId,
+}
+
+fn sign_device(
+    slot: &Slot<'_>,
+    installation: Installation,
+    document: &[u8],
+) -> Result<Vec<u8>, StoreError> {
+    authenticated_human(slot, installation, |seed, owner, _| {
+        pair(seed)?
+            .sign(
+                Context {
+                    signer: owner,
+                    epoch: 0,
+                    purpose: Purpose::ClientEnrollment,
+                },
+                document,
+            )
+            .map_err(|_| Corrupt)
+    })
+}
+
+impl LocalOwner<'_> {
+    pub(crate) fn approve_browser(
+        &self,
+        target: Target,
+        enrollment: &Enrollment,
+    ) -> Result<Vec<u8>, Invalid> {
+        if target.gateway != self.pair.gateway
+            || target.human != self.owner
+            || target.surface != Surface::Browser
+            || target.client_purpose != ClientPurpose::Interactive
+        {
+            return Err(Invalid);
+        }
+        (self.verify)().map_err(|_| Invalid)?;
+        sign_device(self.human, self.pair, enrollment.document()?).map_err(|_| Invalid)
+    }
 }
 
 impl site::Installation for LocalOwner<'_> {
@@ -442,18 +483,7 @@ impl LocalDevices<'_> {
         if epoch != 0 {
             return Err(Conflict);
         }
-        let approval = authenticated_human(self.slot, self.installation, |seed, owner, _| {
-            pair(seed)?
-                .sign(
-                    Context {
-                        signer: owner,
-                        epoch,
-                        purpose: Purpose::ClientEnrollment,
-                    },
-                    document,
-                )
-                .map_err(|_| Corrupt)
-        })?;
+        let approval = sign_device(self.slot, self.installation, document)?;
         // Unreferenced evidence grants nothing, even on a failed credential
         // write. No retry through a possibly advanced in-memory authority.
         self.spent = true;
