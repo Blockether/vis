@@ -127,7 +127,7 @@ it('paints a shell block with its outcome, aside and live tail', () => {
   paintActivity({ activity });
   expect(document.querySelector('[data-activity-outcome]')).toHaveTextContent('41 passed');
   expect(document.querySelector('[data-activity-aside]')).toHaveTextContent('~/vis · exit 0');
-  expect(document.querySelector('[data-activity-shell]')).toBeNull();
+  expect(document.querySelector('[data-shell-view]')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /npm test && npm run lint/ }));
   const block = screen.getByRole('group', { name: 'Shell' });
   // A phone hides the aside in the head line, so the open step repeats it first.

@@ -9,6 +9,7 @@ import clojureLogo from './language-logos/clojure.svg';
 import pythonLogo from './language-logos/python.svg';
 import javascriptLogo from './language-logos/javascript.svg';
 import { keyed } from '../lib/keyed';
+import { ShellView } from './ShellView';
 import { Fragment, useContext, useState } from 'react';
 import { commandLabel, operationIcon } from '../lib/digest-caption';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
@@ -476,7 +477,6 @@ function activityContentRuns(content: ActivityContent[number][]): ActivityConten
  */
 const ACTIVITY_TEXT_INSET = 'px-(--layout-md)';
 
-const SHELL_STAGE = /^(&&|\|\||\||;)\s*([\s\S]*)$/;
 /** Output lines that a closed, running Shell step shows under its head. */
 const ACTIVITY_SHELL_TAIL = 3;
 
@@ -487,81 +487,6 @@ function commandPreview(command: string) {
   return command.trim().replace(/\s*\n\s*/g, ' ') || 'shell command';
 }
 
-function ShellCommand({ command }: Pick<ActivityShellBlock, 'command'>) {
-  const stages = keyed(command, (stage) => stage).map(({ item: stage, key }, index) => {
-    const match = index > 0 ? SHELL_STAGE.exec(stage) : null;
-    return (
-      <div
-        key={key}
-        data-shell-stage
-        className={`whitespace-pre-wrap [overflow-wrap:anywhere] text-code-foreground ${index > 0 ? 'pl-(--layout-marker)' : ''}`}
-      >
-        {index === 0 ? (
-          <>
-            <span aria-hidden="true" className="text-dialog-hint">
-              ${' '}
-            </span>
-            <span>{stage}</span>
-          </>
-        ) : match ? (
-          <>
-            <span className="text-code-syntax-keyword">{match[1]}</span> {match[2]}
-          </>
-        ) : (
-          stage
-        )}
-      </div>
-    );
-  });
-  if (!command.length) return null;
-  return (
-    <div>
-      <div className="mb-(--layout-xs) emphasis-heading text-dialog-hint">Command</div>
-      {stages}
-    </div>
-  );
-}
-
-/**
- * A command and what it printed. Each stage of the command is on its own line, with its
- * operator first. Standard error uses the error ink. With `tail`, show only the last
- * `tail` output lines, one row each, as a running step's live view.
- */
-function ActivityShell({ block, tail }: { block: ActivityShellBlock; tail?: number }) {
-  // The whole output wraps, so each part is one element. A cut line needs an element of its own.
-  const parts =
-    tail === undefined
-      ? block.output
-      : block.output
-          .flatMap(({ stream, text }) => text.split('\n').map((line) => ({ stream, text: line })))
-          .slice(-tail);
-  const row = tail === undefined ? 'whitespace-pre-wrap break-words' : 'truncate whitespace-pre';
-  return (
-    <div
-      data-activity-shell
-      role="group"
-      aria-label="Shell"
-      className="max-w-full overflow-x-auto overscroll-x-contain py-(--layout-hairline) face-app type-trace-caption rhythm-tab"
-    >
-      {tail === undefined && <ShellCommand command={block.command} />}
-      {tail === undefined && block.command.length > 0 && (parts.length > 0 || Boolean(block.omitted_lines)) && (
-        <div className="mb-(--layout-xs) mt-(--layout-sm) border-t border-edge-strong pt-(--layout-sm) emphasis-heading text-dialog-hint">Output</div>
-      )}
-      {tail === undefined && Boolean(block.omitted_lines) && (
-        <div className="text-dialog-hint">… {block.omitted_lines} earlier lines</div>
-      )}
-      {parts.map(({ stream, text }, index) => (
-        <div
-          key={index}
-          data-shell-stream={stream}
-          className={`${row} ${stream === 'stderr' ? 'text-code-error' : 'text-code-result'}`}
-        >
-          {/(^|\n)$/.test(text) ? `${text}\u00a0` : text}
-        </div>
-      ))}
-    </div>
-  );
-}
 function runIdentity([block]: ActivityContent[number][]) {
   if ('attachment_id' in block) return block.attachment_id;
   if (block.type === 'shell') return JSON.stringify(block.command);
@@ -689,7 +614,7 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
               </div>
             );
           case 'shell':
-            return <ActivityShell key={key} block={block} />;
+            return <ShellView key={key} {...block} />;
           case 'progress':
             return (
               <div key={key} className={`${ACTIVITY_TEXT_INSET} type-trace-caption text-dialog-hint`}>
@@ -1364,7 +1289,7 @@ function ActivityStep({
         )}
       </div>
       {!open && running && shell && shell.output.length > 0 && (
-        <ActivityShell block={shell} tail={ACTIVITY_SHELL_TAIL} />
+        <ShellView {...shell} tail={ACTIVITY_SHELL_TAIL} />
       )}
       {open && (
         <div className={`overflow-clip ${transcriptEnterClass}`}>

@@ -14,6 +14,7 @@ import { Kbd } from '@/components/ui/kbd';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { ChevronIcon, FullScreenIcon, StopIcon } from './icons';
+import { ShellView } from './ShellView';
 
 const TOGGLE = 'background-tasks';
 const STOP_ALL = 'background-stop-all';
@@ -394,10 +395,10 @@ function TaskOutput({ client, sid, task, ended, onOpenView }: OutputProps) {
         onScroll={({ currentTarget: node }) => {
           follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 4;
         }}>
-        <div className="mb-(--layout-lg) break-all emphasis-strong"><span aria-hidden className="text-accent">{task.kind === 'shell' && !repl ? '$' : '›'} </span>{name}</div>
+        <ShellView command={[name]} prompt={task.kind === 'shell' && !repl ? '$' : '›'} outputLabel={`Output of ${name}`}
+          output={text ? [{ stream: 'stdout', text }] : []} />
         {failed && <p role="alert" className="text-code-error">Could not read the output.</p>}
         <div className="text-code-duration">{outputHint(lines, failed, ended, repl)}</div>
-        {text && <pre aria-label={`Output of ${name}`} className="m-0 whitespace-pre-wrap break-all face-app">{text}</pre>}
       </div>
       <div className="flex shrink-0 items-center justify-end gap-(--layout-gap) px-(--layout-gutter) py-(--layout-sm) type-trace-caption text-dialog-hint">
         {onOpenView && <Button variant="ghost" size="sm" onClick={onOpenView}>Open view</Button>}
