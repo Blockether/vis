@@ -54,7 +54,7 @@ Use the `variants` prop of `Example` for alternative views of one control. Pass 
 Keep design proposals outside the catalogue. Show controls and states that ship in Companion.
 Register current Companion screens and dialogs in `src/look/registry.ts`. Use the real screen or its harness.
 Keep isolated layouts for automated measurements in `src/look/layout-fixtures.ts` instead.
-Only the layout checks load those fixtures. The design check compares shared controls with a production build in memory.
+Layout checks and fragment exports can load those fixtures. The design check compares shared controls with a production build in memory.
 Expand it under Screens to interact inline. Full screen opens that state alone.
 
 Run these in `apps/vis-companion` while the dev web is up.
@@ -66,12 +66,25 @@ npm run design:shot -- button search-input
 npm run design:shot -- checkbox --script
 npm run design:shot -- button --variables --device phone --theme blockether-dark
 npm run design:shot -- --scene Settings --state navigation
+npm run design:fragment -- --fixture RunCases --state closed --selector .transcript-column --out design-shots/steps.html
 ```
 
 The screenshot command reads port 15274. It saves PNGs to `design-shots/` for phone and
 desktop in light and dark by default. Inspect all four and test open, hover, focus and pressed
 states. The design check verifies coverage of shared controls, clipping, interactions and an
 inline screen. For changes to an actual screen, check it in the running app as well.
+
+For Visualize comparisons, export the real control or scene as the unchanged reference.
+`design:fragment` reads the same design server. Choose a catalogue selector, a `--scene`
+or a layout `--fixture`. Select one complete subtree, including its layout and typography classes.
+The static fragment includes real DOM, SVGs, responsive CSS and the local Latin fonts.
+Add `--variant "Compact=compact.css"` once per proposal to compare CSS overrides on the same DOM.
+The first copy always keeps the original styles.
+React handlers, portals and external assets stay in the app. Use compact, self-contained specimens.
+For interactive alternatives, use `openDesign` and `designMarkup` from `scripts/design-fragment.mjs`
+to capture each state. Share one `designTemplate` with `designStyles`, call `mount` for each copy
+and apply only the proposed changes. `test:design` compares the exported transcript pixel for
+pixel with Companion in both themes at phone and desktop widths.
 
 The gallery and plugin SDK read public properties from `src/tokens.css` and
 `src/lib/themes.generated.css`. After adding or removing a property, run
