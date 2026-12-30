@@ -256,8 +256,8 @@ fn trusted_search<'a>(
     Ok(false)
 }
 
-const SYSTEM: &str = "python";
-const IMPLEMENTATION: &str = "cpython";
+pub(in crate::host) const SYSTEM: &str = "python";
+pub(in crate::host) const IMPLEMENTATION: &str = "cpython";
 pub(super) const PORTABLE: &str = "micropython";
 
 /// The portable fallback shares the built-in language's naming rules.
@@ -330,7 +330,7 @@ pub(in crate::host) async fn bind_scope(
     bind_session(package, home, None).await
 }
 
-/// Recover an existing host Python binding without waiting for PATH or running a probe.
+/// Recover an existing interpreter of the host without waiting for PATH or running a probe.
 /// Other unbound runtimes have no selection that can be proven here.
 pub(in crate::host) async fn cached_scope(package: Arc<Package>, home: &Path) -> Arc<Package> {
     let Some(spec) = package.descriptor().interpreter.as_ref().filter(|spec| {
@@ -349,7 +349,7 @@ pub(in crate::host) async fn cached_scope(package: Arc<Package>, home: &Path) ->
     };
     let cached = crate::host::spawn_blocking(move || {
         let cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-        cached_python(
+        cached_interpreter(
             &cache,
             &Key {
                 minimum,
@@ -458,7 +458,7 @@ fn resolve(
         .map_err(unavailable);
     }
     let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(interpreter) = cached_python(&cache, &key) {
+    if let Some(interpreter) = cached_interpreter(&cache, &key) {
         return Ok(Arc::clone(interpreter));
     }
     cache.remove(&key);
@@ -483,7 +483,10 @@ fn resolve(
     Ok(interpreter)
 }
 
-fn cached_python<'a>(cache: &'a InterpreterCache, key: &Key) -> Option<&'a Arc<SystemInterpreter>> {
+fn cached_interpreter<'a>(
+    cache: &'a InterpreterCache,
+    key: &Key,
+) -> Option<&'a Arc<SystemInterpreter>> {
     let (stamp, interpreter) = cache.get(key)?;
     (ProbeStamp::read(&stamp.binary.path, true).as_ref() == Some(stamp)).then_some(interpreter)
 }

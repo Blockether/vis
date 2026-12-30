@@ -45,10 +45,10 @@ async fn cold_provider_lookup_reuses_a_cached_interpreter_without_probing() {
     let home = scratch.0.join("home");
     let project = scratch.0.join("project");
     let package_dir = scratch.0.join("package");
-    let executable = scratch.0.join("python");
+    let executable = scratch.0.join(interpreter::SYSTEM);
     let probe_log = executable.with_extension("probes");
     let reply = json!({
-        "implementation": "cpython", "version": [3, 12, 1], "gil": true,
+        "implementation": interpreter::IMPLEMENTATION, "version": [3, 12, 1], "gil": true,
         "executable": executable, "prefix": scratch.0, "base_prefix": scratch.0
     });
     vis_testkit::write_program(
@@ -56,22 +56,23 @@ async fn cold_provider_lookup_reuses_a_cached_interpreter_without_probing() {
         format!("#!/bin/sh\nprintf x >> \"$0.probes\"\n/bin/cat <<'EOF'\n{reply}\nEOF\n"),
     )
     .unwrap();
-    let raw = json!({"runtime_settings": {"python": {"interpreter": executable}}});
+    let raw = json!({"runtime_settings": {interpreter::SYSTEM: {"interpreter": executable}}});
     source(&home, "config.yml", raw.to_string());
     source(
         &package_dir,
         "vis-runtime.json",
-        br#"{
-            "descriptor_version":3,"id":"python","display_name":"Python","version":"1.0.0",
-            "language":"python","protocols":{"session":2,"extension":1},
+        r#"{
+            "descriptor_version":3,"id":"SYSTEM","display_name":"System","version":"1.0.0",
+            "language":"SYSTEM","protocols":{"session":2,"extension":1},
             "roles":["session","extension"],
-            "interpreter":{"token":"python","min_version":"3.12"},
-            "commands":{"session":["${python}"],"extension":["${python}"],"package":["${python}"]},
+            "interpreter":{"token":"SYSTEM","min_version":"3.12"},
+            "commands":{"session":["${SYSTEM}"],"extension":["${SYSTEM}"],"package":["${SYSTEM}"]},
             "discovery":{"include":["*.py"]},
             "session":{"tool":{"name":"py3","source_parameter":"code","description":"Run code"},
                 "state":{"format_id":"test-data","format_version":1},
                 "prompts":{"core":"Run code","capabilities":"Print results"}}
-        }"#,
+        }"#
+        .replace("SYSTEM", interpreter::SYSTEM),
     );
     let package = Arc::new(
         Package::read_at(&package_dir, vis_contract::package::Target::host().unwrap()).unwrap(),
@@ -123,8 +124,7 @@ async fn cold_provider_lookup_reuses_a_cached_interpreter_without_probing() {
     assert!(!cold("native").await.unwrap());
     assert!(cold("other").await.unwrap());
 
-    let unknown =
-        json!({"runtime_settings": {"python": {"interpreter": scratch.0.join("unknown")}}});
+    let unknown = json!({"runtime_settings": {interpreter::SYSTEM: {"interpreter": scratch.0.join("unknown")}}});
     source(&home, "config.yml", unknown.to_string());
     assert!(cold("native").await.is_err());
     source(&home, "config.yml", raw.to_string());
