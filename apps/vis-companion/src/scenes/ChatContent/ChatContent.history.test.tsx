@@ -6,7 +6,7 @@ import { AssistantMessage, AttachmentRail } from './ChatContent';
 import { earlierStepsPendingInView } from './chat-content';
 import { GatewayClient } from '@/lib/gateway';
 import type { HeldTurn } from '@/lib/types';
-import { stepRevisions, storySteps } from '@/dev/story-steps';
+import { stepRevisions, storySteps } from '@/test-data/steps';
 import { iterationAttachment } from '@/test-wire';
 import type { Step } from '@/lib/wire.generated';
 

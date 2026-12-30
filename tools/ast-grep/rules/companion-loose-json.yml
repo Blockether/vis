@@ -6,7 +6,7 @@ note: |
   Read an answer of the gateway by its type in `wire.generated.ts`. Read saved or outside data with
   `record<T>`, `keyed<T>` or `savedMap` of `lib/unchecked.ts`. JSON whose keys nobody fixes is `JsonObject`.
   Exceptions:
-  - tests, their harnesses and fixtures, and the stories in `dev/`: they build broken data on purpose.
+  - tests, their harnesses and fixtures, and `test-data/`: they build broken data on purpose.
   - `wire.generated.ts`: `vis-gen` writes it.
   - the `lib/identity-*.ts` files below read the answers of the private identity endpoints with their
     own readers, and other work is open in them. Move each one to `lib/unchecked.ts` and take it off
@@ -22,7 +22,7 @@ files:
 ignores:
   - '**/*.test.ts'
   - '**/*harness.ts'
-  - apps/vis-companion/src/dev/**
+  - apps/vis-companion/src/test-data/**
   - apps/vis-companion/src/test-*.ts
   - apps/vis-companion/src/lib/*-test-fixture.ts
   - apps/vis-companion/src/lib/wire.generated.ts
@@ -39,7 +39,7 @@ note: |
   Read an answer of the gateway by its type in `wire.generated.ts`. Read saved or outside data with
   `record<T>`, `keyed<T>` or `savedMap` of `lib/unchecked.ts`. JSON whose keys nobody fixes is `JsonObject`.
   Exceptions:
-  - tests, their harnesses and fixtures, and the stories in `dev/`: they build broken data on purpose.
+  - tests, their harnesses and fixtures, and `test-data/`: they build broken data on purpose.
   - `wire.generated.ts`: `vis-gen` writes it.
   - the `lib/identity-*.ts` files below read the answers of the private identity endpoints with their
     own readers, and other work is open in them. Move each one to `lib/unchecked.ts` and take it off
@@ -55,5 +55,5 @@ files:
 ignores:
   - '**/*.test.tsx'
   - '**/*harness.tsx'
-  - apps/vis-companion/src/dev/**
+  - apps/vis-companion/src/test-data/**
   - apps/vis-companion/src/test-*.tsx

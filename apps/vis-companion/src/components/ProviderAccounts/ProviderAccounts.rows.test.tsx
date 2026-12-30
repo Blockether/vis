@@ -7,7 +7,7 @@ import type { AuthFlow, GatewayConn } from '@/lib/types';
 import type { ProviderAccount } from '@/lib/wire.generated';
 import { routerProvider } from '@/test-wire';
 import { ProviderRows } from '@/components/ProviderAuth/ProviderAuth';
-import { useProviderAuth } from '@/components/ProviderAuth/provider-auth';
+import { useProviderAuth } from '@/hooks/useProviderAuth';
 
 afterEach(() => {
   cleanup();

@@ -21,9 +21,9 @@ async function search(face) {
 export async function checkSidebars(browser, base) {
   for (const touch of [true, false]) {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 }, isMobile: touch, hasTouch: touch, reducedMotion: 'reduce' });
-    const scene = async (name, state) => {
-      await page.goto(base + 'design.html?scene=' + name + '&state=' + state + '&theme=modern-light');
-      await page.waitForSelector('body[data-scene-ready=' + state + ']');
+    const open = async (name, state) => {
+      await page.goto(base + 'tests/pages/index.html?page=' + name + '&state=' + state + '&theme=modern-light');
+      await page.waitForSelector('body[data-page-ready=' + state + ']');
       await page.evaluate(() => { document.documentElement.dataset.style = 'modern'; });
       await page.evaluate(() => document.fonts.ready);
     };
@@ -36,7 +36,7 @@ export async function checkSidebars(browser, base) {
     const settings = new Map();
     const rowHeight = touch ? 32 : 28;
     try {
-      await scene('Settings', 'navigation');
+      await open('Settings', 'navigation');
       for (const width of widths) {
         await resize(width);
         const nav = page.locator('.settings-view nav');
@@ -68,7 +68,7 @@ export async function checkSidebars(browser, base) {
         assert.equal(await close.evaluate((el) => el.getBoundingClientRect().width), expectedScale(width, !touch && width >= 640).action);
       }
       await resize(390);
-      await scene('Sessions', 'list');
+      await open('Sessions', 'list');
       for (const width of widths) {
         await resize(width);
         const trigger = page.locator('.project-list .search-band');
@@ -93,7 +93,7 @@ export async function checkSidebars(browser, base) {
       }
 
       await resize(390);
-      await scene('SessionFooter', 'sidebar');
+      await open('SessionFooter', 'sidebar');
       await page.getByRole('button', { name: 'Right sidebar', exact: true }).click();
       const panel = page.getByRole('complementary', { name: 'Session sidebar' });
       const tab = (name) => panel.getByRole('tab', { name, exact: true });

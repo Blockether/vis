@@ -5,6 +5,7 @@
 // we send it on every request. A 401 surfaces as GatewayError so the UI can
 // prompt a re-pair.
 
+import { normalizeBase } from './gateway-base';
 import { browserExtensions, type BrowserClient } from './browser-control';
 import type { ClientCalls, ClientLease, ClientExtensions, PluginCatalog, PluginCommand, PluginPackage, PluginSnapshot } from './wire.generated';
 import { ObjectUrl } from './object-url';
@@ -146,7 +147,6 @@ import type {
   TaskCancel,
   TaskLog,
   TaskStatus,
-  TeamChange,
   Transcript,
   TranscriptSearch,
   Turn,
@@ -1753,44 +1753,6 @@ function reconcileRow<T>(previous: T | null, next: T): T {
 }
 
 /**
- * Apply changed agent rows to a team. A row with a known `session_id` replaces that row
- * in place; a row with a new `session_id` goes at the end. A repeated change gives the same rows.
- */
-export function mergeAgents(rows: readonly AgentsAgent[], changed: readonly AgentsAgent[]): AgentsAgent[] {
-  const next = [...rows];
-  for (const row of changed) {
-    const at = next.findIndex((one) => one.session_id === row.session_id);
-    if (at < 0) next.push(row);
-    else next[at] = row;
-  }
-  return next;
-}
-
-/** An agent row with the keys of one change. Null removes a key: null and a missing key mean the same. */
-export function changedAgent(row: AgentsAgent, change: TeamChange): AgentsAgent {
-  const next = { ...row };
-  for (const key of ['activity', 'note'] as const) {
-    const value = change[key];
-    if (value === null) delete next[key];
-    else if (value !== undefined) next[key] = value;
-  }
-  return next;
-}
-
-/**
- * Apply row changes to a team. A change of an unknown row changes nothing: the next ready
- * frame has the whole row. A repeated change gives the same rows.
- */
-export function applyAgentChanges(rows: readonly AgentsAgent[], changes: readonly TeamChange[]): AgentsAgent[] {
-  const next = [...rows];
-  for (const change of changes) {
-    const at = next.findIndex((one) => one.session_id === change.session_id);
-    if (at >= 0) next[at] = changedAgent(next[at], change);
-  }
-  return next;
-}
-
-/**
  * Facts the LIST row establishes that a SINGLE-session payload cannot carry.
  *
  * `GET /v1/sessions/:sid` answers a lean row. Measured against a live gateway,
@@ -1923,10 +1885,6 @@ export function mergeQueueBacklog(
   };
 }
 
-/** The base address that listeners and snapshots of one gateway are keyed by. */
-export function normalizeBase(url: string): string {
-  return url.replace(/\/+$/, '');
-}
 function errorOfDiagnostic(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }

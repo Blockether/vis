@@ -27,9 +27,9 @@ import {
   dockTeams,
   formatAgentTime,
   teamClockTime,
-  useAgentTeam,
 } from './agent-team';
-import { storySteps, storyTrace } from '@/dev/story-steps';
+import { useAgentTeam } from '@/hooks/useAgentTeam';
+import { storySteps, storyTrace } from '@/test-data/steps';
 import { sseEvent } from '@/test-events';
 
 const T0 = new Date(2026, 4, 3, 14, 3, 7).getTime();

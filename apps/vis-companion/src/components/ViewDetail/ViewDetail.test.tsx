@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import { SHARED_CODE_PROJECTION, SHARED_DETAIL_PROJECTION, SHARED_DETAIL_VIEW } from '@/dev/rich-activity';
+import { SHARED_CODE_PROJECTION, SHARED_DETAIL_PROJECTION, SHARED_DETAIL_VIEW } from '@/test-data/rich-activity';
 import { activityFrom } from '@/test-wire';
 import { applyLivePatch, liveViewFromWire } from '@/lib/live-view';
 import { ActivityPanel } from '@/scenes/ActivityPanel/ActivityPanel';

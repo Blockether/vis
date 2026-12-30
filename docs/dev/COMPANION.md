@@ -3,7 +3,9 @@
 ## Rules
 - `apps/vis-companion/src/components/<Name>/<Name>.tsx`: everything that takes its data by props. One folder for each.
   Its tests and private helpers live beside it. Import `@/components/Button/Button`; there are no index files.
+  Its `<Name>.example.tsx` puts it in the design system. `npm run lint` and each build stop when one is missing.
 - `src/scenes/<Name>/`: everything that talks to a gateway, or that draws something that does. A component never imports a scene.
+  A hook that reads a gateway for a scene lives in `src/hooks/`.
 - A helper of one component stays in its folder. Shared class roles and hooks of controls live in `src/lib/ui/`.
 - Progress or a failure above the composer: add a line in `PhaseAndQueue` of `SessionFooter.tsx`.
   A running turn folds it into the ring beside the queue. Never a new row component.
@@ -26,60 +28,44 @@
 
 ## Design system
 
-Open [the design system](http://127.0.0.1:15274/) on the dev machine. It uses Companion's
-stylesheet and React controls. Search the left navigation by component, slot, variable or screen
-state. On a phone the sidebar icon opens navigation. The header icon cycles through Auto, Light and Dark.
-The theme family stays on the right. Show size scales from largest to smallest.
-Use Variables to inspect theme values and copy CSS references. Script shows the highlighted TSX and copies the original source.
-Press the same control again to return to the example. Variant tabs keep the current input.
-An unset override shows `initial`. The control supplies the fallback.
+Open [the design system](http://127.0.0.1:15274/) on the dev machine. It shows each folder of `src/components/`
+with Companion's stylesheet, and nothing else: no scenes, no proposals. `#button` opens the section of `Button`.
+Search the left navigation by component, slot or variable. On a phone the sidebar icon opens navigation.
+The header icon cycles through Auto, Light and Dark. Variables shows the theme values and copies CSS references.
+Script shows the source. An unset override shows `initial`: the component supplies the fallback.
 
-Each new shared control needs a live example. Add a default export to
-`apps/vis-companion/src/design/<name>.example.tsx`. Vite discovers it and the sidebar reads
-the section name. Give it a unique id and the names of its folders in `src/components/`.
-Include disabled, active and error states where relevant. Keep state local.
+The example stands beside the component, in `<Name>.example.tsx`:
 
 ```tsx
-import { Button } from '@/components/Button/Button';
-import { Example } from './Example';
+import { Example, Row } from '@/design/Example';
+import { Button } from './Button';
 
-export default function Retry() {
+export const group = 'Controls';
+
+export default function ButtonExample() {
   return (
-    <Example id="retry" title="Retry" summary="Repeat a failed action." files={['Button']}>
-      <Button variant="outline">Retry</Button>
-      <Button variant="outline" disabled>Retry</Button>
+    <Example component="Button" summary="A press does one thing at once.">
+      <Row label="outline"><Button variant="outline">Retry</Button></Row>
+      <Row label="disabled"><Button variant="outline" disabled>Retry</Button></Row>
     </Example>
   );
 }
 ```
 
-Use the `variants` prop of `Example` for alternative views of one control. Pass choices, selected and onSelect.
-Keep design proposals outside the catalogue. Show controls and states that ship in Companion.
-Register current Companion screens and dialogs in `src/dev/scenes/registry.ts`. Use the real screen or its harness.
-Keep isolated layouts for automated measurements in `src/dev/scenes/layout-fixtures.ts` instead.
-Layout checks and fragment exports can load those fixtures. The design check compares shared controls with a production build in memory.
-Expand it under Screens to interact inline. Full screen opens that state alone.
+`group` is one of `src/design/groups.ts`. Show the states that ship: disabled, busy, empty, error. Keep state local and
+give data by props. Use `variants` of `Example` for alternative views of one control.
 
-Run these in `apps/vis-companion` while the dev web is up.
+Run `npm run test:design` in `apps/vis-companion` while the dev web is up. It checks that each component draws,
+that nothing is clipped, the page itself and the production build. `node scripts/check-design.mjs Button Tabs` checks
+two sections. Look at a changed component on phone and desktop in light and dark, also open, hovered and focused.
+Check a changed screen in the running app.
 
-```sh
-npm run test:design
-npm run design:shot
-npm run design:shot -- button search-input
-npm run design:shot -- checkbox --script
-npm run design:shot -- button --variables --device phone --theme blockether-dark
-npm run design:shot -- --scene Settings --state navigation
-npm run design:fragment -- --fixture RunCases --state closed --selector .transcript-column --out design-shots/steps.html
-```
+The browser checks of whole screens open `tests/pages/index.html?page=RunCases&state=open`. A page there exists only
+for a check in `scripts/`. Data that tests and these pages share is in `src/test-data/`.
 
-The screenshot command reads port 15274. It saves PNGs to `design-shots/` for phone and
-desktop in light and dark by default. Inspect all four and test open, hover, focus and pressed
-states. The design check verifies coverage of shared controls, clipping, interactions and an
-inline screen. For changes to an actual screen, check it in the running app as well.
-
-For Visualize comparisons, export the real control or scene as the unchanged reference.
-`design:fragment` reads the same design server. Choose a catalogue selector, a `--scene`
-or a layout `--fixture`. Select one complete subtree, including its layout and typography classes.
+For Visualize comparisons, export the real control or screen as the unchanged reference.
+`npm run design:fragment -- --page RunCases --state closed --selector .transcript-column --out steps.html` reads the
+same design server. Leave out `--page` for a section of the design system. Select one complete subtree, including its layout and typography classes.
 The static fragment includes real DOM, SVGs, responsive CSS and the local Latin fonts.
 Add `--variant "Compact=compact.css"` once per proposal to compare CSS overrides on the same DOM.
 The first copy always keeps the original styles.

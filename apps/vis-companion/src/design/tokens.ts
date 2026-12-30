@@ -8,7 +8,8 @@ const files = import.meta.glob<string>(['../components/*/*.tsx', '!../components
 
 export const names = properties(tokens, colors);
 export const source = (name: string) => files[`../components/${name}/${name}.tsx`];
-const role = (name: string) => name.replace(/(?<=[a-z])(?=[A-Z])/g, '-').toLowerCase();
+/** `SearchInput` is `search-input` in slots, variables and links. */
+export const role = (name: string) => name.replace(/(?<=[a-z])(?=[A-Z])/g, '-').toLowerCase();
 
 export function roles(...prefixes: string[]) {
   return names.filter(name => prefixes.some(prefix => name.startsWith('--' + prefix + '-')));
@@ -36,13 +37,12 @@ const heights: { [name: string]: readonly ThemeProperty[] } = {
   Alert: lg, RadioGroup: lg,
 };
 
-export function componentRoles(components: string[]) {
-  const sources = components.map(source).join('\n');
-  const slots = [...sources.matchAll(/(?:data-slot=|['"]data-slot['"]:\s*)['"]([\w-]+)['"]/g)].map(match => match[1]);
-  const prefixes = [...components.map(role), ...slots, ...components.flatMap(name => shared[name] ?? [])];
+export function componentRoles(component: string) {
+  const code = source(component);
+  const slots = [...code.matchAll(/(?:data-slot=|['"]data-slot['"]:\s*)['"]([\w-]+)['"]/g)].map(match => match[1]);
+  const prefixes = [role(component), ...slots, ...(shared[component] ?? [])];
   const styles = bindings.filter(([, selector]) => slots.some(slot => selector.includes('data-slot="' + slot + '"')))
     .map(([, , body]) => body).join('\n');
-  const direct = (sources + '\n' + styles).match(/--[\w-]+/g) ?? [];
-  const dimensions = components.flatMap(name => heights[name] ?? []);
-  return [...new Set([...roles(...prefixes), ...dimensions, ...direct.filter(name => names.includes(name))])].sort();
+  const direct = (code + '\n' + styles).match(/--[\w-]+/g) ?? [];
+  return [...new Set([...roles(...prefixes), ...(heights[component] ?? []), ...direct.filter(name => names.includes(name))])].sort();
 }

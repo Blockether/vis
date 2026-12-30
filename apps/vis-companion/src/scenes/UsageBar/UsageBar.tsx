@@ -8,7 +8,7 @@ import { onProviderAuthChange, ROUTER_TTL_MS, type GatewayClient } from '@/lib/g
 import type { ProviderLimitRow, RouterProvider } from '@/lib/wire.generated';
 import { onAway, onWake } from '@/lib/wake';
 import { AppIcon, ChevronIcon } from '@/components/Icons/Icons';
-import { useProviderFleet } from '@/components/ProviderAuth/provider-auth';
+import { useProviderFleet } from '@/hooks/useProviderAuth';
 import { ButtonBase } from '@/components/Button/Button';
 import { Popover, PopoverContent } from '@/components/Popover/Popover';
 

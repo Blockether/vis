@@ -16,7 +16,7 @@ import { VIEW_PATCH_EVENT } from '@/lib/view';
 import { AppAttachmentRow, AppSurface, AppsListDialog } from './AppAttachment';
 import { AppRevealContext, SessionAppViewsContext } from './app-view';
 import { useLiveViews, useSessionAppList, useSessionViews } from '@/lib/session-views';
-import { StoryAppHost, TODO, type StoryApp } from '@/dev/story-apps';
+import { StoryAppHost, TODO, type StoryApp } from '@/test-data/apps';
 import { viewClosed, viewOpened } from '@/test-events';
 
 afterEach(() => {

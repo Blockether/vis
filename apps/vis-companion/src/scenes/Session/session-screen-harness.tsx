@@ -15,7 +15,7 @@ import { attachmentCapabilities } from '@/lib/attachment-fixtures';
 import { attached } from '@/lib/session-attached-fixture';
 import { retryColdRead } from '@/lib/subscriptions';
 import type { RunningTurn } from './live-turn';
-import { stepRevisions, storyStep, type StoryStep } from '@/dev/story-steps';
+import { stepRevisions, storyStep, type StoryStep } from '@/test-data/steps';
 import { SessionTranscript } from '@/lib/session-transcript';
 import { attachAction } from '@/lib/transcript-store';
 import type { AttachTranscript, ReviewSnapshot, Session, Step, StepBlock, TurnProgressPayload, TurnSteps } from '@/lib/wire.generated';

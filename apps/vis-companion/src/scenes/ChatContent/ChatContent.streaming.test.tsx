@@ -3,7 +3,7 @@ import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { IterationAttachment, Step } from '@/lib/wire.generated';
-import { storyStep } from '@/dev/story-steps';
+import { storyStep } from '@/test-data/steps';
 
 // Regression, user report ("scrolling a big live session hangs on iOS"): one
 // streaming delta rebuilds the turn's `steps` array to grow its tail, so

@@ -18,7 +18,7 @@ import { SettingMachine } from './setting-context';
 import { hostOf } from '@/lib/endpoints';
 import { onWake } from '@/lib/wake';
 import { ScopedSettingsShell } from '@/components/ScopedSettingsShell/ScopedSettingsShell';
-import { SettingsBandsOpen } from './settings-layout-context';
+import { SettingsBandsOpen } from '@/components/SettingsLayout/settings-layout-context';
 import { SettingsLoading, SettingsPanel } from '@/components/SettingsLayout/SettingsLayout';
 
 type ScopedSettingsProps = {

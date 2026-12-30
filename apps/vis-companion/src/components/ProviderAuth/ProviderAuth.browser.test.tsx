@@ -5,7 +5,7 @@ import { mockGateway } from '@/test-gateway';
 import { GatewayClient } from '@/lib/gateway';
 import type { AuthFlow } from '@/lib/types';
 import { routerProvider } from '@/test-wire';
-import { useProviderAuth } from './provider-auth';
+import { useProviderAuth } from '@/hooks/useProviderAuth';
 
 vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: () => true, isPluginAvailable: () => false },

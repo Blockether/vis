@@ -9,7 +9,7 @@ import type { SessionSubscriptionHub } from '@/lib/subscriptions';
 import type { SseEvent, HeldTurn } from '@/lib/types';
 import { AssistantMessage } from './ChatContent';
 import { StoredTurnRow } from '@/scenes/TranscriptRows/TranscriptRows';
-import { storyTrace } from '@/dev/story-steps';
+import { storyTrace } from '@/test-data/steps';
 import type { TurnCouncilEntry } from '@/lib/wire.generated';
 import authorFixture from '../../../../../contract/fixtures/message-authors.json';
 import { sseEvent } from '@/test-events';

@@ -7,7 +7,7 @@ import { GatewayClient } from '@/lib/gateway';
 import type { GatewayConn } from '@/lib/types';
 import type { ProviderResetOutcome } from '@/lib/wire.generated';
 import { ProviderRows } from '@/components/ProviderAuth/ProviderAuth';
-import { useProviderAuth, useProviderFleet } from '@/components/ProviderAuth/provider-auth';
+import { useProviderAuth, useProviderFleet } from '@/hooks/useProviderAuth';
 import { ProviderLimitReset } from './ProviderLimitReset';
 
 afterEach(() => {

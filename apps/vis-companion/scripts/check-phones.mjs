@@ -53,8 +53,8 @@ export async function checkPhones(browser, base) {
   const page = await browser.newPage({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
   try {
     await page.addInitScript(() => localStorage.setItem('CapacitorStorage.vis.themePref', 'modern-light'));
-    await page.goto(base + 'design.html?scene=Settings&state=navigation&theme=modern-light');
-    await page.waitForSelector('body[data-scene-ready=navigation]');
+    await page.goto(base + 'tests/pages/index.html?page=Settings&state=navigation&theme=modern-light');
+    await page.waitForSelector('body[data-page-ready=navigation]');
     const search = page.getByRole('searchbox', { name: 'Search settings' });
     await hitArea(search);
     await search.fill('Theme');
@@ -125,7 +125,7 @@ export async function checkPhones(browser, base) {
 
   const desktop = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   try {
-    await desktop.goto(base + 'design.html?scene=Settings&state=navigation&theme=blockether-light');
+    await desktop.goto(base + 'tests/pages/index.html?page=Settings&state=navigation&theme=blockether-light');
     await desktop.getByRole('button', { name: 'Application', exact: true }).click();
     await desktop.locator('th[scope=row]').first().waitFor();
     await desktop.evaluate(() => document.fonts.ready);

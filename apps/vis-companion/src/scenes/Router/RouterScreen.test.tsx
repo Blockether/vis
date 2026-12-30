@@ -8,7 +8,7 @@ import {
   STORY_FLEET_CLIENT,
   STORY_ROUTER_CLIENT,
   STORY_SESSION,
-} from '@/dev/story-data';
+} from '@/test-data/gateway-data';
 import { ProviderRouterDialog } from './RouterScreen';
 import accountsFixture from '../../../../../contract/fixtures/provider-accounts.json';
 import { GatewayClient } from '@/lib/gateway';

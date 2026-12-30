@@ -5,13 +5,13 @@ import { chromium, webkit } from 'playwright';
 import { createServer } from 'vite';
 
 const root = resolve(import.meta.dirname, '..');
-const server = await createServer({ root, mode: 'layout', logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false } });
+const server = await createServer({ root, logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false } });
 await server.listen();
 
 async function check(page, width, modern) {
   const theme = modern ? 'modern-dark' : 'blockether-light';
-  await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=Typography&state=embedded&theme=' + theme);
-  await page.waitForSelector('body[data-scene-ready=embedded]');
+  await page.goto(server.resolvedUrls.local[0] + 'tests/pages/index.html?page=Typography&state=embedded&theme=' + theme);
+  await page.waitForSelector('body[data-page-ready=embedded]');
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), width < 1280);
   const read = () => page.evaluate(() => {
@@ -153,7 +153,7 @@ async function check(page, width, modern) {
 }
 
 async function checkModels(page) {
-  await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=ModelPicker&state=balanced');
+  await page.goto(server.resolvedUrls.local[0] + 'tests/pages/index.html?page=ModelPicker&state=balanced');
   const model = page.locator('.picker-model').first();
   const search = page.getByRole('searchbox');
   await page.locator('.level-slider').first().waitFor();
@@ -168,7 +168,7 @@ async function checkModels(page) {
   assert.equal(await model.locator('.picker-name > span').first().evaluate((node) => getComputedStyle(node).fontWeight), '700');
   // Reported: focus drew a thick second border inside the search, outside Modern only.
   for (const theme of ['blockether-light', 'modern-dark']) {
-    await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=ModelPicker&state=balanced&theme=' + theme);
+    await page.goto(server.resolvedUrls.local[0] + 'tests/pages/index.html?page=ModelPicker&state=balanced&theme=' + theme);
     const line = () => page.locator('[data-slot="search-input"]').evaluate((node) => {
       const style = getComputedStyle(node);
       const ring = (style.boxShadow.match(/(?:-?[\d.]+px ){3}[1-9][\d.]*px/g) ?? []).length;
@@ -181,7 +181,7 @@ async function checkModels(page) {
     assert.deepEqual([focused.width, focused.ring, rest.width, rest.ring], ['1px', 0, '1px', 0]);
     assert.notEqual(focused.color, rest.color, 'Focus stays visible in ' + theme);
   }
-  await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=ModelPicker&state=balanced');
+  await page.goto(server.resolvedUrls.local[0] + 'tests/pages/index.html?page=ModelPicker&state=balanced');
   const before = await search.evaluate((node) => getComputedStyle(node).font);
   await page.addStyleTag({ content: `
     :root { --model-picker-text: 15px; --model-picker-leading: 21px;
@@ -198,8 +198,8 @@ async function checkModels(page) {
 async function checkQueue(page) {
   for (const width of [320, 360, 390, 430]) {
     await page.setViewportSize({ width, height: 780 });
-    await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=QueueEdit&state=message');
-    await page.waitForSelector('body[data-scene-ready=message]');
+    await page.goto(server.resolvedUrls.local[0] + 'tests/pages/index.html?page=QueueEdit&state=message');
+    await page.waitForSelector('body[data-page-ready=message]');
     await page.evaluate(() => document.fonts.ready);
     const chips = await page.locator('[data-chip-frame] li label').first().evaluate((label) => {
       const line = label.getBoundingClientRect();

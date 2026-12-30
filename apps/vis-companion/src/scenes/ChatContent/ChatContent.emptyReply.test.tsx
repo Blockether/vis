@@ -2,7 +2,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import { AssistantMessage } from './ChatContent';
-import { storyTrace } from '@/dev/story-steps';
+import { storyTrace } from '@/test-data/steps';
 
 afterEach(cleanup);
 

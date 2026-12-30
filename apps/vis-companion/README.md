@@ -91,7 +91,7 @@ npm run typecheck                   # tsc over the app and its tests
 
 | Test | What to check |
 | --- | --- |
-| Behavior (default) | Use Testing Library to check role, accessible name and state. Follow `src/components/vocabulary.test.tsx`. Add `// @vitest-environment jsdom` when a file needs a DOM. Other tests use Node. |
+| Behavior (default) | Use Testing Library to check role, accessible name and state. Follow `src/components/ToggleGroup/ToggleGroup.test.tsx`. Add `// @vitest-environment jsdom` when a file needs a DOM. Other tests use Node. |
 | Appearance | Run `npm run dev` and look at the change in each theme that you change. |
 
 Keep each test in one layer. Use text to find controls and test their behavior.

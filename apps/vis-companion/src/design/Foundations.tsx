@@ -1,12 +1,9 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { CloseIcon, SearchIcon, SidebarIcon } from '@/components/Icons/Icons';
 import { iconSize } from '@/lib/ui/classes';
 import { Button } from '@/components/Button/Button';
-import { DictateButton } from '@/components/DictateButton/DictateButton';
-import { DraftActions } from '@/components/DraftActions/DraftActions';
 import { SearchInput } from '@/components/SearchInput/SearchInput';
-import { Textarea } from '@/components/Textarea/Textarea';
-import { Example, Variables } from './Example';
+import { Section, Variables } from './Example';
 import { names, roles } from './tokens';
 
 const primary = ['bg', 'surface', 'fg', 'primary', 'primary-fg', 'ok', 'err', 'warning', 'link-fg'];
@@ -31,15 +28,15 @@ const heights = [
 
 export function Foundations() {
   return <>
-    <Example id="palette" title="Colours" summary="Nine colours define each theme. The remaining roles follow the palette." variables={roles('palette')}>
+    <Section id="palette" title="Colours" summary="Nine colours define each theme. The remaining roles follow the palette." variables={roles('palette')}>
       <div className="grid w-full grid-cols-3 gap-(--layout-sm) lg:grid-cols-9">
         {primary.map(role => <div key={role} className="min-w-0 type-control-caption">
           <div className="mb-(--layout-sm) h-(--layout-tray) border border-edge" style={{ backgroundColor: 'var(--palette-' + role + ')' }} />
           {role}
         </div>)}
       </div>
-    </Example>
-    <Example id="typography" title="Typography" summary="Each size has a matching line height." variables={scaleVariables}>
+    </Section>
+    <Section id="typography" title="Typography" summary="Each size has a matching line height." variables={scaleVariables}>
       <dl className="grid w-full gap-(--layout-md)">
         {scale.map(({ name, role }) => <div key={name} className="flex items-baseline gap-(--layout-md)">
           <dt className="w-20 shrink-0 emphasis-strong">{name}</dt>
@@ -47,8 +44,8 @@ export function Foundations() {
           <dd className="ml-auto hidden text-dialog-hint sm:block"><code>{role}</code></dd>
         </div>)}
       </dl>
-    </Example>
-    <Example id="spacing" title="Spacing" summary="Gaps and insets." variables={spacing}>
+    </Section>
+    <Section id="spacing" title="Spacing" summary="Gaps and insets." variables={spacing}>
       <dl className="grid w-full gap-(--layout-md)">
         {spacing.map(name => <div key={name} className="flex items-center gap-(--layout-md)">
           <dt className="w-20 shrink-0 emphasis-strong">{name.slice('--space-'.length).toUpperCase()}</dt>
@@ -58,8 +55,8 @@ export function Foundations() {
           </dd>
         </div>)}
       </dl>
-    </Example>
-    <Example id="layout" title="Layout" summary="Default heights for mouse and touch." variables={heights.map(({ size }) => '--height-' + size)}>
+    </Section>
+    <Section id="layout" title="Layout" summary="Default heights for mouse and touch." variables={heights.map(({ size }) => '--height-' + size)}>
       <table className="w-full text-left type-ui">
         <thead className="text-dialog-hint">
           <tr>
@@ -87,8 +84,8 @@ export function Foundations() {
           </tr>)}
         </tbody>
       </table>
-    </Example>
-    <Example id="icons" title="Icons" summary="Toolbar actions, rows and small marks." variables={icons.map(({ role }) => '--icon-' + role)}>
+    </Section>
+    <Section id="icon-sizes" title="Icon sizes" summary="Toolbar actions, rows and small marks." variables={icons.map(({ role }) => '--icon-' + role)}>
       <dl className="grid w-full gap-(--layout-md)">
         {icons.map(({ size, role, Icon }) => <div key={role} className="flex items-center gap-(--layout-md)">
           <dt className="w-20 shrink-0 emphasis-strong">{size}</dt>
@@ -98,32 +95,19 @@ export function Foundations() {
           </dd>
         </div>)}
       </dl>
-    </Example>
+    </Section>
+    <Directory />
   </>;
 }
 
-export function AttachedControls() {
-  const [draft, setDraft] = useState('Draft');
-  const field = useRef<HTMLTextAreaElement>(null);
-  return <>
-    <Example id="draft-actions" title="Draft actions" summary="Save or clear a draft. The microphone is disabled in this example." files={['DraftActions', 'DictateButton']}>
-      <Textarea ref={field} aria-label="Draft" value={draft} onChange={event => setDraft(event.target.value)} />
-      <DraftActions field={field} submitLabel="Save" disabled={!draft} onChange={setDraft} onBusy={() => {}}
-        cancelLabel="Clear" onCancel={() => setDraft('')} onSave={() => setDraft(draft.trim())} />
-      <DictateButton disabled sid="example" client={{ transcribeVoice: async () => { throw new Error('No microphone'); } }}
-        onText={setDraft} onBusy={() => {}} onError={() => {}} />
-    </Example>
-  </>;
-}
-
-export function Directory() {
+function Directory() {
   const [query, setQuery] = useState('');
   const matching = names.filter(name => name.includes(query.toLowerCase().trim()));
-  return <Example id="variables" title="All variables" summary="Copy a CSS reference. An initial value leaves the choice to the component.">
+  return <Section id="variables" title="All variables" summary="Copy a CSS reference. An initial value leaves the choice to the component.">
     <div className="w-full">
       <SearchInput placeholder="Filter variables" aria-label="Filter variables" value={query} onClear={() => setQuery('')} onChange={event => setQuery(event.target.value)} />
       <p className="py-(--layout-sm) text-dialog-hint">{matching.length} of {names.length} variables</p>
       <Variables names={matching} />
     </div>
-  </Example>;
+  </Section>;
 }

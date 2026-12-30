@@ -50,7 +50,8 @@ import { Switch } from '@/components/Switch/Switch';
 import { Text } from '@/components/Text/Text';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
 import { AddProviderButton, AddProviderPicker, ProviderRows } from '@/components/ProviderAuth/ProviderAuth';
-import { unscopedMessage, useProviderAuth } from '@/components/ProviderAuth/provider-auth';
+import { unscopedMessage } from '@/components/ProviderAuth/provider-auth';
+import { useProviderAuth } from '@/hooks/useProviderAuth';
 import { NotificationsPanel } from './NotificationSettings';
 import { SpeechEnginesPanel, type SaveSpeechPrefs } from './SpeechSettings';
 import { DecisionModelsPanel } from './DecisionModelsPanel';
@@ -63,7 +64,8 @@ import { SettingField, SettingTag } from './SettingField';
 import { machineLabel } from '@/lib/fleet';
 import { PresetsField } from './PresetsField';
 import { ModelsField } from './ModelsField';
-import { scopeTitle, lockNote, settingTree, MODELS_TITLE, behaviorLabels, routingLabel, searchMachine, voiceLabel } from './machine-settings-model';
+import { lockNote, settingTree, MODELS_TITLE, behaviorLabels, routingLabel, searchMachine, voiceLabel } from './machine-settings-model';
+import { scopeTitle } from '@/components/ScopedSettingsShell/scope-title';
 
 /** Closed-choice setting: one shared picker, with saving disabling input. */
 const sessionChoiceLabels: Record<string, Record<string, string>> = {

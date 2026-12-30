@@ -30,7 +30,7 @@ import {
 import type { SessionArtifact } from './artifacts';
 import type { IterationAttachment, SessionArtifactRow } from './wire.generated';
 import type { HeldTurn } from './types';
-import { storyTrace } from '../dev/story-steps';
+import { storyTrace } from '@/test-data/steps';
 import { iterationAttachment } from '../test-wire';
 
 describe('document media types', () => {

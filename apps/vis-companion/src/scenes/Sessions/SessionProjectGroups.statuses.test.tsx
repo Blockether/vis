@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '@/dev/story-data';
+import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '@/test-data/gateway-data';
 import { sessionRowKey } from '@/lib/fleet';
 import type { GatewayClient } from '@/lib/gateway';
 import type { Session } from '@/lib/wire.generated';

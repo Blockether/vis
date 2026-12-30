@@ -3,7 +3,7 @@ import { cleanup, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import { StepTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
-import { storySteps } from '@/dev/story-steps';
+import { storySteps } from '@/test-data/steps';
 
 afterEach(cleanup);
 

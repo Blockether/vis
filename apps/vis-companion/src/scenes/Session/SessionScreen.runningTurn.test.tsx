@@ -8,7 +8,7 @@ import {
 } from './session-screen-harness';
 import councilWake from '../../../../../contract/fixtures/council-wake.json';
 import activityFixture from '../../../../../contract/fixtures/activity.json';
-import { stepRevisions } from '@/dev/story-steps';
+import { stepRevisions } from '@/test-data/steps';
 import type { ActivityProjection, TurnCouncil } from '@/lib/wire.generated';
 import type { SseEvent, HeldTurn } from '@/lib/types';
 import { openQueue } from '@/test-queue';

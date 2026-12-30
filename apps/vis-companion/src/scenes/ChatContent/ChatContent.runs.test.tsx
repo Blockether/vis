@@ -6,7 +6,7 @@ import { useTranscriptFold } from '@/lib/transcript-fold';
 import { TurnAgents } from '@/components/AgentTeam/AgentTeam';
 import { StepTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
-import { storySteps, type StoryStep } from '@/dev/story-steps';
+import { storySteps, type StoryStep } from '@/test-data/steps';
 import { iterationAttachment } from '@/test-wire';
 
 afterEach(cleanup);

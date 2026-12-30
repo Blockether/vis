@@ -11,7 +11,7 @@ try {
     const preview = await browser.newPage(options);
     await preview.route('**/*', route => route.abort());
     for (const theme of ['blockether-light', 'blockether-dark']) {
-      await openDesign(source, { fixture: 'RunCases', state: 'closed', theme });
+      await openDesign(source, { page: 'RunCases', state: 'closed', theme });
       await source.locator('[data-step-digest]').first().click();
       await source.mouse.move(0, 0);
       await source.getByRole('tab', { name: 'Activity' }).first().waitFor();

@@ -33,9 +33,9 @@ import {
   providerThinkingChoices,
   providerStatusMark,
   unscopedMessage,
-  useProviderFleet,
   type ProviderAuth,
 } from './provider-auth';
+import { useProviderFleet } from '@/hooks/useProviderAuth';
 import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleXIcon } from '@/components/Icons/Icons';
 
 afterEach(cleanup);

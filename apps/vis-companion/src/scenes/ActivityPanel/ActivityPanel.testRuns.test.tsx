@@ -6,7 +6,7 @@ import { digestCaption } from '@/lib/digest-caption';
 import { afterEach, expect, it } from 'vitest';
 import { ActivityPanel } from './ActivityPanel';
 import type { ActivityProjection, ActivityRow } from '@/lib/wire.generated';
-import { ACTIVITY_RESULTS } from '@/dev/story-data';
+import { ACTIVITY_RESULTS } from '@/test-data/gateway-data';
 
 afterEach(cleanup);
 

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
 
-import { stepRevisions } from '@/dev/story-steps';
+import { stepRevisions } from '@/test-data/steps';
 import { renderSessionScreen, sessionFixture, turnRow, turnStep } from './session-screen-harness';
 import { OPENING_RAMP_MAX_MS } from './reading';
 import { sessionRow } from '@/test-wire';

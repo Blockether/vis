@@ -1,16 +1,12 @@
-import { useLayoutEffect, useRef, useState, type ComponentType } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { SidebarIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
 import { iconSize } from '@/lib/ui/classes';
 import { SearchInput } from '@/components/SearchInput/SearchInput';
 import { paintThemePref } from '../lib/theme';
 import { AppearancePickers } from '@/scenes/Settings/AppearanceRows';
-import { Controls } from './Controls';
-import { Screens } from './Screens';
-import { AttachedControls, Directory, Foundations } from './Foundations';
-import { Surfaces } from './Surfaces';
-
-const custom = import.meta.glob<ComponentType>('./*.example.tsx', { eager: true, import: 'default' });
+import { Foundations } from './Foundations';
+import { sections } from './groups';
 
 type Entry = { id: string; label: string; group: string; keywords: string };
 
@@ -64,7 +60,7 @@ export function Design({ initial }: { initial: string }) {
     const items = [...node.querySelectorAll<HTMLElement>('[data-example]')];
     setEntries(items.map(({ id, dataset, parentElement }) => ({
       id, label: dataset.example!, group: parentElement!.dataset.group!,
-      keywords: [id, dataset.example, dataset.files, dataset.roles, dataset.states].join(' ').toLowerCase(),
+      keywords: [id, dataset.example, dataset.roles].join(' ').toLowerCase(),
     })));
     const track = () => {
       const start = node.getBoundingClientRect().top + 40;
@@ -74,7 +70,6 @@ export function Design({ initial }: { initial: string }) {
     node.addEventListener('scroll', track);
     const reveal = () => {
       const item = items.find(item => '#' + item.id === location.hash);
-      if (item instanceof HTMLDetailsElement) item.open = true;
       item?.scrollIntoView();
       track();
     };
@@ -105,13 +100,9 @@ export function Design({ initial }: { initial: string }) {
       <main ref={main} className="min-w-0 flex-1 overflow-auto">
         <div className="mx-auto max-w-5xl px-(--layout-lg) pb-(--layout-hero) sm:px-(--layout-action)">
           <section data-group="Foundations"><Foundations /></section>
-          <section data-group="Controls"><Controls /><AttachedControls /></section>
-          <section data-group="Display and feedback"><Surfaces /></section>
-          <section data-group="Workspace">
-            {Object.entries(custom).map(([path, Demo]) => <Demo key={path} />)}
-            <Directory />
-          </section>
-          <Screens theme={theme} />
+          {sections.map(({ name, demos }) => <section key={name} data-group={name}>
+            {demos.map(({ path, Demo }) => <Demo key={path} />)}
+          </section>)}
         </div>
       </main>
     </div>

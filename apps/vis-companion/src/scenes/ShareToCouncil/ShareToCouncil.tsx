@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { normalizeBase } from '@/lib/gateway';
+import { normalizeBase } from '@/lib/gateway-base';
 import { loadSigner } from '@/lib/identity-attach';
 import { type Call, pinnedGateway, Refused, signIn } from '@/lib/identity-client';
 import { councilFiles, councilLinks, councilShare, fitsShare } from '@/lib/identity-council';

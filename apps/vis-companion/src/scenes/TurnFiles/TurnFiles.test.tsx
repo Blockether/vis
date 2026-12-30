@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GatewayClient } from '@/lib/gateway';
 import { mentionedFiles, turnFiles } from '@/lib/turn-files';
 import type { IterationAttachment } from '@/lib/wire.generated';
-import { storyTrace } from '@/dev/story-steps';
+import { storyTrace } from '@/test-data/steps';
 import { storedZip } from '@/lib/zip-harness';
 import { iterationAttachment } from '@/test-wire';
 import { AssistantMessage, AttachmentRail } from '@/scenes/ChatContent/ChatContent';

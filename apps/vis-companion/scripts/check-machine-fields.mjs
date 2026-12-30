@@ -8,8 +8,8 @@ export async function checkMachineFields(browser, base) {
 async function checkFields(browser, base, touch) {
   const page = await browser.newPage({ reducedMotion: 'reduce', isMobile: touch, hasTouch: touch });
   try {
-    await page.goto(base + 'design.html?scene=Settings&state=navigation&theme=tokyonight-day');
-    await page.waitForSelector('body[data-scene-ready=navigation]');
+    await page.goto(base + 'tests/pages/index.html?page=Settings&state=navigation&theme=tokyonight-day');
+    await page.waitForSelector('body[data-page-ready=navigation]');
     await page.getByRole('button', { name: 'Add machine', exact: true }).click();
     const fields = page.locator('.settings-content [data-slot=input]');
     await page.getByLabel('Bearer token', { exact: true }).waitFor();

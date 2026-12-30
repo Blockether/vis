@@ -7,10 +7,10 @@ import { memberCouncil, type LinkState } from '@/lib/identity-council';
 import {
   personal, personalHistory, projectHistory, projects, projectSessions, workspaceRole,
 } from '@/lib/identity-people';
-import { CouncilFiles } from '@/components/CouncilFiles/CouncilFiles';
+import { CouncilFiles } from '@/scenes/CouncilFiles/CouncilFiles';
 import { MessageIcon } from '@/components/Icons/Icons';
 import { PrivateTranscript } from '@/scenes/PrivateTranscript/PrivateTranscript';
-import { ProjectFiles } from '@/components/ProjectFiles/ProjectFiles';
+import { ProjectFiles } from '@/scenes/ProjectFiles/ProjectFiles';
 import { Button } from '@/components/Button/Button';
 import { Textarea } from '@/components/Textarea/Textarea';
 

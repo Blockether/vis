@@ -3,7 +3,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { CommandProvider } from '@/lib/commands';
+import { CommandProvider } from './commands';
 import { CommandRegistry, useCommands, type CommandHandlers } from '@/lib/command-registry';
 import { CommandSurface } from './CommandSurface';
 

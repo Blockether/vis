@@ -7,8 +7,8 @@ import {
   leaderLane,
   storedAgents,
   storedClocks,
-  useAgentTeam,
 } from '@/components/AgentTeam/agent-team';
+import { useAgentTeam } from '@/hooks/useAgentTeam';
 import { staleSteps, transcriptSteps } from '@/lib/transcript-store';
 import { liveTranscriptTurn } from './live-turn';
 import type { SessionParts } from './model';

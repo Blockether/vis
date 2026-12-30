@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 
 import stepFixture from '../../../../../contract/fixtures/transcript-steps.json';
-import { stepRevisions } from '@/dev/story-steps';
+import { stepRevisions } from '@/test-data/steps';
 import { attached } from '@/lib/attach-test-fixture';
 import type { ActivityProjection, Step, TranscriptTurn, TurnProgressPayload } from '@/lib/wire.generated';
 import { GatewayError } from '@/lib/gateway';

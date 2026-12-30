@@ -33,7 +33,7 @@ import {
   PinIcon,
   TrashIcon,
 } from '@/components/Icons/Icons';
-import { normalizeBase } from '@/lib/gateway';
+import { normalizeBase } from '@/lib/gateway-base';
 import type { Session, SessionUsageTotals, Space } from '@/lib/wire.generated';
 import type { GatewayConn } from '@/lib/types';
 import { draftMessageHasUnsent, sessionTitle, type DraftMessage } from '@/lib/draft-messages';

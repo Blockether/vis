@@ -13,7 +13,8 @@ import { inOrder } from './ordered';
  */
 import { desktopInvoke } from './desktop';
 import { machineLabel, type FleetMachine } from './fleet';
-import { GatewayClient, normalizeBase } from './gateway';
+import { GatewayClient } from './gateway';
+import { normalizeBase } from './gateway-base';
 import { currentLiveVoice, isLiveVoiceOf } from './live-voice-owner';
 import type { PushPermission } from './push';
 import { getGatewayNotify } from './storage';

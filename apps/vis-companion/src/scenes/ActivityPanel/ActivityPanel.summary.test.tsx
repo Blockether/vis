@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ActivityPanel } from './ActivityPanel';
 import type { ActivityProjection, ActivityTextFormat } from '@/lib/wire.generated';
-import { ACTIVITY_RESULTS } from '@/dev/story-data';
+import { ACTIVITY_RESULTS } from '@/test-data/gateway-data';
 
 const issue = '[#252](https://github.com/Blockether/vis/issues/252)';
 

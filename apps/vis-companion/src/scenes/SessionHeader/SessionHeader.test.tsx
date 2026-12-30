@@ -2,7 +2,7 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { STORY_GOAL } from '@/dev/story-data';
+import { STORY_GOAL } from '@/test-data/gateway-data';
 import { onSpaceChange } from '@/lib/space-changes';
 import { SessionHeader } from './SessionHeader';
 import { GatewayClient } from '@/lib/gateway';

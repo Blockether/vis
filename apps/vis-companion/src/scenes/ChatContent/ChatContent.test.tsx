@@ -19,7 +19,7 @@ import type { GatewayClient } from '@/lib/gateway';
 import { speechOutput } from '@/lib/speech';
 import type { ActivityProjection, ActivityRow, IterationAttachment, StepBlock } from '@/lib/wire.generated';
 import type { HeldTurn } from '@/lib/types';
-import { storySteps, storyTrace } from '@/dev/story-steps';
+import { storySteps, storyTrace } from '@/test-data/steps';
 import { iterationAttachment } from '@/test-wire';
 
 /**

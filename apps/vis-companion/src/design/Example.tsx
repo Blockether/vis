@@ -5,7 +5,7 @@ import { iconSize } from '@/lib/ui/classes';
 import { ButtonBase } from '@/components/Button/Button';
 import { Tabs } from '@/components/Tabs/Tabs';
 import { CopyButton } from '@/components/CopyButton/CopyButton';
-import { componentRoles, source } from './tokens';
+import { componentRoles, role, source } from './tokens';
 
 const copySize = 'size-(--icon-chip) [&_svg]:size-(--icon-chip)';
 
@@ -44,16 +44,31 @@ export function Row({ label, children, compact }: { label: string; children: Rea
   );
 }
 
+/** A row whose control takes the width of a form. */
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return <Row label={label}><div className="grid w-full min-w-0 max-w-sm">{children}</div></Row>;
+}
+
 type Variants = {
   choices: readonly { id: string; label: string }[];
   selected: string;
   onSelect: (id: string) => void;
 };
 
-export function Example({ id, title, summary, children, files = [], variables = componentRoles(files), variants }: {
-  id: string; title: string; summary: string; children: ReactNode; files?: string[]; variables?: string[];
+type Body = {
+  summary: string; children: ReactNode;
+  /** The public variables of this section. */
+  variables?: string[];
   variants?: Variants;
-}) {
+};
+
+/** The section of one folder in `src/components/`. It links to `#<name>`. */
+export function Example({ component, ...body }: Body & { component: string }) {
+  return <Section id={role(component)} title={component} source={component} variables={componentRoles(component)} {...body} />;
+}
+
+/** One entry of the page: its live preview, its variables and its source. */
+export function Section({ id, title, source: name, summary, children, variables = [], variants }: Body & { id: string; title: string; source?: string }) {
   const [detail, setDetail] = useState<'Variables' | 'Script'>();
   function action(name: 'Variables' | 'Script') {
     const Icon = name === 'Variables' ? ViewOptionsIcon : CodeIcon;
@@ -63,12 +78,12 @@ export function Example({ id, title, summary, children, files = [], variables = 
       <Icon className={iconSize.mark} />{name}
     </ButtonBase>;
   }
-  const actions = (variables.length > 0 || files.length > 0) && (
+  const actions = (variables.length > 0 || name) && (
     <div className="ml-auto flex shrink-0 items-center">
       {variables.length > 0 && action('Variables')}
-      {variables.length > 0 && files.length > 0 &&
+      {variables.length > 0 && name &&
         <span role="separator" aria-orientation="vertical" className="h-(--icon-row) border-l border-edge-strong" />}
-      {files.length > 0 && action('Script')}
+      {name && action('Script')}
     </div>
   );
   const preview = <>
@@ -80,18 +95,18 @@ export function Example({ id, title, summary, children, files = [], variables = 
     </div>
     <div id={id + '-detail'} hidden={!detail} className="min-w-0 p-(--layout-lg)">
       {detail === 'Variables' && <Variables names={variables} />}
-      {detail === 'Script' && files.map(file => <div key={file} className="mb-(--layout-md) last:mb-0">
+      {detail === 'Script' && name && <div>
         <div className="flex items-center justify-between gap-(--layout-sm) pb-(--layout-sm)">
-          <code className="min-w-0 break-all emphasis-strong">src/components/{file}/{file}.tsx</code>
-          <CopyButton size="sm" className={copySize} label={'Copy ' + file + ' script'} value={source(file)} />
+          <code className="min-w-0 break-all emphasis-strong">src/components/{name}/{name}.tsx</code>
+          <CopyButton size="sm" className={copySize} label={'Copy ' + name + ' script'} value={source(name)} />
         </div>
         <div className="max-h-[60dvh] overflow-auto border border-edge bg-code">
-          <SyntaxCodeBlock language="tsx" value={source(file)} startLine={1} compact={false} bare frameless />
+          <SyntaxCodeBlock language="tsx" value={source(name)} startLine={1} compact={false} bare frameless />
         </div>
-      </div>)}
+      </div>}
     </div>
   </>;
-  return <article id={id} data-example={title} data-files={files.join(' ')} data-roles={variables.join(' ')}
+  return <article id={id} data-example={title} data-component={name} data-roles={variables.join(' ')}
     className="min-w-0 border-b border-edge py-(--layout-xxl)">
     <div className="flex flex-wrap items-center gap-(--layout-sm)">
       <h3 className="type-subhead emphasis-heading"><a href={'#' + id} className="hover:text-accent-ink">{title}</a></h3>

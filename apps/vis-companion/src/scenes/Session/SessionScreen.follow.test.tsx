@@ -2,7 +2,7 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { stepRevisions } from '@/dev/story-steps';
+import { stepRevisions } from '@/test-data/steps';
 import {
   installObserver,
   renderSessionScreen,

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Warm transforms outside timed cases; beforeEach still resets module state.
 import { mergeQueueBacklog } from './gateway';
-import { STORY_GOAL } from '../dev/story-data';
+import { STORY_GOAL } from '@/test-data/gateway-data';
 import gatewaySchema from '../../../../contract/schema/gateway.json';
 import councilWake from '../../../../contract/fixtures/council-wake.json';
 import type { Session, SessionCreateRequest, SessionGoal, Turn } from './wire.generated';

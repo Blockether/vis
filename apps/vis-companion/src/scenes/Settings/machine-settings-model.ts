@@ -1,14 +1,10 @@
 import { createElement, Fragment, type ReactNode } from 'react';
 import { filterSettings, settingsSections } from '@/lib/setting-tree';
 import type { SettingGroup } from '@/lib/types';
-import type { Setting, ToggleScope } from '@/lib/wire.generated';
+import type { Setting } from '@/lib/wire.generated';
 import { matchesEngineModel } from './engine-model-search';
 import { isExtensionGroup, isSkillGroup, splitExtensionSkills } from './extension-groups';
-
-/** The settings dialog name of a scope: global settings are Machine settings. */
-export function scopeTitle(scope: ToggleScope): string {
-  return scope === 'global' ? 'Machine' : `${scope.charAt(0).toUpperCase()}${scope.slice(1)}`;
-}
+import { scopeTitle } from '@/components/ScopedSettingsShell/scope-title';
 
 /**
  * Why this row is read-only here, or null: the tooltip of its `(locked)` mark. A wider scope decides an inherited extension

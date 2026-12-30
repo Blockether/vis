@@ -3,7 +3,7 @@ import { fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HeldTurn } from '@/lib/types';
 import { AssistantMessage } from './ChatContent';
-import { storyTrace } from '@/dev/story-steps';
+import { storyTrace } from '@/test-data/steps';
 
 const goalTurn: HeldTurn = {
   turn_id: 'goal-usage', ...storyTrace(),

@@ -1,4 +1,5 @@
 import { globSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { expect, it } from 'vitest';
 import { buttonVariants } from '@/components/Button/button-variants';
 import { iconControlClass, iconSize } from '@/lib/ui/classes';
@@ -8,7 +9,7 @@ import { THEMES } from './lib/themes.generated';
 const tokens = readFileSync('src/tokens.css', 'utf8');
 const palettes = readFileSync('src/lib/themes.generated.css', 'utf8');
 const names = (css: string) => new Set(properties(css));
-const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], { exclude: ['**/*.test.*'] })
+const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], { exclude: ['**/*.test.*', '**/*.example.tsx'] })
   .map((file) => ({ file: file.replaceAll('\\', '/'), source: readFileSync(file, 'utf8') }));
 const values = (css: string) =>
   new Map(Array.from(css.matchAll(/(--[\w-]+): --spacing\(([\d.]+)\);/g), ([, name, value]) => [name, Number(value)]));
@@ -142,7 +143,7 @@ it('catches a hand-written icon size', () => {
 });
 
 it('sizes each icon of Companion by role', () => {
-  expect(sources.filter(({ file }) => !/^src\/(?:prototypes|dev)\//.test(file))
+  expect(sources.filter(({ file }) => !file.startsWith('src/test-data/'))
     .flatMap(({ file, source }) => handSizes(source).map((size) => `${file} ${size}`))).toEqual([]);
 });
 
@@ -180,8 +181,10 @@ function checkComponent(name: string, source: string, css: string) {
   if (!css.includes('var(--' + role + '-')) return 'missing component variable';
 }
 
-const catalogue = ['Foundations', 'Controls', 'Surfaces'].map((part) => readFileSync('src/design/' + part + '.tsx', 'utf8')).join('\n');
-const controls = new Set(Array.from(catalogue.matchAll(/components\/(?!Icons)(\w+)\/\1'/g), ([, name]) => name));
+// The controls that every screen shares. Icons only draw.
+const controls = new Set(globSync('src/components/*/*.example.tsx')
+  .filter((file) => /^export const group = '(?:Controls|Overlays|Feedback|Text)';$/m.test(readFileSync(file, 'utf8')))
+  .map((file) => path.basename(file, '.example.tsx')).filter((name) => name !== 'Icons'));
 /** The kebab-case name of a shared control, from the path of its component. */
 function control(file: string) {
   const name = file.match(/^src\/components\/(\w+)\/\1\.tsx$/)?.[1];
@@ -259,7 +262,7 @@ it('keeps focus, opacity, shadows and transitions on shared roles', () => {
   const local = /(?:focus(?:-visible|-within)?|has-\[:focus-visible\]):(?:ring|outline)-[1-9]\d*\b|\bopacity-(?!100\b)[1-9]\d*\b|\b(?:min-h-13|size-1\.5)\b|(?<![\w-])shadow-\[|\bduration-[1-9]\d*\b/g;
   const violations = [];
   for (const { file, source } of sources) {
-    if (!/\.(?:ts|tsx)$/.test(file) || /^src\/(?:prototypes|dev)\//.test(file)) continue;
+    if (!/\.(?:ts|tsx)$/.test(file) || file.startsWith('src/test-data/')) continue;
     for (const [value] of source.matchAll(local)) {
       // Canvas waits for transitionend. A theme can set decorative transitions to zero.
       if (file === 'src/components/LiveCanvas/LiveCanvas.tsx' && value === 'duration-300') continue;

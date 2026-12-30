@@ -3,7 +3,8 @@ import { type ReactNode, type RefObject, useEffect, useEffectEvent, useLayoutEff
 
 import type { GatewayConn, SpeechPrefs, ThemePref, SettingGroup } from '@/lib/types';
 import type { Setting } from '@/lib/wire.generated';
-import { GatewayClient, normalizeBase } from '@/lib/gateway';
+import { GatewayClient } from '@/lib/gateway';
+import { normalizeBase } from '@/lib/gateway-base';
 import { pinnedGateway } from '@/lib/identity-client';
 import { PEOPLE_SETTINGS_HASH } from '@/lib/identity-link';
 import { isMemberAt, ROLE } from '@/lib/identity-transport';
@@ -62,9 +63,9 @@ import { machineSections } from './machine-sections';
 import { MachineSettings, type MachineSection } from './MachineSettings';
 import { searchMachine } from './machine-settings-model';
 import { machineLabel } from '@/lib/fleet';
-import { SettingsBandsOpen } from './settings-layout-context';
+import { SettingsBandsOpen } from '@/components/SettingsLayout/settings-layout-context';
 import { ConnectionPanel } from '@/components/SettingsLayout/SettingsLayout';
-import { SettingsPage } from './settings-page';
+import { SettingsPage } from '@/components/SettingsLayout/settings-page';
 import { PeopleSettings, type PeopleRole } from './PeopleSettings';
 
 type Page = 'application' | 'browser' | 'people' | MachineSection;

@@ -6,7 +6,7 @@ import { iconSize } from '@/lib/ui/classes';
 import runtimeBlock from '../../../../../contract/fixtures/runtime-block.json';
 import { renderOpenSteps } from './trace-harness';
 import type { ActivityProjection, StepBlock } from '@/lib/wire.generated';
-import { storySteps, type StoryStep } from '@/dev/story-steps';
+import { storySteps, type StoryStep } from '@/test-data/steps';
 
 const activity = (state: ActivityProjection['state'], label: string): ActivityProjection => ({
   state,

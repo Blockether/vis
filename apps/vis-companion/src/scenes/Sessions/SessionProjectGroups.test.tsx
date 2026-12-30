@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 
 import { MENU_WIDTH } from '@/lib/ui/menu-sizes';
-import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '@/dev/story-data';
+import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '@/test-data/gateway-data';
 import { ALL_SPACES, GatewayError, type GatewayClient } from '@/lib/gateway';
 import {
   DROP_TARGET_ATTRIBUTE,

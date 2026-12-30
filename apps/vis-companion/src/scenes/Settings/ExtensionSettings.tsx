@@ -11,7 +11,7 @@ import type { GatewayClient } from '@/lib/gateway';
 import { OpenScopedSettings } from '@/lib/open-settings';
 import type { SettingsProjectExtensions, SettingGroup } from '@/lib/types';
 import type { Setting, SettingsTarget } from '@/lib/wire.generated';
-import { SettingsNested } from './settings-layout-context';
+import { SettingsNested } from '@/components/SettingsLayout/settings-layout-context';
 import { SettingsPanel, SettingsSection } from '@/components/SettingsLayout/SettingsLayout';
 import { extensionScope, hasExtensionNotice, type ExtensionReloadReport, extensionReloadStatus, isEngineToggle } from './extension-status';
 

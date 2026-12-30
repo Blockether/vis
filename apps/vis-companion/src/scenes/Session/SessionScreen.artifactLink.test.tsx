@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderSessionScreen, subscriptionHub, turnRow, turnStep } from './session-screen-harness';
-import { stepRevisions } from '@/dev/story-steps';
+import { stepRevisions } from '@/test-data/steps';
 import type { Step, TurnSteps } from '@/lib/wire.generated';
 import { iterationAttachment } from '@/test-wire';
 import { viewClosed } from '@/test-events';

@@ -7,30 +7,15 @@ import { chromium } from 'playwright';
 
 const origin = 'http://127.0.0.1:15274';
 
-export async function openDesign(page, { scene, fixture, state, theme }) {
-  assert(!(scene && fixture), 'Choose one scene or fixture');
-  assert(!state || scene || fixture, 'A state needs a scene or fixture');
-  const url = new URL(origin);
+/** Open the catalogue, or one page of the browser checks (`tests/pages`). */
+export async function openDesign(page, { page: name, state, theme }) {
+  assert(!state || name, 'A state needs a page');
+  const url = new URL(name ? '/tests/pages/index.html' : '/', origin);
   if (theme) url.searchParams.set('theme', theme);
-  if (scene) url.searchParams.set('scene', scene);
-  if (scene && state) url.searchParams.set('state', state);
+  if (name) url.searchParams.set('page', name);
+  if (state) url.searchParams.set('state', state);
   await page.goto(url.href);
-  if (!scene) await page.waitForSelector('body[data-design-ready]');
-  if (fixture) {
-    // Keep measurement fixtures out of the catalogue and use its compiled stylesheet.
-    await page.evaluate(async ({ fixture, state }) => {
-      const { fixtures } = await import('/src/dev/scenes/layout-fixtures.ts');
-      const { showScene } = await import('/src/dev/scenes/scene.ts');
-      if (!Object.hasOwn(fixtures, fixture)) throw Error('Unknown fixture ' + fixture);
-      const view = fixtures[fixture];
-      if (state && !view.states.includes(state)) throw Error('Unknown state ' + state);
-      const host = document.createElement('div');
-      host.id = 'root';
-      document.body.replaceChildren(host);
-      await showScene(view, host, state);
-    }, { fixture, state });
-  }
-  if (scene || fixture) await page.waitForSelector('body[data-scene-ready]');
+  await page.waitForSelector(name ? 'body[data-page-ready]' : 'body[data-design-ready]');
   await page.evaluate(() => document.fonts.ready);
 }
 
@@ -162,7 +147,7 @@ ${designCopies(variants)}
 
 if (import.meta.main) {
   const { values } = parseArgs({ options: {
-    scene: { type: 'string' }, fixture: { type: 'string' }, state: { type: 'string' },
+    page: { type: 'string' }, state: { type: 'string' },
     theme: { type: 'string' }, selector: { type: 'string' }, out: { type: 'string' },
     variant: { type: 'string', multiple: true },
   } });

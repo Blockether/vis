@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { StepTrace, UserMessage } from './ChatContent';
 import type { GatewayClient } from '@/lib/gateway';
-import { storySteps, type StoryStep } from '@/dev/story-steps';
+import { storySteps, type StoryStep } from '@/test-data/steps';
 import { attachmentPreview } from '@/test-wire';
 import type { MessageAuthor, Step } from '@/lib/wire.generated';
 import authorFixture from '../../../../../contract/fixtures/message-authors.json';

@@ -1,6 +1,7 @@
 import { attachmentLimits } from './attachments';
 import { addToDraft, draftMessageKey, flushDraftMessages } from './draft-messages';
-import { GatewayClient, normalizeBase } from './gateway';
+import { GatewayClient } from './gateway';
+import { normalizeBase } from './gateway-base';
 import type { Attach } from './identity-council';
 import { PEOPLE_SETTINGS_HASH } from './identity-link';
 import { sessionHash } from './router';

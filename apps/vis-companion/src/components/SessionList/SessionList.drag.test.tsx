@@ -2,7 +2,7 @@
 import { createEvent, fireEvent, render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { STORY_GATEWAYS, STORY_SESSION_ROW } from '@/dev/story-data';
+import { STORY_GATEWAYS, STORY_SESSION_ROW } from '@/test-data/gateway-data';
 import { EMPTY_DRAFT_MESSAGE } from '@/lib/draft-messages';
 import type { Session } from '@/lib/wire.generated';
 import { SessionRow } from './SessionList';

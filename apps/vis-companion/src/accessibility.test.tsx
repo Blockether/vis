@@ -10,7 +10,7 @@ import { Popover, PopoverContent } from '@/components/Popover/Popover';
 import { stampViewport } from './lib/host';
 
 const read = (file: string) => readFileSync(file, 'utf8');
-const sources = globSync('src/**/*.{ts,tsx}', { exclude: ['**/*.test.*', 'src/{prototypes,dev}/**'] })
+const sources = globSync('src/**/*.{ts,tsx}', { exclude: ['**/*.test.*', 'src/test-data/**'] })
   .map((file) => ({ file, source: read(file) }));
 
 // The amber fill has 1.4:1 on a light page. A focus mark needs 3:1.

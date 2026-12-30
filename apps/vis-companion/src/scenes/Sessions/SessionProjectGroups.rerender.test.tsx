@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { memo, type ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '@/dev/story-data';
+import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '@/test-data/gateway-data';
 import type { GatewayClient } from '@/lib/gateway';
 import type { Session, Space } from '@/lib/wire.generated';
 import { MachineSpaces, ProjectGroup, type SessionRowsContext } from './SessionProjectGroups';

@@ -2,7 +2,7 @@
 // Regression #251: List summaries stay concise until a specific call is opened.
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { ACTIVITY_LISTING, ACTIVITY_LISTING_BATCH } from '@/dev/story-data';
+import { ACTIVITY_LISTING, ACTIVITY_LISTING_BATCH } from '@/test-data/gateway-data';
 import { ActivityPanel } from './ActivityPanel';
 
 function listings() {

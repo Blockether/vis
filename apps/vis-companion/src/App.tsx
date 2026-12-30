@@ -11,7 +11,8 @@ import {
 import { DIALOG_SELECTOR } from '@/lib/ui/layers';
 import { OpenBrowserSettings, OpenMachineSettings, OpenScopedSettings } from './lib/open-settings';
 import { useFindKey } from './lib/find-key';
-import { normalizeBase, onGatewayUnauthorized } from './lib/gateway';
+import { onGatewayUnauthorized } from './lib/gateway';
+import { normalizeBase } from './lib/gateway-base';
 import { isMemberAt } from './lib/identity-transport';
 import { upsertConnection } from './lib/storage';
 import { isIosNativeApp } from './lib/host';
@@ -27,7 +28,7 @@ import { BrandLogo } from '@/components/BrandLogo/BrandLogo';
 import { useBrand, VIS_NAME } from './lib/brand';
 import { appIconName } from './lib/view';
 import { CommandSurface } from '@/components/CommandSurface/CommandSurface';
-import { CommandProvider, CommandScope } from './lib/commands';
+import { CommandProvider, CommandScope } from '@/components/CommandSurface/commands';
 import { CommandRegistry, useCommands, type CommandHandlers } from './lib/command-registry';
 import { SessionActive } from './lib/session-active';
 import { UsageBar } from '@/scenes/UsageBar/UsageBar';

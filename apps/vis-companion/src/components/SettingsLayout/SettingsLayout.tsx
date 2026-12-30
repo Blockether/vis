@@ -1,11 +1,11 @@
 import './SettingsLayout.css';
 import { createPortal } from 'react-dom';
-import { SettingsPage } from '@/scenes/Settings/settings-page';
+import { SettingsPage } from './settings-page';
 import { Children, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { SettingsHeader } from '@/components/SettingsSection/SettingsSection';
 import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
 import { Text } from '@/components/Text/Text';
-import { SettingsBandsOpen, SettingsNested } from '@/scenes/Settings/settings-layout-context';
+import { SettingsBandsOpen, SettingsNested } from './settings-layout-context';
 
 /** WHERE THE DIALOG'S TWO COLUMNS STAND SIDE BY SIDE: the same `sm:` the settings
  *  grid stacks at, so the fold and the layout it serves can never disagree. */

@@ -1,4 +1,4 @@
-import { profiles } from '@/scenes/Settings/priority-profiles';
+import { profiles } from './priority-profiles';
 import { SettingInfo } from '@/components/SettingInfo/SettingInfo';
 import { Button } from '@/components/Button/Button';
 import { Item } from '@/components/Item/Item';

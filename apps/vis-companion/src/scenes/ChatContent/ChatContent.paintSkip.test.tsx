@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TurnAgents } from '@/components/AgentTeam/AgentTeam';
 import { AssistantMessage, TranscriptChunk } from './ChatContent';
 import type { HeldTurn } from '@/lib/types';
-import { storyTrace } from '@/dev/story-steps';
+import { storyTrace } from '@/test-data/steps';
 
 // Regression, reported as "scrolling a big session is slow, and it flickers":
 // a long transcript is ONE paint tree, so every scroll frame costs the whole

@@ -2,7 +2,7 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { LiveViewPanel } from '@/scenes/LiveView/LiveView';
-import { STORY_LIVE_VIEW } from '@/dev/story-data';
+import { STORY_LIVE_VIEW } from '@/test-data/gateway-data';
 import { StepTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
 import type { GatewayClient } from '@/lib/gateway';
@@ -10,7 +10,7 @@ import { liveOwnerMatches, liveRecordFromText, liveViewFromWire } from '@/lib/li
 import { dismissTopLayer, EDGE_SETTLE_MS } from '@/lib/edge-back';
 import { drag } from '@/lib/touch.fixture';
 import { dropOverlayHandovers } from '@/lib/sticky-overlay';
-import { storySteps, storyTrace } from '@/dev/story-steps';
+import { storySteps, storyTrace } from '@/test-data/steps';
 import { iterationAttachment } from '@/test-wire';
 import type { ActivityProjection } from '@/lib/wire.generated';
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { STORY_GOAL } from '@/dev/story-data';
+import { STORY_GOAL } from '@/test-data/gateway-data';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
 
 it('updates the header from a goal event without another HTTP request', async () => {

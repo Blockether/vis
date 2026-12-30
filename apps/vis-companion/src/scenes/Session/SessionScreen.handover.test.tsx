@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 
 import { attached } from '@/lib/attach-test-fixture';
-import { stepRevisions } from '@/dev/story-steps';
+import { stepRevisions } from '@/test-data/steps';
 import {
   renderSessionScreen, sessionFixture, stepUpdated, subscriptionHub, turnEnded, turnRow, turnStep,
 } from './session-screen-harness';

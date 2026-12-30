@@ -1,11 +1,8 @@
 import type { GatewayStreamReason } from './diagnostics';
 import {
-  applyAgentChanges,
   ATTACH_RETRY_MS,
-  changedAgent,
   GatewayError,
   isAttachAccessError,
-  mergeAgents,
   nextAttachRetryDelay,
   queuedTurnFromWire,
   REQUEST_TIMEOUT_MS,
@@ -14,6 +11,7 @@ import {
   type AttachStreamReady,
   type GatewayClient,
 } from './gateway';
+import { applyAgentChanges, changedAgent, mergeAgents } from './team-rows';
 import { attachAction } from './transcript-store';
 import { registerMemoryOwner, type MemoryCell } from './perf';
 import { TURN_TERMINAL_EVENTS } from './gateway-vocabulary.generated';

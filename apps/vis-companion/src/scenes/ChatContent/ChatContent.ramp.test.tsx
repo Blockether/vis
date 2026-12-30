@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { stepRevisions, storySteps, type StoryStep } from '@/dev/story-steps';
+import { stepRevisions, storySteps, type StoryStep } from '@/test-data/steps';
 
 
 

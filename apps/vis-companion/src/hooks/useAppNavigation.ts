@@ -3,7 +3,8 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import type { GatewayConn } from '../lib/types';
 import type { SettingLevel } from '../lib/wire.generated';
 import { nextOpenTarget, type OpenTarget } from '../lib/open-session';
-import { GatewayClient, normalizeBase } from '../lib/gateway';
+import { GatewayClient } from '../lib/gateway';
+import { normalizeBase } from '../lib/gateway-base';
 import { PEOPLE_SETTINGS_HASH } from '../lib/identity-link';
 import type { TranscriptHit } from '../lib/transcript-hit';
 import {

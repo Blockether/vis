@@ -11,7 +11,7 @@ import { createServer } from 'vite';
 import { checkControlIcons, checkModelIcons, checkSessionIcons, expectedScale } from './check-icons.mjs';
 
 const root = resolve(import.meta.dirname, '..');
-const server = await createServer({ root, mode: 'layout', logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false } });
+const server = await createServer({ root, logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false } });
 await server.listen();
 
 async function override(page, declarations, check) {
@@ -127,8 +127,8 @@ async function checkEffects(page) {
 async function checkControls(page, width, touch, modern) {
   const mouse = width >= 640 && !touch;
   const theme = modern ? 'modern-dark' : 'blockether-light';
-  await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=Typography&state=embedded&theme=' + theme);
-  await page.waitForSelector('body[data-scene-ready=embedded]');
+  await page.goto(server.resolvedUrls.local[0] + 'tests/pages/index.html?page=Typography&state=embedded&theme=' + theme);
+  await page.waitForSelector('body[data-page-ready=embedded]');
   await page.evaluate(() => document.fonts.ready);
   await checkControlIcons(page, width, mouse);
   await checkColors(page);
@@ -311,15 +311,15 @@ async function checkPalettes(page) {
 
 async function checkStates(page) {
   const background = (selector) => page.locator(selector).first().evaluate((el) => getComputedStyle(el).backgroundColor);
-  const scene = async (name, state) => {
-    await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=' + name + '&state=' + state);
-    await page.waitForSelector('body[data-scene-ready=' + state + ']');
+  const open = async (name, state) => {
+    await page.goto(server.resolvedUrls.local[0] + 'tests/pages/index.html?page=' + name + '&state=' + state);
+    await page.waitForSelector('body[data-page-ready=' + state + ']');
   };
-  await scene('Sessions', 'list');
+  await open('Sessions', 'list');
   assert.ok(await page.locator('[data-session-row]').count());
-  await scene('CouncilReply', 'completed');
+  await open('CouncilReply', 'completed');
   assert.ok(await page.locator('[data-council]').count());
-  await scene('RunCases', 'open');
+  await open('RunCases', 'open');
   const current = '[role=tab][aria-selected=true]';
   const rest = '[role=tab][aria-selected=false]';
   const active = await background(current);
@@ -331,7 +331,7 @@ async function checkStates(page) {
     });
   });
   assert.equal(await background(current), active);
-  await scene('SessionStatus', 'rows');
+  await open('SessionStatus', 'rows');
   const row = '[data-session-row]';
   const base = await background(row);
   await override(page, '--session-background: rgb(11 22 33);', async () => {
@@ -347,8 +347,8 @@ async function checkStates(page) {
 }
 
 async function checkSession(page, width, touch) {
-  await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=SessionFooter&state=queued&theme=blockether-dark');
-  await page.waitForSelector('body[data-scene-ready=queued]');
+  await page.goto(server.resolvedUrls.local[0] + 'tests/pages/index.html?page=SessionFooter&state=queued&theme=blockether-dark');
+  await page.waitForSelector('body[data-page-ready=queued]');
   await checkSessionIcons(page, width, touch);
   const session = () => page.evaluate(() => {
     const css = (selector) => getComputedStyle(document.querySelector(selector));
@@ -413,8 +413,8 @@ async function checkSession(page, width, touch) {
 
 async function checkModels(page, width, touch) {
   const mouse = width >= 640 && !touch;
-  await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=ModelPicker&state=balanced');
-  await page.waitForSelector('body[data-scene-ready=balanced]');
+  await page.goto(server.resolvedUrls.local[0] + 'tests/pages/index.html?page=ModelPicker&state=balanced');
+  await page.waitForSelector('body[data-page-ready=balanced]');
   await checkModelIcons(page, width, mouse);
   const read = () => page.evaluate(() => {
     const model = getComputedStyle(document.querySelector('.picker-model'));

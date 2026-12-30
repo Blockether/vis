@@ -2,14 +2,8 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import type { GatewayConn } from '../lib/types';
 import { type OpenTarget } from '../lib/open-session';
 import { type Compat, compatFromHealth, shouldRereadCompat } from '../lib/compat';
-import {
-  clientFor,
-  GatewayClient,
-  normalizeBase,
-  onGatewayIncompatible,
-  onSettingChange,
-  onSettingsChanged,
-} from '../lib/gateway';
+import { clientFor, GatewayClient, onGatewayIncompatible, onSettingChange, onSettingsChanged } from '../lib/gateway';
+import { normalizeBase } from '../lib/gateway-base';
 import {
   getPrimaryConnection,
   loadConnections,

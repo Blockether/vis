@@ -3,7 +3,7 @@ import { act, screen, fireEvent } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SseEvent } from '@/lib/types';
-import { STORY_GOAL } from '@/dev/story-data';
+import { STORY_GOAL } from '@/test-data/gateway-data';
 import { GatewayClient } from '@/lib/gateway';
 import { listSession, pageReads, renderSessionsScreen, sessionsWindow, windowReads } from './sessions-screen-harness';
 import { gatewayCall, type Answers, type GatewayCall } from '@/test-gateway';

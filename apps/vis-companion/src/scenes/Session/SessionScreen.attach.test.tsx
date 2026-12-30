@@ -11,7 +11,7 @@ import { attached } from '@/lib/attach-test-fixture';
 import type { AttachRequest, AttachTranscript, TurnSteps } from '@/lib/wire.generated';
 import fixture from '../../../../../contract/fixtures/attach-stream.json';
 import { SessionScreen } from './SessionScreen';
-import { stepRevisions } from '@/dev/story-steps';
+import { stepRevisions } from '@/test-data/steps';
 import {
   attachedTurn, renderSessionScreen, stepUpdated, subscriptionHub, turnRow, turnStep,
 } from './session-screen-harness';

@@ -24,7 +24,7 @@ import {
   type PictureSize,
 } from '@/lib/media-frame';
 import { itemStarts, useDragScroll } from '@/lib/drag-scroll';
-import { ImageGallery } from '@/lib/gallery';
+import { ImageGallery } from '@/components/ImageViewer/ImageGallery';
 import type { TranscriptionSegment, TranscriptionStatus } from '@/lib/wire.generated';
 import { ArrowOutIcon, ChevronIcon, DownloadIcon, PauseIcon, PlayIcon, ShareIcon } from '@/components/Icons/Icons';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';

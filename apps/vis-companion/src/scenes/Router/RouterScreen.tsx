@@ -27,8 +27,8 @@ import {
   isProviderAvailable,
   providerAuthState,
   providerStatusLine,
-  useProviderFleet,
 } from '@/components/ProviderAuth/provider-auth';
+import { useProviderFleet } from '@/hooks/useProviderAuth';
 import { isQuotaSpent } from '@/components/ProviderAuth/provider-limits';
 import { useClock } from '@/lib/clock';
 import { levelName } from '@/lib/level-name';

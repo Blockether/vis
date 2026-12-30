@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import { STORY_SESSION_HEALTH, STORY_HEALTH_USAGE, STORY_SESSION_ROW } from '@/dev/story-data';
+import { STORY_SESSION_HEALTH, STORY_HEALTH_USAGE, STORY_SESSION_ROW } from '@/test-data/gateway-data';
 import { humanizeCount } from '@/lib/usage';
 import healthCases from '../../../../../contract/fixtures/session-health.json';
 import type { RequestHealth } from '@/lib/wire.generated';

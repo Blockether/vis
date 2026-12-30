@@ -6,7 +6,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import { attachedTurn, blockUpdated, renderSessionScreen, sessionFixture, subscriptionHub, turnRow, turnStep } from './session-screen-harness';
 import activityFixture from '../../../../../contract/fixtures/activity.json';
-import { STORY_LIVE_VIEW } from '@/dev/story-data';
+import { STORY_LIVE_VIEW } from '@/test-data/gateway-data';
 import type { ActivityProjection } from '@/lib/wire.generated';
 import { sseEvent } from '@/test-events';
 import type { SseEvent } from '@/lib/types';

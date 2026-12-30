@@ -7,7 +7,6 @@ dist-web
 # `npm run perf` output: the released bundle with the memory overlay on.
 dist-perf
 # Dev design system screenshots.
-/design-shots
 /look
 
 # Release artefacts (xcarchives, ipas) written by scripts/ios-release.mjs.

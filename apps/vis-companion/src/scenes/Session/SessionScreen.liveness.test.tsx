@@ -12,7 +12,7 @@ import { GatewayClient, GatewayError } from '@/lib/gateway';
 import type { AttachRequest } from '@/lib/wire.generated';
 import { SessionSubscriptionHub } from '@/lib/subscriptions';
 import type { HeldTurn } from '@/lib/types';
-import { stepRevisions } from '@/dev/story-steps';
+import { stepRevisions } from '@/test-data/steps';
 import { openQueue } from '@/test-queue';
 import { attachedTurn, renderSessionScreen, stepUpdated, subscriptionHub, turnEnded, turnRow, turnStep } from './session-screen-harness';
 import { sseEvent } from '@/test-events';
