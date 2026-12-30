@@ -4,7 +4,6 @@ import { useBrowserPreferences, type BrowserPreferences } from '../lib/browser-p
 import { BrowserOptions } from './BrowserOptions';
 import { BrowserFind } from './BrowserFind';
 import { BrowserData, type BrowserSheet } from './BrowserData';
-import { ClearBrowsingData } from './ClearBrowsingData';
 import { browserError, useProfileAction } from './useProfileAction';
 import { BrowserTools } from './BrowserTools';
 import { useBrowserPage } from './useBrowserPage';
@@ -81,8 +80,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const profile = useProfileAction(session, scope, invoke, () => menu('new'));
   const host = !invoke ? 'web' : /Mac/i.test(navigator.platform) ? 'mac' : 'desktop';
   const [privatePage, protect] = useState(false);
-  const [sheet, setSheet] = useState<BrowserSheet | 'clear' | null>(null);
-  const clearing = sheet === 'clear';
+  const [sheet, setSheet] = useState<BrowserSheet | null>(null);
   const [downloads, allowDownloads] = useState(false);
   const [revision, refreshDownloads] = useState(0);
   const [finding, find] = useState(false);
@@ -120,7 +118,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     setLayout(next);
     if (proxy) setFrameSource(previous => previous ?? proxied(url, next));
   }, [proxy, url]);
-  const ready = !!url && !clearing && !showHistory && !privateLink && !loading;
+  const ready = !!url && !showHistory && !privateLink && !loading;
   const allowStorage = !!proxy
     || (!!url && shellHost() === 'web' && url.startsWith('https://') && new URL(url).origin !== window.location.origin);
 
@@ -135,7 +133,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   }, [loading, url]);
 
   useEffect(() => {
-    if (!active || !focused || clearing) return;
+    if (!active || !focused) return;
     function shortcut(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'l') return;
       event.preventDefault();
@@ -144,7 +142,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     }
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [active, focused, clearing]);
+  }, [active, focused]);
 
   function annotate(enabled: boolean) {
     setPicking(enabled);
@@ -239,7 +237,6 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   }
 
   function go(destination: string, delta = 0, navigate = false) {
-    if (clearing) setSheet(null);
     if (picking) annotate(false);
     find(false);
     notify('');
@@ -313,12 +310,6 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       setComments(false);
       find(true);
     }
-    if (id === 'clear') {
-      find(false);
-      if (picking) annotate(false);
-      setComments(false);
-      showTools(false);
-    }
     if (id === 'downloads' || id === 'clear' || id === 'import') setSheet(id);
     if (id === 'passwords' || id === 'autofillSettings') {
       if (host === 'mac') void profile({ kind: id }).catch(reason => reportInspector(browserError(reason)));
@@ -377,7 +368,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   if (!active && !url) return null;
   return (
     <section aria-label="Browser" hidden={!active} className="@container flex min-h-0 flex-1 flex-col hidden:hidden">
-      <form inert={clearing} className="flex @max-sm:flex-wrap @max-sm:justify-between shrink-0 items-center gap-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)"
+      <form className="flex @max-sm:flex-wrap @max-sm:justify-between shrink-0 items-center gap-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)"
         onSubmit={(event) => {
           event.preventDefault();
           const destination = webAddress(draft ?? url, prefs.searchEngine);
@@ -437,16 +428,13 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
           choose={(next, enabled) => { chooseDevice(next); showDevices(enabled); }} onSelect={menu} />
       </form>
       {finding && ready && active && focused && <BrowserFind native={native} searchFrame={searchFrame} close={() => find(false)} />}
-      {clearing && <ClearBrowsingData key={scope} host={host} call={profile} recent={recent}
-        close={() => { setSheet(null); field.current?.focus(); }} />}
-      {sheet && !clearing && <BrowserData key={scope} sheet={sheet} host={host} call={profile} canDownload={ready}
+      {sheet && <BrowserData key={scope} sheet={sheet} host={host} call={profile} canDownload={ready}
         downloads={downloads} revision={revision} toggleDownloads={() => {
           setSheet(null);
           allowDownloads(!downloads);
           setLoading(true);
           setReload(value => value + 1);
-        }} close={() => setSheet(null)} />}
-      <div className={clearing ? 'hidden' : 'contents'}>
+        }} clearHistory={() => recent.remove(recent.pages)} close={() => setSheet(null)} />}
       {notice && <div role="status" className="flex items-center justify-between edge-start edge-end type-control-detail text-fg">
         <Button variant="ghost" onClick={() => { notify(''); setSheet('downloads'); }}>{notice}</Button>
         <CloseButton aria-label="Dismiss download" onClick={() => notify('')} />
@@ -512,7 +500,6 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       </div>
       {tools && url && active && focused && !showHistory && !comments && !picking && !loading &&
         <BrowserTools key={url} inspect={inspect} onClose={() => showTools(false)} />}
-      </div>
     </section>
   );
 }
