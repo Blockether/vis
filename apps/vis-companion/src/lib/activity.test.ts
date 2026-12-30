@@ -7,6 +7,7 @@ import {
   settleActivity,
   argumentGroups,
   operationGroups,
+  visibleTargets,
 } from './activity';
 import { activityFrom } from '../test-wire';
 import groupingCases from '../../../../contract/fixtures/activity-groups.json';
@@ -164,4 +165,15 @@ describe('activityContentWithoutError', () => {
     expect(activityContentWithoutError(content, undefined)).toBe(content);
     expect(activityContentWithoutError(content, 'something else')).toBe(content);
   });
+});
+
+it('fits whole targets and the remaining count at each available width', () => {
+  const names = ['one', 'two', 'three', 'four'];
+  const count = (width: number) => visibleTargets(names, text => text.length <= width);
+  expect(count(2)).toBe(1);
+  expect(count('one, two +2'.length - 1)).toBe(1);
+  expect(count('one, two +2'.length)).toBe(2);
+  expect(count('one, two, three +1'.length)).toBe(3);
+  expect(count(names.join(', ').length)).toBe(4);
+  expect(count(3)).toBe(1);
 });

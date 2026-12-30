@@ -200,6 +200,17 @@ export function operationGroups(rows: readonly ActivityRow[], mode: 'all' | 'adj
   }));
 }
 
+/** Keep a long first target visible with an ellipsis. Reserve the exact suffix for each prefix. */
+export function visibleTargets(names: readonly string[], fits: (text: string) => boolean): number {
+  if (names.length <= 1 || fits(names.join(', '))) return names.length;
+  let prefix = names[0];
+  for (let index = 1; index < names.length - 1; index++) {
+    prefix += ', ' + names[index];
+    if (!fits(prefix + ' +' + (names.length - index - 1))) return index;
+  }
+  return names.length - 1;
+}
+
 /** Merge display receipts without mutating wire data. */
 export function mergeActivity(activities: readonly ActivityProjection[]): ActivityProjection {
   // Scope even the first receipt: appending another form must not change its row IDs.

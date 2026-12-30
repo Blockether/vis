@@ -103,3 +103,31 @@ it('keeps an extension disclosure open when its fallback gains a headline', () =
   expect(screen.getByRole('button', { name: /^Read/ })).toBeVisible();
 });
 
+
+it('previews every fitting target and drops the preview when a group opens', () => {
+  const base = activityFrom(groupingCases[0].projection);
+  const names = ['a.ts', 'b.ts', 'c.ts', 'd.ts'];
+  const rows = names.map((summary, sequence) => ({
+    ...base.rows[0], id: summary, sequence, operation: 'cat', summary,
+    presentation: undefined, fallback: undefined,
+  }));
+  const view = render(<ActivityPanel inline activity={{ ...base, rows }} />);
+  const button = screen.getByRole('button', { name: /^Read/ });
+  expect(button).toHaveTextContent(names.join(', '));
+  fireEvent.click(button);
+  expect(button).not.toHaveTextContent('a.ts');
+  fireEvent.click(button);
+  view.rerender(<ActivityPanel inline activity={{ ...base, rows: rows.map(row => ({ ...row, operation: 'grep' })) }} />);
+  expect(screen.queryByRole('button', { name: /^Search/ })).toBeNull();
+  expect(screen.getByLabelText('Operation groups')).toHaveTextContent(names.join(', '));
+});
+
+it('keeps shell commands in the closed heading', () => {
+  const base = activityFrom(groupingCases[0].projection);
+  const rows = ['git status', 'npm run lint'].map((command, sequence) => ({
+    ...base.rows[0], id: command, sequence, operation: 'bash', presenter: 'shell' as const,
+    presentation: { headline: 'Shell', summary: '', content: [{ type: 'shell' as const, command: [command], output: [] }] },
+  }));
+  render(<ActivityPanel inline activity={{ ...base, rows }} />);
+  expect(screen.getByRole('button', { name: /^Shell/ })).toHaveTextContent('git status, npm run lint');
+});

@@ -10,7 +10,7 @@ import pythonLogo from './language-logos/python.svg';
 import javascriptLogo from './language-logos/javascript.svg';
 import { keyed } from '../lib/keyed';
 import { ShellView } from './ShellView';
-import { Fragment, useContext, useState } from 'react';
+import { Fragment, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { commandLabel, operationIcon } from '../lib/digest-caption';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
 import { MARK_INK, TONE_WORD } from '../lib/view-ink';
@@ -40,10 +40,12 @@ import {
   workTitle,
   languageKind,
   operationGroups,
+  visibleTargets,
   receiptHeadline,
   mergeActivity,
   type OperationGroup,
 } from '../lib/activity';
+import { fileName } from '../lib/session-file';
 import { rootRelativePath } from '../lib/path';
 import { AppIcon, ArrowOutIcon, LoadingIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
 import { ReviewPathContext, useOpenPath } from '../lib/open-path';
@@ -1049,7 +1051,7 @@ function StepName({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boo
   if (language && !presentation?.trail?.length && (lead === language || lead.startsWith(language + ' · '))) {
     return <TestName language={language} lead={lead} />;
   }
-  const shrink = labelGivesWay ? 'shrink-[100]' : '';
+  const shrink = labelGivesWay ? 'shrink-[100]' : step.object && row.operation === 'cat' ? 'shrink-0' : '';
   if (presentation?.trail?.length) return <ActivityHeadline headline={lead} trail={presentation.trail} className={shrink} />;
   return (
     <span className={`min-w-0 ${rich ? '[overflow-wrap:anywhere]' : 'truncate'} ${shrink}`} title={stepNameTitle(row, step)}>
@@ -1462,7 +1464,7 @@ function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
 
 function GroupFacts({ facts, states, failed }: { facts: string; states: ReturnType<typeof groupStates>; failed: boolean }) {
   return (
-    <span className={`ml-auto min-w-0 break-words text-right emphasis-regular figures-table ${failed ? 'text-err-ink' : 'text-dialog-hint'}`}>
+    <span className={`ml-auto min-w-0 max-w-1/2 shrink-0 truncate text-right emphasis-regular figures-table ${failed ? 'text-err-ink' : 'text-dialog-hint'}`}>
       {facts}
       {states.length > 0 && (
         <>
@@ -1510,6 +1512,63 @@ function groupsByArgument(group: OperationGroup) {
   }));
 }
 
+function previewTarget(row: ActivityRow): string {
+  const shell = row.presentation?.content.find((block) => block.type === 'shell');
+  if (shell) return commandPreview(shell.command.join(' '));
+  const target = (row.summary !== row.operation && row.summary) || row.fallback?.object ||
+    testTitle(row) || workTitle(row) || row.presentation?.summary || receiptHeadline(row);
+  return target?.trim().replace(/\s*\n\s*/g, ' ') ?? '';
+}
+
+function previewNames(group: OperationGroup) {
+  const targets = [...new Set(group.rows.map(previewTarget).filter(name => name && name !== group.label))];
+  const operation = group.rows[0].operation;
+  if (operation !== 'cat' && operation !== 'patch' && operation !== 'ls') return targets;
+  const files = targets.map(fileName);
+  return new Set(files).size === targets.length ? files : targets;
+}
+
+let previewCanvas: CanvasRenderingContext2D | null | undefined;
+
+// Let the full caption size the flex item even when the visible prefix is short.
+// The remaining width already excludes the name, chevron, counters and clock.
+function GroupPreview({ names }: { names: string[] }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [count, setCount] = useState(names.length);
+  const full = names.join(', ');
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const measure = () => {
+      const width = node.getBoundingClientRect().width;
+      if (!width) return;
+      if (names.length === 1 || node.scrollWidth <= node.clientWidth) return setCount(names.length);
+      const context = previewCanvas ??= document.createElement('canvas').getContext('2d');
+      if (!context) return;
+      const style = getComputedStyle(node);
+      context.font = style.font || `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      context.letterSpacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing;
+      const fits = (text: string) => context.measureText(text).width <= width;
+      setCount(visibleTargets(names, fits));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [names]);
+  const remaining = names.length - count;
+  return <>
+    <span aria-hidden="true" className="text-dialog-hint">·</span>
+    <span ref={ref} title={full} aria-label={full}
+      className="min-w-0 shrink-[100] overflow-hidden whitespace-nowrap emphasis-regular text-dialog-hint before:invisible before:block before:h-0 before:content-[attr(title)]">
+      <span className="flex min-w-0">
+        <span className="truncate">{names.slice(0, count).join(', ')}</span>
+        {remaining > 0 && <span className="shrink-0 whitespace-pre">{' +' + remaining}</span>}
+      </span>
+    </span>
+  </>;
+}
+
 function ActivityGroup({
   group,
   parent,
@@ -1532,7 +1591,10 @@ function ActivityGroup({
         onStepToggle?.(value);
       }
     : undefined;
-  const expanded = singleton || open;
+  const search = !singleton && !parent && group.rows[0].operation === 'grep' && group.rows[0].presenter !== 'shell';
+  const expanded = singleton || (open && !search);
+  const names = expanded || parent ? [] : previewNames(group);
+  const preview = names.length > 0 ? <GroupPreview names={names} /> : null;
   // Even live steps stay folded: the group's tally already reports running work.
   return (
     <li
@@ -1545,7 +1607,19 @@ function ActivityGroup({
           <OperationIcon row={group.rows[0]} />
         </span>
       )}
-      {!singleton && (
+      {search && <>
+        <div className="flex min-w-0 min-h-(--layout-activity-row) items-center gap-(--layout-compact) rhythm-trace face-app type-compact-control text-code-result">
+          <span className="shrink-0 emphasis-heading">{title}</span>
+          {preview}
+          <GroupTally group={group} />
+        </div>
+        {group.rows.map(row => {
+          const error = stepError(row);
+          if (error) return <ActivityError key={row.id} evidence={error} />;
+          return row.state === 'failed' && row.error_summary ? <CommandError key={row.id} reason={row.error_summary} /> : null;
+        })}
+      </>}
+      {!singleton && !search && (
         <CollapsibleTrigger
           variant="execution"
           size="sm"
@@ -1560,7 +1634,8 @@ function ActivityGroup({
             <span aria-hidden="true" className="flex items-center gap-(--layout-xs) emphasis-heading">
               {title?.split(' (')[0]} {logos.map((lang) => <LanguageLogo key={lang} language={lang} />)}
             </span>
-          </> : <span className="min-w-0 break-words emphasis-heading">{title}</span>}
+          </> : <span className="max-w-1/2 shrink-0 truncate emphasis-heading">{title}</span>}
+          {preview}
         </CollapsibleTrigger>
       )}
       {expanded && (

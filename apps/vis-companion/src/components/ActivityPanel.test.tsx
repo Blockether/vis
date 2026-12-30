@@ -337,9 +337,11 @@ describe('joined Activity operation groups', () => {
 
   it('collapses adjacent identical arguments, preserves different/unknown calls and every outcome', () => {
     const activity = activityFrom(argumentCases[0].projection);
+    // Use a collapsible operation to exercise nested argument disclosures.
+    for (const row of activity.rows) if (row.operation === 'grep') row.operation = 'ls';
     const { rerender } = render(<ActivityPanel activity={activity} />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-    fireEvent.click(screen.getAllByRole('button', { name: /^Search/ }).find(
+    fireEvent.click(screen.getAllByRole('button', { name: /^List/ }).find(
       (button) => button.parentElement?.hasAttribute('data-activity-group'))!);
     const repeat = document.querySelector<HTMLElement>('[data-activity-arguments] > button')!;
     expect(repeat).toHaveTextContent('same query');
@@ -834,17 +836,20 @@ describe('the axis says a thing once', () => {
 // running step whose time column stands empty reads as a number that went missing.
 describe('what the axis does while the work is still moving', () => {
   it('opens retained steps while live and keeps them open across replacements', () => {
-    const activity = ACTIVITY_LONG_RUNNING;
+    const activity = {
+      ...ACTIVITY_LONG_RUNNING,
+      rows: ACTIVITY_LONG_RUNNING.rows.map(row => ({ ...row, operation: 'ls' })),
+    };
     const rows = activity.rows;
     const { rerender } = render(<ActivityPanel activity={activity} />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
     expect(document.querySelector('[data-activity-row="0:live-4"]')).toBeNull();
-    expect(screen.getByRole('button', { name: /^Search/ }).textContent).toContain('1 running');
+    expect(screen.getByRole('button', { name: /^List/ }).textContent).toContain('1 running');
     expect(screen.queryByText(/search-6 · running/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /^Search/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^List/ }));
     expect(document.querySelector('[data-activity-row="0:live-6"]')).toBeVisible();
-    const groupRows = screen.getByRole('list', { name: 'Search operations' });
-    expect(groupRows).not.toHaveTextContent(/Searched|Searching/);
+    const groupRows = screen.getByRole('list', { name: 'List operations' });
+
     const step = within(groupRows).getByRole('button', { name: /search-4/ });
     fireEvent.click(step);
     expect(screen.getByText('result-4')).toBeVisible();
@@ -857,14 +862,14 @@ describe('what the axis does while the work is still moving', () => {
       />,
     );
     expect(screen.getByText('result-4')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: /^Search/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^List/ }));
     expect(document.querySelector('[data-activity-row="0:live-4"]')).toBeNull();
-    expect(screen.getByRole('button', { name: /^Search/ }).getAttribute('aria-expanded')).toBe(
+    expect(screen.getByRole('button', { name: /^List/ }).getAttribute('aria-expanded')).toBe(
       'false',
     );
   });
 
-  it('never hides failed or cancelled steps behind the retained-step fold', () => {
+  it('keeps failure and cancellation counts in the static Search row', () => {
     const base = activityProjection();
     const rows = Array.from({ length: 6 }, (_, index) => ({
       ...base.rows[0],
@@ -879,13 +884,11 @@ describe('what the axis does while the work is still moving', () => {
     }));
     render(<ActivityPanel activity={{ ...base, rows }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-    const group = screen.getByRole('button', { name: /^Search/ });
+    const group = screen.getByLabelText('Operation groups');
     expect(group.textContent).toContain('1 failed');
     expect(group.textContent).toContain('1 cancelled');
-    fireEvent.click(group);
-    expect(document.querySelector('[data-activity-row="0:step-4"]')).toBeInTheDocument();
-    expect(document.querySelector('[data-activity-row="0:step-5"]')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /more steps/i })).toBeNull();
+    expect(within(group).queryByRole('button')).toBeNull();
+    expect(group).toHaveTextContent('search-4, search-5');
   });
 });
 

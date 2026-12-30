@@ -492,6 +492,7 @@ describe('execution grouping', () => {
   it('joins the receipts of several blocks into one Activity band and operation list', () => {
     const forms = [2, 2, 3].map((count, index) => {
       const receipt = activity('succeeded', `stage ${index + 1}`);
+      receipt.rows[0].operation = 'ls';
       receipt.counts.succeeded = count;
       receipt.rows = Array.from({ length: count }, (_, row) => ({
         ...receipt.rows[0],
@@ -514,7 +515,7 @@ describe('execution grouping', () => {
     const toggle = view.getByRole('tab', { name: 'Activity', selected: true });
     expect(toggle).toHaveTextContent(/^Activity$/);
     expect(view.getAllByRole('list', { name: 'Operation groups' })).toHaveLength(1);
-    fireEvent.click(view.getByRole('button', { name: /^Search/ }));
+    fireEvent.click(view.getByRole('button', { name: /^List/ }));
     const rows = [...view.container.querySelectorAll('[data-activity-row]')];
     expect(rows).toHaveLength(7);
     expect(new Set(rows.map((row) => row.getAttribute('data-activity-row'))).size).toBe(7);
@@ -525,7 +526,7 @@ describe('execution grouping', () => {
     );
     view.rerender(<StepTrace whole steps={storySteps(data)} />);
     expect(view.getAllByRole('tab', { name: 'Activity', selected: true })).toHaveLength(1);
-    expect(view.getByRole('button', { name: /^Search/ })).toHaveAttribute(
+    expect(view.getByRole('button', { name: /^List/ })).toHaveAttribute(
       'aria-expanded',
       'true',
     );
@@ -545,10 +546,11 @@ describe('execution grouping', () => {
         activity: activity('succeeded', 'second stage'),
       },
     ];
+    for (const form of forms) form.activity.rows[0].operation = 'ls';
     const original = JSON.stringify(forms);
     const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations(forms))} />);
     expect(view.queryByRole('button', { name: 'Expand execution trace' })).toBeNull();
-    fireEvent.click(view.getByRole('button', { name: /^Search/ }));
+    fireEvent.click(view.getByRole('button', { name: /^List/ }));
     const rows = [...view.container.querySelectorAll('[data-activity-row]')];
     expect(rows).toHaveLength(2);
     expect(rows.map((row) => row.getAttribute('data-activity-row'))).toEqual([
