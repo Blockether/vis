@@ -176,6 +176,65 @@ pub(in crate::identity_files::protection::host::password) fn terminal_devices() 
 }
 
 #[test]
+fn local_site_restores_only_approved_devices_and_honors_revocation() {
+    let host = Host::new();
+    let pair = host.initialize().installation;
+    let client = Client::new(22);
+    let other = Client::new(26);
+    host.unlocked(|devices| {
+        let doc = devices.begin(client.genesis.clone(), [4; 32])?.to_vec();
+        devices.test_finish(&client.proof(&doc), |_| Ok(sha256_hex(&doc)))?;
+        Ok(())
+    })
+    .unwrap();
+    let reads = std::cell::Cell::new(0);
+    let read = |input| {
+        assert!(matches!(input, Input::Unlock));
+        reads.set(reads.get() + 1);
+        Ok(Zeroizing::new(PASSWORD.to_vec()))
+    };
+    let launcher = LocalPassphrase::new(&host.root, &host.home).reading(&read);
+    let ticket = launcher
+        .with_site(&host.database, |site| {
+            assert_eq!(site.gateway(), pair.gateway);
+            assert!(
+                site.begin_claim(Zeroizing::new([0; 32]), [vec![], vec![]], [1; 32])
+                    .is_err()
+            );
+            assert!(site.begin_login(other.id.as_bytes()).is_err());
+            let (attempt, doc) = site.begin_login(client.id.as_bytes()).unwrap();
+            assert!(site.finish_login(&attempt, &other.proof(&doc)).is_err());
+            assert!(site.finish_login(&attempt, &client.proof(&doc)).is_err());
+            let (attempt, doc) = site.begin_login(client.id.as_bytes()).unwrap();
+            let credential = site.finish_login(&attempt, &client.proof(&doc)).unwrap();
+            Ok(Zeroizing::new(*credential.ticket()))
+        })
+        .unwrap();
+    assert_eq!(reads.get(), 1);
+    launcher
+        .with_site(&host.database, |site| {
+            let (_, target, _) = site.resume(client.id.as_bytes(), &ticket).unwrap();
+            assert_eq!(Some(target.human), pair.owner);
+            assert_eq!(target.gateway, pair.gateway);
+            assert!(site.resume(other.id.as_bytes(), &ticket).is_err());
+            Ok(())
+        })
+        .unwrap();
+    host.unlocked(|devices| {
+        devices.test_revoke(client.id, |review| Ok(review.confirmation.clone()))
+    })
+    .unwrap();
+    launcher
+        .with_site(&host.database, |site| {
+            assert!(site.resume(client.id.as_bytes(), &ticket).is_err());
+            assert!(site.begin_login(client.id.as_bytes()).is_err());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(reads.get(), 3);
+}
+
+#[test]
 fn lost_client_recovery_checks_exact_attempt_owner_and_device_and_persists_revocation() {
     let host = Host::new();
     let active = host.initialize().installation;

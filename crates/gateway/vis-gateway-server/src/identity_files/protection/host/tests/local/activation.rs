@@ -100,6 +100,15 @@ pub(in crate::identity_files::protection::host) fn terminal_operator() {
     let verified = invoke("start", &[]);
     assert_ne!(verified.code, 0);
     assert!(verified.stderr.contains("LOCAL unlocked"));
+    let ledger = std::fs::read_dir(&host.root)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path().join("login/client-credentials.sqlite"))
+        .find(|file| file.is_file())
+        .unwrap();
+    std::fs::remove_file(&ledger).unwrap();
+    assert!(invoke("start", &[]).stderr.contains("unlock failed"));
+    assert!(!ledger.exists());
     assert!(!host.home.join("gateway.token").exists());
 }
 

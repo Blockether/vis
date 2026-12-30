@@ -266,6 +266,19 @@ impl LocalPassphrase<'_> {
         })
     }
 
+    /// Keep the grant and exclusive home lease until the site is dropped.
+    pub(crate) fn with_site<T>(
+        &self,
+        database: &Path,
+        run: impl FnOnce(
+            &mut crate::client_proof::site::Site<crate::identity_files::bootstrap::LocalOwner<'_>>,
+        ) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        self.local_store(database, None, Access::Normal, |store| {
+            store.startup.with_local_site(self.root, &store, run)
+        })
+    }
+
     fn local_store<'b, T>(
         &self,
         database: &Path,

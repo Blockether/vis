@@ -13,6 +13,7 @@ pub mod headless;
 mod local_device;
 mod registry;
 
+pub(crate) use local_device::LocalOwner;
 pub use local_device::{DeviceAction, DeviceReview, LocalDevices};
 pub(crate) use registry::OwnerPins;
 #[cfg(test)]

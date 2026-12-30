@@ -436,15 +436,15 @@ fn operator_cli_requires_consent_and_never_starts_legacy_routes() {
         );
         pty.write(reply);
     }
-    replace_password(pty);
+    replace_password(pty, true);
 }
 
 #[test]
 fn local_recovery_displays_once_then_replaces_only_the_passphrase() {
-    replace_password(Pty::start("local-recovery"));
+    replace_password(Pty::start("local-recovery"), false);
 }
 
-fn replace_password(mut pty: Pty) {
+fn replace_password(mut pty: Pty, missing_ledger: bool) {
     for prompt in [CHOOSE, CONFIRM] {
         pty.expect_prompt(prompt);
         pty.write(b"previous fixture\r");
@@ -464,6 +464,10 @@ fn replace_password(mut pty: Pty) {
     pty.write(b"previous fixture\r");
     pty.expect_prompt(UNLOCK);
     pty.write(b"replacement fixture\r");
+    if missing_ledger {
+        pty.expect_prompt(UNLOCK);
+        pty.write(b"replacement fixture\r");
+    }
     pty.finish();
 }
 

@@ -8,6 +8,7 @@ use crate::client_proof::{
     credentials::{self, Approved},
     enrollment::{ClientPurpose, Enrollment, Parties, Surface, Target},
     roster::{Histories, Roster},
+    site::{self, Site},
 };
 use std::{
     fs::{DirBuilder, File},
@@ -22,7 +23,7 @@ use vis_crypto::{
         Genesis, Kind,
         history::{Head, History, Journal, Record},
     },
-    jws::{Context, Purpose},
+    jws::{Context, Invalid, Purpose},
 };
 use vis_gateway_core::ports::identity::{IdentityFiles, IdentitySecrets};
 use vis_store_sqlite::{
@@ -168,6 +169,44 @@ impl Startup<'_> {
         root_dir.sync_dir()
     }
 
+    // Site and offline pairing must never recreate missing ledgers on restart.
+    fn local_authority(
+        &self,
+        root: &Path,
+        host: &impl ActivationHost,
+    ) -> Result<(super::Activation, IdentityId), StoreError> {
+        let _root = self.device_root(root)?;
+        let activation = self.activated(self.home, host)?;
+        let owner = activation.installation.owner.ok_or(Conflict)?;
+        let dir = owner_dir(root, owner);
+        LocalFiles::open(&dir, Custodian::Gateway)?;
+        for name in [ADMISSION, LOGIN, PERSONAL] {
+            LocalFiles::open(&dir.join(name), Custodian::Gateway)?;
+        }
+        existing_database(&dir.join(ADMISSION).join(LEDGER_FILE))?;
+        existing_database(&dir.join(LOGIN).join(CREDENTIAL_FILE))?;
+        Ok((activation, owner))
+    }
+
+    pub(crate) fn with_local_site<T>(
+        &self,
+        root: &Path,
+        host: &impl ActivationHost,
+        run: impl FnOnce(&mut Site<LocalOwner<'_>>) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let (active, owner) = self.local_authority(root, host)?;
+        let local = LocalOwner {
+            slot: &self.gateway,
+            pair: active.installation,
+            owner,
+        };
+        let mut site = Site::open(local, root).map_err(|_| Corrupt)?;
+        if !site.claimed() || site.gateway() != active.installation.gateway {
+            return Err(Conflict);
+        }
+        run(&mut site)
+    }
+
     /// The caller holds the trusted Fresh home and host grant leases for the
     /// entire callback. `host` verifies the exact committed store and pins.
     pub(crate) fn with_local_devices<T>(
@@ -176,13 +215,10 @@ impl Startup<'_> {
         host: &impl ActivationHost,
         run: impl FnOnce(&mut LocalDevices<'_>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        let _root = self.device_root(root)?;
-        let activation = self.activated(self.home, host)?;
+        let (activation, owner) = self.local_authority(root, host)?;
         let installation = activation.installation;
-        let owner = installation.owner.ok_or(Conflict)?;
         let slot = self.local.as_ref().ok_or(Conflict)?;
         let dir = owner_dir(root, owner);
-        let _dir = LocalFiles::open(&dir, Custodian::Gateway)?;
         let gateway = self
             .gateway
             .genesis(Kind::Gateway, &installation.protection.gateway)?;
@@ -191,8 +227,6 @@ impl Startup<'_> {
         }
         let evidence = Evidence::open(&dir.join(PEOPLE))?;
         let human = evidence.load(Kind::Human, owner.as_bytes())?;
-        existing_database(&dir.join(ADMISSION).join(LEDGER_FILE))?;
-        existing_database(&dir.join(LOGIN).join(CREDENTIAL_FILE))?;
         let admission = AdmissionAnchor::open(&dir.join(ADMISSION_ANCHOR), installation.gateway)?;
         let ledger = Ledger::open(&dir.join(ADMISSION), scope(installation)?, admission)
             .map_err(|_| Corrupt)?;
@@ -218,6 +252,38 @@ impl Startup<'_> {
             pending: None,
             spent: false,
         })
+    }
+}
+
+/// A committed LOCAL owner is fixed. No invitation or remote claim can set it.
+pub(crate) struct LocalOwner<'a> {
+    slot: &'a Slot<'a>,
+    pair: Installation,
+    owner: IdentityId,
+}
+
+impl site::Installation for LocalOwner<'_> {
+    fn gateway(&self) -> Result<Genesis, Invalid> {
+        let genesis = self
+            .slot
+            .genesis(Kind::Gateway, &self.pair.protection.gateway)
+            .map_err(|_| Invalid)?;
+        if genesis.id() != self.pair.gateway {
+            return Err(Invalid);
+        }
+        Ok(genesis)
+    }
+
+    fn owner(&self) -> Result<Option<[u8; 32]>, Invalid> {
+        Ok(Some(*self.owner.as_bytes()))
+    }
+
+    fn invited(&self, _: &[u8; 32]) -> Result<(), Invalid> {
+        Err(Invalid)
+    }
+
+    fn claim(&self, _: &[u8; 32], _: &History, _: &impl Journal, _: &[u8]) -> Result<(), Invalid> {
+        Err(Invalid)
     }
 }
 
