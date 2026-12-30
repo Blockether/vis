@@ -23,6 +23,38 @@ for (const term of [...positionals, values.scene, values.state, values.theme]) {
   if (term !== undefined && !/^[\w-]+$/.test(term)) throw Error('Invalid name: ' + term);
 }
 
+async function checkCopySize(page) {
+  const button = page.locator('#button [data-slot="copy-button"]');
+  await button.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  const box = () => button.evaluate(node => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    return [x, y, width, height];
+  });
+  const initial = await box();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: () => new Promise(resolve => window.addEventListener('finish-copy', () => resolve(), { once: true })),
+    } });
+  });
+  try {
+    await page.mouse.move(initial[0] + initial[2] / 2, initial[1] + initial[3] / 2);
+    await page.mouse.down();
+    await button.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+    const pressed = await box();
+    await page.mouse.up();
+    await button.locator('[data-slot="spinner"]').waitFor();
+    const pending = await box();
+    await page.evaluate(() => window.dispatchEvent(new Event('finish-copy')));
+    await button.getByText('Copied', { exact: true }).waitFor();
+    const copied = await box();
+    await button.locator('.lucide-copy').waitFor();
+    assert.deepEqual(await box(), initial);
+    assert.deepEqual({ pressed, pending, copied }, { pressed: initial, pending: initial, copied: initial });
+  } finally {
+    await page.evaluate(() => { delete navigator.clipboard; });
+  }
+}
+
 async function check(page) {
   const sections = await page.locator('[data-example]').evaluateAll(nodes => nodes.map(node => ({
     id: node.id, files: (node.dataset.files ?? '').split(' '), overflow: node.scrollWidth - node.clientWidth,
@@ -49,6 +81,7 @@ async function check(page) {
   assert.deepEqual((await page.locator('#layout').getAttribute('data-roles')).split(' '), heights);
   assert.deepEqual(await page.locator('#layout tbody tr td:last-child code').allTextContents(), heights);
   assert.equal(await page.locator('#copy-button, nav a[href="#copy-button"]').count(), 0);
+  await checkCopySize(page);
   const actions = page.locator('#button [data-preview] button');
   assert.equal(await actions.locator('button').count(), 0);
   assert.equal(await actions.locator('.lucide-copy').count(), 1);
@@ -67,7 +100,7 @@ async function check(page) {
   assert.deepEqual(await page.locator('#tabs [role="tab"]').evaluateAll(nodes => [...new Set(nodes.map(n => n.offsetHeight))]),
     [fine ? 28 : 32]);
   assert.deepEqual(await page.locator('#button [data-preview] button').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
-    Array(5).fill(fine ? 28 : 32));
+    [...Array(5).fill(fine ? 28 : 32), fine ? 24 : 32, fine ? 24 : 32]);
   for (const id of ['button', 'input', 'search-input', 'select']) {
     assert((await page.locator('#' + id).getAttribute('data-roles')).split(' ').includes('--height-md'));
   }
@@ -206,8 +239,8 @@ async function check(page) {
   assert.equal(await shared.getAttribute('aria-checked'), 'true');
   const labels = await page.locator('#button [data-variant-label]').evaluateAll(nodes =>
     nodes.map(node => ({ text: node.textContent, x: node.getBoundingClientRect().left, weight: Number(getComputedStyle(node).fontWeight) })));
-  assert.deepEqual(labels.map(label => label.text), ['default', 'outline', 'cancel', 'ghost', 'destructive']);
-  assert.equal(await page.locator('#button [data-preview] button').count(), labels.length);
+  assert.deepEqual(labels.map(label => label.text), ['default', 'outline', 'cancel', 'ghost', 'destructive', 'chip']);
+  assert.equal(await page.locator('#button [data-preview] button').count(), labels.length + 1);
   assert.equal(await page.locator('#textarea [data-preview] textarea').count(), 1);
   const input = page.locator('#input [data-preview]');
   const field = input.getByRole('textbox', { name: 'Project name' });

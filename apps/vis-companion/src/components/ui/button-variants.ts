@@ -1,6 +1,7 @@
 import { cva, type VariantProps } from 'class-variance-authority';
 
 import { BAND_EDGE_CLASS, iconControlClass, textControlWidth } from './classes';
+import { inlineChip } from './inline-chip-variants';
 
 export const textFaces = ['default', 'outline', 'cancel', 'ghost', 'destructive', 'remove', 'overlay'] as const;
 export const textSizes = ['default', 'sm', 'panel', 'inline'] as const;
@@ -12,7 +13,7 @@ const dimmed = 'disabled:border-edge disabled:bg-panel-2 disabled:text-muted';
 const textReach =
   'relative after:absolute after:inset-x-0 after:-top-[7px] after:-bottom-[7px] after:content-[""] mouse:after:content-none';
 const textBox =
-  'border py-(--layout-button-padding) emphasis-strong transition-[background-color,border-color,color,opacity,transform,translate,scale,rotate] focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-accent-edge disabled:opacity-100 motion-reduce:transition-none';
+  'border py-(--layout-button-padding) emphasis-strong transition-[background-color,border-color,color,opacity] focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-accent-edge disabled:opacity-100 motion-reduce:transition-none';
 const colorTransition = 'transition-colors motion-reduce:transition-none';
 const focusRing = 'focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-accent-edge';
 // House rule: an icon control has no box. It is its glyph; ink, not fill, shows hover, and
@@ -40,6 +41,7 @@ export const buttonVariants = cva('', {
   variants: {
     variant: {
       plain: '',
+      chip: [focusRing, 'inline-flex items-center gap-(--layout-xs) enabled:hover:underline disabled:opacity-(--disabled-action-opacity)'],
       default: '',
       outline: '',
       cancel: '',
@@ -104,7 +106,6 @@ export const buttonVariants = cva('', {
     },
     align: { center: '', trailing: '' },
     // An anchor or a segmented control must keep its measured box during a press.
-    pressEffect: { scale: '', none: '' },
   },
   compoundVariants: [
     { variant: [...textFaces], size: [...textSizes], class: textControlWidth },
@@ -115,10 +116,10 @@ export const buttonVariants = cva('', {
       variant: [...textFaces], size: 'inline',
       class: [textBox, 'relative inline-flex h-(--layout-inline-height) min-h-(--layout-inline-height) self-center items-center justify-center px-(--layout-inline-inset) type-control-caption after:absolute after:inset-x-0 after:-top-(--layout-inline-reach) after:-bottom-(--layout-inline-reach) after:content-[""] mouse:h-(--layout-inline-height) mouse:min-h-(--layout-inline-height) mouse:after:content-none'],
     },
-    {
-      variant: [...textFaces], size: [...textSizes], pressEffect: 'scale',
-      class: 'active:scale-[0.98] disabled:active:scale-100',
-    },
+    { variant: [...textFaces, 'chip'], size: [...textSizes], class: 'enabled:active:opacity-(--hover-opacity)' },
+    { variant: 'chip', size: 'default', class: [inlineChip(), textReach, textControlWidth, 'min-h-(--height-sm) justify-center'] },
+    // The composer wraps the inline action and its remove button in one chip.
+    { variant: 'chip', size: 'inline', class: 'h-4 pl-(--layout-compact) pr-(--layout-sm)' },
     // Keep the rest ink when a pointer stops on a button after a click. Ghost
     // brightens, and remove turns red. Destructive keeps a wash behind the ink.
     { variant: 'default', size: [...textSizes], class: ['border-accent bg-accent text-accent-foreground', dimmed] },
@@ -198,7 +199,6 @@ export const buttonVariants = cva('', {
     variant: 'default',
     size: 'default',
     align: 'center',
-    pressEffect: 'scale',
   },
 });
 
@@ -209,7 +209,7 @@ export function getButtonBehavior(variant: ButtonStyle['variant'], size: ButtonS
     // The text face inherits the native submit default. Icon actions use type=button.
     return iconSizes.some((iconSize) => iconSize === size) ? 'tap' : 'form';
   }
-  if (variant === 'plain') return 'tap';
+  if (variant === 'plain' || variant === 'chip') return 'tap';
   if (variant === 'meta' || variant === 'meta-picker') return 'tap';
   if (composerVariants.some((face) => face === variant)) return 'composer';
   return 'native';

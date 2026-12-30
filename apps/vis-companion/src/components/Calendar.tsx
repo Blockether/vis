@@ -551,7 +551,7 @@ export function DateTimeField({
                   onDone={dismiss}
                 />
                 <span className="flex-1" />
-                <Button variant="default" size="sm" pressEffect="none" onClick={dismiss}>
+                <Button variant="default" size="sm" onClick={dismiss}>
                   Done
                 </Button>
               </div>

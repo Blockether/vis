@@ -26,7 +26,7 @@ const name = cva('items-center gap-(--layout-xs)', {
   variants: {
     face: {
       tab: [workspaceTabClass, 'flex min-w-0 app-focus-ring'],
-      chip: 'inline-flex h-4 pl-(--layout-compact) pr-(--layout-sm) hover:text-dialog-foreground',
+      chip: 'hover:text-dialog-foreground',
     },
     selected: { true: 'bg-accent text-accent-foreground', false: '' },
   },
@@ -87,7 +87,8 @@ export function Closable({ face, icon, label, selected = false, open, close, ref
   const tab = face === 'tab' ? { role: 'tab', 'aria-selected': selected, tabIndex: selected ? 0 : -1 } : {};
   return (
     <span ref={ref} data-slot="closable" className={box({ face, selected })}>
-      <Button variant="plain" {...tab} {...open} className={cn(name({ face, selected }), open.className)}>
+      <Button variant={face === 'chip' ? 'chip' : 'plain'} size={face === 'chip' ? 'inline' : 'default'}
+        {...tab} {...open} className={cn(name({ face, selected }), open.className)}>
         <span aria-hidden="true" className={cn('contents [&_svg]:shrink-0', face === 'tab'
           ? '[&_svg]:size-(--icon-row)' : '[&_svg]:size-(--icon-chip)')}>{icon}</span>
         <span className={cn('truncate', face === 'tab' ? 'min-w-0' : 'max-w-[46vw]')}>{label}</span>

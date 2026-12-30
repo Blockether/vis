@@ -807,7 +807,6 @@ function CanvasToolbar({
           <Button
             variant="ghost"
             size="sm"
-            pressEffect="none"
             className="inline-flex min-w-11 items-center justify-center gap-(--layout-compact) figures-table"
             aria-label={`Comments, ${node.threads.length} ${node.threads.length === 1 ? 'thread' : 'threads'}`}
             title="Comments"
@@ -822,7 +821,6 @@ function CanvasToolbar({
             <Button
               variant="ghost"
               size="sm"
-              pressEffect="none"
               className="inline-flex min-w-11 items-center justify-center gap-(--layout-compact)"
               aria-label="Comment on items"
               title="Show the comment control on each item"
@@ -847,7 +845,6 @@ function CanvasToolbar({
           <Button
             variant="ghost"
             size="sm"
-            pressEffect="none"
             className="min-w-11 figures-table"
             style={{ color: 'var(--palette-fg)' }}
             aria-label="Full size"
@@ -862,7 +859,6 @@ function CanvasToolbar({
           <Button
             variant="ghost"
             size="sm"
-            pressEffect="none"
             className="min-w-11"
             style={{ color: 'var(--palette-fg)' }}
             aria-label="Fit the board"

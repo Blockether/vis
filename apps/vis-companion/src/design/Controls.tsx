@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { CloseIcon, PlusIcon, ThinkingLevelIcon } from '@/components/icons';
+import { CloseIcon, ImageIcon, PasteIcon, PlusIcon, ThinkingLevelIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { iconSize } from '@/components/ui/classes';
@@ -40,6 +40,10 @@ function Buttons() {
       </Row>
       <Row compact label="ghost"><Button type="button" variant="ghost">Skip</Button></Row>
       <Row compact label="destructive"><Button type="button" variant="destructive">Delete</Button></Row>
+      <Row compact label="chip">
+        <Button variant="chip" leadingIcon={<PasteIcon className={iconSize.chip} />}>Pasted #1</Button>
+        <Button variant="chip" leadingIcon={<ImageIcon className={iconSize.chip} />}>Image #1</Button>
+      </Row>
     </Example>
   );
 }

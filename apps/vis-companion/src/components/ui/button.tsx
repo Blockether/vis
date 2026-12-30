@@ -96,7 +96,6 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     variant = 'default',
     size = 'default',
     align,
-    pressEffect,
     asChild = false,
     nativeClick = false,
     leadingIcon,
@@ -142,7 +141,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       data-shaped={behavior === 'form' || undefined}
       type={type ?? defaultType}
       disabled={disabled}
-      className={cn(buttonVariants({ variant: face, size, align, pressEffect }), hasIcons && 'inline-flex items-center justify-center gap-(--layout-xs)', className)}
+      className={cn(buttonVariants({ variant: face, size, align }), hasIcons && 'inline-flex items-center justify-center gap-(--layout-xs)', className)}
       {...handlers}
       {...props}
     >

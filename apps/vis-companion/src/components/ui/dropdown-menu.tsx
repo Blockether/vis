@@ -318,7 +318,6 @@ function DropdownMenuWithItems({
         data-node-id={nodeId}
         variant={variant}
         size={icon || variant === 'band' ? 'icon' : undefined}
-        pressEffect="none"
         className={cn('inline-flex min-w-0 max-w-full items-center gap-(--layout-gap) align-middle',
           !icon && variant === 'outline' && [dropdownTrigger, 'min-h-(--layout-control-height)'], className)}
         aria-haspopup="menu"

@@ -276,7 +276,7 @@ function copyGlyph({ iconOnly, compact, type, status }: {
 }) {
   // The filled face uses the border for status. Status ink on the fill has low contrast.
   const icon = {
-    copying: <Spinner />,
+    copying: <Spinner className={iconOnly ? undefined : 'size-(--icon-mark) [&_svg]:size-(--icon-mark)'} />,
     copied: <CheckIcon className={cn('size-(--icon-mark)', (iconOnly || compact) && 'text-ok')} />,
     error: <AlertIcon className={cn('size-(--icon-mark)', (iconOnly || compact) && 'text-err-ink')} />,
     idle: iconOnly && type === 'image/png'

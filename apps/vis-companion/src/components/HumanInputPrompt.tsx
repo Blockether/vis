@@ -983,7 +983,7 @@ function OtpBoxes({
             className="absolute z-10 w-max -translate-x-1/2 -translate-y-full pb-(--layout-compact)"
             style={{ left: pasteAt.left, top: pasteAt.top }}
           >
-            <Button variant="overlay" size="inline" pressEffect="none" onClick={pasteClipboard}>
+            <Button variant="overlay" size="inline" onClick={pasteClipboard}>
               Paste
             </Button>
           </div>
