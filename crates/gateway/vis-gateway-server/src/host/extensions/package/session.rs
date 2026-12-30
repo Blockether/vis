@@ -47,7 +47,7 @@ use vis_contract::{
     nullable::Nullable,
     open::{Object, True, fields_of},
     package::Descriptor,
-    runtime::{ParameterKind, ToolBinding, ToolParameter},
+    runtime::{ToolBinding, ToolParameter},
     services::Arguments,
     worker::{
         Bind, BindOrigin, Bound, CALL_OWNED_BUS, Call, CallContext, CallId, CallKind,
@@ -2187,7 +2187,7 @@ impl Extensions {
         self.tools.iter().map(|(name, export)| {
             let mut parameters = export.parameters();
             if self.project_language(name).is_some() {
-                by_name(&mut parameters);
+                as_in_guide(&export.declaration.id, &mut parameters);
             }
             ToolBinding {
                 tool: export.bound_name(name).to_owned(),
@@ -2509,11 +2509,14 @@ fn context_text(reply: Option<Value>, owner: Option<&str>) -> Option<String> {
     }
 }
 
-// Schema order can put a required argument after a default, as in py.repl_refresh.
-fn by_name(parameters: &mut [ToolParameter]) {
-    for parameter in parameters {
-        parameter.kind = ParameterKind::KeywordOnly;
-    }
+/// Order the arguments of a language tool as the prompt shows them, so that a call can give them
+/// by place. The required ones come first: a schema can put one after a default, as in
+/// `py.repl_refresh`.
+fn as_in_guide(tool: &str, parameters: &mut [ToolParameter]) {
+    let shown = vis_lang::CALLS.iter().find(|(name, _)| *name == tool);
+    let shown = shown.map_or(&[][..], |(_, arguments)| arguments);
+    let place = |name: &str| shown.iter().position(|argument| *argument == name);
+    parameters.sort_by_key(|row| (!row.required, place(&row.name).unwrap_or(shown.len())));
 }
 
 fn extension_name(name: &str, runtime: Option<&vis_engine::prompt::ProjectGuide>) -> String {
@@ -2698,26 +2701,42 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[test]
-    fn project_parameters_allow_required_fields_after_defaults() {
-        let row = json!({"id":"repl_refresh","parameters":[{"name":"cwd","required":false},{"name":"modules","required":true}]});
-        let mut parameters = export(tool(row), None).parameters();
-        by_name(&mut parameters);
-        assert_eq!(
-            json!(parameters),
-            json!([{"name":"cwd","kind":"keyword_only","required":false},
-                {"name":"modules","kind":"keyword_only","required":true}])
-        );
-    }
-
-    #[test]
-    fn each_language_has_the_calls_and_arguments_of_the_guide() {
-        for declaration in [
+    fn languages() -> [Value; 4] {
+        [
             vis_lang_rust::declaration(),
             vis_lang_clojure::declaration(),
             vis_lang_python::declaration(),
             vis_lang_javascript::declaration(),
-        ] {
+        ]
+    }
+
+    #[test]
+    fn a_language_tool_takes_its_arguments_by_place_as_the_guide_shows_them() {
+        use vis_contract::runtime::ParameterKind;
+        for declaration in languages() {
+            for row in declaration["groups"][0]["methods"].as_array().unwrap() {
+                let id = row["id"].as_str().unwrap();
+                let place = format!("{} {id}", declaration["name"]);
+                let mut parameters = export(tool(row.clone()), None).parameters();
+                as_in_guide(id, &mut parameters);
+                let by_place = |row: &ToolParameter| row.kind == ParameterKind::PositionalOrKeyword;
+                assert!(parameters.iter().all(by_place), "{place}");
+                // A runtime refuses a required argument behind an optional one.
+                assert!(parameters.is_sorted_by_key(|row| !row.required), "{place}");
+                let names: Vec<_> = parameters.iter().map(|row| &*row.name).collect();
+                let shown = vis_lang::CALLS.iter().find(|(name, _)| *name == id);
+                let shown = shown.map_or(&[][..], |(_, arguments)| arguments);
+                assert!(
+                    names.starts_with(shown),
+                    "{place}: {names:?}, not {shown:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn each_language_has_the_calls_and_arguments_of_the_guide() {
+        for declaration in languages() {
             let tools = declaration["groups"][0]["methods"].as_array().unwrap();
             for (name, arguments) in vis_lang::CALLS {
                 let place = format!("{} {name}", declaration["name"]);
