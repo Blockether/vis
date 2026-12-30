@@ -3,9 +3,18 @@
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+/// The registry was busy before checking access. No work has run.
+#[derive(Debug)]
+pub struct HandoffBusy;
+
 pub trait Handoff: Send + Sync {
     /// Call once under current identity, sharing, audience and project guards.
     fn guarded(&self, work: &mut dyn FnMut());
+    /// A stream can wait asynchronously instead of blocking its executor.
+    fn try_guarded(&self, work: &mut dyn FnMut()) -> Result<(), HandoffBusy> {
+        self.guarded(work);
+        Ok(())
+    }
     /// Only the selected result of this operation, never a transcript.
     fn publish(&self, text: String, files: Vec<CopyFile>) -> crate::ports::BoxFuture<'_, ()>;
 }
@@ -103,6 +112,23 @@ impl Sharing {
             }
         });
         result
+    }
+    pub fn try_hand_over<T>(&self, work: impl FnOnce() -> T) -> Result<Option<T>, HandoffBusy> {
+        let Some(approval) = &self.approval else {
+            return Ok(None);
+        };
+        let mut work = Some(work);
+        let mut result = None;
+        let checked = approval.try_guarded(&mut || {
+            if let Some(take) = work.take() {
+                result = Some(take());
+            }
+        });
+        // Never repeat work, even if a handoff reports contention after calling it.
+        if result.is_none() {
+            checked?;
+        }
+        Ok(result)
     }
     #[must_use]
     pub fn current(&self) -> bool {

@@ -57,6 +57,27 @@ impl Failure {
         let c = &self.classification;
         let filter = c.filter.as_ref();
         let code = self.stream.known();
+        if let Some(local @ (FailureCode::SharingRevoked | FailureCode::SharingBusy)) = code
+            && c.status.is_none()
+        {
+            let message = if local == FailureCode::SharingBusy {
+                "Could not confirm access to this shared session in time."
+            } else {
+                "The session is no longer shared for this request."
+            };
+            let mut block = BlockError::new(
+                id.to_owned(),
+                local.wire().replace('-', "_"),
+                bounded(message),
+            );
+            block.title = Some("Shared session interrupted".into());
+            block.explanation = Some(bounded(message));
+            block.next_step = Some(
+                "Check the session’s access in the Space before sending another message.".into(),
+            );
+            block.retryable = Some(false);
+            return block.into();
+        }
         let (kind, title, next_step) = match c.category {
             Auth if code == Some(FailureCode::ReauthenticationRequired) => (
                 "auth",

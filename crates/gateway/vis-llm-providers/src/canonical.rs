@@ -806,6 +806,8 @@ vis_contract::vocabulary! {
         Auth => "auth",
         ReauthenticationRequired => "reauthentication_required",
         ProjectChanged => "project-changed",
+        SharingRevoked => "sharing-revoked",
+        SharingBusy => "sharing-busy",
         SecretsUnavailable => "secrets-unavailable",
         InjectionGuardUnavailable => "injection-guard-unavailable",
     }

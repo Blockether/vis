@@ -687,8 +687,8 @@ use std::sync::{Mutex, Weak};
 use vis_gateway_core::{
     Gateway,
     turns::{
-        Call, CopyFile, DirectHistoryScope, Handoff, Operation, Query, Sharing as Origin,
-        Submission,
+        Call, CopyFile, DirectHistoryScope, Handoff, HandoffBusy, Operation, Query,
+        Sharing as Origin, Submission,
     },
 };
 use vis_store_sqlite::spaces::chat::{File, SessionPost};
@@ -766,6 +766,13 @@ impl Sender {
     }
 }
 impl Handoff for Sender {
+    fn try_guarded(&self, work: &mut dyn FnMut()) -> Result<(), HandoffBusy> {
+        match self.checked(|_, _, _| work()) {
+            Err(RegistryAccess::Busy) if !self.address.can_interrupt => Err(HandoffBusy),
+            _ => Ok(()), // No callback means access was denied.
+        }
+    }
+
     fn guarded(&self, work: &mut dyn FnMut()) {
         // Retry only contention before the callback. Every attempt rechecks
         // the login and consent; checked releases its guards before backoff.
@@ -773,9 +780,8 @@ impl Handoff for Sender {
             if delay_ms != 0 {
                 std::thread::sleep(std::time::Duration::from_millis(delay_ms));
             }
-            match self.checked(|_, _, _| work()) {
-                Err(RegistryAccess::Busy) if !self.address.can_interrupt => {}
-                _ => return, // A refusal is final; an interrupt is never retried.
+            if self.try_guarded(work).is_ok() {
+                return;
             }
         }
     }
@@ -1309,6 +1315,65 @@ mod tests {
             address,
         };
         (home, desk, space, sender)
+    }
+
+    #[tokio::test]
+    async fn shared_send_waits_for_the_registry_without_replaying_the_request() {
+        use vis_engine::driver::ProviderFrame;
+        let (home, desk, space, sender) = sender_fixture(Right::Send);
+        let authority = sender.caller.authority.clone();
+        let share = Origin::new(space.as_str().into(), 1, Arc::new(sender));
+        let mut stream = crate::turns::guard::tests::shared_send_stream(share).await;
+        let (tx, rx) = std::sync::mpsc::sync_channel(0);
+        let (release, wait) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            authority.test_registry(|_| {
+                tx.send(()).unwrap();
+                let _ = wait.recv_timeout(std::time::Duration::from_secs(3));
+            })
+        });
+        rx.recv().unwrap();
+        let first =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(stream.as_mut().poll_frame(cx))).await;
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        assert!(
+            first.is_pending(),
+            "contention was reported as revoked sharing"
+        );
+        let next = std::future::poll_fn(|cx| stream.as_mut().poll_frame(cx)).await;
+        assert!(matches!(next, Some(ProviderFrame::Reply(_))));
+        drop(stream);
+        drop(desk);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test]
+    async fn shared_send_rechecks_logout_before_resuming_a_busy_stream() {
+        use vis_engine::driver::ProviderFrame;
+        let (home, desk, space, sender) = sender_fixture(Right::Send);
+        let caller = sender.caller.clone();
+        let share = Origin::new(space.as_str().into(), 1, Arc::new(sender));
+        let mut stream = crate::turns::guard::tests::shared_send_stream(share).await;
+        caller.authority.test_busy_at(0);
+        assert!(
+            std::future::poll_fn(|cx| std::task::Poll::Ready(stream.as_mut().poll_frame(cx)))
+                .await
+                .is_pending()
+        );
+        caller.authority.logout(&caller.credential).unwrap();
+        let next = std::future::poll_fn(|cx| stream.as_mut().poll_frame(cx)).await;
+        let Some(ProviderFrame::Failure(failure)) = next else {
+            panic!("expected a refusal")
+        };
+        assert_eq!(
+            failure.known(),
+            Some(vis_llm_providers::canonical::FailureCode::SharingRevoked)
+        );
+        drop(stream);
+        drop(caller);
+        drop(desk);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[tokio::test]

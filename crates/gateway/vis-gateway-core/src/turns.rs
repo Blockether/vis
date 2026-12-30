@@ -13,7 +13,7 @@ use vis_contract::{
 
 mod message;
 mod sharing;
-pub use sharing::{CopyFile, DirectHistoryScope, Handoff, Sharing};
+pub use sharing::{CopyFile, DirectHistoryScope, Handoff, HandoffBusy, Sharing};
 pub mod slashes;
 
 pub use message::{Previews, QueueEdit, Submission};

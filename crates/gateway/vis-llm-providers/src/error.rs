@@ -61,6 +61,9 @@ impl<'a> From<&'a StreamFailure> for Evidence<'a> {
         use FailureCode as Known;
         Self {
             kind: match error.known() {
+                Some(Known::SharingRevoked | Known::SharingBusy) if error.status.is_none() => {
+                    Some(FailureKind::Cancelled)
+                }
                 Some(Known::ContextLengthExceeded) => Some(FailureKind::ContextOverflow),
                 Some(Known::StreamTruncated) => Some(FailureKind::Truncated),
                 Some(Known::StreamIncomplete) => Some(FailureKind::Incomplete),

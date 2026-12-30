@@ -3,7 +3,7 @@
 //! a value stored after it reached the transcript, a session title or an MCP sampling
 //! request. Markers stay as they are.
 
-use std::future::poll_fn;
+use std::future::{Future, poll_fn};
 use std::num::NonZeroU64;
 use std::pin::Pin;
 use std::sync::{Arc, Weak};
@@ -80,36 +80,54 @@ fn wrap(
 }
 
 impl Provider for Guarded {
-    fn request(
-        &self,
-        mut call: CallRequest,
-    ) -> BoxFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
-        Box::pin(async move {
-            let gw = self
-                .gateway
-                .upgrade()
-                .ok_or_else(vis_injection_guard::unavailable)?;
-            let sid = &self.handover.sid;
-            let shared = self.handover.sharing.is_some();
-            let revision = mask(&gw, sid, &mut call, shared).await?;
-            call.inspect(gw.services().turns.as_ref(), sid, self.sampling)
-                .await?;
-            // A secret can arrive while the inspection waits.
-            if gw.secrets().lock().revision() != revision {
-                mask(&gw, sid, &mut call, shared).await?;
-            }
-            let mut request = self.handover.run(|| self.inner.request(call))?;
-            let inner = poll_fn(|cx| match self.handover.run(|| request.as_mut().poll(cx)) {
-                Ok(poll) => poll,
-                Err(failure) => Poll::Ready(Err(failure)),
-            })
+    fn request(&self, call: CallRequest) -> BoxFuture<'_, Result<Stream, StreamFailure>> {
+        Box::pin(self.open_stream(call))
+    }
+}
+
+impl Guarded {
+    async fn open_stream(&self, mut call: CallRequest) -> Result<Stream, StreamFailure> {
+        let gw = self
+            .gateway
+            .upgrade()
+            .ok_or_else(vis_injection_guard::unavailable)?;
+        let sid = &self.handover.sid;
+        let shared = self.handover.sharing.is_some();
+        let mut revision = mask(&gw, sid, &mut call, shared).await?;
+        call.inspect(gw.services().turns.as_ref(), sid, self.sampling)
             .await?;
-            let stream: Stream = Box::pin(GuardedStream {
-                inner: Some(inner),
-                handover: self.handover.clone(),
-            });
-            Ok(stream)
-        })
+        let mut wait = RegistryWait::default();
+        let mut request = loop {
+            // Inspection and registry contention can both outlive a secret update.
+            if gw.secrets().lock().revision() != revision {
+                revision = mask(&gw, sid, &mut call, shared).await?;
+            }
+            let mut pending = Some(call);
+            if let Ok(result) = self
+                .handover
+                .attempt(|| pending.take().map(|call| self.inner.request(call)))
+            {
+                break result?.ok_or_else(sharing_revoked)?;
+            }
+            call = pending.ok_or_else(sharing_revoked)?;
+            wait.delay()?.await;
+        };
+        let mut wait = RegistryWait::default();
+        let inner =
+            poll_fn(
+                |cx| match wait.poll(&self.handover, cx, |cx| request.as_mut().poll(cx)) {
+                    Ok(poll) => poll,
+                    Err(failure) => Poll::Ready(Err(failure)),
+                },
+            )
+            .await?;
+        let stream: Stream = Box::pin(GuardedStream {
+            inner: Some(inner),
+            wait,
+            observer: None,
+            handover: self.handover.clone(),
+        });
+        Ok(stream)
     }
 }
 
@@ -122,25 +140,76 @@ struct Handover {
 
 impl Handover {
     /// Pending work leaves the lock before the executor waits for its next wakeup.
-    fn run<T>(&self, work: impl FnOnce() -> T) -> Result<T, StreamFailure> {
+    fn attempt<T>(
+        &self,
+        work: impl FnOnce() -> T,
+    ) -> Result<Result<T, StreamFailure>, vis_gateway_core::turns::HandoffBusy> {
         let current_project = || {
             crate::host::project_work::accepts(&self.sid, self.epoch)
                 .then(work)
                 .ok_or_else(project_changed)
         };
-        match &self.sharing {
+        Ok(match &self.sharing {
             // Sharing already holds the project handover lock.
             Some(sharing) => sharing
-                .hand_over(current_project)
-                .ok_or_else(sharing_revoked)?,
+                .try_hand_over(current_project)?
+                .unwrap_or_else(|| Err(sharing_revoked())),
             None => crate::host::hand_over(current_project),
+        })
+    }
+}
+
+/// Only retry a check that never acquired the registry. Never retry transport work.
+#[derive(Default)]
+struct RegistryWait {
+    delay_index: usize,
+    sleep: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl RegistryWait {
+    fn delay(&mut self) -> Result<tokio::time::Sleep, StreamFailure> {
+        let millis = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]
+            .get(self.delay_index)
+            .ok_or_else(|| StreamFailure {
+                code: Some(FailureCode::SharingBusy.into()),
+                message: "Could not confirm access to this shared session in time.".into(),
+                status: None,
+                reached_output: false,
+            })?;
+        self.delay_index = self.delay_index.saturating_add(1);
+        Ok(tokio::time::sleep(std::time::Duration::from_millis(
+            *millis,
+        )))
+    }
+
+    fn poll<T>(
+        &mut self,
+        handover: &Handover,
+        cx: &mut Context<'_>,
+        work: impl FnOnce(&mut Context<'_>) -> Poll<T>,
+    ) -> Result<Poll<T>, StreamFailure> {
+        if let Some(sleep) = self.sleep.as_mut() {
+            if sleep.as_mut().poll(cx).is_pending() {
+                return Ok(Poll::Pending);
+            }
+            self.sleep = None;
         }
+        if let Ok(result) = handover.attempt(|| work(cx)) {
+            self.delay_index = 0;
+            return result;
+        }
+        let mut delay = Box::pin(self.delay()?);
+        if delay.as_mut().poll(cx).is_ready() {
+            cx.waker().wake_by_ref();
+        }
+        self.sleep = Some(delay);
+        Ok(Poll::Pending)
     }
 }
 
 fn sharing_revoked() -> StreamFailure {
     StreamFailure {
-        code: Some("sharing-revoked".into()),
+        code: Some(FailureCode::SharingRevoked.into()),
         message: "The session is no longer shared for this request.".into(),
         status: None,
         reached_output: false,
@@ -158,16 +227,16 @@ fn project_changed() -> StreamFailure {
 
 /// The driver only starts its transport when the stream is polled.
 struct GuardedStream {
+    wait: RegistryWait,
+    observer: Option<InputObserver>,
     inner: Option<Stream>,
     handover: Handover,
 }
 
 impl ProviderStream for GuardedStream {
     fn observe_input(self: Pin<&mut Self>, observer: InputObserver) {
-        let this = self.get_mut();
-        if let Some(inner) = &mut this.inner {
-            let _ = this.handover.run(|| inner.as_mut().observe_input(observer));
-        }
+        // Register under the same successful access check as the first frame.
+        self.get_mut().observer = Some(observer);
     }
 
     fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<ProviderFrame>> {
@@ -175,7 +244,12 @@ impl ProviderStream for GuardedStream {
         let Some(inner) = &mut this.inner else {
             return Poll::Ready(None);
         };
-        match this.handover.run(|| inner.as_mut().poll_frame(cx)) {
+        match this.wait.poll(&this.handover, cx, |cx| {
+            if let Some(observer) = this.observer.take() {
+                inner.as_mut().observe_input(observer);
+            }
+            inner.as_mut().poll_frame(cx)
+        }) {
             Ok(Poll::Ready(None)) => {
                 this.inner = None;
                 Poll::Ready(None)
@@ -475,7 +549,7 @@ fn guard_value(mask: &mut Mask<'_>, value: &mut Value) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     fn call_with(request: CanonicalRequest) -> super::CallRequest {
         use super::{Arc, CallRequest};
         CallRequest {
@@ -662,6 +736,77 @@ mod tests {
         let grant = Arc::new(Grant(Lock::new(true)));
         let sharing = Sharing::new("space".into(), 1, grant.clone());
         (grant, sharing)
+    }
+
+    #[tokio::test]
+    async fn shared_send_timeout_is_not_revocation_or_provider_auth() {
+        let mut wait = RegistryWait::default();
+        let mut delays = 0;
+        let error = loop {
+            match wait.delay() {
+                Ok(_) => delays += 1,
+                Err(error) => break error,
+            }
+            assert!(delays <= 10);
+        };
+        assert!(delays > 0);
+        assert_eq!(error.known(), Some(FailureCode::SharingBusy));
+        let failure = Failure::from_stream(error, 0);
+        let vis_contract::content::Block::Error(card) = failure.card("test", None, FAILED) else {
+            panic!("expected access timeout")
+        };
+        assert_eq!(card.code, "sharing_busy");
+        assert_eq!(card.retryable, Some(false));
+        assert!(card.message.contains("in time"));
+    }
+
+    #[test]
+    fn shared_send_refusal_is_not_a_provider_login_failure() {
+        let failure = Failure::from_stream(sharing_revoked(), 0);
+        assert_ne!(
+            failure.details().category,
+            vis_contract::failure::Category::Auth
+        );
+        let vis_contract::content::Block::Error(card) =
+            failure.card("test", None, &failure.stream.message)
+        else {
+            panic!("expected error card")
+        };
+        assert_eq!(card.code, "sharing_revoked");
+        assert_eq!(card.retryable, Some(false));
+        assert!(card.next_step.unwrap().contains("Space"));
+        let vis_contract::content::Block::Error(masked) = failure.card("test", None, FAILED) else {
+            panic!("expected member card")
+        };
+        assert!(!masked.message.contains(FAILED));
+        let auth = StreamFailure {
+            code: Some(FailureCode::Auth.into()),
+            message: "API key revoked".into(),
+            status: Some(401),
+            reached_output: false,
+        };
+        assert_eq!(
+            Failure::from_stream(auth, 0).details().category,
+            vis_contract::failure::Category::Auth
+        );
+    }
+
+    pub(crate) async fn shared_send_stream(sharing: Sharing) -> Stream {
+        let gateway = gateway_with_jail(Arc::new(Finds::default()));
+        let provider = shared(
+            Arc::new(Deferred(false)),
+            Arc::downgrade(&gateway),
+            "shared-busy",
+            0,
+            sharing,
+        );
+        let mut stream = provider
+            .request(call_with(CanonicalRequest::default()))
+            .await
+            .unwrap();
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        assert!(stream.as_mut().poll_frame(&mut cx).is_pending());
+        stream
     }
 
     #[tokio::test]
