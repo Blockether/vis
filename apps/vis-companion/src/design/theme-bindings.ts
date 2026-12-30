@@ -1,0 +1,34 @@
+import type { ThemeProperty } from '../../../../plugins/sdk/theme.generated';
+
+/** Shared views use their own utility classes, a child control or the text style of their caller. */
+type SharedBinding =
+  | { kind: 'direct' }
+  | { kind: 'child'; component: string }
+  | { kind: 'inherited'; variables: readonly [ThemeProperty, ...ThemeProperty[]] };
+
+const direct = { kind: 'direct' } as const;
+const prose = ['--text-body', '--leading-body', '--palette-fg'] as const;
+export const sharedBindings = new Map<string, SharedBinding>([
+  ['AppLog', direct],
+  ['Calendar', direct],
+  ['CodeBlock', direct],
+  ['CommandSurface', direct],
+  ['EmptyPane', direct],
+  ['ErrorBoundary', direct],
+  ['JustifiedProse', { kind: 'inherited', variables: prose }],
+  ['LinkedText', direct],
+  ['LiveText', { kind: 'inherited', variables: [...prose, '--text-ui', '--leading-ui', '--palette-ai-bubble-fg'] }],
+  ['LiveVoiceDock', direct],
+  ['LoadingSession', direct],
+  ['Markdown', direct],
+  ['MermaidBlock', direct],
+  ['NoticeToast', { kind: 'child', component: 'Toast' }],
+  ['PanelLoading', { kind: 'child', component: 'Skeleton' }],
+  ['PerfOverlay', direct],
+  ['PluginInstaller', direct],
+  ['ProgressMeter', direct],
+  ['ResizeEdge', direct],
+  ['ReviewDraft', direct],
+  ['ShellView', direct],
+  ['TranscriptDetails', direct],
+]);

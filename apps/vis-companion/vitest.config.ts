@@ -33,6 +33,7 @@ export default defineConfig({
         plugins: [react({ compiler: REACT_COMPILER })],
         test: {
           name: 'unit',
+          css: { include: /\.css\?raw/ },
           // Pure logic modules only. Anything needing a DOM says so per file
           // with a `@vitest-environment` docblock rather than slowing every run.
           environment: 'node',
