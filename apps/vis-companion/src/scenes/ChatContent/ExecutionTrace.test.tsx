@@ -323,7 +323,7 @@ describe('execution grouping', () => {
     const more = view.getByRole('button', { name: 'More activity counts' });
     expect(more).toHaveTextContent('+1');
     // The extra tools are a disclosure, separate from the last tool's count.
-    expect(more).toHaveClass('underline', 'decoration-dotted', 'underline-offset-2');
+    expect(more.querySelector('sup')).toHaveTextContent('+1');
     expect(more).not.toHaveClass('border-l');
     // The row already gives the disclosure the same gap as the other counts.
     expect(more.closest('[data-digest-row]')).toHaveClass('gap-x-(--layout-gap)');

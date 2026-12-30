@@ -51,3 +51,4 @@
 [data-activity-axis]:has([data-count-pair]:nth-last-child(3 of [data-count-pair]) > [data-count-digits="3"]) { --count-3: 2.1em; }
 [data-activity-axis]:has([data-count-pair]:nth-last-child(3 of [data-count-pair]) > [data-count-digits="4"]) { --count-3: 2.8em; }
 [data-count-pair]:nth-last-child(3 of [data-count-pair]) > [data-count-digits] { min-width: var(--count-3, 0.7em); }
+@utility type-activity-count { font-size: var(--small-label-text); }

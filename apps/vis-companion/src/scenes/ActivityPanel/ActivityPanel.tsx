@@ -174,12 +174,10 @@ export function ActivityMore({ parts }: { parts: readonly ActivityCostPart[] }) 
     <TranscriptDetails label="More activity counts" trigger={
       <ButtonBase type="button" className={cn(
         'relative shrink-0 type-activity-meta emphasis-regular figures-table text-code-duration',
-        'underline decoration-dotted underline-offset-2 hover:text-accent-ink hover:decoration-solid',
-        'focus-visible:text-accent-ink focus-visible:outline-none focus-visible:decoration-solid',
-        'aria-expanded:text-accent-ink aria-expanded:decoration-solid',
+        'hover:text-accent-ink focus-visible:text-accent-ink focus-visible:outline-none aria-expanded:text-accent-ink',
         "after:absolute after:-inset-x-(--layout-compact) after:-inset-y-(--layout-md) after:content-['']",
       )}>
-        +{parts.length}
+        <sup className="type-activity-count">+{parts.length}</sup>
       </ButtonBase>
     }>
       <ActivityTally parts={parts} placement="popup" />
