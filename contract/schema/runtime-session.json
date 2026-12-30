@@ -473,11 +473,9 @@
         }
       },
       "required": ["id", "op", "eval", "revision", "tool"],
-      "oneOf": [
-        {"required": ["args"], "properties": {"args": {"description": "The model chooses these arguments of the tool, by name.", "type": "object"}, "args_blob": false, "kwargs": false}},
-        {"required": ["args"], "properties": {"args": {"type": "array", "items": {"description": "The model chooses these arguments of the tool, by position."}}, "args_blob": false}},
-        {"required": ["args_blob"], "properties": {"args": false}}
-      ],
+      "oneOf": [{"required": ["args"]}, {"required": ["args_blob"]}],
+      "if": {"required": ["kwargs"]},
+      "then": {"properties": {"args": {"type": "array", "items": {"description": "The model chooses these arguments of the tool, by position."}}}},
       "description": "Peer to host. Validate the tool, its arguments and permission in the matching eval and revision."
     },
     "invoke_cancel": {

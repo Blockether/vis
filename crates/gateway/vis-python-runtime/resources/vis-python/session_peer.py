@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable
     from collections.abc import Set as AbstractSet
     from types import FrameType
-    from typing import BinaryIO, Literal, NotRequired, TypeAlias, TypedDict
+    from typing import BinaryIO, Literal, TypeAlias
 
     from blockether.vis import _types_generated as _types
     from blockether.vis._wire import JSONValue
@@ -57,20 +57,8 @@ if TYPE_CHECKING:
     )
     Frame: TypeAlias = Request | Answer
     Received: TypeAlias = "tuple[Frame, InputStream | None]"
-
-    class Invoke(TypedDict):
-        """An `invoke` before `Wire.send` puts the text of `args` at its end."""
-
-        id: int
-        op: Literal["invoke"]
-        eval: int
-        revision: int
-        tool: str
-        fold_span: NotRequired[_types.RuntimeSessionSpan]
-        args_blob: NotRequired[_types.RuntimeSessionBlob]
-
     Sent: TypeAlias = (
-        Invoke
+        _types.RuntimeSessionInvoke
         | _types.RuntimeSessionInvokeCancel
         | _types.RuntimeSessionOutput
         | _types.RuntimeSessionHelloReply
@@ -587,13 +575,15 @@ class Wire:
         fence: bool = False,
         args_json: bytes | bytearray | None = None,
     ) -> bool:
+        """Queue a frame. `args_json` takes the place of the empty `args` of an `invoke`."""
         depth(frame, self.limits["depth"])
         header = encode(frame)
         if args_json is None:
             payload = header + b"\n"
         else:
             # invoke_args already checked depth (including this envelope) and bytes.
-            payload = b"".join((header[:-1], b',"args":', args_json, b"}\n"))
+            head, _, tail = header.partition(b'"args":[]')
+            payload = b"".join((head, b'"args":', args_json, tail, b"\n"))
         n = len(payload)
         with self.changed:
             if output:
@@ -788,7 +778,7 @@ class Peer:
         self,
         active: Active,
         pending: Call,
-        frame: Invoke | _types.RuntimeSessionInvokeCancel,
+        frame: _types.RuntimeSessionInvoke | _types.RuntimeSessionInvokeCancel,
         *,
         bulk: bytes | bytearray | None = None,
         args_json: bytes | bytearray | None = None,
@@ -847,18 +837,30 @@ class Peer:
         self, active: Active, call: Call, revision: int, raw: bytes | bytearray
     ) -> None:
         limits = self.wire.limits
-        frame: Invoke = {
-            "id": self.next_id(),
-            "op": "invoke",
-            "eval": active.ident,
-            "revision": revision,
-            "tool": call.tool,
-        }
+        is_bulk = len(raw) > BULK_BYTES or len(raw) + 512 > limits["frame_bytes"]
+        frame: _types.RuntimeSessionInvoke
+        if is_bulk:
+            digest = hashlib.sha256(raw).hexdigest()
+            frame = {
+                "id": self.next_id(),
+                "op": "invoke",
+                "eval": active.ident,
+                "revision": revision,
+                "tool": call.tool,
+                "args_blob": {"bytes": len(raw), "sha256": digest},
+            }
+        else:
+            frame = {
+                "id": self.next_id(),
+                "op": "invoke",
+                "eval": active.ident,
+                "revision": revision,
+                "tool": call.tool,
+                "args": [],  # `Wire.send` puts `raw` here.
+            }
         if call.fold_span is not None:
             frame["fold_span"] = call.fold_span
-        if len(raw) > BULK_BYTES or len(raw) + 512 > limits["frame_bytes"]:
-            digest = hashlib.sha256(raw).hexdigest()
-            frame["args_blob"] = {"bytes": len(raw), "sha256": digest}
+        if is_bulk:
             ident = self.request(active, call, frame, bulk=raw)
         else:
             ident = self.request(active, call, frame, args_json=raw)

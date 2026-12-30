@@ -131,6 +131,7 @@ const NAMED: &[(&str, &str)] = &[
     ("runtime-session", "/$defs/hello"),
     ("runtime-session", "/$defs/hello_reply"),
     ("runtime-session", "/$defs/interrupt"),
+    ("runtime-session", "/$defs/invoke"),
     ("runtime-session", "/$defs/invoke_blob_reply"),
     ("runtime-session", "/$defs/invoke_cancel"),
     ("runtime-session", "/$defs/output"),

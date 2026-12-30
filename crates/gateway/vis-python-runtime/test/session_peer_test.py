@@ -391,8 +391,16 @@ assert loop_type() is before, loop_type()
 
     def test_inline_args_match_single_frame_encoding_and_limits(self):
         wire = self.peer.Wire(None, None)
-        frame = {"id": 5, "op": "invoke", "eval": 1, "revision": 1, "tool": "echo"}
-        args = {"key": ['ł🚀\n"}', None, True, 12.5]}
+        frame = {
+            "id": 5,
+            "op": "invoke",
+            "eval": 1,
+            "revision": 1,
+            "tool": '"args":[]',
+            "args": [],
+            "fold_span": {"start": 1, "end": 2},
+        }
+        args = {"key": ['ł🚀\n"}', None, True, 12.5, '"args":[]']}
         size = len(self.peer.encode(args))
         limits = dict(wire.limits, args_bytes=size, depth=3)
         wire.send(frame, args_json=self.peer.invoke_args(args, limits))

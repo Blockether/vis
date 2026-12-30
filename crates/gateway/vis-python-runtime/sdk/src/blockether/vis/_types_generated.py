@@ -8857,7 +8857,42 @@ class RuntimeSessionInterrupt(TypedDict):
     reason: Literal["user", "deadline", "stop"]
 
 
+class RuntimeSessionInvokeArgs(TypedDict):
+    """Peer to host. Validate the tool, its arguments and permission in the matching
+    eval and revision.
+    """
+
+    id: RuntimeSessionId
+    op: Literal["invoke"]
+    eval: RuntimeSessionId
+    revision: RuntimeSessionRevision
+    tool: str
+    args: dict[str, JSONValue] | list[JSONValue]
+    kwargs: NotRequired[dict[str, JSONValue]]
+    fold_span: NotRequired[RuntimeSessionSpan]
+
+
 RuntimeSessionInvokeBlob: TypeAlias = RuntimeSessionBlob
+
+
+class RuntimeSessionInvokeArgsBlob(TypedDict):
+    """Peer to host. Validate the tool, its arguments and permission in the matching
+    eval and revision.
+    """
+
+    id: RuntimeSessionId
+    op: Literal["invoke"]
+    eval: RuntimeSessionId
+    revision: RuntimeSessionRevision
+    tool: str
+    kwargs: NotRequired[dict[str, JSONValue]]
+    args_blob: RuntimeSessionInvokeBlob
+    fold_span: NotRequired[RuntimeSessionSpan]
+
+
+RuntimeSessionInvoke: TypeAlias = (
+    RuntimeSessionInvokeArgs | RuntimeSessionInvokeArgsBlob
+)
 
 
 class RuntimeSessionInvokeBlobReply(TypedDict):
