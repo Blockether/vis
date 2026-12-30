@@ -193,7 +193,7 @@ fn suggest<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             hidden: req.query_flag(QueryKey::IsHidden)? == Some(true),
             query: req.query_owned(QueryKey::Q).unwrap_or_default(),
             limit: req
-                .query::<i64>(QueryKey::Limit)
+                .query_number::<i64>(QueryKey::Limit)?
                 .unwrap_or(20)
                 .clamp(1, 1000) as usize,
             now_ms: g.ports().clock.wall_ms(),

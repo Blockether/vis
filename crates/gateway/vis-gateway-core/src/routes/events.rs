@@ -26,7 +26,7 @@ use vis_contract::{
     sessions::Reach,
     view::{ViewEvent, ViewEvents},
 };
-use vis_events::{JobKind, Sleep, Sse, StreamClock, StreamOptions, session_id, since_cursor};
+use vis_events::{JobKind, Sleep, Sse, StreamClock, StreamOptions, session_id};
 
 mod attach;
 mod signals;
@@ -421,10 +421,10 @@ pub fn events_since<'a>(
     Box::pin(async move {
         let sid = parse_path_sid(params.get(Param::Sid))?;
         let tasks = request.query_flag(QueryKey::Tasks)? == Some(true);
-        let cursor = since_cursor(
-            request.headers.get(Header::LastEventId),
-            request.query_raw(QueryKey::Cursor).as_deref(),
-        );
+        let asked = request.query_number(QueryKey::Cursor)?;
+        let last = request.headers.get(Header::LastEventId);
+        let last = last.and_then(|id| id.parse::<i64>().ok());
+        let cursor = last.or(asked).unwrap_or_default();
         if !tasks && cursor < 0 {
             return Err(ApiError::new(
                 400,

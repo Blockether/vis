@@ -79,8 +79,8 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             req.member(),
             req.query_str(QueryKey::Owner).as_deref(),
             archived(req)?,
-            req.query_str(QueryKey::Limit).and_then(|s| s.parse().ok()),
-            req.query_str(QueryKey::Offset).and_then(|s| s.parse().ok()),
+            req.query_number(QueryKey::Limit)?,
+            req.query_number(QueryKey::Offset)?,
         )
         .await?;
         validated(req, &payload)

@@ -871,12 +871,8 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             }
             _ => None,
         };
-        let space_limit = req
-            .query_str(QueryKey::SpaceLimit)
-            .and_then(|s| s.parse().ok());
-        let space_offset = req
-            .query_str(QueryKey::SpaceOffset)
-            .and_then(|s| s.parse().ok());
+        let space_limit = req.query_number(QueryKey::SpaceLimit)?;
+        let space_offset = req.query_number(QueryKey::SpaceOffset)?;
         let wall = if aside && (space_limit.is_some() || after.is_none()) {
             Some(
                 spaces::page(

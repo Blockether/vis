@@ -21,10 +21,3 @@ fn hex(text: &str) -> Option<u64> {
         .ok()
         .filter(|n| *n <= i64::MAX as u64)
 }
-
-pub fn since_cursor(last_event_id: Option<&str>, cursor: Option<&str>) -> i64 {
-    last_event_id
-        .and_then(|s| s.parse().ok())
-        .or_else(|| cursor.and_then(|s| s.parse().ok()))
-        .unwrap_or(0)
-}

@@ -293,11 +293,11 @@ fn log<'a>(gw: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
             .ok_or_else(|| bad("node must name a log node"))?;
         let max = log_page_size();
         let limit = req
-            .query::<i64>(QueryKey::Limit)
+            .query_number::<i64>(QueryKey::Limit)?
             .unwrap_or(max)
             .clamp(1, max) as u64;
         let from = req
-            .query::<i64>(QueryKey::From)
+            .query_number::<i64>(QueryKey::From)?
             .unwrap_or(0)
             .max(0)
             .min(i64::MAX - limit as i64) as u64;

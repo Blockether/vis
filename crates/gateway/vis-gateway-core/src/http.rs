@@ -406,8 +406,15 @@ impl Request {
         }
     }
 
-    pub fn query<T: FromStr>(&self, key: QueryKey) -> Option<T> {
-        self.query_str(key)?.parse().ok()
+    /// The whole number of a parameter.
+    ///
+    /// # Errors
+    /// Another text, a number that `T` cannot hold, or the parameter comes twice.
+    pub fn query_number<T: FromStr>(&self, key: QueryKey) -> Result<Option<T>, ApiError> {
+        let number = self.query_once(key)?.map(|text| text.parse());
+        number
+            .transpose()
+            .map_err(|_| ApiError::invalid_query(format!("{} must be a whole number.", key.name())))
     }
 
     pub(crate) async fn upload_prefix(&self, limit: usize) -> BodyRead {

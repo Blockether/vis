@@ -151,6 +151,47 @@ async fn refusal(g: &Gateway, method: &str, target: &str, body: Value) -> (u16, 
     (answer.status, kind.to_owned())
 }
 
+/// The path of a route with a real session and an id that names nothing.
+fn filled(path: &str, sid: &str) -> String {
+    let parts = path.split('/').map(|part| match part {
+        ":sid" => sid,
+        part if part.starts_with(':') => "00000000-0000-4000-8000-000000000001",
+        part => part,
+    });
+    parts.collect::<Vec<_>>().join("/")
+}
+
+#[tokio::test]
+async fn a_number_parameter_takes_no_other_text() {
+    let (g, sid, end) = gateway().await;
+    let file = json!({"$ref": "gateway.json#/x-vis-routes"});
+    let (mut checked, mut wrong) = (0, Vec::new());
+    for route in resolved("", &file).as_array().unwrap() {
+        let path = route["path"].as_str().unwrap();
+        let operation = &route["operations"]["get"];
+        let rows = operation["parameters"].as_array().into_iter().flatten();
+        for row in rows.filter(|row| row["in"] == "query") {
+            if resolved("gateway.json", &row["schema"])["type"] != "integer" {
+                continue;
+            }
+            checked += 1;
+            let name = row["name"].as_str().unwrap();
+            for value in ["abc", "", "1.5", "99999999999999999999"] {
+                // The transcript part of a session reads its window only when a client asks for it.
+                let target = format!("{}?include=transcript&{name}={value}", filled(path, &sid));
+                let (status, kind) = refusal(&g, "GET", &target, Value::Null).await;
+                if status < 400 {
+                    wrong.push(format!("{path}?{name}={value}: {status} {kind}"));
+                }
+            }
+        }
+    }
+    drop(g);
+    end();
+    assert!(checked > 30, "{checked} parameters");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[tokio::test]
 async fn a_closed_parameter_takes_its_words_once_and_exactly() {
     let (g, sid, end) = gateway().await;
@@ -158,12 +199,7 @@ async fn a_closed_parameter_takes_its_words_once_and_exactly() {
     let (mut checked, mut wrong) = (0, Vec::new());
     for route in resolved("", &file).as_array().unwrap() {
         let path = route["path"].as_str().unwrap();
-        let parts = path.split('/').map(|part| match part {
-            ":sid" => sid.as_str(),
-            part if part.starts_with(':') => "00000000-0000-4000-8000-000000000001",
-            part => part,
-        });
-        let filled = parts.collect::<Vec<_>>().join("/");
+        let filled = filled(path, &sid);
         for (method, operation) in route["operations"].as_object().unwrap() {
             let method = method.to_uppercase();
             let body = body(&operation["request_schema"]);

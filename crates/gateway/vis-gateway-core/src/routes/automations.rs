@@ -196,7 +196,7 @@ fn create_secret<'a>(
 
 fn runs<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let limit = req.query::<i64>(QueryKey::Limit).unwrap_or(50);
+        let limit = req.query_number::<i64>(QueryKey::Limit)?.unwrap_or(50);
         let filter = RunFilter {
             automation_id: req.query_owned(QueryKey::AutomationId),
             status: req.query_word(QueryKey::Status)?,
