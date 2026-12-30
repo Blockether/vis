@@ -190,7 +190,7 @@
     --vis-menu-inset: initial;
     --vis-menu-gap: initial;
     --vis-menu-padding: --spacing(1);
-    --vis-model-picker-row-height: --spacing(10);
+    --vis-model-picker-row-height: --spacing(9);
     --vis-model-picker-inset: initial;
     --vis-model-picker-gap: initial;
     --vis-provider-row-height: initial;
@@ -591,7 +591,7 @@
       --vis-action-row-height: --spacing(7);
       --vis-menu-row-height: --spacing(6);
       --vis-menu-padding: --spacing(0.5);
-      --vis-model-picker-row-height: --spacing(9);
+      --vis-model-picker-row-height: --spacing(7);
       --vis-slider-height: --spacing(8);
       --vis-icon-action: --spacing(4);
       --vis-icon-row: --spacing(3.5);

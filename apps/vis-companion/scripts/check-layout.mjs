@@ -422,9 +422,11 @@ async function checkModels(page, width, touch) {
       ...['.picker-provider', '.picker-add', '.level-slider'].map((selector) => document.querySelector(selector).offsetHeight)];
   });
   const initial = await read();
-  const row = touch ? 44 : mouse ? 36 : 40;
+  // Reported: a provider was too tight and a model too loose at one shared height.
+  const row = touch ? 44 : mouse ? 28 : 36;
+  const provider = width >= 640 ? 48 : row;
   const slider = touch ? 44 : mouse ? 32 : 36;
-  assert.deepEqual(initial, [row + 'px', '12px', '12px', row, slider + 1, slider]);
+  assert.deepEqual(initial, [row + 'px', '12px', '12px', provider, slider + 1, slider]);
   await override(page, `
     --vis-model-picker-row-height: 45px; --vis-model-picker-inset: 8px; --vis-model-picker-gap: 9px;
     --vis-provider-row-height: 51px; --vis-slider-height: 40px;

@@ -499,10 +499,16 @@
   align-items: center;
   gap: var(--layout-model-gap);
   min-width: 0;
-  min-height: max(var(--layout-stacked-min), var(--vis-provider-row-height, var(--layout-model-height)));
+  --provider-height: var(--layout-model-height);
+  min-height: max(var(--layout-stacked-min), var(--vis-provider-row-height, var(--provider-height)));
   /* The logos stand over the plus. On a phone they are centred in the column. */
   padding-inline: var(--provider-inset);
   text-align: left;
+
+  /* The name and the number of models are two lines, so the row is taller than a model. */
+  @variant sm {
+    --provider-height: --spacing(12);
+  }
 
   &:hover {
     background: var(--color-hover);
