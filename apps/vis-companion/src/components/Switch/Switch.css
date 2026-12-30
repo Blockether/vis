@@ -1,0 +1,32 @@
+@layer base {
+  :root {
+    --switch-inset: --spacing(0.5);
+    --switch-radius: initial;
+    --switch-thumb-background: initial;
+    --switch-background: initial;
+    --switch-checked-background: initial;
+    --layout-switch-height: --spacing(5);
+    --layout-switch-inset: var(--switch-inset);
+  }
+}
+
+/* The thumb travels its own width, leaving one inset on each side. */
+@utility switch-track {
+  --layout-switch-thumb: max(0px, calc(var(--layout-switch-height) - 2 * var(--layout-switch-inset)));
+  height: var(--layout-switch-height);
+  width: calc(var(--layout-switch-height) + var(--layout-switch-thumb));
+}
+
+@utility switch-small {
+  --layout-switch-height: --spacing(4);
+}
+
+:root :is([data-slot='switch'], [data-slot='switch-thumb']) {
+  border-radius: var(--switch-radius, var(--control-radius));
+}
+
+@layer component-colors {
+  [data-slot="switch-thumb"] { background-color: var(--switch-thumb-background, revert-layer); }
+  [data-slot="switch"][aria-checked="false"] { background-color: var(--switch-background, revert-layer); }
+  [data-slot="switch"][aria-checked="true"] { background-color: var(--switch-checked-background, revert-layer); }
+}

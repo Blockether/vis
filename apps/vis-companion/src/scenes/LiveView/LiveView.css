@@ -1,0 +1,20 @@
+/* The series of a bar chart differ by pattern there: solid, hatched, hollow. */
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) .chart-series-1 {
+  background: repeating-linear-gradient(135deg, var(--palette-fg) 0 2px, var(--palette-bg) 2px 4px);
+}
+
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) .chart-series-2 {
+  background: var(--palette-bg);
+  box-shadow: inset 0 0 0 1px var(--palette-fg);
+}
+
+.live-view-panel {
+  container: live-view / inline-size;
+}
+
+/* The toolbar stays at the top of the scrolling diff. Its place and the
+   gap below it do not change when it sticks: no space above it, and its own padding
+   below it in place of the gap before the files. */
+.live-view-panel > ul:has(> li:first-child .app-diff > .diff-toolbar:first-child) {
+  padding-top: 0;
+}

@@ -4,6 +4,7 @@ import { constants, deflateRawSync } from 'node:zlib';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type IndexHtmlTransformContext, type Plugin, type PreviewServer, type ViteDevServer } from 'vite';
+import { componentCheck } from './scripts/component-lint.ts';
 import { designRequest, designServer } from './scripts/design-server';
 import pkg from './package.json' with { type: 'json' };
 import {
@@ -154,6 +155,7 @@ export default defineConfig(async ({ command, mode }) => {
     // The preview page carries the same bearer tokens as the dev page: loopback only.
     preview: { host: '127.0.0.1', port: 5274 },
     plugins: [
+      componentCheck(),
       designServer(),
       mode !== 'export' && {
         name: 'vis-browser-script',

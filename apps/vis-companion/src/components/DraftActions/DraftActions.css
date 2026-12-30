@@ -1,0 +1,18 @@
+@layer base {
+  :root {
+    --draft-actions-icon-action: initial;
+    --draft-actions-background: initial;
+    --draft-actions-border: initial;
+  }
+
+  [data-slot="draft-actions"] {
+    --icon-action: var(--draft-actions-icon-action, inherit);
+  }
+}
+
+@layer component-colors {
+  [data-slot="draft-actions"] {
+    background-color: var(--draft-actions-background, revert-layer);
+    border-color: var(--draft-actions-border, revert-layer);
+  }
+}

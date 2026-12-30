@@ -1,0 +1,2 @@
+@utility type-swipe-action { @apply text-(length:--small-label-text); }
+@utility spacing-action { @apply tracking-(--tracking-action); }

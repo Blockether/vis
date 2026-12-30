@@ -1,0 +1,92 @@
+@layer base {
+  :root {
+    --search-font: initial;
+    --search-text: initial;
+    --search-leading: initial;
+    --search-weight: initial;
+    --search-margin: initial;
+    --search-inset: initial;
+    --search-gap: initial;
+    --search-radius: initial;
+    --search-icon-action: initial;
+    --search-icon-row: initial;
+    --search-icon-mark: initial;
+    --search-background: initial;
+    --search-border: initial;
+    --search-foreground: initial;
+    --layout-search-margin: var(--search-margin, var(--layout-sm));
+  }
+
+  .search-band {
+    --icon-action: var(--search-icon-action, inherit);
+    --icon-row: var(--search-icon-row, inherit);
+    --icon-mark: var(--search-icon-mark, inherit);
+  }
+}
+
+@utility search-band {
+  --layout-icon: var(--icon-row);
+  --layout-rail-inset: var(--search-inset, var(--layout-gutter));
+  --layout-rail-gap: var(--search-gap, var(--layout-icon-gap));
+
+  background: var(--color-input);
+
+  & .rail-icon {
+    color: var(--palette-fg);
+  }
+
+  & input {
+    caret-color: var(--palette-fg);
+  }
+}
+
+@utility search-actions {
+  @apply flex shrink-0 items-center icon-row;
+}
+
+:root .search-band {
+  border-radius: var(--search-radius, var(--control-radius));
+}
+
+:root .search-band.picker-search {
+  border-radius: 0;
+}
+
+@media (pointer: coarse) {
+  /* Compact faces have the same touch reach as a full row. The visible frame and
+     the hit area share a centre. A border sits outside the positioning box. */
+  .search-band input {
+    height: max(100%, var(--layout-touch-target));
+  }
+}
+
+@media (width < 40rem), (pointer: coarse) {
+  button.search-band {
+    position: relative;
+    --layout-hit-height: var(--layout-touch-target);
+  }
+
+  button.search-band::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    inset-block: min(0px, calc((100% - var(--layout-hit-height, var(--layout-stacked-min))) / 2));
+  }
+}
+
+/* Search keeps the same type when the trigger becomes the editable field. */
+.search-band.type-field, [data-slot="search-input"] > .type-field {
+  --font-sans: var(--search-font, var(--font-app));
+  --text-scale-ui: var(--search-text, var(--text-title));
+  --text-scale-ui--line-height: var(--search-leading, var(--leading-title));
+  font-weight: var(--search-weight, inherit);
+}
+
+@layer component-colors {
+  [data-slot="search-input"], button.search-band {
+    background-color: var(--search-background, revert-layer);
+    border-color: var(--search-border, revert-layer);
+  }
+
+  [data-slot="search-input"] > input, .search-band .rail-icon, button.search-band { color: var(--search-foreground, revert-layer); }
+}

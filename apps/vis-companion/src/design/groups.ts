@@ -8,7 +8,7 @@ export const groups = [
 
 type Demo = { default: ComponentType; group: typeof groups[number] };
 
-// `scripts/component-lint.mjs` keeps this complete: each folder of components has its example.
+// `scripts/component-lint.ts` keeps this complete: each folder of components has its example.
 const demos = Object.entries(import.meta.glob<Demo>('../components/*/*.example.tsx', { eager: true }));
 
 export const sections = groups.map(name => ({

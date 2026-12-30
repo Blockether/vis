@@ -1,0 +1,19 @@
+@layer base {
+  :root {
+    --text-foreground: initial;
+  }
+}
+
+@layer components {
+  .type-label         { @apply text-scale-body; }
+  .type-description   { @apply text-scale-ui; }
+  .type-tally         { @apply text-scale-meta; }
+}
+
+.type-setting-value {
+  @apply text-scale-body emphasis-regular text-setting-value;
+}
+
+@layer component-colors {
+  [data-slot="text"] { color: var(--text-foreground, revert-layer); }
+}

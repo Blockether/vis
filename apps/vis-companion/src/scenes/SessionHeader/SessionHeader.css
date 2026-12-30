@@ -1,0 +1,13 @@
+@media (width < 40rem), (pointer: coarse) {
+  [data-session-title] h1 button::after {
+    top: calc(50% + (var(--layout-header-reach) + var(--layout-pixel)) / 2);
+  }
+
+  [data-session-title] h1 button::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    height: var(--layout-touch-target);
+    translate: 0 -50%;
+  }
+}

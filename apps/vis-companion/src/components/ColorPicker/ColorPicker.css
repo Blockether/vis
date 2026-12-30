@@ -1,0 +1,22 @@
+@layer base {
+  :root {
+    --swatch-editor-foreground: initial;
+    --swatch-editor-background: initial;
+    --swatch-picker-foreground: initial;
+  }
+}
+
+:root {
+  --hue-stops: #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00;
+  --hue-track: linear-gradient(to right, var(--hue-stops));
+  --hue-swatch: conic-gradient(var(--hue-stops));
+}
+
+@layer component-colors {
+  [data-slot="color-editor"] {
+    color: var(--swatch-editor-foreground, revert-layer);
+    background-color: var(--swatch-editor-background, revert-layer);
+  }
+
+  [data-slot="color-picker"] { color: var(--swatch-picker-foreground, revert-layer); }
+}

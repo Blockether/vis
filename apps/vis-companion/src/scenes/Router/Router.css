@@ -1,0 +1,213 @@
+@layer base {
+  :root {
+    --model-picker-font: initial;
+    --model-picker-text: initial;
+    --model-picker-leading: initial;
+    --model-picker-weight: initial;
+    --model-picker-inset: initial;
+    --model-picker-gap: initial;
+    --provider-selected-background: initial;
+    --model-picker-icon-row: initial;
+    --model-picker-foreground: initial;
+    --model-picker-background: initial;
+    --model-picker-selected-foreground: initial;
+    --model-picker-selected-background: initial;
+    --layout-model-inset: var(--model-picker-inset, var(--layout-gutter));
+    --layout-model-gap: var(--model-picker-gap, var(--layout-md));
+    --layout-model-height: var(--height-lg);
+  }
+
+  .picker-body {
+    --icon-row: var(--model-picker-icon-row, inherit);
+  }
+}
+
+/* Use the space left after the keyboard, search and anchor have taken their share. */
+@utility picker-body {
+  container-type: size;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The search spans the panel, so its glass stands over the logos. The line below it is its only
+   edge and shows the focus. */
+@utility picker-search {
+  &.search-band[data-slot] {
+    --layout-rail-inset: var(--layout-gutter);
+    --layout-rail-gap: var(--layout-model-gap);
+    height: calc(var(--layout-compact-height) + var(--layout-pixel));
+    margin: 0;
+    border-width: 0 0 1px;
+
+    &:not(:focus-within) {
+      border-color: var(--search-border, var(--color-dialog-edge));
+    }
+  }
+}
+
+@utility picker-column {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  /* A phone shows only the logos: the column is a logo, its indents and the line. */
+  width: calc(2 * var(--layout-gutter) + var(--icon-row) + var(--layout-pixel));
+  background: color-mix(in oklab, var(--palette-fg) 2.5%, var(--color-panel));
+
+  /* Wide enough for "Anthropic (Subscription)". */
+  @variant sm {
+    width: --spacing(56);
+  }
+}
+
+@utility picker-providers {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@utility picker-results {
+  container-type: inline-size;
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@utility picker-list {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+
+  /* In landscape, let the sliders scroll with the models. */
+  @container (height < 12rem) {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+@utility picker-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--layout-model-gap);
+  min-width: 0;
+  flex: 1;
+
+  @container (width < 24rem) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+}
+
+@utility picker-model {
+  @container (width < 20rem) {
+    gap: var(--layout-gap);
+
+    & [role='img'] {
+      gap: var(--layout-hairline);
+    }
+  }
+
+  &:hover {
+    background: var(--color-hover);
+  }
+
+  &[aria-pressed='true'],
+  &[aria-pressed='true']:hover {
+    background: var(--color-primary);
+    color: var(--color-primary-foreground);
+  }
+
+  &[aria-pressed='true'] .text-muted {
+    color: inherit;
+  }
+
+  /* A logo in its own colour fades on the yellow: ink, like the name. */
+  &[aria-pressed='true'] img {
+    filter: brightness(0);
+  }
+
+  /* The mark of a search match is yellow too, so on this row a line shows it. */
+  &[aria-pressed='true'] mark {
+    background: none;
+    color: inherit;
+    text-decoration: underline 2px;
+    text-underline-offset: 3px;
+  }
+}
+
+@media (pointer: fine) {
+  .picker-provider > .grid > span,
+  .picker-name > span {
+    line-height: var(--leading-chip);
+  }
+}
+
+@utility picker-provider {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--layout-model-gap);
+  min-width: 0;
+  min-height: var(--height-lg);
+  /* The search, the logos, the plus and the slider share one indent. */
+  padding-inline: var(--layout-gutter);
+  text-align: left;
+
+  &:hover {
+    background: var(--color-hover);
+  }
+
+  &[aria-pressed='true'] {
+    background: var(--provider-selected-background, color-mix(in oklab, var(--palette-fg) 14%, var(--color-panel)));
+  }
+}
+
+/* Keep the action on the provider surface and align its top with the last slider. */
+@utility picker-add {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--layout-model-gap);
+  height: calc(var(--layout-slider-height) + 1px);
+  padding-left: var(--layout-gutter);
+  border-top: 1px solid var(--color-dialog-edge);
+  color: var(--palette-fg);
+
+  &:hover {
+    background: var(--color-hover);
+  }
+}
+
+/* The provider and model lists sit beside their own search and effort controls. */
+.picker-body {
+  font-family: var(--model-picker-font, inherit);
+  font-size: var(--model-picker-text, inherit);
+  line-height: var(--model-picker-leading, inherit);
+  font-weight: var(--model-picker-weight, inherit);
+}
+
+.picker-model {
+  font-weight: var(--model-picker-weight, var(--weight-strong));
+}
+
+@layer component-colors {
+  .picker-body {
+    color: var(--model-picker-foreground, revert-layer);
+    background-color: var(--model-picker-background, revert-layer);
+  }
+
+  .picker-model[aria-pressed="true"] {
+    color: var(--model-picker-selected-foreground, revert-layer);
+    background-color: var(--model-picker-selected-background, revert-layer);
+  }
+}

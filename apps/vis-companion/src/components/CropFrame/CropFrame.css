@@ -1,0 +1,30 @@
+@layer base {
+  :root {
+    --crop-scrim: initial;
+  }
+}
+
+/* Separators split the crop toolbar gap. The hit areas follow the icons. */
+@utility crop-tools {
+  --layout-icon-gap: var(--layout-lg);
+  --layout-ratio-gap: var(--layout-xs);
+  gap: var(--layout-icon-gap);
+  padding-inline: var(--layout-sm);
+
+  @container (width >= 360px) {
+    --layout-icon-gap: var(--layout-xl);
+    --layout-ratio-gap: var(--layout-sm);
+    padding-inline: var(--layout-md);
+  }
+
+  @container (width >= 400px) {
+    --layout-icon-gap: var(--layout-xxl);
+    --layout-ratio-gap: var(--layout-lg);
+  }
+
+  & > [role="separator"] {
+    margin-inline: calc(var(--layout-icon-gap) / -2);
+  }
+}
+
+@utility type-crop-options { @apply text-scale-body; }

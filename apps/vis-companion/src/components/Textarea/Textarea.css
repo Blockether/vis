@@ -1,0 +1,21 @@
+@layer base {
+  :root {
+    --textarea-grow-min: initial;
+    --textarea-grow-max: --spacing(40);
+    --textarea-foreground: initial;
+    --textarea-background: initial;
+    --layout-textarea-default: --spacing(20);
+    --layout-textarea-min: var(--textarea-grow-min, var(--layout-field));
+  }
+}
+
+:root [data-slot='textarea'] {
+  border-radius: var(--field-radius, var(--control-radius));
+}
+
+@layer component-colors {
+  [data-slot="textarea"] {
+    color: var(--textarea-foreground, revert-layer);
+    background-color: var(--textarea-background, revert-layer);
+  }
+}

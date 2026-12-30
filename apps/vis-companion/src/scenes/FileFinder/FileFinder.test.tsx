@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { fileFolders } from '@/lib/file-folders';
 import type { FileSuggestion } from '@/lib/wire.generated';
+import { appStyles } from '@/test-styles';
 import { FileFinder } from './FileFinder';
 
 afterEach(cleanup);
@@ -39,9 +40,9 @@ it('gives the file search the same field as the model search, without a focus ba
   await screen.findByText('src');
   expect(screen.getByLabelText('Find files').closest('[data-slot="search-input"]')).toHaveClass('picker-height', 'search-band', 'm-(--layout-search-margin)', 'border-field-edge');
   expect(readFileSync('src/components/SearchInput/SearchInput.tsx', 'utf8')).toMatch(/const searchRow = '.*search-band/);
-  const rule = readFileSync('src/layout.css', 'utf8').split('@utility search-band {')[1]?.split('@utility ')[0];
+  const rule = appStyles.split('@utility search-band {')[1]?.split('@utility ')[0];
   expect(rule).not.toContain('border-block:');
-  const height = readFileSync('src/layout.css', 'utf8').split('@utility picker-height {')[1]?.split('@utility ')[0];
+  const height = appStyles.split('@utility picker-height {')[1]?.split('@utility ')[0];
   expect(height).toContain('height: var(--layout-compact-height)');
   expect(readFileSync('src/tokens.css', 'utf8').split('@variant pointer-fine')[1]).toContain('--height-md: var(--_desktop-md);');
   expect(rule).not.toContain('focus');

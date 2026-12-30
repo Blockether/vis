@@ -3,40 +3,56 @@ import path from 'node:path';
 import { expect, it } from 'vitest';
 import { buttonVariants } from '@/components/Button/button-variants';
 import { iconControlClass, iconSize } from '@/lib/ui/classes';
-import { properties } from './design/properties';
+import { declarations, properties, settings } from './design/properties';
+import { sharedBindings } from './design/theme-bindings';
+import { componentRoles, role } from './design/tokens';
 import { THEMES } from './lib/themes.generated';
+import { appStyles, isOwnSheet, ownSheets } from './test-styles';
 
 const tokens = readFileSync('src/tokens.css', 'utf8');
 const palettes = readFileSync('src/lib/themes.generated.css', 'utf8');
 const names = (css: string) => new Set(properties(css));
+const own = [...ownSheets.values()];
+/** The public defaults of the app: the shared scales and what each component adds. */
+const publicDefaults = [tokens, ...own].flatMap(settings).filter(({ rule }) => rule === ':root');
 const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], { exclude: ['**/*.test.*', '**/*.example.tsx'] })
   .map((file) => ({ file: file.replaceAll('\\', '/'), source: readFileSync(file, 'utf8') }));
 const values = (css: string) =>
   new Map(Array.from(css.matchAll(/(--[\w-]+): --spacing\(([\d.]+)\);/g), ([, name, value]) => [name, Number(value)]));
 const [common, modern] = tokens.split(":root[data-style='modern']");
-const [touch, fine, mouse] = common.split(':root {')[1].split(/@variant (?:pointer-fine|mouse) \{/).map(values);
+const [touch, , mouse] = common.split(':root {')[1].split(/@variant (?:pointer-fine|mouse) \{/).map(values);
 
-it('sets each public variable in tokens.css or a theme, and uses each one', () => {
-  const known = new Set([...names(tokens), ...names(palettes)]);
-  const used = new Set(Array.from(tokens.matchAll(/var\((--[\w-]+)/g), ([, name]) => name));
+it('sets each public variable in one style sheet and uses each one', () => {
+  const homes = [tokens, palettes, ...own].map(names);
+  const known = new Set(homes.flatMap((home) => [...home]));
+  expect([...known].filter((name) => homes.filter((home) => home.has(name)).length > 1)).toEqual([]);
+  const used = new Set<string>();
   const declared = new Set<string>();
   const references = new Map<string, string>();
   const wrong: string[] = [];
   for (const { file, source } of sources) {
-    const registry = file === 'src/tokens.css' || file === 'src/lib/themes.generated.css';
+    const sheet = file === 'src/tokens.css' || file === 'src/lib/themes.generated.css' || isOwnSheet(file);
     for (const [, declaration, setter] of source.matchAll(/(--[\w-]+)['"]?\s*:|setProperty\(\s*['"](--[\w-]+)/g)) {
       const name = declaration ?? setter;
       declared.add(name);
-      if (!registry && known.has(name)) wrong.push(file + ' sets ' + name);
+      if (!sheet && known.has(name)) wrong.push(file + ' sets ' + name);
     }
     for (const [, name] of source.matchAll(/(?:var|[\w]+-)\((--[a-z][\w-]*)\)/g)) references.set(name, file);
-    if (!registry) for (const [name] of source.matchAll(/--[\w-]+/g)) used.add(name);
+    for (const [, name] of source.matchAll(sheet ? /(--[\w-]+)(?![\w-]|\s*:)/g : /(--[\w-]+)/g)) used.add(name);
   }
   for (const [name, file] of references) {
     if (!declared.has(name)) wrong.push(file + ' references an undeclared variable ' + name);
   }
   expect(wrong).toEqual([]);
   expect([...known].filter((name) => !used.has(name))).toEqual([]);
+});
+
+// A user writes `:root { --switch-radius: 6px }` in a file of their own. A rule outside each layer wins.
+it('keeps each public default in the base layer, so a style sheet of a user wins', () => {
+  const known = new Set(publicDefaults.map(({ name }) => name));
+  const loose = [tokens, ...own].flatMap(declarations)
+    .filter(({ name, rule, within }) => known.has(name) && rule.startsWith(':root') && !within.includes('@layer base'));
+  expect(loose).toEqual([]);
 });
 
 it('maps every text step to a public size and a line height usable in layout', () => {
@@ -103,7 +119,9 @@ it('gives links a readable colour in every theme', () => {
 });
 
 it('uses square defaults and keeps the Modern radii independent of spacing', () => {
-  for (const [, name, value] of common.matchAll(/(--[\w-]+-radius): ([^;]+);/g)) {
+  const radii = publicDefaults.filter(({ name }) => name.endsWith('-radius'));
+  expect(radii.length).toBeGreaterThan(10);
+  for (const { name, value } of radii) {
     expect(value, name).toBe(['--control-radius', '--surface-radius', '--composer-radius'].includes(name)
       ? '0px' : 'initial');
   }
@@ -113,13 +131,14 @@ it('uses square defaults and keeps the Modern radii independent of spacing', () 
 
 it('keeps the larger touch defaults and uses pointer-only sizing for list rows', () => {
   // User report: menu rows grew in a narrow window with a mouse. Their size follows the pointer only.
-  expect([...fine.keys()]).toEqual(['--menu-padding']);
+  const pointerOnly = publicDefaults.filter(({ within }) => within.includes('@variant pointer-fine'));
+  expect(pointerOnly.map(({ name }) => name)).toEqual(['--height-sm', '--height-md', '--height-lg', '--menu-padding']);
   expect([...mouse.keys()].sort()).toEqual(['--icon-action', '--icon-chip', '--icon-mark', '--icon-row']);
   expect([...names(tokens)].filter(name => name.includes('height') || name === '--touch-target'))
     .toEqual(['--height-sm', '--height-md', '--height-lg']);
   expect(['sm', 'md'].map(size => touch.get('--_desktop-' + size))).toEqual([6, 7]);
   expect(touch.get('--_mobile')).toBe(8);
-  for (const [name, value] of [...mouse, ...fine]) expect(touch.get(name), name).toBeGreaterThanOrEqual(value);
+  for (const [name, value] of mouse) expect(touch.get(name), name).toBeGreaterThanOrEqual(value);
   // User report: the smaller gap of the desktop put the header arrows too close together.
   expect(touch.get('--action-gap')).toBe(3);
   expect(mouse.has('--action-gap')).toBe(false);
@@ -154,14 +173,14 @@ it('gives the icon controls of every bar one size and one gap', () => {
     expect(buttonVariants({ variant }), variant).toContain('size-(--icon-action)');
   }
   expect(buttonVariants({ variant: 'ghost', size: 'icon' })).toContain('[&_svg]:size-(--icon-action)');
-  const css = readFileSync('src/layout.css', 'utf8');
+  const css = appStyles;
   expect(css).toContain('--layout-icon-gap: var(--action-gap);');
   // User report: the left icons of the preview bar stood further apart than the right ones.
   const ownGap = css.split('@utility ').slice(1).filter((rule) => rule.includes('--layout-icon-gap:')).map((rule) => rule.split(' ')[0]);
   expect(ownGap).toEqual(['crop-tools']);
 });
 
-const componentRoles = new Map([
+const slotRoles = new Map([
   ['search-input', 'search'], ['color-picker', 'swatch-picker'],
   ['color-editor', 'swatch-editor'], ['dictate-button', 'dictate'], ['save-indicator', 'save-status'],
 ]);
@@ -172,8 +191,8 @@ const wrapperMarkers = new Map([
   ['setting-info', 'data-setting-info'], ['sheet', 'data-side'],
 ]);
 
-function checkComponent(name: string, source: string, css: string) {
-  const role = componentRoles.get(name) ?? name;
+function checkComponent(name: string, source: string, css = '') {
+  const role = slotRoles.get(name) ?? name;
   const marker = wrapperMarkers.get(name);
   if (marker ? !source.includes(marker) : !/(?:data-slot=|['"]data-slot['"]:\s*)['"][\w-]+['"]/.test(source)) {
     return 'missing component marker';
@@ -181,36 +200,39 @@ function checkComponent(name: string, source: string, css: string) {
   if (!css.includes('var(--' + role + '-')) return 'missing component variable';
 }
 
-// The controls that every screen shares. Icons only draw.
+// The group of the example says what is a control. Icons only draw.
 const controls = new Set(globSync('src/components/*/*.example.tsx')
   .filter((file) => /^export const group = '(?:Controls|Overlays|Feedback|Text)';$/m.test(readFileSync(file, 'utf8')))
   .map((file) => path.basename(file, '.example.tsx')).filter((name) => name !== 'Icons'));
-/** The kebab-case name of a shared control, from the path of its component. */
+/** The name of a shared control, from the path of its component. */
 function control(file: string) {
   const name = file.match(/^src\/components\/(\w+)\/\1\.tsx$/)?.[1];
-  return name && controls.has(name) ? name.replace(/(?<=[a-z])(?=[A-Z])/g, '-').toLowerCase() : undefined;
+  return name && controls.has(name) ? name : undefined;
 }
 
-it('requires a theme binding even when a new UI file forgets its slot', () => {
-  const css = readFileSync('src/component-colors.css', 'utf8');
-  expect(checkComponent('sample', '<div />', css)).toBe('missing component marker');
-  expect(checkComponent('sample', '<div data-slot="sample" />', css)).toBe('missing component variable');
-  for (const { file, source } of sources) {
+it('checks shared bindings and requires a marker and local variables for other controls', () => {
+  expect(checkComponent('sample', '<div />')).toBe('missing component marker');
+  expect(checkComponent('sample', '<div data-slot="sample" />')).toBe('missing component variable');
+  expect(controls.size).toBeGreaterThan(20);
+  const wrong = sources.flatMap(({ file, source }) => {
     const name = control(file);
-    if (!name) continue;
-    expect(checkComponent(name, source, css), file).toBeUndefined();
-  }
+    if (!name) return [];
+    if (!componentRoles(name).length) return [file + ' has no public variables'];
+    if (sharedBindings.has(name)) return [];
+    const fault = checkComponent(role(name), source, ownSheets.get(file.replace(/tsx$/, 'css')));
+    return fault ? [file + ' ' + fault] : [];
+  });
+  expect(wrong).toEqual([]);
 });
 
 // Every new dimension either inherits a role, responds to width or has an explicit
 // reason to stay fixed. A phone still needs the full touch target of a tablet.
 it('accounts for every component size at both phone widths', () => {
-  const [base, phone, narrow] = common.split(/@media \(width < (?:40|22\.5)rem\) \{/);
-  const sizes = (block: string) => new Map(Array.from(block.matchAll(/--([\w-]+):\s*([^;]+);/g),
-    ([, key, value]) => [key, value]));
-  const defaults = sizes(base.split('@variant pointer-fine')[0]);
-  const regular = sizes(phone);
-  const small = sizes(narrow);
+  const sizes = (within: string | undefined) => new Map(publicDefaults
+    .filter((item) => item.within.find((rule) => rule !== '@layer base') === within).map(({ name, value }) => [name.slice(2), value]));
+  const defaults = sizes(undefined);
+  const regular = sizes('@media (width < 40rem)');
+  const small = sizes('@media (width < 22.5rem)');
   const fixed = new Set([
     'small-action-size',
     'choice-mark-size', 'range-thumb-size', 'range-track-size',
@@ -218,8 +240,7 @@ it('accounts for every component size at both phone widths', () => {
     'focus-width', 'focus-thin-width', 'diff-add-rail-width',
     'selection-edge-width', 'file-bar-edge-width',
   ]);
-  const publicNames = names(tokens);
-  const dimensions = [...defaults].filter(([key, value]) => publicNames.has('--' + key) && value !== 'initial' &&
+  const dimensions = [...defaults].filter(([key, value]) => value !== 'initial' &&
     /(?:-(?:height|size|width)$|^icon-(?:action|row|mark|chip)$|^settings-close-icon$|^touch-target$)/.test(key));
   const shared = dimensions.map(([name]) => name).filter((name) => !regular.has(name));
   expect(shared.sort()).toEqual([...fixed].sort());
@@ -234,13 +255,14 @@ it('accounts for every component size at both phone widths', () => {
 it('gives every named component a public theme control', () => {
   const slots = new Set(sources.filter(({ file }) => file.endsWith('.tsx'))
     .flatMap(({ source }) => Array.from(source.matchAll(/(?:data-slot=|['"]data-slot['"]:\s*)['"]([a-z-]+)['"]/g), ([, slot]) => slot)));
-  const components = readFileSync('src/component-colors.css', 'utf8');
+  // The colours of every slot stand in the layer that a theme can revert.
+  const components = own.flatMap((css) => css.split('\n@layer component-colors {').slice(1).map((part) => part.slice(0, part.indexOf('\n}')))).join('\n');
   const styled = new Set(Array.from(components.matchAll(/data-slot="([a-z-]+)"/g), ([, slot]) => slot));
   expect([...slots].filter((slot) => !styled.has(slot))).toEqual([]);
   expect([...styled].filter((slot) => !slots.has(slot))).toEqual([]);
   const bindings = [...components.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
   for (const slot of slots) {
-    const role = componentRoles.get(slot) ?? slot;
+    const role = slotRoles.get(slot) ?? slot;
     expect(bindings.some(([, selector, body]) =>
       selector.includes('data-slot="' + slot + '"') && body.includes('var(--' + role + '-')), slot).toBe(true);
   }

@@ -1,0 +1,14 @@
+@layer base {
+  :root {
+    --setting-info-icon-action: initial;
+    --setting-info-foreground: initial;
+  }
+
+  [data-setting-info] {
+    --icon-action: var(--setting-info-icon-action, inherit);
+  }
+}
+
+@layer component-colors {
+  [data-setting-info] { color: var(--setting-info-foreground, revert-layer); }
+}

@@ -1,0 +1,18 @@
+@layer base {
+  :root {
+    --code-radius: initial;
+    --code-background: initial;
+    --code-border: initial;
+  }
+}
+
+:root [data-code-block] {
+  border-radius: var(--code-radius, var(--control-radius));
+}
+
+@layer component-colors {
+  [data-code-block] {
+    background-color: var(--code-background, revert-layer);
+    border-color: var(--code-border, revert-layer);
+  }
+}

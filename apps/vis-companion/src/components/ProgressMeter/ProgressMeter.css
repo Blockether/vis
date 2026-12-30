@@ -1,0 +1,13 @@
+/* A monochrome page has one ink, so a fill on a track of that ink read as a full
+   bar: 60% of progress looked like 100%. There the track is a hairline and the fill
+   keeps its whole height. */
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) .meter-track,
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) progress.meter-track::-webkit-progress-bar {
+  background: linear-gradient(var(--palette-fg), var(--palette-fg)) center / 100% 1px no-repeat;
+}
+
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) rect.meter-track {
+  transform: scaleY(0.25);
+  transform-box: fill-box;
+  transform-origin: center;
+}

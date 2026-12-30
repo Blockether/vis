@@ -1,0 +1,22 @@
+@utility draft-row {
+  min-height: var(--layout-field);
+  /* The surrounding comment panel already draws both edges. */
+  .comment-panel > & {
+    min-height: calc(var(--layout-field) - 2 * var(--layout-pixel));
+  }
+}
+
+@media (pointer: coarse) {
+  .diff-draft > textarea {
+    font-size: var(--text-scale-body);
+    line-height: var(--text-scale-body--line-height);
+  }
+}
+
+.comment-panel:has(> .diff-draft:only-child) {
+  padding: 0;
+}
+
+.comment-panel {
+  @apply min-w-0 border border-edge-strong bg-panel-2 px-(--layout-md) py-(--layout-sm);
+}

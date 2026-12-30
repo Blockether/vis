@@ -1,4 +1,3 @@
-import './SettingsLayout.css';
 import { createPortal } from 'react-dom';
 import { SettingsPage } from './settings-page';
 import { Children, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';

@@ -1,0 +1,89 @@
+@layer base {
+  :root {
+    --composer-font: initial;
+    --composer-text: initial;
+    --composer-leading: initial;
+    --composer-weight: initial;
+    --composer-line-padding: initial;
+    --composer-foreground: initial;
+    --layout-composer-line: max(0px, calc((1lh - 1.32em) / 2));
+    --layout-composer-line-padding: var(--composer-line-padding, var(--layout-compact));
+    --layout-composer-min: var(--height-md);
+    --layout-composer-max: calc(4lh + 2 * var(--layout-composer-line-padding));
+  }
+}
+
+@layer components {
+  .type-composer { @apply text-scale-body; }
+
+  .type-composer {
+    font-family: var(--composer-font, inherit);
+    font-weight: var(--composer-weight, inherit);
+    --text-scale-body: var(--composer-text, var(--text-body));
+    --text-scale-body--line-height: var(--composer-leading, var(--leading-body));
+  }
+}
+
+@layer component-colors {
+  [role="textbox"].type-composer { color: var(--composer-foreground, revert-layer); }
+}
+
+/* The end of a line that the message box sets by hand: see `LineFix` in composer-box.ts. */
+[data-joint]::after {
+  content: attr(data-joint);
+  white-space: pre;
+}
+
+/* The same markers in the message box, where an item is no list element. */
+[data-marker],
+[data-task] {
+  position: relative;
+  padding-left: var(--marker-column, var(--layout-marker));
+}
+
+@variant mouse {
+  /* As in a rendered list, only the outer items get the mouse gutter. */
+  [role='textbox'] > :is([data-marker], [data-task]) {
+    margin-left: var(--layout-xs);
+  }
+}
+
+[data-marker]::before {
+  position: absolute;
+  left: 0;
+  top: 0;
+  content: attr(data-marker);
+}
+
+[data-task]::before {
+  position: absolute;
+  left: 0;
+  top: 0.25lh;
+  box-sizing: border-box;
+  width: 1.5ch;
+  height: 1.5ch;
+  border: 1px solid var(--palette-field-edge);
+  opacity: var(--secondary-opacity);
+  content: '';
+}
+
+[data-task='done']::before {
+  display: grid;
+  place-content: center;
+  background: var(--palette-accent);
+  color: var(--color-accent-foreground);
+  opacity: 1;
+  content: '\2713';
+}
+
+@layer base {
+  /* iOS paints its own selection band, the caret colour at 20%, 1px past the font box of each
+     line. It skips a chip that opens a wrapped line, so that chip paints the same band: from 1px
+     below its font box top to 1px below its bottom, the last part as a shadow under the chip. */
+  [data-bare] {
+    --band: color-mix(in srgb, var(--palette-primary) 20%, transparent);
+    --pad: max(0px, calc((1lh - 1.32em) / 2));
+    background: linear-gradient(var(--band), var(--band)) bottom / 100% calc(100% - var(--pad) - 1px) no-repeat;
+    box-shadow: 0 max(0px, calc(1px - var(--pad))) 0 var(--band);
+  }
+}

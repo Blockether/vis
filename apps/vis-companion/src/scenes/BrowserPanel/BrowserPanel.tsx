@@ -1,4 +1,3 @@
-import './browser-print.css';
 import { captureBrowserPage } from '@/lib/browser-capture';
 import { useBrowserPreferences, type BrowserPreferences } from '@/lib/browser-preferences';
 import { BrowserOptions } from '@/components/BrowserOptions/BrowserOptions';

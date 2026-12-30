@@ -4,13 +4,18 @@
 - `apps/vis-companion/src/components/<Name>/<Name>.tsx`: everything that takes its data by props. One folder for each.
   Its tests and private helpers live beside it. Import `@/components/Button/Button`; there are no index files.
   Its `<Name>.example.tsx` puts it in the design system. `npm run lint` and each build stop when one is missing.
+- `<Name>/<Name>.css` holds all style of one component or scene: its public variables with their defaults, its private
+  `--layout-*` names, its slot colours and its rules. List the file in `src/components.css`; never import CSS from a `.tsx`.
+  What two folders use stays shared: `tokens.css` (scales, heights, effects), `layout.css` (edges, rows, touch reach),
+  `typography.css` (type roles), `colors.css` (colour roles), `index.css` (page, scrolling, hosts).
 - `src/scenes/<Name>/`: everything that talks to a gateway, or that draws something that does. A component never imports a scene.
   A hook that reads a gateway for a scene lives in `src/hooks/`.
 - A helper of one component stays in its folder. Shared class roles and hooks of controls live in `src/lib/ui/`.
 - Progress or a failure above the composer: add a line in `PhaseAndQueue` of `SessionFooter.tsx`.
   A running turn folds it into the ring beside the queue. Never a new row component.
 - Use shared corner roles. Keep square defaults outside Modern. No pills.
-- Public style variables: `src/tokens.css` only, named `--<role>`, with a touch and a mouse value.
+- Public style variables: `--<role>` in `@layer base` on `:root`, with a touch and a mouse value. Each has one home:
+  the sheet of its component, or `src/tokens.css` when more than one uses it. A user overrides it with an unlayered `:root` rule.
   Colours: `--palette-<role>` in `src/lib/themes.generated.css`. Gateway branding uses `--vis-color-<role>` on the wire.
   A theme sets nine main colours. Derive all others from them with `var`, `color-mix` or `oklab(from ...)`, never a plain value.
   Icons take a role (`iconSize`), never a size.
@@ -75,14 +80,15 @@ to capture each state. Share one `designTemplate` with `designStyles`, call `mou
 and apply only the proposed changes. `test:design` compares the exported transcript pixel for
 pixel with Companion in both themes at phone and desktop widths.
 
-The gallery and plugin SDK read public properties from `src/tokens.css` and
+The gallery and plugin SDK read public properties from `src/tokens.css`, the component sheets and
 `src/lib/themes.generated.css`. After adding or removing a property, run
 `npm run gen:plugin-theme`. Typecheck verifies the generated names in `plugins/sdk/`.
 
 ## Theme typography
 
 Set public names on `:root` in an unlayered rule or on the root style. Remove an override to restore
-the active theme. `src/tokens.css` holds the defaults in `@layer base`, including Modern.
+the active theme. The defaults stand in `@layer base`: shared ones in `src/tokens.css`, including Modern,
+and those of a component in its own sheet.
 `src/typography.css` maps them to the existing type roles.
 
 - Set `--font-app` and `--font-code` to font stacks. Modern uses the desktop system font.
@@ -93,7 +99,8 @@ the active theme. `src/tokens.css` holds the defaults in `@layer base`, includin
 - Each of transcript, composer, search, picker and model-picker has a font, text, leading and weight
   override. Use `--picker-selected-weight` for the selected value. A picker includes its menu.
   On phones the small transcript labels still use the ui step. Code keeps its own face.
-- Diagrams, visualization frames and image annotations read separate roles in `tokens.css`.
+- Diagrams, visualization frames and image annotations read separate roles in the sheets of
+  `MermaidBlock`, `Visualization` and `AnnotationLayer`.
   Visualization frames take their font when the frame opens.
 
 For example, set the body size for the app and use a larger draft. Keep the transcript at the body size.
@@ -116,7 +123,7 @@ component isolation, reset and layout on phone, tablet and desktop.
 
 Set lengths on `:root` as for typography. Remove them to restore the current theme and density.
 Keep component defaults at `initial` when they inherit a shared value. Resolve fallbacks in
-`src/layout.css`. Components use the private `--layout-*` names for spacing.
+`src/layout.css` or in the sheet of the component. Components use the private `--layout-*` names for spacing.
 
 - `--space-*` sets the shared scale. Use `--edge`, `--row-gap` and `--section-gap`
   for pane insets and gaps. Override one component with names such as `--search-margin`,
@@ -170,7 +177,7 @@ Their line heights stay. Theme and Mode share `--settings-picker-width` (176px,
 The available width of the activity list determines where step details appear.
 
 - Give each new shared UI file a named slot and a public variable for its role.
-  Bind the slot in `component-colors.css`. A wrapper can use its own marker on the
+  Bind the slot in `@layer component-colors` of its own sheet. A wrapper can use its own marker on the
   shared control. Register that marker in `tokens.test.ts`.
 - For a new size, inherit a shared role or give it a width rule. Record an intentional
   fixed size in the size test with its group. `npm run lint` runs the token checks.
@@ -183,7 +190,7 @@ The available width of the activity list determines where step details appear.
 
 ## Shared dimensions and effects
 
-Group values by what should change together. Keep the public defaults in `src/tokens.css`.
+Group values by what should change together. A value of one component stays in its sheet.
 Resolve local and density fallbacks at the control. A matching pixel count alone does not
 make two roles interchangeable.
 
@@ -194,7 +201,7 @@ make two roles interchangeable.
   both dimensions. For a virtual list or a menu, keep the JavaScript measurement and the CSS
   dimension together before exposing a new setting.
 - Set `--float-shadow` once. Menus, popovers, dialogs, windows, tooltips and toasts can
-  override it. Use `data-shadow` for a custom layer that needs only the matching shadow.
+  override it: each sheet binds its own shadow to `--_shadow`. Use `data-shadow` for a custom layer that needs only the matching shadow.
   Focus, selection, the crop mask and the added-line rail have separate roles.
 - Use `--focus-width` and `--focus-thin-width` for keyboard focus. The two-tone
   inset uses twice the focus width for its outer edge. Keep focus indicators separate from structural borders.
@@ -216,9 +223,9 @@ The icon size and the hit target are independent.
 - Set `--icon-action`, `--icon-row`, `--icon-mark`, `--icon-chip` or `--icon-text`
   on the root. The transcript and live status inherit the width scale once.
 - Use `--<component>-icon-<role>` for an exact size. A nested control inherits the surrounding
-  size by default. Keep the role bindings in `tokens.css`. Check the rendered glyph and its button.
-- Every named slot needs a colour control in `component-colors.css`. Use a foreground, background,
-  border or accent that the component paints. Leave the default at `initial` in `tokens.css`.
+  size by default. Bind the roles in the sheet of the component. Check the rendered glyph and its button.
+- Every named slot needs a colour control in the sheet of its component. Use a foreground, background,
+  border or accent that the component paints. Leave the default at `initial`.
   Use `revert-layer` to restore the palette and state. Icon buttons keep their bare faces.
   The host translates palette names at the gateway boundary.
 - Run `npm run test:layout` for component isolation, nested icons, hit targets and reset.

@@ -1,0 +1,16 @@
+@layer base {
+  :root {
+    --copy-button-icon-mark: initial;
+    --copy-button-icon-action: initial;
+    --copy-button-foreground: initial;
+  }
+
+  [data-slot="copy-button"] {
+    --icon-mark: var(--copy-button-icon-mark, inherit);
+    --icon-action: var(--copy-button-icon-action, inherit);
+  }
+}
+
+@layer component-colors {
+  [data-slot="copy-button"] { color: var(--copy-button-foreground, revert-layer); }
+}

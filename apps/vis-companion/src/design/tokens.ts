@@ -1,48 +1,50 @@
-import type { ThemeProperty } from '../../../../plugins/sdk/theme.generated';
+import { sharedBindings } from './theme-bindings';
 import { properties } from './properties';
-import components from '../component-colors.css?raw';
+import palette from '../colors.css?raw';
+import layout from '../layout.css?raw';
 import tokens from '../tokens.css?raw';
 import colors from '../lib/themes.generated.css?raw';
 
-const files = import.meta.glob<string>(['../components/*/*.tsx', '!../components/*/*.{test,example}.tsx'], { eager: true, query: '?raw', import: 'default' });
+const code = import.meta.glob<string>(['../components/*/*.{ts,tsx}', '!../components/*/*.{test,example}.{ts,tsx}'], { eager: true, query: '?raw', import: 'default' });
+const styles = import.meta.glob<string>('../{components,scenes}/*/*.css', { eager: true, query: '?raw', import: 'default' });
 
-export const names = properties(tokens, colors);
-export const source = (name: string) => files[`../components/${name}/${name}.tsx`];
-/** `SearchInput` is `search-input` in slots, variables and links. */
+export const names = properties(tokens, colors, ...Object.values(styles));
+export const source = (name: string) => code[`../components/${name}/${name}.tsx`];
+/** `SearchInput` is `search-input` in links. */
 export const role = (name: string) => name.replace(/(?<=[a-z])(?=[A-Z])/g, '-').toLowerCase();
 
-export function roles(...prefixes: string[]) {
-  return names.filter(name => prefixes.some(prefix => name.startsWith('--' + prefix + '-')));
+export const roles = (prefix: string) => names.filter(name => name.startsWith(`--${prefix}-`));
+
+/** What a private `--layout-*` or `--color-*` name and a shared utility class stand for. */
+const meaning = new Map<string, string>();
+for (const sheet of [layout, palette, ...Object.values(styles)]) {
+  for (const [, name, value] of sheet.matchAll(/(--(?:layout|color)-[\w-]+):\s*([^;]+);/g)) meaning.set(name, (meaning.get(name) ?? '') + value);
+  for (const [, name, body] of sheet.matchAll(/@utility ([\w-]+) \{([\s\S]*?)\n\}/g)) meaning.set(name, body);
 }
+const colour = /^(?:bg|text|border|divide|decoration|ring|outline|fill|stroke|caret|accent|placeholder)-/;
+const entries = Object.entries({ ...code, ...styles });
+const files = (component: string) => entries
+  .filter(([file]) => file.startsWith(`../components/${component}/`)).map(([, text]) => text);
 
-// Some component families share roles across slots.
-const bindings = [...components.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
-const shared: { [name: string]: string[] } = {
-  SearchInput: ['search', 'settings-search'], IconText: ['inline'], DictateButton: ['dictate'],
-  DropdownMenu: ['menu'], FloatingWindow: ['window'], RangeSlider: ['range'],
-  LevelSlider: ['slider'], FormLabel: ['label'], RadioGroup: ['radio'],
-  Checkbox: ['choice'], Button: ['control', 'icon-button'], Input: ['field'], Textarea: ['field'],
-  Toggle: ['choice', 'control'], ToggleGroup: ['choice'], Switch: ['choice'], Select: ['choice'],
-};
-
-// Shared heights resolved through layout.css and variant classes outside the example source.
-const md = ['--height-md'] as const;
-const lg = ['--height-lg'] as const;
-const heights: { [name: string]: readonly ThemeProperty[] } = {
-  Button: ['--height-sm', '--height-md'], CopyButton: md, Toggle: md,
-  Checkbox: md, Collapsible: ['--height-sm', '--height-md'], RangeSlider: md, LevelSlider: md,
-  Input: md, SearchInput: md, Select: ['--height-sm', '--height-md'],
-  ToggleGroup: md, DropdownMenu: ['--height-sm', '--height-md'],
-  Dialog: lg, Sheet: lg, Tabs: lg, Item: ['--height-md', '--height-lg'], FloatingWindow: lg,
-  Alert: lg, RadioGroup: lg,
-};
-
+/** The public variables that paint and size a component. Only follow child styles when the view delegates its appearance. */
 export function componentRoles(component: string) {
-  const code = source(component);
-  const slots = [...code.matchAll(/(?:data-slot=|['"]data-slot['"]:\s*)['"]([\w-]+)['"]/g)].map(match => match[1]);
-  const prefixes = [role(component), ...slots, ...(shared[component] ?? [])];
-  const styles = bindings.filter(([, selector]) => slots.some(slot => selector.includes('data-slot="' + slot + '"')))
-    .map(([, , body]) => body).join('\n');
-  const direct = (code + '\n' + styles).match(/--[\w-]+/g) ?? [];
-  return [...new Set([...roles(...prefixes), ...(heights[component] ?? []), ...direct.filter(name => names.includes(name))])].sort();
+  const open = files(component);
+  const binding = sharedBindings.get(component);
+  if (binding?.kind === 'inherited') open.push(binding.variables.join(' '));
+  if (binding?.kind === 'child' && source(component).includes('@/components/' + binding.component + '/')) {
+    open.push(...files(binding.component));
+  }
+  if (!binding && !styles[`../components/${component}/${component}.css`]) {
+    for (const [, child] of source(component).matchAll(/from '@\/components\/(\w+)\//g)) open.push(styles[`../components/${child}/${child}.css`] ?? '');
+  }
+  const found = new Set<string>();
+  for (let text = open.pop(); text !== undefined; text = open.pop()) {
+    for (const [word] of text.matchAll(/(?:--)?[a-z][\w-]*/g)) {
+      if (found.has(word)) continue;
+      found.add(word);
+      open.push(meaning.get(word) ?? meaning.get(word.replace(colour, '--color-')) ?? '');
+    }
+  }
+  // Almost everything uses a step of the spacing scale. Foundations shows it once.
+  return names.filter(name => found.has(name) && !name.startsWith('--space-')).sort();
 }

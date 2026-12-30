@@ -31,8 +31,6 @@
     --layout-math-margin: 1.6em;
     --layout-math-padding: 0.25em;
     --layout-inspector: 26rem;
-    --layout-composer-line: max(0px, calc((1lh - 1.32em) / 2));
-    --layout-visualization: var(--visualization-inset);
     --layout-live-inset: max(var(--layout-edge), env(safe-area-inset-left), env(safe-area-inset-right));
     --layout-fixed-3: 3px;
     --layout-fixed-5: 5px;
@@ -44,10 +42,6 @@
     --layout-fixed-27: 27px;
     --layout-fixed-33: 33px;
     --layout-fixed-35: 35px;
-    --layout-trace-start: 15.65px;
-    --layout-trace-end: 15.66px;
-    --layout-trace-cell: 7.83px;
-    --layout-toolbar: 6.93px;
     --layout-safe-left: env(safe-area-inset-left);
     --layout-safe-left-plus-sm: calc(env(safe-area-inset-left) + var(--layout-sm));
     --layout-safe-left-md: max(var(--layout-md), env(safe-area-inset-left));
@@ -76,31 +70,12 @@
       --layout-stacked-min: 0px;
     }
     --layout-menu-row: max(var(--layout-stacked-min), var(--height-sm));
-    --layout-menu-gap: var(--menu-gap, var(--layout-compact));
-    --layout-menu-inset: var(--menu-inset, var(--layout-gutter));
-    --layout-menu-back-inset: calc(var(--layout-menu-inset) - var(--layout-menu-gap));
-    --layout-menu-padding: var(--menu-padding);
 
     --layout-field: --spacing(8);
-    --layout-field-inset: var(--field-inset, var(--layout-gutter));
-    --layout-field-nested: calc(var(--layout-field-inset) + var(--layout-indent));
-    --layout-field-block: var(--field-padding, var(--layout-compact));
     --layout-footer-height: var(--height-md);
     --layout-icon-gap: var(--action-gap);
     --layout-header: var(--height-lg);
-
-    --layout-inline-inset: var(--button-inset, var(--layout-sm));
-    --layout-button-inset: var(--button-inset, var(--layout-control));
-    --layout-button-wide-inset: var(--button-inset, var(--layout-md));
-    --layout-button-padding: var(--button-padding, var(--layout-hairline));
     --layout-inline-height: var(--height-sm);
-    --layout-search-margin: var(--search-margin, var(--layout-sm));
-    --layout-picker-inset: var(--picker-inset, var(--layout-sm));
-    --layout-segment-inset: var(--picker-inset, var(--layout-control));
-    --layout-picker-gap: var(--picker-gap, var(--layout-compact));
-    --layout-model-inset: var(--model-picker-inset, var(--layout-gutter));
-    --layout-model-gap: var(--model-picker-gap, var(--layout-md));
-    --layout-model-height: var(--height-lg);
     --layout-small-action: var(--small-action-size);
     --layout-slider-height: var(--height-md);
 
@@ -113,36 +88,12 @@
     }
     --layout-control-height: max(var(--layout-control-min), var(--height-md));
     --layout-choice-height: max(var(--layout-stacked-min), var(--height-md));
-    --layout-calendar-day: var(--height-lg);
     --layout-dialog-height: 38rem;
-    --layout-queue-editor: --spacing(40);
-    --layout-queue-paste: --spacing(60);
     --layout-compact-height: var(--layout-control-height);
     --layout-input-reach: max(0px, calc((var(--layout-touch-target) - var(--layout-control-height)) / 2));
-    --layout-input-gap: max(var(--layout-sm), calc(2 * var(--layout-input-reach)));
-    --layout-settings-picker-width: var(--settings-picker-width, --spacing(44));
-    --layout-inline-reach: max(0px, calc((var(--layout-touch-target) - var(--layout-inline-height)) / 2));
     --layout-control-width: max(var(--layout-compact-min), var(--control-min-width, --spacing(7)));
     --layout-action-row: var(--height-md);
     --layout-menu-action: max(var(--layout-stacked-min), var(--height-md));
-    --layout-item: var(--height-lg);
-    --layout-item-small: var(--height-md);
-    --layout-option: max(var(--layout-stacked-min), var(--height-sm));
-    --layout-confirm: var(--height-lg);
-    --layout-window-bar: var(--height-lg);
-    --layout-alert: var(--height-lg);
-    --layout-disclosure: var(--height-sm);
-    --layout-textarea-default: --spacing(20);
-    --layout-textarea-min: var(--textarea-grow-min, var(--layout-field));
-    --layout-range-offset: calc((var(--range-thumb-size) - var(--range-track-size)) / 2);
-    --layout-switch-height: --spacing(5);
-    --layout-switch-inset: var(--switch-inset);
-
-    --layout-composer-padding: var(--composer-padding, var(--layout-sm));
-    --layout-composer-gap: var(--composer-gap, var(--layout-compact));
-    --layout-composer-line-padding: var(--composer-line-padding, var(--layout-compact));
-    --layout-composer-min: var(--height-md);
-    --layout-composer-max: calc(4lh + 2 * var(--layout-composer-line-padding));
 
     /* A row in a list, a dialog or a menu starts on the same line as a pane header. */
     --layout-gutter: var(--layout-edge);
@@ -151,10 +102,8 @@
     --layout-gap: var(--row-gap, var(--layout-sm));
     --layout-icon: max(var(--layout-lg), var(--icon-row));
     --layout-row: var(--height-lg);
-    --layout-navigation-row: var(--height-lg);
     --layout-project-row: var(--height-lg);
     --layout-session-row: var(--height-lg);
-    --layout-queue-row: var(--height-lg);
 
     --layout-indent: calc(var(--layout-icon) + var(--layout-gap));
     /* Keep room for names in deep trees, even in a narrow sidebar. */
@@ -163,49 +112,17 @@
 
     @variant sm {
       --layout-section: var(--section-gap, var(--layout-lg));
-      --layout-composer-gap: var(--composer-gap, var(--layout-gap));
     }
   }
 }
 
 :root {
-  --layout-conversation-height: var(--height-md);
   --layout-transcript-row: var(--height-sm);
-}
-
-@utility transcript-row-height {
-  min-height: max(1lh, var(--layout-transcript-row));
-}
-
-/* Align both the rail and the leading icon with the first operation. */
-[data-activity-axis] {
-  --layout-activity-row: var(--layout-transcript-row);
-  --layout-activity-centre: calc(var(--layout-hairline) + var(--layout-activity-row) / 2);
-}
-[data-activity-chronology]::before {
-  inset-block: var(--layout-activity-centre);
-  left: calc((var(--icon-row) - var(--layout-pixel)) / 2);
-}
-@utility activity-verb {
-  min-width: var(--activity-verb-width, 8ch);
-}
-@utility activity-icon {
-  top: calc(var(--layout-activity-centre) - var(--icon-row) / 2);
-}
-
-/* Move the transcript and its full-width bands together. */
-.transcript-column {
-  --layout-edge: var(--transcript-inset, var(--edge, var(--layout-md)));
-  --layout-gutter: var(--layout-edge);
 }
 
 /* These calculations depend on the local rail or the device safe area. */
 @utility pl-layout-rail-wide { padding-left: calc(var(--layout-indent) - var(--row-rail, 0px)); }
-@utility pl-layout-rail-regular { padding-left: calc(var(--layout-md) - var(--row-rail, 0px)); }
-@utility pl-layout-rail-leading { padding-left: var(--rail-leading, var(--layout-gutter)); }
 @utility pb-layout-bottom { padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom)); }
-@utility pb-layout-bottom-extra { padding-bottom: calc(var(--safe-bottom, env(safe-area-inset-bottom)) + var(--layout-sm)); }
-@utility pb-layout-bottom-minimum { padding-bottom: max(var(--layout-sm), var(--safe-bottom, env(safe-area-inset-bottom))); }
 
 /* THE EDGE: the one distance from the side of a pane to its icons, its text and its boxes.
    What stands in a box is one gutter further in; the box's border counts as part of it. */
@@ -229,35 +146,6 @@
   padding-left: var(--bleed-start, 0px);
   padding-right: var(--bleed-end, 0px);
 }
-/* Outside a column the band keeps the inset of a box. */
-@utility bleed-band {
-  margin-left: calc(-1 * var(--bleed-start, 0px));
-  margin-right: calc(-1 * var(--bleed-end, 0px));
-  padding-left: var(--bleed-start, var(--layout-gutter));
-  padding-right: var(--bleed-end, var(--layout-gutter));
-}
-/* Upright dots fill the middle 4 of 24 units of their icon. Their ink ends on the text line. */
-@utility dots-flush-end { margin-right: calc(var(--icon-mark) * -10 / 24); }
-/* On a phone a band of the footer reaches both edges, and its text keeps the line of the transcript. */
-@utility composer-insets {
-  --layout-inner-inset: var(--composer-inset);
-  --layout-footer-height: var(--height-md);
-  --layout-composer-action-height: var(--height-md);
-  --layout-composer-model-inset: var(--composer-model-inset, var(--layout-md));
-  @variant max-sm {
-    --layout-composer-model-inset: var(--composer-model-inset, var(--layout-compact));
-  }
-  @container session (width < 40rem) {
-    --layout-composer-model-inset: var(--composer-model-inset, var(--layout-compact));
-  }
-}
-
-@utility composer-actions {
-  min-height: var(--layout-composer-action-height);
-  & .icon-control, & [data-composer-controls] {
-    min-height: var(--layout-composer-action-height);
-  }
-}
 
 /* Keep the active strip centred on a compact control. */
 @utility vertical-target {
@@ -279,16 +167,6 @@
   }
 }
 
-/* The thumb travels its own width, leaving one inset on each side. */
-@utility switch-track {
-  --layout-switch-thumb: max(0px, calc(var(--layout-switch-height) - 2 * var(--layout-switch-inset)));
-  height: var(--layout-switch-height);
-  width: calc(var(--layout-switch-height) + var(--layout-switch-thumb));
-}
-@utility switch-small {
-  --layout-switch-height: --spacing(4);
-}
-
 /* The frame supplies the top border. Keep the fold divider inside the row. */
 @utility footer-row-height {
   box-sizing: border-box;
@@ -298,14 +176,6 @@
 @utility pane-header-height {
   /* Pane headers use content-box to add the device safe area above the row. */
   min-height: calc(var(--layout-header) - var(--layout-pixel));
-}
-
-@utility draft-row {
-  min-height: var(--layout-field);
-  /* The surrounding comment panel already draws both edges. */
-  .comment-panel > & {
-    min-height: calc(var(--layout-field) - 2 * var(--layout-pixel));
-  }
 }
 
 @utility rail-header-layout {
@@ -325,98 +195,6 @@
   padding-inline: var(--layout-rail-inset, var(--layout-gutter));
 }
 
-/* Use the space left after the keyboard, search and anchor have taken their share. */
-@utility picker-body {
-  container-type: size;
-  display: flex;
-  flex: 1;
-  min-height: 0;
-}
-
-/* The search spans the panel, so its glass stands over the logos. The line below it is its only
-   edge and shows the focus. */
-@utility picker-search {
-  &.search-band[data-slot] {
-    --layout-rail-inset: var(--layout-gutter);
-    --layout-rail-gap: var(--layout-model-gap);
-    height: calc(var(--layout-compact-height) + var(--layout-pixel));
-    margin: 0;
-    border-width: 0 0 1px;
-
-    &:not(:focus-within) {
-      border-color: var(--search-border, var(--color-dialog-edge));
-    }
-  }
-}
-
-@utility picker-column {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  /* A phone shows only the logos: the column is a logo, its indents and the line. */
-  width: calc(2 * var(--layout-gutter) + var(--icon-row) + var(--layout-pixel));
-  background: color-mix(in oklab, var(--palette-fg) 2.5%, var(--color-panel));
-
-  /* Wide enough for "Anthropic (Subscription)". */
-  @variant sm {
-    width: --spacing(56);
-  }
-}
-
-@utility picker-providers {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-@utility picker-results {
-  container-type: inline-size;
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-@utility picker-list {
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-
-  /* In landscape, let the sliders scroll with the models. */
-  @container (height < 12rem) {
-    flex: none;
-    overflow: visible;
-  }
-}
-
-@utility picker-name {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--layout-model-gap);
-  min-width: 0;
-  flex: 1;
-
-  @container (width < 24rem) {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0;
-  }
-}
-
-/* Compact fields share a baseline and keep the full touch target. */
-@utility input-height {
-  height: var(--layout-control-height);
-  /* Leave the whole line visible, including the larger iOS field font. */
-  padding-block: clamp(0px, calc((var(--layout-control-height) - 1lh) / 2 - var(--layout-pixel)), var(--layout-field-block));
-}
-
 @utility picker-height {
   &[data-slot], &[role="tab"] {
     height: var(--layout-compact-height);
@@ -424,112 +202,6 @@
 
   &[data-slot="select-trigger"], &[data-slot="toggle-group"] {
     height: var(--layout-control-height);
-  }
-}
-
-@utility search-band {
-  --layout-icon: var(--icon-row);
-  --layout-rail-inset: var(--search-inset, var(--layout-gutter));
-  --layout-rail-gap: var(--search-gap, var(--layout-icon-gap));
-
-  background: var(--color-input);
-
-  & .rail-icon {
-    color: var(--palette-fg);
-  }
-
-  & input {
-    caret-color: var(--palette-fg);
-  }
-}
-
-/* A context menu can outlive its trigger. Correct a stale position after rotation
-   by the actual painted overflow. Keep the 12px margin from menuPosition. */
-@utility popover-frame {
-  --shift-left: min(0px, 100vw - var(--menu-left) - 100% - 12px);
-  --shift-up: min(0px, 100dvh - var(--menu-keyboard, 0px) - var(--menu-top, 0px) - 100% - 12px);
-  --shift-down: max(0px, var(--menu-bottom, 0px) + 100% + 12px - 100dvh);
-  transform: translate(var(--shift-left), calc(var(--shift-up) + var(--shift-down)));
-}
-
-@utility picker-model {
-  @container (width < 20rem) {
-    gap: var(--layout-gap);
-
-    & [role='img'] {
-      gap: var(--layout-hairline);
-    }
-  }
-
-  &:hover {
-    background: var(--color-hover);
-  }
-
-  &[aria-pressed='true'],
-  &[aria-pressed='true']:hover {
-    background: var(--color-primary);
-    color: var(--color-primary-foreground);
-  }
-
-  &[aria-pressed='true'] .text-muted {
-    color: inherit;
-  }
-
-  /* A logo in its own colour fades on the yellow: ink, like the name. */
-  &[aria-pressed='true'] img {
-    filter: brightness(0);
-  }
-
-  /* The mark of a search match is yellow too, so on this row a line shows it. */
-  &[aria-pressed='true'] mark {
-    background: none;
-    color: inherit;
-    text-decoration: underline 2px;
-    text-underline-offset: 3px;
-  }
-}
-
-@media (pointer: fine) {
-  .picker-provider > .grid > span,
-  .picker-name > span {
-    line-height: var(--leading-chip);
-  }
-}
-
-@utility picker-provider {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: var(--layout-model-gap);
-  min-width: 0;
-  min-height: var(--height-lg);
-  /* The search, the logos, the plus and the slider share one indent. */
-  padding-inline: var(--layout-gutter);
-  text-align: left;
-
-  &:hover {
-    background: var(--color-hover);
-  }
-
-  &[aria-pressed='true'] {
-    background: var(--provider-selected-background, color-mix(in oklab, var(--palette-fg) 14%, var(--color-panel)));
-  }
-}
-
-/* Keep the action on the provider surface and align its top with the last slider. */
-@utility picker-add {
-  position: relative;
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: var(--layout-model-gap);
-  height: calc(var(--layout-slider-height) + 1px);
-  padding-left: var(--layout-gutter);
-  border-top: 1px solid var(--color-dialog-edge);
-  color: var(--palette-fg);
-
-  &:hover {
-    background: var(--color-hover);
   }
 }
 
@@ -550,296 +222,20 @@
   }
 }
 
-/* The count belongs to its icon. Only the space between actions extends the hit area. */
-@utility selection-actions {
-  @apply flex items-center icon-row;
-}
-
-@utility counted-icon {
-  @apply flex items-center icon-row;
-  column-gap: var(--layout-xs);
-}
-
 /* A chevron or a cross leaves 6 of 24 units of its icon empty on each side, other glyphs
    about 2. It gives back the difference, so the gaps of a bar look equal. */
 @utility narrow-glyph { margin-inline: calc(var(--icon-action) * -4 / 24); }
 
-/* Separators split the crop toolbar gap. The hit areas follow the icons. */
-@utility crop-tools {
-  --layout-icon-gap: var(--layout-lg);
-  --layout-ratio-gap: var(--layout-xs);
-  gap: var(--layout-icon-gap);
-  padding-inline: var(--layout-sm);
-
-  @container (width >= 360px) {
-    --layout-icon-gap: var(--layout-xl);
-    --layout-ratio-gap: var(--layout-sm);
-    padding-inline: var(--layout-md);
-  }
-
-  @container (width >= 400px) {
-    --layout-icon-gap: var(--layout-xxl);
-    --layout-ratio-gap: var(--layout-lg);
-  }
-
-  & > [role="separator"] {
-    margin-inline: calc(var(--layout-icon-gap) / -2);
-  }
-}
-
-@utility search-actions {
-  @apply flex shrink-0 items-center icon-row;
-}
-
-@utility project-list {
-  --layout-row: var(--height-lg);
-}
-
 @utility project-row-height {
   min-height: var(--layout-project-row);
-}
-
-/* Keep the gap inside the measured body so it closes with the fields. */
-@utility settings-expanded {
-  &:not(:empty) {
-    padding-top: var(--layout-sm);
-  }
-}
-
-@utility settings-view {
-  --layout-application-row: var(--layout-control-height);
-
-  & [data-slot="select-trigger"] {
-    --layout-settings-picker-gap: var(--picker-gap, var(--layout-gap));
-  }
-
-  & nav {
-    --layout-gap: var(--layout-icon-gap);
-    --layout-field: var(--layout-project-row);
-  }
-}
-
-/* Search and fields share MD, including within split settings. */
-@utility settings-split {
-  --layout-compact-height: var(--layout-control-height);
-}
-
-@utility queue-action {
-  --layout-inline-height: var(--height-sm);
-}
-
-@utility settings-content {
-  --layout-diagnostics-row: var(--layout-application-row);
-  --layout-row: var(--layout-project-row);
-  --layout-section: var(--settings-gap, var(--layout-sm));
 }
 
 @utility session-row-height {
   min-height: var(--layout-session-row);
 }
 
-/* Keep these roles above rounded-none utilities. Only Modern opts in by default.
-   Full screens, icon actions and the middle of a segmented control stay flat. */
-:root [data-shaped] {
-  border-radius: var(--button-radius, var(--control-radius));
-}
-:root :is([data-slot='input'], [data-slot='commit-input'], [data-slot='textarea']) {
-  border-radius: var(--field-radius, var(--control-radius));
-}
-:root .search-band {
-  border-radius: var(--search-radius, var(--control-radius));
-}
-:root .search-band.picker-search {
-  border-radius: 0;
-}
-:root :is([data-slot='toggle-group'].picker-height, [data-slot='select-trigger'], [data-date-picker]) {
-  border-radius: var(--picker-radius, var(--control-radius));
-}
-:root [data-slot='toggle'] {
-  border-radius: var(--toggle-radius, var(--control-radius));
-}
-:root :is([data-slot='switch'], [data-slot='switch-thumb']) {
-  border-radius: var(--switch-radius, var(--control-radius));
-}
-:root [data-slot='kbd'] {
-  border-radius: var(--kbd-radius, var(--control-radius));
-}
-:root [data-slot='tooltip-content'] {
-  border-radius: var(--tooltip-radius, var(--control-radius));
-}
-:root [data-code-block] {
-  border-radius: var(--code-radius, var(--control-radius));
-}
-
-:root [data-transcript-preview] {
-  border-radius: var(--preview-radius, var(--surface-radius));
-}
-:root [data-table-frame] {
-  border-radius: var(--table-radius, var(--surface-radius));
-}
-:root [data-slot='floating-window'][data-mode='float'] {
-  overflow: clip;
-  border-radius: var(--window-radius, var(--surface-radius));
-}
-:root [data-slot='dialog']:not([data-screen]) [data-slot='dialog-content'],
-:root [data-shadow='dialog'] {
-  border-radius: var(--dialog-radius, var(--surface-radius));
-}
-:root :is([data-slot='dropdown-menu-content'], [data-slot='select-content']) {
-  border-radius: var(--menu-radius, var(--surface-radius));
-}
-:root [data-slot='popover-content'], :root [data-shadow='popover'] {
-  border-radius: var(--popover-radius, var(--surface-radius));
-}
-:root [data-slot='alert'] {
-  border-radius: var(--alert-radius, var(--surface-radius));
-}
-:root [data-slot='toast'] {
-  border-radius: var(--toast-radius, var(--surface-radius));
-}
-
-[data-composer-card] {
-  border-radius: var(--composer-radius);
-}
-
-[data-slot='toggle-group'] {
-  --layout-segment-radius: var(--toggle-radius, var(--control-radius));
-}
-[data-slot='toggle-group'].picker-height {
-  --layout-segment-radius: var(--picker-radius, var(--control-radius));
-}
-[data-slot='toggle-group-item']:first-child {
-  border-start-start-radius: var(--layout-segment-radius);
-  border-end-start-radius: var(--layout-segment-radius);
-}
-[data-slot='toggle-group-item']:last-child {
-  border-start-end-radius: var(--layout-segment-radius);
-  border-end-end-radius: var(--layout-segment-radius);
-}
-
 @media (pointer: coarse) {
   .picker-height {
     --layout-hit-height: var(--layout-touch-target);
-  }
-}
-
-/* Compact faces have the same touch reach as a full row. The visible frame and
-   the hit area share a centre. A border sits outside the positioning box. */
-@media (pointer: coarse) {
-  .search-band input {
-    height: max(100%, var(--layout-touch-target));
-  }
-}
-@media (width < 40rem), (pointer: coarse) {
-  button.search-band {
-    position: relative;
-    --layout-hit-height: var(--layout-touch-target);
-  }
-  .picker-height[data-slot='toggle-group'] {
-    overflow: visible;
-  }
-  .picker-height [data-slot='toggle-group-item'] {
-    position: relative;
-  }
-  button.search-band::after,
-  .picker-height[data-slot='select-trigger']::after,
-  .picker-height [data-slot='toggle-group-item']::after {
-    content: '';
-    position: absolute;
-    inset-inline: 0;
-    inset-block: min(0px, calc((100% - var(--layout-hit-height, var(--layout-stacked-min))) / 2));
-  }
-}
-
-/* The tab strip is the panel header. Its divider is painted inside the bar. */
-.sidebar-header, .file-tab-bar {
-  --layout-compact-height: var(--layout-header);
-  min-height: var(--layout-header);
-}
-
-/* Draw the smaller mark inside the full action box so tab spacing and hit areas stay fixed. */
-:is(.sidebar-header, .file-tab-bar) [role='tab'] + * svg.lucide-x {
-  padding: max(0px, calc((var(--icon-action) - var(--icon-mark)) / 2));
-}
-
-/* Compact labels depend on the space left by the split and menu controls. */
-.sidebar-header [role='tablist'] {
-  container-type: inline-size;
-  overflow-y: hidden;
-}
-
-.session-sidebar .pane-header {
-  min-height: var(--layout-session-row);
-  padding-inline: var(--layout-gutter);
-}
-.session-sidebar [data-diff-band] {
-  --diff-control-height: calc(var(--layout-session-row) - var(--layout-pixel));
-}
-
-@media (width < 40rem), (pointer: coarse) {
-  /* Reserve the rest of the header's target before the first field. Grow
-     downwards from the safe area, never into the notch or the first row. */
-  [data-session-header], [data-slot='dialog-header'], .sidebar-header, .file-tab-bar {
-    --layout-header-reach: max(0px, calc(var(--layout-touch-target) - var(--layout-header)));
-    position: relative;
-    z-index: 1;
-    overflow: visible;
-    margin-block-end: var(--layout-header-reach);
-  }
-  /* A mouse needs no reserved space below tabs, also in a narrow window. */
-  @variant pointer-fine {
-    .sidebar-header, .file-tab-bar {
-      --layout-header-reach: 0px;
-    }
-  }
-  /* The reserved space is already the gap above a search. Add only the reach of its buttons. */
-  @variant pointer-coarse {
-    .sidebar-header + * > .search-band {
-      margin-top: var(--layout-input-reach);
-    }
-  }
-  [data-session-header] [data-slot='button'].icon-control::after,
-  :is(.sidebar-header, .file-tab-bar) .icon-control::after,
-  [data-session-title] h1 button::after,
-  [data-slot='dialog-header'] [data-slot='button'].icon-control::after {
-    top: calc(50% + (var(--layout-header-reach) + var(--layout-pixel)) / 2);
-  }
-  [data-session-title] h1 button::after {
-    content: '';
-    position: absolute;
-    inset-inline: 0;
-    height: var(--layout-touch-target);
-    translate: 0 -50%;
-  }
-  /* Split the gap evenly between neighbouring buttons. */
-  [data-session-header] .icon-control::after {
-    width: calc(100% + var(--layout-icon-gap));
-  }
-  /* The horizontally scrollable tab list clips targets outside its box. */
-  :is(.sidebar-header, .file-tab-bar) [role='tablist'] {
-    padding-bottom: var(--layout-header-reach);
-    margin-bottom: calc(-1 * var(--layout-header-reach));
-  }
-  /* Compact sidebar tabs can have only an icon and a close button. */
-  .sidebar-header [role='tab'] + button::after {
-    width: 100%;
-  }
-  :is(.sidebar-header, .file-tab-bar) [role='tab'] {
-    position: relative;
-  }
-  :is(.sidebar-header, .file-tab-bar) [role='tab']::after {
-    content: '';
-    position: absolute;
-    inset: 0 0 calc(-1 * var(--layout-header-reach));
-  }
-  :is(.sidebar-header, .file-tab-bar) [role='tab'] + button::after {
-    bottom: calc(-1 * var(--layout-header-reach));
-  }
-  [data-slot='dialog-header'] [data-slot='close-button']::after {
-    content: '';
-    position: absolute;
-    inset-inline: 0;
-    inset-block-start: 0;
-    height: max(100%, var(--layout-touch-target));
   }
 }

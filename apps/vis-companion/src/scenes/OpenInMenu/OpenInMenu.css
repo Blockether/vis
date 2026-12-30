@@ -1,0 +1,5 @@
+@layer base {
+  :root {
+    --badge-opacity: 0.75;
+  }
+}

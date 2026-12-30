@@ -1,20 +1,20 @@
 import { globSync, readFileSync } from 'node:fs';
 import type { ESTree } from 'vite';
 import { expect, it } from 'vitest';
+import { appStyles, isOwnSheet } from './test-styles';
 import { parseModule, walk } from '../scripts/syntax.ts';
 
 const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], {
   exclude: ['**/*.test.*'],
 }).map((file) => ({ file, source: readFileSync(file, 'utf8') }));
 
-it('defines shared layout values in layout.css', () => {
+it('defines layout values in layout.css or in the sheet of their component', () => {
   expect(readFileSync('src/index.css', 'utf8')).toContain("@import './layout.css'");
-  const css = readFileSync('src/layout.css', 'utf8');
-  const defined = new Set(Array.from(css.matchAll(/(--layout-[\w-]+):/g), ([, name]) => name));
+  const defined = new Set(Array.from(appStyles.matchAll(/(--layout-[\w-]+):/g), ([, name]) => name));
   const missing = new Set<string>();
   const overrides: string[] = [];
   for (const { file, source } of sources) {
-    if (file !== 'src/layout.css' && /--layout-[\w-]+['"]?\s*:|setProperty\(\s*['"]--layout-/.test(source)) {
+    if (file !== 'src/layout.css' && !isOwnSheet(file) && /--layout-[\w-]+['"]?\s*:|setProperty\(\s*['"]--layout-/.test(source)) {
       overrides.push(file);
     }
     for (const [name] of source.matchAll(/--layout-[\w-]+/g)) {
@@ -45,7 +45,7 @@ it('uses the layout catalog for spacing across Companion', () => {
   for (const { file, source } of sources) {
     if (file === 'src/layout.css') continue;
     source.split('\n').forEach((line, index) => {
-      if (/^\s*(?:\/\/|\/\*|\*)/.test(line)) return;
+      if (/^\s*(?:\/\/|\/\*|\*)/.test(line) || isOwnSheet(file) && /^\s*--layout-/.test(line)) return;
       // Boot recovery must still render when the stylesheet fails to load.
       const code = file === 'index.html' ? line.replace(/var\(--layout-[\w-]+, \d+px\)/g, '') : line;
       const match = code.match(spacing) ?? code.match(literal) ?? code.match(fixed) ?? code.match(length) ?? code.match(localVariable);
@@ -72,7 +72,7 @@ it('reserves the same height before and after a session row enters the viewport'
   expect(list).toContain('[contain-intrinsic-height:auto_var(--layout-session-row)]');
 });
 
-it('keeps all component corners in the shared layout', () => {
+it('gives every corner a radius role of its component', () => {
   for (const sample of ['"rounded"', 'sm:hover:rounded-full', 'rounded-t-[8px]', 'rounded-[3px]',
     'border-radius: 50%', 'borderStartEndRadius: 4', "node.style.borderRadius = '6px'", '<rect rx={3} />']) {
     expect(cornerStyle(sample), sample).toBeTruthy();
@@ -83,8 +83,8 @@ it('keeps all component corners in the shared layout', () => {
   const local: string[] = [];
   for (const { file, source } of sources) {
     const code = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ''));
-    // Only the shared layout can use a corner role. Never allow a literal radius.
-    const classic = file === 'src/layout.css'
+    // Only a style sheet can use a corner role. Never allow a literal radius.
+    const classic = isOwnSheet(file)
       ? code.replace(/^ {2}border-radius: var\(--[a-z]+-radius(?:, var\(--(?:control|surface)-radius\))?\);$/gm, '')
         .replace(/^ {2}border-(?:start|end)-(?:start|end)-radius: var\(--layout-segment-radius\);$/gm, '')
       : code;
@@ -112,7 +112,7 @@ it('uses shared spacing inside expanded settings', () => {
     }
   }
   expect(missing).toEqual([]);
-  expect(readFileSync('src/layout.css', 'utf8')).toContain('@utility settings-expanded');
+  expect(appStyles).toContain('@utility settings-expanded');
 });
 
 const lineOf = (source: string, node: ESTree.Node) => source.slice(0, node.start).split('\n').length;

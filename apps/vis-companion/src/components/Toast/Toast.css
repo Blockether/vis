@@ -1,0 +1,41 @@
+@layer base {
+  :root {
+    --toast-meter-size: --spacing(1);
+    --toast-shadow: initial;
+    --toast-radius: initial;
+    --toast-foreground: initial;
+    --toast-background: initial;
+    --toast-border: initial;
+  }
+}
+
+:root [data-slot='toast'] {
+  border-radius: var(--toast-radius, var(--surface-radius));
+}
+
+[data-slot='toast'] {
+  --_shadow: var(--toast-shadow);
+}
+
+@layer component-colors {
+  [data-slot="toast"] {
+    color: var(--toast-foreground, revert-layer);
+    background-color: var(--toast-background, revert-layer);
+    border-color: var(--toast-border, revert-layer);
+  }
+}
+
+@theme {
+  /* A toast's countdown bar: it shrinks from the part of the time that is left to nothing.
+     The element sets --toast-left and the duration. */
+  --animate-toast-countdown: toast-countdown linear forwards;
+
+  @keyframes toast-countdown {
+    from {
+      scale: var(--toast-left) 1;
+    }
+    to {
+      scale: 0 1;
+    }
+  }
+}

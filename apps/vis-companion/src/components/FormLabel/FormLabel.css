@@ -1,0 +1,9 @@
+@layer base {
+  :root {
+    --form-label-foreground: initial;
+  }
+}
+
+@layer component-colors {
+  [data-slot="form-label"] label > [data-slot="text"] { color: var(--form-label-foreground, var(--text-foreground, revert-layer)); }
+}

@@ -1,0 +1,16 @@
+@layer base {
+  :root {
+    --avatar-small-size: --spacing(6);
+    --avatar-size: --spacing(9);
+    --avatar-large-size: --spacing(12);
+    --avatar-foreground: initial;
+    --avatar-background: initial;
+  }
+}
+
+@layer component-colors {
+  [data-slot="avatar"] {
+    color: var(--avatar-foreground, revert-layer);
+    background-color: var(--avatar-background, revert-layer);
+  }
+}

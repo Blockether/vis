@@ -8,6 +8,7 @@ import { ConversationComposerFrame } from '@/components/ConversationComposer/Con
 import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
 import { Popover, PopoverContent } from '@/components/Popover/Popover';
 import { stampViewport } from './lib/host';
+import { appStyles } from './test-styles';
 
 const read = (file: string) => readFileSync(file, 'utf8');
 const sources = globSync('src/**/*.{ts,tsx}', { exclude: ['**/*.test.*', 'src/test-data/**'] })
@@ -21,25 +22,25 @@ it('marks focus with the accent edge, never with the amber fill', () => {
 
 it('lets a phone zoom the page, and gives its form fields 16px so focus does not zoom', () => {
   expect(read('index.html')).not.toMatch(/maximum-scale|user-scalable/);
-  expect(read('src/typography.css')).toMatch(/@media \(pointer: coarse\) \{\s*input[^{]*textarea[^{]*\{\s*font-size: 16px;/);
+  expect(appStyles).toMatch(/@media \(pointer: coarse\) \{\s*input[^{]*textarea[^{]*\{\s*font-size: 16px;/);
 });
 
 // User report: on a phone the search was much larger than the models under it.
 it('types a search at the size of its rows on a phone', () => {
-  expect(read('src/typography.css')).toMatch(/input:not\([^)]*\[data-slot='search-input'\] > input\)/);
+  expect(appStyles).toMatch(/input:not\([^)]*\[data-slot='search-input'\] > input\)/);
   expect(read('src/components/SearchInput/SearchInput.tsx')).toMatch(/data-slot="search-input"[\s\S]*type-field/);
 });
 
 // User report: on a phone the draft was larger than the messages and its own suggestion.
 it('types the draft at the size of the messages on a phone', () => {
-  const coarse = read('src/typography.css').split('@media (pointer: coarse)').slice(1).join('');
+  const coarse = appStyles.split('@media (pointer: coarse)').slice(1).join('');
   expect(coarse).not.toContain('contenteditable');
   expect(read('src/components/ComposerResponseControls/ComposerResponseControls.tsx')).toMatch(/data-composer-controls[\s\S]*?type-composer-copy/);
 });
 
 // User report: on a phone the comment field of a preview was much larger than the page.
 it('types a comment at the size of the messages on a phone', () => {
-  const coarse = read('src/typography.css').split('@media (pointer: coarse)').slice(1).join('');
+  const coarse = appStyles.split('@media (pointer: coarse)').slice(1).join('');
   expect(coarse).toContain('textarea:not(.diff-draft > textarea)');
   expect(coarse).toMatch(/\.diff-draft > textarea \{\s*font-size: var\(--text-scale-body\);/);
 });
@@ -66,14 +67,14 @@ it.each([[IPHONE, true], [ANDROID, false]])('stops the zoom on focus only on iOS
 });
 
 it('gives stacked menu rows the same touch floor as lists and keeps compact pointer menus', () => {
-  const layout = read('src/layout.css');
+  const layout = appStyles;
   const tokens = read('src/tokens.css').split('@variant pointer-fine')[0];
   expect(tokens).toContain('--height-lg: var(--_mobile);');
   expect(layout).toContain('--layout-touch-target: --spacing(11);');
   expect(layout).toContain('--layout-stacked-min: var(--layout-control-min);');
   expect(layout).toContain('--layout-menu-row: max(var(--layout-stacked-min), var(--height-sm));');
   expect(layout).toMatch(/@variant pointer-fine \{[^}]*--layout-stacked-min: 0px;/);
-  for (const row of ['row', 'navigation-row', 'project-row', 'session-row']) {
+  for (const row of ['row', 'project-row', 'session-row']) {
     expect(layout).toContain('--layout-' + row + ': var(--height-lg);');
   }
 });
@@ -81,8 +82,8 @@ it('gives stacked menu rows the same touch floor as lists and keeps compact poin
 it('gives the search row, the project options and the machine switch the reach of a finger', () => {
   const trigger = (file: string, mark: string) => read(file).split(mark)[1].slice(0, 700);
   expect(trigger('src/components/SearchInput/SearchInput.tsx', 'function SearchTrigger')).toContain('cn(searchRow,');
-  expect(trigger('src/layout.css', '@utility picker-height')).toContain('height: var(--layout-compact-height)');
-  expect(read('src/layout.css')).toContain('--layout-compact-min: var(--layout-touch-target);');
+  expect(appStyles.split('@utility picker-height')[1].slice(0, 700)).toContain('height: var(--layout-compact-height)');
+  expect(appStyles).toContain('--layout-compact-min: var(--layout-touch-target);');
   expect(trigger('src/components/SessionNavigator/SessionNavigator.tsx', 'label="Project list options"')).toContain('project-row-height');
   expect(trigger('src/components/SessionNavigator/SessionNavigator.tsx', 'MACHINE_TAB_CLASS =')).toContain('session-row-height');
 });

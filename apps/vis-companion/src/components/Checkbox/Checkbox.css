@@ -1,0 +1,20 @@
+@layer base {
+  :root {
+    --checkbox-icon-mark: initial;
+    --checkbox-foreground: initial;
+    --checkbox-background: initial;
+    --checkbox-border: initial;
+  }
+
+  [data-slot="checkbox"] {
+    --icon-mark: var(--checkbox-icon-mark, inherit);
+  }
+}
+
+@layer component-colors {
+  [data-slot="checkbox"] {
+    color: var(--checkbox-foreground, revert-layer);
+    background-color: var(--checkbox-background, revert-layer);
+    border-color: var(--checkbox-border, revert-layer);
+  }
+}

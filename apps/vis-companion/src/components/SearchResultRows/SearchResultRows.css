@@ -1,0 +1,9 @@
+@layer base {
+  :root {
+    --result-title-foreground: initial;
+  }
+}
+
+@layer component-colors {
+  [data-slot="result-title"] { color: var(--result-title-foreground, revert-layer); }
+}

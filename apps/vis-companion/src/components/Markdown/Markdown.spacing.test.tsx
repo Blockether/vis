@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
 import { render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
+import { appStyles as css } from '@/test-styles';
 import { Markdown } from './Markdown';
-
-const css = readFileSync('src/index.css', 'utf8');
 
 afterEach(() => document.head.querySelectorAll('style[data-test]').forEach((node) => node.remove()));
 

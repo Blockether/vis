@@ -1,0 +1,5 @@
+@layer base {
+  :root {
+    --layout-input-gap: max(var(--layout-sm), calc(2 * var(--layout-input-reach)));
+  }
+}

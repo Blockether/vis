@@ -1,0 +1,49 @@
+@layer base {
+  :root {
+    --field-inset: initial;
+    --field-padding: initial;
+    --field-radius: initial;
+    --field-icon-action: initial;
+    --field-icon-row: initial;
+    --input-wrapper-foreground: initial;
+    --input-foreground: initial;
+    --input-background: initial;
+    --commit-input-foreground: initial;
+    --commit-input-background: initial;
+    --layout-field-inset: var(--field-inset, var(--layout-gutter));
+    --layout-field-nested: calc(var(--layout-field-inset) + var(--layout-indent));
+    --layout-field-block: var(--field-padding, var(--layout-compact));
+  }
+
+  [data-slot="input-wrapper"] {
+    --icon-action: var(--field-icon-action, inherit);
+    --icon-row: var(--field-icon-row, inherit);
+  }
+}
+
+/* Compact fields share a baseline and keep the full touch target. */
+@utility input-height {
+  height: var(--layout-control-height);
+  /* Leave the whole line visible, including the larger iOS field font. */
+  padding-block: clamp(0px, calc((var(--layout-control-height) - 1lh) / 2 - var(--layout-pixel)), var(--layout-field-block));
+}
+
+:root :is([data-slot='input'], [data-slot='commit-input']) {
+  border-radius: var(--field-radius, var(--control-radius));
+}
+
+@utility spacing-wordmark { @apply tracking-(--tracking-wordmark); }
+
+@layer component-colors {
+  [data-slot="input-wrapper"] { color: var(--input-wrapper-foreground, revert-layer); }
+
+  [data-slot="input"] {
+    color: var(--input-foreground, revert-layer);
+    background-color: var(--input-background, revert-layer);
+  }
+
+  [data-slot="commit-input"] {
+    color: var(--commit-input-foreground, revert-layer);
+    background-color: var(--commit-input-background, revert-layer);
+  }
+}

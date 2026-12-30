@@ -1,0 +1,216 @@
+@layer components {
+  .type-eyebrow       { @apply text-scale-chip; }
+}
+
+code.bg-result-path:not(pre code) { font: inherit; }
+
+:is(p, .markdown-list, [aria-label="Table"]):has(+ .markdown-heading) {
+  margin-bottom: 0;
+}
+
+/* A new group stands further away than the lines inside the group before it. */
+:is(p, .markdown-list, [aria-label="Table"]) + .markdown-heading {
+  margin-top: var(--layout-lg);
+}
+
+.markdown-heading:has(+ :is(.markdown-heading, p, .markdown-list, [aria-label="Table"])) {
+  margin-bottom: 0;
+}
+
+.markdown-heading + :is(.markdown-heading, p, .markdown-list, [aria-label="Table"]) {
+  margin-top: var(--layout-xs);
+}
+
+/* Markdown list markers, painted instead of `list-style`. A native outside marker is
+   right-aligned against the text, and its box is as wide as the engine decides: a disc
+   measures 2.27ch in Blink and 1.51ch in WebKit, while "1." is 3ch in both. Equal
+   padding therefore starts a numbered list further left than a bulleted one, by an
+   amount no constant can cancel. `content` on `::marker` is ignored by WebKit, and an
+   in-flow `::before` drops onto its own line inside a loose item (`<li><p>`), so the
+   marker is positioned out of flow and the item pays for it in padding. The columns
+   follow the TUI: every marker sits on the block's left
+   edge and the text starts one marker width in. A phone puts the marker on the text
+   column itself; a mouse layout adds a small gutter. `role="list"` on the list element keeps
+   the semantics WebKit drops together with `list-style: none`. */
+.markdown-list {
+  list-style: none;
+}
+
+/* Keep an introductory paragraph and its list together across collapsed margins. */
+p:has(+ .markdown-list) {
+  margin-bottom: var(--layout-sm);
+}
+
+p + .markdown-list {
+  margin-top: var(--layout-sm);
+}
+
+/* The description of a heading stands as close to its points as they stand to each other. */
+.markdown-heading + p:has(+ .markdown-list) {
+  margin-bottom: var(--layout-hairline);
+}
+
+.markdown-heading + p + .markdown-list {
+  margin-top: var(--layout-hairline);
+}
+
+.markdown-list > li > p:has(+ .markdown-list),
+.markdown-list > li > p:only-child {
+  margin-bottom: 0;
+}
+
+.markdown-list > li > p:first-child {
+  margin-top: 0;
+}
+
+/* A description in an item starts where the points below it start, close to its title. */
+.markdown-list > li > p:not(:first-child) {
+  margin-left: calc(var(--layout-marker) - var(--item-column));
+}
+
+.markdown-list > li > p:first-child:has(+ p) {
+  margin-bottom: 0;
+}
+
+.markdown-list > li > p:first-child + p {
+  margin-top: var(--layout-hairline);
+}
+
+/* "2. Two", a description and "- a" without indents are three blocks that read as one item. */
+ol.markdown-list:has(> li:only-child):has(+ p + ul.markdown-list) {
+  margin-bottom: 0;
+}
+
+ol.markdown-list:has(> li:only-child) + p:has(+ ul.markdown-list) {
+  margin-block: var(--layout-hairline);
+}
+
+ol.markdown-list:has(> li:only-child) + p + ul.markdown-list {
+  margin-top: var(--layout-hairline);
+}
+
+/* A point with a description or a list of its own is a group. The next point stands further
+   away than the lines inside the group. */
+.markdown-list > li > p:not(:first-child):last-child {
+  margin-bottom: 0;
+}
+
+.markdown-list > li:has(> :is(p + p, .markdown-list)) + li {
+  margin-top: var(--layout-sm);
+}
+
+.markdown-list > li {
+  --item-column: var(--layout-marker);
+
+  position: relative;
+  padding-left: var(--layout-marker);
+}
+
+.markdown-list > li::before {
+  position: absolute;
+  left: 0;
+  top: 0;
+  content: '\2022';
+}
+
+/* The list sizes its own marker column: "9." fits three characters, "10." four and
+   "100." five, and every item in one list hangs off the same column. */
+ol.markdown-list > li {
+  --item-column: var(--marker-column, var(--layout-counter));
+
+  padding-left: var(--marker-column, var(--layout-counter));
+}
+
+ol.markdown-list > li::before {
+  content: counter(list-item) '.';
+}
+
+/* A list inside an item continues that item: it keeps the item spacing, not the margins
+   of a block. A number is wider than a dot, so without the shift a list below "1." would
+   go further in than a list below a point. */
+.markdown-list > li > .markdown-list {
+  margin-block: var(--layout-hairline) 0;
+  margin-left: calc(var(--layout-marker) - var(--item-column));
+}
+
+/* "- a" right below "1. One" starts a list of its own. It still reads as one list, so the
+   lists stand as close as the points. */
+.markdown-list + .markdown-list {
+  margin-top: var(--layout-hairline);
+}
+
+/* The next number after such points starts a new group. */
+ul.markdown-list + ol.markdown-list,
+.markdown-list:has(> li:last-child > :is(p + p, .markdown-list)) + .markdown-list {
+  margin-top: var(--layout-sm);
+}
+
+.markdown-list:has(+ .markdown-list) {
+  margin-bottom: 0;
+}
+
+/* A table or code beside a list or inside an item continues the list, so the space around it
+   stays close to the space between the points. */
+.markdown-list + :is([aria-label="Table"], [data-code-block]),
+:is([aria-label="Table"], [data-code-block]) + .markdown-list,
+.markdown-list > li > :is([aria-label="Table"], [data-code-block]) {
+  margin-top: var(--layout-compact);
+}
+
+.markdown-list:has(+ :is([aria-label="Table"], [data-code-block])),
+:is([aria-label="Table"], [data-code-block]):has(+ .markdown-list),
+.markdown-list > li > :is([aria-label="Table"], [data-code-block]) {
+  margin-bottom: var(--layout-compact);
+}
+
+/* Only the outer list gets a mouse gutter. Each item already reserves its marker. */
+.markdown-list .markdown-list {
+  padding-left: 0;
+}
+
+/* A figure following a list shares the text column with the last item.
+   A diagram inside an item already inherits that item's indentation. */
+.markdown-list + :is([aria-label="Table"], [data-mermaid-block]),
+.markdown-list + [data-mermaid-block] + p:has(> em:only-child) {
+  --list-gutter: 0px;
+  --list-indent: var(--layout-marker);
+  --list-shift: 0px;
+  margin-left: calc(var(--list-gutter) + var(--list-indent) + var(--list-shift) + var(--last-sublist, 0px));
+
+  @variant mouse {
+    --list-gutter: var(--layout-xs);
+  }
+}
+
+.markdown-list .markdown-list + :is([aria-label="Table"], [data-mermaid-block]),
+.markdown-list .markdown-list + [data-mermaid-block] + p:has(> em:only-child) {
+  --list-gutter: 0px;
+}
+
+ol.markdown-list + :is([aria-label="Table"], [data-mermaid-block]),
+ol.markdown-list + [data-mermaid-block] + p:has(> em:only-child) {
+  --list-indent: var(--layout-counter);
+}
+
+/* A figure after a nested list moves with that list. */
+.markdown-list > li > .markdown-list + :is([aria-label="Table"], [data-mermaid-block]),
+.markdown-list > li > .markdown-list + [data-mermaid-block] + p:has(> em:only-child) {
+  --list-shift: calc(var(--layout-marker) - var(--item-column));
+}
+
+/* A sublist starts one marker in, also below a number. */
+ol.markdown-list:has(> li:last-child > .markdown-list:last-child) + [data-mermaid-block],
+ol.markdown-list:has(> li:last-child > .markdown-list:last-child) + [data-mermaid-block] + p:has(> em:only-child) {
+  --list-indent: var(--layout-marker);
+}
+
+/* A trailing sublist puts the final point one marker further in. */
+.markdown-list:has(> li:last-child > ul.markdown-list:last-child) + [data-mermaid-block],
+.markdown-list:has(> li:last-child > ul.markdown-list:last-child) + [data-mermaid-block] + p:has(> em:only-child) {
+  --last-sublist: var(--layout-marker);
+}
+
+.markdown-list:has(> li:last-child > ol.markdown-list:last-child) + [data-mermaid-block],
+.markdown-list:has(> li:last-child > ol.markdown-list:last-child) + [data-mermaid-block] + p:has(> em:only-child) {
+  --last-sublist: var(--layout-counter);
+}

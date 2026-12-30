@@ -1,5 +1,6 @@
 import { globSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
+import { isOwnSheet } from './test-styles';
 
 const read = (file: string) => readFileSync(file, 'utf8');
 const catalog = read('src/colors.css');
@@ -31,10 +32,11 @@ it('defines every colour role used by screens and controls', () => {
 it('keeps literal interface colours out of components and screens', () => {
   const local: string[] = [];
   for (const file of sources) {
-    if (!file.endsWith('.css') && !/^src\/(components|screens)\//.test(file)) continue;
+    if (!file.endsWith('.css') && !/^src\/(components|scenes)\//.test(file)) continue;
     const source = read(file).replace(/\/\*[\s\S]*?\*\//g, '');
     for (const line of source.split('\n')) {
-      if (line.trimStart().startsWith('//')) continue;
+      // A component can name a fixed colour in a variable of its own sheet. A user can then replace it.
+      if (line.trimStart().startsWith('//') || isOwnSheet(file) && /^\s*--[\w-]+:/.test(line)) continue;
       const literal = line.match(/#[\da-f]{3,8}\b|\b(?:rgb|hsl)a?\(\s*\d/i);
       if (literal) local.push(file + ' ' + literal[0]);
     }

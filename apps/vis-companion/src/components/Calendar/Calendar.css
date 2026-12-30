@@ -1,0 +1,11 @@
+@layer base {
+  :root {
+    --layout-calendar-day: var(--height-lg);
+  }
+}
+
+:root [data-date-picker] {
+  border-radius: var(--picker-radius, var(--control-radius));
+}
+
+@utility type-calendar { @apply text-scale-body lg:text-scale-ui; }

@@ -1,0 +1,17 @@
+@layer base {
+  :root {
+    --collapsible-content-foreground: initial;
+    --collapsible-content-background: initial;
+    --collapsible-trigger-foreground: initial;
+    --layout-disclosure: var(--height-sm);
+  }
+}
+
+@layer component-colors {
+  [data-slot="collapsible-content"] {
+    color: var(--collapsible-content-foreground, revert-layer);
+    background-color: var(--collapsible-content-background, revert-layer);
+  }
+
+  [data-slot="collapsible-trigger"] { color: var(--collapsible-trigger-foreground, revert-layer); }
+}

@@ -1,0 +1,14 @@
+@layer base {
+  :root {
+    --save-status-icon-row: initial;
+    --save-status-foreground: initial;
+  }
+
+  [data-save-status] {
+    --icon-row: var(--save-status-icon-row, inherit);
+  }
+}
+
+@layer component-colors {
+  [data-save-status] { color: var(--save-status-foreground, revert-layer); }
+}

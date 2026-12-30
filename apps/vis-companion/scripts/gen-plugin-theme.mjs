@@ -1,10 +1,11 @@
 import { properties } from '../src/design/properties.ts';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const { web_brand_theme: brand } = JSON.parse(read('../../../contract/schema/gateway.json')).$defs;
 const color = new RegExp(brand.properties.colors.propertyNames.pattern);
-const roles = properties(read('../src/tokens.css'), read('../src/lib/themes.generated.css'));
+const own = globSync('src/{components,scenes}/*/*.css', { cwd: new URL('../', import.meta.url) }).map(file => read('../' + file));
+const roles = properties(read('../src/tokens.css'), read('../src/lib/themes.generated.css'), ...own);
 for (const role of roles) {
   if (role.startsWith('--palette-') && !color.test(role.replace('--palette-', '--vis-color-'))) throw new Error('Invalid gateway theme role: ' + role);
 }

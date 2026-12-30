@@ -39,105 +39,20 @@
    Use viewport width even when a tablet has a mouse attached. */
 @layer components {
   /*                    Phone     Tablet       Desktop */
-  .type-request, .type-answer, .type-progress, .type-composer, .type-transcript { @apply text-scale-body; }
-  .type-composer {
-    font-family: var(--composer-font, inherit);
-    font-weight: var(--composer-weight, inherit);
-    --text-scale-body: var(--composer-text, var(--text-body));
-    --text-scale-body--line-height: var(--composer-leading, var(--leading-body));
-  }
+  .type-answer, .type-transcript { @apply text-scale-body; }
   .type-turn-meta     { @apply text-scale-ui sm:text-scale-body; }
-  .type-thinking      { @apply text-scale-ui; }
-
-  .type-eyebrow       { @apply text-scale-chip; }
   .type-heading       { @apply text-scale-title; }
   .type-section       { @apply text-scale-body; }
   .type-group         { @apply text-scale-ui; }
-  .type-label         { @apply text-scale-body; }
   .type-label-compact  { @apply text-scale-ui; }
-  .type-description   { @apply text-scale-ui; }
   .type-description-compact { @apply text-scale-meta; }
-  .type-tally         { @apply text-scale-meta; }
-}
-
-/* Tabs, Activity and footers share the transcript scale. A phone reads them
-   one step below the prose, a wider screen at the size of the prose. */
-.transcript-column {
-  --font-sans: var(--transcript-font, var(--font-app));
-  --font-weight-normal: var(--transcript-weight, var(--weight-regular));
-  --text-scale-body: var(--transcript-text, var(--text-body));
-  --text-scale-body--line-height: var(--transcript-leading, var(--leading-body));
-  font-family: var(--font-sans);
-  font-weight: var(--font-weight-normal);
-  font-size: var(--text-scale-body);
-  line-height: var(--text-scale-body--line-height);
-  --text-scale-chip: var(--text-scale-ui);
-  --text-scale-chip--line-height: var(--text-scale-ui--line-height);
-  --text-scale-meta: var(--text-scale-ui);
-  --text-scale-meta--line-height: var(--text-scale-ui--line-height);
-  @variant sm {
-    --text-scale-ui: var(--text-scale-body);
-    --text-scale-ui--line-height: var(--text-scale-body--line-height);
-  }
 }
 
 /* Capture the local ui step before a control overrides it. The transcript promotes
    this step to body on wider screens, including controls embedded in a table. */
-:root, .transcript-column {
+:root {
   --control-text: var(--text-scale-ui);
   --control-leading: var(--text-scale-ui--line-height);
-}
-
-/* Search keeps the same type when the trigger becomes the editable field. */
-.search-band.type-field, [data-slot="search-input"] > .type-field {
-  --font-sans: var(--search-font, var(--font-app));
-  --text-scale-ui: var(--search-text, var(--text-title));
-  --text-scale-ui--line-height: var(--search-leading, var(--leading-title));
-  font-weight: var(--search-weight, inherit);
-}
-
-/* Cover the trigger, the portalled list and the segmented picker. */
-@layer components {
-  [data-slot="select-trigger"], [data-slot="select-content"], .type-picker-value {
-    --font-sans: var(--picker-font, var(--font-app));
-    --font-weight-normal: var(--picker-weight, var(--weight-regular));
-    --font-weight-bold: var(--picker-selected-weight, var(--weight-strong));
-    --text-scale-ui: var(--picker-text, var(--control-text));
-    --text-scale-ui--line-height: var(--picker-leading, var(--control-leading));
-    --text-scale-body: var(--picker-text, var(--text-body));
-    --text-scale-body--line-height: var(--picker-leading, var(--leading-body));
-    --text-scale-title: var(--picker-text, var(--text-title));
-    --text-scale-title--line-height: var(--picker-leading, var(--leading-title));
-    font-weight: var(--picker-weight, inherit);
-  }
-}
-
-/* The provider and model lists sit beside their own search and effort controls. */
-.picker-body {
-  font-family: var(--model-picker-font, inherit);
-  font-size: var(--model-picker-text, inherit);
-  line-height: var(--model-picker-leading, inherit);
-  font-weight: var(--model-picker-weight, inherit);
-}
-.picker-model {
-  font-weight: var(--model-picker-weight, var(--weight-strong));
-}
-
-/* The digest uses a shared collapsible trigger with its own default size. */
-@layer utilities {
-  [data-digest-row] [data-step-digest] { @apply text-scale-ui; line-height: var(--text-scale-ui--line-height); }
-}
-
-/* Keep the line box of the row. Its trailing counts and clock use smaller marks. */
-@utility type-activity-meta {
-  font-size: max(var(--small-label-text), calc(var(--text-scale-ui) - var(--layout-pixel)));
-  line-height: var(--text-scale-ui--line-height);
-}
-
-/* Code reads at 13/20, one step above the body text. */
-.app-diff .diff-table {
-  --text-scale-body: var(--text-scale-title);
-  --text-scale-body--line-height: var(--text-scale-title--line-height);
 }
 
 /* Scale utilities share the names of their size and line-height tokens. */
@@ -148,29 +63,16 @@
 @utility type-title { @apply text-scale-title; }
 @utility type-body { @apply text-scale-body; }
 @utility type-ui { @apply text-scale-ui; }
-
-/* Screen roles. A single step applies to every width. sm and lg override
-   tablet and desktop. Container queries follow the available panel width. */
-@utility type-action-key { @apply text-scale-meta sm:text-scale-ui lg:text-scale-meta; }
 @utility type-badge { @apply text-scale-chip; }
-@utility type-calendar { @apply text-scale-body lg:text-scale-ui; }
-@utility type-canvas-title { @apply text-(length:--canvas-title-text); }
 @utility type-caption { @apply text-scale-meta; }
-@utility type-caption-link { @apply text-scale-ui lg:text-scale-chip; }
-@utility type-command { @apply text-scale-ui lg:text-scale-title; }
-@utility type-command-group { @apply text-scale-body lg:text-scale-subhead; }
 @utility type-compact-control { @apply text-scale-ui lg:text-scale-meta; }
-@utility type-composer-badge { @apply text-scale-chip; }
 @utility type-composer-caption { @apply text-scale-meta; }
 @utility type-composer-copy { @apply text-scale-body; }
 @utility type-composer-detail { @apply text-scale-ui; }
 @utility type-control-badge { @apply text-scale-chip; }
 @utility type-control-caption { @apply text-scale-meta; }
-@utility type-picker-value { @apply text-scale-body; }
 @utility type-copy { @apply text-scale-body; }
-@utility type-counter { @apply text-(length:--text-meta); }
 @utility type-detail { @apply text-scale-ui; }
-@utility type-digest-tab { @apply text-scale-meta @lg:text-scale-ui; }
 @utility type-document-badge { @apply text-scale-chip; }
 @utility type-document-caption { @apply text-scale-meta; }
 @utility type-document-copy { @apply text-scale-body; }
@@ -178,7 +80,6 @@
 @utility type-field { @apply text-scale-ui; }
 /* A chip in a line of text is 16px high, so its words are one step below a caption at every width. */
 @utility type-inline-chip { font-size: calc(var(--text-scale-meta) * 0.9); line-height: var(--text-scale-meta--line-height); }
-@utility type-icon-button { @apply text-scale-ui lg:text-scale-meta; }
 @utility type-media-badge { @apply text-scale-chip; }
 @utility type-media-caption { @apply text-scale-meta; }
 @utility type-media-copy { @apply text-scale-body; }
@@ -192,46 +93,13 @@
 @utility type-navigation-section { @apply text-(length:--small-label-text)/(--leading-chip); }
 @utility type-navigation-title { @apply text-scale-title; }
 @utility type-pane-heading { @apply text-scale-title lg:text-scale-body; }
-@utility type-pane-title { @apply text-(length:--text-body); }
-@utility type-picture-action { @apply text-scale-body; }
-@utility type-picture-count { @apply text-scale-body; }
-@utility type-review-note { @apply text-scale-body; }
-@utility type-secondary { @apply text-scale-meta lg:text-scale-ui; }
-@utility type-selection-label { @apply text-scale-ui mouse:text-(length:--small-label-text); }
-@utility type-session-badge { @apply text-scale-chip; }
-@utility type-session-caption { @apply text-scale-meta; }
 @utility type-session-copy { @apply text-scale-body; }
-@utility type-session-detail { @apply text-scale-ui; }
-.type-appearance {
-  @apply text-scale-title;
-}
-
-.type-setting-value,
-.settings-view [data-slot="item-choice-cell"][aria-pressed="false"] > [data-slot="text"]:is(.type-description, .type-description-compact),
-.settings-view :is([data-slot="select-trigger"], [data-slot="input"], [data-slot="commit-input"]):not([data-transcript-preview] *) {
-  @apply text-scale-body emphasis-regular text-setting-value;
-}
-
-.settings-view [data-slot="item-choice-cell"][aria-pressed="true"] > [data-slot="text"]:is(.type-description, .type-description-compact) {
-  @apply text-scale-body;
-}
-
-.settings-view [data-slot="select-trigger"] .type-appearance {
-  font-size: inherit;
-  line-height: inherit;
-}
-.settings-view > [data-slot="dialog-header"] [data-slot="text"].type-label { @apply text-scale-message; }
-:is(.settings-view, .project-list, [data-slot="sidebar-search"]) .type-navigation-section { @apply text-scale-message; }
-:is(.settings-view nav, .project-list, [data-slot="sidebar-search"]) .type-navigation-detail { @apply text-scale-body; }
-:is(.sidebar-header, .file-tab-bar) [role="tab"] { @apply text-scale-ui; }
 @utility type-settings-detail { @apply text-scale-ui; }
-@utility type-swipe-action { @apply text-(length:--small-label-text); }
 @utility type-team { @apply text-scale-meta sm:text-scale-ui; }
 @utility type-trace-badge { @apply text-scale-chip; }
 @utility type-trace-caption { @apply text-scale-meta; }
 @utility type-trace-copy { @apply text-scale-body; }
 @utility type-trace-detail { @apply text-scale-ui; }
-@utility type-trace-title { @apply text-scale-title; }
 
 @utility figures-table { @apply tabular-nums; }
 @utility casing-original { @apply normal-case; }
@@ -243,80 +111,24 @@
 @utility face-interface { @apply font-sans; }
 
 @utility emphasis-brand { @apply font-extrabold; }
-@utility emphasis-display { @apply font-black; }
 @utility emphasis-heading { @apply font-semibold; }
 @utility emphasis-label { @apply font-medium; }
 @utility emphasis-regular { @apply font-normal; }
 @utility emphasis-strong { @apply font-bold; }
-
-@utility spacing-action { @apply tracking-(--tracking-action); }
-@utility spacing-action-key { @apply tracking-normal lg:tracking-(--tracking-group); }
-@utility spacing-action-small { @apply tracking-normal; }
 @utility spacing-band { @apply tracking-(--tracking-band); }
 @utility spacing-brand { @apply tracking-(--tracking-brand); }
 @utility spacing-caps { @apply tracking-wider; }
 @utility spacing-default { @apply tracking-normal; }
-@utility spacing-display { @apply tracking-(--tracking-display); }
 @utility spacing-group { @apply tracking-(--tracking-group); }
 @utility spacing-heading { @apply tracking-(--tracking-heading); }
 @utility spacing-headline { @apply tracking-(--tracking-headline); }
-@utility spacing-label { @apply tracking-wide; }
-@utility spacing-wordmark { @apply tracking-(--tracking-wordmark); }
-
-@utility rhythm-annotation { @apply leading-(--annotation-line); }
-@utility rhythm-badge { @apply leading-3; }
-@utility rhythm-canvas { @apply leading-(--leading-message); }
 @utility rhythm-chip { @apply leading-(--chip-line); }
-@utility rhythm-copy { @apply leading-(--leading-body); }
-@utility rhythm-editor { @apply leading-(--leading-title); }
 @utility rhythm-icon { @apply leading-none; }
-@utility rhythm-note { @apply leading-5; }
-@utility rhythm-reading { @apply leading-relaxed; }
 @utility rhythm-row { @apply leading-4; }
 @utility rhythm-tab { @apply leading-3.5; }
 @utility rhythm-trace { @apply leading-3.5; }
 
-/* Pele measures in pixels. Resolve rem and calc() before JavaScript reads the size. */
-@property --diagram-size {
-  syntax: '<length>';
-  inherits: true;
-  initial-value: 0px;
-}
-
-:root {
-  --visualization-frame-font: var(--visualization-text)/var(--visualization-leading) var(--visualization-font);
-  --diagram-size: var(--diagram-text);
-  /* Keep the original measuring face and code ink until a diagram font is chosen. */
-  --diagram-family: var(--diagram-font, 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, monospace);
-  --diagram-face: var(--diagram-font, var(--font-mono));
-  --annotation-family: var(--annotation-font);
-  --preview-upright: normal;
-  --preview-spacing: 0;
-  --preview-caption: var(--text-meta);
-  --preview-group-spacing: var(--tracking-group);
-  --preview-label: var(--weight-label);
-  --preview-strong: var(--weight-strong);
-  --preview-heading: var(--weight-heading);
-  --preview-detail: var(--text-ui);
-  --preview-badge-line: 1;
-}
-
 pre, code, kbd, samp, .face-code { font-family: var(--font-mono); }
-code.bg-result-path:not(pre code) { font: inherit; }
-/* Inline targets stay upright within the italic title and keep its vertical bounds. */
-[data-step-digest] code.bg-result-path { @apply slant-upright; padding-block: 0; }
-
-.settings-view [data-slot="text"]:not([data-transcript-preview] *):is(.type-label, .type-label-compact, .type-section, .type-head, .type-heading, .type-subhead) {
-  @apply text-scale-title;
-}
-
-.settings-content :is(h3, h4, h5, h6)[data-slot="text"]:is(.type-group, .type-subhead, .type-section) {
-  @apply text-scale-ui;
-}
-
-.settings-content [data-slot="text"]:is(.type-description, .type-description-compact):not([data-transcript-preview] *) {
-  @apply text-scale-body;
-}
 
 /* Native controls, diffs and editor surfaces. */
 @layer base {
@@ -330,84 +142,14 @@ code.bg-result-path:not(pre code) { font: inherit; }
     -webkit-font-smoothing: antialiased;
   }
 }
-.diff-table {
-  font-family: var(--font-mono);
-  font-size: var(--text-scale-body);
-  line-height: var(--text-scale-body--line-height);
-}
-.diff-gutter {
-  font-variant-numeric: tabular-nums;
-}
-.diff-line-button {
-  line-height: var(--text-scale-body--line-height);
-}
-.diff-threads {
-  font-family: var(--font-sans);
-  font-size: var(--text-scale-body);
-  line-height: var(--text-scale-body--line-height);
-}
-.diff-toolbar,
-.diff-file-path,
-.diff-tree-header,
-.diff-tree-folder,
-.diff-tree-file,
-.diff-tree-status,
-.diff-no-changes,
-[data-diff-band],
-.diff-search {
-  font-size: var(--diff-text, var(--text-body));
-}
-.diff-toolbar,
-.diff-toolbar .diff-stat,
-.diff-file-path,
-.diff-no-changes,
-[data-diff-band],
-.diff-search {
-  line-height: var(--diff-leading, var(--leading-ui));
-}
-.diff-toolbar button.diff-command,
-.diff-tree-header {
-  font-weight: var(--weight-label);
-}
-.diff-stat,
-.diff-hunk {
-  font-size: var(--diff-detail-text, var(--text-ui));
-}
-.diff-stat {
-  line-height: var(--diff-detail-text, var(--text-ui));
-}
-.diff-hunk {
-  line-height: var(--diff-hunk-leading);
-}
-.diff-tree-header span {
-  font-weight: var(--weight-regular);
-}
-.diff-tree-folder,
-.diff-tree-file {
-  line-height: var(--diff-tree-leading);
-}
-.diff-tree-status {
-  font-weight: var(--weight-heading);
-}
-.diff-threads p {
-  font-size: var(--text-scale-body);
-  line-height: var(--text-scale-body--line-height);
-}
 
 #vis-boot-recovery { font: 15px/1.4 -apple-system, system-ui, sans-serif; }
 #vis-boot-recovery > :first-child { font-weight: var(--weight-heading); }
 #vis-boot-recovery > :last-child { font: 12px/1.4 ui-monospace, monospace; }
 
-@utility type-crop-options { @apply text-scale-body; }
-
 :root {
   --math-inline-size: 1.1em;
   --math-display-size: 92%;
-}
-
-[data-mermaid-block] + p > em:only-child {
-  font-size: 80%;
-  line-height: 1.4;
 }
 
 /* iOS zooms the page into a focused field under 16px, and the page allows pinch zoom.
@@ -419,9 +161,5 @@ code.bg-result-path:not(pre code) { font: inherit; }
   select {
     font-size: 16px;
     line-height: 24px;
-  }
-  .diff-draft > textarea {
-    font-size: var(--text-scale-body);
-    line-height: var(--text-scale-body--line-height);
   }
 }

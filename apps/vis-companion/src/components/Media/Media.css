@@ -1,0 +1,7 @@
+/* The part of a recording that is not played yet is hollow there. */
+:where([data-theme^='paper'], [data-theme^='high-contrast-']) rect.meter-rest {
+  fill: var(--palette-bg);
+  stroke: var(--palette-fg);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}

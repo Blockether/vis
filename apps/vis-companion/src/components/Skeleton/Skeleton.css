@@ -1,0 +1,9 @@
+@layer base {
+  :root {
+    --skeleton-background: initial;
+  }
+}
+
+@layer component-colors {
+  [data-slot="skeleton"] > * { background-color: var(--skeleton-background, revert-layer); }
+}

@@ -1,0 +1,13 @@
+@layer base {
+  :root {
+    --team-icon-action: initial;
+    --team-icon-row: initial;
+    --team-icon-mark: initial;
+  }
+
+  [data-agent-dock] {
+    --icon-action: var(--team-icon-action, inherit);
+    --icon-row: var(--team-icon-row, inherit);
+    --icon-mark: var(--team-icon-mark, inherit);
+  }
+}

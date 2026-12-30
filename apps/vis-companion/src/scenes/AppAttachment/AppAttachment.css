@@ -1,0 +1,57 @@
+@media (width >= 40rem) and (pointer: fine) {
+  /* A review keeps its scrollbar: a long diff needs a visible place and length.
+     `auto` lets the styled WebKit bar apply, and that bar does not fade out. */
+  [data-app-surface]:has(> * .app-diff) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
+  [data-app-surface]:has(> * .app-diff)::-webkit-scrollbar {
+    display: block;
+    width: 8px;
+  }
+
+  [data-app-surface]:has(> * .app-diff)::-webkit-scrollbar-thumb {
+    background: var(--palette-dialog-border);
+  }
+
+  [data-app-surface]:has(> * .app-diff)::-webkit-scrollbar-track {
+    margin-top: var(--diff-toolbar-height, 0px);
+  }
+}
+
+.app-header-container {
+  container: app-header / inline-size;
+}
+
+.app-header-actions {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--layout-sm);
+  padding-block: var(--layout-xs);
+}
+
+@media (pointer: coarse) {
+  .app-header-actions [data-app-header] :is(button, input) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .app-header-actions [data-app-header] button::after {
+    content: none;
+  }
+}
+
+@container app-header (width < 48rem) {
+  .app-header-actions {
+    order: 1;
+    flex: 1 1 100%;
+    padding: var(--layout-xs) var(--layout-sm) var(--layout-sm);
+  }
+
+  .pane-header .app-header-actions {
+    padding-inline: 0;
+  }
+}

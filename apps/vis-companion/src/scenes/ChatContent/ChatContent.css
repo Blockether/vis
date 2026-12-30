@@ -1,0 +1,115 @@
+@utility transcript-row-height {
+  min-height: max(1lh, var(--layout-transcript-row));
+}
+
+/* Outside a column the band keeps the inset of a box. */
+@utility bleed-band {
+  margin-left: calc(-1 * var(--bleed-start, 0px));
+  margin-right: calc(-1 * var(--bleed-end, 0px));
+  padding-left: var(--bleed-start, var(--layout-gutter));
+  padding-right: var(--bleed-end, var(--layout-gutter));
+}
+
+/* Upright dots fill the middle 4 of 24 units of their icon. Their ink ends on the text line. */
+@utility dots-flush-end { margin-right: calc(var(--icon-mark) * -10 / 24); }
+
+@layer components {
+  .type-request, .type-progress { @apply text-scale-body; }
+
+  .type-thinking      { @apply text-scale-ui; }
+}
+
+@layer utilities {
+  [data-digest-row] [data-step-digest] { @apply text-scale-ui; line-height: var(--text-scale-ui--line-height); }
+}
+
+@utility type-trace-title { @apply text-scale-title; }
+
+/* Inline targets stay upright within the italic title and keep its vertical bounds. */
+[data-step-digest] code.bg-result-path { @apply slant-upright; padding-block: 0; }
+
+@theme {
+  /* Transcript entry motion — keyframes, NOT `@starting-style` + transition.
+     WebKit applies starting styles to dynamically inserted nodes late (partial
+     support before Safari 18, still a frame behind on device), so the element
+     gets painted once in its FINAL style before the fade starts: the white blink
+     and the opacity stutter when a bubble lands. A keyframe animation with a
+     `backwards` fill guarantees the `from` frame is on screen before the first
+     animated frame — the documented Core Animation kCAFillModeBackwards
+     workaround — and, like a transition, it cannot replay on re-render.
+     Exactly ONE fade per insertion: nested fades multiply (0.5 x 0.5 = 0.25) and
+     every composited layer ramps on its own clock, which is what made a landing
+     bubble look washed out. Nodes that appear INSIDE an already-visible bubble
+     rise without touching opacity. Streamed text is not an insertion: `LiveText` writes
+     it in letter by letter, and its container has no fade. */
+  --animate-transcript-enter: transcript-enter 200ms cubic-bezier(0.22, 0.61, 0.36, 1) backwards;
+  --animate-transcript-rise: transcript-rise 160ms cubic-bezier(0.22, 0.61, 0.36, 1) backwards;
+
+  @keyframes transcript-enter {
+    from {
+      opacity: 0;
+      translate: 0 6px;
+    }
+  }
+
+  @keyframes transcript-rise {
+    from {
+      translate: 0 4px;
+    }
+  }
+}
+
+/* A message from the queue stands the same 17px from the text above and below it. Prose has no
+   room of its own at the band. A digest row, a file and another band bring some, so the band
+   gives less there. */
+@utility queued-gaps {
+  margin-block: var(--layout-md);
+
+  section:not(:has(> .type-progress:last-child)) + section > & { margin-top: var(--layout-hairline); }
+  section:has(> :is([data-trace-media], [data-transcript-user-input]):last-child) + section > & { margin-top: 0; }
+  &:not(:last-child, :has(+ .type-progress)) { margin-bottom: var(--layout-compact); }
+}
+
+/* Keep the count and clock centered without inline baseline rounding. */
+[data-digest-row] .type-tally {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/* Keep status counts and clocks in their own ink when a digest is active. */
+[data-step-digest]:enabled:is(:hover, :focus-visible) > :is(svg, .text-code-duration) {
+  color: var(--color-accent-ink);
+}
+
+/* An open step can grow past one line when its counters wrap. */
+[data-step-fold] {
+  --step-row-min-height: calc(var(--layout-xxl) + 2 * var(--layout-fixed-7));
+  --step-row-height: var(--step-row-min-height);
+}
+
+/* A closed step row is 24px around one 16px line; its touch target grows outside the layout.
+   Above a team card, its blank lower half widens the gap. The row gives it back, so the card
+   stands as far from the step text as from the answer. */
+[data-before-card] > section:last-child > [data-step-fold]:last-child > [data-digest-row] {
+  margin-bottom: calc((var(--text-scale-ui--line-height) - var(--layout-xxl)) / 2);
+}
+
+[data-before-card]:has(> section:last-child > [data-step-fold] > [data-digest-row] > button:first-child[aria-expanded="false"]):has(
+  + [data-transcript-part] > [data-team-line]:first-child
+) {
+  margin-bottom: 0;
+}
+
+/*
+ * The fork mark of each stored turn as one element. Drawn as an SVG it was six nodes per
+ * turn, with their layout objects and animated lengths: about 6 MB of a 2 000-turn
+ * session. The mask is Lucide's git-fork, with its stroke, caps and joins.
+ */
+.fork-mark {
+  display: inline-block;
+  flex-shrink: 0;
+  background-color: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='18' r='3'/%3E%3Ccircle cx='6' cy='6' r='3'/%3E%3Ccircle cx='18' cy='6' r='3'/%3E%3Cpath d='M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9'/%3E%3Cpath d='M12 12v3'/%3E%3C/svg%3E") center / contain no-repeat;
+}

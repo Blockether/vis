@@ -1,0 +1,9 @@
+/* The count belongs to its icon. Only the space between actions extends the hit area. */
+@utility selection-actions {
+  @apply flex items-center icon-row;
+}
+
+@utility counted-icon {
+  @apply flex items-center icon-row;
+  column-gap: var(--layout-xs);
+}

@@ -1,0 +1,43 @@
+@layer base {
+  :root {
+    --window-shadow: initial;
+    --window-radius: initial;
+    --window-icon-action: initial;
+    --window-icon-row: initial;
+    --floating-window-foreground: initial;
+    --floating-window-background: initial;
+    --floating-window-border: initial;
+    --floating-window-bar-foreground: initial;
+    --floating-window-bar-background: initial;
+    --floating-window-bar-border: initial;
+    --layout-window-bar: var(--height-lg);
+  }
+
+  [data-slot="floating-window-bar"] {
+    --icon-action: var(--window-icon-action, inherit);
+    --icon-row: var(--window-icon-row, inherit);
+  }
+}
+
+:root [data-slot='floating-window'][data-mode='float'] {
+  overflow: clip;
+  border-radius: var(--window-radius, var(--surface-radius));
+}
+
+[data-slot='floating-window'] {
+  --_shadow: var(--window-shadow);
+}
+
+@layer component-colors {
+  [data-slot="floating-window"] {
+    color: var(--floating-window-foreground, revert-layer);
+    background-color: var(--floating-window-background, revert-layer);
+    border-color: var(--floating-window-border, revert-layer);
+  }
+
+  [data-slot="floating-window-bar"] {
+    color: var(--floating-window-bar-foreground, revert-layer);
+    background-color: var(--floating-window-bar-background, revert-layer);
+    border-color: var(--floating-window-bar-border, revert-layer);
+  }
+}

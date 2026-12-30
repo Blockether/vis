@@ -1,0 +1,77 @@
+@layer base {
+  :root {
+    /* Leave component overrides unset so the local role picks its responsive default. */
+    --transcript-font: initial;
+    --transcript-text: initial;
+    --transcript-leading: initial;
+    --transcript-weight: initial;
+    --transcript-inset: initial;
+    --transcript-icon-action: initial;
+    --transcript-icon-row: initial;
+    --transcript-icon-mark: initial;
+    --transcript-icon-chip: initial;
+    --transcript-icon-text: initial;
+    --transcript-foreground: initial;
+    --transcript-background: initial;
+  }
+
+  /* A nested control inherits the responsive size once. A transcript override
+     follows it into a portal. */
+  .transcript-column {
+    --icon-action: var(--transcript-icon-action, var(--panel-icon-action, inherit));
+    --icon-row: var(--transcript-icon-row, var(--panel-icon-row, inherit));
+    --icon-mark: var(--transcript-icon-mark, var(--panel-icon-mark, inherit));
+    --icon-chip: var(--transcript-icon-chip, var(--panel-icon-chip, inherit));
+    --icon-text: var(--transcript-icon-text, inherit);
+  }
+}
+
+/* Move the transcript and its full-width bands together. */
+.transcript-column {
+  --layout-edge: var(--transcript-inset, var(--edge, var(--layout-md)));
+  --layout-gutter: var(--layout-edge);
+}
+
+/* Tabs, Activity and footers share the transcript scale. A phone reads them
+   one step below the prose, a wider screen at the size of the prose. */
+.transcript-column {
+  --font-sans: var(--transcript-font, var(--font-app));
+  --font-weight-normal: var(--transcript-weight, var(--weight-regular));
+  --text-scale-body: var(--transcript-text, var(--text-body));
+  --text-scale-body--line-height: var(--transcript-leading, var(--leading-body));
+  font-family: var(--font-sans);
+  font-weight: var(--font-weight-normal);
+  font-size: var(--text-scale-body);
+  line-height: var(--text-scale-body--line-height);
+  --text-scale-chip: var(--text-scale-ui);
+  --text-scale-chip--line-height: var(--text-scale-ui--line-height);
+  --text-scale-meta: var(--text-scale-ui);
+  --text-scale-meta--line-height: var(--text-scale-ui--line-height);
+  @variant sm {
+    --text-scale-ui: var(--text-scale-body);
+    --text-scale-ui--line-height: var(--text-scale-body--line-height);
+  }
+}
+
+.transcript-column {
+  --control-text: var(--text-scale-ui);
+  --control-leading: var(--text-scale-ui--line-height);
+}
+
+@layer component-colors {
+  .transcript-column {
+    color: var(--transcript-foreground, revert-layer);
+    background-color: var(--transcript-background, revert-layer);
+  }
+}
+
+/* Take up free space below a folded team instead of moving the whole feed down. */
+.transcript-column[data-team-fold] {
+  min-height: max(100%, var(--team-fold-min));
+}
+
+.transcript-column[data-team-fold]::after {
+  content: "";
+  flex: 1 0 0;
+  max-height: var(--team-fold-space);
+}

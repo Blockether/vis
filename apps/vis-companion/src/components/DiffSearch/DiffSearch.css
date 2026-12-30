@@ -1,0 +1,36 @@
+.diff-search {
+  font-size: var(--diff-text, var(--text-body));
+}
+
+.diff-search {
+  line-height: var(--diff-leading, var(--leading-ui));
+}
+
+.diff-search {
+  position: sticky;
+  top: var(--diff-toolbar-height, 0px);
+  z-index: 8;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--layout-xs);
+  align-items: center;
+  padding: var(--layout-xs) var(--layout-gutter) var(--layout-xs) 0;
+  background: var(--palette-surface);
+  border: 1px solid var(--palette-line2);
+}
+
+.diff-search > button {
+  min-height: 44px;
+  padding: 0 var(--layout-sm);
+}
+
+@media (pointer: fine) {
+  .diff-search > button {
+    min-height: 28px;
+  }
+}
+
+.diff-search > button[aria-pressed='true'] {
+  background: var(--palette-hover);
+  box-shadow: inset 0 -2px currentColor;
+}

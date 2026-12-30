@@ -1,4 +1,3 @@
-import './MarkdownDocument.css';
 import { useSyncExternalStore } from 'react';
 import { Markdown, type DocumentSource } from '@/components/Markdown/Markdown';
 

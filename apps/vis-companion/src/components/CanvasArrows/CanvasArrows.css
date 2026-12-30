@@ -1,0 +1,19 @@
+@theme {
+  /* An arrow of a live canvas with work on it: the dashes run toward the card where the
+     arrow ends. One period of the dash pattern, so the loop has no seam. The other
+     motions draw the eye to one item or one arrow of the board. */
+  --animate-canvas-flow: canvas-flow 700ms linear infinite;
+  --animate-canvas-edge-pulse: canvas-edge-pulse 1400ms ease-in-out infinite;
+
+  @keyframes canvas-flow {
+    to {
+      stroke-dashoffset: -9;
+    }
+  }
+
+  @keyframes canvas-edge-pulse {
+    50% {
+      opacity: 0.35;
+    }
+  }
+}

@@ -1,0 +1,3 @@
+@utility type-command { @apply text-scale-ui lg:text-scale-title; }
+@utility type-command-group { @apply text-scale-body lg:text-scale-subhead; }
+@utility type-secondary { @apply text-scale-meta lg:text-scale-ui; }

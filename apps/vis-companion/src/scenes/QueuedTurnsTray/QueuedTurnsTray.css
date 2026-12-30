@@ -1,0 +1,27 @@
+@layer base {
+  :root {
+    --queue-icon-action: initial;
+    --queue-icon-row: initial;
+    --queue-icon-mark: initial;
+    --queue-foreground: initial;
+    --queue-background: initial;
+    --layout-queue-row: var(--height-lg);
+  }
+
+  [data-chip-frame] {
+    --icon-action: var(--queue-icon-action, inherit);
+    --icon-row: var(--queue-icon-row, inherit);
+    --icon-mark: var(--queue-icon-mark, inherit);
+  }
+}
+
+@utility queue-action {
+  --layout-inline-height: var(--height-sm);
+}
+
+@layer component-colors {
+  [data-chip-frame] {
+    color: var(--queue-foreground, revert-layer);
+    background-color: var(--queue-background, revert-layer);
+  }
+}

@@ -1,0 +1,14 @@
+@layer base {
+  :root {
+    --time-label-icon-row: initial;
+    --time-label-foreground: initial;
+  }
+
+  [data-slot="time-label"] {
+    --icon-row: var(--time-label-icon-row, inherit);
+  }
+}
+
+@layer component-colors {
+  [data-slot="time-label"] { color: var(--time-label-foreground, revert-layer); }
+}

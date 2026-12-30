@@ -1,0 +1,5 @@
+@layer base {
+  :root {
+    --layout-navigation-row: var(--height-lg);
+  }
+}

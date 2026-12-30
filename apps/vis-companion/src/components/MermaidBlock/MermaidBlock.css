@@ -1,0 +1,42 @@
+@layer base {
+  :root {
+    /* Separate renderers measure text outside the app's normal flow. */
+    --diagram-font: initial;
+    --diagram-text: 14px;
+  }
+}
+
+/* Pele measures in pixels. Resolve rem and calc() before JavaScript reads the size. */
+@property --diagram-size {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+
+:root {
+  --diagram-size: var(--diagram-text);
+  /* Keep the original measuring face and code ink until a diagram font is chosen. */
+  --diagram-family: var(--diagram-font, 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, monospace);
+  --diagram-face: var(--diagram-font, var(--font-mono));
+}
+
+[data-mermaid-block] + p > em:only-child {
+  font-size: 80%;
+  line-height: 1.4;
+}
+
+[data-mermaid-block]:has(+ p > em:only-child) {
+  margin-bottom: 0;
+}
+
+[data-mermaid-block] + p:has(> em:only-child) {
+  margin-top: var(--layout-xs);
+  text-align: center;
+
+  & > em {
+    display: block;
+    max-width: min(85%, 72ch);
+    margin-inline: auto;
+    text-wrap: balance;
+  }
+}

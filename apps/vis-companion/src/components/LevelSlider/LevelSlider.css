@@ -1,6 +1,19 @@
+@layer base {
+  :root {
+    --level-slider-background: initial;
+    --level-slider-fill-background: initial;
+    --level-slider-foreground: initial;
+  }
+}
+
+@layer component-colors {
+  .level-slider { background-color: var(--level-slider-background, revert-layer); }
+  .level-slider-fill { background-color: var(--level-slider-fill-background, revert-layer); }
+  .level-slider-fill .level-slider-words { color: var(--level-slider-foreground, revert-layer); }
+}
+
 /* The level slider: a row that fills with yellow up to the chosen level. `--level-at` places the
    light at rest. While it moves, `lib/liquid.ts` shapes each layer with a clip path of its own. */
-
 @utility level-slider {
   container-type: inline-size;
   position: relative;

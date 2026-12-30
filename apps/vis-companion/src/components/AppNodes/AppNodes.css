@@ -1,0 +1,803 @@
+@layer base {
+  :root {
+    --diff-text: initial;
+    --diff-leading: initial;
+    --diff-detail-text: initial;
+    --diff-hunk-leading: 20px;
+    --diff-tree-leading: 24px;
+    --diff-add-rail-width: 4px;
+    --layout-trace-start: 15.65px;
+    --layout-trace-end: 15.66px;
+    --layout-trace-cell: 7.83px;
+    --layout-toolbar: 6.93px;
+  }
+}
+
+/* Code reads at 13/20, one step above the body text. */
+.app-diff .diff-table {
+  --text-scale-body: var(--text-scale-title);
+  --text-scale-body--line-height: var(--text-scale-title--line-height);
+}
+
+.diff-table {
+  font-family: var(--font-mono);
+  font-size: var(--text-scale-body);
+  line-height: var(--text-scale-body--line-height);
+}
+
+.diff-gutter {
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-line-button {
+  line-height: var(--text-scale-body--line-height);
+}
+
+.diff-threads {
+  font-family: var(--font-sans);
+  font-size: var(--text-scale-body);
+  line-height: var(--text-scale-body--line-height);
+}
+
+.diff-toolbar, .diff-file-path, .diff-tree-header, .diff-tree-folder, .diff-tree-file, .diff-tree-status, .diff-no-changes, [data-diff-band] {
+  font-size: var(--diff-text, var(--text-body));
+}
+
+.diff-toolbar, .diff-toolbar .diff-stat, .diff-file-path, .diff-no-changes, [data-diff-band] {
+  line-height: var(--diff-leading, var(--leading-ui));
+}
+
+.diff-toolbar button.diff-command,
+.diff-tree-header {
+  font-weight: var(--weight-label);
+}
+
+.diff-stat,
+.diff-hunk {
+  font-size: var(--diff-detail-text, var(--text-ui));
+}
+
+.diff-stat {
+  line-height: var(--diff-detail-text, var(--text-ui));
+}
+
+.diff-hunk {
+  line-height: var(--diff-hunk-leading);
+}
+
+.diff-tree-header span {
+  font-weight: var(--weight-regular);
+}
+
+.diff-tree-folder,
+.diff-tree-file {
+  line-height: var(--diff-tree-leading);
+}
+
+.diff-tree-status {
+  font-weight: var(--weight-heading);
+}
+
+.diff-threads p {
+  font-size: var(--text-scale-body);
+  line-height: var(--text-scale-body--line-height);
+}
+
+/* A review lies on the paper of its panel, with no file bands. */
+.app-diff {
+  --diff-paper: var(--color-panel);
+  background: var(--diff-paper);
+}
+
+/* Each file of a review owns its horizontal scroll. */
+.diff-file {
+  container-type: inline-size;
+  background: var(--diff-paper);
+  /* A window resize lays out every box again. A file off the screen skips that layout
+     and its paint, so a long review does not slow each resize step. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--diff-file-height, 600px);
+}
+
+.diff-file-scroll {
+  contain: paint;
+  max-width: 100%;
+  overflow-x: auto;
+  padding-bottom: var(--layout-sm);
+}
+
+.diff-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.diff-table td {
+  padding-top: 0;
+  padding-bottom: 0;
+  vertical-align: top;
+}
+
+.diff-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 0;
+  padding-left: var(--layout-trace-start);
+  /* Two characters: with the code inset, the seam holds the Add comment control. */
+  padding-right: var(--layout-trace-end);
+  text-align: right;
+  user-select: none;
+  background: var(--diff-paper);
+  color: var(--palette-dialog-hint);
+}
+
+.diff-code {
+  padding-left: var(--layout-sm);
+  padding-right: var(--layout-lg);
+  white-space: pre;
+  color: var(--palette-fg);
+}
+
+.diff-line-button {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  width: 100%;
+  padding: 0 var(--layout-trace-end) 0 var(--layout-trace-start);
+  text-align: right;
+}
+
+.diff-gutter[data-kind='add'],
+.diff-code[data-kind='add'] {
+  background: var(--color-diff-add-row);
+}
+
+.diff-gutter[data-kind='remove'],
+.diff-code[data-kind='remove'] {
+  background: var(--color-diff-del-row);
+}
+
+.diff-gutter[data-kind='add'] {
+  color: var(--color-diff-add-ink);
+  box-shadow: inset var(--diff-add-rail-width) 0 var(--color-diff-add);
+}
+
+.diff-gutter[data-kind='remove'] {
+  color: var(--color-diff-del-ink);
+  background-image: repeating-linear-gradient(180deg, var(--color-diff-del) 0 1px, transparent 1px 2px);
+  background-size: 4px 100%;
+  background-repeat: no-repeat;
+}
+
+.diff-word {
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  /* The page ink, not the code ink: it keeps 4.5:1 on the tint in every shipped theme. */
+  color: var(--palette-fg);
+  background-image: linear-gradient(var(--diff-word-tint), var(--diff-word-tint));
+  background-position: center;
+  background-size: 100% 14px;
+  background-repeat: no-repeat;
+}
+
+[data-kind='add'] .diff-word {
+  --diff-word-tint: var(--color-diff-add-word);
+}
+
+[data-kind='remove'] .diff-word {
+  --diff-word-tint: var(--color-diff-del-word);
+}
+
+.diff-empty {
+  background: var(--color-diff-filler);
+}
+
+/* Unwrapped code can be wider than the file. Its hunk grows with it, so a sticky band has room. */
+.app-diff[data-wrap='false'] .diff-hunk-block {
+  width: max-content;
+  min-width: 100%;
+}
+
+/* Each chunk of rows is its own table, and only the chunks near the viewport mount. The longest
+   line of the file sets the code width of each, so the scroll width stays when a chunk leaves. */
+.app-diff[data-split='false'][data-wrap='false'] .diff-code {
+  min-width: calc(var(--diff-code-columns, 0) * 1ch + 24px);
+}
+
+.diff-chunk-gap {
+  background: var(--diff-paper);
+}
+
+/* Chunks mount and leave while the scroll moves. WebKit anchored the scroll to a node in the diff
+   and moved it by thousands of pixels for each swap. No node in the diff is a scroll anchor. */
+.app-diff {
+  overflow-anchor: none;
+}
+
+.app-diff[data-wrap='true'] .diff-table {
+  table-layout: fixed;
+}
+
+.app-diff[data-wrap='true'] .diff-code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.app-diff[data-split='true'] .diff-gutter:nth-child(3) {
+  left: 50%;
+  right: calc(50% - var(--diff-number-width, 49px));
+  border-left: 1px solid var(--palette-line2);
+}
+
+/* Unwrapped split sides share one scroller, so a sticky number would lie over the other side. */
+.app-diff[data-split='true'][data-wrap='false'] .diff-gutter {
+  position: relative;
+  left: auto;
+  right: auto;
+}
+
+/* Each hunk is one table. A side takes the longest line of its file, and half the file at least,
+   so the seam stands at one place in every hunk. */
+.app-diff[data-split='true'][data-wrap='false'] :is(.diff-code, .diff-empty:not(.diff-gutter)) {
+  box-sizing: border-box;
+  width: max(
+    calc(var(--diff-code-columns, 0) * 1ch + 24px),
+    calc(50cqw - var(--diff-number-width, 49px) - 1px)
+  );
+}
+
+.diff-threads {
+  position: sticky;
+  left: 0;
+  width: 100cqw;
+  box-sizing: border-box;
+  background: var(--diff-paper);
+}
+
+.diff-toolbar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--layout-xs);
+  padding: 0 var(--layout-sm);
+  min-height: 32px;
+}
+
+.diff-toolbar-summary {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  align-items: center;
+  gap: var(--layout-sm);
+  color: var(--palette-dialog-hint);
+}
+
+/* A pane header draws its verbs as bare icons. Their reach is invisible. */
+.pane-header button:not([data-app-header] button, [data-diff-band] button) {
+  align-self: center;
+  color: var(--palette-dialog-hint);
+}
+
+.pane-header button:not([data-app-header] button, [data-diff-band] button):hover:not(:disabled) {
+  color: var(--palette-fg);
+}
+
+.diff-base {
+  flex: 0 100 auto;
+  color: var(--palette-dialog-hint);
+  white-space: nowrap;
+}
+
+.diff-commands {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--layout-hairline);
+}
+
+/* The menus keep one row: each label gives up width, then truncates. */
+.diff-commands > [data-view-control] {
+  flex-shrink: 1;
+}
+
+.diff-toolbar-summary > :not(.diff-commands, .diff-base),
+.diff-toolbar .diff-commands > button:first-child,
+.diff-toolbar .diff-commands > button:last-child {
+  flex-shrink: 0;
+}
+
+.diff-toolbar button.diff-command {
+  display: inline-flex;
+  width: auto;
+  max-width: 16rem;
+  min-width: 2.5rem;
+  flex-shrink: 1;
+  align-items: center;
+  gap: var(--layout-xs);
+  padding: 0 var(--layout-fixed-7);
+  color: var(--palette-fg);
+  white-space: nowrap;
+}
+
+.diff-toolbar button.diff-command:hover:not(:disabled),
+.diff-toolbar button.diff-command[aria-expanded='true'] {
+  background: var(--palette-hover);
+}
+
+.diff-toolbar button.diff-command[data-variant='primary'] {
+  color: var(--color-accent-ink);
+}
+
+.diff-toolbar button.diff-command[data-variant='destructive'] {
+  color: var(--color-err-ink);
+}
+
+.diff-toolbar button.diff-command:disabled {
+  opacity: var(--disabled-item-opacity);
+}
+
+.diff-toolbar button:not(.diff-command, [data-view-control] button):is(:enabled:hover, [aria-pressed='true'], [aria-checked='true']) {
+  color: var(--color-accent-ink);
+}
+
+@media (width >= 40rem) and (pointer: fine) {
+  .diff-toolbar {
+    min-height: 28px;
+  }
+
+  .diff-toolbar button.diff-command {
+    height: 24px;
+    padding: 0 var(--layout-fixed-7);
+  }
+}
+
+.diff-file-tree {
+  min-width: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--palette-line2);
+  padding: 0;
+}
+
+.diff-with-tree {
+  display: grid;
+  gap: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
+}
+
+.diff-with-tree {
+  align-items: start;
+}
+
+.diff-with-tree > .diff-file-tree {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.diff-with-tree > .diff-files {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  .diff-file > header {
+    min-height: 44px;
+  }
+
+  .diff-fold::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    min-height: 44px;
+  }
+
+  .diff-fold {
+    position: relative;
+  }
+}
+
+.diff-file > header {
+  background: var(--diff-paper);
+}
+
+/* A code row is one body line high; touch controls keep the app's 44px floor. A selected
+   line takes the amber pair of the theme. */
+.diff-table td {
+  height: var(--text-scale-body--line-height);
+}
+
+/* A drag over the line numbers selects lines, not text. */
+.app-diff[data-dragging] {
+  user-select: none;
+}
+
+.diff-table tr[data-selected-line] > td {
+  background-color: var(--color-accent-surface);
+}
+
+.diff-table tr[data-selected-line] > .diff-gutter {
+  color: var(--color-accent-ink);
+  z-index: 4;
+}
+
+/* A square accent block in the middle of the seam between the number and the code:
+   3.75px free on each side, so it covers neither. */
+.diff-add-comment {
+  /* A drag from the control selects lines, also on a touch screen. */
+  touch-action: none;
+  position: absolute;
+  right: -4.08px;
+  top: calc((var(--text-scale-body--line-height) - 16px) / 2);
+  z-index: 5;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--color-accent-ink);
+}
+
+.diff-add-comment:hover {
+  color: var(--palette-fg);
+}
+
+/* The reach keeps the target a row high and wider than the block. */
+.diff-add-comment::after {
+  content: '';
+  position: absolute;
+  inset: -2px -3.75px;
+}
+
+/* On other lines the control shows only under a pointer, on the number or the code. */
+.diff-add-comment[data-hover-only] {
+  visibility: hidden;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .diff-gutter:hover > .diff-add-comment[data-hover-only],
+  .diff-gutter:has(+ .diff-code:hover) > .diff-add-comment[data-hover-only] {
+    visibility: visible;
+  }
+}
+
+.diff-file-header {
+  display: flex;
+  align-items: center;
+  gap: var(--layout-compact);
+  height: 44px;
+  padding: 0 var(--layout-md) 0 var(--layout-sm);
+  position: sticky;
+  top: var(--diff-toolbar-height, 0px);
+  z-index: 5;
+}
+
+.diff-file-header .diff-fold {
+  display: flex;
+  align-items: center;
+  gap: var(--layout-sm);
+  min-width: 0;
+  text-align: left;
+  height: 100%;
+}
+
+.diff-file-path {
+  display: flex;
+  align-items: center;
+  gap: var(--layout-xs);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-old-path {
+  opacity: var(--secondary-opacity);
+}
+
+.diff-change-modified {
+  color: var(--color-accent-ink);
+}
+
+.diff-change-renamed {
+  color: var(--palette-warning);
+}
+
+.diff-change-added {
+  color: var(--color-ok-ink);
+}
+
+.diff-change-deleted {
+  color: var(--color-err-ink);
+}
+
+.diff-copy {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--palette-dialog-hint);
+}
+
+/* A context band is a strip, 8px in from the sides of its file. */
+.diff-context {
+  position: sticky;
+  left: 0;
+  display: flex;
+  width: 100cqw;
+  height: 24px;
+  padding: 0 var(--layout-sm);
+  background: var(--diff-paper);
+}
+
+.diff-context-marker {
+  width: 41.83px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  background: var(--color-diff-hunk);
+  color: var(--palette-dialog-hint);
+}
+
+.diff-hunk {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--layout-toolbar);
+  color: var(--color-diff-gutter);
+  background: var(--color-diff-hunk);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.diff-tree-header {
+  display: flex;
+  gap: var(--layout-compact);
+  align-items: center;
+  height: 32px;
+  padding: 0 var(--layout-sm);
+}
+
+.diff-tree-header span {
+  color: var(--palette-dialog-hint);
+}
+
+.diff-tree-folder,
+.diff-tree-file {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  width: 100%;
+  height: 44px;
+  padding: 0 var(--layout-sm);
+  gap: var(--layout-sm);
+  text-align: left;
+}
+
+.diff-tree-folder {
+  color: var(--palette-dialog-hint);
+}
+
+.diff-tree-modified {
+  color: var(--color-accent-ink);
+}
+
+.diff-tree-added {
+  color: var(--color-ok-ink);
+}
+
+.diff-tree-deleted {
+  color: var(--color-err-ink);
+}
+
+.diff-tree-renamed {
+  color: var(--palette-warning);
+}
+
+.diff-tree-file:hover {
+  background: var(--palette-hover);
+}
+
+.diff-tree-file[aria-current='true'] {
+  background: var(--color-accent-surface);
+  color: var(--color-accent-ink);
+}
+
+.diff-no-changes {
+  display: grid;
+  min-height: 160px;
+  place-items: center;
+  /* The quiet ink at full strength: at 70% it measured 4.05:1 in the dark theme. */
+  color: var(--palette-dialog-hint);
+}
+
+@media (pointer: fine) {
+  .diff-file-header {
+    height: 32px;
+  }
+
+  .diff-copy {
+    width: 20px;
+    height: 20px;
+    opacity: 0;
+  }
+
+  .diff-file-header:hover .diff-copy,
+  .diff-file-header:focus-within .diff-copy {
+    opacity: 1;
+  }
+
+  .diff-tree-folder,
+  .diff-tree-file {
+    height: 24px;
+  }
+}
+
+.diff-code {
+  color: var(--color-diff-code);
+}
+
+.diff-gutter {
+  color: var(--color-diff-gutter);
+}
+
+.app-diff > .diff-toolbar {
+  margin-block: 0;
+}
+
+.diff-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  padding-bottom: var(--layout-sm);
+  background: var(--diff-paper, var(--color-panel));
+  flex-wrap: wrap;
+  row-gap: var(--layout-xs);
+  overflow-x: auto;
+}
+
+.diff-toolbar-controls {
+  display: flex;
+  min-width: 0;
+  flex-shrink: 0;
+  min-height: var(--layout-field);
+  align-items: center;
+}
+
+/* The app's menus are toolbar controls, not fields: no frame, the height of the row. */
+:is(.diff-toolbar, [data-diff-band]) [data-view-control] > button[aria-haspopup='menu'] {
+  min-height: var(--diff-control-height, var(--height-md));
+  border-color: transparent;
+}
+
+.diff-commands > .diff-base {
+  margin-left: var(--layout-compact);
+}
+
+/* In the app header the menus stand at the right end and give up width first. */
+[data-diff-band] {
+  flex: 0 1 auto;
+}
+
+.pane-header:has([data-diff-band]) > h2.pane-header-title {
+  flex-shrink: 0;
+}
+
+[data-diff-band] [data-view-control] > button[aria-haspopup='menu']:not(.icon-control) {
+  gap: var(--layout-xs);
+  padding-inline: var(--layout-compact);
+}
+
+.diff-toolbar-controls > [data-view-control] {
+  flex-shrink: 0;
+}
+
+@container app-header (width < 40rem) {
+  [data-diff-band] .diff-base {
+    display: none;
+  }
+}
+
+/* Without a summary row the counts end the row of controls. */
+.diff-toolbar-controls {
+  margin-left: auto;
+}
+
+.diff-toolbar-controls > .diff-stat {
+  margin-left: auto;
+  padding-inline: var(--layout-xs);
+}
+
+@variant narrow-pane {
+  /* A narrow pane stacks the rows: an auto margin would stop the stretch to its width. */
+  .diff-toolbar-controls {
+    margin-left: 0;
+  }
+
+  .diff-toolbar {
+    flex-direction: column;
+    /* A wrapping column sizes each line to its content, so the controls would not get
+       the width of the pane. */
+    flex-wrap: nowrap;
+    align-items: stretch;
+    row-gap: var(--layout-xs);
+  }
+
+  /* All controls keep one row, the app's menu too: on a small screen each button gives
+     up width, down from its 44px, until the row fits the pane (user report: the "More"
+     menu took a second row on a phone). */
+  .diff-toolbar-controls > button:not(.sr-only),
+  .diff-layout,
+  .diff-toolbar .diff-layout button {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  /* The first row is as high as a control: it takes the 44px or 28px of the toolbar for
+     the pointer in use. The line counts stand at its right end, above the counts of each file. */
+  .diff-toolbar-summary {
+    flex: auto;
+    min-height: inherit;
+  }
+
+  .diff-toolbar-summary > .diff-stat {
+    margin-left: auto;
+    margin-right: var(--layout-xs);
+  }
+
+  /* The scope menu names the range; the base does not fit beside it on a phone. */
+  .diff-base {
+    display: none;
+  }
+}
+
+.diff-code {
+  padding-left: var(--layout-trace-cell);
+  padding-right: var(--layout-trace-cell);
+}
+
+/* The current match keeps the row paper, so the code keeps its contrast. Amber rules mark it. */
+.diff-table tr[data-search-current] > td {
+  box-shadow:
+    inset 0 1px var(--color-accent),
+    inset 0 -1px var(--color-accent);
+}
+
+.diff-file-path {
+  display: flex;
+  align-items: center;
+  gap: var(--layout-sm);
+}
+
+.diff-file-path > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.diff-tree-folder::after {
+  content: '';
+  width: 4px;
+  height: 4px;
+  background: currentColor;
+  opacity: var(--muted-opacity);
+}
+
+.diff-code mark[data-search-hit] {
+  background: var(--color-accent);
+  color: var(--color-accent-foreground);
+}
+
+.diff-toolbar .diff-stat {
+  flex-direction: row-reverse;
+}
+
+@variant narrow-pane {
+  /* In a narrow pane the counts of the diff stand above the counts of each file: one order for both. */
+  .diff-toolbar .diff-stat {
+    flex-direction: row;
+  }
+}

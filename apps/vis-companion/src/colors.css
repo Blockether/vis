@@ -81,12 +81,6 @@
   --color-warn-strong: var(--palette-warning-border);
   --color-warn-surface: var(--palette-warning-bg);
   --color-warn-edge: var(--palette-warning-border);
-  /* BROWN, the unsent-composer mark. It stands where LIVE and IDLE stand, so it
-     cannot wear a colour already spoken for: green is running, amber is waiting
-     on a human, red is cut off. No shipped palette carries a brown, so the hue
-     is fixed here and then bent toward the theme's own ink the way
-     --color-err-ink is — brown on a light page, tan on a dark one, and a 10px
-     bold label that clears 4.5:1 in every shipped theme. */
   /* Session status dots: each state its own hue in every theme, taken from the theme's
      syntax palette (blue, orange, violet) so none repeats ok, warning or err. */
   --color-status-new: var(--palette-code-syntax-number);
@@ -185,8 +179,8 @@
   --color-footer-error: var(--palette-footer-error);
   --color-cancelled: var(--palette-cancelled-bg);
   --color-cancelled-foreground: var(--palette-cancelled-fg);
-  /* The roles of agents.json. Each role reads in its own ink in the team table. */
-  /* The leader is the Vis agent of the main session, so it wears the ink of Vis in the transcript. */
+  /* The roles of agents.json. Each role reads in its own ink in the team table.
+     The leader is the Vis agent of the main session, so it wears the ink of Vis in the transcript. */
   --color-role-leader: var(--palette-ai-role-fg);
   --color-role-research: var(--palette-code-syntax-number);
   --color-role-implement: var(--palette-code-syntax-string);
@@ -230,16 +224,12 @@
 
 /* Keep "none" out of a comma-separated shadow list. Resolve each layer locally
    so a menu opened in a dialog never borrows the dialog override. */
+@property --_shadow {
+  syntax: '*';
+  inherits: false;
+}
 @utility shadow-float {
-  box-shadow: var(--float-shadow);
-  &:is([data-slot='dropdown-menu-content'], [data-slot='select-content']) {
-    box-shadow: var(--menu-shadow, var(--float-shadow));
-  }
-  &:is([data-slot='dialog-content'], [data-shadow='dialog']) { box-shadow: var(--dialog-shadow, var(--float-shadow)); }
-  &[data-slot='tooltip-content'] { box-shadow: var(--tooltip-shadow, var(--float-shadow)); }
-  &:is([data-slot='popover-content'], [data-shadow='popover']) { box-shadow: var(--popover-shadow, var(--float-shadow)); }
-  &[data-slot='toast'] { box-shadow: var(--toast-shadow, var(--float-shadow)); }
-  &[data-slot='floating-window'] { box-shadow: var(--window-shadow, var(--float-shadow)); }
+  box-shadow: var(--_shadow, var(--float-shadow));
 }
 
 /* The shadcn/ui names of the palette, for `src/components/ui`. Each name maps to a
@@ -300,124 +290,6 @@
   --color-machine-olive: #8e8b10;
 }
 
-/* The colours of a live canvas. An item or an arrow names one hue (`--cv`) with
-   `data-canvas-color`, or takes the hue of its tone. Each paint comes from that hue
-   and the palette of the theme, so one name reads on a light page and on a dark one:
-   the ink bends toward the text colour, and a fill bends toward the surface.
-   An item with no hue and no tone keeps the plain paints of the board. */
-[data-canvas] {
-  --cv-ink: var(--palette-fg);
-  --cv-edge: color-mix(in oklab, var(--palette-fg) 26%, var(--palette-surface));
-  --cv-soft: var(--palette-surface);
-  --cv-faint: color-mix(in oklab, var(--palette-fg) 4%, transparent);
-  --cv-tint: color-mix(in oklab, var(--palette-fg) 7%, var(--palette-surface));
-  --cv-solid: var(--palette-fg);
-  --cv-on: var(--palette-bg);
-  --cv-glow: color-mix(in oklab, var(--palette-fg) 55%, transparent);
-}
-[data-canvas-tone='running'] {
-  --cv: var(--palette-warning);
-}
-[data-canvas-tone='ok'] {
-  --cv: var(--palette-ok);
-}
-[data-canvas-tone='warn'] {
-  --cv: var(--palette-warning-border);
-}
-[data-canvas-tone='error'] {
-  --cv: var(--palette-err);
-}
-[data-canvas-color='gray'] {
-  --cv: #8b93a1;
-}
-[data-canvas-color='red'] {
-  --cv: #ef4444;
-}
-[data-canvas-color='orange'] {
-  --cv: #f97316;
-}
-[data-canvas-color='yellow'] {
-  --cv: #eab308;
-}
-[data-canvas-color='green'] {
-  --cv: #22c55e;
-}
-[data-canvas-color='teal'] {
-  --cv: #14b8a6;
-}
-[data-canvas-color='blue'] {
-  --cv: #3b82f6;
-}
-[data-canvas-color='purple'] {
-  --cv: #a855f7;
-}
-[data-canvas-color='pink'] {
-  --cv: #ec4899;
-}
-/* A page with one ink has no hues: a colour is the ink, and a solid fill is the ink
-   with the words in the colour of the page. */
-:where([data-theme^='paper'], [data-theme^='high-contrast-']) :is([data-canvas-color], [data-canvas-tone]) {
-  --cv: var(--palette-fg);
-}
-:is(
-    [data-canvas-color],
-    [data-canvas-tone='running'],
-    [data-canvas-tone='ok'],
-    [data-canvas-tone='warn'],
-    [data-canvas-tone='error']
-  ) {
-  --cv-ink: color-mix(in oklab, var(--cv) 68%, var(--palette-fg));
-  --cv-edge: color-mix(in oklab, var(--cv) 62%, var(--palette-surface));
-  --cv-soft: color-mix(in oklab, var(--cv) 11%, var(--palette-surface));
-  --cv-faint: color-mix(in oklab, var(--cv) 10%, transparent);
-  --cv-tint: color-mix(in oklab, var(--cv) 24%, var(--palette-surface));
-  --cv-solid: var(--cv);
-  --cv-on: #12141a;
-  --cv-glow: color-mix(in oklab, var(--cv) 70%, transparent);
-}
-:where([data-theme^='paper'], [data-theme^='high-contrast-']) :is([data-canvas-color], [data-canvas-tone]) {
-  --cv-on: var(--palette-bg);
-}
-/* A card that waits stands back: the paper of the page and a quiet edge. */
-[data-canvas-tone='idle']:not([data-canvas-color]) {
-  --cv-edge: var(--palette-field-edge);
-  --cv-soft: var(--palette-bg);
-}
-/* How much of the colour fills an item. A solid item has its words, its icon and its
-   bar in the ink that reads on the colour. A sticky note is a sheet of the colour,
-   and a frame stays faint so that its items stand out. */
-[data-canvas] {
-  --cv-title: var(--palette-fg);
-  --cv-text: var(--palette-dialog-fg);
-  --cv-hint: var(--palette-dialog-hint);
-}
-[data-canvas-fill='none'] {
-  --cv-fill: transparent;
-}
-[data-canvas-fill='soft'] {
-  --cv-fill: var(--cv-soft);
-}
-[data-canvas-fill='solid'] {
-  --cv-fill: var(--cv-solid);
-}
-[data-canvas-kind='note'][data-canvas-fill='soft'] {
-  --cv-fill: var(--cv-tint);
-}
-[data-canvas-kind='frame'][data-canvas-fill='soft'] {
-  --cv-fill: var(--cv-faint);
-}
-[data-canvas-kind='frame'][data-canvas-fill='solid'] {
-  --cv-fill: var(--cv-soft);
-}
-[data-canvas-kind][data-canvas-fill='solid']:not([data-canvas-kind='frame']) {
-  --cv-title: var(--cv-on);
-  --cv-text: var(--cv-on);
-  --cv-hint: color-mix(in oklab, var(--cv-on) 74%, var(--cv-solid));
-  --cv-ink: var(--cv-on);
-  --cv-edge: color-mix(in oklab, var(--cv-solid) 78%, var(--palette-fg));
-  --cv-tint: color-mix(in oklab, var(--cv-on) 22%, var(--cv-solid));
-}
-
 /* Find in transcript: every match in the found part, and the one the counter names. */
 ::highlight(transcript-hit) {
   background-color: #f6e39a;
@@ -429,31 +301,6 @@
   color: #1a0d00;
 }
 
-/* Streamed text (lib/text-reveal): letters that do not show yet, then the steps of their
-   fade from the newest letters. Each step is the text's own color with transparency.
-   A selector without `data-reveal` makes the browser compute six more styles for each element. */
-[data-reveal]::highlight(reveal-hidden) {
-  color: transparent;
-}
-[data-reveal]::highlight(reveal-1) {
-  color: color-mix(in srgb, var(--reveal-ink, currentColor) 10%, transparent);
-}
-[data-reveal]::highlight(reveal-2) {
-  color: color-mix(in srgb, var(--reveal-ink, currentColor) 30%, transparent);
-}
-[data-reveal]::highlight(reveal-3) {
-  color: color-mix(in srgb, var(--reveal-ink, currentColor) 50%, transparent);
-}
-[data-reveal]::highlight(reveal-4) {
-  color: color-mix(in srgb, var(--reveal-ink, currentColor) 70%, transparent);
-}
-[data-reveal]::highlight(reveal-5) {
-  color: color-mix(in srgb, var(--reveal-ink, currentColor) 90%, transparent);
-}
-[data-reveal-wait] {
-  opacity: 0;
-}
-
 .app-diff {
   --color-diff-hunk: var(--palette-hover);
 }
@@ -462,9 +309,6 @@
   --absolute-white: #fff;
   --absolute-black: #000;
   --brand-yellow: #ffda00;
-  --hue-stops: #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00;
-  --hue-track: linear-gradient(to right, var(--hue-stops));
-  --hue-swatch: conic-gradient(var(--hue-stops));
 }
 
 @theme inline {

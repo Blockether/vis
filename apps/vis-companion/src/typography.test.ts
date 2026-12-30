@@ -1,5 +1,6 @@
 import { globSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
+import { appStyles, isOwnSheet, ownSheets } from './test-styles';
 
 const catalog = readFileSync('src/typography.css', 'utf8');
 const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], {
@@ -33,13 +34,15 @@ it('loads the type catalog and catches direct sizes even behind variants', () =>
 });
 
 it('does not apply default font sizes after resetting the Tailwind scale', () => {
-  const rules = catalog.match(/@apply\s+[^;]+/g) ?? [];
+  const rules = appStyles.match(/@apply\s+[^;]+/g) ?? [];
   expect(rules.join('\n').match(/(?:\s|:)text-(?:xs|sm|base|lg|\d*xl)\b/g)).toBeNull();
 });
 
-it('keeps screen typography in typography.css', () => {
+// A component binds its own text to the steps of the scale. Only typography.css sets the steps.
+it('keeps screen typography in the style sheets', () => {
   const violations: string[] = [];
   for (const { file, source } of sources) {
+    if (isOwnSheet(file)) continue;
     source.split('\n').forEach((line, index) => {
       if (/^\s*(?:\/\/|\/\*|\*)/.test(line)) return;
       const match = localType(line);
@@ -50,7 +53,7 @@ it('keeps screen typography in typography.css', () => {
 });
 
 it('defines every typography role used by the app', () => {
-  const roles = new Set(Array.from(catalog.matchAll(/(?:@utility |\.)([\w-]+)/g), (match) => match[1]));
+  const roles = new Set(Array.from(appStyles.matchAll(/(?:@utility |\.)([\w-]+)/g), (match) => match[1]));
   const missing = new Set<string>();
   const tokens = new Set(scale.map((name) => `--text-scale-${name}`));
   for (const { source } of sources) {
@@ -66,14 +69,14 @@ it('defines every typography role used by the app', () => {
 
 // User report: the steps, their tabs and Activity each had another size than the reply.
 it('reads the whole transcript at one size', () => {
-  const column = /\.transcript-column\s*\{([^}]*\{[^}]*\}[^}]*)\}/.exec(catalog)?.[1] ?? '';
+  const column = /\.transcript-column\s*\{([^}]*\{[^}]*\}[^}]*)\}/.exec(ownSheets.get('src/components/ConversationTranscript/ConversationTranscript.css')!)?.[1] ?? '';
   for (const name of ['chip', 'meta']) {
     expect(column).toContain(`--text-scale-${name}: var(--text-scale-ui);`);
     expect(column).toContain(`--text-scale-${name}--line-height: var(--text-scale-ui--line-height);`);
   }
   // User report: on a phone the steps, times and footers were a little too large.
   expect(column).toMatch(/@variant sm \{\s*--text-scale-ui: var\(--text-scale-body\);/);
-  expect(catalog).toMatch(/\.type-turn-meta\s*\{ @apply text-scale-ui sm:text-scale-body; \}/);
+  expect(appStyles).toMatch(/\.type-turn-meta\s*\{ @apply text-scale-ui sm:text-scale-body; \}/);
 });
 
 it('keeps label weight stable when controls change state', () => {
@@ -91,6 +94,6 @@ it('keeps label weight stable when controls change state', () => {
 });
 
 it('keeps Council and speaker labels on the session title scale at every width', () => {
-  expect(catalog).toMatch(/@utility type-navigation-copy\s*\{\s*@apply text-scale-body;/);
-  expect(catalog).not.toContain('.type-turn-meta.emphasis-strong > span:first-child');
+  expect(appStyles).toMatch(/@utility type-navigation-copy\s*\{\s*@apply text-scale-body;/);
+  expect(appStyles).not.toContain('.type-turn-meta.emphasis-strong > span:first-child');
 });

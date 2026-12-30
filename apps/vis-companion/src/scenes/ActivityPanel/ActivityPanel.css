@@ -1,0 +1,53 @@
+@layer base {
+  :root {
+    --activity-verb-width: initial;
+  }
+
+  .type-activity-meta {
+    --icon-row: var(--icon-mark);
+  }
+}
+
+/* Align both the rail and the leading icon with the first operation. */
+[data-activity-axis] {
+  --layout-activity-row: var(--layout-transcript-row);
+  --layout-activity-centre: calc(var(--layout-hairline) + var(--layout-activity-row) / 2);
+}
+
+[data-activity-chronology]::before {
+  inset-block: var(--layout-activity-centre);
+  left: calc((var(--icon-row) - var(--layout-pixel)) / 2);
+}
+
+@utility activity-verb {
+  min-width: var(--activity-verb-width, 8ch);
+}
+
+@utility activity-icon {
+  top: calc(var(--layout-activity-centre) - var(--icon-row) / 2);
+}
+
+/* Keep the line box of the row. Its trailing counts and clock use smaller marks. */
+@utility type-activity-meta {
+  font-size: max(var(--small-label-text), calc(var(--text-scale-ui) - var(--layout-pixel)));
+  line-height: var(--text-scale-ui--line-height);
+}
+
+/* Count from the right because empty results disappear. Share digit widths
+   across the Activity heading, test groups and language rows. */
+[data-count-digits] {
+  min-width: 0.7em;
+}
+
+[data-activity-axis]:has([data-count-pair]:nth-last-child(1 of [data-count-pair]) > [data-count-digits="2"]) { --count-1: 1.4em; }
+[data-activity-axis]:has([data-count-pair]:nth-last-child(1 of [data-count-pair]) > [data-count-digits="3"]) { --count-1: 2.1em; }
+[data-activity-axis]:has([data-count-pair]:nth-last-child(1 of [data-count-pair]) > [data-count-digits="4"]) { --count-1: 2.8em; }
+[data-count-pair]:nth-last-child(1 of [data-count-pair]) > [data-count-digits] { min-width: var(--count-1, 0.7em); }
+[data-activity-axis]:has([data-count-pair]:nth-last-child(2 of [data-count-pair]) > [data-count-digits="2"]) { --count-2: 1.4em; }
+[data-activity-axis]:has([data-count-pair]:nth-last-child(2 of [data-count-pair]) > [data-count-digits="3"]) { --count-2: 2.1em; }
+[data-activity-axis]:has([data-count-pair]:nth-last-child(2 of [data-count-pair]) > [data-count-digits="4"]) { --count-2: 2.8em; }
+[data-count-pair]:nth-last-child(2 of [data-count-pair]) > [data-count-digits] { min-width: var(--count-2, 0.7em); }
+[data-activity-axis]:has([data-count-pair]:nth-last-child(3 of [data-count-pair]) > [data-count-digits="2"]) { --count-3: 1.4em; }
+[data-activity-axis]:has([data-count-pair]:nth-last-child(3 of [data-count-pair]) > [data-count-digits="3"]) { --count-3: 2.1em; }
+[data-activity-axis]:has([data-count-pair]:nth-last-child(3 of [data-count-pair]) > [data-count-digits="4"]) { --count-3: 2.8em; }
+[data-count-pair]:nth-last-child(3 of [data-count-pair]) > [data-count-digits] { min-width: var(--count-3, 0.7em); }

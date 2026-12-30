@@ -1,0 +1,10 @@
+@layer base {
+  :root {
+    --sheet-scrim: initial;
+    --sheet-background: initial;
+  }
+}
+
+@layer component-colors {
+  [data-slot="dialog"][data-side] { background-color: var(--sheet-background, revert-layer); }
+}

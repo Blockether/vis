@@ -1,0 +1,26 @@
+@layer base {
+  :root {
+    --visualization-font: ui-monospace, monospace;
+    --visualization-text: 14px;
+    --visualization-leading: 1.5;
+    --visualization-inset: 8px;
+    --layout-visualization: var(--visualization-inset);
+  }
+}
+
+:root {
+  --visualization-frame-font: var(--visualization-text)/var(--visualization-leading) var(--visualization-font);
+}
+
+/* In Chrome device emulation the sandbox raster is clipped to the root
+   document extent before the frame is scaled. Leave room for that raster
+   outside the locked viewport without resizing any transcript scroller. */
+html:has(iframe[data-scaled-visualization])::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 400vw;
+  height: 400vh;
+  pointer-events: none;
+  visibility: hidden;
+}
