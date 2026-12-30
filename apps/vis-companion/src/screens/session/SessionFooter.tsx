@@ -12,7 +12,8 @@ import { QueueFlight } from '../../lib/queue-flight';
 import { speechOutput } from '../../lib/speech';
 import { liveVoicePanel } from './live-voice-panel';
 import { ComposerCard } from './ComposerCard';
-import { StatusLines } from '../../components/StatusLines';
+import { StatusLines, StatusToggle } from '../../components/StatusLines';
+import { CollapsibleContent } from '../../components/ui/collapsible';
 import { voiceDownloadLines } from './voice-download-lines';
 import type { SessionViewModel } from './model';
 import { runningTurnIteration, runningTurnPhase } from './turn-phase';
@@ -23,7 +24,7 @@ const JUMP_TO_LATEST_CLASS =
 
 const LiveVoicePanel = liveVoicePanel.Screen;
 
-export function PhaseStatus({ model, joined, queue }: { model: SessionViewModel; joined: boolean; queue?: ReactNode }) {
+export function PhaseStatus({ model, joined, controls }: { model: SessionViewModel; joined: boolean; controls?: ReactNode }) {
   const { sessionAgentName, connected, runningTurn } = model.turnState;
   if (runningTurn?.status !== 'running') return null;
   const progress = connected && !runningTurn.cancelling ? runningTurn.progress : undefined;
@@ -41,7 +42,7 @@ export function PhaseStatus({ model, joined, queue }: { model: SessionViewModel;
     wait: progress?.wait,
     busy: progress?.busy,
     startedAt: progress?.extensionWaitStartedAt ?? runningTurn.startedAt,
-    queue,
+    controls,
   };
   if (joined) return <TeamPhase {...props} />;
   return (
@@ -51,24 +52,32 @@ export function PhaseStatus({ model, joined, queue }: { model: SessionViewModel;
   );
 }
 
-/** The running line and the queue right under it. The team, if any, follows both. */
-function PhaseAndQueue({ model, joined }: { model: SessionViewModel; joined: boolean }) {
+/** The state of a list under the running line. It belongs to one session: another session starts folded. */
+function useSessionFold(sid: string) {
+  const [openIn, setOpenIn] = useState<string | null>(null);
+  return { open: openIn === sid, onOpenChange: (open: boolean) => setOpenIn(open ? sid : null), listId: useId() };
+}
+
+/** The running line with the status and the queue right under it. The team, if any, follows them. */
+function PhaseAndQueue({ model, joined, hideComposer }: { model: SessionViewModel; joined: boolean; hideComposer?: boolean }) {
   const { client, sid } = model.route;
   const { setError } = model.sessionNotices;
   const { running, runningTurn } = model.turnState;
   const { queueMove, visibleQueue, queuePaused } = model.turnQueue;
   const { editQueued, moveQueued, steerQueued, gatherQueued } = model.queuedDrafts;
-  // The fold belongs to one session: another session starts folded.
-  const [openQueue, setOpenQueue] = useState<string | null>(null);
-  const fold = {
-    open: openQueue === sid,
-    onOpenChange: (open: boolean) => setOpenQueue(open ? sid : null),
-    listId: useId(),
-  };
+  const fold = useSessionFold(sid);
+  const statusFold = useSessionFold(sid);
   // A subagent and an archived session take no input, so they show no queue.
-  const queued = model.headerModel.isSubagent || model.conversation.isArchived ? [] : visibleQueue;
+  const takesInput = !model.headerModel.isSubagent && !model.conversation.isArchived;
+  const queued = takesInput ? visibleQueue : [];
+  const lines = takesInput && !hideComposer ? voiceDownloadLines(model) : [];
+  // A failure never folds: the user must see it.
+  const failedLines = lines.filter((line) => line.state === 'failed');
+  const runningLines = lines.filter((line) => line.state === 'running');
+  const isRunning = runningTurn?.status === 'running';
+  const hasStatus = isRunning && runningLines.length > 0;
   // Without a running line, or with a paused queue to continue, the queue keeps its own header.
-  const inPhaseLine = runningTurn?.status === 'running' && !queuePaused && queued.length > 0;
+  const inPhaseLine = isRunning && !queuePaused && queued.length > 0;
   const rows = { client, sid, queued, running, onError: setError };
   // The count of the transcript goes on in the queue.
   const settled = model.visibleTurns.visibleTurns.at(-1)?.position;
@@ -79,7 +88,19 @@ function PhaseAndQueue({ model, joined }: { model: SessionViewModel; joined: boo
     // The draft keeps the keyboard until the editor of a queued message takes it over.
     <div ref={root} className="contents" onMouseDown={keepKeyboardInside}>
       <QueueFlight root={root} sid={sid} queued={queued} open={fold.open} listId={fold.listId} />
-      <PhaseStatus model={model} joined={joined} queue={inPhaseLine && <QueueToggle count={queued.length} {...fold} />} />
+      <PhaseStatus model={model} joined={joined} controls={(hasStatus || inPhaseLine) && (
+        <>
+          {hasStatus && <StatusToggle lines={runningLines} {...statusFold} />}
+          {inPhaseLine && <QueueToggle count={queued.length} {...fold} />}
+        </>
+      )} />
+      <StatusLines lines={failedLines} />
+      {runningLines.length > 0 && (
+        // Without a running line nothing can open the status, so it stays open.
+        <CollapsibleContent id={statusFold.listId} open={!isRunning || statusFold.open} isKept growsUp>
+          <StatusLines lines={runningLines} />
+        </CollapsibleContent>
+      )}
       <QueuedTurnsTray
         key={sid}
         {...rows}
@@ -169,7 +190,6 @@ function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: 
             }}
           />
         )}
-        <StatusLines lines={voiceDownloadLines(model)} />
         <ComposerCard model={model} />
       </div>
     </>
@@ -223,7 +243,7 @@ export function SessionFooter({ model, hideComposer }: { model: SessionViewModel
 
         {/* The live team of this session, above the composer. */}
         <AgentDock
-          renderPhase={joined => <PhaseAndQueue model={model} joined={joined} />}
+          renderPhase={joined => <PhaseAndQueue model={model} joined={joined} hideComposer={hideComposer} />}
           agents={agents}
           clocks={clocks}
           sid={sid}

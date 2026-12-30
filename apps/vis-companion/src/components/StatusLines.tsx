@@ -1,7 +1,8 @@
 import { CloseButton } from '@/components/ui/button';
 import { FOOTER_TITLE } from '@/components/ui/classes';
 import { keepKeyboard } from '../lib/keyboard';
-import { ProgressMeter } from './ProgressMeter';
+import { ProgressMeter, ProgressRing } from './ProgressMeter';
+import { PhaseToggle } from './PhaseToggle';
 
 /** One thing that runs or failed beside the session. */
 export type StatusLine = {
@@ -38,6 +39,27 @@ function Line({ id, text, state, progress, isAnnounced = true, onDismiss }: Stat
         </span>
       )}
     </div>
+  );
+}
+
+/** The running lines as one ring in the running line. It opens the lines under it. */
+export function StatusToggle({ lines, open, onOpenChange, listId }: {
+  lines: readonly StatusLine[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  listId: string;
+}) {
+  const known = lines.flatMap(({ progress }) => progress ?? []);
+  const announced = lines.filter((line) => line.isAnnounced !== false);
+  const label = lines.map(({ text, progress }) => progress === undefined ? text : `${text}, ${Math.round(progress * 100)}%`).join('; ');
+  return (
+    <>
+      <PhaseToggle label={label} open={open} onOpenChange={onOpenChange} listId={listId}>
+        <ProgressRing value={known.length ? known.reduce((sum, value) => sum + value, 0) / known.length : undefined} />
+      </PhaseToggle>
+      {/* The folded lines are silent, so their text is announced here. */}
+      {!open && announced.length > 0 && <span className="sr-only" role="status">{announced.map((line) => line.text).join('; ')}</span>}
+    </>
   );
 }
 

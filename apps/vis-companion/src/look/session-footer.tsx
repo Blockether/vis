@@ -16,6 +16,7 @@ import type { VoiceModel } from '../lib/wire.generated';
 const listening: Record<string, VoiceModel> = {
   download: { status: 'ready', engine: 'gigaam-local' },
   'download-both': { status: 'downloading', engine: 'gigaam-local', progress: 10 },
+  'download-open': { status: 'downloading', engine: 'gigaam-local', progress: 10 },
   'download-dictation': { status: 'downloading', engine: 'gigaam-local', progress: 10 },
   'download-failed': { status: 'failed', engine: 'gigaam-local', error: 'The disk is full.' },
 };
@@ -38,7 +39,7 @@ function mountFooter(state: string) {
   const tasks: Task[] = [{ ...task, session_id: session.id, kind: 'tool', state: 'running', started_at: started }];
   let seq = 0;
   const messages = ['Check the mobile layout too.', 'Test the migration rollback.', 'Summarize the changes.'];
-  let turns: QueuedTurn[] = sidebar || state === 'running' || listening[state] || state === 'team' ? [] :
+  let turns: QueuedTurn[] = sidebar || state === 'running' || (listening[state] && state !== 'download-both') || state === 'team' ? [] :
     messages.map((request, i) => ({ turnId: `next-${i}`, request, preview: request, attachments: [] }));
   const mark = (id: string, deliver: TurnQueuedPayload['deliver']) => {
     turns = turns.map(row => row.turnId === id ? { ...row, deliver } : row);
@@ -135,6 +136,13 @@ export const SessionFooterScene: SceneView = ({ state, ready }) => {
       const footer = view.container.querySelector('footer')!;
       if (state === 'expanded') footer.querySelector<HTMLButtonElement>('[data-agent-dock] button[aria-expanded="false"]')?.click();
       if (state === 'download' || state === 'download-both') void showVoiceDownload(view.container).then(ready);
+      else if (state === 'download-open') {
+        void showVoiceDownload(view.container).then(() => {
+          footer.querySelector<HTMLButtonElement>('[data-live-phase] button[aria-label^="Downloading"]')?.click();
+          // The list opens with a motion.
+          setTimeout(ready, 400);
+        });
+      }
       else if (state === 'download-failed') void showVoiceFailure(view.container).then(ready);
       else frame = requestAnimationFrame(ready);
     });

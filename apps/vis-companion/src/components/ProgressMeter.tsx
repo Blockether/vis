@@ -26,3 +26,14 @@ export function ProgressMeter({ value, label }: { value: number; label: string }
     </span>
   );
 }
+
+/** The same fraction as a ring, in the size of an icon in a row. Its button says the number. */
+export function ProgressRing({ value }: { value?: number }) {
+  const clamped = Math.max(0, Math.min(1, value ?? 0));
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" strokeWidth="4" className="size-(--vis-icon-row) shrink-0 -rotate-90">
+      <circle cx="12" cy="12" r="9" className="stroke-edge-strong" />
+      {clamped > 0 && <circle cx="12" cy="12" r="9" pathLength="100" strokeDasharray={`${clamped * 100} 100`} className="stroke-current" />}
+    </svg>
+  );
+}

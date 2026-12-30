@@ -1756,6 +1756,7 @@ function traceEntry(
   step: HeldStep,
   answered: ReadonlySet<string>,
   seenPresentation: Set<string>,
+  foldedNoteId?: string,
 ) {
   const presentation = (step.presentation_content ?? []).filter((block) => {
     if (seenPresentation.has(block.id)) return false;
@@ -1764,7 +1765,9 @@ function traceEntry(
   });
   return {
     step,
-    thinking: shownReasoning(step.thinking),
+    thinking: step.id === foldedNoteId
+      ? [shownReasoning(step.thinking), step.assistant_prose?.trim()].filter(Boolean).join('\n\n')
+      : shownReasoning(step.thinking),
     prose: traceProse(step, answered),
     presentation,
     blocks: step.blocks,
@@ -1817,10 +1820,11 @@ function buildSegments(
   steps: HeldStep[],
   answered: ReadonlySet<string> = NOTHING_ANSWERED,
   answeredIds: ReadonlySet<string> = NOTHING_ANSWERED,
+  foldedNoteId?: string,
 ): TraceSegmentData[] {
   const seenPresentation = new Set(answeredIds);
   const visible = steps
-    .map((step) => traceEntry(step, answered, seenPresentation))
+    .map((step) => traceEntry(step, answered, seenPresentation, foldedNoteId))
     .filter(
       ({ thinking, prose, presentation, blocks, attachments, userInput }) =>
         thinking ||
@@ -2718,6 +2722,7 @@ export const StepTrace = memo(function StepTrace({
   steps,
   answered = NOTHING_ANSWERED,
   answeredIds = NOTHING_ANSWERED,
+  foldedNoteId,
   live = false,
   isNewTurn = false,
   whole = false,
@@ -2731,6 +2736,7 @@ export const StepTrace = memo(function StepTrace({
   answered?: ReadonlySet<string>;
   /** Canonical blocks already displayed in the answer. */
   answeredIds?: ReadonlySet<string>;
+  foldedNoteId?: string;
   live?: boolean;
   /** The turn began while the reader watches, so its first step enters too. */
   isNewTurn?: boolean;
@@ -2751,8 +2757,8 @@ export const StepTrace = memo(function StepTrace({
   const stepRef = useRef({ size: SEGMENT_RAMP_START, startedAt: 0 });
 
   const segments = useMemo(
-    () => buildSegments(steps, answered, answeredIds),
-    [steps, answered, answeredIds],
+    () => buildSegments(steps, answered, answeredIds, foldedNoteId),
+    [steps, answered, answeredIds, foldedNoteId],
   );
 
   // The newest step when the trace mounts. A session switch mounts a running turn again,
@@ -3253,7 +3259,7 @@ export function TurnPhaseLine({
   busy,
   still = false,
   terminal = false,
-  queue,
+  controls,
 }: {
   docked?: boolean;
   phase: string;
@@ -3268,8 +3274,8 @@ export function TurnPhaseLine({
   still?: boolean;
   /** A final phase keeps the same slot but has no in-progress punctuation. */
   terminal?: boolean;
-  /** The control that opens the queue, before the iteration. */
-  queue?: ReactNode;
+  /** The controls that open the lists under the line, before the iteration. */
+  controls?: ReactNode;
 }) {
   const ticking = !still && !terminal;
   // The shared clock renders this line once a second, together with the other clocks.
@@ -3283,13 +3289,13 @@ export function TurnPhaseLine({
   return (
     <>
       <div
-        className={`${docked ? 'footer-row-height' : terminal ? 'mt-(--layout-xs)' : 'mt-(--layout-xl)'} flex select-none items-center gap-(--layout-gap) ${FOOTER_TITLE} text-vis-message`}
+        className={`${docked ? 'footer-row-height' : terminal ? 'mt-(--layout-xs)' : 'mt-(--layout-xl)'} flex select-none items-center gap-(--layout-gap) ${terminal ? 'type-transcript' : FOOTER_TITLE} text-vis-message`}
       >
         <span aria-hidden="true" className={cn('min-w-0 select-none truncate', ticking && 'shimmer-text')}>
           {phase}
           {terminal ? null : '...'}
         </span>
-        <PhaseMeta queue={queue} iteration={terminal ? undefined : iteration} time={ticking ? elapsed : null} />
+        <PhaseMeta controls={controls} iteration={terminal ? undefined : iteration} time={ticking ? elapsed : null} />
       </div>
       {ticking && (wait || busy) ? (
         <div
@@ -4384,7 +4390,13 @@ function answerContent(turn: HeldTurn, streaming: boolean) {
   const settleNotice = cancelled
     ? blocks.filter((block) => block.type === 'notice').find((block) => isForkNotice(block) || isLeaderCancelNotice(block))
     : undefined;
-  const shownBlocks = settleNotice ? blocks.filter((block) => block !== settleNotice) : blocks;
+  // On cancellation the gateway can echo the last progress note as the entire answer.
+  // Keep that note with its reasoning. A distinct partial answer stays in the transcript.
+  const last = turn.steps.at(-1);
+  const echo = cancelled && last?.status === 'cancelled' && !last.presentation_content &&
+    blocks.length === 1 && blocks[0].type === 'prose' && last.assistant_prose?.trim() &&
+    last.assistant_prose.trim() === blocks[0].markdown.trim();
+  const shownBlocks = echo ? [] : settleNotice ? blocks.filter((block) => block !== settleNotice) : blocks;
   const copyText = shownBlocks.map((block) => {
     switch (block.type) {
       case 'prose':
@@ -4409,7 +4421,7 @@ function answerContent(turn: HeldTurn, streaming: boolean) {
     turn.status !== UNKNOWN_END
       ? (turn.status ?? 'No response')
       : null;
-  return { cancelled, interrupted, settleNotice, shownBlocks, copyText, emptyStatus };
+  return { cancelled, interrupted, settleNotice, foldedNoteId: echo ? last.id : undefined, shownBlocks, copyText, emptyStatus };
 }
 
 function answerMetadata(turn: HeldTurn, streaming: boolean, cancelled: boolean) {
@@ -4592,6 +4604,7 @@ export const AssistantMessage = memo(function AssistantMessage(props: AssistantM
             turn={turn}
             answered={answered}
             answeredIds={answeredIds}
+            foldedNoteId={answer.foldedNoteId}
             live={streaming}
             isNewTurn={isNewTurn}
             whole={whole || searching}

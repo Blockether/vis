@@ -36,7 +36,7 @@ describe('the queue in the running line', () => {
   it.each([false, true])('shows the queue by its icon beside the clock and opens it (team: %s)', (joined) => {
     const onOpenChange = vi.fn();
     const { container } = render(<PhaseStatus model={model([{}, {}])} joined={joined}
-      queue={<QueueToggle count={2} open={false} onOpenChange={onOpenChange} listId="queue" />} />);
+      controls={<QueueToggle count={2} open={false} onOpenChange={onOpenChange} listId="queue" />} />);
     // By role: a control inside an aria-hidden line would not be found.
     const toggle = screen.getByRole('button', { name: 'Queued, 2', expanded: false });
     expect(container.querySelector('[data-live-phase]')).toContainElement(toggle);

@@ -11,6 +11,7 @@ import { ListPlus } from 'lucide-react';
 import { dropMarkClass, reorderRowClass, useListReorder } from '../lib/use-list-reorder';
 import { MOTION_KEY } from '../lib/list-motion';
 import { CollapsibleContent, CollapsibleTrigger } from './ui/collapsible';
+import { PhaseToggle } from './PhaseToggle';
 import { ChevronIcon, TrashIcon } from './icons';
 import { QueuedPreview } from './ChatContent';
 import { Alert } from '@/components/ui/alert';
@@ -147,12 +148,9 @@ export function QueueToggle({ count, open, onOpenChange, listId }: {
   listId: string;
 }) {
   return (
-    // The control keeps the height of the line and reaches past it for a finger.
-    <CollapsibleTrigger variant="chronology" size="lg" hidesChevron open={open} onOpenChange={onOpenChange}
-      aria-label={`Queued, ${count}`} aria-controls={listId} title={`Queued messages: ${count}`}
-      className="relative z-10 vertical-target w-auto min-h-0 mouse:min-h-0 shrink-0 text-accent-ink rhythm-trace after:-inset-x-(--layout-sm)">
+    <PhaseToggle label={`Queued, ${count}`} title={`Queued messages: ${count}`} open={open} onOpenChange={onOpenChange} listId={listId}>
       <ListPlus aria-hidden="true" className="size-(--vis-icon-row)" />
-    </CollapsibleTrigger>
+    </PhaseToggle>
   );
 }
 
