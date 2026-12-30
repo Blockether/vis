@@ -31,6 +31,7 @@ import {
   ScanQrCode,
   MonitorSmartphone,
   Minimize2,
+  Rows2,
   FolderOpen,
   GitPullRequest,
   Radio,
@@ -739,6 +740,16 @@ export function TimelineIcon({ className }: { className?: string }) {
 /** The debug log of an app: lines of text with marks at their start. */
 export function LogIcon({ className }: { className?: string }) {
   return <Mark icon={Logs} className={className} />;
+}
+
+/** Back from full screen: the group returns to its place. */
+export function RestoreSizeIcon({ className }: { className?: string }) {
+  return <Mark icon={Minimize2} className={className} />;
+}
+
+/** Two panes, one under the other. */
+export function StackedIcon({ className }: { className?: string }) {
+  return <Mark icon={Rows2} className={className} />;
 }
 
 /** Two pictures next to each other. */

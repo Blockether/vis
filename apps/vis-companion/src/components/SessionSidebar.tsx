@@ -9,11 +9,12 @@ import { browserScope } from '../lib/browser-profile';
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import { cn } from '../lib/utils';
-import { MoreIcon, PlusIcon, SidebarTabIcon } from './icons';
+import { CloseIcon, FullScreenIcon, MoreIcon, RestoreSizeIcon, SideBySideIcon, SidebarTabIcon, StackedIcon } from './icons';
+import { iconSize } from './ui/classes';
 import { BrowserPanel } from './BrowserPanel';
 import { FileFinder } from './FileFinder';
 import { PanelLoading } from './PanelLoading';
-import { Button, CloseButton } from './ui/button';
+import { CloseButton } from './ui/button';
 import { CloseAction } from './ui/closable';
 import { ConversationSidebar, ConversationTabs } from './ConversationPanel';
 
@@ -221,19 +222,13 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
         }}>
         <ConversationTabs label="Session sidebar" choices={choices} selected={current.id} onSelect={id => activate(tree, id)}
           draggable actions={<>
-              <Button nativeClick size="icon" variant="ghost" aria-label="New browser" title="New browser"
-                onKeyDown={event => {
-                  if (event.repeat && event.key === 'Enter') event.preventDefault();
-                }}
-                onClick={event => { if (event.detail <= 1) split(); }}>
-                <PlusIcon />
-              </Button>
               <DropdownMenu label="Group actions" icon={<MoreIcon />} align="end" items={[
-                ...kinds.map(kind => ({ id: kind, label: kind === 'browser' ? 'New browser' : kind === 'files' && fileGroup ? 'New files view' : titles[kind], icon: <SidebarTabIcon tab={kind} /> })),
-                { id: 'right', label: 'Split right' },
-                { id: 'down', label: 'Split down' },
-                { id: 'zoom', label: zoom ? 'Restore groups' : 'Maximize group', disabled: list.length === 1 },
-                { id: 'close', label: 'Close tab' },
+                ...kinds.map(kind => ({ id: kind, label: titles[kind], icon: <SidebarTabIcon tab={kind} /> })),
+                { id: 'actions', label: '', isSeparator: true },
+                { id: 'right', label: 'Split right', icon: <SideBySideIcon className={iconSize.row} /> },
+                { id: 'down', label: 'Split down', icon: <StackedIcon className={iconSize.row} /> },
+                { id: 'zoom', label: zoom ? 'Restore groups' : 'Maximize group', icon: zoom ? <RestoreSizeIcon className={iconSize.row} /> : <FullScreenIcon className={iconSize.row} />, disabled: list.length === 1 },
+                { id: 'close', label: 'Close tab', icon: <CloseIcon className={iconSize.row} /> },
               ]} onSelect={id => {
                 if (id === 'right') return split('right');
                 if (id === 'down') return split('bottom');

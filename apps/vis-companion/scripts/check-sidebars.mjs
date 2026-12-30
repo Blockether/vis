@@ -178,8 +178,9 @@ export async function checkSidebars(browser, base) {
         node.querySelector('nav button .lucide-folder').getBoundingClientRect().width,
       ]), [52, 48, 17]);
       await style.evaluate((node) => node.remove());
-      await panel.getByRole('button', { name: 'New browser', exact: true }).dblclick();
-      assert.equal(await tab('Browser').count(), 1, 'Double click opens only one browser');
+      await panel.getByRole('button', { name: 'Group actions', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Browser', exact: true }).click();
+      assert.equal(await tab('Browser').count(), 1, 'The menu opens one browser');
       if (!touch) {
         const review = tab('Review');
         const cross = panel.getByRole('button', { name: 'Close Review tab' }).locator('svg');

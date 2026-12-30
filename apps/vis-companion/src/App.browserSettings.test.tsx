@@ -11,7 +11,8 @@ it('opens Browser settings above a session and returns to the same tab', async (
     fireEvent.click(await screen.findByText('Preview'));
     await sessionArrived();
     fireEvent.click(await screen.findByRole('button', { name: 'Right sidebar' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'New browser' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Group actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Browser' }));
     const tab = await screen.findByRole('tab', { name: 'Browser' });
     const tools = screen.getByRole('button', { name: 'Page tools' });
     fireEvent.click(tools);

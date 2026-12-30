@@ -87,7 +87,8 @@ it('waits for the session and isolates sessions without a Space', async () => {
   view.rerender(sidebar('profile-loading', []));
   expect(within(view.container).queryByText('Loading Browser…')).toBeNull();
   navigate(view.container);
-  fireEvent.click(within(view.container).getByRole('button', { name: 'New browser' }));
+  fireEvent.click(within(view.container).getByRole('button', { name: 'Group actions' }));
+  fireEvent.click(within(document.body).getByRole('menuitem', { name: 'Browser' }));
   navigate(view.container);
   navigate(render(sidebar('profile-empty', [])).container);
   await waitFor(() => expect(opened()).toHaveLength(3));

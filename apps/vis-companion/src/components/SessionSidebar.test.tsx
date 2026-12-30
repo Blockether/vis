@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SessionSidebar } from './SessionSidebar';
 
@@ -40,7 +40,7 @@ it('keeps the dock position of a temporarily unavailable Live tab', () => {
   expect(screen.getAllByRole('tablist')[1]).toHaveTextContent('Live');
 });
 
-it('starts without a browser, adds browsers with plus and closes any tab independently', () => {
+it('starts without a browser, adds browsers from the menu and closes any tab independently', () => {
   const close = vi.fn();
   const select = vi.fn();
   const sidebar = <SessionSidebar client={{ suggestFiles: async () => [] }}
@@ -51,11 +51,21 @@ it('starts without a browser, adds browsers with plus and closes any tab indepen
   expect(screen.queryByRole('tab', { name: 'Browser' })).toBeNull();
   click('Close Review tab');
   expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
-  const plus = screen.getByRole('button', { name: 'New browser' });
-  fireEvent.click(plus, { detail: 1 });
-  fireEvent.click(plus, { detail: 2 });
+  // User request: one menu instead of a plus. Panels come first, then the actions with icons.
+  expect(screen.queryByRole('button', { name: 'New browser' })).toBeNull();
+  click('Group actions');
+  const items = screen.getAllByRole('menuitem');
+  expect(items.map((item) => item.textContent)).toEqual([
+    'Files', 'Review', 'Browser', 'Split right', 'Split down', 'Maximize group', 'Close tab',
+  ]);
+  for (const item of items) expect(item.querySelector('svg'), item.textContent!).not.toBeNull();
+  const rule = within(screen.getByRole('menu')).getByRole('separator');
+  expect(items[2].compareDocumentPosition(rule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(rule.compareDocumentPosition(items[3]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(items[2]);
   expect(screen.getAllByRole('tab', { name: 'Browser' })).toHaveLength(1);
-  click('New browser');
+  click('Group actions');
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Browser' }));
   expect(screen.getAllByRole('button', { name: 'Close Browser tab' })).toHaveLength(2);
   fireEvent.click(screen.getAllByRole('button', { name: 'Close Browser tab' })[0]);
   expect(screen.getByRole('tab', { name: 'Browser' })).toHaveAttribute('aria-selected', 'true');
