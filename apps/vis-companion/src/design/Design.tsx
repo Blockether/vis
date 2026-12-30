@@ -89,12 +89,12 @@ export function Design({ initial }: { initial: string }) {
 
   return <div className="fixed inset-0 flex flex-col bg-ink face-app type-ui text-white"
     onKeyDown={event => { if (event.key === 'Escape') setExpanded(false); }}>
-    <header className="flex shrink-0 flex-wrap items-center gap-(--layout-md) border-b border-edge edge-start edge-end py-(--layout-md)">
+    <header className="flex shrink-0 items-center gap-(--layout-sm) sm:gap-(--layout-md) border-b border-edge edge-start edge-end py-(--layout-md)">
       <Button variant="ghost" size="icon" aria-label="Design navigation" aria-expanded={expanded}
         className="md:hidden" onClick={() => setExpanded(!expanded)}><SidebarIcon className={iconSize.action} /></Button>
       <img className="hidden size-(--layout-xxl) sm:block" src="/vis-logo.png" alt="Vis" />
-      <h1 className="mr-auto type-title emphasis-heading">Design system</h1>
-      <div className="ml-auto flex w-full min-w-0 items-center justify-end gap-(--layout-sm) sm:w-auto [&>.picker-height]:min-w-0 [&>.picker-height]:w-(--layout-settings-picker-width)">
+      <h1 className="mr-auto type-title emphasis-heading max-[360px]:sr-only">Design system</h1>
+      <div className="ml-auto flex min-w-0 items-center justify-end gap-(--layout-lg) [&>.picker-height]:min-w-0 [&>.picker-height]:w-36 sm:[&>.picker-height]:w-(--layout-settings-picker-width)">
         <AppearancePickers header theme={theme} status="idle" onTheme={setTheme} />
       </div>
     </header>

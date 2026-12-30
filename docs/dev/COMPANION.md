@@ -25,8 +25,8 @@
 
 Open [the design system](http://127.0.0.1:15274/) on the dev machine. It uses Companion's
 stylesheet and React controls. Search the left navigation by component, slot, variable or screen
-state. On a phone the sidebar icon opens navigation. The header shares the Settings pickers.
-Mode comes first and the theme family stays on the right.
+state. On a phone the sidebar icon opens navigation. The header icon cycles through Auto, Light and Dark.
+The theme family stays on the right. Show size scales from largest to smallest.
 Use Variables to inspect theme values and copy CSS references. Script shows the highlighted TSX and copies the original source.
 Press the same control again to return to the example. Variant tabs keep the current input.
 An unset override shows `initial`. The control supplies the fallback.
@@ -143,9 +143,9 @@ Keep component defaults at `initial` when they inherit a shared value. Resolve f
 
 | Token | Mouse | Touch | Use |
 |---|---:|---:|---|
+| `--height-lg` | 28px | 32px | Headers, tabs and navigation rows |
+| `--height-md` | 28px | 32px | Buttons, inputs, pickers and sliders |
 | `--height-sm` | 24px | 32px | Small actions and transcript rows |
-| `--height-md` | 28px | 36px | Buttons, inputs, pickers and sliders |
-| `--height-lg` | 32px | 44px | Headers, tabs and navigation rows |
 
 ```css
 :root {

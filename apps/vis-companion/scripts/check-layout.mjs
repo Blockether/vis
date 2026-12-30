@@ -153,7 +153,7 @@ async function checkControls(page, width, touch, modern) {
       icon: box('[data-slot=search-input] button'),
     };
   });
-  const control = touch ? 36 : 28;
+  const control = touch ? 32 : 28;
   const { compact, mark } = expectedScale(width, mouse, touch);
   const radius = modern ? 8 : 0;
   const initial = await read();
@@ -238,7 +238,7 @@ async function checkControls(page, width, touch, modern) {
     });
     assert.equal(await shadow(), 'none');
     assert.deepEqual(await page.getByRole('option').first().evaluate((el) =>
-      [el.offsetHeight, getComputedStyle(el).paddingLeft]), [touch ? 44 : 38, '17px']);
+      [el.offsetHeight, getComputedStyle(el).paddingLeft]), [38, '17px']);
     await page.keyboard.press('Escape');
   });
   await override(page, `
@@ -360,7 +360,7 @@ async function checkSession(page, width, touch) {
   });
   const initial = await session();
   const border = width < 640 ? 0 : 1;
-  assert.deepEqual(initial, ['12px', border ? '11px' : '12px', '8px', border ? '8px' : '6px', '0px', touch ? '36px' : '28px', '84px']);
+  assert.deepEqual(initial, ['12px', border ? '11px' : '12px', '8px', border ? '8px' : '6px', '0px', touch ? '32px' : '28px', '84px']);
   await override(page, `
     --transcript-inset: 17px; --composer-gap: 11px; --composer-padding: 7px;
     --composer-inset: 20px; --composer-radius: 6px;
@@ -398,8 +398,8 @@ async function checkSession(page, width, touch) {
   });
   const mouse = width >= 640 && !touch;
   const defaults = {
-    session: touch ? 44 : 32, project: touch ? 44 : 32, settings: touch ? 44 : 32,
-    header: expectedScale(width, mouse, touch).header, section: width < 640 ? 12 : 16, choice: touch ? 44 : 28,
+    session: touch ? 32 : 28, project: touch ? 32 : 28, settings: touch ? 32 : 28,
+    header: expectedScale(width, mouse, touch).header, section: width < 640 ? 12 : 16, choice: touch ? 32 : 28,
   };
   assert.deepEqual(await rows(), defaults);
   await override(page, `
@@ -422,8 +422,8 @@ async function checkModels(page, width, touch) {
       ...['.picker-provider', '.picker-add', '.level-slider'].map((selector) => document.querySelector(selector).offsetHeight)];
   });
   const initial = await read();
-  const row = touch ? 44 : 32;
-  const slider = touch ? 36 : 28;
+  const row = touch ? 32 : 28;
+  const slider = touch ? 32 : 28;
   assert.deepEqual(initial, [row + 'px', '12px', '12px', row, slider + 1, slider]);
   await override(page, `
     --height-md: 45px; --model-picker-inset: 8px; --model-picker-gap: 9px;

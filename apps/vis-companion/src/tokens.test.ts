@@ -116,8 +116,8 @@ it('keeps the larger touch defaults and uses pointer-only sizing for list rows',
   expect([...mouse.keys()].sort()).toEqual(['--icon-action', '--icon-chip', '--icon-mark', '--icon-row']);
   expect([...names(tokens)].filter(name => name.includes('height') || name === '--touch-target'))
     .toEqual(['--height-sm', '--height-md', '--height-lg']);
-  expect(['sm', 'md', 'lg'].map(size => touch.get('--_desktop-' + size))).toEqual([6, 7, 8]);
-  expect(['sm', 'md', 'lg'].map(size => touch.get('--_mobile-' + size))).toEqual([8, 9, 11]);
+  expect(['sm', 'md'].map(size => touch.get('--_desktop-' + size))).toEqual([6, 7]);
+  expect(touch.get('--_mobile')).toBe(8);
   for (const [name, value] of [...mouse, ...fine]) expect(touch.get(name), name).toBeGreaterThanOrEqual(value);
   // User report: the smaller gap of the desktop put the header arrows too close together.
   expect(touch.get('--action-gap')).toBe(3);

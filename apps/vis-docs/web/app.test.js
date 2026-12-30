@@ -280,10 +280,10 @@ test('release controls retain pointer and touch targets, including native no-JS 
   const themeRules = [...theme.sheet.cssRules],
     height = (list) =>
       list.find((rule) => rule.selectorText === ':root').style.getPropertyValue('--height-lg');
-  expect(height(themeRules)).toBe('2rem');
+  expect(height(themeRules)).toBe('1.75rem');
   expect(
     height([...themeRules.find((rule) => rule.conditionText === '(pointer: coarse)').cssRules]),
-  ).toBe('2.75rem');
+  ).toBe('2rem');
 });
 test('extension detail spacing overrides prose margins without changing README typography', () => {
   document.body.innerHTML = shellHTML({

@@ -70,7 +70,7 @@
 
     /* Stacked controls cannot extend their hit boxes into the next row. */
     --layout-touch-target: --spacing(11);
-    --layout-stacked-min: var(--layout-touch-target);
+    --layout-stacked-min: var(--layout-control-min);
     @variant pointer-fine {
       --layout-touch-target: --spacing(8);
       --layout-stacked-min: 0px;
@@ -489,6 +489,13 @@
   }
 }
 
+@media (pointer: fine) {
+  .picker-provider > .grid > span,
+  .picker-name > span {
+    line-height: var(--leading-chip);
+  }
+}
+
 @utility picker-provider {
   display: flex;
   flex-shrink: 0;
@@ -708,6 +715,12 @@
 [data-slot='toggle-group-item']:last-child {
   border-start-end-radius: var(--layout-segment-radius);
   border-end-end-radius: var(--layout-segment-radius);
+}
+
+@media (pointer: coarse) {
+  .picker-height {
+    --layout-hit-height: var(--layout-touch-target);
+  }
 }
 
 /* Compact faces have the same touch reach as a full row. The visible frame and

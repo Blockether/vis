@@ -110,7 +110,7 @@ async function checkQueue(page, touch) {
         fits: node.getBoundingClientRect().top > 0 && document.querySelector('[data-composer-card]').getBoundingClientRect().bottom <= innerHeight,
       };
     });
-    const row = touch ? 44 : 32;
+    const row = touch ? 32 : 28;
     assert.deepEqual(measured, { heights: [row], overflow: 0, capped: true, fits: true }, 'Open queue at ' + width);
   }
   await toggle.click();

@@ -34,15 +34,15 @@ async function check(page) {
   assert.deepEqual(await page.locator('[data-group="Foundations"] [data-example]').evaluateAll(nodes =>
     nodes.map(node => node.id)), ['palette', 'typography', 'spacing', 'layout', 'icons']);
   assert.equal(await page.locator('nav a[href="#layout"]').count(), 1);
-  const heights = ['--height-sm', '--height-md', '--height-lg'];
+  const heights = ['--height-lg', '--height-md', '--height-sm'];
   assert.deepEqual((await page.locator('#layout').getAttribute('data-roles')).split(' '), heights);
   assert.deepEqual(await page.locator('#layout [data-size]').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
-    [24, 32, 28, 36, 32, 44]);
+    [28, 32, 28, 32, 24, 32]);
   const fine = await page.evaluate(() => matchMedia('(pointer: fine)').matches);
   assert.deepEqual(await page.locator('#tabs [role="tab"]').evaluateAll(nodes => [...new Set(nodes.map(n => n.offsetHeight))]),
-    [fine ? 32 : 44]);
+    [fine ? 28 : 32]);
   assert.deepEqual(await page.locator('#button [data-preview] button').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
-    Array(5).fill(fine ? 28 : 36));
+    Array(5).fill(fine ? 28 : 32));
   for (const id of ['button', 'input', 'search-input', 'select']) {
     assert((await page.locator('#' + id).getAttribute('data-roles')).split(' ').includes('--height-md'));
   }
@@ -71,10 +71,10 @@ async function check(page) {
     steps.flatMap(name => ['--text-' + name, '--leading-' + name]));
   await typeVariables.click();
   const spacing = page.locator('#spacing');
-  const sizes = ['XS', 'SM', 'MD', 'LG', 'XL', 'XXL'];
+  const sizes = ['XXL', 'XL', 'LG', 'MD', 'SM', 'XS'];
   assert.deepEqual(await spacing.locator('[data-preview] dt').allTextContents(), sizes);
   const bars = spacing.locator('[data-preview] [aria-hidden=true]');
-  assert.deepEqual(await bars.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().width)), [4, 8, 12, 16, 20, 24]);
+  assert.deepEqual(await bars.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().width)), [24, 20, 16, 12, 8, 4]);
   const spacingVariables = spacing.getByRole('button', { name: 'Variables' });
   await spacingVariables.click();
   assert.deepEqual(await spacing.locator('[data-variable]').evaluateAll(nodes => nodes.map(n => n.dataset.variable)),
@@ -97,7 +97,19 @@ async function check(page) {
         && node.style.borderTopColor === 'var(--color-edge-strong)';
     })));
   const header = page.locator('header').first();
-  const initialMode = await header.getByRole('radio', { checked: true }).innerText();
+  const mode = header.getByRole('button', { name: /^Mode: / });
+  const initialMode = await mode.getAttribute('aria-label');
+  const icons = new Set();
+  for (let i = 0; i < 3; i++) {
+    icons.add(await mode.locator('svg').innerHTML());
+    await mode.click();
+  }
+  assert.equal(icons.size, 3);
+  assert.equal(await mode.getAttribute('aria-label'), initialMode);
+  const cycleTo = async label => {
+    for (let i = 0; i < 3 && await mode.getAttribute('aria-label') !== label; i++) await mode.click();
+    assert.equal(await mode.getAttribute('aria-label'), label);
+  };
   const themePicker = header.getByRole('combobox', { name: 'Theme' });
   await themePicker.click();
   const menu = page.getByRole('listbox', { name: 'Theme' });
@@ -105,16 +117,15 @@ async function check(page) {
   assert.deepEqual(await menu.getByRole('option').allTextContents(),
     ['Modern', 'Blockether', 'Tokyo', 'Solarized', 'E-Ink', 'High Contrast']);
   await menu.getByRole('option', { name: 'Tokyo', exact: true }).click();
-  const mode = header.getByRole('radiogroup', { name: 'Mode' });
   assert(await themePicker.evaluate(node => {
     const header = node.closest('header');
-    return header.querySelector('[role="radiogroup"]').getBoundingClientRect().right < node.getBoundingClientRect().left
+    return header.querySelector('button[aria-label^="Mode: "]').getBoundingClientRect().right < node.getBoundingClientRect().left
       && node.getBoundingClientRect().right >= header.getBoundingClientRect().right - 32
       && header.scrollWidth === header.clientWidth;
   }));
   const pickerRight = () => themePicker.evaluate(node => node.getBoundingClientRect().right);
   const right = await pickerRight();
-  await mode.getByRole('radio', { name: 'Auto' }).click();
+  await cycleTo('Mode: Auto');
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.locator('html[data-theme="tokyonight-moon"]').waitFor({ state: 'attached' });
   await page.emulateMedia({ colorScheme: 'light' });
@@ -125,7 +136,7 @@ async function check(page) {
   assert.equal(await pickerRight(), right);
   await themePicker.click();
   await menu.getByRole('option', { name: 'Blockether', exact: true }).click();
-  await mode.getByRole('radio', { name: initialMode }).click();
+  await cycleTo(initialMode);
   const checkbox = page.locator('#checkbox');
   assert.deepEqual(await checkbox.getByRole('tab').allTextContents(), ['row', 'bare', 'icon']);
   await checkbox.getByRole('tab', { name: 'bare' }).click();
@@ -263,7 +274,7 @@ try {
       assert.equal(await page.locator('vite-error-overlay').count(), 0, 'Vite reported a build error');
       if (!values.scene) {
         assert.equal(new URL(page.url()).searchParams.get('theme'), theme, 'Choose a Settings theme preference');
-        if (!(await page.locator('header').first().getByRole('radio', { name: 'Auto', checked: true }).count())) {
+        if (!(await page.locator('header').first().getByRole('button', { name: 'Mode: Auto' }).count())) {
           assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
         }
       }

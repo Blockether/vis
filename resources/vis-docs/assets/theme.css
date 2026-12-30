@@ -37,7 +37,7 @@
   --text-body: 0.9375rem;
   --text-small: 0.8125rem;
   /* One height for dropdowns, equal to a text input; touch screens raise it to 2.75rem. */
-  --height-lg: 2rem;
+  --height-lg: 1.75rem;
   --text-heading: 1.125rem;
   --text-title: 1.5rem;
   --shadow: 0 1px 2px rgba(30, 30, 30, 0.05);
@@ -966,15 +966,13 @@ button.primary:hover {
 }
 @media (pointer: coarse) {
   :root {
-    --height-lg: 2.75rem;
+    --height-lg: 2rem;
   }
-  .vis-select__option {
-    min-height: 2.75rem;
-  }
+  .vis-select__option,
   button,
   input:not([type='checkbox']),
   select {
-    min-height: 2.75rem;
+    min-height: var(--height-lg);
   }
   button {
     min-width: 2.75rem;

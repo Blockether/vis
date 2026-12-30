@@ -16,12 +16,12 @@ const scale = [
 ].map(role => ({ role, name: role.slice('type-'.length) }));
 const scaleVariables = scale.flatMap(({ name }) => ['--text-' + name, '--leading-' + name]);
 
-const spacing = ['xs', 'sm', 'md', 'lg', 'xl', 'xxl'].map(size => '--space-' + size);
+const spacing = ['xxl', 'xl', 'lg', 'md', 'sm', 'xs'].map(size => '--space-' + size);
 
 const heights = [
-  { size: 'sm', desktop: 24, mobile: 32, use: 'Small actions' },
-  { size: 'md', desktop: 28, mobile: 36, use: 'Buttons and fields' },
-  { size: 'lg', desktop: 32, mobile: 44, use: 'Headers, tabs and rows' },
+  { size: 'lg', desktop: 28, use: 'Headers, tabs and rows' },
+  { size: 'md', desktop: 28, use: 'Buttons and fields' },
+  { size: 'sm', desktop: 24, use: 'Small actions' },
 ] as const;
 
 export function Foundations() {
@@ -60,13 +60,13 @@ export function Foundations() {
           <tr><th>Size</th><th>Desktop</th><th>Mobile</th><th className="hidden @md/preview:table-cell">Use</th></tr>
         </thead>
         <tbody>
-          {heights.map(({ size, use, ...values }) => <tr key={size}>
+          {heights.map(({ size, use, desktop }) => <tr key={size}>
             <th scope="row" className="pt-(--layout-md) emphasis-strong">{size.toUpperCase()}</th>
             {(['desktop', 'mobile'] as const).map(device => (
               <td key={device} className="pt-(--layout-md)">
                 <Button asChild variant="outline" className="pointer-events-none inline-flex items-center justify-center">
-                  <span data-size={size} style={{ minHeight: 'var(--_' + device + '-' + size + ')' }}>
-                    {values[device]} px
+                  <span data-size={size} style={{ minHeight: device === 'mobile' ? 'var(--_mobile)' : desktop === 24 ? 'var(--_desktop-sm)' : 'var(--_desktop-md)' }}>
+                    {device === 'mobile' ? 32 : desktop} px
                   </span>
                 </Button>
               </td>

@@ -26,7 +26,7 @@ async function check(page, selectors, initial, changes) {
 
 // Expected CSS pixels. Keep these independent of the stylesheet under test.
 export function expectedScale(width, mouse, touch = !mouse) {
-  const size = touch ? { compact: 36, header: 44 } : { compact: 28, header: 32 };
+  const size = touch ? { compact: 32, header: 32 } : { compact: 28, header: 28 };
   if (mouse || width < 360) return { action: 16, row: 14, mark: 12, ...size };
   if (width < 640) return { action: 18, row: 15, mark: 13, ...size };
   return { action: 20, row: 16, mark: 14, ...size };

@@ -30,6 +30,8 @@ import {
   ScanSearch,
   ScanQrCode,
   MonitorSmartphone,
+  Moon,
+  Sun,
   Minimize2,
   Rows2,
   FolderOpen,
@@ -238,6 +240,14 @@ export function KeepAwakeIcon() {
 
 export function ScanPairingIcon({ className }: { className?: string }) {
   return <Mark icon={ScanQrCode} className={className} />;
+}
+
+export function SunIcon({ className }: { className?: string }) {
+  return <Mark icon={Sun} className={className} />;
+}
+
+export function MoonIcon({ className }: { className?: string }) {
+  return <Mark icon={Moon} className={className} />;
 }
 
 export function DeviceIcon({ className }: { className?: string }) {

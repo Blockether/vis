@@ -67,8 +67,8 @@ async function checkPicker(page, base, touch) {
     assert.ok(sizes.inset >= 11 && sizes.overflow === 0, label);
     assert.ok(sizes.readable && sizes.marks === 5, label);
     assert.ok(sizes.visible >= sizes.targets[0] * 2, label);
-    const md = touch ? 36 : 28;
-    assert.deepEqual(sizes.targets, [touch ? 44 : 32, touch ? 44 : 32, md + 1, md], label);
+    const md = touch ? 32 : 28;
+    assert.deepEqual(sizes.targets, [touch ? 32 : 28, touch ? 32 : 28, md + 1, md], label);
     await search.press('ArrowDown');
     assert.ok(await panel.locator('.picker-model').first().evaluate((el) => el === document.activeElement), label);
     await page.keyboard.press('ArrowUp');
@@ -103,7 +103,7 @@ async function checkSurfaces(page, base, touch) {
       await trigger.click();
       await assertFits(context + name);
       if (name === 'Date') {
-        assert.equal(await panel.getByRole('gridcell').first().evaluate((el) => el.offsetHeight), touch ? 44 : 32);
+        assert.equal(await panel.getByRole('gridcell').first().evaluate((el) => el.offsetHeight), touch ? 32 : 28);
         await panel.getByText('Done', { exact: true }).click();
         continue;
       }
@@ -114,7 +114,7 @@ async function checkSurfaces(page, base, touch) {
         assert.ok(await panel.evaluate((node) => node.offsetHeight <= Math.ceil(innerHeight * 0.7)));
       }
       const row = panel.locator('[role=option], [role=menuitem]').first();
-      assert.equal(await row.evaluate((el) => el.offsetHeight), touch ? 44 : 24, context);
+      assert.equal(await row.evaluate((el) => el.offsetHeight), touch ? 32 : 24, context);
       await page.keyboard.press('End');
       assert.ok(await panel.evaluate((node) => {
         const active = document.activeElement.getBoundingClientRect();

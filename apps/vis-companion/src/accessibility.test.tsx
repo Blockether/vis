@@ -68,9 +68,9 @@ it.each([[IPHONE, true], [ANDROID, false]])('stops the zoom on focus only on iOS
 it('gives stacked menu rows the same touch floor as lists and keeps compact pointer menus', () => {
   const layout = read('src/layout.css');
   const tokens = read('src/tokens.css').split('@variant pointer-fine')[0];
-  expect(tokens).toContain('--height-lg: var(--_mobile-lg);');
+  expect(tokens).toContain('--height-lg: var(--_mobile);');
   expect(layout).toContain('--layout-touch-target: --spacing(11);');
-  expect(layout).toContain('--layout-stacked-min: var(--layout-touch-target);');
+  expect(layout).toContain('--layout-stacked-min: var(--layout-control-min);');
   expect(layout).toContain('--layout-menu-row: max(var(--layout-stacked-min), var(--height-sm));');
   expect(layout).toMatch(/@variant pointer-fine \{[^}]*--layout-stacked-min: 0px;/);
   for (const row of ['row', 'navigation-row', 'project-row', 'session-row']) {

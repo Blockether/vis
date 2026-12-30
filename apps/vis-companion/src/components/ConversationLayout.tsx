@@ -51,7 +51,7 @@ export function ConversationHeader({ navigation, title, actions, children }: {
     <header data-session-header data-tauri-drag-region
       className={`z-10 pane-header-height gap-0 window-top:min-h-(--layout-touch) ${sessionBarClass()}`}>
       {navigation}
-      <div className="flex min-w-0 flex-1 items-center gap-(--layout-xs) px-(--layout-md) py-(--layout-xs) mouse:py-0">
+      <div className="flex min-w-0 flex-1 items-center gap-(--layout-xs) px-(--layout-md)">
         {title}
       </div>
       <div className={`edge-end flex min-w-0 shrink items-center gap-(--layout-icon-gap) self-center pl-(--layout-xs) ${navigation ? 'max-w-1/2' : ''}`}>

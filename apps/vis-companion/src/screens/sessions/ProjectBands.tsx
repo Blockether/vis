@@ -45,7 +45,7 @@ import type { ProjectView } from './SessionProjectGroups';
 
 // Put the focus ring inside the Space band.
 const SPACE_LABEL_CLASS =
-  'flex min-w-0 items-center gap-0 py-(--layout-compact) pl-(--layout-md) text-left focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-inset focus-visible:ring-white';
+  'flex min-w-0 items-center gap-0 py-(--layout-xs) pl-(--layout-md) text-left focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-inset focus-visible:ring-white';
 
 /** Read a desktop batch, or the single id a one-row drag carries. */
 function droppedIds(event: DragEvent<HTMLElement>): string[] {

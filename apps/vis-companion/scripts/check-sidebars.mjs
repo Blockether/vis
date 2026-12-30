@@ -34,7 +34,7 @@ export async function checkSidebars(browser, base) {
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     };
     const settings = new Map();
-    const rowHeight = touch ? 44 : 32;
+    const rowHeight = touch ? 32 : 28;
     try {
       await scene('Settings', 'navigation');
       for (const width of widths) {
@@ -57,7 +57,7 @@ export async function checkSidebars(browser, base) {
           const compact = await search(field);
           await add.click();
           const standard = await search(field);
-          assert.deepEqual(compact, { ...standard, height: touch ? 36 : 28 }, 'Application search at ' + width);
+          assert.deepEqual(compact, { ...standard, height: touch ? 32 : 28 }, 'Application search at ' + width);
           assert.deepEqual(await application.boundingBox(), position, 'Settings rail moved at ' + width);
           settings.set(width, standard);
           await nav.getByRole('button', { name: 'Cancel adding a machine' }).click();
@@ -139,13 +139,13 @@ export async function checkSidebars(browser, base) {
           'Session sidebar at ' + width);
         // User report: no hole above the search, and the menu shows its last row.
         assert.equal(await panel.evaluate((node) => node.querySelector('.search-band').getBoundingClientRect().top
-          - node.querySelector('header').getBoundingClientRect().bottom), touch ? 4 : 8, 'Gap above the file search at ' + width);
+          - node.querySelector('header').getBoundingClientRect().bottom), touch ? (44 - header) + (44 - rowHeight) / 2 : 8, 'Gap above the file search at ' + width);
         if ([320, 390, 768, 1280].includes(width)) {
           await panel.getByRole('button', { name: 'Group actions', exact: true }).click();
           const menu = page.getByRole('menu', { name: 'Group actions' });
           assert.deepEqual(await menu.evaluate((node) => [
             node.querySelector('[role=menuitem]').offsetHeight, node.scrollHeight - node.clientHeight,
-          ]), [touch ? 44 : 24, 0], 'Group menu at ' + width);
+          ]), [touch ? 32 : 24, 0], 'Group menu at ' + width);
           await page.keyboard.press('Escape');
           await menu.waitFor({ state: 'detached' });
           for (const [name, selector] of [
@@ -156,7 +156,7 @@ export async function checkSidebars(browser, base) {
             await tab(name).click();
             const height = await panel.locator(selector).first().evaluate((el) => el.offsetHeight);
             // Task rows are compact headers over their output.
-            const compact = touch ? 36 : 28;
+            const compact = touch ? 32 : 28;
             assert.equal(height, name === 'Tasks' ? compact : rowHeight, name + ' at ' + width);
           }
           await tab('Files').click();

@@ -2,7 +2,9 @@ import { SaveIndicator } from '@/components/ui/save-status';
 import { type SaveStatus } from '@/components/ui/use-save-status';
 import type { ReactNode } from 'react';
 import { SettingInfo } from '@/components/ui/setting-info';
-import { pickerFrame } from '@/components/ui/classes';
+import { DeviceIcon, MoonIcon, SunIcon } from '@/components/icons';
+import { Button } from '@/components/ui/button';
+import { iconSize, pickerFrame } from '@/components/ui/classes';
 import { Select } from '@/components/ui/select';
 import { FontPreview } from './FontPreview';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -41,6 +43,17 @@ export function AppearancePickers({ theme, status, onTheme, header = false }: Ap
       }))}
       value={theme} disabled={saving} onValueChange={onTheme} />
   );
+  if (header) {
+    const Icon = { Auto: DeviceIcon, Light: SunIcon, Dark: MoonIcon }[mode];
+    const next = modes[(modes.findIndex(item => item.mode === mode) + 1) % modes.length];
+    return <>
+      {modes.length > 1 && <Button variant="ghost" size="icon" disabled={saving}
+        aria-label={`Mode: ${mode}`} title={`Switch to ${next.mode}`} onClick={() => onTheme(next.pref)}>
+        <Icon className={iconSize.action} />
+      </Button>}
+      {familyPicker}
+    </>;
+  }
   const modePicker = modes.length > 1 && (
     <ToggleGroup variant="picker" type="single" aria-label="Mode" value={mode} disabled={saving}
       onValueChange={(next) => {
@@ -50,7 +63,6 @@ export function AppearancePickers({ theme, status, onTheme, header = false }: Ap
       {modes.map(({ mode: item }) => <ToggleGroupItem key={item} value={item}>{item}</ToggleGroupItem>)}
     </ToggleGroup>
   );
-  if (header) return <>{modePicker}{familyPicker}</>;
   return <>
     <GeneralRow compact label="Theme" status={status}>{familyPicker}</GeneralRow>
     {modePicker && <GeneralRow compact label="Mode">{modePicker}</GeneralRow>}

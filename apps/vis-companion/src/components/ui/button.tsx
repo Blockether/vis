@@ -152,7 +152,7 @@ function renderButtonContent(
     return (
       <span className={cn(
         size === 'icon'
-          ? 'pointer-events-none grid size-8 place-items-center mouse:size-7'
+          ? 'pointer-events-none grid size-(--height-lg) place-items-center'
           : 'translate-y-px',
         variant === 'band-primary' && 'text-accent-foreground',
       )}>
