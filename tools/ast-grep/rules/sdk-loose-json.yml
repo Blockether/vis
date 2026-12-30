@@ -11,9 +11,11 @@ note: |
   - `Keywords` for the keyword arguments of a call.
   - `Namespace` for the names of a module or a class.
   - `AnyRecord` for the record of any entity.
+  Keyword arguments have a type too: `Unpack` of a `TypedDict`, or the type of each value.
   Exceptions:
   - `_wire.py` defines these names, and `AuthorValue`, the one open name of the SDK.
   - `session_contract.py` defines `GuestValue`, the one open name of the session worker.
+  - `(*args: object, **kwargs: object)` passes any call on, and `**_: object` drops the rest.
 rule:
   any:
     - kind: identifier
@@ -26,6 +28,20 @@ rule:
       regex: ^(\w+\.)*(dict|Dict|Mapping|MutableMapping)\[\s*str\s*,\s*object\s*\]$
     - kind: string_content
       regex: \b(dict|Dict|Mapping|MutableMapping)\[\s*str\s*,\s*object\s*\]
+    - kind: typed_parameter
+      all:
+        - has:
+            kind: dictionary_splat_pattern
+            not:
+              regex: ^\*\*_$
+        - has:
+            field: type
+            regex: ^object$
+        - not:
+            follows:
+              kind: typed_parameter
+              regex: ^\*\w+\s*:\s*object$
+              stopBy: end
 files:
   - crates/gateway/*/sdk/src/**/*.py
   - crates/gateway/*/sdk/src/**/*.pyi

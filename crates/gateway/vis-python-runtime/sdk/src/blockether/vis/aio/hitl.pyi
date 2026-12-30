@@ -4,6 +4,10 @@
 from blockether.vis import aio as _aio
 from blockether.vis.hitl import Answer
 from blockether.vis.hitl import NodeInput
+from blockether.vis.hitl import Unpack
+from blockether.vis.hitl import _types
 
-async def ask(title: str, *nodes: NodeInput, **options: object) -> Answer: ...
+async def ask(
+    title: str, *nodes: NodeInput, **options: Unpack[_types.HitlAskOptions]
+) -> Answer: ...
 async def pending(session: _aio.Session | None = ...) -> list[_aio.InputRequest]: ...

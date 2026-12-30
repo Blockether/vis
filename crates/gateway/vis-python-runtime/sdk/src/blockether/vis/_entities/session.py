@@ -12,6 +12,7 @@ from typing import (
     TypeAlias,
     TypedDict,
     TypeVar,
+    Unpack,
     cast,
     overload,
 )
@@ -290,7 +291,11 @@ class Session(Entity[_Record]):
 
     @operation("Session.send", kind="method")
     def send(
-        self, request: str, *, idempotency_key: str | None = None, **options: object
+        self,
+        request: str,
+        *,
+        idempotency_key: str | None = None,
+        **options: Unpack[_types.SessionSendOptions],
     ) -> _vis.types.Turn:
         """Send a request and return the turn without waiting for it."""
         ...
@@ -303,7 +308,7 @@ class Session(Entity[_Record]):
         timeout: float = 300,
         response_model: type[_ResponseModel] | None = None,
         max_corrections: int = 2,
-        **options: object,
+        **options: Unpack[_types.SessionRunOptions],
     ) -> _types.TurnRecord | _ResponseModel:
         """Send a request and wait for the turn result."""
         ...
@@ -315,7 +320,7 @@ class Session(Entity[_Record]):
         *,
         iteration_budget: int | None = None,
         idempotency_key: str | None = None,
-        **options: object,
+        **options: Unpack[_types.SessionGoalOptions],
     ) -> _vis.types.Turn:
         """Start a turn that works toward this objective."""
         ...
@@ -345,7 +350,7 @@ class Session(Entity[_Record]):
         ...
 
     @operation("Session.update", kind="method", result=_session)
-    def update(self, **fields: object) -> Session:
+    def update(self, **fields: Unpack[_types.SessionUpdateFields]) -> Session:
         """Change the specified fields and return a handle with the updated fields."""
         ...
 

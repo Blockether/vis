@@ -12,11 +12,23 @@ from blockether.vis._ui_types import (
     CanvasCardFields,
     CanvasItemOptions,
     CanvasValue,
+    DatetimeOptions,
+    FieldOptions,
+    InputOptions,
     NodeInput,
+    PlaintextOptions,
+    SliderOptions,
+    TextOptions,
     _CanvasAfter,
     _MediaInput,
 )
-from blockether.vis._wire import BuiltNode, JSONInput, JSONValue, _LazyModule
+from blockether.vis._wire import (
+    BuiltNode,
+    JSONInput,
+    JSONValue,
+    OpenObject,
+    _LazyModule,
+)
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
@@ -421,7 +433,7 @@ def _ui_checkbox(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-    **spec: object,
+    **spec: Unpack[InputOptions],
 ) -> BuiltNode:
     """Return a checkbox field. The answer is true or false.
 
@@ -429,8 +441,9 @@ def _ui_checkbox(
 
     The answer is a `bool`. Use `is_required=True` to require a tick in Vis.
     """
-    spec.update(_vis.ui._node_options(when, bind, hint))
-    return _vis.ui._node("checkbox", name, spec)
+    return _vis.ui._node(
+        "checkbox", name, {**spec, **_vis.ui._node_options(when, bind, hint)}
+    )
 
 
 def _ui_code(
@@ -485,15 +498,17 @@ def _ui_collapsible(
     return _vis.ui._container(
         "collapsible",
         children,
+        {
+            "label": str(label),
+            "default_expanded": default_expanded,
+            "description": description,
+            "icon": icon,
+            "is_growing": is_growing,
+            "when": when,
+            "bind": bind,
+            "hint": hint,
+        },
         id=node_id,
-        label=str(label),
-        default_expanded=default_expanded,
-        description=description,
-        icon=icon,
-        is_growing=is_growing,
-        when=when,
-        bind=bind,
-        hint=hint,
     )
 
 
@@ -532,7 +547,7 @@ def _ui_datetime(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-    **spec: object,
+    **spec: Unpack[DatetimeOptions],
 ) -> BuiltNode:
     """Return a date, time or date-and-time field. The answer is text or null.
 
@@ -542,10 +557,10 @@ def _ui_datetime(
 
     If there is no answer, Python gives `None`.
     """
+    fields: OpenObject = {**spec, **_vis.ui._node_options(when, bind, hint)}
     if mode is not None:
-        spec["mode"] = mode
-    spec.update(_vis.ui._node_options(when, bind, hint))
-    return _vis.ui._node("datetime", name, spec)
+        fields["mode"] = mode
+    return _vis.ui._node("datetime", name, fields)
 
 
 def _ui_dialog(
@@ -570,15 +585,17 @@ def _ui_dialog(
     return _vis.ui._container(
         "dialog",
         children,
+        {
+            "label": str(title),
+            "is_open": is_open,
+            "description": description,
+            "is_growing": is_growing,
+            "when": when,
+            "bind": bind,
+            "hint": hint,
+            "side": side,
+        },
         id=node_id,
-        label=str(title),
-        is_open=is_open,
-        description=description,
-        is_growing=is_growing,
-        when=when,
-        bind=bind,
-        hint=hint,
-        side=side,
     )
 
 
@@ -667,16 +684,18 @@ def _ui_each(
     return _vis.ui._container(
         "each",
         children,
+        {
+            "items": items,
+            "key": key,
+            "empty": empty,
+            "sort": sort,
+            "is_reorderable": is_reorderable,
+            "is_growing": is_growing,
+            "when": when,
+            "bind": bind,
+            "hint": hint,
+        },
         id=node_id,
-        items=items,
-        key=key,
-        empty=empty,
-        sort=sort,
-        is_reorderable=is_reorderable,
-        is_growing=is_growing,
-        when=when,
-        bind=bind,
-        hint=hint,
     )
 
 
@@ -704,16 +723,18 @@ def _ui_flex(
     return _vis.ui._container(
         "flex",
         children,
+        {
+            "direction": direction,
+            "is_wrapping": is_wrapping,
+            "gap": gap,
+            "align": align,
+            "justify": justify,
+            "is_growing": is_growing,
+            "when": when,
+            "bind": bind,
+            "hint": hint,
+        },
         id=id,
-        direction=direction,
-        is_wrapping=is_wrapping,
-        gap=gap,
-        align=align,
-        justify=justify,
-        is_growing=is_growing,
-        when=when,
-        bind=bind,
-        hint=hint,
     )
 
 
@@ -736,14 +757,16 @@ def _ui_grid(
     return _vis.ui._container(
         "grid",
         children,
+        {
+            "columns": columns,
+            "min_width": min_width,
+            "gap": gap,
+            "is_growing": is_growing,
+            "when": when,
+            "bind": bind,
+            "hint": hint,
+        },
         id=id,
-        columns=columns,
-        min_width=min_width,
-        gap=gap,
-        is_growing=is_growing,
-        when=when,
-        bind=bind,
-        hint=hint,
     )
 
 
@@ -932,13 +955,15 @@ def _ui_menu(
     return _vis.ui._container(
         "menu",
         items,
+        {
+            "label": str(label),
+            "icon": icon,
+            "is_growing": is_growing,
+            "when": when,
+            "bind": bind,
+            "hint": hint,
+        },
         id=node_id,
-        label=str(label),
-        icon=icon,
-        is_growing=is_growing,
-        when=when,
-        bind=bind,
-        hint=hint,
     )
 
 
@@ -948,7 +973,7 @@ def _ui_multiline(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-    **spec: object,
+    **spec: Unpack[TextOptions],
 ) -> BuiltNode:
     """Return a multiline text field. A text answer keeps its newlines.
 
@@ -956,8 +981,9 @@ def _ui_multiline(
 
     An optional field without a value can give `None`.
     """
-    spec.update(_vis.ui._node_options(when, bind, hint))
-    return _vis.ui._node("multiline", name, spec)
+    return _vis.ui._node(
+        "multiline", name, {**spec, **_vis.ui._node_options(when, bind, hint)}
+    )
 
 
 def _ui_otp(
@@ -966,7 +992,7 @@ def _ui_otp(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-    **spec: object,
+    **spec: Unpack[TextOptions],
 ) -> BuiltNode:
     """Build a one-time code field. In Vis, a nonblank answer is a `vis-secret:`
     handle.
@@ -977,8 +1003,9 @@ def _ui_otp(
 
     An optional code can give `None`.
     """
-    spec.update(_vis.ui._node_options(when, bind, hint))
-    return _vis.ui._node("otp", name, spec)
+    return _vis.ui._node(
+        "otp", name, {**spec, **_vis.ui._node_options(when, bind, hint)}
+    )
 
 
 def _ui_output(
@@ -1047,7 +1074,7 @@ def _ui_password(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-    **spec: object,
+    **spec: Unpack[TextOptions],
 ) -> BuiltNode:
     """Return a masked password field. A nonblank answer is a `vis-secret:` handle.
 
@@ -1056,8 +1083,9 @@ def _ui_password(
 
     An optional field without a value can give `None`.
     """
-    spec.update(_vis.ui._node_options(when, bind, hint))
-    return _vis.ui._node("password", name, spec)
+    return _vis.ui._node(
+        "password", name, {**spec, **_vis.ui._node_options(when, bind, hint)}
+    )
 
 
 def _ui_picture(
@@ -1094,14 +1122,15 @@ def _ui_plaintext(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-    **spec: object,
+    **spec: Unpack[PlaintextOptions],
 ) -> BuiltNode:
     """Return a single-line text field. The answer is text or null.
 
     The answer is a `str` or `None`.
     """
-    spec.update(_vis.ui._node_options(when, bind, hint))
-    return _vis.ui._node("plaintext", name, spec)
+    return _vis.ui._node(
+        "plaintext", name, {**spec, **_vis.ui._node_options(when, bind, hint)}
+    )
 
 
 def _ui_progress(
@@ -1216,14 +1245,16 @@ def _ui_section(
     return _vis.ui._container(
         "section",
         children,
+        {
+            "label": str(label),
+            "description": description,
+            "icon": icon,
+            "is_growing": is_growing,
+            "when": when,
+            "bind": bind,
+            "hint": hint,
+        },
         id=id,
-        label=str(label),
-        description=description,
-        icon=icon,
-        is_growing=is_growing,
-        when=when,
-        bind=bind,
-        hint=hint,
     )
 
 
@@ -1236,7 +1267,7 @@ def _ui_select(
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
     display: Literal["menu", "radio"] | None = None,
-    **spec: object,
+    **spec: Unpack[InputOptions],
 ) -> BuiltNode:
     """Build a select field for one or more option values. The answer is one option
     value or null. If `is_multiple` is true, the answer is a list in option order.
@@ -1244,11 +1275,11 @@ def _ui_select(
     The answer is one option value or `None`. Use `is_multiple=True` for a list of
     values in option order.
     """
-    spec["options"] = list(options)
+    fields: OpenObject = {**spec, "options": list(options)}
     if is_multiple is not False:
-        spec["is_multiple"] = is_multiple
-    spec.update(_vis.ui._node_options(when, bind, hint, display))
-    return _vis.ui._node("select", name, spec)
+        fields["is_multiple"] = is_multiple
+    fields.update(_vis.ui._node_options(when, bind, hint, display))
+    return _vis.ui._node("select", name, fields)
 
 
 def _ui_option(value: str, label: str | None = None) -> BuiltNode:
@@ -1288,7 +1319,7 @@ def _ui_slider(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-    **spec: object,
+    **spec: Unpack[SliderOptions],
 ) -> BuiltNode:
     """Build a slider field with a numeric answer. Set `min`, `max`, and `step` to
     change the defaults of 0, 100, and 1. The wire type is `range`. Outside Vis
@@ -1296,8 +1327,9 @@ def _ui_slider(
 
     Outside Vis, the answer can be `None`.
     """
-    spec.update(_vis.ui._node_options(when, bind, hint))
-    return _vis.ui._node("range", name, spec)
+    return _vis.ui._node(
+        "range", name, {**spec, **_vis.ui._node_options(when, bind, hint)}
+    )
 
 
 def _ui_spinner(
@@ -1476,13 +1508,15 @@ def _ui_tabs(
     return _vis.ui._container(
         "tabs",
         children,
+        {
+            "state": state,
+            "default": default,
+            "is_growing": is_growing,
+            "when": when,
+            "bind": bind,
+            "hint": hint,
+        },
         id=node_id,
-        state=state,
-        default=default,
-        is_growing=is_growing,
-        when=when,
-        bind=bind,
-        hint=hint,
     )
 
 
@@ -1576,13 +1610,13 @@ def _ui_toggle(
     when: JSONInput | EllipsisType = ...,
     bind: Mapping[str, JSONInput] | None = None,
     hint: str | None = None,
-    **spec: object,
+    **spec: Unpack[FieldOptions],
 ) -> BuiltNode:
     """Choose one option, or a list of options when `is_multiple` is true."""
-    spec["options"] = _vis.ui._toggle_options(options)
-    spec["is_multiple"] = is_multiple
-    spec.update(_vis.ui._node_options(when, bind, hint))
-    return _vis.ui._node("toggle", name, spec)
+    fields: OpenObject = {**spec, "options": _vis.ui._toggle_options(options)}
+    fields["is_multiple"] = is_multiple
+    fields.update(_vis.ui._node_options(when, bind, hint))
+    return _vis.ui._node("toggle", name, fields)
 
 
 def _toggle_option(

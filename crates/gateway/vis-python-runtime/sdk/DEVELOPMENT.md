@@ -23,7 +23,9 @@ To regenerate the wire types in `_types_generated.py`, run `cargo run --bin vis-
 
 Name the type of each value. A shape of the contract has a type in `_types_generated.py`. Open data has a
 named type in `_wire.py`, such as `JSONObject`. Ruff and the rule `sdk-loose-json` refuse `Any`, and the
-rule also refuses `Mapping[str, object]` and `dict[str, object]`.
+rule also refuses `Mapping[str, object]`, `dict[str, object]` and `**name: object`.
+Give keyword arguments `Unpack` of a `TypedDict`. For an operation that sends them in its request body,
+`vis-gen` writes that class from the body in the contract, such as `SessionSendOptions`.
 A builder of `ui` gives a `BuiltNode`. A parameter that takes nodes has the type `NodeInput`, so a type
 checker finds a wrong key in a node that an author writes as a dict.
 The same rules and the same Pyright test cover the workers in `package/` and `resources/vis-python/`.

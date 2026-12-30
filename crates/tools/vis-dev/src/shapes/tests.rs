@@ -1174,6 +1174,7 @@ const OPEN: &[(&str, &[&str])] = &[
             "gateway.json/$defs/openapi_document/properties/security/items",
             "gateway.json/$defs/openapi_document/properties/servers/items",
             "gateway.json/$defs/openapi_document/properties/tags/items",
+            "gateway.json/$defs/turn_request/properties/extra_body",
         ],
     ),
     (

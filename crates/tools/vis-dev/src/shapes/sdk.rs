@@ -204,6 +204,9 @@ const VIEW_FIELDS: &[&str] = &["kind", "view_id", "view", "patch", "result", "fi
 /// The one event with a cursor and without `seq`, `schema` and `ts`.
 const READY: &str = "subscription.ready";
 
+/// Its keyword arguments are `ui.ViewOptions`: an author gives built nodes, not their JSON.
+const VIEW_OPEN: &str = "View.open";
+
 /// The word of a branch that no rule names. No type name can have it.
 const UNNAMED: &str = "?";
 
@@ -238,6 +241,7 @@ struct Route {
 
 #[derive(Deserialize)]
 struct Operation {
+    request_schema: Option<String>,
     response_schema: Option<String>,
     #[serde(default)]
     statuses: BTreeMap<String, Status>,
@@ -264,16 +268,23 @@ fn operations(documents: &Documents) -> Result<Vec<(String, Operation)>> {
     Ok(all)
 }
 
-/// The id of each row in the operation table of the SDK, in the order of the file.
-fn operation_ids(documents: &Documents) -> Result<Vec<Type>> {
-    #[derive(Deserialize)]
-    struct Row {
-        id: String,
-    }
+/// An operation of the SDK.
+#[derive(Deserialize)]
+struct Method {
+    id: String,
+    route: Option<String>,
+    /// The parameters that go into the request body.
+    body: Option<Vec<String>>,
+    /// Those of them that are the keyword arguments of the call.
+    #[serde(default)]
+    expand: Vec<String>,
+}
+
+/// The operation table of the SDK, in the order of the file.
+fn methods(documents: &Documents) -> Result<Vec<Method>> {
     let at = At::new(SDK, "/x-vis-sdk/operations");
-    let rows = Vec::<Row>::deserialize(documents.value(&at)?);
-    let rows = rows.or_else(|error| at.refuse(error))?;
-    Ok(rows.iter().map(|row| word(&quoted(&row.id))).collect())
+    let rows = Vec::<Method>::deserialize(documents.value(&at)?);
+    rows.or_else(|error| at.refuse(error))
 }
 
 /// The answer that a status of success has instead of the usual one.
@@ -309,14 +320,70 @@ impl<'a> Printer<'a> {
             self.named(&At::new(file, pointer))?;
         }
         self.reading()?;
-        let ids = Type::Of("Literal", operation_ids(self.reader.documents)?);
-        self.blocks.push(alias_text("SdkOperationId", &ids));
+        let methods = methods(self.reader.documents)?;
+        self.keywords(&methods)?;
+        let ids = methods.iter().map(|row| word(&quoted(&row.id))).collect();
+        self.blocks
+            .push(alias_text("SdkOperationId", &Type::Of("Literal", ids)));
         let events = self.events()?;
         Ok(format!(
             "{HEAD}\n{}\n\nRESPONSE_TYPES: dict[str, str] = {{\n{routes}}}\n\
              \"\"\"The response type name of each `METHOD path`.\"\"\"\n\n\n{events}",
             self.blocks.join("\n\n")
         ))
+    }
+
+    /// Write a class for the keyword arguments of each operation that sends them in its request
+    /// body.
+    fn keywords(&mut self, methods: &[Method]) -> Result<()> {
+        let routes: BTreeMap<_, _> = operations(self.reader.documents)?.into_iter().collect();
+        for method in methods.iter().filter(|method| method.id != VIEW_OPEN) {
+            let (Some(route), Some(body), [keywords]) =
+                (&method.route, &method.body, method.expand.as_slice())
+            else {
+                continue;
+            };
+            let Some(schema) = routes
+                .get(route)
+                .and_then(|row| row.request_schema.as_ref())
+            else {
+                return At::new(SDK, "/x-vis-sdk/operations")
+                    .refuse(format_args!("{}: {route} takes no body", method.id));
+            };
+            let node = At::new(GATEWAY, "/$defs").child(schema);
+            let node = self.reader.schema(&node)?;
+            let node = self.reader.whole(&node)?;
+            let fields = node.fields().iter();
+            let free: Vec<_> = fields
+                .filter(|(key, _)| !body.iter().any(|name| name == key))
+                .collect();
+            let mut doc = format!("The keyword arguments of `{}`.", method.id);
+            if free.iter().any(|(key, _)| key.ends_with("_ms")) {
+                doc.push_str(" A time is in seconds.");
+            }
+            let rows = free
+                .into_iter()
+                .map(|(key, field)| self.keyword(&title(schema), key, field))
+                .collect::<Result<Vec<_>>>()?;
+            let name = title(&method.id.replace('.', "_")) + &title(keywords);
+            self.blocks.push(class_text(&name, Some(&doc), &rows));
+        }
+        Ok(())
+    }
+
+    /// The keyword argument for the field `key` of a request body. A caller gives a time in seconds.
+    fn keyword(
+        &mut self,
+        body: &str,
+        key: &'a str,
+        field: &Rc<Schema<'a>>,
+    ) -> Result<(&'a str, Type)> {
+        let (key, kind) = if let Some(key) = key.strip_suffix("_ms") {
+            (key, one_of(vec![word("float"), word("None")]))
+        } else {
+            (key, self.value(field, &format!("{body}{}", title(key)))?)
+        };
+        Ok((key, Type::Of("NotRequired", vec![kind])))
     }
 
     /// The type of the answer of each `METHOD path`.

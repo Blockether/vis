@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, TypeVar, cast
+from typing import TYPE_CHECKING, TypeVar, Unpack, cast
 
 from blockether.vis import errors, secrets
 from blockether.vis._ops import Maker, operation
@@ -110,7 +110,9 @@ def _validate_ask(args: Args) -> None:
 
 
 @operation("hitl.ask", result=_answer, validate=_validate_ask)
-def ask(title: str, *nodes: NodeInput, **options: object) -> Answer:
+def ask(
+    title: str, *nodes: NodeInput, **options: Unpack[_types.HitlAskOptions]
+) -> Answer:
     """Show an input form and wait for its answer.
 
     A field can use a synchronous validator that accepts its value and,

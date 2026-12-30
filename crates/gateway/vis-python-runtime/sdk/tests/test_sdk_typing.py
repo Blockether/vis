@@ -69,8 +69,8 @@ def context(env):
 
 _SESSION_FIXTURE = """from typing import assert_type
 
-from blockether.vis import Session
-from blockether.vis.types import TurnRecord
+from blockether.vis import Session, hitl, ui
+from blockether.vis.types import SessionSendOptions, TurnRecord
 
 
 def start(project: str, space: str) -> Session:
@@ -91,11 +91,19 @@ def answer(session: Session) -> str | None:
     assert_type(record.title, str | None)
     assert_type(record.created_at, int | None)
     assert_type(record.turn_count, int | None)
-    session.send("Hello", provider="p", model="m", attachments=["upload-1"])
+    options: SessionSendOptions = {"provider": "p", "attachments": [{"upload_id": "u1"}]}
+    session.send("Hello", idempotency_key="k", **options)
+    session.run("Hello", idempotency_key="k", turn_features={"retry": False})
+    session.goal("Hello", iteration_budget=3, reasoning_default=None)
+    hitl.ask("Go", ui.checkbox("ok", label="OK"), timeout=2.5)
     return record.title
 
 
-WRONG = Session.create(timeout="text")
+WRONG = Session.create(timeout="text")  # error
+Session.create().send("Hello", modle="m")  # error
+Session.create().run("Hello", provider=1)  # error
+Session.create().update(tittle="Run")  # error
+hitl.ask("Go", ui.checkbox("ok"), timeout_ms=5)  # error
 """
 
 
@@ -283,6 +291,10 @@ View.open("Built", table([]), [ui.paragraph("Plain")])
 View.open("Written", {"id": "a", "type": "paragraph", "text": "Plain"})
 View.open("Written", {"id": "a", "type": "paragraph", "txt": "Plain"})  # error
 ui.flex("wide", gap="wide")  # error
+ui.plaintext("slug", label="Slug", min_length=3, icon="hash", validate=[str.isdigit])
+ui.slider("size", label="Size", min=1, max=9, step=0.5, is_required=True)
+ui.slider("size", label="Size", mim=1)  # error
+ui.checkbox("ok", label=1)  # error
 """
 
 
@@ -422,11 +434,11 @@ def test_ui_builders_take_the_wire_types(pyright):
     # builder gives goes into a view. An unknown key or word is a finding.
     found = pyright.found("view_inputs.py")
     expected = [
-        (index, "reportArgumentType")
+        index
         for index, line in enumerate(_VIEW_INPUT_FIXTURE.splitlines())
         if line.endswith("# error")
     ]
-    assert _places(found) == expected, found
+    assert [line for line, _ in _places(found)] == expected, found
 
 
 def test_every_low_level_route_has_a_known_type_under_pyright_strict(pyright):
@@ -437,12 +449,14 @@ def test_every_low_level_route_has_a_known_type_under_pyright_strict(pyright):
 def test_session_calls_have_known_types_under_pyright_strict(pyright):
     # `sessions.create(**layer.sessions.options(project))` is the documented call.
     # It and the turn calls of a session must have no unknown type for a strict
-    # caller. Only the wrong argument of the last line is a finding.
+    # caller. A wrong option has the name or the type that the contract does not have.
     found = pyright.found("session_calls.py")
-    wrong = _SESSION_FIXTURE.splitlines().index(
-        'WRONG = Session.create(timeout="text")'
-    )
-    assert _places(found) == [(wrong, "reportArgumentType")], found
+    expected = [
+        index
+        for index, line in enumerate(_SESSION_FIXTURE.splitlines())
+        if line.endswith("# error")
+    ]
+    assert [line for line, _ in _places(found)] == expected, found
 
 
 def test_event_streams_have_known_types_under_pyright_strict(pyright):

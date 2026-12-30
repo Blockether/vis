@@ -9613,6 +9613,95 @@ class ViewVerdict(TypedDict):
     view_id: CommonNonBlankString
 
 
+class TurnFeatures(TypedDict):
+    """What a turn asks of its model calls. A value that does not fit counts as absent."""
+
+    codex_fast_mode: NotRequired[bool | Literal["normal", "fast", "ultrafast"]]
+    is_model_chosen: NotRequired[bool]
+    model_priority: NotRequired[list[ModelPref]]
+    pin_account: NotRequired[str]
+    prefer_providers: NotRequired[list[str]]
+    provider_fallback: NotRequired[bool]
+    reasoning_effort: NotRequired[
+        Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+    ]
+    refusal_fallback: NotRequired[bool]
+    retry: NotRequired[bool]
+    thinking_display: NotRequired[Literal["summarized", "omitted"]]
+    vision_fallback_describe: NotRequired[bool]
+    voice_projection: NotRequired[bool]
+    voice_segments: NotRequired[bool]
+
+
+class TurnComment(TypedDict):
+    """A saved app draft that a turn adds."""
+
+    view_id: str
+    node_id: str
+    thread_id: str
+    reference: NotRequired[str]
+
+
+class SessionGoalOptions(TypedDict):
+    """The keyword arguments of `Session.goal`."""
+
+    provider: NotRequired[str]
+    model: NotRequired[str]
+    reasoning_default: NotRequired[str | None]
+    extra_body: NotRequired[dict[str, JSONValue]]
+    turn_features: NotRequired[TurnFeatures]
+    attachments: NotRequired[list[TurnRequestFile]]
+    comments: NotRequired[list[TurnComment]]
+    display_request: NotRequired[str | None]
+
+
+class SessionRunOptions(TypedDict):
+    """The keyword arguments of `Session.run`."""
+
+    idempotency_key: NotRequired[str]
+    provider: NotRequired[str]
+    model: NotRequired[str]
+    reasoning_default: NotRequired[str | None]
+    extra_body: NotRequired[dict[str, JSONValue]]
+    turn_features: NotRequired[TurnFeatures]
+    attachments: NotRequired[list[TurnRequestFile]]
+    comments: NotRequired[list[TurnComment]]
+    display_request: NotRequired[str | None]
+
+
+class SessionSendOptions(TypedDict):
+    """The keyword arguments of `Session.send`."""
+
+    provider: NotRequired[str]
+    model: NotRequired[str]
+    reasoning_default: NotRequired[str | None]
+    extra_body: NotRequired[dict[str, JSONValue]]
+    turn_features: NotRequired[TurnFeatures]
+    attachments: NotRequired[list[TurnRequestFile]]
+    comments: NotRequired[list[TurnComment]]
+    display_request: NotRequired[str | None]
+
+
+class SessionUpdateFields(TypedDict):
+    """The keyword arguments of `Session.update`."""
+
+    title: NotRequired[str]
+    is_favorite: NotRequired[bool]
+    archived: NotRequired[bool]
+    project_id: NotRequired[str | None]
+    root: NotRequired[str]
+
+
+class HitlAskOptions(TypedDict):
+    """The keyword arguments of `hitl.ask`. A time is in seconds."""
+
+    description: NotRequired[CommonNonBlankString]
+    submit_label: NotRequired[CommonNonBlankString]
+    cancel_label: NotRequired[CommonNonBlankString]
+    is_cancellable: NotRequired[bool]
+    timeout: NotRequired[float | None]
+
+
 SdkOperationId: TypeAlias = Literal[
     "Attachment.get",
     "Attachment.list",

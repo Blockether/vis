@@ -888,7 +888,7 @@ def test_step_updates_carry_the_label_the_schema_requires(monkeypatch, host_kind
     node = vis.ui.steps("plan", steps=[{"id": "build", "label": "Build"}])
     with vis.View.open("Plan", node, flush=0) as view:
         with pytest.raises(RuntimeError, match="label"):
-            view["plan"]._op("append", steps=[{"id": "build", "tone": "ok"}])
+            view["plan"]._op("append", {"steps": [{"id": "build", "tone": "ok"}]})
         view["plan"].set("build", "Build", tone="ok")
         steps = view.state()["nodes"][0]["steps"]
         assert steps[0]["label"] == "Build" and steps[0]["tone"] == "ok"
@@ -1117,7 +1117,9 @@ def test_timeline_ops_follow_the_steps_rules(monkeypatch, host_kind):
             "test",
             "lint",
         ]
-        jobs._op("set", lanes=[{"id": "x", "label": "X", "tone": "warn", "start": 1}])
+        jobs._op(
+            "set", {"lanes": [{"id": "x", "label": "X", "tone": "warn", "start": 1}]}
+        )
         assert [lane["id"] for lane in view.state()["nodes"][0]["lanes"]] == ["x"]
         jobs.clear()
         assert view.state()["nodes"][0]["lanes"] == []
@@ -1143,10 +1145,10 @@ def test_timeline_hosts_refuse_what_the_engine_refuses(monkeypatch, host_kind):
             {"lanes": [{**late, "id": str(i), "end": 10} for i in range(limit + 1)]},
         ):
             with pytest.raises(RuntimeError):
-                jobs._op("append", **op)
+                jobs._op("append", op)
                 view.flush()
         with pytest.raises(RuntimeError, match="ends before it starts"):
-            jobs._op("set", lanes=[late])
+            jobs._op("set", {"lanes": [late]})
             view.flush()
     # An opened view shows the node as an error card; the recorder fails on it.
     bad = [vis.ui.timeline("j", lanes=[late])]

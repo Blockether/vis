@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from os import PathLike
-from typing import TYPE_CHECKING, Generic, Self, TypeVar, cast, overload
+from typing import TYPE_CHECKING, Generic, Self, TypeVar, Unpack, cast, overload
 
 from blockether.vis import Session, _binding, aio, errors
 from blockether.vis._backend._callbacks import ClientExtensions
@@ -427,7 +427,11 @@ class Agent(_Agent[Client, Session]):
         return self._session
 
     def send(
-        self, request: str, *, idempotency_key: str | None = None, **options: object
+        self,
+        request: str,
+        *,
+        idempotency_key: str | None = None,
+        **options: Unpack[_types.SessionSendOptions],
     ) -> Turn:
         """Submit a turn without waiting for its answer."""
         return self.session.send(request, idempotency_key=idempotency_key, **options)
@@ -440,7 +444,7 @@ class Agent(_Agent[Client, Session]):
         timeout: float = 300,
         response_model: None = None,
         max_corrections: int = 2,
-        **options: object,
+        **options: Unpack[_types.SessionRunOptions],
     ) -> _types.TurnRecord: ...
 
     @overload
@@ -451,7 +455,7 @@ class Agent(_Agent[Client, Session]):
         timeout: float = 300,
         response_model: type[ResponseModel],
         max_corrections: int = 2,
-        **options: object,
+        **options: Unpack[_types.SessionRunOptions],
     ) -> ResponseModel: ...
 
     @overload
@@ -462,7 +466,7 @@ class Agent(_Agent[Client, Session]):
         timeout: float = 300,
         response_model: type[ResponseModel] | None,
         max_corrections: int = 2,
-        **options: object,
+        **options: Unpack[_types.SessionRunOptions],
     ) -> _types.TurnRecord | ResponseModel: ...
 
     def run(
@@ -472,7 +476,7 @@ class Agent(_Agent[Client, Session]):
         timeout: float = 300,
         response_model: type[ResponseModel] | None = None,
         max_corrections: int = 2,
-        **options: object,
+        **options: Unpack[_types.SessionRunOptions],
     ) -> _types.TurnRecord | ResponseModel:
         """Submit a turn and wait for its answer."""
         return self.session.run(
@@ -569,7 +573,11 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
             return self._session
 
     async def send(
-        self, request: str, *, idempotency_key: str | None = None, **options: object
+        self,
+        request: str,
+        *,
+        idempotency_key: str | None = None,
+        **options: Unpack[_types.SessionSendOptions],
     ) -> AsyncTurn:
         """Submit a turn without waiting for its answer."""
         return await (await self.session).send(
@@ -584,7 +592,7 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
         timeout: float = 300,
         response_model: None = None,
         max_corrections: int = 2,
-        **options: object,
+        **options: Unpack[_types.SessionRunOptions],
     ) -> _types.TurnRecord: ...
 
     @overload
@@ -595,7 +603,7 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
         timeout: float = 300,
         response_model: type[ResponseModel],
         max_corrections: int = 2,
-        **options: object,
+        **options: Unpack[_types.SessionRunOptions],
     ) -> ResponseModel: ...
 
     @overload
@@ -606,7 +614,7 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
         timeout: float = 300,
         response_model: type[ResponseModel] | None,
         max_corrections: int = 2,
-        **options: object,
+        **options: Unpack[_types.SessionRunOptions],
     ) -> _types.TurnRecord | ResponseModel: ...
 
     async def run(
@@ -616,7 +624,7 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
         timeout: float = 300,
         response_model: type[ResponseModel] | None = None,
         max_corrections: int = 2,
-        **options: object,
+        **options: Unpack[_types.SessionRunOptions],
     ) -> _types.TurnRecord | ResponseModel:
         """Submit a turn and wait for its answer without blocking the event loop."""
         return await (await self.session).run(

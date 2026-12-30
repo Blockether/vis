@@ -1584,10 +1584,10 @@ class LiveRecorder:
         kind = action["action"]
         with self._condition:
             if self._ended:
-                return self._outcome(kind, reason="closed")
+                return self._outcome(kind, {"reason": "closed"})
             app = self._open_view()["placement"] == "attachment"
             if app and self._listener is None and kind not in {"submit", "draft"}:
-                return self._outcome(kind, reason="disconnected")
+                return self._outcome(kind, {"reason": "disconnected"})
             if action["action"] == "activate":
                 return self._press(action["node_id"], action.get("copy"))
             if action["action"] == "change":
@@ -1605,10 +1605,11 @@ class LiveRecorder:
                 return self._shortcut(action["key"])
             if kind == "connect" and app:
                 return self._outcome(kind)
-            return self._outcome(kind, reason="unsupported")
+            return self._outcome(kind, {"reason": "unsupported"})
 
-    def _outcome(self, action: str, **fields: object) -> Outcome:
+    def _outcome(self, action: str, fields: OpenObject | None = None) -> Outcome:
         """What the gateway answers to an action of a person. A refusal has a `reason`."""
+        fields = fields or {}
         return {
             "is_accepted": "reason" not in fields,
             "action": action,
@@ -1628,9 +1629,9 @@ class LiveRecorder:
         self._seq += 1
         self._open_view()["seq"] = self._seq
         item = {"item_id": action["item_id"]} if "item_id" in action else {}
-        self._event("draft", node_id, thread_id=thread["id"], **item)
+        self._event("draft", node_id, {"thread_id": thread["id"], **item})
         return self._outcome(
-            "draft", node_id=node_id, thread_id=thread["id"], seq=self._seq
+            "draft", {"node_id": node_id, "thread_id": thread["id"], "seq": self._seq}
         )
 
     def _submit(self, action: _types.ViewOperatorActionSubmit) -> Outcome:
@@ -1648,7 +1649,7 @@ class LiveRecorder:
             return self.submit(node_id, values, idempotency_key=token)
         judged = self._declared.intersection(values)
         if judged and (errors := self._ask_owner(None, judged, dict(values))):
-            return self._outcome("submit", reason="invalid", errors=errors)
+            return self._outcome("submit", {"reason": "invalid", "errors": errors})
         return self._record_submission(node_id, values, token)
 
     def _record_submission(
@@ -1684,9 +1685,7 @@ class LiveRecorder:
         self._event(
             "submit",
             node_id,
-            values=dict(values),
-            submission_id=receipt["id"],
-            comments=[],
+            {"values": dict(values), "submission_id": receipt["id"], "comments": []},
         )
         return self._received(receipt)
 
@@ -1694,7 +1693,7 @@ class LiveRecorder:
         """The outcome of a submission that the app has."""
         node = {"node_id": receipt["node_id"]} if "node_id" in receipt else {}
         return self._outcome(
-            "submit", seq=self._seq, submission=self._copy(receipt), **node
+            "submit", {"seq": self._seq, "submission": self._copy(receipt), **node}
         )
 
     @staticmethod
@@ -1990,8 +1989,8 @@ class LiveRecorder:
                 else {"clicks": node.get("clicks", 0) + 1}
             )
             self._patch_ops([{"op": "set", "node_id": node_id, **change}])
-            self._event("activate", node_id, **({"copy": copy} if copy else {}))
-        return self._outcome("activate", node_id=node_id)
+            self._event("activate", node_id, {"copy": copy} if copy else {})
+        return self._outcome("activate", {"node_id": node_id})
 
     def press_shortcut(self, key: str) -> Outcome:
         """Simulate a press of app shortcut `key`, as a surface sends it.
@@ -2007,7 +2006,7 @@ class LiveRecorder:
             if node_id is None:
                 return self._shortcut(key)
             if self.node(node_id).get("is_disabled"):
-                return self._outcome("activate", reason="disabled")
+                return self._outcome("activate", {"reason": "disabled"})
             return self.activate(node_id)
 
     def _bound(self, key: str) -> OpenObject:
@@ -2019,13 +2018,13 @@ class LiveRecorder:
         """Take the `shortcut` action of a surface."""
         with self._condition:
             if self._result is not None:
-                return self._outcome("shortcut", reason="closed")
+                return self._outcome("shortcut", {"reason": "closed"})
             bound = self._bound(key)
             if not bound:
-                return self._outcome("shortcut", reason="unbound")
+                return self._outcome("shortcut", {"reason": "unbound"})
             action = {"action": bound["action"]} if "action" in bound else {}
-            self._event("shortcut", bound.get("node_id"), key=key, **action)
-            return self._outcome("shortcut", key=key)
+            self._event("shortcut", bound.get("node_id"), {"key": key, **action})
+            return self._outcome("shortcut", {"key": key})
 
     def _ask_owner(
         self, node_id: str | None, judged: Set[str], values: Mapping[str, JSONInput]
@@ -2038,7 +2037,9 @@ class LiveRecorder:
         request_id = f"test-validate-{len(self._verdicts) + 1}"
         self._verdicts[request_id] = None
         question = self._numbered(
-            "validate", node_id, request_id=request_id, values=self._copy(values)
+            "validate",
+            node_id,
+            {"request_id": request_id, "values": self._copy(values)},
         )
         placement = (self._view or {}).get("placement", "inline")
         if self._listener is not None and placement != "inline":
@@ -2062,16 +2063,16 @@ class LiveRecorder:
             return {first: "The app did not answer. Try again."}
         return {k: v for k, v in errors.items() if k in judged and isinstance(v, str)}
 
-    def _numbered(self, kind: str, node_id: object, **payload: object) -> OpenObject:
+    def _numbered(self, kind: str, node_id: object, payload: OpenObject) -> OpenObject:
         """The next event of the view for its owner."""
         self._cursor += 1
         node = {} if node_id is None else {"node_id": str(node_id)}
         now = time.time_ns() // 1_000_000
         return {"type": kind, "seq": self._cursor, "at": now, **node, **payload}
 
-    def _event(self, kind: str, node_id: object, **payload: object) -> None:
+    def _event(self, kind: str, node_id: object, payload: OpenObject) -> None:
         with self._condition:
-            event = self._numbered(kind, node_id, **payload)
+            event = self._numbered(kind, node_id, payload)
             self._events.append(event)
             placement = (self._view or {}).get("placement", "inline")
             if self._listener is not None and placement != "inline":
@@ -2120,13 +2121,15 @@ class LiveRecorder:
             if self._result is not None or node.get("type") not in _input_types():
                 raise AssertionError("only an input in an open view can change")
             if node.get("is_secret"):
-                self._event("change", node_id, is_set=value is not None)
-                return self._outcome("change", node_id=str(node_id), seq=self._seq)
+                self._event("change", node_id, {"is_set": value is not None})
+                return self._outcome(
+                    "change", {"node_id": str(node_id), "seq": self._seq}
+                )
             self._patch_ops(
                 [{"op": "set-value", "node_id": str(node_id), "value": value}]
             )
-            self._event("change", node_id, value=self._copy(value))
-            return self._outcome("change", node_id=str(node_id), seq=self._seq)
+            self._event("change", node_id, {"value": self._copy(value)})
+            return self._outcome("change", {"node_id": str(node_id), "seq": self._seq})
 
     def submit(
         self,
@@ -2149,7 +2152,7 @@ class LiveRecorder:
             ):
                 raise AssertionError("only a submit button in an open view can submit")
             if button.get("is_disabled"):
-                return self._outcome("submit", reason="disabled")
+                return self._outcome("submit", {"reason": "disabled"})
             scope = [
                 node
                 for node in self._nodes(self._scope(str(node_id)))
@@ -2170,7 +2173,7 @@ class LiveRecorder:
                 else:
                     collected[node_id_] = self._copy(value)
             if errors:
-                return self._outcome("submit", reason="invalid", errors=errors)
+                return self._outcome("submit", {"reason": "invalid", "errors": errors})
             judged = {
                 n["id"] for n in scope if n["id"] in getattr(self, "_declared", ())
             }
@@ -2178,7 +2181,9 @@ class LiveRecorder:
                 plain = {n["id"]: given.get(n["id"], n.get("value")) for n in scope}
                 errors = self._ask_owner(str(node_id), judged, plain)
                 if errors:
-                    return self._outcome("submit", reason="invalid", errors=errors)
+                    return self._outcome(
+                        "submit", {"reason": "invalid", "errors": errors}
+                    )
             self._patch_ops(
                 [
                     {
@@ -2201,8 +2206,8 @@ class LiveRecorder:
                 return self._record_submission(
                     node_id, collected, idempotency_key or uuid.uuid4().hex
                 )
-            self._event("submit", node_id, values=collected)
-            return self._outcome("submit", node_id=str(node_id), seq=self._seq)
+            self._event("submit", node_id, {"values": collected})
+            return self._outcome("submit", {"node_id": str(node_id), "seq": self._seq})
 
     def _scope(self, node_id: str) -> list[OpenObject]:
         """The nodes that a submit button collects from its nearest layout."""
@@ -2237,8 +2242,8 @@ class LiveRecorder:
             self._patch_ops(
                 [{"op": "set", "node_id": str(node_id), "selected_ids": ids}]
             )
-            self._event("select", node_id, item_ids=ids)
-            return self._outcome("select", node_id=str(node_id), item_ids=ids)
+            self._event("select", node_id, {"item_ids": ids})
+            return self._outcome("select", {"node_id": str(node_id), "item_ids": ids})
 
     def close(
         self, reason: object = "interrupted", **ending: JSONValue

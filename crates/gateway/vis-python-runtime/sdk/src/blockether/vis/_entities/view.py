@@ -138,7 +138,7 @@ class _WatchGroup:
 
     def _unwatch(self) -> None:
         with suppress(Exception):
-            self.view._request(False, "_unwatch", watch_id=self.watch_id)
+            self.view._request(False, "_unwatch", {"watch_id": self.watch_id})
 
     def _settle(self, outcome: str | Exception) -> None:
         with self.view._watch_lock:
@@ -158,7 +158,9 @@ class _WatchGroup:
         while outcome is None:
             try:
                 reply = self.view._request(
-                    False, "_watch_result", watch_id=self.watch_id, wait_ms=WAIT_MS
+                    False,
+                    "_watch_result",
+                    {"watch_id": self.watch_id, "wait_ms": WAIT_MS},
                 )
                 if not self._is_open():
                     return
@@ -243,7 +245,7 @@ def _io(
             try:
                 name, fields = next(work)
                 while True:
-                    name, fields = work.send(self._request(False, name, **fields))
+                    name, fields = work.send(self._request(False, name, fields))
             except StopIteration as done:
                 return done.value
 
@@ -263,7 +265,7 @@ async def _async_work(view: View, start: Callable[[], _Work[_Return]]) -> _Retur
             try:
                 name, fields = next(work)
                 while True:
-                    name, fields = work.send(await view._request(True, name, **fields))
+                    name, fields = work.send(await view._request(True, name, fields))
             except StopIteration as done:
                 return done.value
 
@@ -670,21 +672,21 @@ class View(Entity[_Data]):
 
     @overload
     def _request(
-        self, is_async: Literal[True], name: str, **args: object
+        self, is_async: Literal[True], name: str, args: OpenObject
     ) -> Awaitable[_Answer]: ...
 
     @overload
     def _request(
-        self, is_async: Literal[False], name: str, **args: object
+        self, is_async: Literal[False], name: str, args: OpenObject
     ) -> _Answer: ...
 
     @overload
     def _request(
-        self, is_async: bool, name: str, **args: object
+        self, is_async: bool, name: str, args: OpenObject
     ) -> _Answer | Awaitable[_Answer]: ...
 
     def _request(
-        self, is_async: bool, name: str, **args: object
+        self, is_async: bool, name: str, args: OpenObject
     ) -> _Answer | Awaitable[_Answer]:
         if name == "_callback":
             work = cast("Coroutine[object, object, _Answer]", args["awaitable"])
@@ -710,8 +712,7 @@ class View(Entity[_Data]):
         return self._request(
             inspect.iscoroutinefunction(self.state),
             "_validated",
-            request_id=event.get("request_id"),
-            errors=errors,
+            {"request_id": event.get("request_id"), "errors": errors},
         )
 
     def _settle(self, answer: _Answer) -> _Answer:
@@ -905,7 +906,9 @@ class View(Entity[_Data]):
         with self._watch_lock:
             group = self._watches.get(key)
             if group is None:
-                reply = self._request(False, "_watch", after=key[0], after_seq=key[1])
+                reply = self._request(
+                    False, "_watch", {"after": key[0], "after_seq": key[1]}
+                )
                 if reply.get("readiness"):
                     immediate = reply
                 else:
@@ -920,20 +923,22 @@ class View(Entity[_Data]):
         return watch
 
     async def _apoll_watch(self, after: int, seq: int) -> str:
-        reply = await self._request(True, "_watch", after=after, after_seq=seq)
+        reply = await self._request(True, "_watch", {"after": after, "after_seq": seq})
         if ready := self._watch_ready(reply):
             return ready
         watch_id = _watch_id(reply)
         try:
             while True:
                 reply = await self._request(
-                    True, "_watch_result", watch_id=watch_id, wait_ms=WAIT_MS
+                    True,
+                    "_watch_result",
+                    {"watch_id": watch_id, "wait_ms": WAIT_MS},
                 )
                 if ready := self._watch_ready(reply):
                     return ready
         except BaseException:
             with suppress(Exception):
-                await self._request(True, "_unwatch", watch_id=watch_id)
+                await self._request(True, "_unwatch", {"watch_id": watch_id})
             raise
 
     async def _achanged(self) -> str:
@@ -1072,7 +1077,7 @@ class View(Entity[_Data]):
         return found
 
     @_io
-    def events(self, **options: object) -> _Work[builtins.list[ui.ViewEvent]]:
+    def events(self, **options: Never) -> _Work[builtins.list[ui.ViewEvent]]:
         """Drain human actions since the last read."""
         if "timeout" in options:
             raise TypeError(_LIVE_WAIT_HINT)
@@ -1436,7 +1441,7 @@ class View(Entity[_Data]):
         await _await_twin(self.close(**self._ending(kind, error)))
         return False
 
-    def _app_call(self, name: str, **fields: object) -> _Work[_Answer]:
+    def _app_call(self, name: str, fields: OpenObject) -> _Work[_Answer]:
         yield from self._write_buffer()
         return self._settle((yield (name, fields)))
 
@@ -1458,12 +1463,14 @@ class View(Entity[_Data]):
 
         answer = yield from self._app_call(
             "reply",
-            node_id=str(node_id),
-            body=body,
-            anchor=anchor,
-            thread_id=optional_id(thread_id),
-            item_id=optional_id(item_id),
-            submission_id=optional_id(submission_id),
+            {
+                "node_id": str(node_id),
+                "body": body,
+                "anchor": anchor,
+                "thread_id": optional_id(thread_id),
+                "item_id": optional_id(item_id),
+                "submission_id": optional_id(submission_id),
+            },
         )
         return cast("JSONObject", answer)
 
@@ -1473,7 +1480,8 @@ class View(Entity[_Data]):
     ) -> _Work[_types.ViewSubmission | None]:
         """Advance the status of a submission."""
         answer = yield from self._app_call(
-            "set_status", submission_id=str(submission_id), status=status, note=note
+            "set_status",
+            {"submission_id": str(submission_id), "status": status, "note": note},
         )
         return answer.get("submission")
 
@@ -1533,7 +1541,7 @@ class View(Entity[_Data]):
     ) -> _Work[_types.SdkViewStatus]:
         """Replace the shortcuts of this app."""
         op = {"op": "shortcuts", "shortcuts": _shortcut_payload(shortcuts)}
-        answer = yield from self._app_call("set_shortcuts", ops=[op])
+        answer = yield from self._app_call("set_shortcuts", {"ops": [op]})
         return cast("_types.SdkViewStatus", answer)
 
     @_io
@@ -1549,7 +1557,7 @@ class View(Entity[_Data]):
     def set_agent_note(self, text: str) -> _Work[_types.SdkViewStatus]:
         """Set the model-facing note of this app."""
         op = {"op": "agent-note", "text": text}
-        answer = yield from self._app_call("set_agent_note", ops=[op])
+        answer = yield from self._app_call("set_agent_note", {"ops": [op]})
         return cast("_types.SdkViewStatus", answer)
 
     def run(self, callback: Callable[[ui.ViewEvent], object]) -> int:
@@ -1596,7 +1604,7 @@ class View(Entity[_Data]):
     @_io
     def archive(self) -> _Work[JSONObject]:
         """Close the app and keep it in the archived list."""
-        answer = yield from self._app_call("archive")
+        answer = yield from self._app_call("archive", {})
         self._is_open = False
         return cast("JSONObject", answer)
 

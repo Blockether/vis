@@ -6,6 +6,10 @@ valid:
   - 'word = {"kind": "any", "name": "Any"}'
   - 'def call(kwargs: Keywords, names: dict[str, str]) -> object: ...'
   - 'by_node: dict[str, list[object]] = {}'
+  - 'def ask(title: str, **options: Unpack[_types.HitlAskOptions]) -> Answer: ...'
+  - 'def op(name: str, **payload: JSONInput) -> None: ...'
+  - 'def run(*args: object, **kwargs: object) -> object: ...'
+  - 'def show(*, phase: str, **_: object) -> object: ...'
 invalid:
   - from typing import Any, cast
   - 'def read(row: dict[str, Any]) -> str: ...'
@@ -16,3 +20,5 @@ invalid:
   - 'Row: TypeAlias = Mapping[str, object]'
   - 'class Row(Entity[dict[str, object]]): ...'
   - fields = cast("Mapping[str, object]", value)
+  - 'def ask(title: str, *nodes: NodeInput, **options: object) -> Answer: ...'
+  - 'def update(self, **fields: object) -> Session: ...'

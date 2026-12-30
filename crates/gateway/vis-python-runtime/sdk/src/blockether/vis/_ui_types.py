@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from os import PathLike
 from typing import TYPE_CHECKING, TypeAlias, TypedDict
 
@@ -23,6 +23,53 @@ _MediaInput: TypeAlias = bytes | bytearray | memoryview | str | PathLike[str]
 _CanvasAfter: TypeAlias = (
     str | Mapping[str, "JSONValue"] | Iterable[str | Mapping[str, "JSONValue"]] | None
 )
+
+
+class FieldOptions(TypedDict, total=False):
+    """The options that each field of a form accepts."""
+
+    id: str
+    label: str
+    description: str
+    is_required: bool
+    default: JSONInput
+    value: JSONInput
+    validate: Callable[..., object] | Sequence[Callable[..., object]]
+    is_growing: bool
+
+
+class InputOptions(FieldOptions, total=False):
+    """The options of a field that shows a text while it is empty."""
+
+    placeholder: str
+
+
+class DatetimeOptions(InputOptions, total=False):
+    """The options of `vis.ui.datetime`."""
+
+    min: str
+    max: str
+
+
+class SliderOptions(InputOptions, total=False):
+    """The options of `vis.ui.slider`."""
+
+    min: float
+    max: float
+    step: float
+
+
+class TextOptions(InputOptions, total=False):
+    """The options of a text field."""
+
+    min_length: int
+    max_length: int
+
+
+class PlaintextOptions(TextOptions, total=False):
+    """The options of `vis.ui.plaintext`."""
+
+    icon: str
 
 
 class CanvasItemFields(TypedDict, total=False):
@@ -83,3 +130,9 @@ CanvasCardFields.__module__ = "blockether.vis.ui"
 CanvasItemFields.__module__ = "blockether.vis.ui"
 CanvasItemOptions.__module__ = "blockether.vis.ui"
 CanvasValue.__module__ = "blockether.vis.ui"
+DatetimeOptions.__module__ = "blockether.vis.ui"
+FieldOptions.__module__ = "blockether.vis.ui"
+InputOptions.__module__ = "blockether.vis.ui"
+PlaintextOptions.__module__ = "blockether.vis.ui"
+SliderOptions.__module__ = "blockether.vis.ui"
+TextOptions.__module__ = "blockether.vis.ui"

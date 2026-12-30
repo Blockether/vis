@@ -91,6 +91,30 @@ def test_shared_types_keep_their_public_identity():
     assert repr(restored) == repr(edge)
 
 
+@pytest.mark.parametrize(
+    ("kind", "builder", "options"),
+    [
+        ("checkbox", ui.checkbox, ui.InputOptions),
+        ("datetime", ui.datetime, ui.DatetimeOptions),
+        ("multiline", ui.multiline, ui.TextOptions),
+        ("otp", ui.otp, ui.TextOptions),
+        ("password", ui.password, ui.TextOptions),
+        ("plaintext", ui.plaintext, ui.PlaintextOptions),
+        ("range", ui.slider, ui.SliderOptions),
+        ("select", ui.select, ui.InputOptions),
+        ("toggle", ui.toggle, ui.FieldOptions),
+    ],
+)
+def test_the_options_of_a_field_are_the_fields_of_its_node(kind, builder, options):
+    nodes = _contracts.definition("view", "component")["oneOf"]
+    node = next(
+        node for node in nodes if node["properties"]["type"].get("const") == kind
+    )
+    given = {name for name in inspect.signature(builder).parameters if name != "spec"}
+    fields = node["properties"].keys() - {"type", "is_secret"}
+    assert options.__annotations__.keys() == fields - given
+
+
 @pytest.mark.parametrize("row", _rows(), ids=lambda row: row["name"])
 def test_python_builder_matches_view_schema(row):
     path = row["name"]

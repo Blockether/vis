@@ -10,9 +10,13 @@ from blockether.vis._entities.view import BuiltNode
 from blockether.vis._entities.view import JSONObject
 from blockether.vis._entities.view import NodeInput
 from blockether.vis._entities.view import Placement
+from blockether.vis._types_generated import HitlAskOptions
+from blockether.vis._types_generated import SessionGoalOptions
+from blockether.vis._types_generated import SessionRunOptions
+from blockether.vis._types_generated import SessionSendOptions
+from blockether.vis._types_generated import SessionUpdateFields
 from blockether.vis._wire import JSONInput
 from blockether.vis._wire import JSONValue
-from blockether.vis._wire import OpenObject
 from blockether.vis.activity import ActivityPresentation
 from blockether.vis.brand import WebBrandHref
 from blockether.vis.brand import WebBrandLink
@@ -64,7 +68,7 @@ class OperationArguments(TypedDict):
     env: Mapping[str, str | None] | None
     error: str | PathLike[str] | None
     extension: str
-    fields: OpenObject
+    fields: SessionUpdateFields
     filename: str | None
     finish: str | PathLike[str] | None
     format: str
@@ -106,7 +110,14 @@ class OperationArguments(TypedDict):
     objective: str
     on_event: Callable[[ViewEvent], object] | None
     on_reload: Callable[[JSONObject], object] | None
-    options: OpenObject | ViewOptions | StreamOptions
+    options: (
+        SessionGoalOptions
+        | SessionRunOptions
+        | SessionSendOptions
+        | ViewOptions
+        | HitlAskOptions
+        | StreamOptions
+    )
     path: str | PathLike[str]
     pattern: str
     ping: list[str] | Literal["all"] | None

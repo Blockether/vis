@@ -409,6 +409,14 @@ _HOMES = {
 }
 
 
+_MODULES = {
+    "_types": "blockether.vis._types_generated",
+    "_vis": "blockether.vis",
+    "ui": "blockether.vis.ui",
+}
+"""The modules that a declaration names, by the name that it gives them."""
+
+
 _KEYWORDS = {
     "object": "OpenObject",
     "str | int | float | bool | None": "Mapping[str, str | int | float | bool | None]",
@@ -426,9 +434,7 @@ class _Argument(ast.NodeTransformer):
     def visit_Attribute(self, node: ast.Attribute) -> ast.expr:
         if isinstance(node.value, ast.Name) and node.value.id == "builtins":
             return ast.Name(id=node.attr)
-        if ast.unparse(node.value) in {"_vis", "ui"}:
-            module = "blockether.vis"
-            home = module if ast.unparse(node.value) == "_vis" else f"{module}.ui"
+        if home := _MODULES.get(ast.unparse(node.value)):
             self.homes.setdefault(node.attr, home)
             return ast.Name(id=node.attr)
         return node

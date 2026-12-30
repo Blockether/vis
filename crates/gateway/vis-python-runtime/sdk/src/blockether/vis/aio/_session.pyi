@@ -11,6 +11,7 @@ from blockether.vis._entities.session import PathLike
 from blockether.vis._entities.session import Response
 from blockether.vis._entities.session import SessionOptions
 from blockether.vis._entities.session import SessionRecord
+from blockether.vis._entities.session import Unpack
 from blockether.vis._entities.session import _ResponseModel
 from blockether.vis._entities.session import _histories
 from blockether.vis._entities.session import _models
@@ -85,7 +86,7 @@ class Session(Entity[SessionRecord]):
         *,
         iteration_budget: int | None = ...,
         idempotency_key: str | None = ...,
-        **options: object,
+        **options: Unpack[_types.SessionGoalOptions],
     ) -> AsyncTurn: ...
     @property
     def goal_state(self) -> _types.SessionGoal | None: ...
@@ -170,7 +171,7 @@ class Session(Entity[SessionRecord]):
         timeout: float = ...,
         response_model: type[_ResponseModel] | None = ...,
         max_corrections: int = ...,
-        **options: object,
+        **options: Unpack[_types.SessionRunOptions],
     ) -> _types.TurnRecord | _ResponseModel: ...
     @property
     def running_council(self) -> _types.TurnCouncil | None: ...
@@ -188,7 +189,11 @@ class Session(Entity[SessionRecord]):
     def runtime_id(self) -> str | None: ...
     async def select_model(self, provider: str, model: str) -> _models.SessionModel: ...
     async def send(
-        self, request: str, *, idempotency_key: str | None = ..., **options: object
+        self,
+        request: str,
+        *,
+        idempotency_key: str | None = ...,
+        **options: Unpack[_types.SessionSendOptions],
     ) -> AsyncTurn: ...
     @property
     def server_time_ms(self) -> int | None: ...
@@ -214,7 +219,7 @@ class Session(Entity[SessionRecord]):
     ) -> builtins.list[_types.TurnRecord]: ...
     @property
     def unread_answers(self) -> int | None: ...
-    async def update(self, **fields: object) -> Session: ...
+    async def update(self, **fields: Unpack[_types.SessionUpdateFields]) -> Session: ...
     @property
     def was_failed(self) -> bool | None: ...
     @property

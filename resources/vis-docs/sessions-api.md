@@ -915,6 +915,7 @@ Builders are lowercase. `View.node(id)` and `View.add(builder)` return capitaliz
 | Boards, canvases, and scenes | `ui.Board`, `ui.Canvas`, `ui.Card`, `ui.Scene` |
 | Result of a builder | `ui.BuiltNode`. A helper that returns a node has this type: `def total(count: int) -> ui.BuiltNode:` |
 | View options and events | `ui.ViewOptions`, `ui.ViewEvent`, `ui.LogTone` |
+| Options of a form field | `ui.FieldOptions`, `ui.InputOptions`, `ui.TextOptions`, `ui.PlaintextOptions`, `ui.SliderOptions`, `ui.DatetimeOptions` |
 | Board and canvas records | `ui.BoardIssueFields`, `ui.CanvasValue`, `ui.CanvasCardFields`, `ui.CanvasCardOptions`, `ui.CanvasItemFields`, `ui.CanvasItemOptions` |
 
 ## SDK records
@@ -926,6 +927,8 @@ Import these types from `blockether.vis.types` for annotations. [Gateway respons
 | Managed work | `types.CouncilWatch`, `types.Subagent`, `types.SubagentRecord`, `types.SubagentTask` |
 | Streams and their options | `types.JobEvent`, `types.StreamOptions`, `types.SessionStreamOptions`, `types.Signal` |
 | Requests and sessions | `types.Query`, `types.SessionOptions`, `types.SessionModel`, `types.SlashResult` |
+| Options of a call | `types.SessionSendOptions`, `types.SessionRunOptions`, `types.SessionGoalOptions`, `types.SessionUpdateFields`, `types.HitlAskOptions` |
+| Parts of a turn request | `types.TurnRequestFile`, `types.TurnComment`, `types.TurnFeatures` |
 | Host and gateway | `types.GatewayProxy`, `types.PythonRuntime`, `types.ActivityReceipt` |
 | Speech and sound | `types.SpeechAudio`, `types.Transcript`, `types.SoundPreset`, `types.SoundSettings` |
 | Structured answer errors | `types.OutputAttempt`, `types.OutputProblem` |

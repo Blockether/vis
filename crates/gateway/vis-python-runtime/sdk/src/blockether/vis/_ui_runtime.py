@@ -85,7 +85,7 @@ def _source_bytes(rule: str, source: object) -> bytes:
     return data
 
 
-def _media_fault(code: str, **fields: object) -> ValueError:
+def _media_fault(code: str, **fields: JSONValue) -> ValueError:
     return ValueError(
         _contracts.schema("view")["x-vis-media-errors"][code].format(**fields)
     )
@@ -240,7 +240,7 @@ def canvas_value(kind: str, fields: OpenObject, optional: list[str]) -> CanvasVa
     return CanvasValue(kind, wire)
 
 
-def _field_fault(shape: str, code: str, **fields: object) -> str:
+def _field_fault(shape: str, code: str, **fields: JSONValue) -> str:
     return _contracts.schema("view")["x-vis-declaration-errors"][shape][code].format(
         **fields
     )

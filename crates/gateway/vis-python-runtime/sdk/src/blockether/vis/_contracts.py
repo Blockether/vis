@@ -812,7 +812,7 @@ def _jpeg_size(data: bytes) -> tuple[int, int] | None:
     return None
 
 
-def _picture_fault(code: str, **fields: object) -> ValueError:
+def _picture_fault(code: str, **fields: JSONValue) -> ValueError:
     return ValueError(schema("view")["x-vis-picture-errors"][code].format(**fields))
 
 

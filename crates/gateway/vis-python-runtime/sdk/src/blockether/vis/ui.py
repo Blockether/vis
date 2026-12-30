@@ -92,7 +92,13 @@ from blockether.vis._ui_types import (
     CanvasItemFields,
     CanvasItemOptions,
     CanvasValue,
+    DatetimeOptions,
+    FieldOptions,
+    InputOptions,
     NodeInput,
+    PlaintextOptions,
+    SliderOptions,
+    TextOptions,
 )
 from blockether.vis._wire import (
     AuthorValue,
@@ -121,10 +127,13 @@ __all__ = [
     "CanvasValue",
     "Card",
     "Chart",
+    "DatetimeOptions",
     "Dialog",
     "Diff",
+    "FieldOptions",
     "Image",
     "Input",
+    "InputOptions",
     "Link",
     "List",
     "ViewEvent",
@@ -134,9 +143,11 @@ __all__ = [
     "Media",
     "Menu",
     "Node",
+    "PlaintextOptions",
     "Progress",
     "Scene",
     "Section",
+    "SliderOptions",
     "Spinner",
     "Tally",
     "Compare",
@@ -144,6 +155,7 @@ __all__ = [
     "Steps",
     "Table",
     "Text",
+    "TextOptions",
     "Thread",
     "Timeline",
     "Toggle",
@@ -233,9 +245,9 @@ def _node(type_name: str, name: str, spec: OpenObject) -> BuiltNode:
 def _container(
     kind: str,
     children: Sequence[str | NodeInput],
+    spec: OpenObject,
     *,
     id: object = None,
-    **spec: object,
 ) -> BuiltNode:
     if children and isinstance(children[0], str):
         if id is not None:
@@ -569,9 +581,10 @@ class Node:
     def __repr__(self) -> str:
         return f"<vis {self.type} {self.node_id!r}>"
 
-    def _op(self, name: str, keep_none: bool = False, **payload: object) -> _vis.View:
-        payload["op"] = name
-        payload["node_id"] = self.node_id
+    def _op(
+        self, name: str, fields: OpenObject | None = None, *, keep_none: bool = False
+    ) -> _vis.View:
+        payload: OpenObject = {**(fields or {}), "op": name, "node_id": self.node_id}
         return self._view._push(
             {k: v for k, v in payload.items() if keep_none or v is not None}
         )
@@ -590,7 +603,7 @@ class _KeyedNode(Node):
             if len(item_ids) == 1 and not isinstance(item_ids[0], str)
             else list(item_ids)
         )
-        return self._op("remove", item_ids=[str(i) for i in ids])
+        return self._op("remove", {"item_ids": [str(i) for i in ids]})
 
     def clear(self) -> _vis.View:
         """Remove all items."""
@@ -600,10 +613,9 @@ class _KeyedNode(Node):
 class Text(Node):
     """A paragraph, heading or code block, replaced in place."""
 
-    def set(self, text: object, **spec: object) -> _vis.View:
+    def set(self, text: object, **spec: JSONInput) -> _vis.View:
         """Replace the text. Use keyword arguments to change other fields that this node supports."""
-        fields: OpenObject = {**spec}
-        return self._op("set", text=str(text), **fields)
+        return self._op("set", {"text": str(text), **spec})
 
 
 class Spinner(Node):
@@ -617,7 +629,9 @@ class Spinner(Node):
         is_active: bool | None = None,
     ) -> _vis.View:
         """Change the text, the variant or the active state. None keeps the current value."""
-        return self._op("set", text=text, variant=variant, is_active=is_active)
+        return self._op(
+            "set", {"text": text, "variant": variant, "is_active": is_active}
+        )
 
 
 class Button(Node):
@@ -627,7 +641,7 @@ class Button(Node):
         self, label: str | None = None, *, is_disabled: bool | None = None
     ) -> _vis.View:
         """Change the label or the disabled state. None keeps the current value."""
-        return self._op("set", label=label, is_disabled=is_disabled)
+        return self._op("set", {"label": label, "is_disabled": is_disabled})
 
     @property
     def clicks(self) -> int:
@@ -650,11 +664,13 @@ class Card(Node):
         """Change the title, text, tone, meta or selectable state. None keeps the current value."""
         return self._op(
             "set",
-            title=title,
-            text=text,
-            tone=tone,
-            meta=meta,
-            is_selectable=is_selectable,
+            {
+                "title": title,
+                "text": text,
+                "tone": tone,
+                "meta": meta,
+                "is_selectable": is_selectable,
+            },
         )
 
     @property
@@ -672,7 +688,7 @@ class Input(Node):
 
     def set(self, value: JSONValue) -> _vis.View:
         """Set the input value. Use None to clear it. Do not set a secret input to a value."""
-        return self._op("set-value", value=value, keep_none=True)
+        return self._op("set-value", {"value": value}, keep_none=True)
 
     def clear(self) -> _vis.View:
         """Clear the value of the input."""
@@ -695,7 +711,9 @@ class Status(Node):
         label: str | None = None,
     ) -> _vis.View:
         """Show one line that tells what happens now, with an optional tone, detail and label."""
-        return self._op("set", text=str(text), tone=tone, detail=detail, label=label)
+        return self._op(
+            "set", {"text": str(text), "tone": tone, "detail": detail, "label": label}
+        )
 
 
 class Progress(Node):
@@ -713,7 +731,9 @@ class Progress(Node):
         Give `value` from 0 to 1, or `done` and `total`. When `value` is set, it
         has priority over `done` and `total`.
         """
-        return self._op("set", value=value, done=done, total=total, label=label)
+        return self._op(
+            "set", {"value": value, "done": done, "total": total, "label": label}
+        )
 
 
 class Tally(Node):
@@ -730,9 +750,13 @@ class Tally(Node):
         """Replace the segments, the total or the label. None keeps the current value."""
         return self._op(
             "set",
-            segments=None if segments is None else [dict(one) for one in segments],
-            total=total,
-            label=label,
+            {
+                "segments": None
+                if segments is None
+                else [dict(one) for one in segments],
+                "total": total,
+                "label": label,
+            },
         )
 
 
@@ -748,8 +772,10 @@ class Compare(Node):
         """Replace the rows or the label. None keeps the current value."""
         return self._op(
             "set",
-            rows=None if rows is None else [dict(one) for one in rows],
-            label=label,
+            {
+                "rows": None if rows is None else [dict(one) for one in rows],
+                "label": label,
+            },
         )
 
 
@@ -771,12 +797,19 @@ class Steps(Node):
         """
         return self._op(
             "append",
-            steps=[
-                _live_item(
-                    step_id,
-                    {"tone": tone, "label": label, "detail": detail, "value": value},
-                )
-            ],
+            {
+                "steps": [
+                    _live_item(
+                        step_id,
+                        {
+                            "tone": tone,
+                            "label": label,
+                            "detail": detail,
+                            "value": value,
+                        },
+                    )
+                ]
+            },
         )
 
     def clear(self) -> _vis.View:
@@ -815,7 +848,7 @@ class Timeline(Node):
                 "end": end,
             },
         )
-        return self._op("append", lanes=[lane])
+        return self._op("append", {"lanes": [lane]})
 
     def clear(self) -> _vis.View:
         """Remove all lanes."""
@@ -832,7 +865,7 @@ class Badge(_KeyedNode):
     def set(self, badge_id: str, label: str, tone: LogTone | None = None) -> _vis.View:
         """Add or replace one badge by id."""
         return self._op(
-            "append", badges=[_live_item(badge_id, {"label": label, "tone": tone})]
+            "append", {"badges": [_live_item(badge_id, {"label": label, "tone": tone})]}
         )
 
 
@@ -849,12 +882,16 @@ class List(_KeyedNode):
         """Add or replace one item by id."""
         return self._op(
             "append",
-            items=[_live_item(item_id, {"text": text, "detail": detail, "tone": tone})],
+            {
+                "items": [
+                    _live_item(item_id, {"text": text, "detail": detail, "tone": tone})
+                ]
+            },
         )
 
     def order(self, is_ordered: bool = True) -> _vis.View:
         """Number the items, or show them as bullets again."""
-        return self._op("set", is_ordered=bool(is_ordered))
+        return self._op("set", {"is_ordered": bool(is_ordered)})
 
 
 class Chart(_KeyedNode):
@@ -870,11 +907,14 @@ class Chart(_KeyedNode):
         """Add or replace one series by id. ``values`` are finite numbers."""
         return self._op(
             "append",
-            series=[
-                _live_item(
-                    series_id, {"label": label, "values": list(values), "tone": tone}
-                )
-            ],
+            {
+                "series": [
+                    _live_item(
+                        series_id,
+                        {"label": label, "values": list(values), "tone": tone},
+                    )
+                ]
+            },
         )
 
     def configure(
@@ -886,9 +926,11 @@ class Chart(_KeyedNode):
         """Change the kind (``"bar"`` or ``"line"``), the category names or the label."""
         return self._op(
             "set",
-            kind=kind,
-            categories=None if categories is None else list(categories),
-            label=label,
+            {
+                "kind": kind,
+                "categories": None if categories is None else list(categories),
+                "label": label,
+            },
         )
 
 
@@ -914,7 +956,9 @@ class Log(Node):
         to this call, and omitted tones are plain. Controls are displayed literally.
         """
         given = lines[0] if len(lines) == 1 and not isinstance(lines[0], str) else lines
-        return self._op("append", lines=[_log_text(line) for line in given], tone=tone)
+        return self._op(
+            "append", {"lines": [_log_text(line) for line in given], "tone": tone}
+        )
 
     def clear(self) -> _vis.View:
         """Remove all lines. The record starts again, so earlier lines do not come back."""
@@ -934,16 +978,18 @@ class Table(_KeyedNode):
         """Add a row or replace it, by id. `parent` puts the row under a group."""
         return self._op(
             "append",
-            rows=[
-                _live_item(
-                    row_id,
-                    {
-                        "cells": [_cell(c) for c in cells],
-                        "tone": tone,
-                        "parent": parent,
-                    },
-                )
-            ],
+            {
+                "rows": [
+                    _live_item(
+                        row_id,
+                        {
+                            "cells": [_cell(c) for c in cells],
+                            "tone": tone,
+                            "parent": parent,
+                        },
+                    )
+                ]
+            },
         )
 
     def group(
@@ -963,17 +1009,19 @@ class Table(_KeyedNode):
         """
         return self._op(
             "append",
-            groups=[
-                _live_item(
-                    group_id,
-                    {
-                        "label": label,
-                        "tone": tone,
-                        "order": order,
-                        "is_open": is_open,
-                    },
-                )
-            ],
+            {
+                "groups": [
+                    _live_item(
+                        group_id,
+                        {
+                            "label": label,
+                            "tone": tone,
+                            "order": order,
+                            "is_open": is_open,
+                        },
+                    )
+                ]
+            },
         )
 
     def select(self, *item_ids: str) -> _vis.View:
@@ -982,7 +1030,7 @@ class Table(_KeyedNode):
         The other rows lose their selection. The selection is shared engine
         state: a surface can change it, and `View.state()` shows it.
         """
-        return self._op("set", selected_ids=[str(item_id) for item_id in item_ids])
+        return self._op("set", {"selected_ids": [str(item_id) for item_id in item_ids]})
 
     def replace(
         self, rows: Iterable[_types.ViewRow | Mapping[str, JSONValue]]
@@ -1001,7 +1049,7 @@ class Table(_KeyedNode):
                 raise TypeError(
                     f"replace takes vis.ui.table.row(row_id, cells) values, got {row!r}"
                 )
-        return self._op("replace", rows=[dict(row) for row in given])
+        return self._op("replace", {"rows": [dict(row) for row in given]})
 
 
 class Link(_KeyedNode):
@@ -1023,17 +1071,19 @@ class Link(_KeyedNode):
         """
         return self._op(
             "append",
-            links=[
-                _live_item(
-                    link_id,
-                    {
-                        "label": str(label),
-                        "target": str(target),
-                        "target_kind": target_kind,
-                        "tone": tone,
-                    },
-                )
-            ],
+            {
+                "links": [
+                    _live_item(
+                        link_id,
+                        {
+                            "label": str(label),
+                            "target": str(target),
+                            "target_kind": target_kind,
+                            "tone": tone,
+                        },
+                    )
+                ]
+            },
         )
 
 
@@ -1060,10 +1110,12 @@ class Diff(Node):
         revision go stale."""
         return self._op(
             "set",
-            patch=None if patch is None else str(patch),
-            old_revision=old_revision,
-            new_revision=new_revision,
-            previews=None if previews is None else list(previews),
+            {
+                "patch": None if patch is None else str(patch),
+                "old_revision": old_revision,
+                "new_revision": new_revision,
+                "previews": None if previews is None else list(previews),
+            },
         )
 
     @property
@@ -1118,16 +1170,18 @@ class Scene(_KeyedNode):
         """Change the background, the field of view, wrapping or the tick length."""
         return self._op(
             "set",
-            background=background,
-            fov=fov,
-            is_wrapping=is_wrapping,
-            tick_ms=tick_ms,
+            {
+                "background": background,
+                "fov": fov,
+                "is_wrapping": is_wrapping,
+                "tick_ms": tick_ms,
+            },
         )
 
     def put(self, object_id: str, **changes: JSONValue) -> _vis.View:
         """Add an object, or change the given keys of one: mesh, x, y, z, rx, ry,
         rz, scale, color, is_emissive. A new object needs `mesh`."""
-        return self._op("append", objects=[_live_item(object_id, changes)])
+        return self._op("append", {"objects": [_live_item(object_id, changes)]})
 
     def mesh(
         self,
@@ -1136,7 +1190,9 @@ class Scene(_KeyedNode):
         faces: Sequence[Sequence[int]],
     ) -> _vis.View:
         """Add or replace a custom mesh. See `vis.ui.scene.mesh`."""
-        return self._op("append", meshes=[_ui_scene_mesh(mesh_id, vertices, faces)])
+        return self._op(
+            "append", {"meshes": [_ui_scene_mesh(mesh_id, vertices, faces)]}
+        )
 
     @property
     def objects(self) -> dict[str, _types.ViewSceneObject]:
@@ -1167,13 +1223,15 @@ class Canvas(_KeyedNode):
         """
         return self._op(
             "set",
-            zoom=zoom,
-            focus=None if focus is None else str(focus),
-            flow=flow,
-            pattern=pattern,
-            is_locked=is_locked,
-            is_selectable=is_selectable,
-            label=label,
+            {
+                "zoom": zoom,
+                "focus": None if focus is None else str(focus),
+                "flow": flow,
+                "pattern": pattern,
+                "is_locked": is_locked,
+                "is_selectable": is_selectable,
+                "label": label,
+            },
         )
 
     def put(self, *cards: _types.ViewCanvasCard | Mapping[str, JSONInput]) -> _vis.View:
@@ -1182,7 +1240,7 @@ class Canvas(_KeyedNode):
         Build the items with `vis.ui.canvas.card`, `.shape`, `.note`, `.frame`,
         or `.text`.
         """
-        return self._op("append", cards=list(cards))
+        return self._op("append", {"cards": list(cards)})
 
     def card(
         self, card_id: object, title: object, **spec: Unpack[CanvasCardOptions]
@@ -1243,20 +1301,20 @@ class Canvas(_KeyedNode):
     def resolve(self, thread_id: object, *, is_resolved: bool = True) -> _vis.View:
         """Set a thread's resolved state. The thread keeps its messages and draft."""
         return self._op(
-            "thread", thread={"id": str(thread_id), "is_resolved": is_resolved}
+            "thread", {"thread": {"id": str(thread_id), "is_resolved": is_resolved}}
         )
 
     def fit(self) -> _vis.View:
         """Show the whole board."""
-        return self._op("set", zoom=0, focus="")
+        return self._op("set", {"zoom": 0, "focus": ""})
 
     def focus(self, card_id: object, zoom: float | None = None) -> _vis.View:
         """Put one card in the centre. Without `zoom`, the scale stays."""
-        return self._op("set", focus=str(card_id), zoom=zoom)
+        return self._op("set", {"focus": str(card_id), "zoom": zoom})
 
     def select(self, *card_ids: object) -> _vis.View:
         """Mark cards as selected. The canvas must be selectable."""
-        return self._op("set", selected_ids=[str(card_id) for card_id in card_ids])
+        return self._op("set", {"selected_ids": [str(card_id) for card_id in card_ids]})
 
     @property
     def cards(self) -> dict[str, _types.ViewCanvasCard]:
@@ -1275,7 +1333,7 @@ class Toggle(Input):
 
     def set_label(self, label: str) -> _vis.View:
         """Change the label of the toggle."""
-        return self._op("set", label=label)
+        return self._op("set", {"label": label})
 
 
 class Section(Node):
@@ -1285,7 +1343,7 @@ class Section(Node):
         self, *, label: str | None = None, description: str | None = None
     ) -> _vis.View:
         """Change the label or description."""
-        return self._op("set", label=label, description=description)
+        return self._op("set", {"label": label, "description": description})
 
 
 class Dialog(Node):
@@ -1299,7 +1357,9 @@ class Dialog(Node):
         description: str | None = None,
     ) -> _vis.View:
         """Open or close the dialog, or change its label or description."""
-        return self._op("set", is_open=is_open, label=label, description=description)
+        return self._op(
+            "set", {"is_open": is_open, "label": label, "description": description}
+        )
 
 
 class Menu(Node):
@@ -1307,7 +1367,7 @@ class Menu(Node):
 
     def set(self, *, label: str) -> _vis.View:
         """Change the label of the menu."""
-        return self._op("set", label=label)
+        return self._op("set", {"label": label})
 
 
 _LIVE_NODES = {
