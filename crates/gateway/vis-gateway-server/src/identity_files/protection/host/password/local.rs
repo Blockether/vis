@@ -3,8 +3,9 @@ use super::{
     Conflict, Custodian, GROUP, Grant, HostSlot, LocalFiles, Mode, Policy, Protection, Secrets,
     Startup, StoreError, terminal,
 };
-use crate::KeyStore;
+use crate::identity_files::bootstrap::{Activation, ActivationHost};
 use crate::identity_files::protection::{Operation, Provider, Slot, passphrase::LocalKeys};
+use crate::{IdentityMode, KeyStore};
 use std::{cell::OnceCell, path::Path};
 use vis_gateway_core::ports::identity::IdentityFiles;
 use zeroize::Zeroizing;
@@ -66,17 +67,133 @@ impl Provider for Pair<'_> {
     }
 }
 
-/// The launcher supplies only an authorized activation or committed reopen.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "local launcher dispatch follows in DOGFOOD-01.2d")
-)]
-pub(crate) fn with_local<T>(
-    root: &Path,
-    home: &Path,
-    action: impl FnOnce(Startup<'_>) -> Result<T, StoreError>,
-) -> Result<T, StoreError> {
-    with_reader(root, home, &terminal::input, action)
+/// A trusted launcher's local slots. A grant is not permission to activate.
+/// The host pins the selected home and store, and supplies the migration verifier.
+pub struct LocalPassphrase<'a> {
+    root: &'a Path,
+    home: &'a Path,
+    read: Reader<'a>,
+}
+
+impl std::fmt::Debug for LocalPassphrase<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LocalPassphrase(..)")
+    }
+}
+
+impl<'a> LocalPassphrase<'a> {
+    pub fn new(root: &'a Path, home: &'a Path) -> Self {
+        Self {
+            root,
+            home,
+            read: &terminal::input,
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::identity_files::protection::host) fn reading(mut self, read: Reader<'a>) -> Self {
+        self.read = read;
+        self
+    }
+
+    /// Explicit operator action only, never called by service startup.
+    pub fn activate(&self, host: &mut impl ActivationHost) -> Result<Activation, StoreError> {
+        with_reader(self.root, self.home, self.read, |startup| {
+            startup.activate(self.home, KeyStore::Passphrase, host)
+        })
+    }
+
+    /// Run the native launcher under a trusted migration host. It must bind the
+    /// selected database and install the verified access policy before serving.
+    /// Never pass a fixture or a legacy token policy to a live gateway.
+    pub fn run(
+        &self,
+        args: Vec<String>,
+        host: &impl ActivationHost,
+        accept: impl FnMut(Activation) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        crate::main_with_startup(args, self.launcher(host, accept))
+    }
+
+    pub(in crate::identity_files::protection::host) fn launcher<'b>(
+        &'b self,
+        host: &'b impl ActivationHost,
+        mut accept: impl FnMut(Activation) -> std::io::Result<()> + 'b,
+    ) -> impl FnMut(&Path, IdentityMode, KeyStore) -> std::io::Result<()> + 'b {
+        move |home, mode, store| {
+            let missing_terminal = std::cell::Cell::new(false);
+            let read = |mode| {
+                if !terminal::available() {
+                    missing_terminal.set(true);
+                    return Err(Conflict);
+                }
+                (self.read)(mode)
+            };
+            let launcher = LocalPassphrase {
+                read: &read,
+                ..*self
+            };
+            let active = launcher.start(home, mode, store, host).map_err(|_| {
+                std::io::Error::other(if missing_terminal.get() {
+                    "Local identity unlock requires a foreground terminal. Run gateway start interactively."
+                } else {
+                    "local identity unlock failed"
+                })
+            })?;
+            accept(active)
+        }
+    }
+
+    /// The gateway start hook. Only committed records can reach the unlock prompt.
+    /// A verified snapshot is not a login or permission to serve legacy routes.
+    pub(in crate::identity_files::protection::host) fn start(
+        &self,
+        home: &Path,
+        mode: IdentityMode,
+        store: KeyStore,
+        host: &impl ActivationHost,
+    ) -> Result<Activation, StoreError> {
+        if home != self.home
+            || !matches!(mode, IdentityMode::Auto | IdentityMode::Local)
+            || !matches!(store, KeyStore::Auto | KeyStore::Passphrase)
+        {
+            return Err(Conflict);
+        }
+        with_reader(self.root, home, self.read, |startup| {
+            startup.activated(home, host)
+        })
+    }
+}
+
+// Different spellings can address the same directory on a case-insensitive
+// volume. Check ancestors against both open slots, not just path prefixes.
+fn separate(roots: [(&Path, &std::fs::File); 3]) -> Result<(), StoreError> {
+    use std::os::unix::fs::MetadataExt;
+    let id = |meta: std::fs::Metadata| (meta.dev(), meta.ino());
+    let mut ids = [(0, 0); 3];
+    for ((path, dir), slot) in roots.into_iter().zip(&mut ids) {
+        let meta = dir.metadata().map_err(|_| Conflict)?;
+        if !meta.is_dir()
+            || path.canonicalize().map_err(|_| Conflict)?.as_os_str() != path.as_os_str()
+        {
+            return Err(Conflict);
+        }
+        *slot = id(meta);
+    }
+    for (i, (path, _)) in roots.into_iter().enumerate() {
+        for ancestor in path.ancestors() {
+            let current = id(ancestor.metadata().map_err(|_| Conflict)?);
+            if ancestor == path && current != ids[i]
+                || ids
+                    .iter()
+                    .enumerate()
+                    .any(|(j, other)| i != j && current == *other)
+            {
+                return Err(Conflict);
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::identity_files::protection::host) fn with_reader<T>(
@@ -91,7 +208,15 @@ pub(in crate::identity_files::protection::host) fn with_reader<T>(
     if grant.group != GROUP || !matches!(grant.mode, Mode::Local) {
         return Err(Conflict);
     }
-    let human = LocalFiles::open(grant.owner.as_deref().ok_or(Conflict)?, Custodian::Human)?;
+    let owner = grant.owner.as_deref().ok_or(Conflict)?;
+    let human = LocalFiles::open(owner, Custodian::Human)?;
+    use std::os::unix::fs::OpenOptionsExt;
+    let home_dir = std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(home)
+        .map_err(|_| Conflict)?;
+    separate([(root, &gateway.dir), (owner, &human.dir), (home, &home_dir)])?;
     let pair = Pair {
         gateway: &gateway,
         human: &human,

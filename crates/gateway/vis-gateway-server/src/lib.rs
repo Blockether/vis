@@ -735,8 +735,14 @@ fn start(
 fn serve(
     options: Options,
     #[cfg_attr(
-        windows,
-        expect(unused_variables, reason = "Windows asks for no passphrase")
+        not(all(
+            feature = "identity-bootstrap",
+            any(target_os = "macos", target_os = "linux")
+        )),
+        expect(
+            unused_variables,
+            reason = "Only the identity portal uses the selected store"
+        )
     )]
     store: KeyStore,
     startup: impl FnOnce(&std::path::Path) -> io::Result<()>,
@@ -746,11 +752,8 @@ fn serve(
         any(target_os = "macos", target_os = "linux")
     ))]
     let _portal = (store == KeyStore::Passphrase).then(|| server::identity::PortalGuard);
-    // The first start asks for a passphrase in this terminal. No shell may read it.
-    #[cfg(unix)]
-    if store != KeyStore::Passphrase {
-        login_env::begin();
-    }
+    // Auto can unlock an activated local installation too. No shell may
+    // compete with the operator for terminal input before the hook returns.
     startup(&options.home)?;
     #[cfg(unix)]
     login_env::begin();

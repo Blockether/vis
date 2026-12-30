@@ -38,6 +38,7 @@ fn child(case: &str) -> Command {
     let (_, module) = module_path!().split_once("::").unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
+        .env_remove(vis_contract::env::Var::VisHome.name())
         .env(CHILD_CASE, case)
         .args([
             "--ignored",
@@ -55,6 +56,14 @@ fn terminal_child() {
     let Ok(case) = std::env::var(CHILD_CASE) else {
         return;
     };
+    if case == "redirected-activation" {
+        super::super::super::tests::redirected_activation();
+        return;
+    }
+    if case == "local-activation" {
+        super::super::super::tests::terminal_activation();
+        return;
+    }
     if case == "launch-background" {
         let mut process = child("background")
             .stdin(Stdio::inherit())
@@ -175,7 +184,7 @@ impl Pty {
         let mut initial = attributes(slave.as_fd()).unwrap();
         initial.c_lflag |= libc::ECHO | libc::ICANON | libc::ISIG;
         apply(slave.as_fd(), &initial).unwrap();
-        let redirected = case == "redirected";
+        let redirected = matches!(case, "redirected" | "redirected-activation");
         let controlling = case != "unattached";
         let mut command = child(case);
         command
@@ -355,6 +364,21 @@ fn unlock_reads_one_hidden_line_and_restores_terminal() {
     let mut pty = Pty::start("unlock");
     pty.expect_prompt(UNLOCK);
     pty.write(b"example~\x7f\r");
+    pty.finish();
+}
+
+#[test]
+fn local_activation_reports_redirected_input() {
+    Pty::start("redirected-activation").finish();
+}
+
+#[test]
+fn local_activation_prompts_once_on_interactive_gateway_start() {
+    let mut pty = Pty::start("local-activation");
+    for prompt in [CHOOSE, CONFIRM, UNLOCK] {
+        pty.expect_prompt(prompt);
+        pty.write(b"example local fixture\r");
+    }
     pty.finish();
 }
 

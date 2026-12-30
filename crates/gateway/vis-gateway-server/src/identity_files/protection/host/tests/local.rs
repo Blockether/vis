@@ -1,7 +1,9 @@
+pub(super) mod activation;
+
 use super::*;
 use crate::identity_files::bootstrap::Installation;
 use password::{
-    local::{with_local, with_reader},
+    local::{LocalPassphrase, with_reader},
     terminal::Input,
 };
 use std::cell::Cell;
@@ -88,11 +90,16 @@ fn local_passphrase_no_prompt_without_authority() {
     let host = fixture("local-deny", false);
     assert!(open(&host, PASSWORD, None).is_err());
     // Pin selection alone must not read the terminal or provision a key.
-    with_local(&host.root, &host.home, |startup| {
-        assert!(startup.gateway.secrets.pin(KeyStore::Passphrase).is_ok());
-        assert!(startup.gateway.secrets.pin(KeyStore::Platform).is_err());
-        Ok(())
-    })
+    with_reader(
+        &host.root,
+        &host.home,
+        &password::terminal::input,
+        |startup| {
+            assert!(startup.gateway.secrets.pin(KeyStore::Passphrase).is_ok());
+            assert!(startup.gateway.secrets.pin(KeyStore::Platform).is_err());
+            Ok(())
+        },
+    )
     .unwrap();
     for local in [false, true] {
         host.grant(local, true);

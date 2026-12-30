@@ -49,6 +49,10 @@ pub(crate) fn input(mode: Input) -> Result<Zeroizing<Vec<u8>>, StoreError> {
     result
 }
 
+pub(super) fn available() -> bool {
+    foreground(std::io::stdin().as_fd()).is_ok()
+}
+
 fn foreground(fd: BorrowedFd<'_>) -> Result<(), StoreError> {
     // SAFETY: fd is live. tcgetpgrp also rejects a tty outside this session's control.
     let foreground = unsafe { libc::tcgetpgrp(fd.as_raw_fd()) };

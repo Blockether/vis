@@ -52,16 +52,23 @@ impl ProtectionPins {
         local: Option<&Slot<'_>>,
         enrolled: bool,
     ) -> Result<Installation, StoreError> {
-        // Preflight both slots before writing either one.
-        for slot in std::iter::once(gateway).chain(local) {
-            if !enrolled && !slot.vacant()? {
+        let slots = std::iter::once((gateway, &self.gateway)).chain(local.zip(self.owner.as_ref()));
+        // Check both provider pins before either provider can prompt. On first
+        // use, preflight both slots before asking for input or writing intent.
+        for (slot, pin) in slots.clone() {
+            if enrolled {
+                slot.reserve(pin, true)?;
+            } else if !slot.vacant()? {
                 return Err(Corrupt);
             }
+        }
+        for (slot, _) in slots.clone() {
             slot.secrets.probe(enrolled)?;
         }
-        gateway.reserve(&self.gateway, enrolled)?;
-        if let Some((owner, pin)) = local.zip(self.owner.as_ref()) {
-            owner.reserve(pin, enrolled)?;
+        if !enrolled {
+            for (slot, pin) in slots {
+                slot.reserve(pin, false)?;
+            }
         }
         let gateway = gateway.open_checked(Kind::Gateway, &self.gateway, enrolled)?;
         let owner = local

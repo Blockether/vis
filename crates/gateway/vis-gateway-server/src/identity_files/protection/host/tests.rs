@@ -1,4 +1,5 @@
 mod local;
+pub(super) use local::activation::{redirected_activation, terminal_activation};
 mod site;
 mod unattended;
 use super::super::{Item, WrappingKey};
@@ -70,7 +71,7 @@ impl Host {
         fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         let host = Self {
             root: dir.join("gateway"),
-            home: dir.join("legacy"),
+            home: dir.join(".vis"),
             owner: dir.join("human"),
             dir,
             vault: Memory::default(),

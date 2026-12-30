@@ -32,6 +32,9 @@ impl StoragePlan<'_> {
             KeyStore::External => {
                 "Store separate gateway and owner ML-DSA-65 + Ed25519 keys locally, wrapped with separate external keys from the trusted supervisor."
             }
+            KeyStore::Passphrase => {
+                "Protect separate local gateway and owner ML-DSA-65 + Ed25519 keys with one passphrase and independent Argon2id salts. Losing it can lock you out of both identities."
+            }
             _ => "Unsupported activation store.",
         }
     }
@@ -88,7 +91,10 @@ impl Startup<'_> {
         host: &mut impl ActivationHost,
     ) -> Result<Activation, StoreError> {
         if !self.allow_first_use
-            || !matches!(store, KeyStore::Platform | KeyStore::External)
+            || !matches!(
+                store,
+                KeyStore::Platform | KeyStore::External | KeyStore::Passphrase
+            )
             || !home.is_absolute()
             || home != self.home
         {
