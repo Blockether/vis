@@ -325,6 +325,9 @@ describe('execution grouping', () => {
     // The extra tools are a disclosure, separate from the last tool's count.
     expect(more).toHaveClass('underline', 'decoration-dotted', 'underline-offset-2');
     expect(more).not.toHaveClass('border-l');
+    // The row already gives the disclosure the same gap as the other counts.
+    expect(more.closest('[data-digest-row]')).toHaveClass('gap-x-(--layout-gap)');
+    expect(more.className).not.toMatch(/\bm[lsx]?-/);
     expect(digest).not.toContainElement(more);
     const details = () => view.queryByRole('dialog', { name: 'More activity counts' });
     fireEvent.pointerEnter(more, { pointerType: 'mouse' });
