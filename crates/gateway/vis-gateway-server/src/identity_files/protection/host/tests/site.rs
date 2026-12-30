@@ -1023,6 +1023,8 @@ async fn host_folders_http_rechecks_roles_and_protects_external_workspaces() {
         file.lock().unwrap();
         file.set_len(0).unwrap();
         std::io::Write::write_all(&mut file, bytes).unwrap();
+        // A child process can hold a copy of the open file until exec.
+        file.unlock().unwrap();
     };
     let approve = |scope: &str, root: &Path| {
         let mut data: serde_json::Value = serde_json::from_slice(&original).unwrap();

@@ -21,6 +21,8 @@ pub enum GatewayCommand {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LocalCommand {
     Start,
+    Activate,
+    Recover,
     OneShot,
     /// Print a shell completion script.
     Completion,

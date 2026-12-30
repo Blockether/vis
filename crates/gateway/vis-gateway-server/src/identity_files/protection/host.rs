@@ -32,6 +32,12 @@ use std::{
 };
 
 pub(crate) mod password;
+
+/// The protected grant, not the requested flags, selects LOCAL dispatch.
+pub(crate) fn local_passphrase(root: &Path) -> Result<bool, StoreError> {
+    let grant = Grant::read(&LocalFiles::open(root, Custodian::Gateway)?)?;
+    Ok(matches!(grant.mode, Mode::Local) && grant.group == password::GROUP)
+}
 pub(crate) mod solo;
 #[cfg(test)]
 mod tests;

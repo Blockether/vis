@@ -896,7 +896,23 @@ fn execute(
         }
         GatewayCommand::Providers(command) => provider::execute(globals, command, args),
         GatewayCommand::Mcp(command) => mcp::execute(globals, command, args),
-        GatewayCommand::Pair => launch::pair(globals, args),
+        GatewayCommand::Pair => {
+            #[cfg(all(
+                feature = "identity-bootstrap",
+                any(target_os = "macos", target_os = "linux")
+            ))]
+            if let Some(output) =
+                crate::local_operator::dispatch(crate::local_operator::Action::Pair, globals, args)
+            {
+                return Ok(output);
+            }
+            if args.flag(Name::Exchange) {
+                return Err(argument(
+                    "Offline pairing requires a protected LOCAL launcher.",
+                ));
+            }
+            launch::pair(globals, args)
+        }
         GatewayCommand::Web => launch::web(globals, args),
         GatewayCommand::Status => status_command(globals, args),
         GatewayCommand::Stop => stop_command(globals, args),

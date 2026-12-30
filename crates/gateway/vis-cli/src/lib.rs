@@ -273,15 +273,26 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> (Globals, Command) {
             );
         }
     };
-    let command = if let Some(id) = &globals.runtime
-        && (id.len() > 40
-            || !id.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
-    {
+    let spec = command_spec(&args);
+    let offline = spec.is_some_and(|spec| {
+        offline_identity(spec, args.get(spec.path.len()..).unwrap_or_default())
+    });
+    let command = if offline && (globals.gateway.is_some() || globals.gateway_token.is_some()) {
         Command::Display(Output::user_error(format!(
-            "Invalid runtime ID: {id:?}. Use 1 to 40 lowercase letters, digits or hyphens. Start with a letter."
+            "Offline LOCAL operations do not accept --{} or --{}.",
+            Name::Gateway,
+            Name::GatewayToken,
+        )))
+    } else if let Some(id) = &globals.runtime
+        && !valid_runtime(id)
+    {
+        let detail = if offline {
+            String::new()
+        } else {
+            format!(": {id:?}")
+        };
+        Command::Display(Output::user_error(format!(
+            "Invalid runtime ID{detail}. Use 1 to 40 lowercase letters, digits or hyphens. Start with a letter."
         )))
     } else if (globals.gateway.is_some() || globals.gateway_token.is_some())
         && globals
@@ -293,7 +304,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> (Globals, Command) {
             "--gateway needs a gateway address: HOST, HOST:PORT or http(s)://HOST[:PORT] (or set VIS_GATEWAY_URL).",
         ))
     } else {
-        parse_command(&args, run)
+        parse_command(&args, run, spec, offline)
     };
     // A misplaced flag may fail before the start command is recognized.
     let options = args.split(|a| a == "--").next().unwrap_or_default();
@@ -302,7 +313,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> (Globals, Command) {
     } else {
         options
     };
-    if store_flag(redact)
+    if !offline
+        && store_flag(redact)
         && !matches!(
             &command,
             Command::Local(LocalCommand::Start, _) | Command::Display(Output { code: 0, .. })
@@ -313,7 +325,34 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> (Globals, Command) {
     (globals, command)
 }
 
-fn parse_command(args: &[String], run: Vec<String>) -> Command {
+fn valid_runtime(id: &str) -> bool {
+    id.len() <= 40
+        && id.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn command_spec(args: &[String]) -> Option<&'static Spec> {
+    specs::SPECS
+        .iter()
+        .filter(|s| args.len() >= s.path.len() && args.iter().zip(s.path).all(|(a, b)| a == b))
+        .max_by_key(|s| s.path.len())
+}
+
+fn offline_identity(spec: &Spec, args: &[String]) -> bool {
+    match spec.run {
+        Some(Run::Local(LocalCommand::Activate | LocalCommand::Recover)) => true,
+        Some(Run::Gateway(GatewayCommand::Pair)) => args.iter().any(|arg| {
+            arg.strip_prefix("--")
+                .and_then(|flag| Name::read(flag.split_once('=').map_or(flag, |(name, _)| name)))
+                == Some(Name::Exchange)
+        }),
+        _ => false,
+    }
+}
+
+fn parse_command(args: &[String], run: Vec<String>, spec: Option<&Spec>, offline: bool) -> Command {
     let word = args.first().map(String::as_str);
     if args.is_empty() || (args.len() == 1 && word.is_some_and(|s| s == "help" || help_flag(s))) {
         return Command::Display(Output::stdout(help::root()));
@@ -349,10 +388,6 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
             ))
         });
     }
-    let spec = specs::SPECS
-        .iter()
-        .filter(|s| args.len() >= s.path.len() && args.iter().zip(s.path).all(|(a, b)| a == b))
-        .max_by_key(|s| s.path.len());
     let Some(spec) = spec else {
         if args
             .iter()
@@ -395,7 +430,7 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
         Some(run) if !wants_help => run,
         _ => return Command::Display(Output::stdout(help::command(spec))),
     };
-    let parsed = match parse_leaf(spec, residual) {
+    let parsed = match parse_leaf(spec, residual, offline) {
         Ok(args) => args,
         // After a parent command without positional arguments, a word that is
         // not a flag names a subcommand that does not exist.
@@ -413,6 +448,24 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
         Err(LeafError::Usage(msg)) => return invalid(spec, msg),
         Err(LeafError::Value(msg)) => return Command::Display(Output::user_error(msg)),
     };
+    if parsed.flag(Name::Exchange) {
+        if parsed.flag(Name::Advertise) {
+            return invalid(
+                spec,
+                format!(
+                    "--{} cannot be used with --{}",
+                    Name::Exchange,
+                    Name::Advertise
+                ),
+            );
+        }
+        if !parsed.flag(Name::Db) {
+            return invalid(
+                spec,
+                format!("--{} requires --{} PATH", Name::Exchange, Name::Db),
+            );
+        }
+    }
     match run {
         Run::Gateway(command) => Command::Gateway(command, parsed),
         Run::Local(command) => Command::Local(command, parsed),
@@ -435,11 +488,13 @@ const INFER: Option<Run> = Some(Run::Gateway(GatewayCommand::Infer));
 const START: Option<Run> = Some(Run::Local(LocalCommand::Start));
 
 /// An option that takes `--name=value` and occurs once.
-fn strict_flag(spec: &Spec, name: Name) -> bool {
-    spec.run == INFER || (spec.run == START && matches!(name, Name::Identity | Name::KeyStore))
+fn strict_flag(spec: &Spec, name: Name, offline: bool) -> bool {
+    spec.run == INFER
+        || (spec.run == START && matches!(name, Name::Identity | Name::KeyStore))
+        || (offline && matches!(name, Name::Db | Name::Exchange))
 }
 
-fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
+fn parse_leaf(spec: &Spec, args: &[String], offline: bool) -> Result<Arguments, LeafError> {
     let result = Arguments::from_raw(args.to_vec());
     if spec.raw {
         return Ok(result);
@@ -452,13 +507,13 @@ fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
     let mut unknown = Vec::new();
     let mut extra = Vec::new();
     let mut pairs = Vec::new();
-    let needs_value = spec.run == INFER || spec.run == START;
+    let needs_value = offline || spec.run == INFER || spec.run == START;
     let mut input = args.iter().peekable();
     while let Some(word) = input.next() {
         if let Some(name) = word.strip_prefix("--") {
             let (arg, inline) = match name.split_once('=') {
                 Some((name, value)) => (
-                    find(name).filter(|arg| strict_flag(spec, arg.name)),
+                    find(name).filter(|arg| strict_flag(spec, arg.name, offline)),
                     Some(value),
                 ),
                 None => (find(name), None),
@@ -476,7 +531,7 @@ fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
                 None if needs_value && input.peek().is_some_and(|s| s.starts_with("--")) => None,
                 None => input.next().map(String::as_str),
             };
-            if needs_value && value.is_none() {
+            if (needs_value && value.is_none()) || (offline && value == Some("")) {
                 return Err(LeafError::Usage(format!("--{} needs a value", arg.name)));
             }
             pairs.push((arg, value));
@@ -489,8 +544,13 @@ fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
             extra.push(word.as_str());
         }
     }
+    if offline && !(unknown.is_empty() && extra.is_empty()) {
+        return Err(LeafError::Usage(
+            "Invalid offline LOCAL arguments. Never pass secrets on the command line.".into(),
+        ));
+    }
     check_leftovers(spec, &unknown, &extra)?;
-    collect_arguments(spec, result, pairs)
+    collect_arguments(spec, result, pairs, offline)
 }
 
 fn check_leftovers(spec: &Spec, unknown: &[&str], extra: &[&str]) -> Result<(), LeafError> {
@@ -531,6 +591,7 @@ fn collect_arguments(
     spec: &Spec,
     mut result: Arguments,
     pairs: Vec<(&Arg, Option<&str>)>,
+    offline: bool,
 ) -> Result<Arguments, LeafError> {
     for (arg, value) in pairs {
         if arg.kind == Kind::Int && value.is_none_or(|v| v.parse::<i64>().is_err()) {
@@ -545,7 +606,7 @@ fn collect_arguments(
             result.extend(arg.name, value.unwrap_or_default());
             continue;
         }
-        if !arg.variadic && strict_flag(spec, arg.name) && result.flag(arg.name) {
+        if !arg.variadic && strict_flag(spec, arg.name, offline) && result.flag(arg.name) {
             return Err(LeafError::Usage(format!("Use --{} once", arg.name)));
         }
         result.give(arg.name, value.map(str::to_owned));

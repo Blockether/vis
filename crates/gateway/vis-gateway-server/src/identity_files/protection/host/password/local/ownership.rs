@@ -157,10 +157,27 @@ impl ActivationHost for Fresh<'_, '_> {
     fn stage(&mut self, pair: Installation) -> Result<[u8; 32], StoreError> {
         self.empty()?;
         let owner = pair.owner.ok_or(Conflict)?;
+        let refuse_ordinary = |path: &Path| {
+            fs::File::create_new(path.join(crate::store::backend::LOCAL_ONLY))
+                .and_then(|file| file.sync_all())
+                .and_then(|()| fs::File::open(path)?.sync_all())
+                .map_err(|_| Conflict)
+        };
+        // Mark the home before the database directory exists. An ordinary start
+        // creates that directory first and then reads the marker, so one of the two
+        // always stops. An incomplete installation is never open to a legacy launch.
+        refuse_ordinary(self.home)?;
+        // An ordinary start with another database leaves its own entry here.
+        for entry in fs::read_dir(self.home).map_err(|_| Unreadable)? {
+            if entry.map_err(|_| Unreadable)?.file_name() != crate::store::backend::LOCAL_ONLY {
+                return Err(Conflict);
+            }
+        }
         fs::DirBuilder::new()
             .mode(0o700)
             .create(self.database)
             .map_err(|_| Conflict)?;
+        refuse_ordinary(self.database)?;
         let file = self.database.join("store.db");
         let created = fs::File::create_new(&file).map_err(|_| Conflict)?;
         let meta = created.metadata().map_err(|_| Unreadable)?;
@@ -257,7 +274,9 @@ impl LocalPassphrase<'_> {
         action: impl FnOnce(Fresh<'_, 'b>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
         let name = database.file_name().ok_or(Conflict)?;
-        if self.home.join(name).as_os_str() != database.as_os_str() {
+        if name == crate::store::backend::LOCAL_ONLY
+            || self.home.join(name).as_os_str() != database.as_os_str()
+        {
             return Err(Conflict);
         }
         with_access(self.root, self.home, self.read, access, |startup, human| {

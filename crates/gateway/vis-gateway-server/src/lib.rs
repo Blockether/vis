@@ -57,6 +57,11 @@ mod host;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod identity_files;
 mod image_fit;
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+mod local_operator;
 mod log_retention;
 #[cfg(unix)]
 mod login_env;
@@ -492,7 +497,10 @@ pub fn main_with_startup(
         // The installer uses this marker to distinguish an untagged executable.
         release_tag().unwrap_or("dev"),
         &mut client::Client { temp },
-        &mut NativeLocal(startup),
+        &mut NativeLocal(
+            startup,
+            option_env!("VIS_BUILD_IDENTITY_ROOT").map(std::path::Path::new),
+        ),
     )?;
     if code != 0 {
         std::process::exit(i32::from(code));
@@ -502,7 +510,7 @@ pub fn main_with_startup(
 
 mod model_cli;
 
-struct NativeLocal<F>(F);
+struct NativeLocal<'a, F>(F, Option<&'a std::path::Path>);
 
 #[cfg(any(
     all(
@@ -599,7 +607,7 @@ fn runtime_ids() -> Vec<(String, String)> {
     Vec::new()
 }
 impl<F: FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>> vis_cli::Local
-    for NativeLocal<F>
+    for NativeLocal<'_, F>
 {
     fn execute(
         &mut self,
@@ -607,7 +615,32 @@ impl<F: FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>> vis_c
         command: LocalCommand,
         args: vis_cli::Arguments,
     ) -> vis_cli::Output {
+        #[cfg(all(
+            feature = "identity-bootstrap",
+            any(target_os = "macos", target_os = "linux")
+        ))]
+        {
+            use local_operator::Action;
+            let action = match command {
+                LocalCommand::Activate => Some(Action::Activate),
+                LocalCommand::Recover => Some(Action::Recover),
+                LocalCommand::Start => Some(Action::Start),
+                _ => None,
+            };
+            if let Some(action) = action
+                && let Some(output) = local_operator::run(self.1, action, globals, &args)
+            {
+                return output;
+            }
+        }
         match command {
+            LocalCommand::Activate | LocalCommand::Recover => {
+                vis_cli::Output::user_error(if self.1.is_some() {
+                    "LOCAL identity support is unavailable in this build."
+                } else {
+                    "LOCAL requires a protected launcher and a local passphrase grant."
+                })
+            }
             LocalCommand::Start => start(globals, &args, &mut self.0),
             LocalCommand::OneShot => client::print_command(globals, &args),
             LocalCommand::Completion => vis_cli::completion_command(&program_name(), &args.raw),

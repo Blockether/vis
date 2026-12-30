@@ -51,6 +51,7 @@ names! {
     Debug => "debug",
     DryRun => "dry-run",
     Env => "env",
+    Exchange => "exchange",
     Extensions => "extensions",
     File => "file",
     FlowId => "flow-id",

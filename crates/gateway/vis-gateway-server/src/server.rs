@@ -822,6 +822,8 @@ fn release_recovery_memory() {
 }
 
 pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
+    crate::store::backend::require_ordinary(&options.home)?;
+    crate::store::backend::reserve_home(&options.home)?;
     let settings =
         crate::config::read_config(&options.home, None, vis_config::ConfigSources::default()).await;
     let notices = match &settings {
@@ -844,6 +846,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         let report = vis_config::report(&notices);
         let _ = io::stderr().write_all(report.as_bytes());
     }
+    backend.reserve()?;
     let (listeners, token) = (
         open(&options.host, options.port).await?,
         discovery::token(&options.token_file)?,

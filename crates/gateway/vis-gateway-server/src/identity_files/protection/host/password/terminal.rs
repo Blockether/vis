@@ -59,6 +59,27 @@ pub(crate) fn input(mode: Input) -> Result<Zeroizing<Vec<u8>>, StoreError> {
     hidden_input(message, matches!(mode, Input::Setup))
 }
 
+pub(crate) fn consent(
+    plan: &crate::identity_files::bootstrap::StoragePlan<'_>,
+    database: &std::path::Path,
+) -> Result<(), StoreError> {
+    let escaped = |path: &std::path::Path| {
+        path.to_str()
+            .map(|text| text.escape_default().to_string())
+            .ok_or(Conflict)
+    };
+    let notice = format!(
+        "{}\r\nHome: \"{}\"\r\nNew database: \"{}\"\r\nType ACTIVATE to initialize LOCAL: ",
+        plan.notice(),
+        escaped(plan.home)?,
+        escaped(database)?
+    );
+    if hidden_input(notice.as_bytes(), false)?.as_slice() != b"ACTIVATE" {
+        return Err(Conflict);
+    }
+    Ok(())
+}
+
 fn hidden_input(message: &[u8], confirm: bool) -> Result<Zeroizing<Vec<u8>>, StoreError> {
     let _reader = READER.try_lock().map_err(|_| Conflict)?;
     let source = File::from(
@@ -97,7 +118,7 @@ pub(super) fn display_recovery(key: &[u8]) -> Result<(), StoreError> {
         .map_err(|_| Conflict)
 }
 
-pub(super) fn available() -> bool {
+pub(crate) fn available() -> bool {
     foreground(std::io::stdin().as_fd()).is_ok()
 }
 

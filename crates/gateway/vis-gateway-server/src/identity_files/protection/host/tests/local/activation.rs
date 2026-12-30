@@ -48,6 +48,61 @@ fn local_activation_requires_consent_before_setup() {
     assert_eq!(approval.staged, Some(active.installation));
 }
 
+/// Real native dispatch with the fixture grant instead of a build-time path.
+pub(in crate::identity_files::protection::host) fn terminal_operator() {
+    use vis_cli::{Command, Local};
+    let host = fixture("operator", true);
+    let db = host.home.join("owner.mdb");
+    let invoke = |verb: &str, extra: &[&str]| {
+        let (mut globals, command) = vis_cli::parse(
+            ["gateway", verb, "--db", db.to_str().unwrap()]
+                .into_iter()
+                .chain(extra.iter().copied())
+                .map(str::to_owned),
+        );
+        globals.user_home = Some(host.dir.to_str().unwrap().to_owned());
+        let Command::Local(command, args) = command else {
+            panic!("expected a local command")
+        };
+        let hook = |_: &Path, _: IdentityMode, _: KeyStore| -> std::io::Result<()> {
+            panic!("legacy service hook must not run")
+        };
+        crate::NativeLocal(hook, Some(&host.root)).execute(&globals, command, args)
+    };
+    assert_ne!(invoke("activate", &[]).code, 0);
+    assert!(!db.exists());
+    assert!(!host.root.join("installation.intent").exists());
+    assert_eq!(invoke("activate", &[]).code, 0);
+    assert_ne!(invoke("activate", &[]).code, 0);
+    for flag in [
+        "--identity=disabled",
+        "--identity=remote",
+        "--key-store=platform",
+        "--pair",
+        "--require-token",
+    ] {
+        assert_ne!(invoke("start", &[flag]).code, 0);
+    }
+    let (globals, pair) = vis_cli::parse(["gateway", "pair"].map(str::to_owned));
+    let Command::Gateway(vis_cli::GatewayCommand::Pair, args) = pair else {
+        panic!("expected pair")
+    };
+    let refused = crate::local_operator::run(
+        Some(&host.root),
+        crate::local_operator::Action::Pair,
+        &globals,
+        &args,
+    )
+    .unwrap();
+    assert!(refused.stderr.contains("--exchange"));
+    assert_eq!(invoke("recover", &[]).code, 0);
+    assert!(invoke("start", &[]).stderr.contains("unlock failed"));
+    let verified = invoke("start", &[]);
+    assert_ne!(verified.code, 0);
+    assert!(verified.stderr.contains("LOCAL unlocked"));
+    assert!(!host.home.join("gateway.token").exists());
+}
+
 /// Exercise native CLI dispatch, stopping before a runtime or listener exists.
 pub(in crate::identity_files::protection::host) fn terminal_activation() {
     use vis_cli::Local;
@@ -67,7 +122,8 @@ pub(in crate::identity_files::protection::host) fn terminal_activation() {
     let vis_cli::Command::Local(vis_cli::LocalCommand::Start, args) = command else {
         panic!("expected a gateway start");
     };
-    let output = crate::NativeLocal(hook).execute(&globals, vis_cli::LocalCommand::Start, args);
+    let output =
+        crate::NativeLocal(hook, None).execute(&globals, vis_cli::LocalCommand::Start, args);
     assert_eq!(verified.get(), Some(active));
     assert_ne!(output.code, 0);
     assert!(output.stderr.contains("fixture stops before serving"));

@@ -179,6 +179,7 @@ const SOURCES: &[(Name, Source)] = &[
     (Name::Html, FILES),
     (Name::Socket, FILES),
     (Name::Db, FILES),
+    (Name::Exchange, FILES),
     (Name::Trajectory, FILES),
     (Name::JsonSchema, FILES),
 ];
@@ -643,7 +644,11 @@ mod tests {
     #[test]
     fn subcommands_flags_and_dynamic_values() {
         for (line, current, expected) in [
-            ("gateway", "", &["start", "status", "stop", "pair"][..]),
+            (
+                "gateway",
+                "",
+                &["start", "status", "stop", "activate", "recover", "pair"][..],
+            ),
             ("gateway", "st", &["start", "status", "stop"][..]),
             ("sessions show", "", &["3a7b2c1d-0000"][..]),
             ("providers status", "op", &["openai"][..]),
@@ -671,7 +676,7 @@ mod tests {
     #[test]
     fn paths_use_a_directive() {
         let mut v = values;
-        for flag in ["infer --image", "infer --audio"] {
+        for flag in ["infer --image", "infer --audio", "gateway pair --exchange"] {
             assert_eq!(
                 candidates(&words(flag), "", &[], &mut v),
                 Err(Paths::Files),

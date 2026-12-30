@@ -52,6 +52,125 @@ fn infer_is_a_gateway_command_and_keeps_repeated_image_paths() {
 }
 
 #[test]
+fn local_identity_commands_require_one_database_path() {
+    for (verb, expected) in [
+        ("activate", LocalCommand::Activate),
+        ("recover", LocalCommand::Recover),
+    ] {
+        let (_, parsed) = parse(["gateway", verb, "--db=/local path/vis.mdb"].map(str::to_owned));
+        let Command::Local(command, args) = parsed else {
+            panic!("expected a local command, got {parsed:?}");
+        };
+        assert_eq!(command, expected);
+        assert_eq!(args.value(Name::Db), Some("/local path/vis.mdb"));
+        for tail in [
+            &[][..],
+            &["--db"],
+            &["--db="],
+            &["--db", "a", "--db", "b"],
+            &["--db", "a", "--exchange", "b"],
+        ] {
+            let argv: Vec<_> = ["gateway", verb]
+                .into_iter()
+                .chain(tail.iter().copied())
+                .collect();
+            assert_eq!(invoke(&argv).code, 2, "{argv:?}");
+        }
+        let help = invoke(&["gateway", verb, "--help"]);
+        assert_eq!(help.code, 0);
+        assert!(
+            help.stdout
+                .contains(&format!("vis-agent gateway {verb} --db PATH"))
+        );
+        assert!(help.stdout.contains("(required)"));
+    }
+}
+
+#[test]
+fn pairing_keeps_the_legacy_route_and_accepts_an_offline_exchange() {
+    let (globals, command) = parse(
+        [
+            "--gateway",
+            "server",
+            "gateway",
+            "pair",
+            "--advertise",
+            "proxy",
+        ]
+        .map(str::to_owned),
+    );
+    let Command::Gateway(GatewayCommand::Pair, args) = command else {
+        panic!("expected legacy pair, got {command:?}");
+    };
+    assert_eq!(globals.gateway.as_deref(), Some("server"));
+    assert_eq!(args.value(Name::Advertise), Some("proxy"));
+    assert!(!args.flag(Name::Exchange));
+
+    let (_, command) = parse(
+        [
+            "gateway",
+            "pair",
+            "--exchange",
+            "owner exchange",
+            "--db",
+            "local.mdb",
+        ]
+        .map(str::to_owned),
+    );
+    let Command::Gateway(GatewayCommand::Pair, args) = command else {
+        panic!("expected pair with exchange, got {command:?}");
+    };
+    assert_eq!(args.value(Name::Exchange), Some("owner exchange"));
+    assert_eq!(args.value(Name::Db), Some("local.mdb"));
+
+    for tail in [
+        &["--exchange", "x"][..],
+        &["--exchange", "x", "--db"],
+        &["--exchange=", "--db", "d"],
+        &["--exchange=x", "--db", "d", "--advertise", "proxy"],
+        &["--db", "d", "--exchange", "x", "--exchange=y"],
+    ] {
+        let argv: Vec<_> = ["gateway", "pair"]
+            .into_iter()
+            .chain(tail.iter().copied())
+            .collect();
+        assert_eq!(invoke(&argv).code, 2, "{argv:?}");
+    }
+    let help = invoke(&["gateway", "pair", "--help"]);
+    assert_eq!(help.code, 0);
+    assert!(help.stdout.contains("--db PATH --exchange PATH"));
+}
+
+#[test]
+fn offline_identity_errors_do_not_echo_secret_arguments() {
+    let secret = "do-not-print-this";
+    for base in [
+        &["gateway", "activate", "--db", "local.mdb"][..],
+        &["gateway", "recover", "--db", "local.mdb"],
+        &["gateway", "pair", "--db", "local.mdb", "--exchange=x"],
+    ] {
+        let inline = format!("--passphrase={secret}");
+        let unknown = format!("--{secret}");
+        for tail in [
+            &["--gateway", secret][..],
+            &["--gateway-token", secret],
+            &["--runtime", "do-not-print-this!"],
+            &["--passphrase", secret],
+            &[inline.as_str()],
+            &[unknown.as_str()],
+            &[secret],
+            &["--", secret],
+        ] {
+            let argv: Vec<_> = base.iter().chain(tail).copied().collect();
+            let out = invoke(&argv);
+            assert_eq!(out.code, 2);
+            assert!(!out.stdout.contains(secret));
+            assert!(!out.stderr.contains(secret));
+        }
+    }
+}
+
+#[test]
 fn infer_help_is_generated_from_its_command_spec() {
     assert_eq!(
         invoke(&["infer", "--help"]),

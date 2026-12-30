@@ -222,6 +222,85 @@ fn recovery_requires_committed_ownership_and_preserves_identity_on_failure() {
 }
 
 #[test]
+fn direct_commands_cannot_open_a_local_installation() {
+    use crate::store::backend::Backend;
+    let host = fixture("direct-refusal", true);
+    let db = host.home.join("new.mdb");
+    let path = db.to_str().unwrap();
+    setup(&host, &db).unwrap();
+    let open = || Backend::parse(path.into()).open();
+    assert!(open().is_err());
+    // The home marker alone refuses: activation writes it before the database directory.
+    fs::remove_file(db.join(crate::store::backend::LOCAL_ONLY)).unwrap();
+    assert!(open().is_err());
+}
+
+#[test]
+fn an_ordinary_start_that_reserved_the_store_stops_activation() {
+    use crate::store::backend::Backend;
+    let host = fixture("reserved-store", true);
+    let db = host.home.join("new.mdb");
+    Backend::parse(db.to_str().unwrap().into())
+        .reserve()
+        .unwrap();
+    refused(&host, &db);
+    assert!(!host.root.join("installation.pins").exists());
+}
+
+#[test]
+fn a_linked_store_file_does_not_open_a_local_installation() {
+    use crate::store::backend::Backend;
+    let host = fixture("linked-store", true);
+    let db = host.home.join("new.mdb");
+    let other = host.dir.join("other.mdb");
+    fs::create_dir(&other).unwrap();
+    symlink(db.join("store.db"), other.join("store.db")).unwrap();
+    // The link is refused before its target exists, and after.
+    assert!(
+        Backend::parse(other.to_str().unwrap().into())
+            .reserve()
+            .is_err()
+    );
+    setup(&host, &db).unwrap();
+    assert!(
+        Backend::parse(other.to_str().unwrap().into())
+            .open()
+            .is_err()
+    );
+}
+
+#[test]
+fn a_home_belongs_to_an_ordinary_start_or_to_an_activation() {
+    use crate::store::backend::reserve_home;
+    let host = fixture("reserved-home", true);
+    let db = host.home.join("new.mdb");
+    // The ordinary start takes the home after the consent of the operator.
+    let result = attempt(&host, None, None, |launcher| {
+        launcher.initialize_store(&db, |_, _| {
+            reserve_home(&host.home).unwrap();
+            Ok(())
+        })
+    });
+    assert!(result.is_err());
+    assert!(!db.exists());
+    let host = fixture("marked-home", true);
+    setup(&host, &host.home.join("new.mdb")).unwrap();
+    assert!(reserve_home(&host.home).is_err());
+}
+
+#[test]
+fn ordinary_backend_cannot_serve_a_local_installation() {
+    use crate::store::backend::Backend;
+    let host = fixture("ordinary-refusal", true);
+    let db = host.home.join("new.mdb");
+    let path = db.to_str().unwrap();
+    assert!(Backend::configured(None, path, false).is_ok());
+    setup(&host, &db).unwrap();
+    assert!(Backend::configured(None, path, false).is_err());
+    assert!(!host.home.join("gateway.token").exists());
+}
+
+#[test]
 fn fresh_owner_survives_writes_but_not_store_substitution() {
     let host = fixture("fresh-reopen", true);
     let db = host.home.join("new.mdb");

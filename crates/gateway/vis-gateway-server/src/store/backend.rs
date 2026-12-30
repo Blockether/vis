@@ -32,6 +32,33 @@ mod project_cases;
 use std::io;
 use vis_store as db;
 
+/// A refusal marker only. It never authenticates an installation.
+pub(crate) const LOCAL_ONLY: &str = ".vis-local-only";
+
+pub(crate) fn require_ordinary(directory: &std::path::Path) -> io::Result<()> {
+    match directory.join(LOCAL_ONLY).symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(_) => Err(io::Error::other(
+            "LOCAL installation requires its protected launcher; legacy access refused",
+        )),
+    }
+}
+
+/// Check a database directory and the home that can contain it.
+fn require_ordinary_tree(directory: &std::path::Path) -> io::Result<()> {
+    require_ordinary(directory)?;
+    directory.parent().map_or(Ok(()), require_ordinary)
+}
+
+/// Take the home for an ordinary start, or refuse a LOCAL installation.
+/// Create an entry before the check: activation marks the home first and then
+/// needs it to hold nothing else, so only one of the two can succeed.
+pub(crate) fn reserve_home(home: &std::path::Path) -> io::Result<()> {
+    std::fs::create_dir_all(home.join("gateway"))?;
+    require_ordinary(home)
+}
+
 /// The backend names that `db_spec.backend` accepts.
 pub(crate) const NAMES: [&str; 1] = ["sqlite"];
 
@@ -72,13 +99,17 @@ impl Backend {
                 ),
             ));
         }
-        Ok(Self::parse(
+        let backend = Self::parse(
             match field("path") {
                 Some(path) if db_default => path,
                 _ => db,
             }
             .to_owned(),
-        ))
+        );
+        if let Self::Sqlite(directory) = &backend {
+            require_ordinary(std::path::Path::new(directory))?;
+        }
+        Ok(backend)
     }
 
     /// The on-disk database used for startup and ownership migration.
@@ -97,8 +128,33 @@ impl Backend {
         }
     }
 
-    /// Open the store.
+    /// Take the directory for ordinary use, or refuse a LOCAL installation.
+    /// Create it before the check: activation marks its home first and then needs
+    /// a new database directory, so only one of the two can succeed.
+    pub(crate) fn reserve(&self) -> io::Result<()> {
+        let Self::Sqlite(directory) = self else {
+            return Ok(());
+        };
+        let directory = std::path::Path::new(directory);
+        std::fs::create_dir_all(directory)?;
+        require_ordinary_tree(&directory.canonicalize()?)?;
+        // SQLite follows a link, so check the folder of the real file too.
+        match directory.join("store.db").canonicalize() {
+            Ok(file) => file.parent().map_or(Ok(()), require_ordinary_tree),
+            // A link to a missing file can still reach a store that appears later.
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    && !directory.join("store.db").is_symlink() =>
+            {
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Open the store. Each ordinary command and start comes through here.
     pub(crate) fn open(self) -> db::Result<Box<dyn db::Store>> {
+        self.reserve()?;
         Ok(match self {
             Self::Sqlite(dir) => Box::new(vis_store_sqlite::SqliteStore::open(dir)?),
             Self::SqliteMemory => Box::new(vis_store_sqlite::SqliteStore::memory()?),

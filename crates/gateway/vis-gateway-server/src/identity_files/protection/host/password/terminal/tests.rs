@@ -39,6 +39,9 @@ fn child(case: &str) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
         .env_remove(vis_contract::env::Var::VisHome.name())
+        .env_remove(vis_contract::env::Var::GatewayManaged.name())
+        .env_remove(vis_contract::env::Var::GatewayOwnerPid.name())
+        .env_remove(vis_contract::env::Var::SessionTmpDir.name())
         .env(CHILD_CASE, case)
         .args([
             "--ignored",
@@ -62,6 +65,10 @@ fn terminal_child() {
     }
     if case == "terminal-devices" {
         super::super::local::device::terminal_devices();
+        return;
+    }
+    if case == "local-operator" {
+        super::super::super::tests::terminal_operator();
         return;
     }
     if case == "local-recovery" {
@@ -414,8 +421,30 @@ fn local_device_changes_require_terminal_confirmation() {
 }
 
 #[test]
+fn operator_cli_requires_consent_and_never_starts_legacy_routes() {
+    let mut pty = Pty::start("local-operator");
+    for reply in [b"no\r".as_slice(), b"ACTIVATE\r"] {
+        let mut notice = Vec::new();
+        while !notice.ends_with(b"Type ACTIVATE to initialize LOCAL: ") {
+            assert!(notice.len() < 2048);
+            notice.push(pty.output(1)[0]);
+        }
+        assert!(
+            notice
+                .windows(b"owner.mdb".len())
+                .any(|part| part == b"owner.mdb")
+        );
+        pty.write(reply);
+    }
+    replace_password(pty);
+}
+
+#[test]
 fn local_recovery_displays_once_then_replaces_only_the_passphrase() {
-    let mut pty = Pty::start("local-recovery");
+    replace_password(Pty::start("local-recovery"));
+}
+
+fn replace_password(mut pty: Pty) {
     for prompt in [CHOOSE, CONFIRM] {
         pty.expect_prompt(prompt);
         pty.write(b"previous fixture\r");
