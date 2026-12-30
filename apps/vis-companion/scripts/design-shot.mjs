@@ -31,6 +31,19 @@ async function check(page) {
   assert.deepEqual(files.filter(file => !sections.some(item => item.files.includes(file))), [], 'Missing UI examples');
   assert.deepEqual(sections.filter(item => item.overflow > 1), [], 'Clipped sections');
   assert.doesNotMatch(await page.locator('main').innerText(), /\b(?:kanban|boards?)\b/i);
+  assert.deepEqual(await page.locator('[data-group="Foundations"] [data-example]').evaluateAll(nodes =>
+    nodes.map(node => node.id)), ['palette', 'typography', 'spacing', 'icons']);
+  assert.equal(await page.locator('nav a[href="#layout"]').count(), 0);
+  const heights = ['--control-height', '--compact-height', '--touch-target', '--row-height', '--header-height'];
+  const heightRoles = async id => (await page.locator('#' + id).getAttribute('data-roles')).split(' ')
+    .filter(role => heights.includes(role)).sort();
+  assert.deepEqual(await heightRoles('button'), ['--control-height', '--touch-target']);
+  for (const id of ['input', 'search-input', 'select']) {
+    assert.deepEqual(await heightRoles(id), ['--compact-height', '--touch-target']);
+  }
+  assert((await heightRoles('item')).includes('--row-height'));
+  assert((await heightRoles('dialog')).includes('--header-height'));
+  assert.deepEqual(await heightRoles('spinner'), []);
   const typography = page.locator('#typography');
   const steps = ['display', 'head', 'subhead', 'message', 'title', 'body', 'ui'];
   const samples = typography.locator('[data-preview] dl > div');

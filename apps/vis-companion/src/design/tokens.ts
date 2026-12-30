@@ -1,3 +1,4 @@
+import type { ThemeProperty } from '../../../../plugins/sdk/theme.generated';
 import { properties } from './properties';
 import components from '../component-colors.css?raw';
 import tokens from '../tokens.css?raw';
@@ -22,6 +23,20 @@ const shared: { [stem: string]: string[] } = {
   toggle: ['choice', 'control'], 'toggle-group': ['choice'], switch: ['choice'], select: ['choice'],
 };
 
+// Shared heights resolved through layout.css and variant classes outside the example source.
+const control = ['--control-height', '--touch-target'] as const;
+const compact = ['--compact-height', '--touch-target'] as const;
+const choice = [...control, '--choice-height'] as const;
+const picker = [...compact, '--picker-height'] as const;
+const heights: { [stem: string]: readonly ThemeProperty[] } = {
+  button: choice, 'copy-button': control, toggle: control,
+  checkbox: choice, collapsible: choice, 'range-slider': choice, item: choice,
+  input: compact, 'search-input': compact, select: picker,
+  'toggle-group': [...choice, ...picker], 'dropdown-menu': [...choice, ...picker],
+  dialog: ['--header-height'], sheet: ['--header-height'],
+  'floating-window': ['--row-height'],
+};
+
 export function componentRoles(stems: string[]) {
   const sources = stems.map(source).join('\n');
   const slots = [...sources.matchAll(/(?:data-slot=|['"]data-slot['"]:\s*)['"]([\w-]+)['"]/g)].map(match => match[1]);
@@ -29,5 +44,6 @@ export function componentRoles(stems: string[]) {
   const styles = bindings.filter(([, selector]) => slots.some(slot => selector.includes('data-slot="' + slot + '"')))
     .map(([, , body]) => body).join('\n');
   const direct = (sources + '\n' + styles).match(/--[\w-]+/g) ?? [];
-  return [...new Set([...roles(...prefixes), ...direct.filter(name => names.includes(name))])].sort();
+  const dimensions = stems.flatMap(stem => heights[stem] ?? []);
+  return [...new Set([...roles(...prefixes), ...dimensions, ...direct.filter(name => names.includes(name))])].sort();
 }

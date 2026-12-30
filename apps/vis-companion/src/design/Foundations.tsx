@@ -47,10 +47,6 @@ export function Foundations() {
         </div>)}
       </dl>
     </Example>
-    <Example id="layout" title="Layout" summary="Control height follows the pointer and viewport. The same row can have a larger touch area." variables={names.filter(name => /height|width|gap|target|radius|inset|margin|padding|edge/.test(name))}>
-      {['control-height', 'compact-height', 'touch-target', 'row-height', 'header-height'].map(role =>
-        <div className="flex items-center border border-edge-strong px-(--layout-sm)" key={role} style={{ height: 'var(--' + role + ')' }}>{role}</div>)}
-    </Example>
     <Example id="icons" title="Icons" summary="Choose a size by its use in the interface." variables={roles('icon')}>
       {Object.entries(iconSize).map(([name, size]) => <div className="flex items-center gap-(--layout-sm)" key={name}>
         <SearchIcon className={size} />{name}
