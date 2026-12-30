@@ -40,12 +40,15 @@ beforeEach(async () => {
   replies = {
     'claim/begin': { attempt: id, document: 'claim' }, 'claim/finish': { claimed: true },
     'login/begin': { attempt: id, document: 'login' }, 'login/finish': { ticket: 'ef'.repeat(64) },
+    'login/renew': { attempt: id, document: 'renewal' },
     people: { people: [] }, session: {},
     status: { gateway: Array(32).fill(0xab), claimed: true },
     'join/begin': { attempt: id, document: 'join', epoch: 0, expires_at: 1 }, 'join/finish': { receipt: id },
   };
   join.localClientId.mockResolvedValue(id);
-  join.browserLogin.mockResolvedValue(bytes('proof'));
+  join.browserLogin.mockImplementation(async (_module, _channel, _document, _time, refresh) => ({
+    proof: bytes('proof'), generation: refresh ? 1 : 0,
+  }));
   join.signOwnerClaim.mockResolvedValue(bytes('owner'));
   join.enrollOwner.mockImplementation(async (_module, _channel, exchange) => {
     expect(await exchange(['human', 'client', id])).toBe('claim');
@@ -143,30 +146,32 @@ it('tells a refusal from a broken gateway', async () => {
   await expect(call('people', {})).rejects.not.toBeInstanceOf(Refused);
 });
 
-it('renews an old login once and tries again after a failed renewal', async () => {
+it('signs one explicit renewal for concurrent calls and never starts fresh after denial', async () => {
   const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
-  const logins = () => request.mock.calls.filter(([path]) => path.endsWith('login/begin')).length;
+  const operations = () => request.mock.calls.map(([path]) => path.replace('/v1/identity/', ''));
   try {
     pinGateway(new Uint8Array(32).fill(0xab), 'owner');
     const call = await signIn(module, signal());
     await call('people', {});
-    expect(logins()).toBe(1);
+    const original = new Headers(request.mock.calls[2][1].headers).get('authorization');
     now.mockReturnValue(1_000_000 + 4 * 60_000);
+    replies['login/finish'] = { ticket: '12'.repeat(64) };
     await Promise.all([call('people', {}), call('people', {})]);
-    expect(logins()).toBe(2);
+    expect(operations()).toEqual(['login/begin', 'login/finish', 'people', 'login/renew', 'login/finish', 'people', 'people']);
+    expect(request.mock.calls[3][1]).toMatchObject({ method: 'POST', body: '{}', headers: { Authorization: original } });
+    expect(body(4)).toEqual({ attempt: id, proof: 'proof' });
+    expect(join.browserLogin.mock.calls[1].slice(2)).toEqual(['renewal', expect.objectContaining({ at: gatewayNow }), true]);
     now.mockReturnValue(1_000_000 + 8 * 60_000);
-    const saved = replies['login/begin'];
-    delete replies['login/begin'];
+    delete replies['login/renew'];
     await expect(call('people', {})).rejects.toBeInstanceOf(Refused);
-    replies['login/begin'] = saved;
-    await call('people', {});
-    expect(logins()).toBe(4);
+    await expect(call('people', {})).rejects.toBeInstanceOf(Refused);
+    expect(operations().slice(7)).toEqual(['login/renew', 'login/renew']);
   } finally {
     now.mockRestore();
   }
 });
 
-it('replaces a login that the gateway forgot, but keeps it after an ordinary refusal', async () => {
+it('renews an ended login, but keeps it after an ordinary refusal', async () => {
   const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
   const logins = () => request.mock.calls.filter(([path]) => path.endsWith('login/begin')).length;
   try {
@@ -176,13 +181,42 @@ it('replaces a login that the gateway forgot, but keeps it after an ordinary ref
     await expect(call('projects', {})).rejects.toBeInstanceOf(Refused);
     expect(logins()).toBe(1);
     replies['login/finish'] = { ticket: '12'.repeat(64) };
-    // A restarted gateway refuses the call and the login itself.
+    // An expired access window refuses both the call and the probe.
     for (let i = 0; i < 2; i++) request.mockResolvedValueOnce(new Response(null, { status: 403 }));
     expect(await call('people', {})).toEqual({ people: [] });
-    expect(logins()).toBe(2);
+    expect(logins()).toBe(1);
+    expect(request.mock.calls.filter(([path]) => path.endsWith('login/renew'))).toHaveLength(1);
   } finally {
     now.mockRestore();
   }
+});
+
+it('starts fresh only on explicit sign-in after a refused renewal from another tab', async () => {
+  pinGateway(new Uint8Array(32).fill(0xab), 'owner');
+  const stale = { bearer: `Vis-Identity ${id.map(n => n.toString(16).padStart(2, '0')).join('')}.${'ab'.repeat(64)}`, generation: 1, since: 0, accessEnded: true };
+  vi.stubGlobal('BroadcastChannel', class {
+    onmessage?: (message: { data: typeof stale }) => void;
+    postMessage() { this.onmessage?.({ data: stale }); }
+  });
+  delete replies['login/renew'];
+  await expect(signIn(module, signal())).rejects.toBeInstanceOf(Refused);
+  expect(request.mock.calls.map(([path]) => path)).toEqual(['/v1/identity/login/renew']);
+  join.browserLogin.mockResolvedValueOnce({ proof: bytes('proof'), generation: 2 });
+  const call = await signIn(module, signal(), undefined, 'interactive');
+  await call('people', {});
+  expect(request.mock.calls.slice(1).map(([path]) => path.replace('/v1/identity/', '')))
+    .toEqual(['login/begin', 'login/finish', 'people']);
+});
+
+it.each(['people/remove', 'council/status'])('does not replay %s when a probe confirms access ended', async operation => {
+  pinGateway(new Uint8Array(32).fill(0xab), 'owner');
+  const call = await signIn(module, signal());
+  request.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  request.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  replies['login/finish'] = { ticket: '12'.repeat(64) };
+  await expect(call(operation, { human: id })).rejects.toBeInstanceOf(Refused);
+  expect(request.mock.calls.map(([path]) => path.replace('/v1/identity/', '')))
+    .toEqual(['login/begin', 'login/finish', operation, 'session', 'login/renew', 'login/finish']);
 });
 
 it('keeps the role of an owner until the gateway accepts the join', async () => {

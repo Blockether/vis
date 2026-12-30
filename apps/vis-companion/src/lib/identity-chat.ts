@@ -81,7 +81,9 @@ async function request(action: Action, body: object, signal: AbortSignal, delive
     credentials: 'omit', redirect: 'error', mode: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
   };
-  const response = await (delivery === 'once' ? postOnce(url, init, signal, onRefusal) : signedFetch(url, init, 'private', onRefusal)).catch(failed);
+  const replayRead = reading || action === 'access' || action === 'open';
+  const response = await (delivery === 'once' ? postOnce(url, init, signal, onRefusal)
+    : signedFetch(url, init, 'private', onRefusal, replayRead)).catch(failed);
   // No login is not a decision on the ticket. Keep it when the send outcome is unknown.
   if (reading && (response.status === 408 || response.status >= 500)) throw new SpaceChatUnavailable();
   if (action === 'session-turn' && response.status === 429) throw new SpaceTurnQueueFull();

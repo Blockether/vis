@@ -39,6 +39,7 @@ pub mod gateway;
 pub mod generation;
 pub mod header;
 pub mod history;
+pub mod identity;
 pub mod ids;
 mod keyed;
 pub mod language;

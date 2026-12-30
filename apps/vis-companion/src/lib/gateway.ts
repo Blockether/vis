@@ -2145,7 +2145,8 @@ export class GatewayClient {
   private async uploadHeaders(extra?: HeadersInit, signal?: AbortSignal): Promise<Headers> {
     const headers = this.headers(extra);
     const login = await within(identityLogin(), signal);
-    if (login) headers.set('Authorization', login);
+    if (!login?.startsWith('Vis-Identity ')) throw new GatewayError(401, 'Browser login unavailable.');
+    headers.set('Authorization', login);
     return headers;
   }
 

@@ -72,34 +72,39 @@ export async function identityLogin(refused: string | null = null, confirmedEnde
 /** `fetch` with the login. Private routes need a probe to distinguish an ended login from a denial. */
 export async function signedFetch(
   url: string, init: RequestInit, access: 'ordinary' | 'private' = 'ordinary', onRefusal?: () => void,
+  replayRead = /^(GET|HEAD)$/i.test(init.method ?? 'GET'),
 ): Promise<Response> {
-  const send = (login: string | null) => {
+  const send = (login: string) => {
     init.signal?.throwIfAborted();
     const headers = new Headers(init.headers);
-    if (login) headers.set('Authorization', login);
+    headers.set('Authorization', login);
     // The cache of the browser does not know who asks.
-    return fetch(url, { ...init, headers, cache: 'no-store', ...login && { redirect: 'error' as const } });
+    return fetch(url, { ...init, headers, cache: 'no-store', redirect: 'error' });
   };
   const login = await within(identityLogin(), init.signal);
-  if (access === 'private' && !login?.startsWith('Vis-Identity ')) {
+  if (!login?.startsWith('Vis-Identity ')) {
     onRefusal?.();
     return new Response(null, { status: 401 });
   }
   const response = await send(login);
   // A later probe or renewal may fail offline. Do not lose the original refusal.
   if (response.status === 401 || response.status === 403) onRefusal?.();
-  if (!login) return response;
-  if (access === 'private' && response.status === 403) {
-    const { isIdentityLoginLive } = await import('./identity-client');
-    if (await isIdentityLoginLive(login, init.signal ?? undefined)) return response;
-    response.body?.cancel().catch(() => {});
-    // The probe proved this specific login ended, even if it was obtained moments ago.
-    const next = await within(identityLogin(login, true), init.signal);
-    return next && next !== login ? send(next) : new Response(null, { status: 401 });
+  const privateRefusal = access === 'private' && response.status === 403;
+  if (response.status !== 401 && !privateRefusal) return response;
+  async function recover(bearer: string) {
+    if (privateRefusal) {
+      const { isIdentityLoginLive } = await import('./identity-client');
+      if (await isIdentityLoginLive(bearer, init.signal ?? undefined)) return bearer;
+    }
+    return within(identityLogin(bearer, privateRefusal), init.signal);
   }
-  if (response.status !== 401) return response;
-  const next = await within(identityLogin(login), init.signal);
-  if (!next || next === login) return response;
+  if (!replayRead) {
+    // Repair the login for the next operation, never resend this write.
+    await recover(login).catch(() => {});
+    return response;
+  }
+  const next = await recover(login);
+  if (next === login || (!next && !privateRefusal)) return response;
   response.body?.cancel().catch(() => {});
-  return send(next);
+  return next ? send(next) : new Response(null, { status: 401 });
 }

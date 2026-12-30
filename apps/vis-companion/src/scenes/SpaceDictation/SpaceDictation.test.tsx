@@ -67,7 +67,7 @@ beforeEach(() => {
   vi.stubGlobal('BroadcastChannel', class {
     onmessage?: (event: { data: unknown }) => void;
     postMessage(data: object) {
-      if ('dead' in data) queueMicrotask(() => this.onmessage?.({ data: { bearer: credential, since: Date.now() } }));
+      if ('dead' in data) queueMicrotask(() => this.onmessage?.({ data: { bearer: credential, since: Date.now(), generation: 0 } }));
     }
   });
 });

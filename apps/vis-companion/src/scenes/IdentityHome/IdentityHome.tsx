@@ -19,9 +19,9 @@ type View =
   | { phase: 'member' | 'guest'; call: Call };
 
 /** Log in with the keys of this browser. Only the owner may list people. */
-async function enter(signer: Signer, signal: AbortSignal): Promise<View> {
+async function enter(signer: Signer, signal: AbortSignal, interactive = false): Promise<View> {
   if (!pinnedGateway()) return { phase: 'link' };
-  const call = await signIn(await signer(), signal);
+  const call = await signIn(await signer(), signal, undefined, interactive ? 'interactive' : 'automatic');
   try {
     await people(call);
     saveRole('owner');
@@ -74,18 +74,22 @@ export function IdentityHome({ signer, invite = null }: { signer: Signer; invite
   // An owner link works once, so it waits in the field for the person.
   const [link, setLink] = useState(invite && !secret && !isPersonInvitation(invite) ? invite : '');
   const lease = useRef<AbortController | null>(null);
+  const signInRequested = useRef(false);
   useEffect(() => {
     const controller = new AbortController();
     lease.current = controller;
     if (round === 0 && secret) return () => controller.abort();
     const invited = round === 0 && invite && isPersonInvitation(invite) ? invite : null;
-    (invited ? follow(invited, signer, controller.signal) : enter(signer, controller.signal))
+    const interactive = signInRequested.current;
+    signInRequested.current = false;
+    (invited ? follow(invited, signer, controller.signal) : enter(signer, controller.signal, interactive))
       .then(next => { if (!controller.signal.aborted) setView(next); })
       .catch(() => { if (!controller.signal.aborted) setView({ phase: invited ? 'failed' : 'refused' }); });
     return () => controller.abort();
   }, [signer, round, invite, secret]);
 
   function retry() {
+    signInRequested.current = view.phase === 'refused';
     setView({ phase: 'busy' });
     setRound(round + 1);
   }

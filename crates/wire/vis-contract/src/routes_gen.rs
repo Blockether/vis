@@ -288,6 +288,12 @@ pub static ROUTES: &[Route] = &[
     Route { method: Method::Post, path: "/v1/web/launches/redeem", section: "Web", audience: Audience::Public, request: RequestBody::Json, request_schema: Some("web_launch_redeem"), response: ResponseKind::Json, response_schema: Some("web_launch_grant"), mutation: true, security: Security::Gateway, protocol_exempt: true },
 ];
 
+pub const V1_IDENTITY_LOGIN_BEGIN_PATH: &str = "/v1/identity/login/begin";
+
+pub const V1_IDENTITY_LOGIN_FINISH_PATH: &str = "/v1/identity/login/finish";
+
+pub const V1_IDENTITY_LOGIN_RENEW_PATH: &str = "/v1/identity/login/renew";
+
 /// A parameter of a route path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Param {

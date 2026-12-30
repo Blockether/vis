@@ -266,9 +266,20 @@ impl Credential {
 
     #[cfg(test)]
     pub(super) fn expire_access(&mut self, db: &mut Credentials) {
+        self.age_ticket(db, ACCESS_MS);
+    }
+
+    #[cfg(test)]
+    pub(super) fn expire_refresh(&mut self, db: &mut Credentials) {
+        self.age_ticket(db, REFRESH_MS);
+    }
+
+    #[cfg(test)]
+    fn age_ticket(&mut self, db: &mut Credentials, elapsed: u64) {
         // Model elapsed wall time without sleeping or changing the host clock.
         let generation = self.generation(db, self.pins, false).unwrap();
-        self.secret[32..40].copy_from_slice(&(self.issued_at - ACCESS_MS).to_be_bytes());
+        self.secret[32..40].copy_from_slice(&(self.issued_at - elapsed).to_be_bytes());
+        self.secret[40..48].copy_from_slice(&(self.refresh_until_at - elapsed).to_be_bytes());
         let saved = digest(&self.secret, self.pins).unwrap();
         db.replace(self.pins.client, generation, Some(saved), || true)
             .unwrap();
@@ -324,6 +335,16 @@ impl Credential {
             .current(true, wall, now)
             .then_some(credential)
             .ok_or(Invalid)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observe_refresh_expiry(&self) {
+        assert!(!self.current(true, self.refresh_until_at, self.refresh_end - 1));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn refresh_deadlines(&self) -> (u64, u64) {
+        (self.refresh_until_at, self.refresh_end)
     }
 
     pub(crate) fn access_current(&self) -> bool {

@@ -12,24 +12,13 @@ use hyper_util::rt::TokioIo;
 use vis_crypto::IdentityId;
 use vis_gateway_core::Header;
 
-#[derive(serde::Serialize)]
-pub struct Begin<'a> {
-    pub client: &'a [u8; 32],
-}
-#[derive(serde::Deserialize)]
-pub struct Challenge {
-    pub attempt: [u8; 32],
-    pub document: String,
-}
-#[derive(serde::Serialize)]
-pub struct Finish {
-    pub attempt: [u8; 32],
-    pub proof: String,
-}
-#[derive(serde::Deserialize)]
-struct Login {
-    ticket: String,
-}
+use vis_contract::identity::{
+    LOGIN_BEGIN_PATH as BEGIN, LOGIN_FINISH_PATH as FINISH, LOGIN_RENEW_PATH as RENEW,
+    LoginResult as Login,
+};
+pub use vis_contract::identity::{
+    LoginBegin as Begin, LoginChallenge as Challenge, LoginFinish as Finish,
+};
 #[derive(serde::Deserialize)]
 struct Session {
     human: [u8; 32],
@@ -57,7 +46,35 @@ pub enum Http<'a, 'slot> {
 
 pub trait Fixture {
     fn visit<T>(&self, run: impl AsyncFnOnce(&Http<'_, '_>) -> T) -> T;
+    fn expire(&self, phone: &Device<'_>, period: Period) -> String;
     fn revoke(&self, device: IdentityId);
+}
+
+pub enum Period {
+    Access,
+    Refresh,
+}
+
+// The next visit must reconstruct the aged credential from disk.
+pub fn expired_ticket<I: Installation>(
+    site: &mut Site<I>,
+    phone: &Device<'_>,
+    period: Period,
+) -> String {
+    let (attempt, document) = site.begin_login(phone.id.as_bytes()).unwrap();
+    let mut credential = site
+        .finish_login(&attempt, &(phone.sign)(&document))
+        .unwrap();
+    let authority = &site.state().unwrap().authority;
+    match period {
+        Period::Access => authority.expire(&mut credential),
+        Period::Refresh => authority.expire_refresh(&mut credential),
+    }
+    format!(
+        "Vis-Identity {}.{}",
+        hex(phone.id.as_bytes()),
+        hex(credential.ticket())
+    )
 }
 
 pub struct Device<'a> {
@@ -210,6 +227,30 @@ pub fn resources_and_expiry<I: Installation>(
             .is_err()
     );
     assert!(site.resume(device, credential.ticket()).is_err());
+    let (attempt, document) = site
+        .login_challenge(device, Some(credential.ticket()))
+        .unwrap();
+    let renewed = site
+        .finish_login(&attempt, &(phone.sign)(&document))
+        .unwrap();
+    assert_eq!(renewed.refresh_deadlines(), expired.refresh_deadlines());
+    assert!(site.resume(device, renewed.ticket()).is_ok());
+    let (pending, challenge) = site
+        .login_challenge(device, Some(renewed.ticket()))
+        .unwrap();
+    renewed.observe_refresh_expiry();
+    assert!(
+        site.login_challenge(device, Some(renewed.ticket()))
+            .is_err()
+    );
+    assert!(
+        site.finish_login(&pending, &(phone.sign)(&challenge))
+            .is_err()
+    );
+    assert!(
+        site.login_challenge(device, Some(credential.ticket()))
+            .is_err()
+    );
 }
 
 pub async fn post(
@@ -282,12 +323,10 @@ async fn local_request(
 }
 const SESSION: &str = "/v1/identity/session";
 const PEOPLE: &str = "/v1/identity/people";
-const BEGIN: &str = "/v1/identity/login/begin";
-const FINISH: &str = "/v1/identity/login/finish";
 
 fn begin(id: IdentityId) -> Vec<u8> {
     vis_codec::json::to_vec(&Begin {
-        client: id.as_bytes(),
+        client: *id.as_bytes(),
     })
     .unwrap()
 }
@@ -305,11 +344,65 @@ fn proof(challenge: &Challenge, phone: &Device<'_>) -> Vec<u8> {
 }
 
 pub async fn login(http: &Http<'_, '_>, phone: &Device<'_>) -> String {
-    let finish = proof(&challenge(http, phone.id).await, phone);
+    finish_once(http, &challenge(http, phone.id).await, phone).await
+}
+
+async fn renewal(http: &Http<'_, '_>, ticket: &str) -> Challenge {
+    let headers = [(Header::Authorization, ticket)];
+    serde_json::from_slice(&post(http, RENEW, &headers, b"{}", StatusCode::OK).await).unwrap()
+}
+
+async fn rotate(
+    http: &Http<'_, '_>,
+    ticket: &str,
+    phone: &Device<'_>,
+    other: &Device<'_>,
+) -> String {
+    let headers = [(Header::Authorization, ticket)];
+    post(
+        http,
+        RENEW,
+        &headers,
+        &begin(other.id),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let wrong = renewal(http, ticket).await;
+    for signer in [other, phone] {
+        post(
+            http,
+            FINISH,
+            &[],
+            &proof(&wrong, signer),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    }
+    let first = renewal(http, ticket).await;
+    let second = renewal(http, ticket).await;
+    let rotated = finish_once(http, &first, phone).await;
+    post(
+        http,
+        FINISH,
+        &[],
+        &proof(&second, phone),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    denied(http, &headers).await;
+    rotated
+}
+
+async fn finish_once(http: &Http<'_, '_>, attempt: &Challenge, phone: &Device<'_>) -> String {
+    let finish = proof(attempt, phone);
     let body = post(http, FINISH, &[], &finish, StatusCode::OK).await;
     let login: Login = serde_json::from_slice(&body).unwrap();
     post(http, FINISH, &[], &finish, StatusCode::FORBIDDEN).await;
-    format!("Vis-Identity {}.{}", hex(phone.id.as_bytes()), login.ticket)
+    format!(
+        "Vis-Identity {}.{}",
+        hex(phone.id.as_bytes()),
+        login.ticket.as_str()
+    )
 }
 
 async fn access(http: &Http<'_, '_>, ticket: &str, owner: IdentityId) {
@@ -330,6 +423,7 @@ async fn access(http: &Http<'_, '_>, ticket: &str, owner: IdentityId) {
 async fn denied(http: &Http<'_, '_>, headers: &[(Header, &str)]) {
     for path in [
         SESSION,
+        RENEW,
         PEOPLE,
         "/v1/identity/projects",
         "/v1/identity/logout",
@@ -381,14 +475,36 @@ pub fn lifecycle(
         access(http, &ticket, owner).await;
         ticket
     });
+    let closed = fixture.expire(&phone, Period::Refresh);
+    fixture.visit(async |http| denied(http, &[(Header::Authorization, &closed)]).await);
+    let expired = fixture.expire(&phone, Period::Access);
+    let rotated = fixture.visit(async |http| {
+        denied(http, &[(Header::Authorization, &ticket)]).await;
+        let headers = [(Header::Authorization, expired.as_str())];
+        for path in [SESSION, PEOPLE] {
+            post(http, path, &headers, b"{}", StatusCode::FORBIDDEN).await;
+        }
+        rotate(http, &expired, &phone, &other).await
+    });
     fixture.visit(async |http| {
-        access(http, &ticket, owner).await;
-        let headers = [(Header::Authorization, ticket.as_str())];
+        denied(http, &[(Header::Authorization, &ticket)]).await;
+        denied(http, &[(Header::Authorization, &expired)]).await;
+        access(http, &rotated, owner).await;
+        let pending = renewal(http, &rotated).await;
+        let headers = [(Header::Authorization, rotated.as_str())];
         post(http, "/v1/identity/logout", &headers, b"{}", StatusCode::OK).await;
+        post(
+            http,
+            FINISH,
+            &[],
+            &proof(&pending, &phone),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
         denied(http, &headers).await;
     });
     let current = fixture.visit(async |http| {
-        denied(http, &[(Header::Authorization, &ticket)]).await;
+        denied(http, &[(Header::Authorization, &rotated)]).await;
         login(http, &phone).await
     });
     fixture.revoke(phone.id);

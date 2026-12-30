@@ -7199,6 +7199,25 @@ class AutomationsWebhookResult(TypedDict):
     reason: Literal["disabled", "event", "filter", "delivery"] | None
 
 
+IdentityLoginBytes: TypeAlias = list[int]
+
+
+class IdentityLoginChallenge(TypedDict):
+    """The challenge response for a fresh login or a renewal."""
+
+    attempt: IdentityLoginBytes
+    document: str
+
+
+IdentityLoginTicket: TypeAlias = str
+
+
+class IdentityLoginResult(TypedDict):
+    """The ticket issued after a successful login or renewal."""
+
+    ticket: IdentityLoginTicket
+
+
 class AppEnvelopeHooks(TypedDict):
     """The callbacks of an extension that Vis calls without an event."""
 
@@ -10800,6 +10819,9 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/fs/actions/mkdir": "FsEntry",
     "POST /v1/generate": "GenerationAnswer",
     "POST /v1/hooks/:automation-id": "AutomationsWebhookResult",
+    "POST /v1/identity/login/begin": "IdentityLoginChallenge",
+    "POST /v1/identity/login/finish": "IdentityLoginResult",
+    "POST /v1/identity/login/renew": "IdentityLoginChallenge",
     "POST /v1/machines/order": "MachineOrder",
     "POST /v1/mcp/servers": "McpServer",
     "POST /v1/mcp/servers/:name/actions/enable": "McpServer",

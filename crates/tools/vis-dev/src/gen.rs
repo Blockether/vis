@@ -331,7 +331,10 @@ fn specificity(path: &str) -> Vec<(u8, &str)> {
 fn routes(schema: &Value) -> String {
     let table = openapi::routes(schema);
     let mut rows: Vec<(&str, Method, Audience, &Operation)> = Vec::new();
-    for route in &table {
+    for route in table
+        .iter()
+        .filter(|route| route.audience != Audience::Host)
+    {
         for (method, operation) in &route.operations {
             rows.push((&route.path, *method, route.audience, operation));
         }
@@ -361,6 +364,18 @@ fn routes(schema: &Value) -> String {
         .expect("write to a string");
     }
     out.push_str("];\n");
+    // Host paths are documented but must not take part in core admission.
+    for route in table
+        .iter()
+        .filter(|route| route.audience == Audience::Host)
+    {
+        let path = &route.path;
+        let name = path
+            .trim_start_matches('/')
+            .replace(['/', '-'], "_")
+            .to_ascii_uppercase();
+        writeln!(out, "\npub const {name}_PATH: &str = {path:?};").expect("write to a string");
+    }
     route_parameters(schema, &table, &mut out);
     out
 }

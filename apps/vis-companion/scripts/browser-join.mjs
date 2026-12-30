@@ -162,17 +162,21 @@ async function exerciseDevice({ change, human }) {
   }).catch(() => null);
   if (!result) return { ok: false, client };
   const device = await id(client);
-  const login = pinned => {
+  const login = async (pinned, refresh, expected = refresh) => {
     const tick = performance.now();
     const issued_at = Date.now();
-    return browserLogin(module, { ...channel, owner: pinned && new Uint8Array(pinned) }, JSON.stringify({
+    const document = JSON.stringify({
       action: 'authenticate', client: device,
-      credential: { client_purpose: 'interactive', epochs: [1, 0, 0], generation: 0, human: owner, refresh: false, surface: 'browser' },
+      credential: { client_purpose: 'interactive', epochs: [1, 0, 0], generation: Number(refresh), human: owner, refresh, surface: 'browser' },
       epoch: 0, expires_at: issued_at + 60000, gateway: [...gatewayId], issued_at, nonce: Array(32).fill(4),
-    }), { at: issued_at, elapsed: () => performance.now() - tick }).then(() => true, () => false);
+    });
+    const signed = await browserLogin(module, { ...channel, owner: pinned && new Uint8Array(pinned) }, document,
+      { at: issued_at, elapsed: () => performance.now() - tick }, expected).catch(() => null);
+    return signed && { document, proof: new TextDecoder().decode(signed.proof), generation: signed.generation };
   };
   return { ok: true, client, device, document, proof: result.proof, isOwner: String(result.human) === String(owner),
-    logins: [await login(owner), await login(device), await login(undefined)],
+    first: await login(owner, false), renewal: await login(owner, true),
+    refused: [await login(device, false), await login(undefined, false), await login(owner, false, true), await login(owner, true, false)],
     approves: await signDeviceApproval(module, { gatewayId, gatewayEpoch: 1 }, document, new Uint8Array(device)).then(() => true, () => false) };
 }
 
@@ -206,6 +210,18 @@ function ownerChallenge() {
   return JSON.stringify({ challenge: [...challenge], gateway: [...gateway] });
 }
 
+async function checkDeviceLogin(browserPage, human) {
+  const added = await browserPage.evaluate(exerciseDevice, { change: 'valid', human });
+  assert(added.ok && added.isOwner);
+  check(added.client, added.proof, added.document, 'vis-client-proof+jws');
+  check(added.client, added.first.proof, added.first.document, 'vis-client-proof+jws');
+  check(added.client, added.renewal.proof, added.renewal.document, 'vis-client-proof+jws');
+  assert.equal(added.first.generation, 0);
+  assert.equal(added.renewal.generation, 1);
+  assert.deepEqual(added.refused, [null, null, null, null]);
+  return added;
+}
+
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
@@ -226,6 +242,14 @@ for (const engine of [chromium, webkit]) {
     return page;
     };
     const page = await open();
+    if (process.argv.includes('--login')) {
+      const owner = await page.evaluate(exerciseOwner, 'valid');
+      assert(owner.ok);
+      await checkDeviceLogin(await open(), owner.human);
+      assert.deepEqual(unexpected, []);
+      console.log(`${engine.name()}: both hybrid signatures verified for login and renewal`);
+      continue;
+    }
     assert.equal((await page.evaluate(exercise, 'consent')).client, undefined);
     const first = await page.evaluate(exercise, 'valid');
     assert(first.ok);
@@ -254,10 +278,7 @@ for (const engine of [chromium, webkit]) {
     check(owner.human, claim, ownerChallenge(), 'vis-installation-owner+jws');
     assert.equal(await page.evaluate(({ run, human }) => (0, eval)(`(${run})`)(human, false), { run: exerciseClaim.toString(), human: owner.human }), null);
     const phone = await open();
-    const added = await phone.evaluate(exerciseDevice, { change: 'valid', human: owner.human });
-    assert(added.ok && added.isOwner);
-    check(added.client, added.proof, added.document, 'vis-client-proof+jws');
-    assert.deepEqual(added.logins, [true, false, false]);
+    const added = await checkDeviceLogin(phone, owner.human);
     assert.equal(added.approves, false);
     await phone.reload();
     for (const change of ['nonce', 'human', 'short', 'client', 'gateway', 'invitation', 'expired', 'closed']) {

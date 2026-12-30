@@ -210,18 +210,7 @@ struct FinishClaim {
     client: String,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BeginLogin {
-    client: [u8; 32],
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FinishLogin {
-    attempt: [u8; 32],
-    proof: String,
-}
+use vis_contract::identity::{LoginBegin, LoginChallenge, LoginFinish, LoginResult};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -333,6 +322,14 @@ fn modules(link: &str) -> Result<Vec<bool>, Invalid> {
 
 fn empty(body: &[u8]) -> Result<(), Invalid> {
     (body == b"{}").then_some(()).ok_or(Invalid)
+}
+
+fn challenge_response((attempt, document): ([u8; 32], Vec<u8>)) -> Result<Value, Invalid> {
+    serde_json::to_value(LoginChallenge {
+        attempt,
+        document: text(document)?,
+    })
+    .map_err(|_| Invalid)
 }
 
 fn text(document: Vec<u8>) -> Result<String, Invalid> {
@@ -805,14 +802,20 @@ impl<I: Installation> Site<I> {
                 Ok(json!({"claimed": true}))
             }
             ("login/begin", None) => {
-                let BeginLogin { client } = read(body)?;
-                let (attempt, document) = self.begin_login(&client)?;
-                Ok(json!({"attempt": attempt, "document": text(document)?}))
+                let LoginBegin { client } = read(body)?;
+                challenge_response(self.begin_login(&client)?)
+            }
+            ("login/renew", Some(Bearer { client, ticket })) => {
+                empty(body)?;
+                challenge_response(self.login_challenge(&client, Some(&ticket))?)
             }
             ("login/finish", None) => {
-                let FinishLogin { attempt, proof } = read(body)?;
+                let LoginFinish { attempt, proof } = read(body)?;
                 let credential = self.finish_login(&attempt, proof.as_bytes())?;
-                Ok(json!({"ticket": hex(credential.ticket())}))
+                serde_json::to_value(LoginResult {
+                    ticket: hex(credential.ticket()).try_into().map_err(|_| Invalid)?,
+                })
+                .map_err(|_| Invalid)
             }
             ("session", Some(Bearer { client, ticket })) => {
                 empty(body)?;

@@ -4,6 +4,7 @@ import { connectBrowser } from './browser-channel';
 import { captureGatewayTime, IDENTITY_TTL_MS, type GatewayTime } from './identity-client-clock';
 import { LoginUnavailable, PIN, READER, ROLE, within } from './identity-transport';
 import { browserLogin, enrollDevice, enrollOwner, forgetDevice, localClientId, signOwnerClaim } from './browser-join';
+import type { EmptyObject, IdentityLoginBegin, IdentityLoginChallenge, IdentityLoginFinish, IdentityLoginResult } from './wire.generated';
 
 /** The person of a device that has no key of the person. */
 const OWNER = 'vis.identity.owner';
@@ -12,6 +13,8 @@ const ADDING = 'vis.identity.adding';
 /** Keys of a private gateway never rotate, so its epoch stays at zero. */
 export const EPOCH = 0;
 const ownerLink = /^vis:\/\/owner\/([0-9a-f]{64})#([0-9a-f]{64})$/;
+
+const LOGIN = { begin: 'login/begin', renew: 'login/renew', finish: 'login/finish' } as const;
 
 type ReceiveTime = (time: GatewayTime | null) => void;
 export type Call = (operation: string, body: object, receiveTime?: ReceiveTime) => Promise<unknown>;
@@ -30,15 +33,17 @@ export function fromHex(text: string): Uint8Array {
 export class Refused extends Error {}
 
 async function send(operation: string, body: object, signal: AbortSignal | undefined, bearer?: string, receiveTime?: ReceiveTime): Promise<unknown> {
-  const timed = operation === 'login/begin' || operation === 'join/begin' || operation === 'invite';
+  const timed = operation === LOGIN.begin || operation === LOGIN.renew || operation === 'join/begin' || operation === 'invite';
   const sample = timed && receiveTime && captureGatewayTime();
   const response = await fetch(`/v1/identity/${operation}`, {
     method: 'POST', body: JSON.stringify(body), signal,
     cache: 'no-store', credentials: 'omit', redirect: 'error', mode: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...bearer && { Authorization: bearer } },
   });
-  if (response.status === 403) throw new Refused('Request refused');
-  if ((response.status === 408 || response.status >= 500) && (operation === 'login/begin' || operation === 'login/finish')) {
+  if (response.status === 403 || (response.status === 401 && (operation === LOGIN.renew || operation === 'session'))) {
+    throw new Refused('Request refused');
+  }
+  if ((response.status === 408 || response.status >= 500) && (operation === LOGIN.begin || operation === LOGIN.renew || operation === LOGIN.finish)) {
     throw new LoginUnavailable('Login unavailable');
   }
   if (!response.ok) throw new Error('Request failed');
@@ -53,9 +58,11 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function attempt(value: unknown): { attempt: unknown; document: string } {
-  const { attempt, document } = record(value);
-  if (!Array.isArray(attempt) || attempt.length !== 32 || typeof document !== 'string') throw new Error('Invalid reply');
+function attempt(value: unknown): IdentityLoginChallenge {
+  if (!value || typeof value !== 'object' || !('attempt' in value) || !('document' in value)) throw new Error('Invalid reply');
+  const { attempt, document } = value;
+  if (!Array.isArray(attempt) || attempt.length !== 32 ||
+      !attempt.every(n => Number.isInteger(n) && n >= 0 && n <= 255) || typeof document !== 'string') throw new Error('Invalid reply');
   return { attempt, document };
 }
 
@@ -243,7 +250,7 @@ export async function addDevice(module: WebAssembly.Module, secret: string, sign
   };
 }
 
-/** The gateway accepts a ticket for five minutes. Log in again before that. */
+/** The gateway accepts a ticket for five minutes. Renew it before that. */
 const RENEW_MS = 4 * 60_000;
 /** A login must end, because other tabs wait for it. */
 const LOGIN_MS = 20_000;
@@ -252,12 +259,12 @@ const ASK_MS = 100;
 /** A login that is refused at this age is not an old one. A new one would not help. */
 const YOUNG_MS = 5_000;
 
-interface Login { bearer: string; since: number }
+interface Login { bearer: string; generation: number; since: number }
 
 // The gateway keeps one login for each device, and a new one ends the last. So all tabs
 // of this browser share it. It goes from tab to tab and never into storage.
 let held: Login | null = null;
-/** The logins that the gateway refused. A sleeping tab can still offer one. */
+/** Bearers no longer usable for access. Keep the last one for signed renewal. */
 const ended = new Set<string>();
 let flight: Promise<string> | null = null;
 let tabs: BroadcastChannel | null = null;
@@ -268,9 +275,13 @@ function isFresh(login: Login | null): login is Login {
   return age >= 0 && age < RENEW_MS;
 }
 
+function hasAccess(login: Login | null): login is Login {
+  return isFresh(login) && !ended.has(login.bearer);
+}
+
 /** Never renew a login in the middle of a one-use agent exchange. */
 export function currentAgentLogin(): string | null {
-  return isFresh(held) && !ended.has(held.bearer) ? held.bearer : null;
+  return hasAccess(held) ? held.bearer : null;
 }
 
 const agentListeners = new Set<() => void>();
@@ -279,24 +290,34 @@ export function onAgentLoginChange(listener: () => void) {
   return () => { agentListeners.delete(listener); };
 }
 
-function replaceLogin(login: Login | null) {
-  const changed = held?.bearer !== login?.bearer;
+function replaceLogin(login: Login) {
+  const changed = held?.bearer !== login.bearer;
   held = login;
+  if (changed) for (const listener of agentListeners) listener();
+}
+
+function endAccess(bearer: string) {
+  const changed = held?.bearer === bearer && !ended.has(bearer);
+  ended.add(bearer);
   if (changed) for (const listener of agentListeners) listener();
 }
 
 function hear(data: unknown) {
   if (!data || typeof data !== 'object') return;
   if ('dead' in data) {
-    if (typeof data.dead === 'string') ended.add(data.dead);
-    if (held?.bearer === data.dead) replaceLogin(null);
-    if (isFresh(held)) tabs?.postMessage(held);
+    if (typeof data.dead === 'string') endAccess(data.dead);
+    // A newly opened tab can renew an aged credential, but cannot reuse ended access.
+    if (held && held.bearer !== data.dead) tabs?.postMessage({ ...held, accessEnded: ended.has(held.bearer) });
     return;
   }
-  const { bearer, since } = data as Partial<Login>;
-  if (typeof bearer !== 'string' || typeof since !== 'number' || ended.has(bearer)) return;
-  const login = { bearer, since };
-  if (isFresh(login) && (!isFresh(held) || held.since < since)) replaceLogin(login);
+  const { bearer, generation, since, accessEnded } = data as Partial<Login & { accessEnded: boolean }>;
+  if (typeof bearer !== 'string' || !/^Vis-Identity [0-9a-f]{64}\.[0-9a-f]{128}$/.test(bearer) ||
+      typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0 ||
+      typeof since !== 'number' || !Number.isFinite(since)) return;
+  if (accessEnded === true) endAccess(bearer);
+  else if (ended.has(bearer)) return;
+  // The gateway accepts at most one proof per generation. Wall time only measures age.
+  if (!held || generation > held.generation) replaceLogin({ bearer, generation, since });
 }
 
 /** The login of another tab, if one answers. `dead` is a login that the gateway refused. */
@@ -308,44 +329,72 @@ async function askTabs(dead: string | null): Promise<Login | null> {
   }
   tabs.postMessage({ dead });
   const end = performance.now() + ASK_MS;
-  while (!isFresh(held) && performance.now() < end) await new Promise(resolve => { setTimeout(resolve, 10); });
-  return isFresh(held) ? held : null;
+  while (!hasAccess(held) && performance.now() < end) await new Promise(resolve => { setTimeout(resolve, 10); });
+  return hasAccess(held) ? held : null;
 }
 
-async function renew(module: WebAssembly.Module, dead: string | null): Promise<string> {
-  const known = await askTabs(dead);
+type LoginIntent = 'automatic' | 'interactive';
+
+async function obtainLogin(module: WebAssembly.Module, refused: string | null, intent: LoginIntent): Promise<string> {
+  const known = await askTabs(refused);
   if (known) return known.bearer;
+  // An explicit sign-in may start a new session. Background work can only rotate an existing one.
+  const previous = intent === 'interactive' ? null : held?.bearer ?? refused;
   const since = Date.now();
   const end = AbortSignal.timeout(LOGIN_MS);
-  const bearer = await within(prove(module, end), end);
+  let credential: Awaited<ReturnType<typeof prove>>;
+  try {
+    credential = await within(prove(module, end, previous), end);
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    if (previous) endAccess(previous);
+    // Without Web Locks a peer can win the gateway's generation check. Wait for
+    // its broadcast, but do not submit another proof or start a fresh login.
+    const winner = await askTabs(previous);
+    if (!winner) throw error;
+    return winner.bearer;
+  }
+  if (previous && previous !== credential.bearer) ended.add(previous);
   // The gateway knows this device now.
   localStorage.removeItem(ADDING);
-  const login = { bearer, since };
-  replaceLogin(login);
-  tabs?.postMessage(login);
-  return bearer;
+  const login = { ...credential, since };
+  if (!held || login.generation > held.generation) {
+    replaceLogin(login);
+    tabs?.postMessage(login);
+    return login.bearer;
+  }
+  // A newer completion may have arrived while this finish reply was in flight.
+  if (hasAccess(held)) return held.bearer;
+  throw new Refused('Login replaced');
 }
 
 /** The login that all tabs of this browser share. Pass a `refused` one to replace it. */
-export function sharedLogin(module: WebAssembly.Module, refused: string | null = null, confirmedEnded = false): Promise<string> {
+export function sharedLogin(module: WebAssembly.Module, refused: string | null = null, confirmedEnded = false, intent: LoginIntent = 'automatic'): Promise<string> {
   let dead: string | null = null;
-  if (refused && held?.bearer !== refused) ended.add(refused);
-  if (held && held.bearer === refused && (confirmedEnded || Date.now() - held.since >= YOUNG_MS)) {
-    ended.add(refused);
+  if (refused && (!held || held.bearer !== refused || confirmedEnded || Date.now() - held.since >= YOUNG_MS)) {
+    endAccess(refused);
     dead = refused;
-    replaceLogin(null);
   }
-  if (isFresh(held)) return Promise.resolve(held.bearer);
-  const work = () => renew(module, dead);
+  if (hasAccess(held)) return Promise.resolve(held.bearer);
+  const work = () => obtainLogin(module, dead, intent);
   const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
   flight ??= (async () => locks ? locks.request('vis.identity.login', { signal: AbortSignal.timeout(LOGIN_MS) }, work) : work())()
     .finally(() => { flight = null; });
   return flight;
 }
 
+// These private POST operations only read. Issuing invitations and one-use tickets
+// is not a read, even when the caller uses one to open a view.
+const LOGIN_RETRY_READS: ReadonlySet<string> = new Set([
+  'session', 'people', 'projects', 'projects/sessions', 'projects/history',
+  'projects/files/search', 'projects/files/preview', 'projects/files/download',
+  'personal', 'personal/history', 'council', 'council/files',
+]);
+
 /** Calls that renew the login when it gets old. Council tickets end with their login. */
-export async function signIn(module: WebAssembly.Module, signal: AbortSignal, onRefused?: OnRefused): Promise<Call> {
-  await sharedLogin(module);
+export async function signIn(module: WebAssembly.Module, signal: AbortSignal, onRefused?: OnRefused, intent: LoginIntent = 'automatic'): Promise<Call> {
+  signal.throwIfAborted();
+  await sharedLogin(module, null, false, intent);
   signal.throwIfAborted();
   return async (operation, body, receiveTime) => {
     signal.throwIfAborted();
@@ -356,8 +405,12 @@ export async function signIn(module: WebAssembly.Module, signal: AbortSignal, on
       if (!(error instanceof Refused)) throw error;
       onRefused?.(operation, body);
       if (await isIdentityLoginLive(bearer, signal).catch(() => true)) throw error;
-      // A restarted gateway forgot the login. Another tab can still hold it.
-      const next = await sharedLogin(module, bearer);
+      const renewal = sharedLogin(module, bearer, true);
+      if (!LOGIN_RETRY_READS.has(operation)) {
+        await renewal.catch(() => {});
+        throw error;
+      }
+      const next = await renewal;
       if (next === bearer) throw error;
       return send(operation, body, signal, next, receiveTime);
     }
@@ -376,17 +429,21 @@ export async function isIdentityLoginLive(bearer: string, signal?: AbortSignal):
 }
 
 /** Prove the local keys to the pinned gateway. Returns the credential of this login. */
-async function prove(module: WebAssembly.Module, signal: AbortSignal): Promise<string> {
+async function prove(module: WebAssembly.Module, signal: AbortSignal, previous: string | null): Promise<Omit<Login, 'since'>> {
   const gatewayId = pinnedGateway();
   const client = gatewayId && await localClientId(module);
   if (!gatewayId || !client) throw new Error('This browser has not joined a gateway');
   let gatewayTime: GatewayTime | null = null;
-  const { attempt: pending, document } = attempt(await send('login/begin', { client }, signal, undefined, time => { gatewayTime = time; }));
+  if (previous && !previous.startsWith(`Vis-Identity ${toHex(client)}.`)) throw new Error('Login belongs to another device');
+  const body: EmptyObject | IdentityLoginBegin = previous ? {} : { client };
+  const { attempt: pending, document } = attempt(await send(
+    previous ? LOGIN.renew : LOGIN.begin, body, signal, previous ?? undefined, time => { gatewayTime = time; },
+  ));
   // The proof names the pinned gateway. Another gateway cannot use it.
-  const proof = await browserLogin(module, { gatewayId, gatewayEpoch: EPOCH, closed: signal, owner: pinnedOwner() }, document, gatewayTime);
-  const { ticket } = record(await send('login/finish', {
-    attempt: pending, proof: new TextDecoder().decode(proof),
-  }, signal));
+  const { proof, generation } = await browserLogin(module, { gatewayId, gatewayEpoch: EPOCH, closed: signal, owner: pinnedOwner() }, document, gatewayTime, previous !== null);
+  const finish: IdentityLoginFinish = { attempt: pending, proof: new TextDecoder().decode(proof) };
+  const { ticket } = record(await send(LOGIN.finish, finish, signal));
   if (typeof ticket !== 'string' || !/^[0-9a-f]{128}$/.test(ticket)) throw new Error('Invalid ticket');
-  return `Vis-Identity ${toHex(client)}.${ticket}`;
+  const result: IdentityLoginResult = { ticket };
+  return { bearer: `Vis-Identity ${toHex(client)}.${result.ticket}`, generation };
 }

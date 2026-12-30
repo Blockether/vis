@@ -262,6 +262,11 @@ impl<R: Approved> Authority<R> {
         credential.expire_access(&mut self.lock().unwrap().db);
     }
 
+    #[cfg(test)]
+    pub(crate) fn expire_refresh(&self, credential: &mut Credential) {
+        credential.expire_refresh(&mut self.lock().unwrap().db);
+    }
+
     /// Recheck the live pins and anchored ticket under the dispatch lock.
     pub fn resume(
         &self,

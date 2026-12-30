@@ -308,6 +308,13 @@ impl super::contract::Fixture for Remote<'_> {
         let _portal = crate::server::identity::PortalGuard;
         self.runtime.block_on(run(&super::contract::Http::Remote))
     }
+    fn expire(
+        &self,
+        phone: &super::contract::Device<'_>,
+        period: super::contract::Period,
+    ) -> String {
+        super::contract::expired_ticket(&mut reopened(self.host), phone, period)
+    }
     fn revoke(&self, device: IdentityId) {
         let mut site = reopened(self.host);
         let authority = &site.state().unwrap().authority;

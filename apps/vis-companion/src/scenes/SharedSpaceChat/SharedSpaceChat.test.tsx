@@ -52,7 +52,9 @@ beforeEach(async () => {
   vi.stubGlobal('BroadcastChannel', class {
     onmessage?: (event: { data: unknown }) => void;
     postMessage(data: object) {
-      if ('dead' in data) queueMicrotask(() => this.onmessage?.({ data: { bearer: offered, since: Date.now() } }));
+      if ('dead' in data) queueMicrotask(() => this.onmessage?.({
+        data: { bearer: offered, since: Date.now(), generation: offered === credential ? 0 : 1 },
+      }));
     }
   });
   localStorage.setItem(PIN, 'cd'.repeat(32));
@@ -1011,6 +1013,10 @@ it('retries an uncertain send with the same ticket after a gateway restart', asy
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm whether the file was shared');
   starting = false;
   click('Retry same share');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm whether the file was shared');
+  // The refused write repaired the login but only a new user action sends the ticket again.
+  expect(server.to('identityChat').filter(call => call.params.action === 'send')).toHaveLength(3);
+  click('Retry same share');
   expect(await screen.findByRole('button', { name: 'Download memo.txt' })).toBeVisible();
   expect(server.to('identitySession').map(call => call.headers.get('authorization'))).toEqual([credential, credential]);
   expect(server.to('identityChat').filter(call => call.params.action === 'send').map(call => [call.headers.get('authorization'), call.body]))
@@ -1464,8 +1470,8 @@ it('shows a document fence as text when there is no session attachment', async (
   expect(screen.getByRole('region', { name: 'Transcript' })).toHaveTextContent('Shared words');
 });
 
-// Production file withdrawal must survive the removal of its preview during renewal.
-it('finishes a confirmed withdrawal after replacing an expired login', async () => {
+// A new login must not replay the failed withdrawal, even if its preview closed.
+it('does not replay a refused withdrawal after replacing an expired login', async () => {
   const server = gateway(({ params }) => params.action === 'list' ? { spaces: [scope] } : chatPage([{ ...sender, file }]));
   await openTeamChat();
   click('Withdraw…');
@@ -1479,8 +1485,9 @@ it('finishes a confirmed withdrawal after replacing an expired login', async () 
     },
   });
   click('Withdraw for everyone');
-  expect(await screen.findByText('File withdrawn')).toBeVisible();
-  expect(server.to('identityChat').filter(call => call.params.action === 'withdraw')).toHaveLength(2);
+  expect(await screen.findByText(/The file may still be shared/)).toBeVisible();
+  expect(server.to('identityChat').filter(call => call.params.action === 'withdraw').map(call => call.headers.get('authorization')))
+    .toEqual([credential]);
 });
 
 // Production paginated refresh. Withdrawal must not wait for the next page.

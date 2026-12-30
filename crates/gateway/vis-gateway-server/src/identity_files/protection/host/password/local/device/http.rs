@@ -11,19 +11,32 @@ struct Local<'a> {
     host: &'a Host,
     runtime: tokio::runtime::Runtime,
 }
-impl Fixture for Local<'_> {
-    fn visit<T>(&self, run: impl AsyncFnOnce(&Http<'_, '_>) -> T) -> T {
+impl Local<'_> {
+    fn unlocked<T>(
+        &self,
+        run: impl FnOnce(
+            &mut crate::client_proof::site::Site<crate::identity_files::bootstrap::LocalOwner<'_>>,
+        ) -> T,
+    ) -> T {
         let read = |input| {
             assert!(matches!(input, Input::Unlock));
             Ok(Zeroizing::new(PASSWORD.to_vec()))
         };
         LocalPassphrase::new(&self.host.root, &self.host.home)
             .reading(&read)
-            .with_site(&self.host.database, |site| {
-                let http = LocalHttp::new(site).test_origin("127.0.0.1:80".parse().unwrap());
-                Ok(self.runtime.block_on(run(&Http::Local(http))))
-            })
+            .with_site(&self.host.database, |site| Ok(run(site)))
             .unwrap()
+    }
+}
+impl Fixture for Local<'_> {
+    fn visit<T>(&self, run: impl AsyncFnOnce(&Http<'_, '_>) -> T) -> T {
+        self.unlocked(|site| {
+            let http = LocalHttp::new(site).test_origin("127.0.0.1:80".parse().unwrap());
+            self.runtime.block_on(run(&Http::Local(http)))
+        })
+    }
+    fn expire(&self, phone: &Device<'_>, period: contract::Period) -> String {
+        self.unlocked(|site| contract::expired_ticket(site, phone, period))
     }
     fn revoke(&self, device: IdentityId) {
         self.host
@@ -131,7 +144,7 @@ fn local_web_pair_requires_a_live_exact_terminal_approval() {
     let begin = "/v1/identity/device/begin";
     let finish = "/v1/identity/device/finish";
     let login_request = vis_codec::json::to_vec(&Begin {
-        client: client.id.as_bytes(),
+        client: *client.id.as_bytes(),
     })
     .unwrap();
     launcher

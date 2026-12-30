@@ -16,7 +16,12 @@ const gateway = vi.fn(async (input: string, init: RequestInit = {}) => {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   if (path === '/v1/identity/signer') return new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
   if (path === '/v1/identity/login/begin') {
-    return refusesLogin ? new Response(null, { status: 403 }) : json({ attempt: id, document: 'login' });
+    return refusesLogin ? new Response(null, { status: 403 }) : json({ attempt: id, document: String(tickets.length) });
+  }
+  if (path === '/v1/identity/login/renew') {
+    const bearer = new Headers(init.headers).get('authorization');
+    return !refusesLogin && bearer?.endsWith(`.${tickets.at(-1)}`)
+      ? json({ attempt: id, document: String(tickets.length) }) : new Response(null, { status: 403 });
   }
   if (path === '/v1/identity/login/finish') {
     tickets.push(String(tickets.length + 1).repeat(128).slice(0, 128));
@@ -56,7 +61,9 @@ beforeEach(() => {
   vi.stubGlobal('BroadcastChannel', Channel);
   localStorage.setItem('vis.identity.gateway', 'ab'.repeat(32));
   join.localClientId.mockResolvedValue(id);
-  join.browserLogin.mockResolvedValue(new TextEncoder().encode('proof'));
+  join.browserLogin.mockImplementation(async (_module, _channel, document) => ({
+    proof: new TextEncoder().encode('proof'), generation: Number(document) || 0,
+  }));
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.clearAllMocks(); localStorage.clear(); });
 
@@ -89,15 +96,122 @@ it('shares one login between two tabs', async () => {
   expect(sent('/v1/decisions/models')).toHaveLength(3);
 });
 
-it('signs in again once when the gateway ended the login', async () => {
+it('renews once and shares the rotated login when the gateway ends access', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const [first, second] = [(await openTab())(), (await openTab())()];
+  await first.decisionModels();
+  await second.decisionModels();
+  const original = sent('/v1/decisions/models')[0];
+  vi.advanceTimersByTime(4 * 60_000);
+  await Promise.all([first.decisionModels(), second.decisionModels()]);
+  expect(tickets).toHaveLength(2);
+  expect(calls('/login/begin')).toHaveLength(1);
+  expect(sent('/login/renew')).toEqual([original]);
+  expect(sent('/v1/decisions/models').slice(2)).toEqual([expect.stringMatching(/2{128}$/), expect.stringMatching(/2{128}$/)]);
+});
+
+it('uses the rotated bearer after a clock rollback and ignores a delayed older offer', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.resetModules();
+  const first = await import('./identity-client');
+  vi.resetModules();
+  const second = await import('./identity-client');
+  const signer = {} as WebAssembly.Module;
+  const original = await first.sharedLogin(signer);
+  expect(await second.sharedLogin(signer)).toBe(original);
+  const originalTime = Date.now();
+  vi.setSystemTime(originalTime - 60_000);
+  expect(Date.now()).toBeLessThan(originalTime);
+  const rotated = await first.sharedLogin(signer);
+  expect(rotated).toMatch(/2{128}$/);
+  new Channel().postMessage({ bearer: original, since: originalTime, generation: 0 });
+  await Promise.resolve();
+  expect(second.currentAgentLogin()).toBe(rotated);
+  expect(await second.sharedLogin(signer)).toBe(rotated);
+  expect(sent('/login/renew')).toEqual([original]);
+});
+
+it('takes the winning rotation when two tabs finish without Web Locks', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.stubGlobal('navigator', { locks: undefined });
+  vi.resetModules();
+  const first = await import('./identity-client');
+  vi.resetModules();
+  const second = await import('./identity-client');
+  const signer = {} as WebAssembly.Module;
+  const original = await first.sharedLogin(signer);
+  expect(await second.sharedLogin(signer)).toBe(original);
+
+  const fallback = gateway.getMockImplementation()!;
+  let release = () => {};
+  const racing = new Promise<void>(resolve => { release = resolve; });
+  let renewals = 0;
+  let finishes = 0;
+  gateway.mockImplementation(async (path, init) => {
+    if (path.endsWith('/login/renew')) {
+      const reply = await fallback(path, init);
+      if (++renewals === 2) release();
+      await racing;
+      return reply;
+    }
+    if (path.endsWith('/login/finish')) {
+      if (++finishes > 1) return new Response(null, { status: 403 });
+      // Make the loser receive its refusal before the winner broadcasts the rotation.
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    return fallback(path, init);
+  });
+  vi.advanceTimersByTime(4 * 60_000);
+  try {
+    const [a, b] = await Promise.all([first.sharedLogin(signer), second.sharedLogin(signer)]);
+    expect(a).toBe(b);
+    expect(a).toMatch(/2{128}$/);
+    expect(sent('/login/renew')).toEqual([original, original]);
+    expect(calls('/login/begin')).toHaveLength(1);
+    expect(tickets).toHaveLength(2);
+  } finally {
+    gateway.mockImplementation(fallback);
+  }
+});
+
+it('renews an aged credential offered by another tab rather than starting fresh', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  await (await openTab())().decisionModels();
+  const original = sent('/v1/decisions/models')[0];
+  vi.advanceTimersByTime(4 * 60_000);
+  await (await openTab())().decisionModels();
+  expect(calls('/login/begin')).toHaveLength(1);
+  expect(sent('/login/renew')).toEqual([original]);
+});
+
+it('does not send an unsigned request or log in fresh after a denied renewal', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   const client = (await openTab())();
   await client.decisionModels();
+  vi.advanceTimersByTime(4 * 60_000);
+  refusesLogin = true;
+  await expect(client.decisionModels()).rejects.toMatchObject({ status: 401 });
+  await expect((await openTab())().decisionModels()).rejects.toMatchObject({ status: 401 });
+  expect(calls('/v1/decisions/models')).toHaveLength(1);
+  expect(calls('/login/begin')).toHaveLength(1);
+  expect(calls('/login/renew')).toHaveLength(2);
+});
+
+it('repairs the login after a refused write without replaying it', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.resetModules();
+  const { signedFetch } = await import('./identity-transport');
+  const url = `${location.origin}/v1/decisions/models`;
+  await signedFetch(url, {});
   vi.advanceTimersByTime(60_000);
-  tickets.push('9'.repeat(128));
-  await client.decisionModels();
-  expect(tickets).toHaveLength(3);
-  expect(sent('/v1/decisions/models')).toHaveLength(3);
+  gateway.mockResolvedValueOnce(new Response('refused', { status: 401 }));
+  const result = await signedFetch(url, { method: 'POST', body: '{}' });
+  expect(result.status).toBe(401);
+  expect(await result.text()).toBe('refused');
+  expect(calls('/v1/decisions/models')).toHaveLength(2);
+  expect(sent('/login/renew')).toEqual([sent('/v1/decisions/models')[0]]);
+  expect((await signedFetch(url, {})).ok).toBe(true);
+  expect(sent('/v1/decisions/models').at(-1)).toMatch(/2{128}$/);
 });
 
 it('reports a refused login as unauthorized and does not ask again for each request', async () => {
@@ -141,11 +255,12 @@ it('never takes back an older login that the gateway ended', async () => {
   const dead = sent('/v1/decisions/models')[0];
   const other = new Channel();
   // A sleeping tab answers with the login that it still holds.
-  other.onmessage = () => other.postMessage({ bearer: dead, since: Date.now() - 1 });
+  other.onmessage = () => other.postMessage({ bearer: dead, since: Date.now() - 1, generation: 0 });
   vi.advanceTimersByTime(60_000);
-  tickets.push('9'.repeat(128));
+  gateway.mockResolvedValueOnce(new Response(null, { status: 401 }));
   await client.decisionModels();
-  expect(tickets).toHaveLength(3);
+  expect(tickets).toHaveLength(2);
+  expect(sent('/login/renew')).toEqual([dead]);
 });
 
 it('takes no answer from the cache that another person can have filled', async () => {
@@ -153,12 +268,11 @@ it('takes no answer from the cache that another person can have filled', async (
   await open().decisionModels();
   await open({ token: 'secret' }).decisionModels().catch(() => null);
   expect(calls('/v1/decisions/models').map(([, init]) => init?.cache)).toEqual(['no-store', undefined]);
-  // Without an accepted login the cache could still answer in the place of the gateway.
+  // Without an accepted login, do not allow even a cached response.
   refusesLogin = true;
   Channel.open.clear();
-  await (await openTab())().decisionModels().catch(() => null);
-  expect(sent('/v1/decisions/models').at(-1)).toBeNull();
-  expect(calls('/v1/decisions/models').at(-1)?.[1]?.cache).toBe('no-store');
+  await expect((await openTab())().decisionModels()).rejects.toMatchObject({ status: 401 });
+  expect(calls('/v1/decisions/models')).toHaveLength(2);
 });
 
 it('keeps the drafts of each person apart', async () => {
@@ -182,7 +296,7 @@ it('takes no login back that another tab saw refused', async () => {
   // A later refusal does not make the tab forget the first one.
   other.postMessage({ dead: 'another' });
   await Promise.resolve();
-  other.onmessage = () => other.postMessage({ bearer: dead, since: Date.now() });
+  other.onmessage = () => other.postMessage({ bearer: dead, since: Date.now(), generation: 0 });
   await client.decisionModels();
   expect(sent('/v1/decisions/models')[1]).not.toBe(dead);
 });
@@ -233,14 +347,15 @@ it('remembers a refusal that comes after a newer login', async () => {
   const { sharedLogin } = await import('./identity-client');
   const signer = {} as WebAssembly.Module;
   const other = new Channel();
-  const login = (digit: string) => `Vis-Identity ${'0'.repeat(64)}.${digit.repeat(128)}`;
-  other.onmessage = () => other.postMessage({ bearer: login('b'), since: Date.now() });
+  const login = (digit: string) => `Vis-Identity ${id.map(n => n.toString(16).padStart(2, '0')).join('')}.${digit.repeat(128)}`;
+  tickets.push('b'.repeat(128));
+  other.onmessage = () => other.postMessage({ bearer: login('b'), since: Date.now(), generation: 0 });
   expect(await sharedLogin(signer)).toBe(login('b'));
   expect(await sharedLogin(signer, login('a'))).toBe(login('b'));
   // The newer login ends, and a sleeping tab offers the old one.
   other.postMessage({ dead: login('b') });
   await Promise.resolve();
-  other.onmessage = () => other.postMessage({ bearer: login('a'), since: Date.now() });
+  other.onmessage = () => other.postMessage({ bearer: login('a'), since: Date.now(), generation: 0 });
   expect(await sharedLogin(signer)).not.toBe(login('a'));
 });
 

@@ -21,7 +21,7 @@ it.each([
     onmessage?: (event: { data: unknown }) => void;
     postMessage(data: object) {
       const bearer = `Vis-Identity ${'ab'.repeat(32)}.${'ef'.repeat(64)}`;
-      if ('dead' in data) queueMicrotask(() => this.onmessage?.({ data: { bearer, since: Date.now() } }));
+      if ('dead' in data) queueMicrotask(() => this.onmessage?.({ data: { bearer, since: Date.now(), generation: 0 } }));
     }
   });
   // Production navigation and transcript. Please keep this outage regression.

@@ -216,7 +216,7 @@ impl<'a, 'slot> LocalHttp<'a, 'slot> {
         // No remote claim, invitations, discovery or legacy data routes.
         match (request.uri().path().strip_prefix(PREFIX), authorized) {
             (Some("signer" | "status" | "login/begin" | "login/finish"), false)
-            | (Some("session" | "logout" | "people"), true) => (),
+            | (Some("session" | "logout" | "people" | "login/renew"), true) => (),
             (Some("device/begin" | "device/finish"), false) => (),
             _ => return denied(),
         }

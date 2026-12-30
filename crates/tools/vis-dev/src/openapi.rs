@@ -270,6 +270,7 @@ fn operation(path: &str, method: Method, audience: Audience, op: &Operation) -> 
         Security::GatewayOrContentTicket => {
             Some(json!([{"bearer": []}, {"gateway_secret": []}, {"content_ticket": []}]))
         }
+        Security::Identity => Some(json!([{"identity": []}])),
         Security::Public => Some(json!([])),
         Security::Gateway => (audience == Audience::Public).then(|| json!([])),
     };
@@ -396,7 +397,7 @@ pub fn generate(root: &Path, schema: &Value) -> String {
         "info": {"title": "Vis Gateway", "version": protocol.version.to_string(), "summary": "The HTTP API of a Vis gateway.",
         "description": concat!("Each Vis client, the Python SDK included, uses this API: sessions and their turns, events, files, apps, voice, providers, automations and the gateway itself.\n\n",
             "`info.version` is the wire protocol version. A client sends its own protocol in the `x-vis-protocol` header. When the gateway cannot serve that protocol, it answers 426 with the protocol numbers that it accepts. The routes that report the identity of the gateway answer every protocol, so a client can always read the reason.\n\n",
-            "The response media type tells you how to read the body. The `x-vis-audience` of an operation tells who calls it: `public` needs no token, `sdk` is the client API and `administration` is local lifecycle and metrics."),
+            "The response media type tells you how to read the body. The `x-vis-audience` of an operation tells who calls it: `public` needs no token, `sdk` is the client API, `administration` is local lifecycle and metrics, and `host` is served by the identity portal."),
         "license": {"name": "MIT"}},
         "servers": [{"url": "/", "description": "The gateway that served this document."}],
         "security": [{"bearer": []}, {"gateway_secret": []}], "tags": schema.get("x-vis-route-sections"),
@@ -419,6 +420,7 @@ fn components(schemas: &Value) -> Value {
             "bearer": {"type": "http", "scheme": "bearer", "description": "Use the gateway token when authentication is required. Non-loopback binds require it. On loopback, the gateway can require it with --require-token. Public routes and routes that accept a valid ticket can use their own access rules."},
             "gateway_secret": {"type": "apiKey", "in": "header", "name": "x-vis-gateway-secret", "description": "The same secret, as the header a same-machine client already sends."},
             "content_ticket": {"type": "apiKey", "in": "query", "name": "ticket", "description": "Use the signed ticket and expiry from the link response."},
+            "identity": {"type": "apiKey", "in": "header", "name": "Authorization", "description": "Send Vis-Identity <client>.<ticket> with the device identifier and its current login ticket."},
             "voice_ticket": {"type": "apiKey", "in": "header", "name": "Sec-WebSocket-Protocol", "description": "Send vis-voice.v1 and vis-ticket.<ticket> as subprotocols. Use the one-use ticket from the start response. Keep the Origin from the start request."},
         },
         "responses": {

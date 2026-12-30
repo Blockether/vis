@@ -65,6 +65,7 @@ async function browserKeys() {
     return { key, iv, evidence, ciphertext };
   }
   const row = { ...await wrap('client'), human: await wrap('human') };
+  const documents: string[] = [];
   vi.stubGlobal('indexedDB', {
     open() {
       const tx = { objectStore: () => ({ get: () => ({ result: row }) }), oncomplete: () => {} };
@@ -81,9 +82,31 @@ async function browserKeys() {
       (imports!.browser.write_proof as (ptr: number, len: number) => void)(0, proof.length);
       return 1;
     };
-    return { exports: { memory, enrollment: (_human: boolean, _len: number, size: number) => size ? sign() : 1, application_profile: sign } };
+    function signDocument(size: number) {
+      (imports!.browser.read_document as (ptr: number, len: number) => void)(0, size);
+      documents.push(new TextDecoder().decode(new Uint8Array(memory.buffer, 0, size)));
+      return sign();
+    }
+    return { exports: { memory, enrollment: (_human: boolean, _len: number, size: number) => size ? signDocument(size) : 1, application_profile: sign } };
   });
+  return documents;
 }
+
+it.each([false, true])('signs only the requested renewal mode (refresh=%s)', async refresh => {
+  vi.spyOn(Date, 'now').mockReturnValue(issued);
+  const documents = await browserKeys();
+  const challenge = JSON.stringify({
+    action: 'authenticate', client: await evidenceId('client'),
+    credential: { client_purpose: 'interactive', epochs: [0, 0, 0], generation: 1,
+      human: await evidenceId('human'), refresh, surface: 'browser' },
+    epoch: 0, expires_at: issued + 60_000, gateway, issued_at: issued, nonce: Array(32).fill(4),
+  });
+  const time = captureGatewayTime()(String(issued));
+  await expect(browserLogin(module, loginChannel(), challenge, time, !refresh)).rejects.toThrow();
+  expect(documents).toEqual([]);
+  await expect(browserLogin(module, loginChannel(), challenge, time, refresh)).resolves.toEqual({ proof: bytes('proof'), generation: 1 });
+  expect(documents).toEqual([challenge]);
+});
 
 it('signs in and issues an invitation with different timestamp samples on their own responses', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(issued - 5_000);

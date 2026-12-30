@@ -75,6 +75,7 @@ it.each([
   expect(screen.queryByText('Member page')).toBeNull();
   call.mockImplementation(async () => ({ people: [] }));
   fireEvent.click(retry);
+  await waitFor(() => expect(client.signIn.mock.calls.at(-1)?.[3]).toBe('interactive'));
   expect(await screen.findByText('Opening People settings…')).toBeVisible();
 });
 

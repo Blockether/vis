@@ -47,6 +47,8 @@ pub enum Audience {
     Sdk,
     Public,
     Administration,
+    /// A route served by the host rather than the gateway core.
+    Host,
 }
 
 /// What a request carries.
@@ -82,5 +84,6 @@ pub enum Security {
     GatewayOptional,
     ContentTicket,
     GatewayOrContentTicket,
+    Identity,
     Public,
 }

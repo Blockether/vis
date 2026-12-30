@@ -230,11 +230,22 @@ impl<I: Installation> Site<I> {
         &mut self,
         client: &[u8; 32],
     ) -> Result<([u8; 32], Vec<u8>), Invalid> {
+        self.login_challenge(client, None)
+    }
+
+    /// Only renewal accepts a ticket past its access deadline. No resource grant.
+    pub(crate) fn login_challenge(
+        &mut self,
+        client: &[u8; 32],
+        ticket: Option<&[u8; 64]>,
+    ) -> Result<([u8; 32], Vec<u8>), Invalid> {
         let state = self.state.as_ref().ok_or(Invalid)?;
         let target = state.target(client)?;
-        let exchange = state
-            .authority
-            .issue(target, &state.people.parties(target)?, None)?;
+        let parties = state.people.parties(target)?;
+        let previous = ticket
+            .map(|key| state.authority.resume(target, &parties, key))
+            .transpose()?;
+        let exchange = state.authority.issue(target, &parties, previous.as_ref())?;
         let document = exchange.document()?.to_vec();
         let mut id = [0; 32];
         getrandom::fill(&mut id).map_err(|_| Invalid)?;

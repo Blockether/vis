@@ -161,10 +161,15 @@ pub(super) const STRICT_SHAPES: &[(&str, &str)] = &[
     ("session-services", "/$defs/task_wait_request"),
     ("symbol", "/$defs/callable"),
     ("symbol", "/$defs/parameter"),
+    ("gateway", "/$defs/identity_login_result"),
 ];
 
 /// The ids that a module of its own frames has, not `ids`.
-pub(super) const ID_MODULES: &[(&str, &str)] = &[("CallId", "worker")];
+pub(super) const ID_MODULES: &[(&str, &str)] = &[
+    ("CallId", "worker"),
+    ("LoginBytes", "identity"),
+    ("LoginTicket", "identity"),
+];
 
 /// The keys that each form of a union has and that its envelope reads: the types of the forms leave
 /// them out.
@@ -1926,6 +1931,14 @@ pub(super) const SHAPES: &[Shape] = &[
     gateway("extensions", "/$defs/sdk_state_update", "StateUpdate"),
     gateway("extensions", "/$defs/sdk_state_pop", "StatePop"),
     gateway("gateway", "/$defs/empty_object", "Empty"),
+    gateway("identity", "/$defs/identity_login_begin", "LoginBegin"),
+    gateway(
+        "identity",
+        "/$defs/identity_login_challenge",
+        "LoginChallenge",
+    ),
+    gateway("identity", "/$defs/identity_login_finish", "LoginFinish"),
+    gateway("identity", "/$defs/identity_login_result", "LoginResult"),
     gateway("files", "/$defs/mkdir_request", "FolderCreate"),
     gateway("files", "/$defs/file_open", "FileOpen"),
     gateway("push", "/$defs/device_registration", "DeviceRegistration"),
@@ -2184,6 +2197,18 @@ pub(super) const PLAIN: &[(&str, &str, Kind)] = &[
         "extension-host",
         "/$defs/speech_options/properties/seed",
         Kind::Any,
+    ),
+    // The identity portal uses fixed-length byte arrays for both identifiers.
+    (
+        "gateway",
+        "/$defs/identity_login_bytes",
+        Kind::Id("LoginBytes"),
+    ),
+    // A login ticket accepts only canonical lowercase hexadecimal and never prints its value.
+    (
+        "gateway",
+        "/$defs/identity_login_ticket",
+        Kind::Id("LoginTicket"),
     ),
     // The host names each call itself, with a text.
     ("runtime-protocol", "/$defs/call_id", Kind::Id("CallId")),

@@ -3352,6 +3352,36 @@ export interface Upload {
   size: number;
 }
 
+/** The bytes of a device identifier or a login attempt identifier. */
+export type IdentityLoginBytes = number[];
+
+/** A fresh device login request. */
+export interface IdentityLoginBegin {
+  client: IdentityLoginBytes;
+}
+
+/** The challenge response for a fresh login or a renewal. */
+export interface IdentityLoginChallenge {
+  attempt: IdentityLoginBytes;
+  /** The document whose exact bytes the device signs to produce a login proof. */
+  document: string;
+}
+
+/** The device proof for a fresh login or a renewal. */
+export interface IdentityLoginFinish {
+  attempt: IdentityLoginBytes;
+  /** The enrolled device's proof for the exact challenge document. */
+  proof: string;
+}
+
+/** The device's current login ticket as lowercase hexadecimal. */
+export type IdentityLoginTicket = string;
+
+/** The ticket issued after a successful login or renewal. */
+export interface IdentityLoginResult {
+  ticket: IdentityLoginTicket;
+}
+
 /** An empty acknowledgement. */
 export type EmptyObject = Record<PropertyKey, never>;
 

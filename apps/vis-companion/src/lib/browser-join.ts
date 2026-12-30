@@ -232,11 +232,11 @@ export async function hasLocalPerson(module: WebAssembly.Module): Promise<boolea
   return await loadPerson(signer(module, true)) !== null;
 }
 
-// Only a host-pinned connection may request this proof. No refresh or rotation. A
+// Only a host-pinned connection may request this proof in the caller's login mode. A
 // device without a local person needs the owner that it saved at its enrollment.
 export async function browserLogin(module: WebAssembly.Module, channel: {
   gatewayId: Uint8Array; gatewayEpoch: number; closed: AbortSignal; owner?: Uint8Array;
-}, raw: string, gatewayTime: GatewayTime | null) {
+}, raw: string, gatewayTime: GatewayTime | null, refresh = false) {
   const { closed, gatewayEpoch } = channel;
   const gateway = Array.from(channel.gatewayId);
   if (closed.aborted || gateway.length !== 32 || !Number.isSafeInteger(gatewayEpoch) || gatewayEpoch < 0 ||
@@ -244,7 +244,8 @@ export async function browserLogin(module: WebAssembly.Module, channel: {
   const parsed: unknown = JSON.parse(raw);
   if (!parsed || typeof parsed !== 'object' || !('issued_at' in parsed) || typeof parsed.issued_at !== 'number' ||
       !('nonce' in parsed) || !('credential' in parsed) || !parsed.credential || typeof parsed.credential !== 'object' ||
-      !('generation' in parsed.credential) || typeof parsed.credential.generation !== 'number') throw new Error('Invalid challenge');
+      !('generation' in parsed.credential) || typeof parsed.credential.generation !== 'number' ||
+      !('refresh' in parsed.credential) || parsed.credential.refresh !== refresh) throw new Error('Invalid challenge');
   const { issued_at, nonce, credential: { generation } } = parsed;
   const expires = issued_at + IDENTITY_TTL_MS;
   if (!gatewayTime || !Number.isSafeInteger(issued_at) || issued_at > gatewayTime.at ||
@@ -261,7 +262,7 @@ export async function browserLogin(module: WebAssembly.Module, channel: {
     if (human.length !== 32) throw new Error('Missing local person');
     const expected = JSON.stringify({
       action: 'authenticate', client,
-      credential: { client_purpose: 'interactive', epochs: [gatewayEpoch, 0, 0], generation, human, refresh: false, surface: 'browser' },
+      credential: { client_purpose: 'interactive', epochs: [gatewayEpoch, 0, 0], generation, human, refresh, surface: 'browser' },
       epoch: 0, expires_at: expires, gateway, issued_at, nonce,
     });
     check();
@@ -269,7 +270,7 @@ export async function browserLogin(module: WebAssembly.Module, channel: {
     return new TextEncoder().encode(expected);
   });
   check();
-  return proof;
+  return { proof, generation };
 }
 
 export async function prepareBrowserJoin(scan: string, channel: PersonChannel, module: WebAssembly.Module) {

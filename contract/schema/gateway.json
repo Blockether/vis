@@ -9201,6 +9201,87 @@
           "section": "Automations"
         }
       }
+    },
+    {
+      "audience": "host",
+      "path": "/v1/identity/login/begin",
+      "operations": {
+        "post": {
+          "request": "json",
+          "request_schema": "identity_login_begin",
+          "response": "json",
+          "response_schema": "identity_login_challenge",
+          "security": "public",
+          "protocol_exempt": true,
+          "tag": "mutation",
+          "summary": "Begin a device login",
+          "description": "Start a fresh login for an enrolled device without an authorization header. Sign the returned document and submit the proof and attempt to /v1/identity/login/finish. Each attempt can be submitted only once.",
+          "section": "Identity",
+          "statuses": {
+            "200": {
+              "description": "The login attempt and the challenge document to sign."
+            },
+            "403": {
+              "transport": "empty",
+              "description": "The portal refused the request."
+            }
+          }
+        }
+      }
+    },
+    {
+      "audience": "host",
+      "path": "/v1/identity/login/finish",
+      "operations": {
+        "post": {
+          "request": "json",
+          "request_schema": "identity_login_finish",
+          "response": "json",
+          "response_schema": "identity_login_result",
+          "security": "public",
+          "protocol_exempt": true,
+          "tag": "mutation",
+          "summary": "Finish a device login or renewal",
+          "description": "Submit the attempt and the enrolled device's proof without an authorization header. The portal consumes the attempt when it checks the proof. A successful renewal replaces the current ticket without extending the original absolute renewal deadline.",
+          "section": "Identity",
+          "statuses": {
+            "200": {
+              "description": "The new device login ticket."
+            },
+            "403": {
+              "transport": "empty",
+              "description": "The portal refused the request."
+            }
+          }
+        }
+      }
+    },
+    {
+      "audience": "host",
+      "path": "/v1/identity/login/renew",
+      "operations": {
+        "post": {
+          "request": "json",
+          "request_schema": "empty_object",
+          "response": "json",
+          "response_schema": "identity_login_challenge",
+          "security": "identity",
+          "protocol_exempt": true,
+          "tag": "mutation",
+          "summary": "Begin device login renewal",
+          "description": "Request a renewal challenge with the current Vis-Identity credential and the exact empty JSON object {}. Sign the returned document with the enrolled device key and submit the proof and attempt to /v1/identity/login/finish without an authorization header. Each attempt can be submitted only once. A successful proof replaces the current ticket without extending the original absolute renewal deadline.",
+          "section": "Identity",
+          "statuses": {
+            "200": {
+              "description": "The renewal attempt and the challenge document to sign."
+            },
+            "403": {
+              "transport": "empty",
+              "description": "The credential or request was refused."
+            }
+          }
+        }
+      }
     }
   ],
   "x-vis-route-sections": [
@@ -9339,6 +9420,10 @@
     {
       "name": "Web",
       "description": "Web app launch codes and the web app brand."
+    },
+    {
+      "name": "Identity",
+      "description": "Device login challenges and session renewal served by the identity portal."
     },
     {
       "name": "Docs",
@@ -20963,6 +21048,77 @@
         "upload_id",
         "size"
       ]
+    },
+    "identity_login_bytes": {
+      "description": "The bytes of a device identifier or a login attempt identifier.",
+      "type": "array",
+      "minItems": 32,
+      "maxItems": 32,
+      "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 255
+      }
+    },
+    "identity_login_begin": {
+      "description": "A fresh device login request.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "client": {
+          "$ref": "#/$defs/identity_login_bytes"
+        }
+      },
+      "required": ["client"]
+    },
+    "identity_login_challenge": {
+      "description": "The challenge response for a fresh login or a renewal.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "attempt": {
+          "$ref": "#/$defs/identity_login_bytes"
+        },
+        "document": {
+          "type": "string",
+          "description": "The document whose exact bytes the device signs to produce a login proof."
+        }
+      },
+      "required": ["attempt", "document"]
+    },
+    "identity_login_finish": {
+      "description": "The device proof for a fresh login or a renewal.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "attempt": {
+          "$ref": "#/$defs/identity_login_bytes"
+        },
+        "proof": {
+          "type": "string",
+          "writeOnly": true,
+          "description": "The enrolled device's proof for the exact challenge document."
+        }
+      },
+      "required": ["attempt", "proof"]
+    },
+    "identity_login_ticket": {
+      "type": "string",
+      "minLength": 128,
+      "maxLength": 128,
+      "pattern": "^[0-9a-f]{128}$",
+      "description": "The device's current login ticket as lowercase hexadecimal."
+    },
+    "identity_login_result": {
+      "description": "The ticket issued after a successful login or renewal.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ticket": {
+          "$ref": "#/$defs/identity_login_ticket"
+        }
+      },
+      "required": ["ticket"]
     },
     "empty_object": {
       "type": "object",
