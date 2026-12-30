@@ -265,16 +265,7 @@ fn with_access<T>(
     separate([(root, &gateway.dir), (owner, &human.dir), (home, &home_dir)])?;
     let slot = grant.slot(root, Custodian::Gateway)?;
     let cli = cli::Vault::default();
-    let input = |mode| {
-        let secret = access.input(&gateway, slot, mode, read)?;
-        if matches!(
-            access,
-            recovery::Access::Initialize(_) | recovery::Access::Cli
-        ) {
-            cli.prepare(secret.clone());
-        }
-        Ok(secret)
-    };
+    let input = |mode| access.input(&gateway, slot, mode, read, &cli);
     let pair = Pair {
         gateway: &gateway,
         human: &human,

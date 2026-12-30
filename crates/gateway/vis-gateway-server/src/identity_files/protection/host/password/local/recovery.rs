@@ -64,6 +64,7 @@ impl Access<'_> {
         slot: Slot,
         mode: Input,
         read: Reader<'_>,
+        cli: &super::cli::Vault,
     ) -> Result<Secret, StoreError> {
         let password = context(b"vis:local-password\0", slot);
         let recovery = context(b"vis:local-recovery\0", slot);
@@ -87,6 +88,7 @@ impl Access<'_> {
                 display(&text)?;
                 files.install_named(RECOVERY, &offline)?;
                 files.install_named(PASSWORD, &daily)?;
+                cli.prepare(secret.clone());
                 Ok(secret)
             }
             (Self::Recover { saved, .. }, Input::Unlock) => {
@@ -103,9 +105,13 @@ impl Access<'_> {
                     }
                     let provider =
                         Passphrase::unlock(Gateway, password, &mut read(mode)?, &record)?;
-                    return (&provider).open(&record);
+                    let secret = (&provider).open(&record)?;
+                    if matches!(self, Self::Cli) {
+                        cli.prepare(secret.clone());
+                    }
+                    return Ok(secret);
                 }
-                if matches!(self, Self::Cli) || files.load_named(RECOVERY)?.is_some() {
+                if files.load_named(RECOVERY)?.is_some() {
                     return Err(Conflict);
                 }
                 read(mode)

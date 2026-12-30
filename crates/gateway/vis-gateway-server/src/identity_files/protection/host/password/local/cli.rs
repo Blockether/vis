@@ -59,22 +59,35 @@ impl Vault {
         Ok(key)
     }
 
-    pub(super) fn status(
+    pub(super) fn unlock(
         &self,
         files: &LocalFiles,
         pair: Installation,
-        site: &mut Site<LocalOwner<'_>>,
-    ) -> Result<vis_cli::Output, StoreError> {
+        site: &Site<LocalOwner<'_>>,
+    ) -> Result<CliKey, StoreError> {
+        // Consume and wipe the input even when the record is missing or unreadable.
+        let mut secret = self.0.take().ok_or(Conflict)?;
         let saved = files.load_named(FILE)?.ok_or(Conflict)?;
-        let provider = Passphrase::unlock(
-            Gateway,
-            slot(pair)?.id,
-            &mut self.0.take().ok_or(Conflict)?,
-            &saved,
-        )?;
+        let provider = Passphrase::unlock(Gateway, slot(pair)?.id, &mut secret, &saved)?;
         let device = CliKey::load(pair, &(&provider).open(&saved)?)?;
-        let mut client = NativeClient::login(Channel(site), device.target, [0; 3], &device.keys)
-            .map_err(|_| Conflict)?;
+        site.require_device(device.target).map_err(|_| Conflict)?;
+        Ok(device)
+    }
+}
+
+/// The key belongs to one verified LOCAL lease, never to an HTTP request.
+pub(super) struct Runtime<'site, 'slot> {
+    pub(super) site: &'site mut Site<LocalOwner<'slot>>,
+    pub(super) device: Option<CliKey>,
+}
+
+impl Runtime<'_, '_> {
+    pub(super) fn status(&mut self) -> Result<vis_cli::Output, StoreError> {
+        let device = self.device.as_ref().ok_or(Conflict)?;
+        // Reauthenticate every call. No bearer survives a command.
+        let mut client =
+            NativeClient::login(Channel(self.site), device.target, [0; 3], &device.keys)
+                .map_err(|_| Conflict)?;
         let result = std::thread::scope(|scope| {
             let (agent, mut endpoint) = client.agent().map_err(|_| Conflict)?;
             let task = std::thread::Builder::new()

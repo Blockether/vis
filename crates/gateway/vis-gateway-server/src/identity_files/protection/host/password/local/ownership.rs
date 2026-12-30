@@ -283,16 +283,39 @@ impl LocalPassphrase<'_> {
         })
     }
 
-    /// One authenticated status call. No caller code runs under the agent lease.
-    /// Existing installations without a CLI key must not gain one on unlock.
-    pub fn cli_status(&self, database: &Path) -> Result<vis_cli::Output, StoreError> {
+    /// Only the trusted host owns the lease. Never pass the agent to HTTP handlers.
+    pub(super) fn with_runtime<T>(
+        &self,
+        database: &Path,
+        run: impl FnOnce(&mut super::cli::Runtime<'_, '_>) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
         self.local_store(database, None, Access::Cli, |store| {
             store
                 .startup
                 .with_local_site(self.root, &store, |site, pair| {
-                    store.cli.status(store.startup.gateway.files, pair, site)
+                    // The optional CLI device is not authority to unlock or repair the site.
+                    let device = store
+                        .cli
+                        .unlock(store.startup.gateway.files, pair, site)
+                        .ok();
+                    run(&mut super::cli::Runtime { site, device })
                 })
         })
+    }
+
+    pub(crate) fn start_local(
+        &self,
+        database: &Path,
+        options: &crate::Options,
+    ) -> Result<Result<(), &'static str>, StoreError> {
+        self.with_runtime(database, |runtime| {
+            Ok(crate::server::identity::local::LocalHttp::new(runtime.site).start(options, false))
+        })
+    }
+
+    /// One authenticated status call without publishing an IPC endpoint.
+    pub fn cli_status(&self, database: &Path) -> Result<vis_cli::Output, StoreError> {
+        self.with_runtime(database, |runtime| runtime.status())
     }
 
     fn local_store<'b, T>(

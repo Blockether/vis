@@ -9,6 +9,47 @@ use vis_crypto::jws::Invalid;
 use super::super::cli::Channel;
 
 #[test]
+fn one_unlock_serves_multiple_commands_but_not_a_revoked_device() {
+    let host = Host::new();
+    host.initialize();
+    let prompts = std::cell::Cell::new(0);
+    let read = |input| {
+        assert!(matches!(input, Input::Unlock));
+        prompts.set(prompts.get() + 1);
+        Ok(Zeroizing::new(PASSWORD.to_vec()))
+    };
+    let launcher = LocalPassphrase::new(&host.root, &host.home).reading(&read);
+    launcher
+        .with_runtime(&host.database, |runtime| {
+            let target = runtime.device.as_ref().unwrap().target;
+            let first = runtime.status()?;
+            assert_eq!(first.code, 0);
+            assert_eq!(runtime.status()?, first);
+            assert_eq!(prompts.get(), 1);
+            runtime
+                .site
+                .state()
+                .unwrap()
+                .authority
+                .revoke(target)
+                .unwrap();
+            assert!(runtime.status().is_err());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(prompts.get(), 1);
+    launcher
+        .with_runtime(&host.database, |runtime| {
+            assert!(runtime.device.is_none());
+            assert!(runtime.site.claimed());
+            assert!(runtime.status().is_err());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(prompts.get(), 2);
+}
+
+#[test]
 fn fresh_cli_is_independent_and_never_reenrolled_on_reopen() {
     let host = Host::new();
     let active = host.initialize().installation;

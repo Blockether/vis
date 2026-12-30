@@ -127,14 +127,16 @@ fn execute(
             Ok(Output::stdout("LOCAL owner device paired.\n"))
         }
         Action::Start | Action::Pair => {
-            launcher
-                .with_site(db, |site| {
-                    Ok(crate::server::identity::local::LocalHttp::new(site)
-                        .start(&options, action == Action::Pair))
+            let result = if action == Action::Start {
+                launcher.start_local(db, &options)
+            } else {
+                launcher.with_site(db, |site| {
+                    Ok(crate::server::identity::local::LocalHttp::new(site).start(&options, true))
                 })
-                .map_err(
-                    |_| "LOCAL unlock failed. Check the installation, database and device records.",
-                )??;
+            };
+            result.map_err(
+                |_| "LOCAL unlock failed. Check the installation, database and device records.",
+            )??;
             Ok(Output::stdout(""))
         }
     }

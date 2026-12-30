@@ -217,6 +217,15 @@ impl<I: Installation> Site<I> {
         self.state.as_mut().ok_or(Invalid)
     }
 
+    pub(crate) fn require_device(&self, target: Target) -> Result<(), Invalid> {
+        let current = self
+            .state
+            .as_ref()
+            .ok_or(Invalid)?
+            .target(target.client.as_bytes())?;
+        (current == target).then_some(()).ok_or(Invalid)
+    }
+
     pub(crate) fn gateway(&self) -> IdentityId {
         self.gateway
     }
