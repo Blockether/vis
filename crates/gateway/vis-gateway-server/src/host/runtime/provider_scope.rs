@@ -10,9 +10,12 @@ use std::sync::{
 };
 use tokio::sync::watch;
 use vis_codec::lock::Lock;
-use vis_contract::worker::CallContext;
+use vis_contract::{
+    extension::{Provider, ProviderSlot},
+    worker::CallContext,
+};
 use vis_gateway_core::extensions::{
-    AuthPrint, ProviderBindings, ProviderCallback, ProviderDeclaration,
+    AuthPrint, ProviderBindings, ProviderCallback, provider_handler,
 };
 
 /// The provider that `enrich_models_fn` completes.
@@ -270,11 +273,10 @@ impl Lease {
     }
 
     fn managed(&self, id: &str) -> bool {
-        let declared = self.provider(id).map(ProviderDeclaration::read);
-        declared.is_some_and(|provider| {
+        self.provider(id).is_some_and(|provider| {
             provider.is_managed == Some(true)
-                && provider.has("auth_fn")
-                && provider.has("get_token_fn")
+                && provider_handler(provider, ProviderSlot::AuthFn).is_some()
+                && provider_handler(provider, ProviderSlot::GetTokenFn).is_some()
         })
     }
 
@@ -290,7 +292,9 @@ impl Lease {
 
     async fn authorize_worker(&self, id: &str, print: Option<AuthPrint>) -> AuthResult {
         if !self.managed(id) {
-            return self.invoke_callback(id, "auth_fn", Vec::new(), print).await;
+            return self
+                .invoke_callback(id, ProviderSlot::AuthFn, Vec::new(), print)
+                .await;
         }
         let (flight, is_new) = self.flight(id);
         flight.follow(print.as_ref());
@@ -305,12 +309,14 @@ impl Lease {
         }
         // A failed lookup is not evidence that a new sign-in is necessary.
         let known = async || {
-            let token = self.invoke(id, "get_token_fn", Vec::new()).await?;
+            let token = self
+                .invoke(id, ProviderSlot::GetTokenFn, Vec::new())
+                .await?;
             Ok(crate::host::providers::project::credential(&token).is_some())
         };
         let result = async {
             if !known().await? {
-                self.invoke_callback(id, "auth_fn", Vec::new(), Some(flight.printer()))
+                self.invoke_callback(id, ProviderSlot::AuthFn, Vec::new(), Some(flight.printer()))
                     .await?;
                 return known().await.map(Value::Bool);
             }
@@ -330,7 +336,7 @@ impl Lease {
     pub(in crate::host) async fn invoke(
         &self,
         id: &str,
-        slot: &str,
+        slot: ProviderSlot,
         args: Vec<Value>,
     ) -> Result<Value, ApiError> {
         self.invoke_callback(id, slot, args, None).await
@@ -339,7 +345,7 @@ impl Lease {
     async fn invoke_callback(
         &self,
         id: &str,
-        slot: &str,
+        slot: ProviderSlot,
         args: Vec<Value>,
         print: Option<AuthPrint>,
     ) -> Result<Value, ApiError> {
@@ -348,7 +354,7 @@ impl Lease {
         }
         let context = CallContext::of_session(&self.session);
         let args = Object::from_iter([("args".into(), Value::Array(args))]);
-        let limit = if slot == "auth_fn" {
+        let limit = if slot == ProviderSlot::AuthFn {
             120_000
         } else {
             CALLBACK_MS
@@ -384,11 +390,11 @@ impl ProviderBindings for Lease {
     fn cached(&self, id: &str, callback: ProviderCallback) -> Option<Value> {
         self.probe
             .lock()
-            .get(&(id.into(), callback.slot()))
+            .get(&(id.into(), callback.slot().wire()))
             .cloned()
     }
 
-    fn provider(&self, id: &str) -> Option<&Value> {
+    fn provider(&self, id: &str) -> Option<&Provider> {
         self.live().then(|| self.worker.provider(id)).flatten()
     }
 
@@ -421,9 +427,9 @@ impl ProviderBindings for Lease {
                 return Ok(Value::Null);
             }
             let args = if callback == ProviderCallback::EnrichModels {
-                let declared = self.provider(id).map(ProviderDeclaration::read);
-                let declared = declared.unwrap_or_default();
-                let names = declared.preset.default_models.iter();
+                let preset = self.provider(id).and_then(|row| row.preset.as_ref());
+                let names = preset.and_then(|preset| preset.default_models.as_ref());
+                let names = names.into_iter().flatten();
                 let models = names.map(|name| NamedModel { name }).collect();
                 let row = EnrichRow { id, models };
                 vec![json!(row), Value::Object(Object::new())]
@@ -439,7 +445,7 @@ impl ProviderBindings for Lease {
             ) {
                 self.probe
                     .lock()
-                    .insert((id.into(), callback.slot()), result.clone());
+                    .insert((id.into(), callback.slot().wire()), result.clone());
             }
             if matches!(callback, ProviderCallback::Auth | ProviderCallback::Logout) {
                 self.probe.lock().retain(|(owner, _), _| owner != id);

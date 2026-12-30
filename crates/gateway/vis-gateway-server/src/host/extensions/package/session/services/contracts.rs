@@ -185,7 +185,7 @@ pub(in crate::host::extensions::package) fn broken_part(declaration: &Value) -> 
     let row = parts.next().filter(|_| is_list);
     Some(match row.and_then(|row| row.parse::<usize>().ok()) {
         Some(index) => format!("Entry {} of {field:?}", index.saturating_add(1)),
-        None => format!("The field {field:?}"),
+        None => format!("The field {:?}", path.replace('/', ".")),
     })
 }
 

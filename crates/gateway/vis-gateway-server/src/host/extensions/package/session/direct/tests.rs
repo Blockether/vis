@@ -180,7 +180,9 @@ fn snapshot(probe: &Path) -> Snapshot {
     fs::create_dir(&root).unwrap();
     let entry = root.join("worker");
     fs::copy(probe, &entry).unwrap();
-    let declaration = json!({"name":"probe","version":"1.0.0","implementations":{"native":{"entry":"worker","protocol":{"min":1,"max":1}}},"tools":[{"id":"echo"}]});
+    let declaration = manifest::filled(
+        json!({"name":"probe","version":"1.0.0","implementations":{"native":{"entry":"worker","protocol":{"min":1,"max":1}}},"tools":[{"id":"echo"}]}),
+    );
     let installed = root.join("vis-extension.json");
     fs::write(&installed, declaration.to_string()).unwrap();
     Snapshot {

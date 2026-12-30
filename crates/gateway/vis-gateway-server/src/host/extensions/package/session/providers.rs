@@ -1,78 +1,83 @@
 //! Keep provider exports from the same reviewed snapshot as their worker.
 
 use super::*;
-use vis_gateway_core::{ApiError, extensions::AuthPrint};
-
-const SLOTS: [&str; 10] = [
-    "get_token_fn",
-    "detect_fn",
-    "status_fn",
-    "logout_fn",
-    "limits_fn",
-    "refresh_token_fn",
-    "auth_fn",
-    "auth_prompt_fn",
-    "enrich_models_fn",
-    "on_selected_fn",
-];
+use vis_contract::extension::{self, ProviderCallbacks, ProviderSlot};
+use vis_gateway_core::{
+    ApiError,
+    extensions::{AuthPrint, provider_handler},
+};
 
 pub(super) struct Provider {
     worker: usize,
     /// The declared row, with only the callbacks that the worker bound.
-    declaration: Value,
-    slots: BTreeMap<String, String>,
+    declaration: extension::Provider,
 }
 
-/// A declared row, whose callbacks replace the ones that its author wrote.
-#[derive(Serialize)]
-struct Narrowed<'a> {
-    #[serde(flatten)]
-    declared: &'a Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    callbacks: Option<&'a BTreeMap<String, String>>,
-}
-
-/// Each provider with an ID and a label, and its known callbacks: the slot and its handler.
+/// Each provider, and the slots for which it names a function.
 pub(super) fn declared(
-    decl: &Manifest,
-) -> impl Iterator<
-    Item = (
-        &Whole<manifest::Provider>,
-        impl Iterator<Item = (&String, &String)>,
-    ),
-> {
-    let named = |row: &&Whole<manifest::Provider>| {
-        !row.id.trim().is_empty() && !row.label.trim().is_empty()
-    };
-    decl.providers.iter().filter(named).map(|row| {
-        let slots = row.callbacks.iter().flatten();
+    decl: &Declaration,
+) -> impl Iterator<Item = (&extension::Provider, impl Iterator<Item = ProviderSlot>)> {
+    let named =
+        |row: &&extension::Provider| !row.id.trim().is_empty() && !row.label.trim().is_empty();
+    decl.providers.iter().flatten().filter(named).map(|row| {
+        let slots = ProviderSlot::ALL.iter().copied();
         (
             row,
-            slots.filter(|(slot, _)| SLOTS.contains(&slot.as_str())),
+            slots.filter(|slot| provider_handler(row, *slot).is_some()),
         )
     })
 }
 
-pub(super) fn target(id: &str, slot: &str) -> String {
-    format!("providers/{id}/{slot}")
+/// Drop each function that the worker did not bind.
+fn keep_bound(callbacks: &mut ProviderCallbacks, is_bound: impl Fn(ProviderSlot) -> bool) {
+    let ProviderCallbacks {
+        get_token_fn,
+        detect_fn,
+        status_fn,
+        logout_fn,
+        limits_fn,
+        refresh_token_fn,
+        auth_fn,
+        auth_prompt_fn,
+        enrich_models_fn,
+        on_selected_fn,
+    } = callbacks;
+    let handlers = [
+        (ProviderSlot::GetTokenFn, get_token_fn),
+        (ProviderSlot::DetectFn, detect_fn),
+        (ProviderSlot::StatusFn, status_fn),
+        (ProviderSlot::LogoutFn, logout_fn),
+        (ProviderSlot::LimitsFn, limits_fn),
+        (ProviderSlot::RefreshTokenFn, refresh_token_fn),
+        (ProviderSlot::AuthFn, auth_fn),
+        (ProviderSlot::AuthPromptFn, auth_prompt_fn),
+        (ProviderSlot::EnrichModelsFn, enrich_models_fn),
+        (ProviderSlot::OnSelectedFn, on_selected_fn),
+    ];
+    for (slot, handler) in handlers {
+        if !is_bound(slot) {
+            *handler = None;
+        }
+    }
+}
+
+pub(super) fn target(id: &str, slot: ProviderSlot) -> String {
+    format!("providers/{id}/{}", slot.wire())
 }
 
 impl Extensions {
-    pub(super) fn add_providers(&mut self, worker: usize, bound: &Bound, decl: &Manifest) {
-        for (row, slots) in declared(decl) {
+    pub(super) fn add_providers(&mut self, worker: usize, bound: &Bound, decl: &Declaration) {
+        for (row, _) in declared(decl) {
             self.providers.entry(row.id.clone()).or_insert_with(|| {
-                let slots: BTreeMap<_, _> = slots
-                    .filter(|(slot, _)| bound.bound.contains(&target(&row.id, slot)))
-                    .map(|(slot, handler)| (slot.clone(), handler.clone()))
-                    .collect();
-                let declaration = json!(Narrowed {
-                    declared: &row.json,
-                    callbacks: row.callbacks.is_some().then_some(&slots),
-                });
+                let mut declaration = row.clone();
+                if let Some(callbacks) = &mut declaration.callbacks {
+                    keep_bound(callbacks, |slot| {
+                        bound.bound.contains(&target(&row.id, slot))
+                    });
+                }
                 Provider {
                     worker,
                     declaration,
-                    slots,
                 }
             });
         }
@@ -138,14 +143,14 @@ impl Extensions {
         }
     }
 
-    pub(in crate::host) fn provider(&self, id: &str) -> Option<&Value> {
+    pub(in crate::host) fn provider(&self, id: &str) -> Option<&extension::Provider> {
         self.providers.get(id).map(|p| &p.declaration)
     }
 
     pub(in crate::host) async fn provider_call(
         &self,
         id: &str,
-        slot: &str,
+        slot: ProviderSlot,
         arguments: Object,
         context: CallContext,
         print: Option<AuthPrint>,
@@ -158,13 +163,13 @@ impl Extensions {
             )
         };
         let provider = self.providers.get(id).ok_or_else(unavailable)?;
-        if !provider.slots.contains_key(slot) {
+        if provider_handler(&provider.declaration, slot).is_none() {
             return Err(unavailable());
         }
         let call = CallId(crate::server::NativeRandom.uuid().ok_or_else(unavailable)?);
         let worker = self.workers.get(provider.worker).ok_or_else(unavailable)?;
         let _scope = print
-            .filter(|_| slot == "auth_fn")
+            .filter(|_| slot == ProviderSlot::AuthFn)
             .map(|print| worker.provider.begin_call(&call, id.into(), Some(print)));
         worker
             .peer
@@ -217,7 +222,7 @@ mod tests {
                 bound: Vec::new(),
                 grants: None,
             },
-            &Manifest::default(),
+            &manifest::declared(json!({})),
         );
         Arc::new(installed)
     }
@@ -293,7 +298,7 @@ mod tests {
                     bound: Vec::new(),
                     grants: None,
                 },
-                &Manifest::default(),
+                &manifest::declared(json!({})),
             );
         }
         assert_eq!(installed.live_workers(), 4);
@@ -304,11 +309,10 @@ mod tests {
 
     #[tokio::test]
     async fn dispatches_only_bound_callbacks_to_the_reviewed_worker() {
-        let decl = Declaration::read(json!({"providers":[{"id":"fixture","label":"Fixture",
-            "callbacks":{"get_token_fn":"token","status_fn":"status"}}]}))
-        .unwrap();
+        let decl = manifest::declared(json!({"providers":[{"id":"fixture","label":"Fixture",
+            "callbacks":{"get_token_fn":"token","status_fn":"status"}}]}));
         let bound = Bound {
-            bound: vec![target("fixture", "status_fn")],
+            bound: vec![target("fixture", ProviderSlot::StatusFn)],
             grants: None,
         };
         check_bind(&decl, &bound).unwrap();
@@ -323,14 +327,14 @@ mod tests {
             );
         }
         assert_eq!(
-            installed.provider("fixture").unwrap()["callbacks"],
+            json!(installed.provider("fixture").unwrap().callbacks),
             json!({"status_fn":"status"})
         );
         assert!(
             installed
                 .provider_call(
                     "fixture",
-                    "get_token_fn",
+                    ProviderSlot::GetTokenFn,
                     Object::new(),
                     CallContext::default(),
                     None
@@ -342,7 +346,7 @@ mod tests {
             installed
                 .provider_call(
                     "other",
-                    "status_fn",
+                    ProviderSlot::StatusFn,
                     Object::new(),
                     CallContext::default(),
                     None
@@ -353,7 +357,7 @@ mod tests {
         let response = installed
             .provider_call(
                 "fixture",
-                "status_fn",
+                ProviderSlot::StatusFn,
                 Object::new(),
                 CallContext::of_session("s1"),
                 None,

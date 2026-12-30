@@ -9,3 +9,23 @@ crate::vocab::vocabulary! {
         Disabled => "disabled",
     }
 }
+
+/// `config.json` `/$defs/networkTimeout`.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct NetworkTimeout {
+    /// Bounds: `minimum` 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<f64>,
+    /// Bounds: `minimum` 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ttft_timeout_ms: Option<f64>,
+    /// Bounds: `minimum` 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_byte_timeout_ms: Option<f64>,
+    /// Bounds: `minimum` 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_timeout_ms: Option<f64>,
+    /// Bounds: `minimum` 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub semantic_timeout_ms: Option<f64>,
+}

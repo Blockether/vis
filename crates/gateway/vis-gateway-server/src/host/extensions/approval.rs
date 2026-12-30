@@ -381,7 +381,7 @@ pub(super) fn resolve_program(name: &str, path: &std::ffi::OsStr) -> io::Result<
 mod programs;
 mod row;
 #[cfg(unix)]
-pub(super) use programs::{HomeMode, allowed_host_env};
+pub(super) use programs::allowed_host_env;
 pub(super) use programs::{
     Program, Programs, review_executables, verify_executables, worker_programs,
 };

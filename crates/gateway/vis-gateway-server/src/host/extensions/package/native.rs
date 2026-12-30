@@ -1,18 +1,21 @@
 //! Publish and read native packages without involving a language runtime.
 use super::center;
 use super::*;
-pub use manifest::ProtocolRange;
-use session::grants::Grant;
-use vis_contract::{env::Var, package::Target, worker::PROTOCOL_VERSION};
+use vis_contract::{
+    env::Var,
+    extension::{Grant, NativeImplementation, ProtocolRange},
+    package::Target,
+    worker::PROTOCOL_VERSION,
+};
 use vis_gateway_core::ports::Random;
 
 pub(super) const KIND: &str = "native";
 const DECLARATION: &str = "vis-extension.json";
 
-impl ProtocolRange {
-    pub fn supported(self) -> bool {
-        self.min > 0 && (self.min..=self.max).contains(&PROTOCOL_VERSION)
-    }
+/// Whether this gateway speaks a worker protocol of the range.
+#[must_use]
+pub fn is_supported(protocol: &ProtocolRange) -> bool {
+    protocol.min > 0 && (protocol.min..=protocol.max).contains(&PROTOCOL_VERSION.into())
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -71,16 +74,16 @@ fn artifact(root: &Path) -> io::Result<(Declaration, String, ProtocolRange)> {
             "Use a valid publication declaration in vis-extension.json.",
         ));
     }
-    let native = |row: &Implementation| match row {
-        Implementation::Native { entry, protocol } => Some((entry.clone(), *protocol)),
-        Implementation::Entry(_) => None,
-    };
-    let Some((worker, protocol)) = declaration.implementations.values().find_map(native) else {
+    let Some(NativeImplementation {
+        entry: worker,
+        protocol,
+    }) = declaration.implementations.native.clone()
+    else {
         return Err(bad(
             "Declare implementations.native with an entry and protocol range.",
         ));
     };
-    if !protocol.supported() {
+    if !is_supported(&protocol) {
         return Err(bad(
             "The native extension worker protocol is outside the package range.",
         ));
@@ -188,14 +191,14 @@ pub fn release_identity(name: &str, version: &str) -> bool {
 pub fn inspect(
     root: &Path,
     archive: ArchiveReview,
-    release: Option<(&str, &str, ProtocolRange)>,
+    release: Option<(&str, &str, &ProtocolRange)>,
 ) -> io::Result<Review> {
     let root = root.canonical()?;
     let (declaration, _, protocol) = artifact(&root)?;
     let name = &declaration.name;
     let version = declaration.version.as_deref().unwrap_or_default();
     if !release_identity(name, version)
-        || release.is_some_and(|released| released != (name, version, protocol))
+        || release.is_some_and(|released| released != (name, version, &protocol))
     {
         return Err(bad(
             "The native declaration name, version and protocol must match the release.",

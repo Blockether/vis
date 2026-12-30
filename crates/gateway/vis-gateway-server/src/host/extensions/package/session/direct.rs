@@ -211,10 +211,8 @@ async fn execute(
     let entry = snapshot.native_entry.as_ref().ok_or_else(denied)?;
     let bytes = fs::read(snapshot.root.join("vis-extension.json")).map_err(|_| denied())?;
     let declaration = &snapshot.declaration;
-    let is_native = matches!(
-        declaration.implementations.get("native"),
-        Some(Implementation::Native { entry, .. }) if *entry == snapshot.implementation
-    );
+    let native = declaration.implementations.native.as_ref();
+    let is_native = native.is_some_and(|native| native.entry == snapshot.implementation);
     if !is_native
         // This path has no review, so it also refuses a permission that it does not know.
         || declaration

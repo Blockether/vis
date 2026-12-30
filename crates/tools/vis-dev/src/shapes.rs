@@ -67,6 +67,8 @@ fn render(documents: &Documents, shapes: &[Shape]) -> Result<Vec<(String, String
             .iter()
             .flat_map(|file| documents.definitions(file)),
     );
+    let shapes = list::STRICT_SHAPES.iter();
+    strict.extend(shapes.map(|(file, pointer)| model::At::new(file, pointer)));
     let mut files = rust::print(&items, strict, &documents.patch_targets());
     events::add(documents, &items, &mut files)?;
     Ok(files)

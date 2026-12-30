@@ -152,7 +152,7 @@ fn staged(source: scan::Source, session_root: Option<&Path>) -> io::Result<Snaps
         scratch,
         root,
         installed: source.directory.join(&source.entry),
-        declaration: Declaration::default(),
+        declaration: Declaration::unread(),
         implementation: source.entry,
         native_entry: None,
         built_in: None,
@@ -262,14 +262,14 @@ fn validate(runtime: &str, entry: &str, declaration: Value) -> io::Result<Declar
         ));
     }
     let declaration = Declaration::read(declaration)?;
-    let own = Implementation::Entry(entry.to_owned());
     let selected = &declaration.implementations;
     if declaration
         .runtime
         .as_ref()
         .is_some_and(|value| value != runtime)
-        || selected.len() != 1
-        || selected.get(runtime) != Some(&own)
+        || selected.native.is_some()
+        || selected.others.len() != 1
+        || selected.others.get(runtime).is_none_or(|own| own != entry)
     {
         return Err(bad(
             "A discovered declaration must select its own source file.",

@@ -178,7 +178,7 @@ impl Catalog {
             }
             tell(&mut result.sections, owner.snapshot.name(), &left_out);
             for spec in tail(&result.specs, count) {
-                if has_handler(&owner.snapshot.declaration, &spec.id, "on_change") {
+                if has_handler(&owner.snapshot.declaration, &spec.id, SettingSlot::OnChange) {
                     result.change_hooks.insert(spec.id.clone());
                 }
             }
@@ -200,7 +200,7 @@ impl Catalog {
                     .filter(|spec| spec.is_external)
                 {
                     let args = fields_of(ReadArguments { root });
-                    if let Ok(value) = request(&worker, &bound, spec, "read", args).await
+                    if let Ok(value) = request(&worker, &bound, spec, SettingSlot::Read, args).await
                         && !value.is_null()
                         && let Some(value) = spec.coerce(&value).map(std::borrow::Cow::into_owned)
                     {
@@ -218,7 +218,7 @@ impl Catalog {
         host: &HostContext,
         target: SettingTarget<'_>,
         spec: &SettingSpec,
-        slot: &str,
+        slot: SettingSlot,
         args: Object,
     ) -> Result<(), ApiError> {
         let index = self
@@ -230,7 +230,7 @@ impl Catalog {
             return Err(unavailable());
         }
         if !has_handler(&owner.snapshot.declaration, &spec.id, slot) {
-            return if slot == "on_change" {
+            return if slot == SettingSlot::OnChange {
                 Ok(())
             } else {
                 Err(unavailable())
@@ -316,7 +316,7 @@ fn skill_source_uses_the_installation_not_the_skill_name() {
     );
 }
 
-fn has_handler(declaration: &Manifest, id: &str, slot: &str) -> bool {
+fn has_handler(declaration: &Declaration, id: &str, slot: SettingSlot) -> bool {
     let mut rows = declaration.settings.iter();
     rows.any(|row| row.id == id && row.handler(slot).is_some())
 }
@@ -408,10 +408,10 @@ async fn request(
     worker: &Worker,
     bound: &Bound,
     spec: &SettingSpec,
-    slot: &str,
+    slot: SettingSlot,
     arguments: Object,
 ) -> Result<Value, ApiError> {
-    let target = format!("settings/{}/{slot}", spec.id);
+    let target = format!("settings/{}/{}", spec.id, slot.wire());
     if !bound.bound.contains(&target) {
         return Err(unavailable());
     }

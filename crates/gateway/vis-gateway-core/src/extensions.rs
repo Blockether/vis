@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::sync::Arc;
 use vis_contract::{
     event::{ExtensionsReloaded, Payload},
+    extension::{Provider, ProviderSlot},
     extensions::{KeybindingResult, KeybindingRow, KeybindingRun, ReloadedScope, SlashChannel},
     sessions::SlashCommand,
 };
@@ -13,7 +14,7 @@ pub mod capabilities;
 pub mod client;
 pub mod packages;
 mod provider;
-pub use provider::{DeclaredPreset, ProviderDeclaration};
+pub use provider::provider_handler;
 
 #[derive(Debug)]
 pub enum ReloadTarget {
@@ -94,14 +95,14 @@ pub enum ProviderCallback {
 }
 
 impl ProviderCallback {
-    pub const fn slot(self) -> &'static str {
+    pub const fn slot(self) -> ProviderSlot {
         match self {
-            Self::Status => "status_fn",
-            Self::Limits => "limits_fn",
-            Self::EnrichModels => "enrich_models_fn",
-            Self::Auth => "auth_fn",
-            Self::AuthPrompt => "auth_prompt_fn",
-            Self::Logout => "logout_fn",
+            Self::Status => ProviderSlot::StatusFn,
+            Self::Limits => ProviderSlot::LimitsFn,
+            Self::EnrichModels => ProviderSlot::EnrichModelsFn,
+            Self::Auth => ProviderSlot::AuthFn,
+            Self::AuthPrompt => ProviderSlot::AuthPromptFn,
+            Self::Logout => ProviderSlot::LogoutFn,
         }
     }
 }
@@ -118,7 +119,7 @@ pub trait ProviderBindings: Send + Sync {
     fn cached(&self, _id: &str, _callback: ProviderCallback) -> Option<Value> {
         None
     }
-    fn provider(&self, id: &str) -> Option<&Value>;
+    fn provider(&self, id: &str) -> Option<&Provider>;
 
     fn call<'a>(&'a self, id: &'a str, callback: ProviderCallback) -> ApiFuture<'a, Value>;
 

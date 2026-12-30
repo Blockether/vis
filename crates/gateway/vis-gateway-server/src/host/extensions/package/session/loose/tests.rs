@@ -341,13 +341,13 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     let ((rows, failures), count) = scan().await;
     assert!(failures.is_empty(), "{failures:?}");
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].declaration.description.as_deref(), Some("explicit"));
+    assert_eq!(rows[0].declaration.description, "explicit");
     assert_eq!(rows[0].source_dir.as_ref(), Some(&explicit));
     assert!(rows[0].project);
     assert_eq!(count, 3);
     let ((rows, failures), count) = scan().await;
     assert_eq!(failures.len(), 0);
-    assert_eq!(rows[0].declaration.description.as_deref(), Some("explicit"));
+    assert_eq!(rows[0].declaration.description, "explicit");
     assert_eq!(count, 3);
     clear();
     assert_eq!(cached().1, 0);

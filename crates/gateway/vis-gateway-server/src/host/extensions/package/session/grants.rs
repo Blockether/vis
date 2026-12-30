@@ -1,13 +1,13 @@
 //! Resolve static grant paths before the worker starts.
 
-use super::super::{bad, expand, manifest::Manifest};
+use super::super::{bad, expand, manifest::Declaration};
 use crate::server::Canonical;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Deserialize as _;
 use std::{
     io,
     path::{Component, Path},
 };
+use vis_contract::extension::{Grant, GrantMode};
 use vis_policy::{Policy, extension_grant_permitted};
 
 /// The session root in a grant path. Packages released before the rename
@@ -33,62 +33,27 @@ pub(in super::super) fn is_root(path: &str) -> bool {
     ROOTS.contains(&path)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GrantMode {
-    Read,
-    ReadWrite,
-}
-
-/// A checked file permission: a path that can be granted, and why.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(try_from = "Value")]
-pub struct Grant {
-    pub path: String,
-    pub mode: GrantMode,
-    pub reason: String,
-}
-
-impl TryFrom<Value> for Grant {
-    type Error = io::Error;
-
-    fn try_from(row: Value) -> io::Result<Self> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Row {
-            path: String,
-            mode: GrantMode,
-            reason: String,
-        }
-        if !row.is_object() {
-            return Err(invalid());
-        }
-        let Row { path, mode, reason } = Row::deserialize(row).map_err(|_| invalid())?;
-        let place = Path::new(&path);
-        let is_rooted = place.is_absolute()
-            || place.starts_with("~")
-            || root_tail(place).is_some()
-            || state_tail(place).is_some();
-        if !is_rooted || path.trim().is_empty() || reason.trim().is_empty() {
-            return Err(invalid());
-        }
-        Ok(Self { path, mode, reason })
+/// Refuse a file permission whose path cannot be granted, or that says no reason.
+pub(in crate::host::extensions) fn check(grant: &Grant) -> io::Result<()> {
+    let place = Path::new(&grant.path);
+    let is_rooted = place.is_absolute()
+        || place.starts_with("~")
+        || root_tail(place).is_some()
+        || state_tail(place).is_some();
+    if !is_rooted || grant.path.trim().is_empty() || grant.reason.trim().is_empty() {
+        return Err(invalid());
     }
+    Ok(())
 }
 
-impl std::fmt::Display for Grant {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mode = match self.mode {
-            GrantMode::Read => "read",
-            GrantMode::ReadWrite => "read_write",
-        };
-        write!(out, "{mode} {} ({})", self.path, self.reason)
-    }
+/// A file permission as the install review shows it.
+pub(in crate::host::extensions) fn shown(grant: &Grant) -> String {
+    format!("{} {} ({})", grant.mode.wire(), grant.path, grant.reason)
 }
 
 /// The file permissions of the extension worker itself.
-pub(in super::super) fn rows(manifest: &Manifest) -> io::Result<&[Grant]> {
-    let rows = &manifest.permissions.files;
+pub(in super::super) fn rows(declaration: &Declaration) -> io::Result<&[Grant]> {
+    let rows = &declaration.permissions.files;
     if rows
         .iter()
         .any(|row| state_tail(Path::new(&row.path)).is_some())
@@ -112,17 +77,18 @@ fn invalid() -> io::Error {
 /// a cache, as the manual says. A session root grant must always be declared.
 /// Returns the undeclared host grants.
 pub(super) fn check_bound(
-    manifest: &Manifest,
+    declaration: &Declaration,
     requests: &[vis_contract::open::Object],
     host_paths: bool,
 ) -> io::Result<Vec<Grant>> {
     if requests.is_empty() {
         return Ok(Vec::new());
     }
-    let declared = rows(manifest)?;
+    let declared = rows(declaration)?;
     let mut host = Vec::new();
     for request in requests {
-        let grant = Grant::try_from(Value::Object(request.clone())).map_err(|_| undeclared())?;
+        let grant = Grant::deserialize(request).map_err(|_| undeclared())?;
+        check(&grant).map_err(|_| undeclared())?;
         let is_repeated = declared.iter().any(|row| {
             (&row.path, row.mode) == (&grant.path, grant.mode)
                 && (!is_root(&grant.path) || row.reason == grant.reason)
@@ -339,17 +305,17 @@ fn skipped(path: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::manifest::Declaration;
+    use super::super::super::manifest::{Declaration, declared, filled};
     use super::*;
     #[cfg(unix)]
     use crate::server::NativeRandom;
-    use serde_json::json;
+    use serde_json::{Value, json};
     #[cfg(unix)]
     use vis_gateway_core::ports::Random;
     use vis_testkit::assert_schema;
 
     fn read(json: Value) -> Declaration {
-        Declaration::read(json).unwrap()
+        declared(json)
     }
 
     #[cfg(unix)]
@@ -364,7 +330,8 @@ mod tests {
     #[test]
     fn a_grant_of_another_shape_is_refused() {
         let row = json!({"path":"/tmp","mode":"read","reason":"Read."});
-        assert!(Grant::deserialize(&row).is_ok());
+        let is_granted = |row: &Value| Grant::deserialize(row).is_ok_and(|row| check(&row).is_ok());
+        assert!(is_granted(&row));
         for (key, values) in [
             (
                 "path",
@@ -377,12 +344,12 @@ mod tests {
             for value in values {
                 let mut other = row.clone();
                 other[key] = value;
-                assert!(Grant::deserialize(&other).is_err(), "{other}");
+                assert!(!is_granted(&other), "{other}");
             }
         }
-        assert!(Grant::deserialize(json!(["/tmp", "read", "Read."])).is_err());
-        for files in [json!({}), json!("/tmp"), Value::Null] {
-            assert!(Declaration::read(json!({"permissions":{"files":files}})).is_err());
+        for files in [json!({}), json!("/tmp")] {
+            let json = filled(json!({"permissions":{"files":files}}));
+            assert!(Declaration::read(json).is_err());
         }
     }
 

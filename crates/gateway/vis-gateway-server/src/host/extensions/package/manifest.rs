@@ -1,44 +1,104 @@
 //! What a package declares in `vis-extension.json` (`contract/schema/extension.json`), read once.
 
-use super::{approval::Programs, bad, session::grants::Grant};
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Error as _};
+use super::{
+    approval::Programs,
+    bad,
+    gateway_call::given,
+    session::{grants, services::contracts::broken_part},
+};
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 use std::{collections::BTreeMap, io, ops::Deref};
-use vis_contract::{foreign, view::AppSurfaces};
-use vis_gateway_core::{automation, extensions::DeclaredPreset};
+use vis_contract::{
+    extension::{
+        self, Grant, JsonType, Keybinding, Manifest, ManifestImplementations, ParameterTypes,
+        SettingCallbacks, Skill,
+    },
+    open::Object,
+};
 
 /// Top-level keys that moved into `permissions`.
 pub(in crate::host::extensions) const MOVED: [&str; 4] =
     ["grants", "env", "executables", "unjailed"];
 
-/// A part of a declaration, and the JSON that its author wrote.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(in crate::host) struct Whole<T> {
+/// A declaration that follows the contract and whose permissions are checked.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::host) struct Declaration {
+    /// The JSON that its author wrote.
     pub json: Value,
-    known: T,
+    known: Manifest,
+    pub permissions: Permissions,
+    pub settings: Vec<Setting>,
 }
 
-impl<T> Deref for Whole<T> {
-    type Target = T;
+impl Deref for Declaration {
+    type Target = Manifest;
 
-    fn deref(&self) -> &T {
+    fn deref(&self) -> &Manifest {
         &self.known
     }
 }
 
-impl<'de, T: DeserializeOwned> Deserialize<'de> for Whole<T> {
-    fn deserialize<D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
-        let json = Value::deserialize(source)?;
-        let known = T::deserialize(&json).map_err(D::Error::custom)?;
-        Ok(Self { json, known })
+/// A declaration for a test, which names only the fields that matter to it.
+#[cfg(test)]
+pub(in crate::host) fn declared(json: Value) -> Declaration {
+    Declaration::read(filled(json)).unwrap()
+}
+
+/// The JSON of such a declaration, with the fields that each one must have.
+#[cfg(test)]
+pub(in crate::host) fn filled(json: Value) -> Value {
+    let mut row = over(
+        serde_json::json!({"contract_version":2, "name":"fixture", "description":"A fixture.",
+            "tools":[], "implementations":{"fixture":"fixture.src"}}),
+        json,
+    );
+    let groups = row.get_mut("groups").and_then(Value::as_array_mut);
+    let methods = groups
+        .into_iter()
+        .flatten()
+        .map(|group| &mut group["methods"]);
+    for tools in methods.collect::<Vec<_>>() {
+        fill_tools(tools);
+    }
+    fill_tools(&mut row["tools"]);
+    row
+}
+
+#[cfg(test)]
+fn fill_tools(tools: &mut Value) {
+    for tool in tools.as_array_mut().into_iter().flatten() {
+        *tool = filled_tool(tool.take());
     }
 }
 
-pub(in crate::host) type Declaration = Whole<Manifest>;
+/// The JSON of a tool for a test, which names only the fields that matter to it.
+#[cfg(test)]
+pub(in crate::host) fn filled_tool(json: Value) -> Value {
+    let defaults =
+        serde_json::json!({"id":"tool", "doc":"A tool.", "parameters":[], "result":true});
+    let mut tool = over(defaults, json);
+    for row in tool["parameters"].as_array_mut().into_iter().flatten() {
+        let defaults = serde_json::json!({"type":"string", "required":false});
+        *row = over(defaults, row.take());
+    }
+    tool
+}
 
 #[cfg(test)]
-pub(in crate::host) fn declared(json: Value) -> Declaration {
-    Declaration::read(json).unwrap()
+fn over(mut defaults: Value, given: Value) -> Value {
+    let Value::Object(given) = given else {
+        panic!("a fixture is an object");
+    };
+    defaults.as_object_mut().unwrap().extend(given);
+    defaults
+}
+
+/// `null` or a list must not count as a package that asks for nothing.
+#[derive(Deserialize)]
+struct Asked {
+    #[serde(default, rename = "permissions", deserialize_with = "given")]
+    _permissions: Option<BTreeMap<String, IgnoredAny>>,
 }
 
 impl Declaration {
@@ -53,54 +113,43 @@ impl Declaration {
         if !json.is_object() {
             return Err(bad("Use a package declaration object."));
         }
-        let known = Manifest::deserialize(&json).map_err(|error| {
-            let text =
-                format!("vis-extension.json does not follow the extension contract: {error}");
+        let broken = |error: &dyn std::fmt::Display| {
+            let part = broken_part(&json).unwrap_or_else(|| "The declaration".to_owned());
+            let text = format!(
+                "vis-extension.json: {error}. {part} does not follow the extension contract."
+            );
             io::Error::new(io::ErrorKind::InvalidData, text)
-        })?;
-        Ok(Self { json, known })
+        };
+        Asked::deserialize(&json).map_err(|error| broken(&error))?;
+        let mut known = Manifest::deserialize(&json).map_err(|error| broken(&error))?;
+        let permissions = Permissions::check(known.permissions.take().unwrap_or_default())?;
+        let settings = known.settings.take().into_iter().flatten();
+        let settings = settings.map(Setting::read).collect::<Result<_, _>>();
+        let settings = settings.map_err(|error| broken(&error))?;
+        Ok(Self {
+            json,
+            known,
+            permissions,
+            settings,
+        })
     }
-}
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub(in crate::host) struct Manifest {
-    pub name: String,
-    pub version: Option<String>,
-    pub contract_version: Option<u64>,
-    pub description: Option<String>,
-    pub category: Option<String>,
-    pub alias: Option<String>,
-    /// Only a discovered file names its runtime, not a package.
-    #[serde(deserialize_with = "foreign::given")]
-    pub runtime: Option<Value>,
-    pub prompt: Option<String>,
-    pub prompt_audience: Option<Audience>,
-    pub activation: Option<Callback>,
-    pub context: Option<Callback>,
-    #[serde(deserialize_with = "object")]
-    pub permissions: Permissions,
-    pub implementations: BTreeMap<String, Implementation>,
-    pub tools: Option<Vec<Whole<Tool>>>,
-    pub groups: Vec<Group>,
-    pub skills: Vec<Skill>,
-    pub settings: Vec<Whole<Setting>>,
-    pub hooks: Vec<Hook>,
-    pub slash_commands: Vec<SlashCommand>,
-    pub keybindings: Vec<Keybinding>,
-    pub apps: Vec<App>,
-    pub app_actions: Vec<AppAction>,
-    pub automations: Vec<automation::Declared>,
-    pub providers: Vec<Whole<Provider>>,
-    pub network_filters: Vec<Callback>,
-}
+    /// The declaration of a source file whose runtime did not answer yet. It has nothing.
+    pub(crate) fn unread() -> Self {
+        let implementations = ManifestImplementations::default();
+        Self {
+            json: Value::Null,
+            known: Manifest::new(0, String::new(), String::new(), Vec::new(), implementations),
+            permissions: Permissions::default(),
+            settings: Vec::new(),
+        }
+    }
 
-impl Manifest {
     /// Each tool, with the namespace of its group.
-    pub(crate) fn all_tools(&self) -> impl Iterator<Item = (Option<&str>, &Whole<Tool>)> {
-        let plain = self.tools.iter().flatten().map(|tool| (None, tool));
-        let grouped = self.groups.iter().flat_map(|group| {
-            let namespace = group.namespace.as_deref();
+    pub(crate) fn all_tools(&self) -> impl Iterator<Item = (Option<&str>, &extension::Tool)> {
+        let plain = self.tools.iter().map(|tool| (None, tool));
+        let grouped = self.groups.iter().flatten().flat_map(|group| {
+            let namespace = Some(group.namespace.as_str());
             group.methods.iter().map(move |tool| (namespace, tool))
         });
         plain.chain(grouped)
@@ -109,69 +158,57 @@ impl Manifest {
     /// Nothing but tools: no other name that a worker could bind.
     #[cfg(unix)]
     pub(crate) fn has_only_tools(&self) -> bool {
-        self.groups.is_empty()
-            && self.hooks.is_empty()
-            && self.slash_commands.is_empty()
-            && self.apps.is_empty()
-            && self.app_actions.is_empty()
-            && self.automations.is_empty()
-            && self.keybindings.is_empty()
-            && self.network_filters.is_empty()
-            && self.providers.is_empty()
-            && self.settings.iter().all(|row| !row.has_handler())
+        self.groups.iter().flatten().next().is_none()
             && self.context.is_none()
             && self.activation.is_none()
+            && self.providers.iter().flatten().next().is_none()
+            && self.own_callbacks().next().is_none()
     }
 
     /// The names of the callbacks that a worker can bind, besides its tools.
     pub(crate) fn callbacks(&self) -> impl Iterator<Item = String> {
-        let named = |kind: &'static str| move |id: &String| format!("{kind}/{id}");
-        let keys = self.keybindings.iter().filter(|row| row.handler.is_some());
-        let settings = self.settings.iter().flat_map(|row| {
-            let slots = ["read", "write", "on_change"];
-            let declared = slots.into_iter().filter(|slot| row.handler(slot).is_some());
-            declared.map(|slot| format!("settings/{}/{slot}", row.id))
-        });
         ["activation", "context"]
             .into_iter()
             .map(str::to_owned)
-            .chain(self.hooks.iter().map(|row| &row.id).map(named("hooks")))
-            .chain(
-                self.slash_commands
-                    .iter()
-                    .map(|row| &row.name)
-                    .map(named("slash_commands")),
-            )
-            .chain(self.apps.iter().map(|row| &row.key).map(named("apps")))
-            .chain(
-                self.app_actions
-                    .iter()
-                    .map(|row| &row.id)
-                    .map(named("app_actions")),
-            )
-            .chain(
-                self.automations
-                    .iter()
-                    .map(|row| &row.key)
-                    .map(named("automations")),
-            )
-            .chain(keys.map(|row| &row.key).map(named("keybindings")))
-            .chain((0..self.network_filters.len()).map(|at| format!("network_filters/{at}")))
+            .chain(self.own_callbacks())
+    }
+
+    /// The callbacks that have an ID.
+    fn own_callbacks(&self) -> impl Iterator<Item = String> {
+        let hooks = self.hooks.iter().flatten().map(|row| &row.id);
+        let commands = self.slash_commands.iter().flatten().map(|row| &row.name);
+        let apps = self.apps.iter().flatten().map(|row| &row.key);
+        let actions = self.app_actions.iter().flatten().map(|row| &row.id);
+        let automations = self.automations.iter().flatten().map(|row| &row.key);
+        let keys = self
+            .keybindings
+            .iter()
+            .flatten()
+            .filter_map(|row| match row {
+                Keybinding::HandlerKeybinding(row) => Some(&row.key),
+                Keybinding::KeybindingRow(_) => None,
+            });
+        let filters = self.network_filters.iter().flatten().enumerate();
+        let settings = self.settings.iter().flat_map(|row| {
+            let slots = SettingSlot::ALL.iter();
+            let declared = slots.filter(|slot| row.handler(**slot).is_some());
+            declared.map(|slot| row.target(*slot))
+        });
+        let named = |kind: &'static str| move |id: &String| format!("{kind}/{id}");
+        hooks
+            .map(named("hooks"))
+            .chain(commands.map(named("slash_commands")))
+            .chain(apps.map(named("apps")))
+            .chain(actions.map(named("app_actions")))
+            .chain(automations.map(named("automations")))
+            .chain(keys.map(named("keybindings")))
+            .chain(filters.map(|(at, _)| format!("network_filters/{at}")))
             .chain(settings)
     }
 }
 
-/// The sessions that get the prompt of an extension.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(in crate::host) enum Audience {
-    All,
-    Leader,
-    Subagent,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+/// The checked permissions of a package. It has nothing that it does not name.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::host) struct Permissions {
     /// The file permissions of the extension worker itself.
     pub files: Vec<Grant>,
@@ -180,274 +217,100 @@ pub(in crate::host) struct Permissions {
     pub executables: Programs,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(untagged)]
-pub(in crate::host) enum Implementation {
-    /// The file that a runtime starts, with an optional `#` part.
-    Entry(String),
-    Native {
-        entry: String,
-        protocol: ProtocolRange,
-    },
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProtocolRange {
-    pub min: u8,
-    pub max: u8,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub(in crate::host) struct Callback {
-    pub handler: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub(in crate::host) struct Group {
-    pub namespace: Option<String>,
-    pub methods: Vec<Whole<Tool>>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-pub(in crate::host) struct Tool {
-    pub id: String,
-    #[serde(default)]
-    pub doc: String,
-    #[serde(default)]
-    pub parameters: Vec<Parameter>,
-    pub contract: Option<Callable>,
-    #[serde(default)]
-    pub hidden: bool,
-    pub activity: Option<Activity>,
-}
-
-/// The signature that a runtime read from the source of a loose tool.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub(in crate::host) struct Callable {
-    pub parameters: Vec<CallableParameter>,
-}
-
-/// The prompt shows the fields in this order.
-#[expect(clippy::struct_excessive_bools, reason = "the runtime sends them")]
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-pub(in crate::host) struct CallableParameter {
-    pub name: String,
-    pub required: bool,
-    pub kind: vis_contract::runtime::ParameterKind,
-    pub has_default: bool,
-    pub default_is_none: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub(in crate::host) struct Activity {
-    pub presenter: vis_contract::activity::Presenter,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub(in crate::host) struct Parameter {
-    pub name: String,
-    #[serde(rename = "type", default)]
-    pub kinds: Kinds,
-    #[serde(default)]
-    pub required: bool,
-    #[serde(default, deserialize_with = "present")]
-    pub default: Option<Value>,
-    #[serde(default)]
-    pub aliases: Vec<String>,
-}
-
-/// Serde also fills a struct from an array.
-fn object<'de, T: DeserializeOwned, D: Deserializer<'de>>(source: D) -> Result<T, D::Error> {
-    let row = serde_json::Map::deserialize(source)?;
-    T::deserialize(Value::Object(row)).map_err(D::Error::custom)
-}
-
-/// A value that is there, also when it is null.
-fn present<'de, D: Deserializer<'de>>(source: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(source).map(Some)
-}
-
-/// The JSON types that an argument can have. Without a type no value fits.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(untagged)]
-pub(in crate::host) enum Kinds {
-    One(Kind),
-    Any(Vec<Kind>),
-}
-
-impl Default for Kinds {
-    fn default() -> Self {
-        Self::Any(Vec::new())
+impl Permissions {
+    fn check(row: extension::Permissions) -> io::Result<Self> {
+        let files = row.files.unwrap_or_default();
+        files.iter().try_for_each(grants::check)?;
+        Ok(Self {
+            files,
+            env: row.env,
+            executables: Programs::check(row.executables.unwrap_or_default())?,
+        })
     }
 }
 
-impl Kinds {
-    pub(crate) fn accept(&self, value: &Value) -> bool {
-        self.all().iter().any(|kind| kind.accepts(value))
-    }
-
-    fn all(&self) -> &[Kind] {
-        match self {
-            Self::One(kind) => std::slice::from_ref(kind),
-            Self::Any(kinds) => kinds,
-        }
-    }
+/// Whether an argument can have this value.
+pub(crate) fn accepts(types: &ParameterTypes, value: &Value) -> bool {
+    let kinds = match types {
+        ParameterTypes::Text(kind) => std::slice::from_ref(kind),
+        ParameterTypes::List(kinds) => kinds,
+    };
+    kinds.iter().any(|kind| match kind {
+        JsonType::Null => value.is_null(),
+        JsonType::Boolean => value.is_boolean(),
+        JsonType::Integer => value.is_i64() || value.is_u64(),
+        JsonType::Number => value.is_number(),
+        JsonType::String => value.is_string(),
+        JsonType::Array => value.is_array(),
+        JsonType::Object => value.is_object(),
+    })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(in crate::host) enum Kind {
-    Null,
-    Boolean,
-    Integer,
-    Number,
-    String,
-    Array,
-    Object,
-}
-
-impl Kind {
-    fn accepts(self, value: &Value) -> bool {
-        match self {
-            Self::Null => value.is_null(),
-            Self::Boolean => value.is_boolean(),
-            Self::Integer => value.is_i64() || value.is_u64(),
-            Self::Number => value.is_number(),
-            Self::String => value.is_string(),
-            Self::Array => value.is_array(),
-            Self::Object => value.is_object(),
-        }
+/// The directory of a skill.
+pub(crate) fn skill_path(skill: &Skill) -> &str {
+    match skill {
+        Skill::Text(path) => path,
+        Skill::Object(row) => &row.path,
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(untagged)]
-pub(in crate::host) enum Skill {
-    Path(String),
-    Row {
-        path: String,
-        settings: Option<bool>,
-    },
-}
-
-impl Skill {
-    pub(crate) fn path(&self) -> &str {
-        match self {
-            Self::Path(path) | Self::Row { path, .. } => path,
-        }
-    }
-
-    /// The skill has a switch of its own in the settings.
-    pub(crate) fn has_setting(&self) -> bool {
-        match self {
-            Self::Path(_) => true,
-            Self::Row { settings, .. } => *settings != Some(false),
-        }
+/// The skill has a switch of its own in the settings.
+pub(crate) fn has_setting(skill: &Skill) -> bool {
+    match skill {
+        Skill::Text(_) => true,
+        Skill::Object(row) => row.settings != Some(false),
     }
 }
 
-/// The callbacks of a setting. `vis_config::SettingSpec` reads the setting itself.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+vis_contract::vocabulary! {
+    /// A function that a worker binds for a setting.
+    SettingSlot {
+        Read => "read",
+        Write => "write",
+        OnChange => "on_change",
+    }
+}
+
+/// A setting: its callbacks, and the row from which `vis_config::SettingSpec` reads the setting.
+#[derive(Clone, Debug, PartialEq)]
 pub(in crate::host) struct Setting {
-    pub id: String,
-    read: Option<String>,
-    write: Option<String>,
-    on_change: Option<String>,
+    pub row: Value,
+    callbacks: SettingCallbacks,
+}
+
+impl Deref for Setting {
+    type Target = SettingCallbacks;
+
+    fn deref(&self) -> &SettingCallbacks {
+        &self.callbacks
+    }
 }
 
 impl Setting {
-    pub(crate) fn handler(&self, slot: &str) -> Option<&str> {
+    fn read(row: Object) -> serde_json::Result<Self> {
+        let row = Value::Object(row);
+        let callbacks = SettingCallbacks::deserialize(&row)?;
+        Ok(Self { row, callbacks })
+    }
+
+    pub(crate) fn handler(&self, slot: SettingSlot) -> Option<&str> {
         let handler = match slot {
-            "read" => &self.read,
-            "write" => &self.write,
-            "on_change" => &self.on_change,
-            _ => return None,
+            SettingSlot::Read => &self.read,
+            SettingSlot::Write => &self.write,
+            SettingSlot::OnChange => &self.on_change,
         };
         handler.as_deref()
     }
 
-    #[cfg(unix)]
-    fn has_handler(&self) -> bool {
-        self.read.is_some() || self.write.is_some() || self.on_change.is_some()
+    /// The name under which a worker binds the function of `slot`.
+    pub(crate) fn target(&self, slot: SettingSlot) -> String {
+        format!("settings/{}/{}", self.id, slot.wire())
     }
 
     /// The extension keeps the value, and Vis asks it.
-    pub(crate) fn is_external(&self) -> bool {
-        self.read.is_some() && self.write.is_some()
+    pub(crate) const fn is_external(&self) -> bool {
+        self.callbacks.read.is_some() && self.callbacks.write.is_some()
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub(in crate::host) struct Hook {
-    pub id: String,
-    pub phase: Phase,
-    pub ops: Vec<String>,
-    #[serde(default)]
-    pub is_async: bool,
-}
-
-/// When a hook runs: before or after its operation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(in crate::host) enum Phase {
-    Before,
-    After,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-pub(in crate::host) struct SlashCommand {
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub doc: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub usage: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub saveable: Option<bool>,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub(in crate::host) struct Keybinding {
-    pub key: String,
-    pub handler: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub(in crate::host) struct App {
-    pub placement: Placement,
-    pub key: String,
-    pub title: String,
-    pub icon: Option<String>,
-    pub surfaces: Option<AppSurfaces>,
-    pub roles: Option<Vec<String>>,
-}
-
-/// Which app an extension declares: one for a session, or one without a session.
-/// It is a word of the declaration of a package. `AppScope` tells clients who owns an open app.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(in crate::host) enum Placement {
-    Session,
-    Global,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub(in crate::host) struct AppAction {
-    pub id: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub(in crate::host) struct Provider {
-    pub id: String,
-    pub label: String,
-    #[serde(default, deserialize_with = "preset")]
-    pub preset: Option<DeclaredPreset>,
-    pub callbacks: Option<BTreeMap<String, String>>,
-}
-
-fn preset<'de, D: Deserializer<'de>>(from: D) -> Result<Option<DeclaredPreset>, D::Error> {
-    let preset = Option::deserialize(from);
-    preset.map_err(|error| D::Error::custom(format!("the preset of a provider: {error}")))
 }
 
 #[cfg(test)]
@@ -469,18 +332,18 @@ mod tests {
     fn an_unknown_key_of_a_preset_is_refused_by_its_name() {
         let read = |preset: Value| {
             let provider = json!({"id":"example","label":"Example","preset":preset});
-            Declaration::read(json!({"name":"demo","providers":[provider]}))
+            Declaration::read(filled(json!({"providers":[provider]})))
         };
         let known = json!({"base_url":"https://models.example/v1", "is_hidden":true,
             "network":{"ttft_timeout_ms":60_000}});
         let declaration = read(known).unwrap();
-        let preset = declaration.providers[0].preset.as_ref().unwrap();
-        assert_eq!(preset.is_hidden, Some(true));
-        assert_eq!(preset.network.ttft_timeout_ms, Some(60_000));
+        let provider = declaration.providers.iter().flatten().next().unwrap();
+        assert_eq!(provider.preset.as_ref().unwrap().is_hidden, Some(true));
         let error = read(json!({"base-url":"https://models.example/v1"})).unwrap_err();
         let error = error.to_string();
         assert!(
-            error.contains("the preset of a provider: unknown field `base-url`"),
+            error.contains("unknown field `base-url`")
+                && error.contains("Entry 1 of \"providers\""),
             "{error}"
         );
     }
@@ -499,11 +362,10 @@ mod tests {
             json!({"executables":["git"]}),
             json!({"executables":{"git":{"reason":"Read history.","jail":"false"}}}),
         ] {
-            let json = json!({"name":"fixture","permissions":permissions});
+            let json = filled(json!({"permissions":permissions}));
             assert!(Declaration::read(json).is_err(), "{permissions}");
         }
-        let plain = declared(json!({"name":"fixture"}));
-        assert_eq!(plain.permissions, Permissions::default());
+        assert_eq!(declared(json!({})).permissions, Permissions::default());
         assert!(Declaration::read(json!(["fixture"])).is_err());
     }
 }

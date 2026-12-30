@@ -1,6 +1,6 @@
 //! Publish one Activity projection for the calls in an active session form.
 
-use crate::{host::extensions::package::manifest::Tool, store::guest_files::Active};
+use crate::store::guest_files::Active;
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 use std::sync::{Arc, Weak};
@@ -8,6 +8,7 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     ACTIVITY_EVENT_BYTES,
     activity::{self, Presentation, Presenter, Projection, Signal, State},
+    extension::Tool,
     foreign,
     worker::CallId,
 };
@@ -455,7 +456,9 @@ mod tests {
     use serde_json::json;
 
     fn tests_tool() -> Tool {
-        serde_json::from_value(json!({"id":"run_tests","activity":{"presenter":"tests"}})).unwrap()
+        serde_json::from_value(json!({"id":"run_tests","doc":"Run tests.","parameters":[],
+            "result":true,"activity":{"presenter":"tests"}}))
+        .unwrap()
     }
 
     use vis_contract::activity::Verdict;

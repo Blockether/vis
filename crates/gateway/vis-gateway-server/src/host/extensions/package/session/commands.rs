@@ -34,12 +34,12 @@ impl Extensions {
         &mut self,
         worker: &Arc<Worker>,
         bound: &Bound,
-        declaration: &Manifest,
+        declaration: &Declaration,
     ) {
         if worker.discovered {
             return;
         }
-        for entry in &declaration.slash_commands {
+        for entry in declaration.slash_commands.iter().flatten() {
             let target = format!("slash_commands/{}", entry.name);
             let name = format!("/{}", entry.name);
             if slashes::reserved(&name) || !bound.bound.contains(&target) {

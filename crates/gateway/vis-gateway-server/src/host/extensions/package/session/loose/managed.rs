@@ -100,7 +100,7 @@ impl WorkerLaunch {
             let declaration = if identity.source_current() {
                 declaration
             } else {
-                Declaration::default()
+                Declaration::unread()
             };
             let files = grants::policy(
                 grants::rows(&declaration)?,

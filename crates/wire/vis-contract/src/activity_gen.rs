@@ -527,7 +527,6 @@ pub struct Counts {
 
 /// `activity.json` `/$defs/declaration`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Declaration {
     pub presenter: Presenter,
     /// Bounds: `pattern` `^[^\r\n]*\S[^\r\n]*$`, `maxLength` 96.

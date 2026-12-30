@@ -259,6 +259,7 @@
     },
     "setting": {
       "$ref": "toggle.json#/$defs/contribution",
+      "allOf": [{"$ref": "#/$defs/setting_callbacks"}],
       "not": {
         "anyOf": [
           {"required": ["visible_fn"]},
@@ -267,22 +268,6 @@
           {"required": ["check_fn"]}
         ]
       },
-      "properties": {
-        "on_change": {"$ref": "#/$defs/handler"},
-        "read": {"$ref": "#/$defs/handler"},
-        "write": {"$ref": "#/$defs/handler"},
-        "validate_fn": {"$ref": "#/$defs/handler"}
-      },
-      "dependentRequired": {"read": ["write"], "write": ["read"]},
-      "allOf": [
-        {
-          "if": {"required": ["read"]},
-          "then": {
-            "not": {"anyOf": [{"required": ["on_change"]}]},
-            "properties": {"is_secret": {"const": false}}
-          }
-        }
-      ],
       "if": {"required": ["read"]},
       "then": {
         "not": {
@@ -292,6 +277,20 @@
           ]
         }
       }
+    },
+    "setting_callbacks": {
+      "description": "The functions of the extension that a setting calls.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["id"],
+      "properties": {
+        "id": {"$ref": "toggle.json#/$defs/contribution/properties/id"},
+        "on_change": {"$ref": "#/$defs/handler"},
+        "read": {"$ref": "#/$defs/handler"},
+        "write": {"$ref": "#/$defs/handler"},
+        "validate_fn": {"$ref": "#/$defs/handler"}
+      },
+      "dependentRequired": {"read": ["write"], "write": ["read"]}
     },
     "json_type": {"enum": ["null", "boolean", "integer", "number", "string", "array", "object"]},
     "parameter": {
@@ -375,30 +374,30 @@
       "description": "Opaque callback ID local to the extension implementation."
     },
     "keybinding": {
+      "description": "A key that runs a slash command, an action of Vis or a function of the extension.",
       "oneOf": [
         {"$ref": "#/$defs/command_keybinding"},
-        {
-          "allOf": [
-            {"$ref": "gateway.json#/$defs/keybinding"},
-            {"required": ["action"], "not": {"required": ["extension"]}}
-          ]
-        },
-        {
-          "allOf": [
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["key", "label", "handler"],
-              "properties": {
-                "key": {"$ref": "gateway.json#/$defs/keybinding/properties/key"},
-                "label": {"$ref": "gateway.json#/$defs/keybinding/properties/label"},
-                "group": {"$ref": "gateway.json#/$defs/keybinding/properties/group"},
-                "handler": {"$ref": "#/$defs/handler"}
-              }
-            }
-          ]
-        }
+        {"$ref": "#/$defs/action_keybinding"},
+        {"$ref": "#/$defs/handler_keybinding"}
       ]
+    },
+    "action_keybinding": {
+      "description": "A key for an action of Vis.",
+      "$ref": "gateway.json#/$defs/keybinding",
+      "required": ["key", "action"],
+      "not": {"anyOf": [{"required": ["extension"]}, {"required": ["command"]}, {"required": ["run"]}]}
+    },
+    "handler_keybinding": {
+      "description": "A key that runs a function of the extension.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "label", "handler"],
+      "properties": {
+        "key": {"$ref": "gateway.json#/$defs/keybinding/properties/key"},
+        "label": {"$ref": "gateway.json#/$defs/keybinding/properties/label"},
+        "group": {"$ref": "gateway.json#/$defs/keybinding/properties/group"},
+        "handler": {"$ref": "#/$defs/handler"}
+      }
     },
     "app": {
       "type": "object",
@@ -442,7 +441,12 @@
         "base_url": {"type": "string"},
         "api_style": {"type": "string"},
         "responses_path": {"type": "string"},
-        "llm_headers": {"type": "object", "additionalProperties": {"type": "string"}},
+        "llm_headers": {
+          "description": "The headers of each request. A header can hold a key.",
+          "type": "object",
+          "additionalProperties": {"type": "string"},
+          "writeOnly": true
+        },
         "extra_body": {
           "description": "The provider defines these fields. The gateway puts them into each request.",
           "type": "object"
@@ -466,6 +470,7 @@
         "callbacks": {
           "type": "object",
           "additionalProperties": false,
+          "propertyNames": {"$ref": "#/$defs/provider_slot"},
           "required": [],
           "properties": {
             "get_token_fn": {"$ref": "#/$defs/handler"},
@@ -481,6 +486,21 @@
           }
         }
       }
+    },
+    "provider_slot": {
+      "description": "A function of the extension that a provider calls.",
+      "enum": [
+        "get_token_fn",
+        "detect_fn",
+        "status_fn",
+        "logout_fn",
+        "limits_fn",
+        "refresh_token_fn",
+        "auth_fn",
+        "auth_prompt_fn",
+        "enrich_models_fn",
+        "on_selected_fn"
+      ]
     },
     "automation": {
       "type": "object",

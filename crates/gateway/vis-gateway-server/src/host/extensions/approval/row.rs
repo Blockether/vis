@@ -1,8 +1,8 @@
 //! The rows of the approval store. A row of another shape approves nothing.
 
 use super::*;
-use crate::host::extensions::package::session::grants::Grant;
 use serde::Deserialize;
+use vis_contract::extension::Grant;
 use vis_contract::package_tool::PreparedArtifact;
 
 /// The package files and the runtime that an approval is for.

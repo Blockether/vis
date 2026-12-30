@@ -117,7 +117,7 @@ impl Ready {
         // The SDK binds its entire registry. Only a single standalone tool
         // can bind without also exposing a private method or callback.
         let manifest = &snapshot.declaration;
-        if !matches!(manifest.tools.as_deref(), Some([tool]) if tool.id == permit.operation)
+        if !matches!(&*manifest.tools, [tool] if tool.id == permit.operation)
             || !manifest.has_only_tools()
             || snapshot.name() != permit.package.name
             || snapshot.native_entry.is_none()

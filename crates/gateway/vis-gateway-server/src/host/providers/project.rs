@@ -5,12 +5,13 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Map;
 use vis_contract::{
     config::{ConfiguredModel, ConfiguredProvider, ModelOptions},
+    extension::{Provider, ProviderSlot},
     foreign::{self, count, fields, flag, trimmed},
     provider::ReportStatus,
 };
 use vis_gateway_core::{
     Header,
-    extensions::{ProviderBindings, ProviderCallback, ProviderDeclaration},
+    extensions::{ProviderBindings, ProviderCallback, provider_handler},
     services::Probe,
 };
 use vis_llm::{CredentialError, Credentials, Definition, Resolved};
@@ -20,10 +21,6 @@ use vis_llm_providers::{
     ports::{BoxFuture, Headers},
     presets::{ApiStyle, AuthKind},
 };
-
-fn declaration(lease: &Lease, id: &str) -> Option<ProviderDeclaration> {
-    lease.provider(id).map(ProviderDeclaration::read)
-}
 
 /// A model that the `enrich_models` callback of a provider describes.
 #[derive(Default, Deserialize)]
@@ -128,18 +125,23 @@ fn is_response_path(path: &str) -> bool {
     path.starts_with('/') && !path.starts_with("//") && !path.contains(['#', '?', '\\', '\r', '\n'])
 }
 
-fn headers(given: &Map<String, Value>) -> Headers {
-    let headers = given.iter().filter_map(|(name, value)| {
-        let value = value.as_str()?;
+fn headers<'a>(given: impl Iterator<Item = (&'a str, &'a str)>) -> Headers {
+    let headers = given.filter_map(|(name, value)| {
         if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
             || Header::named(name).is_some_and(Header::is_transport)
             || value.bytes().any(|b| b.is_ascii_control())
         {
             return None;
         }
-        Some((name.as_str(), value.to_owned()))
+        Some((name, value.to_owned()))
     });
     headers.take(24).collect()
+}
+
+/// The headers of an answer. A value of another type is left out.
+fn texts(given: &Map<String, Value>) -> Headers {
+    let texts = given.iter();
+    headers(texts.filter_map(|(name, value)| Some((name.as_str(), value.as_str()?))))
 }
 
 async fn inspect(
@@ -148,9 +150,7 @@ async fn inspect(
     callback: ProviderCallback,
     probe: Probe,
 ) -> Option<Value> {
-    if !declaration(lease, id)?.has(callback.slot()) {
-        return None;
-    }
+    provider_handler(lease.provider(id)?, callback.slot())?;
     let cached = lease.cached(id, callback);
     // A cached answer has no age, so a recent check is not known here.
     let is_live = matches!(probe, Probe::Recent | Probe::All);
@@ -172,9 +172,10 @@ fn enriched_models(answer: Option<&Value>) -> Vec<ConfiguredModel> {
     models.into_iter().take(256).flatten().collect()
 }
 
-fn definition(declared: ProviderDeclaration, enrich: Option<&Value>) -> Option<Definition> {
-    let preset = declared.preset;
-    let names = preset.default_models.iter().map(|name| name.trim());
+fn definition(declared: &Provider, enrich: Option<&Value>) -> Definition {
+    let preset = declared.preset.clone().unwrap_or_default();
+    let names = preset.default_models.iter().flatten();
+    let names = names.map(|name| name.trim());
     let models = names
         .filter(|name| !name.is_empty())
         .map(|name| ConfiguredModel {
@@ -182,7 +183,7 @@ fn definition(declared: ProviderDeclaration, enrich: Option<&Value>) -> Option<D
             ..ConfiguredModel::default()
         });
     let mut entry = ConfiguredProvider {
-        id: declared.id?,
+        id: declared.id.trim().to_owned(),
         models: models.take(256).collect(),
         ..ConfiguredProvider::default()
     };
@@ -196,23 +197,28 @@ fn definition(declared: ProviderDeclaration, enrich: Option<&Value>) -> Option<D
     }
     let mut def = Definition::from(&entry);
     def.project = true;
-    def.base_url = preset
-        .base_url
-        .as_deref()
-        .and_then(endpoint)
-        .map(str::to_owned);
-    def.style = preset.api_style.as_deref().and_then(style);
-    def.responses_path = preset.responses_path.filter(|path| is_response_path(path));
-    def.extra_headers = preset.llm_headers.as_ref().map(headers).unwrap_or_default();
+    let base_url = preset.base_url.as_deref().map(str::trim);
+    def.base_url = base_url.and_then(endpoint).map(str::to_owned);
+    def.style = preset.api_style.as_deref().map(str::trim).and_then(style);
+    let path = preset.responses_path.as_deref().map(str::trim);
+    let path = path.filter(|path| is_response_path(path));
+    def.responses_path = path.map(str::to_owned);
+    let given = preset.llm_headers.iter().flatten();
+    def.extra_headers = headers(given.map(|(name, value)| (name.as_str(), value.as_str())));
     def.extra_body = preset.extra_body.unwrap_or_default();
-    def.network = preset.network;
-    Some(def)
+    def.network = preset.network.map(Into::into).unwrap_or_default();
+    def
+}
+
+/// The lists of a session leave such a provider out until the configuration names it.
+pub(in crate::host) fn is_hidden(declared: &Provider) -> bool {
+    declared.preset.as_ref().and_then(|preset| preset.is_hidden) == Some(true)
 }
 
 async fn inspected_definition(lease: &Lease, id: &str, probe: Probe) -> Option<Definition> {
-    let declared = declaration(lease, id)?;
+    let declared = lease.provider(id)?;
     let models = inspect(lease, id, ProviderCallback::EnrichModels, probe).await;
-    definition(declared, models.as_ref())
+    Some(definition(declared, models.as_ref()))
 }
 
 pub(in crate::host) async fn fleet(
@@ -222,7 +228,7 @@ pub(in crate::host) async fn fleet(
     let mut rows = Vec::new();
     let catalog = Catalog::default();
     for id in lease.ids() {
-        let Some(declared) = declaration(lease, id) else {
+        let Some(declared) = lease.provider(id) else {
             continue;
         };
         let status = inspect(lease, id, ProviderCallback::Status, probe).await;
@@ -231,8 +237,8 @@ pub(in crate::host) async fn fleet(
             continue;
         };
         let mut provider = def.row(&catalog, &[]);
-        let auth = declared.has("auth_fn").then_some(AuthKind::OAuth);
-        provider.label = declared.label.unwrap_or_else(|| id.to_owned());
+        let auth = provider_handler(declared, ProviderSlot::AuthFn).map(|_| AuthKind::OAuth);
+        provider.label = declared.label.clone();
         provider.managed = declared.is_managed == Some(true);
         let status = vis_llm::native::bound_status(status.as_ref());
         let now = std::time::SystemTime::now()
@@ -242,7 +248,7 @@ pub(in crate::host) async fn fleet(
             .unwrap_or_default();
         rows.push(vis_llm::native::ProjectProviderRow {
             provider,
-            is_hidden: declared.preset.is_hidden == Some(true),
+            is_hidden: is_hidden(declared),
             auth,
             status,
             limits: if quota.is_some() {
@@ -321,7 +327,7 @@ pub(in crate::host) fn credential(value: &Value) -> Option<Resolved> {
         token_base,
         style: answer.api_style.as_deref().and_then(style),
         responses_path: answer.responses_path.filter(|path| is_response_path(path)),
-        headers: answer.llm_headers.as_ref().map(headers),
+        headers: answer.llm_headers.as_ref().map(texts),
         ..Resolved::default()
     })
 }
@@ -352,10 +358,10 @@ impl ScopedCredentials {
     ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         Box::pin(async move {
             let lease = self.lease().await?;
-            let declared = declaration(&lease, id).ok_or(CredentialError::Unavailable)?;
-            let bound = |slot: &str| declared.has(slot);
+            let declared = lease.provider(id).ok_or(CredentialError::Unavailable)?;
+            let bound = |slot| provider_handler(declared, slot).is_some();
             let read = async || {
-                for slot in ["get_token_fn", "detect_fn"] {
+                for slot in [ProviderSlot::GetTokenFn, ProviderSlot::DetectFn] {
                     if bound(slot)
                         && let Ok(value) = lease.invoke(id, slot, Vec::new()).await
                         && let Some(result) = credential(&value)
@@ -379,9 +385,11 @@ impl ScopedCredentials {
             {
                 return Ok(known);
             }
-            if rejected.is_some() && bound("refresh_token_fn") {
+            if rejected.is_some() && bound(ProviderSlot::RefreshTokenFn) {
                 let arguments = vec![Value::from(rejected)];
-                if let Ok(value) = lease.invoke(id, "refresh_token_fn", arguments).await
+                if let Ok(value) = lease
+                    .invoke(id, ProviderSlot::RefreshTokenFn, arguments)
+                    .await
                     && let Some(result) = credential(&value)
                 {
                     return Ok(result);
@@ -394,16 +402,17 @@ impl ScopedCredentials {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProviderDeclaration, definition};
+    use super::{Provider, definition};
     use serde_json::json;
 
     #[test]
     fn the_timeouts_of_a_preset_reach_the_requests() {
-        let declared = ProviderDeclaration::read(&json!({
-            "id": "example",
+        let declared: Provider = serde_json::from_value(json!({
+            "id": "example", "label": "Example",
             "preset": {"default_models": ["slow"], "network": {"ttft_timeout_ms": 600_000}},
-        }));
-        let network = definition(declared, None).unwrap().network;
+        }))
+        .unwrap();
+        let network = definition(&declared, None).network;
         assert_eq!(network.ttft_timeout_ms, Some(600_000));
         assert_eq!(network.idle_timeout_ms, None);
     }

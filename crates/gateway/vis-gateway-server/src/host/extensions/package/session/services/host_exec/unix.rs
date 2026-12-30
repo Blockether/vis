@@ -38,7 +38,7 @@ struct Request {
 #[derive(Serialize)]
 struct Answer {
     path: String,
-    home_mode: approval::HomeMode,
+    home_mode: vis_contract::extension::HomeMode,
     jailed: bool,
     exit_code: Option<i32>,
     stdout: String,

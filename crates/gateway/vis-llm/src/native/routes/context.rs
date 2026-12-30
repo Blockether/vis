@@ -13,7 +13,7 @@ use vis_contract::{
     provider::{LimitRow, SignInAnswer, SignInFlow, SignInKind, SignInStatus},
 };
 use vis_gateway_core::{
-    extensions::{ProviderBindings, ProviderCallback, ProviderDeclaration},
+    extensions::{ProviderBindings, ProviderCallback, provider_handler},
     services::SignInStep,
 };
 
@@ -301,8 +301,9 @@ impl ProviderRoutes for BoundProvider {
                     "The provider is no longer available.",
                 )
             })?;
-            let declaration = ProviderDeclaration::read(declaration);
-            let bound = |callback: ProviderCallback| declaration.has(callback.slot());
+            let bound = |callback: ProviderCallback| {
+                provider_handler(declaration, callback.slot()).is_some()
+            };
             Ok(match op {
                 ProviderOp::Status => {
                     let result = if bound(ProviderCallback::Status) {
@@ -400,12 +401,12 @@ fn sign_in_status(allowed: Option<bool>) -> SignInAnswer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use vis_contract::extension::Provider;
     use vis_gateway_core::testing::{race, ready};
 
-    struct Bindings(Value);
+    struct Bindings(Provider);
     impl ProviderBindings for Bindings {
-        fn provider(&self, _: &str) -> Option<&Value> {
+        fn provider(&self, _: &str) -> Option<&Provider> {
             Some(&self.0)
         }
         fn call<'a>(&'a self, _: &'a str, _: ProviderCallback) -> ApiFuture<'a, Value> {
@@ -437,7 +438,7 @@ mod tests {
                 }
                 BoundProvider {
                     id: "fixture".into(),
-                    bindings: Arc::new(Bindings(json!({}))),
+                    bindings: Arc::new(Bindings(Provider::new("fixture".into(), "Fixture".into()))),
                     auth: Lock::new(SignIn::Runs(task)),
                     auth_lines: Default::default(),
                 }

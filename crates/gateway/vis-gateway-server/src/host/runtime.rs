@@ -86,7 +86,6 @@ use vis_engine::{
 };
 use vis_gateway_core::{
     ApiError,
-    extensions::ProviderDeclaration,
     ports::{Clock, Random},
     services::{Configuration, ExtensionCounts},
     store::{Binding, ModelPin, NewSession, SessionFacts, Store},
@@ -889,21 +888,21 @@ fn default_model(
     config: &ProviderConfig,
 ) -> Option<ModelPin> {
     let usable = |id: &&str| {
-        let declared = installed.provider(id).map(ProviderDeclaration::read);
-        declared
-            .is_some_and(|row| row.is_managed == Some(true) && row.preset.is_hidden != Some(true))
-            || config.providers.iter().any(|entry| entry.id == *id)
+        let declared = installed.provider(id);
+        declared.is_some_and(|row| {
+            row.is_managed == Some(true) && !super::providers::project::is_hidden(row)
+        }) || config.providers.iter().any(|entry| entry.id == *id)
     };
     let defaults = &config.default_models;
     let provider = defaults
         .default_provider
         .as_deref()
         .or_else(|| installed.provider_ids().find(usable))?;
-    let preset = ProviderDeclaration::read(installed.provider(provider)?).preset;
+    let preset = installed.provider(provider)?.preset.as_ref();
     let model = defaults
         .default_model
         .clone()
-        .or_else(|| preset.default_models.into_iter().next())?;
+        .or_else(|| preset?.default_models.as_ref()?.first().cloned())?;
     Some(ModelPin {
         provider: provider.into(),
         model,

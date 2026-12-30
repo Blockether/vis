@@ -2,9 +2,7 @@
 
 use super::*;
 use crate::host::extensions::{
-    Installed as Workers, InstalledContext,
-    package::manifest::{App, Declaration, Placement},
-    reads,
+    Installed as Workers, InstalledContext, package::manifest::Declaration, reads,
 };
 use std::collections::BTreeSet;
 use tokio::sync::Notify;
@@ -12,6 +10,7 @@ use vis_codec::future::BoxFuture;
 use vis_contract::{
     context::Extensions,
     env::Var,
+    extension::{App, AppPlacement},
     extensions::{ExtensionLayer, ReloadedScope},
     sessions::SlashCommand,
     view::SessionSurface,
@@ -744,9 +743,9 @@ impl Installed {
 fn app_launcher(app: &App, extension: &str, role: &str, workers: &Workers) -> Option<AppLauncher> {
     let surface = app.surfaces.as_ref().and_then(|row| row.session);
     let roles = app.roles.as_ref();
-    if app.placement != Placement::Session
+    if app.placement != AppPlacement::Session
         || surface == Some(SessionSurface::Off)
-        || roles.is_some_and(|roles| !roles.iter().any(|one| one == role))
+        || roles.is_some_and(|roles| !roles.iter().any(|one| one.wire() == role))
         || !workers.has_app(extension, &app.key)
     {
         return None;
@@ -755,7 +754,7 @@ fn app_launcher(app: &App, extension: &str, role: &str, workers: &Workers) -> Op
         extension: extension.into(),
         key: app.key.clone(),
         title: app.title.clone(),
-        icon: app.icon.clone(),
+        icon: app.icon.map(|icon| icon.wire().to_owned()),
     })
 }
 
@@ -785,7 +784,7 @@ impl ViewHost for Installed {
                 .iter()
                 .flat_map(|declaration| {
                     let workers = &catalog.workers;
-                    let apps = declaration.apps.iter();
+                    let apps = declaration.apps.iter().flatten();
                     apps.filter_map(move |app| app_launcher(app, &declaration.name, role, workers))
                 })
                 .collect())

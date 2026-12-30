@@ -30,6 +30,8 @@ pub(super) enum Form {
         fields: Vec<Field>,
         /// The schema allows other keys. The struct drops them.
         is_open: bool,
+        /// The map of the other keys, when their values have a type.
+        others: Option<Kind>,
     },
     Words(Vec<Word>),
     /// Objects that one word tells apart.
@@ -75,16 +77,7 @@ pub(super) struct Variant {
 impl Item {
     /// The place of each type that this one names.
     pub(super) fn named(&self) -> impl Iterator<Item = &At> {
-        let kinds: Vec<&Kind> = match &self.form {
-            Form::Structure { fields, .. } => fields.iter().map(|field| &field.kind).collect(),
-            Form::Words(_) => Vec::new(),
-            Form::Tagged { variants, .. } => {
-                let fields = variants.iter().flat_map(|variant| &variant.fields);
-                fields.map(|field| &field.kind).collect()
-            }
-            Form::Either(branches) => branches.iter().map(|branch| &branch.kind).collect(),
-        };
-        let kinds = kinds.into_iter().flat_map(Kind::all);
+        let kinds = kinds(self).into_iter().flat_map(Kind::all);
         kinds.filter_map(|kind| {
             if let Kind::Named(at) = kind {
                 Some(at)
@@ -335,18 +328,50 @@ impl<'a> Types<'a> {
             }
             return at.refuse("fields beside a reference are not supported");
         }
-        only(at, schema, &["$ref"])?;
+        only(at, schema, &["$ref", "required"])?;
         if seen.contains(&target) {
             return at.child("$ref").refuse("this reference leads to itself");
         }
         seen.push(target.clone());
         let read = self.value(&target, seen);
         seen.pop();
-        read
+        let mut read = read?;
+        let needed = required(at, schema)?;
+        if !needed.is_empty() {
+            let needed = needed.iter().map(|name| format!("`{name}`"));
+            read.bounds
+                .push(format!("needs {}", needed.collect::<Vec<_>>().join(", ")));
+        }
+        Ok(read)
+    }
+
+    /// The map of the keys that have no field, when their values have a type.
+    fn others(&mut self, at: &At, schema: &Map<String, Value>) -> Result<Option<Kind>> {
+        if !schema
+            .get("additionalProperties")
+            .is_some_and(Value::is_object)
+        {
+            return Ok(None);
+        }
+        if schema["properties"].get("others").is_some() {
+            return at.refuse("\"others\" is the map of the other keys");
+        }
+        let value = self.value(&at.child("additionalProperties"), &mut Vec::new())?;
+        Ok((value.kind != Kind::Any).then(|| Kind::Map {
+            value: Box::new(value.kind),
+            is_nullable: value.is_nullable,
+            is_ordered: false,
+        }))
     }
 
     /// The type that `type` says.
     fn typed(&mut self, at: &At, schema: &Map<String, Value>, seen: &mut Vec<At>) -> Result<Read> {
+        if let Some(numbers) = numbers(schema) {
+            only(at, schema, &["enum", "type"])?;
+            let mut read = Read::of(Kind::Unsigned);
+            read.bounds.push(format!("only {}", numbers.join(" or ")));
+            return Ok(read);
+        }
         if let Some(word) = schema.get("const").and_then(Value::as_bool) {
             only(at, schema, &["const", "type"])?;
             let mut read = Read::of(Kind::Bool);
@@ -512,6 +537,7 @@ impl<'a> Types<'a> {
             Form::Structure {
                 fields: self.fields(at, shape.map_or(&[], |shape| shape.ids), None)?,
                 is_open: is_open(at, schema)?,
+                others: self.others(at, schema)?,
             }
         } else if let Some(union) = ["anyOf", "oneOf"]
             .iter()
@@ -551,6 +577,7 @@ impl<'a> Types<'a> {
             "properties",
             "required",
             "additionalProperties",
+            "propertyNames",
         ];
         known.extend(["anyOf", "oneOf"].iter().filter(|key| is_rule(schema, key)));
         only(at, schema, &known)?;
@@ -707,6 +734,11 @@ impl<'a> Types<'a> {
         let mut branches: Vec<Branch> = Vec::new();
         for row in rows {
             let read = self.value(row, &mut Vec::new())?;
+            // Two rows can say which fields of one object go together.
+            let is_object = matches!(read.kind, Kind::Named(_));
+            if is_object && branches.iter().any(|other| other.kind == read.kind) {
+                continue;
+            }
             let json = self.json(&read.kind);
             let is_new = json.is_some_and(|json| branches.iter().all(|other| other.json != json));
             let mark = if is_new {
@@ -1008,7 +1040,10 @@ pub(super) fn floats(items: &[Item]) -> BTreeSet<At> {
 
 fn kinds(item: &Item) -> Vec<&Kind> {
     match &item.form {
-        Form::Structure { fields, .. } => fields.iter().map(|field| &field.kind).collect(),
+        Form::Structure { fields, others, .. } => {
+            let fields = fields.iter().map(|field| &field.kind);
+            fields.chain(others).collect()
+        }
         Form::Words(_) => Vec::new(),
         Form::Tagged { variants, .. } => {
             let fields = variants.iter().flat_map(|variant| &variant.fields);
@@ -1051,6 +1086,15 @@ fn types_of(at: &At, schema: &Map<String, Value>) -> Result<Form> {
         branches.push(Branch { json, kind, mark });
     }
     Ok(Form::Either(branches))
+}
+
+/// The whole numbers of an `enum` that has nothing else.
+fn numbers(schema: &Map<String, Value>) -> Option<Vec<String>> {
+    let rows = schema.get("enum")?.as_array()?;
+    let numbers = rows.iter().map(|row| Some(row.as_u64()?.to_string()));
+    numbers
+        .collect::<Option<Vec<_>>>()
+        .filter(|rows| !rows.is_empty())
 }
 
 /// The types without null.
@@ -1097,7 +1141,7 @@ pub(super) fn words(documents: &Documents, at: &At) -> Result<Option<Vec<Word>>>
         None
     };
     let Some(rows) = rows.filter(|rows| !rows.is_empty()) else {
-        let is_mixed = schema.contains_key("enum");
+        let is_mixed = schema.contains_key("enum") && numbers(schema).is_none();
         return if is_mixed {
             at.child("enum").refuse("this is not a list of words")
         } else {

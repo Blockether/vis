@@ -1,5 +1,4 @@
 use super::*;
-use crate::host::extensions::approval::HomeMode;
 use std::{
     env,
     fs::DirBuilder,
@@ -7,6 +6,7 @@ use std::{
 };
 use vis_codec::etag::Sha256Hex;
 use vis_contract::env::Var;
+use vis_contract::extension::HomeMode;
 
 const BASE: [Var; 6] = [
     Var::Lang,

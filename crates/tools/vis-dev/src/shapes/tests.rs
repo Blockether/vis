@@ -517,6 +517,75 @@ fn a_null_that_a_union_would_lose_is_refused() {
     }
 }
 
+/// The declaration of the struct with this name in the generated files.
+fn structure(files: &[(String, String)], name: &str) -> String {
+    let head = format!("pub struct {name} {{");
+    let source = files.iter().find(|(_, source)| source.contains(&head));
+    let (_, source) = source.unwrap_or_else(|| panic!("no struct {name}"));
+    let at = source.find(&head).unwrap();
+    let start = source[..at].rfind("\n\n").unwrap();
+    let end = source[at..].find("\n}\n").unwrap();
+    source[start..at + end].trim().to_owned()
+}
+
+#[test]
+fn the_keys_that_have_no_field_are_a_map_of_their_type() {
+    let with = |properties: Value, others: Value| {
+        edited("task", |task| {
+            task["$defs"]["own"] = json!({"type": "object", "properties": properties,
+                "additionalProperties": others});
+            task["properties"]["own"] = json!({"$ref": "#/$defs/own"});
+        })
+    };
+    let count = json!({"count": {"type": "integer"}});
+    let files = with(count.clone(), json!({"type": "string"})).unwrap();
+    let own = structure(&files, "Own");
+    let others = "#[serde(flatten)]\n    pub others: std::collections::BTreeMap<String, String>,";
+    assert!(own.contains(others) && !own.contains("drops them"), "{own}");
+    let files = with(count, json!(true)).unwrap();
+    assert!(structure(&files, "Own").contains("drops them"));
+    let clash = with(
+        json!({"others": {"type": "string"}}),
+        json!({"type": "string"}),
+    );
+    assert!(clash.unwrap_err().contains("the map of the other keys"));
+}
+
+#[test]
+fn a_reference_can_say_what_it_needs() {
+    let files = edited("task", |task| {
+        task["$defs"]["own"] = json!({"type": "object", "additionalProperties": false,
+            "properties": {"path": {"type": "string"}, "line": {"type": "integer"}}});
+        task["properties"]["own"] = json!({"$ref": "#/$defs/own", "required": ["path", "line"]});
+    });
+    let task = files.unwrap();
+    let (_, source) = task.iter().find(|(name, _)| name == "task_gen.rs").unwrap();
+    assert!(source.contains("Bounds: needs `path`, `line`."), "{source}");
+}
+
+#[test]
+fn a_list_of_whole_numbers_is_a_number_with_a_bound() {
+    let source = probe(json!({"enum": [1, 2]})).unwrap();
+    assert!(source.contains("Bounds: only 1 or 2.\n"), "{source}");
+    assert!(source.contains("pub value: Option<u64>,"), "{source}");
+    let mixed = probe(json!({"enum": [1, "two"]})).unwrap_err();
+    assert!(mixed.contains("this is not a list of words"), "{mixed}");
+}
+
+#[test]
+fn a_shape_that_must_refuse_an_unknown_key_does() {
+    let documents = contract();
+    let files = render(&documents, list::SHAPES).unwrap();
+    for (file, pointer) in list::STRICT_SHAPES {
+        let place = format!("`{file}.json` `{pointer}`.");
+        let source = files.iter().find(|(_, source)| source.contains(&place));
+        let (_, source) = source.unwrap_or_else(|| panic!("{place} has no type"));
+        let tail = &source[source.find(&place).unwrap()..];
+        let attributes = &tail[..tail.find("pub struct").unwrap()];
+        assert!(attributes.contains("deny_unknown_fields"), "{place}");
+    }
+}
+
 #[test]
 fn an_unknown_form_of_an_object_is_refused_with_its_place() {
     let set = |key: &'static str, value: Value| {
@@ -1100,11 +1169,11 @@ const LOOSE: &[(&str, &[&str])] = &[
     ),
     ("extension.json/$defs/app", &["if", "then"]),
     ("extension.json/$defs/parameter/allOf/0", &["if", "then"]),
+    ("extension.json/$defs/setting", &["if", "then"]),
     (
-        "extension.json/$defs/setting",
-        &["dependentRequired", "if", "then"],
+        "extension.json/$defs/setting_callbacks",
+        &["dependentRequired"],
     ),
-    ("extension.json/$defs/setting/allOf/0", &["if", "then"]),
     ("extension.json/allOf/0", &["if", "then"]),
     ("extension.json/allOf/1", &["else", "if", "then"]),
     ("extension.json/allOf/2", &["if", "then"]),

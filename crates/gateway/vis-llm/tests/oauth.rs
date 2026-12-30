@@ -248,9 +248,10 @@ async fn auth(g: &Gateway, id: &str, op: &str, body: Value) -> Value {
 
 #[tokio::test]
 async fn project_binding_only_exposes_public_callback_results() {
-    struct Bindings(Value, Lock<Vec<ProviderCallback>>);
+    use vis_contract::extension::Provider;
+    struct Bindings(Provider, Lock<Vec<ProviderCallback>>);
     impl ProviderBindings for Bindings {
-        fn provider(&self, id: &str) -> Option<&Value> {
+        fn provider(&self, id: &str) -> Option<&Provider> {
             (id == "fixture").then_some(&self.0)
         }
         fn call<'a>(&'a self, id: &'a str, callback: ProviderCallback) -> ApiFuture<'a, Value> {
@@ -271,9 +272,10 @@ async fn project_binding_only_exposes_public_callback_results() {
         }
     }
     let hooks = Hooks(Arc::new(Bindings(
-        json!({"id":"fixture","label":"Fixture",
+        serde_json::from_value(json!({"id":"fixture","label":"Fixture",
         "callbacks":{"get_token_fn":"private","status_fn":"check","logout_fn":"forget"},
-        "preset":{"default_models":["test-model"]}}),
+        "preset":{"default_models":["test-model"]}}))
+        .unwrap(),
         Lock::default(),
     )));
     assert!(

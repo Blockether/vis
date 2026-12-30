@@ -6,7 +6,7 @@ mod input;
 pub use activation::{AutomationActivation, AutomationRunner};
 pub(crate) use delivery::changed;
 pub use delivery::{AutomationIo, AutomationSignal, deliver_due, terminal as deliver_terminal};
-pub use input::{Declared, owned_definition};
+pub use input::owned_definition;
 pub(crate) use input::{definition, patched};
 pub mod schedule;
 pub mod webhook;

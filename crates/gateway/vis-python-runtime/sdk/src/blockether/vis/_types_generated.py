@@ -7630,7 +7630,7 @@ class ExtensionCommandKeybinding(TypedDict):
     group: NotRequired[str]
 
 
-class ExtensionKeybindingAction(TypedDict):
+class ExtensionActionKeybinding(TypedDict):
     """One TUI key binding that an extension declares: the key after C-x runs a slash
     command, a built-in TUI verb or an extension function.
     """
@@ -7641,7 +7641,9 @@ class ExtensionKeybindingAction(TypedDict):
     group: NotRequired[str]
 
 
-class ExtensionKeybindingHandler(TypedDict):
+class ExtensionHandlerKeybinding(TypedDict):
+    """A key that runs a function of the extension."""
+
     key: str
     label: str
     group: NotRequired[str]
@@ -7649,7 +7651,7 @@ class ExtensionKeybindingHandler(TypedDict):
 
 
 ExtensionKeybinding: TypeAlias = (
-    ExtensionCommandKeybinding | ExtensionKeybindingAction | ExtensionKeybindingHandler
+    ExtensionCommandKeybinding | ExtensionActionKeybinding | ExtensionHandlerKeybinding
 )
 
 
@@ -7769,7 +7771,13 @@ class ExtensionProvider(TypedDict):
 
 
 class ExtensionSetting(TypedDict):
+    """The functions of the extension that a setting calls."""
+
     id: str
+    on_change: NotRequired[ExtensionHandler]
+    read: NotRequired[ExtensionHandler]
+    write: NotRequired[ExtensionHandler]
+    validate_fn: NotRequired[ExtensionHandler]
     label: CommonNonBlankString
     description: NotRequired[str]
     default: JSONValue
@@ -7787,10 +7795,6 @@ class ExtensionSetting(TypedDict):
     inheritance: NotRequired[Literal["override", "restrict"]]
     editor: NotRequired[str]
     editor_options: NotRequired[PresetsOptions]
-    validate_fn: NotRequired[ExtensionHandler]
-    on_change: NotRequired[ExtensionHandler]
-    read: NotRequired[ExtensionHandler]
-    write: NotRequired[ExtensionHandler]
 
 
 class ExtensionSlashCommand(TypedDict):

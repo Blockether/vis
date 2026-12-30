@@ -2,6 +2,7 @@
 
 #[cfg(windows)]
 use crate::compat::fs::PermissionsExt;
+use crate::host::extensions::package::SettingSlot;
 use serde_json::Value;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -123,7 +124,7 @@ impl SettingHost for NativeSettingHost {
             let arguments = vis_contract::open::fields_of(WriteArguments { root, value });
             runtime
                 .ok_or_else(unavailable)?
-                .setting_call(target, spec, "write", arguments)
+                .setting_call(target, spec, SettingSlot::Write, arguments)
                 .await
                 .map_err(|error| {
                     ApiError::new(
@@ -171,7 +172,7 @@ impl SettingHost for NativeSettingHost {
                 new,
             });
             runtime
-                .setting_call(target, spec, "on_change", arguments)
+                .setting_call(target, spec, SettingSlot::OnChange, arguments)
                 .await
         })
     }

@@ -1,50 +1,47 @@
 //! The host programs of `permissions.executables`: what each may do, and its pin.
 
 use super::*;
-use crate::host::extensions::package::{manifest::Declaration, session::grants::Grant};
-use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
-use serde_json::Value;
+use crate::host::extensions::package::{manifest::Declaration, session::grants};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use vis_contract::env::{Var, is_refused};
+use vis_contract::{
+    env::{Var, is_refused},
+    extension::{Executable, Grant, HomeMode},
+};
 
 const MAX_PROGRAMS: usize = 64;
 const MAX_HOSTS: usize = 64;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HomeMode {
-    #[default]
-    Private,
-    User,
-}
-
 /// What the manifest grants one program. An absent field grants nothing.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each flag is one permission that the install review shows"
 )]
 pub(in crate::host) struct Permission {
     pub reason: String,
-    #[serde(default = "jailed")]
     pub jail: bool,
-    #[serde(default)]
     pub home: HomeMode,
-    #[serde(default)]
     pub env: BTreeSet<String>,
-    #[serde(default)]
     pub files: Vec<Grant>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<Vec<String>>,
-    #[serde(default)]
     pub display: bool,
-    #[serde(default)]
     pub background: bool,
 }
 
-fn jailed() -> bool {
-    true
+impl From<Executable> for Permission {
+    fn from(row: Executable) -> Self {
+        Self {
+            reason: row.reason,
+            jail: row.jail.unwrap_or(true),
+            home: row.home.unwrap_or(HomeMode::Private),
+            env: row.env.into_iter().flatten().collect(),
+            files: row.files.unwrap_or_default(),
+            network: row.network,
+            display: row.display.unwrap_or_default(),
+            background: row.background.unwrap_or_default(),
+        }
+    }
 }
 
 /// An approved program: its permission and the pin of the reviewed file.
@@ -196,31 +193,22 @@ fn valid_host(host: &str) -> bool {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::host) struct Programs(pub BTreeMap<String, Permission>);
 
-impl<'de> Deserialize<'de> for Programs {
-    fn deserialize<D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
-        Self::read(&Value::deserialize(source)?).map_err(D::Error::custom)
-    }
-}
-
 impl Programs {
-    fn read(rows: &Value) -> io::Result<Self> {
-        let rows = rows
-            .as_object()
-            .filter(|rows| rows.len() <= MAX_PROGRAMS)
-            .ok_or_else(|| {
-                bad_data("Use an object of at most 64 programs in permissions.executables.")
-            })?;
-        let mut programs = BTreeMap::new();
-        for (name, row) in rows {
-            if !valid_name(name) {
-                return Err(refused(name, "use a plain program name."));
-            }
-            let permission =
-                Permission::deserialize(row).map_err(|error| refused(name, &error.to_string()))?;
-            check(name, &permission)?;
-            programs.insert(name.clone(), permission);
+    pub(in super::super) fn check(rows: BTreeMap<String, Executable>) -> io::Result<Self> {
+        if rows.len() > MAX_PROGRAMS {
+            return Err(bad_data(
+                "Use at most 64 programs in permissions.executables.",
+            ));
         }
-        Ok(Self(programs))
+        let checked = rows.into_iter().map(|(name, row)| {
+            if !valid_name(&name) {
+                return Err(refused(&name, "use a plain program name."));
+            }
+            let permission = Permission::from(row);
+            check(&name, &permission)?;
+            Ok((name, permission))
+        });
+        checked.collect::<io::Result<_>>().map(Self)
     }
 }
 
@@ -231,6 +219,9 @@ fn bad_data(message: &str) -> io::Error {
 fn check(name: &str, permission: &Permission) -> io::Result<()> {
     if permission.reason.trim().is_empty() {
         return Err(refused(name, "give a reason."));
+    }
+    for grant in &permission.files {
+        grants::check(grant).map_err(|error| refused(name, &error.to_string()))?;
     }
     if let Some(key) = permission.env.iter().find(|key| !allowed_host_env(key)) {
         return Err(refused(
@@ -366,7 +357,7 @@ impl std::fmt::Display for Program {
             HomeMode::User => "  WARNING: home is your real home folder, not a private one.",
         };
         let env: Vec<_> = self.env.iter().cloned().collect();
-        let files: Vec<_> = self.files.iter().map(ToString::to_string).collect();
+        let files: Vec<_> = self.files.iter().map(grants::shown).collect();
         let network = match self.network.as_deref() {
             None => "none".to_owned(),
             Some([all]) if all == "*" => "every host".to_owned(),
@@ -401,10 +392,11 @@ fn valid_pin(row: &Program) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::extensions::package::manifest::MOVED;
+    use crate::host::extensions::package::manifest::{MOVED, declared, filled};
+    use serde_json::{Value, json};
 
     fn read(json: Value) -> Declaration {
-        Declaration::read(json).unwrap()
+        declared(json)
     }
 
     #[test]
@@ -439,12 +431,19 @@ mod tests {
             json!({"reason":"x","jail":false,"network":["*"]}),
             json!({"reason":"x","jail":false,"files":[{"path":"/tmp","mode":"read","reason":"r"}]}),
             json!({"reason":" "}),
-            json!({"reason":"x","unknown":true}),
         ] {
-            let declaration = json!({"permissions":{"executables":{"tool":row}}});
+            let declaration = filled(json!({"permissions":{"executables":{"tool":row}}}));
             let error = Declaration::read(declaration).unwrap_err().to_string();
             assert!(error.contains("Host program \"tool\": "), "{error}");
         }
+        let unknown = json!({"tool":{"reason":"x","unknown":true}});
+        let unknown = filled(json!({"permissions":{"executables":unknown}}));
+        let error = Declaration::read(unknown).unwrap_err().to_string();
+        assert!(
+            error.contains("unknown field `unknown`")
+                && error.contains("\"permissions.executables.tool\""),
+            "{error}"
+        );
         let ok = json!({"permissions":{"executables":{"tool":{"reason":"x",
             "network":["api.github.com","*.example.com"]}}}});
         read(ok);

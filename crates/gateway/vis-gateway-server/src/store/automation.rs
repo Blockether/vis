@@ -8,10 +8,11 @@ use vis_contract::{
         RunStatus,
     },
     content::{Block, BlockError},
+    extension,
     steps::StepError,
 };
 use vis_gateway_core::{
-    automation::{Declared, RunFilter, owned_definition},
+    automation::{RunFilter, owned_definition},
     ports::Random,
     store::StoreFuture,
 };
@@ -64,7 +65,7 @@ impl NativeStore {
     pub(crate) fn register_automation_callbacks(
         &self,
         root: String,
-        catalog: BTreeMap<String, Vec<Declared>>,
+        catalog: BTreeMap<String, Vec<extension::Automation>>,
         complete: bool,
         now: u64,
     ) -> StoreFuture<'_, ()> {

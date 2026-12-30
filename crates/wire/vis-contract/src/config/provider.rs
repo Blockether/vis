@@ -4,6 +4,7 @@
 //! not hide a provider.
 
 use crate::{
+    config::NetworkTimeout,
     foreign::{count, fields, flag, number, object, rows, string, trimmed},
     provider::{Pricing, PricingTier},
 };
@@ -163,16 +164,31 @@ pub struct NetworkTimeouts {
     pub semantic_timeout_ms: Option<u64>,
 }
 
+impl From<NetworkTimeout> for NetworkTimeouts {
+    fn from(row: NetworkTimeout) -> Self {
+        Self {
+            timeout_ms: row.timeout_ms.and_then(whole),
+            ttft_timeout_ms: row.ttft_timeout_ms.and_then(whole),
+            first_byte_timeout_ms: row.first_byte_timeout_ms.and_then(whole),
+            idle_timeout_ms: row.idle_timeout_ms.and_then(whole),
+            semantic_timeout_ms: row.semantic_timeout_ms.and_then(whole),
+        }
+    }
+}
+
 #[expect(
     clippy::as_conversions,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "the number is not negative, and a timeout drops the part of a millisecond"
 )]
+fn whole(millis: f64) -> Option<u64> {
+    (millis >= 0.0).then_some(millis as u64)
+}
+
 fn millis<'de, D: Deserializer<'de>>(from: D) -> Result<Option<u64>, D::Error> {
     let value = Value::deserialize(from)?;
-    let fraction = || value.as_f64().filter(|n| *n >= 0.0).map(|n| n as u64);
-    Ok(value.as_u64().or_else(fraction))
+    Ok(value.as_u64().or_else(|| value.as_f64().and_then(whole)))
 }
 
 /// The rates that a person wrote for a model, or one tier of them.

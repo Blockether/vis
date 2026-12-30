@@ -48,7 +48,54 @@ const fn worker(pointer: &'static str, name: &'static str) -> Shape {
 /// The files whose readers refuse an unknown key: both ends of a frame come from one contract.
 pub(super) const STRICT: &[&str] = &["runtime-protocol"];
 
+/// The shapes whose readers refuse an unknown key in a file that takes others. A wrong permission
+/// must not count as none, and a wrong key of a provider does nothing.
+pub(super) const STRICT_SHAPES: &[(&str, &str)] = &[
+    ("extension", "/$defs/grant"),
+    ("extension", "/$defs/executable"),
+    ("extension", "/$defs/permissions"),
+    ("extension", "/$defs/provider_preset"),
+    ("extension-release", "/$defs/protocol_range"),
+    ("symbol", "/$defs/callable"),
+    ("symbol", "/$defs/parameter"),
+];
+
 pub(super) const SHAPES: &[Shape] = &[
+    // What an extension declares about itself in its `vis-extension.json`.
+    shape("extension", "", "Manifest"),
+    shape(
+        "extension",
+        "/$defs/app/properties/placement",
+        "AppPlacement",
+    ),
+    shape(
+        "extension",
+        "/$defs/automation/properties/session",
+        "AutomationSession",
+    ),
+    shape("extension", "/$defs/grant/properties/mode", "GrantMode"),
+    shape("extension", "/$defs/hook/properties/phase", "HookPhase"),
+    shape("extension", "/$defs/host_home_mode", "HomeMode"),
+    shape(
+        "extension",
+        "/$defs/parameter/properties/type",
+        "ParameterTypes",
+    ),
+    Shape {
+        module: "extension",
+        ..shape(
+            "extension-release",
+            "/$defs/protocol_range",
+            "ProtocolRange",
+        )
+    },
+    shape("extension", "/$defs/provider_slot", "ProviderSlot"),
+    shape("extension", "/$defs/setting_callbacks", "SettingCallbacks"),
+    shape(
+        "extension",
+        "/$defs/automation/properties/triggers/items",
+        "AutomationTrigger",
+    ),
     event("gateway", "/$defs/session_event_type", "Kind"),
     event("gateway", "/$defs/step_updated_payload", "StepUpdated"),
     event("gateway", "/$defs/step_text_payload", "StepText"),
@@ -1702,6 +1749,11 @@ pub(super) const PLAIN: &[(&str, &str, Kind)] = &[
     // `vis-expr` compiles the actions of a node, as it compiles each expression.
     ("view", "/$defs/actions", Kind::Any),
     ("view", "/$defs/shortcut_key", Kind::Text),
+    // JSON Schemas of an author.
+    ("extension", "/properties/$defs", Kind::Object),
+    ("extension", "/$defs/tool/properties/result", Kind::Any),
+    // Vis leaves out a setting that it does not know, and keeps the extension.
+    ("extension", "/$defs/setting", Kind::Object),
     // The type of a parameter in its language goes to the runtime as it came.
     ("symbol", "/$defs/type", Kind::Object),
     // The config code reads a server and names each wrong key.

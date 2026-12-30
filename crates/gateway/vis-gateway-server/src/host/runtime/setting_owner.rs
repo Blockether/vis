@@ -1,7 +1,9 @@
 //! Dispatch scoped settings on the native runtime host.
 
 use super::*;
-use crate::host::extensions::{InstalledContext, setting_owner::Catalog};
+use crate::host::extensions::{
+    InstalledContext, package::manifest::SettingSlot, setting_owner::Catalog,
+};
 use vis_config::SettingSpec;
 use vis_contract::open::Object;
 use vis_gateway_core::services::{HostSettings, SettingTarget};
@@ -99,7 +101,7 @@ impl Installed {
         &self,
         target: SettingTarget<'_>,
         spec: &SettingSpec,
-        slot: &str,
+        slot: SettingSlot,
         args: Object,
     ) -> Result<(), ApiError> {
         if vis_contract::env::login::is_pending() {

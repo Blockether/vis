@@ -4,7 +4,11 @@ use super::*;
 use crate::host::extensions::package::native;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
-use vis_contract::{env::Var, foreign};
+use vis_contract::{
+    env::Var,
+    extension::{ManifestImplementations, NativeImplementation, ProtocolRange},
+    foreign,
+};
 use vis_tools::jail::files::{self, Authority, FileDoor, Identity};
 
 /// The entry the declaration names. A built-in never launches it.
@@ -51,34 +55,30 @@ struct Versioned {
 
 /// The declaration file of a built-in package. The declaration in the repository names no program.
 #[derive(Serialize)]
-struct Built<'a> {
+struct Built {
     #[serde(flatten)]
-    declaration: &'a Value,
-    implementations: Implementations,
+    declaration: Value,
+    implementations: ManifestImplementations,
 }
 
 /// How a built-in package runs: the gateway itself is its program.
-#[derive(Serialize)]
-struct Implementations {
-    native: NativeEntry,
-}
-
-impl Implementations {
-    const BUILT_IN: Self = Self {
-        native: NativeEntry {
-            entry: ENTRY,
-            protocol: manifest::ProtocolRange {
-                min: PROTOCOL_VERSION,
-                max: PROTOCOL_VERSION,
-            },
-        },
+fn built(declaration: Value) -> io::Result<Value> {
+    let own = ProtocolRange {
+        min: PROTOCOL_VERSION.into(),
+        max: PROTOCOL_VERSION.into(),
     };
-}
-
-#[derive(Serialize)]
-struct NativeEntry {
-    entry: &'static str,
-    protocol: manifest::ProtocolRange,
+    let native = NativeImplementation {
+        entry: ENTRY.into(),
+        protocol: own,
+    };
+    serde_json::to_value(Built {
+        declaration,
+        implementations: ManifestImplementations {
+            native: Some(native),
+            others: BTreeMap::new(),
+        },
+    })
+    .map_err(io::Error::other)
 }
 
 /// The name and version of each built-in package.
@@ -272,16 +272,13 @@ fn snapshot(
     } = *source;
     let (id, path) = crate::host::runtime::scratch::create_jailed("vis-ext-")?;
     let scratch = Scratch(path);
+    let declaration = built(declaration)?;
     let frozen = scratch.0.join("snapshot");
     fs::create_dir(&frozen)?;
     let installed = frozen.join("vis-extension.json");
     fs::write(
         &installed,
-        vis_codec::json::to_vec(&Built {
-            declaration: &declaration,
-            implementations: Implementations::BUILT_IN,
-        })
-        .map_err(io::Error::other)?,
+        vis_codec::json::to_vec(&declaration).map_err(io::Error::other)?,
     )?;
     let declaration = manifest::Declaration::read(declaration)?;
     let policy = grants::policy_with(
@@ -327,12 +324,10 @@ mod tests {
     #[test]
     fn each_built_in_has_a_valid_declaration_under_its_name() {
         for (name, declaration, _) in PACKAGES {
-            let mut declaration = declaration();
+            let declaration = declaration();
             assert_eq!(declaration["name"], name);
             assert!(declaration.get("implementations").is_none(), "{name}");
-            declaration["implementations"] = json!({
-                "native": {"entry": ENTRY, "protocol": {"min": PROTOCOL_VERSION, "max": PROTOCOL_VERSION}}
-            });
+            let declaration = built(declaration).unwrap();
             assert_eq!(
                 services::contracts::broken_part(&declaration),
                 None,

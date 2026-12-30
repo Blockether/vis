@@ -29,10 +29,13 @@ pub(in crate::host) mod session;
 #[cfg(windows)]
 use crate::compat::fs::{DirBuilderExt, symlink};
 use crate::{config::NativeConfigFiles, discovery};
-use manifest::{Declaration, Implementation};
+use manifest::Declaration;
+pub(crate) use manifest::SettingSlot;
 use record::{Declared, Journal, Receipt, SourceKind};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 pub(crate) use session::built_in;
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, symlink};
@@ -966,9 +969,8 @@ fn declared_entry<'a>(
     id: &str,
 ) -> io::Result<(&'a str, &'a str)> {
     let rows = &declaration.implementations;
-    let Some(Implementation::Entry(implementation)) = rows.get(id) else {
-        let is_native = |row: &Implementation| matches!(row, Implementation::Native { .. });
-        return Err(if rows.values().any(is_native) {
+    let Some(implementation) = rows.others.get(id) else {
+        return Err(if rows.native.is_some() {
             io::Error::other(
                 "The package is native. Install it from its Extension Center ID or the vis-extension-release.json of its release.",
             )
@@ -1254,9 +1256,7 @@ impl InstallHost<'_> {
             ));
         }
         if declaration.runtime.is_some()
-            || !matches!(declaration.contract_version, Some(1 | 2))
-            || declaration.tools.is_none()
-            || declaration.description.is_none()
+            || !matches!(declaration.contract_version, 1 | 2)
             || declaration.category.is_none()
         {
             return Err(bad("Use a publication declaration in vis-extension.json."));
@@ -1491,8 +1491,8 @@ impl InstallHost<'_> {
             .iter()
             .map(|p| confined(source, p, SOURCE_PRIVATE))
             .collect::<io::Result<Vec<_>>>()?;
-        for skill in &declaration.skills {
-            let path = confined(source, skill.path(), SOURCE_PRIVATE)?;
+        for skill in declaration.skills.iter().flatten() {
+            let path = confined(source, manifest::skill_path(skill), SOURCE_PRIVATE)?;
             if path == source.join(entry).parent().unwrap_or(source)
                 || !confined(&path, "SKILL.md", &[])?.is_file()
             {

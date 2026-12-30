@@ -61,6 +61,7 @@ async fn resolve_owner(
         .declaration
         .automations
         .iter()
+        .flatten()
         .any(|row| row.key == owner.key)
         .then_some(())?;
     Some((runtime, user, snapshot))

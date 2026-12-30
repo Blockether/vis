@@ -57,7 +57,7 @@ impl Installed {
         let mut rows = BTreeMap::new();
         for (name, (runtime, extension)) in catalog {
             runtimes.insert(name.clone(), runtime);
-            rows.insert(name, extension.automations.clone());
+            rows.insert(name, extension.automations.clone().unwrap_or_default());
         }
         let owned: Vec<_> = rows
             .iter()

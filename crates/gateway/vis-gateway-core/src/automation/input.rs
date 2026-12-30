@@ -2,12 +2,12 @@
 
 use super::{invalid, schedule};
 use crate::ApiError;
-use serde::Deserialize;
 use vis_contract::{
     automations::{
         AutomationInput, AutomationPatch, Definition, Delivery, DeliveryInput, Target,
-        TargetPersistent, TargetTemporary, Trigger,
+        TargetPersistent, TargetTemporary, Trigger, TriggerCron,
     },
+    extension::{Automation, AutomationSession, AutomationTrigger},
     nullable::Nullable,
 };
 
@@ -86,50 +86,33 @@ pub(crate) fn patched(
     check(definition, now)
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum DeclaredSession {
-    #[default]
-    Temporary,
-    Persistent,
-}
-
-/// An automation of an extension declaration (`extension.json` `/$defs/automation`).
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-pub struct Declared {
-    pub key: String,
-    name: String,
-    #[serde(default)]
-    doc: String,
-    triggers: Vec<Trigger>,
-    #[serde(default)]
-    session: DeclaredSession,
-    #[serde(default = "yes")]
-    push: bool,
-    #[serde(default = "yes")]
-    enabled: bool,
-}
-
-const fn yes() -> bool {
-    true
+/// An extension cannot declare a webhook, because its secret belongs to the person.
+fn trigger(row: AutomationTrigger) -> Trigger {
+    match row {
+        AutomationTrigger::Cron(row) => Trigger::Cron(TriggerCron {
+            expression: row.expression,
+            timezone: row.timezone,
+        }),
+        AutomationTrigger::Every { seconds } => Trigger::Every { seconds },
+        AutomationTrigger::Once { at } => Trigger::Once { at },
+    }
 }
 
 /// The definition of an automation that an extension of the project `root` declares.
-pub fn owned_definition(row: Declared, root: &str, now: u64) -> Result<Definition, ApiError> {
-    if row.doc.is_empty() {
-        return Err(invalid(
-            "The automation has no text that tells what it does",
-        ));
-    }
+pub fn owned_definition(row: Automation, root: &str, now: u64) -> Result<Definition, ApiError> {
+    let prompt = row.doc.filter(|doc| !doc.is_empty());
+    let prompt =
+        prompt.ok_or_else(|| invalid("The automation has no text that tells what it does"))?;
     let root = Some(root.to_owned()).filter(|root| !root.is_empty());
-    let target = match row.session {
-        DeclaredSession::Persistent => Target::Persistent(TargetPersistent { root }),
-        DeclaredSession::Temporary => Target::Temporary(TargetTemporary { root }),
+    let target = match row.session.unwrap_or(AutomationSession::Temporary) {
+        AutomationSession::Persistent => Target::Persistent(TargetPersistent { root }),
+        AutomationSession::Temporary => Target::Temporary(TargetTemporary { root }),
     };
     let name = row.name.trim().to_owned();
-    let mut definition = Definition::new(name, row.triggers, row.doc, target);
-    definition.enabled = row.enabled;
-    definition.delivery.push = row.push;
+    let triggers = row.triggers.into_iter().map(trigger).collect();
+    let mut definition = Definition::new(name, triggers, prompt, target);
+    definition.enabled = row.enabled.unwrap_or(true);
+    definition.delivery.push = row.push.unwrap_or(true);
     check(definition, now)
 }
 

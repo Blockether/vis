@@ -2,7 +2,7 @@
 
 use crate::host::extensions::package::{
     gateway_call::{given, shaped},
-    manifest::Manifest,
+    manifest::Declaration,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -52,7 +52,7 @@ struct Read {
 
 /// The settings of a package, and a sentence about each row that Vis leaves out.
 pub(in super::super) fn declarations(
-    declaration: &Manifest,
+    declaration: &Declaration,
     project: bool,
 ) -> (Vec<SettingSpec>, Vec<String>) {
     let mut left_out = Vec::new();
@@ -61,7 +61,7 @@ pub(in super::super) fn declarations(
         .iter()
         .filter_map(|row| {
             let external = row.is_external();
-            let spec = SettingSpec::extension(&row.json, &declaration.name, external);
+            let spec = SettingSpec::extension(&row.row, &declaration.name, external);
             let mut leave_out = |reason: &dyn std::fmt::Display| {
                 left_out.push(format!("Setting \"{}\" is left out: {reason}.", row.id));
             };

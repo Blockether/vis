@@ -15,10 +15,9 @@ use std::{
     io::{self, IsTerminal, Read},
     path::Path,
 };
-use vis_contract::foreign;
-use vis_contract::package::Target;
+use vis_contract::{extension::ProtocolRange, foreign, package::Target};
 use vis_gateway_server::{
-    native_extension::{self, ApprovedRelease, ArchiveReview, ProtocolRange, Review},
+    native_extension::{self, ApprovedRelease, ArchiveReview, Review},
     vis_cli::{self, Command, Extension, LocalCommand, Name},
 };
 
@@ -309,7 +308,7 @@ impl Manifest {
         if !native_extension::release_identity(&self.id, &self.version) {
             return Err(invalid("Invalid native extension ID or version."));
         }
-        if !self.protocol.supported() {
+        if !native_extension::is_supported(&self.protocol) {
             return Err(invalid(
                 "The native extension worker protocol is outside the release range.",
             ));
@@ -403,7 +402,7 @@ fn prepare_source(
         },
         manifest
             .as_ref()
-            .map(|m| (m.id.as_str(), m.version.as_str(), m.protocol)),
+            .map(|m| (m.id.as_str(), m.version.as_str(), &m.protocol)),
     )?;
     Ok(Some((review, insecure)))
 }

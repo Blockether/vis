@@ -104,7 +104,11 @@ impl Printer {
         for item in items {
             match &item.form {
                 Form::Words(_) => {}
-                Form::Structure { fields, is_open } => self.structure(item, fields, *is_open),
+                Form::Structure {
+                    fields,
+                    is_open,
+                    others,
+                } => self.structure(item, fields, *is_open, others.as_ref()),
                 Form::Tagged {
                     tag,
                     variants,
@@ -134,10 +138,10 @@ impl Printer {
         self.line("    }");
     }
 
-    fn structure(&mut self, item: &Item, fields: &[Field], is_open: bool) {
+    fn structure(&mut self, item: &Item, fields: &[Field], is_open: bool, others: Option<&Kind>) {
         self.out.push('\n');
         self.about(item, "");
-        if is_open {
+        if is_open && others.is_none() {
             self.doc("", Some(OPEN));
         }
         let mut more = item.derives.to_vec();
@@ -170,9 +174,16 @@ impl Printer {
         for field in fields {
             self.field(&item.module, field, "    ", "pub ");
         }
+        if let Some(others) = others {
+            let kind = self.kind(&item.module, others);
+            self.line("    #[serde(flatten)]");
+            self.line(&format!("    pub others: {kind},"));
+        }
         self.is_request = false;
         self.line("}");
-        self.constructor(&item.name, &item.module, fields);
+        if others.is_none() {
+            self.constructor(&item.name, &item.module, fields);
+        }
         if fields.iter().any(|field| field.print == Print::Nothing) {
             self.quiet_debug(&item.name);
         }

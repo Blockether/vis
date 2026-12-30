@@ -8,10 +8,9 @@ fn a_runtime_uses_its_declared_regular_entry_only() {
     let scratch = Scratch(create_dir(&env::temp_dir().canonical().unwrap().join(id)).unwrap());
     let source = &scratch.0;
     fs::write(source.join("default.src"), "not the entry").unwrap();
-    let declaration = Declaration::read(
+    let declaration = manifest::declared(
         json!({"implementations":{"test":"declared.src#handler","other":"default.src"}}),
-    )
-    .unwrap();
+    );
     assert!(declared_entry(source, &declaration, "missing").is_err());
     assert!(declared_entry(source, &declaration, "test").is_err());
     symlink("default.src", source.join("declared.src")).unwrap();

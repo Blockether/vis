@@ -29,7 +29,7 @@ mod state_directory;
 mod views;
 pub(in crate::host) use automation::{AutomationCall, run_automation};
 
-use super::manifest::{Audience, Callable, Manifest, Parameter, Phase, Tool, Whole};
+use super::manifest::{Declaration, SettingSlot, accepts, has_setting, skill_path};
 use super::*;
 use crate::host::{environment, extensions::loose_review, runtime::hello_limits};
 use crate::server::Canonical;
@@ -40,8 +40,10 @@ use std::{
 };
 use vis_contract::{
     activity::Projection,
-    extensions::ExtensionLayer,
+    extension::{Grant, GrantMode, HookPhase, Parameter, Tool},
+    extensions::{Callable, CallableParameter, ExtensionLayer, PromptAudience},
     foreign,
+    nullable::Nullable,
     open::{Object, fields_of},
     package::Descriptor,
     runtime::{ParameterKind, ToolBinding, ToolParameter},
@@ -259,14 +261,14 @@ fn approval_gap(error: io::Error, runtime: &str) -> io::Error {
 }
 
 /// The `before` and `after` operation hooks that `decl` declares and the worker bound.
-fn declared_hooks(decl: &Manifest, bound: &Bound, worker: usize) -> Vec<OpHook> {
-    let hooks = decl.hooks.iter().filter_map(|row| {
+fn declared_hooks(decl: &Declaration, bound: &Bound, worker: usize) -> Vec<OpHook> {
+    let hooks = decl.hooks.iter().flatten().filter_map(|row| {
         let hook = OpHook {
             worker,
             target: format!("hooks/{}", row.id),
-            is_before: row.phase == Phase::Before,
+            is_before: row.phase == HookPhase::Before,
             ops: row.ops.clone(),
-            is_async: row.is_async,
+            is_async: row.is_async == Some(true),
         };
         bound.bound.contains(&hook.target).then_some(hook)
     });
@@ -337,7 +339,7 @@ fn callback_slot(
 struct Export {
     worker: usize,
     target: String,
-    declaration: Whole<Tool>,
+    declaration: Tool,
     /// The runtime name of a loose tool with a declared signature, such as `search/pages`.
     binding: Option<String>,
 }
@@ -387,24 +389,46 @@ impl Export {
     /// The arguments as the prompt shows them.
     fn shown_parameters(&self) -> String {
         let shown = self.signature().map_or_else(
-            || {
-                let written: Written = foreign::view(&self.declaration.json);
-                vis_codec::json::to_string(&written.parameters)
+            || vis_codec::json::to_string(&self.declaration.parameters),
+            |signature| {
+                let shown = signature.parameters.iter().map(ShownParameter::of);
+                vis_codec::json::to_string(&shown.collect::<Vec<_>>())
             },
-            |signature| vis_codec::json::to_string(&signature.parameters),
         );
         shown.unwrap_or_default()
     }
 }
 
-/// The parameters of a tool with each key that its author wrote.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Written {
-    parameters: Option<Value>,
+/// What the prompt shows of a parameter of a loose tool, in this order.
+#[expect(clippy::struct_excessive_bools, reason = "the runtime sends them")]
+#[derive(Serialize)]
+struct ShownParameter<'a> {
+    name: &'a str,
+    required: bool,
+    kind: vis_contract::runtime::ParameterKind,
+    has_default: bool,
+    default_is_none: bool,
 }
 
-fn check_bind(decl: &Manifest, bound: &Bound) -> io::Result<()> {
+impl<'a> ShownParameter<'a> {
+    fn of(row: &'a CallableParameter) -> Self {
+        Self {
+            name: &row.name,
+            required: row.required,
+            kind: row.kind,
+            has_default: row.has_default,
+            default_is_none: row.default_is_none,
+        }
+    }
+}
+
+/// The default of a parameter, which can be null.
+fn given(default: &Nullable<Value>) -> Option<Value> {
+    let default = default.clone().given()?;
+    Some(default.unwrap_or_default())
+}
+
+fn check_bind(decl: &Declaration, bound: &Bound) -> io::Result<()> {
     let mut ids = BTreeSet::new();
     for (group, tool) in decl.all_tools() {
         let id = &tool.id;
@@ -424,11 +448,11 @@ fn check_bind(decl: &Manifest, bound: &Bound) -> io::Result<()> {
     }
     ids.extend(decl.callbacks());
     for (row, slots) in providers::declared(decl) {
-        ids.extend(slots.map(|(slot, _)| providers::target(&row.id, slot)));
+        ids.extend(slots.map(|slot| providers::target(&row.id, slot)));
     }
     for row in &decl.settings {
-        let is_bound = |slot| actual.contains(format!("settings/{}/{slot}", row.id).as_str());
-        if is_bound("read") != is_bound("write") {
+        let is_bound = |slot| actual.contains(row.target(slot).as_str());
+        if is_bound(SettingSlot::Read) != is_bound(SettingSlot::Write) {
             return Err(bad("Bind both setting readers and writers."));
         }
     }
@@ -441,7 +465,7 @@ fn check_bind(decl: &Manifest, bound: &Bound) -> io::Result<()> {
 
 /// Check the bind of an installed and approved package. Return the host
 /// grants that it added for its jailed children.
-fn check_installed_bind(decl: &Manifest, bound: &Bound) -> io::Result<Vec<grants::Grant>> {
+fn check_installed_bind(decl: &Declaration, bound: &Bound) -> io::Result<Vec<Grant>> {
     let requests = bound.grants.as_deref().unwrap_or_default();
     let unchecked = Bound {
         grants: None,
@@ -827,10 +851,11 @@ impl Snapshot {
         self.declaration
             .skills
             .iter()
+            .flatten()
             .map(|row| vis_gateway_core::skills::PackageDir {
                 package: self.name().to_owned(),
-                dir: release.join(row.path()).to_string_lossy().into_owned(),
-                own_setting: row.has_setting(),
+                dir: release.join(skill_path(row)).to_string_lossy().into_owned(),
+                own_setting: has_setting(row),
             })
             .collect()
     }
@@ -884,7 +909,7 @@ async fn hello_settings(
 /// The session root grant is the session's own and is not repeated here.
 fn extension_shell(
     name: &str,
-    declaration: &Manifest,
+    declaration: &Declaration,
     user: &Path,
     scratch: &Path,
 ) -> vis_gateway_core::services::ExtensionShell {
@@ -905,8 +930,8 @@ fn extension_shell(
         }
         let path = path.to_string_lossy().into_owned();
         match row.mode {
-            grants::GrantMode::Read => shell.read.push(path),
-            grants::GrantMode::ReadWrite => shell.read_write.push(path),
+            GrantMode::Read => shell.read.push(path),
+            GrantMode::ReadWrite => shell.read_write.push(path),
         }
     }
     shell
@@ -1090,13 +1115,13 @@ fn admitted_row(
 /// A declared tool with its name in the worker and its name in the session.
 struct NamedTool<'a> {
     group: Option<&'a str>,
-    tool: &'a Whole<Tool>,
+    tool: &'a Tool,
     target: String,
     public: String,
 }
 
-fn named_tools(decl: &Manifest, loose: bool) -> impl Iterator<Item = NamedTool<'_>> {
-    let grouped = !decl.groups.is_empty();
+fn named_tools(decl: &Declaration, loose: bool) -> impl Iterator<Item = NamedTool<'_>> {
+    let grouped = decl.groups.iter().flatten().next().is_some();
     let alias = decl.alias.as_ref().unwrap_or(&decl.name);
     decl.all_tools().map(move |(group, tool)| {
         let id = &tool.id;
@@ -1876,10 +1901,11 @@ impl Extensions {
         extensions
     }
 
-    pub(in crate::host) fn advertised_alias(decl: &Manifest) -> Option<&str> {
+    pub(in crate::host) fn advertised_alias(decl: &Declaration) -> Option<&str> {
         let alias = decl.alias.as_deref()?;
         let mut tools = decl.all_tools().peekable();
-        (tools.peek().is_none() || tools.any(|(_, tool)| !tool.hidden)).then_some(alias)
+        (tools.peek().is_none() || tools.any(|(_, tool)| tool.hidden != Some(true)))
+            .then_some(alias)
     }
 
     pub(in crate::host) fn cancelled_activity(
@@ -2086,7 +2112,7 @@ impl Extensions {
 
     /// One worker, with its tools shared at once.
     #[cfg(test)]
-    fn with_worker(worker: Worker, bound: Bound, decl: &Manifest) -> Self {
+    fn with_worker(worker: Worker, bound: Bound, decl: &Declaration) -> Self {
         let mut extensions = Self::default();
         let mut tools = BTreeMap::new();
         extensions.add(&mut tools, worker, bound, decl);
@@ -2118,7 +2144,7 @@ impl Extensions {
         tools: &mut BTreeMap<String, Export>,
         worker: Worker,
         bound: Bound,
-        decl: &Manifest,
+        decl: &Declaration,
     ) {
         let index = self.workers.len();
         let loose = worker.discovered;
@@ -2184,7 +2210,7 @@ impl Extensions {
         };
         let tools = self.declarations().filter_map(|tool| {
             let language = self.project_language(&tool.tool)?;
-            (!self.export(&tool.tool)?.declaration.hidden).then_some((language, tool))
+            (self.export(&tool.tool)?.declaration.hidden != Some(true)).then_some((language, tool))
         });
         row.common
             .get_or_insert_default()
@@ -2199,7 +2225,7 @@ impl Extensions {
         use std::fmt::Write as _;
         for (public, export) in self.tools.iter() {
             let name = export.bound_name(public);
-            if export.declaration.hidden || self.project_language(name).is_some() {
+            if export.declaration.hidden == Some(true) || self.project_language(name).is_some() {
                 continue;
             }
             let _ = write!(
@@ -2571,7 +2597,7 @@ fn project_prompts(
 }
 
 /// The prompt of one extension: the fixed manifest text, and a slot for its context.
-fn extension_prompt(decl: &Manifest, context: bool) -> Option<vis_engine::prompt::Extension> {
+fn extension_prompt(decl: &Declaration, context: bool) -> Option<vis_engine::prompt::Extension> {
     let text = decl.prompt.clone().unwrap_or_default();
     if text.is_empty() && !context {
         return None;
@@ -2585,9 +2611,9 @@ fn extension_prompt(decl: &Manifest, context: bool) -> Option<vis_engine::prompt
         subagent: None,
     };
     *match decl.prompt_audience {
-        Some(Audience::Leader) => &mut prompt.leader,
-        Some(Audience::Subagent) => &mut prompt.subagent,
-        Some(Audience::All) | None => &mut prompt.common,
+        Some(PromptAudience::Leader) => &mut prompt.leader,
+        Some(PromptAudience::Subagent) => &mut prompt.subagent,
+        Some(PromptAudience::All) | None => &mut prompt.common,
     } = Some(text);
     Some(prompt)
 }
@@ -2608,15 +2634,15 @@ fn arguments(parameters: &[Parameter], args: Arguments) -> Option<Object> {
     let mut out = Object::new();
     for param in parameters {
         let mut value = input.remove(&param.name);
-        for alias in &param.aliases {
+        for alias in param.aliases.iter().flatten() {
             if let Some(aliased) = input.remove(alias)
                 && value.replace(aliased).is_some()
             {
                 return None;
             }
         }
-        if let Some(value) = value.or_else(|| param.default.clone()) {
-            if !param.kinds.accept(&value) {
+        if let Some(value) = value.or_else(|| given(&param.default)) {
+            if !accepts(&param.r#type, &value) {
                 return None;
             }
             out.insert(param.name.clone(), value);
@@ -2630,13 +2656,13 @@ fn arguments(parameters: &[Parameter], args: Arguments) -> Option<Object> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use manifest::declared;
+    use manifest::{declared, filled_tool};
 
-    fn tool(json: Value) -> Whole<Tool> {
-        serde_json::from_value(json).unwrap()
+    fn tool(json: Value) -> Tool {
+        serde_json::from_value(filled_tool(json)).unwrap()
     }
 
-    fn export(declaration: Whole<Tool>, binding: Option<String>) -> Export {
+    fn export(declaration: Tool, binding: Option<String>) -> Export {
         Export {
             worker: 0,
             target: String::new(),
@@ -2751,8 +2777,8 @@ mod tests {
     #[test]
     fn project_prompts_keep_one_guide_and_each_live_context() {
         let prompt = |name: &str, body: &str| {
-            let row = Declaration::read(json!({"name":name, "prompt":body}));
-            extension_prompt(&row.unwrap(), false).unwrap()
+            let row = declared(json!({"name":name, "prompt":body}));
+            extension_prompt(&row, false).unwrap()
         };
         let shared = vis_lang::PROMPT;
         let prompts = project_prompts([
@@ -2874,12 +2900,11 @@ mod tests {
     #[test]
     fn a_package_dispatches_each_bound_operation_hook() {
         // User report: the vis-review hook never ran after a py3 block.
-        let decl = Declaration::read(json!({"hooks":[
+        let decl = declared(json!({"hooks":[
             {"id":"after_step","handler":"after_step","phase":"after","ops":["py3"],"is_async":true},
             {"id":"before_block","handler":"before_block","phase":"before","ops":["py*"]},
             {"id":"unbound","handler":"unbound","phase":"before","ops":["py3"]}
-        ]}))
-        .unwrap();
+        ]}));
         let bound = Bound {
             bound: vec!["hooks/after_step".into(), "hooks/before_block".into()],
             grants: None,
@@ -3030,9 +3055,12 @@ mod tests {
             "has_default":true,"default_is_none":false,"default_source":"10",
             "type":{"kind":"scalar","name":"int"}});
         let contract = json!({"version":1,"name":"search.pages","tag":"observation",
-            "description":"Read pages.","signature":"(limit=10, /)","parameters":[parameter]});
-        let tool = tool(json!({"id":"pages","doc":"Read pages.",
-            "parameters":[{"name":"limit","required":false}],"result":true,"contract":contract}));
+            "description":"Read pages.","signature":"(limit=10, /)","parameters":[parameter],
+            "returns":{"kind":"any"}});
+        let plain = tool(json!({"id":"pages"}));
+        let tool = tool(json!({"id":"pages",
+            "parameters":[{"name":"limit","type":"integer","required":false}],
+            "contract":contract}));
         let binding = declared_binding(true, Some("search"), &tool);
         assert_eq!(binding.as_deref(), Some("search/pages"));
         assert_eq!(
@@ -3040,8 +3068,6 @@ mod tests {
             Some("pages")
         );
         assert_eq!(declared_binding(false, Some("search"), &tool), None);
-        let plain: Whole<Tool> =
-            serde_json::from_value(json!({"id":"pages","parameters":[]})).unwrap();
         assert_eq!(declared_binding(true, Some("search"), &plain), None);
         let declared = export(tool.clone(), binding);
         assert_eq!(declared.bound_name("search.pages"), "search/pages");
@@ -3061,7 +3087,7 @@ mod tests {
         );
         assert_eq!(
             plain.shown_parameters(),
-            r#"[{"name":"limit","required":false}]"#
+            r#"[{"name":"limit","type":"integer","required":false}]"#
         );
     }
 
@@ -3113,7 +3139,7 @@ mod tests {
             Extensions::advertised_alias(&declaration).map(str::to_owned)
         };
         assert_eq!(shown(&row).as_deref(), Some("fixture"));
-        row["groups"] = json!([{"methods":[{"id":"private","hidden":true}]}]);
+        row["groups"] = json!([{"namespace":"own","methods":[{"id":"private","hidden":true}]}]);
         assert_eq!(shown(&row), None);
         row["tools"] = json!([{"id":"public","hidden":false}]);
         assert_eq!(shown(&row).as_deref(), Some("fixture"));
@@ -3169,7 +3195,7 @@ mod tests {
     #[test]
     fn an_extension_with_a_reserved_tool_name_does_not_load() {
         let language = &crate::host::runtime::interpreter::LANGUAGE;
-        let take_all = |decl: &Manifest, loose: bool| {
+        let take_all = |decl: &Declaration, loose: bool| {
             let tools = named_tools(decl, loose).map(|tool| tool.public);
             reserved(language).take(&decl.name, tools)
         };
@@ -3229,7 +3255,7 @@ mod tests {
     #[test]
     fn bind_checks_tools_and_only_admits_known_callbacks() {
         let decl = declared(
-            json!({"tools":[{"id":"plain"}], "groups":[{"namespace":"g","methods":[{"id":"call"}]}], "hooks":[{"id":"before","phase":"before","ops":["bash"]}]}),
+            json!({"tools":[{"id":"plain"}], "groups":[{"namespace":"g","methods":[{"id":"call"}]}], "hooks":[{"id":"before","handler":"before","phase":"before","ops":["bash"]}]}),
         );
         let result = |names: &[&str]| Bound {
             bound: names.iter().map(|s| (*s).into()).collect(),

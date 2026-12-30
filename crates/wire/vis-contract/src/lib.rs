@@ -28,6 +28,7 @@ pub mod council;
 pub mod decisions;
 pub mod env;
 pub mod event;
+pub mod extension;
 pub mod extensions;
 pub mod failure;
 pub mod files;
