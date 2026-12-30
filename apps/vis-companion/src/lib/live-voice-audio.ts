@@ -99,26 +99,26 @@ export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
     this.onFailure = onFailure;
     // Resume inside the request. The permission prompt can outlast it.
     const resumed = context.resume();
-    // The prompt takes the focus and can change the device list. Ask before both are watched.
+    // Get permission before connecting to the gateway.
     if ((await microphonePermission())?.state !== 'granted') {
       const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
       probe.getTracks().forEach((track) => track.stop());
     }
     if (this.context !== context) throw new Error('Voice start was cancelled.');
-    const lost = () => onFailure('Voice stopped because the audio device or window changed.');
+    // A visible window can lose focus and unrelated devices can come and go.
+    // The active track reports disconnection through its own ended event.
+    const hiddenMessage = 'Voice stopped because the page was hidden.';
+    if (document.hidden) throw new Error(hiddenMessage);
     const hidden = () => {
-      if (document.hidden) lost();
+      if (document.hidden) onFailure(hiddenMessage);
     };
     const stateChanged = () => {
-      if (context.state !== 'running' && this.context === context) lost();
+      if (context.state !== 'running' && this.context === context)
+        onFailure('Audio was interrupted.');
     };
-    window.addEventListener('blur', lost);
     document.addEventListener('visibilitychange', hidden);
-    navigator.mediaDevices.addEventListener('devicechange', lost);
     this.disposeListeners = () => {
-      window.removeEventListener('blur', lost);
       document.removeEventListener('visibilitychange', hidden);
-      navigator.mediaDevices.removeEventListener('devicechange', lost);
       context.removeEventListener('statechange', stateChanged);
     };
     await resumed;

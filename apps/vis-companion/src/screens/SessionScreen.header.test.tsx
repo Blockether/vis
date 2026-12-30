@@ -44,6 +44,31 @@ describe('the composer under an open artifacts sheet', () => {
     expect(composer).not.toHaveClass('hidden');
   });
 
+  it('folds a stopped voice into Working and lets the user dismiss it there', async () => {
+    const capabilities = {
+      version: 1,
+      features: {
+        voice: { enabled: true, model: { status: 'ready' } },
+        attachments: { max_files: 8, media_types: ['image/*'] },
+      },
+    };
+    renderSessionScreen({
+      session: sessionFixture({ status: 'running', live: true, current_turn_id: 't1',
+        running_started_at: Date.now(), running_request: 'Test voice' }),
+      client: { cachedCapabilities: () => capabilities, capabilities: async () => capabilities },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Start hands-free voice' }));
+    const toggle = await screen.findByRole('button', { name: /Voice stopped/i });
+    expect(toggle.closest('[data-live-phase]')).not.toBeNull();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: 'Retry voice' })).toBeNull();
+    fireEvent.click(toggle);
+    expect(await screen.findByRole('button', { name: 'Retry voice' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Close voice panel' }));
+    expect(screen.queryByRole('button', { name: /Voice stopped/i })).toBeNull();
+    expect(document.querySelector('[data-live-phase]')).toBeVisible();
+  });
+
   // Regression: opening an artifact hid the controls of the voice conversation.
   it('keeps the hands-free controls on the artifact surface', async () => {
     const user = userEvent.setup();

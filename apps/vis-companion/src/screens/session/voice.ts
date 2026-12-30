@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDictation, useReportDictation } from '../../lib/dictation';
 import { DictationSocket } from '../../lib/dictation-socket';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from '../../lib/live-voice-owner';
+import type { StatusLine } from '../../components/StatusLines';
 import type { VoiceDownload } from '../../lib/live-voice-model';
 import { speechOutput } from '../../lib/speech';
 import type { VoiceProgress } from '../../lib/types';
@@ -36,6 +37,7 @@ export function useVoiceState({
   const [liveVoiceActive, setLiveVoiceActive] = useState(false);
   // The model that a hands-free start waits for.
   const [speechDownload, setSpeechDownload] = useState<VoiceDownload | null>(null);
+  const [voiceFailure, setVoiceFailure] = useState<StatusLine | null>(null);
   const [voiceToolbar, setVoiceToolbar] = useState<HTMLDivElement | null>(null);
   const [voiceControlsTarget, setVoiceControlsTarget] = useState<HTMLDivElement | null>(null);
   const [voiceStarting, setVoiceStarting] = useState(false);
@@ -87,7 +89,7 @@ export function useVoiceState({
   return {
     securePage, dictationPressRef, dictationPressedRef, settleDictationPress, voicePhase, setVoicePhase,
     dictationPreview, setVoicePreview, readingRef, voicePhaseRef, retryPendingVoiceRef, liveVoiceActive,
-    setLiveVoiceActive, speechDownload, setSpeechDownload, voiceToolbar, setVoiceToolbar, voiceControlsTarget, setVoiceControlsTarget,
+    voiceFailure, setVoiceFailure, setLiveVoiceActive, speechDownload, setSpeechDownload, voiceToolbar, setVoiceToolbar, voiceControlsTarget, setVoiceControlsTarget,
     voiceStarting, setVoiceStarting, voiceAcquisitionRef, voiceHandoffRef, voiceVisitRef, voiceMountedRef,
     liveVoiceRequest, setLiveVoiceRequest, reportDictation, dictatingElsewhere, deviceVoice, isVoiceHere,
     isVoiceElsewhere, isVoicePanelShown, voiceProgress, setVoiceProgress, voiceRequested,

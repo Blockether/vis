@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Capacitor } from '@capacitor/core';
 import {
   CircleAlertIcon,
-  CircleXIcon,
   CloseIcon,
   LoadingIcon,
   MicIcon,
@@ -15,6 +14,7 @@ import {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { Button } from '@/components/ui/button';
+import { StatusLines, type StatusLine } from './StatusLines';
 import { Checkbox } from '@/components/ui/checkbox';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import {
@@ -74,12 +74,14 @@ export function LiveVoicePanel({
   onActive,
   onBegin,
   onDownload,
+  onFailure,
   mayStartAfterDownload,
 }: {
   client: LiveVoiceGateway & VoiceModelSource & { readonly base: string };
   sid: string;
   title: string;
   disabled: boolean;
+  onFailure?: (line: StatusLine | null) => void;
   startRequest?: number;
   controlsTarget?: Element | null;
   toolbar?: Element | null;
@@ -219,6 +221,18 @@ export function LiveVoicePanel({
   useStartRequest(startRequest, () => {
     if (!needsConsent && !isLiveVoiceActive(mine)) void start();
   });
+  const dismiss = useCallback(() => {
+    setDismissed(ownSession());
+    setReason(null);
+    setRequested(false);
+  }, [ownSession]);
+  const retry = useCallback(() => {
+    if (!needsConsent) return void start();
+    setDismissed(ownSession());
+    setReason(null);
+    setConsent(false);
+    setRequested(true);
+  }, [needsConsent, ownSession, start]);
   const ownToolbar = controlsTarget ? null : toolbar;
   const renderControls = (content: ReactNode) =>
     controlsTarget ? createPortal(content, controlsTarget) : content;
@@ -258,6 +272,8 @@ export function LiveVoicePanel({
       allowMobileTest={consent}
       onAllowMobileTest={setConsent}
       reason={reason}
+      onFailure={onFailure}
+      onRetry={retry}
       onStart={() => void start()}
       onMute={(next) => {
         muted.current = next;
@@ -269,13 +285,24 @@ export function LiveVoicePanel({
       onEnd={() => {
         void ownSession()?.stop();
       }}
-      onDismiss={() => {
-        setDismissed(ownSession());
-        setReason(null);
-        setRequested(false);
-      }}
+      onDismiss={dismiss}
     />
   );
+}
+
+function useVoiceFailure(stopped: boolean, text: string, disabled: boolean, run: () => void,
+  onDismiss?: () => void, onFailure?: (line: StatusLine | null) => void) {
+  const failure = useMemo<StatusLine | null>(() => stopped ? {
+    id: 'live-voice', state: 'failed', text, summary: 'Voice stopped',
+    region: 'Hands-free voice', dismissLabel: 'Close voice panel', onDismiss,
+    retry: { label: 'Retry voice', disabled, run },
+  } : null, [stopped, text, disabled, onDismiss, run]);
+  useLayoutEffect(() => {
+    if (!onFailure || !failure) return;
+    onFailure(failure);
+    return () => onFailure(null);
+  }, [onFailure, failure]);
+  return failure;
 }
 
 /** Present media state without acquiring a device or opening a connection. */
@@ -286,6 +313,8 @@ export function LiveVoicePanelContent({
   toolbar,
   disabled,
   reason,
+  onFailure,
+  onRetry,
   onStart,
   onMute,
   onOutputMute,
@@ -304,7 +333,9 @@ export function LiveVoicePanelContent({
   waiting?: string | null;
   toolbar?: Element | null;
   disabled: boolean;
+  onFailure?: (line: StatusLine | null) => void;
   reason: string | null;
+  onRetry?: () => void;
   onStart: () => void;
   onMute: (muted: boolean) => void;
   onOutputMute: (muted: boolean) => void;
@@ -319,6 +350,12 @@ export function LiveVoicePanelContent({
 }) {
   const [menu, setMenu] = useState<MenuPosition | null>(null);
   const { status, stopped, cancelTarget, face, details, live, stoppable } = voicePresentation({ connecting, waiting, view, reason });
+  const message = reason || view?.message || 'Voice stopped.';
+  const uncertain = view && !view.reconciled;
+  const text = uncertain ? 'Check the session before retrying. ' + message : message;
+  const run = onRetry ?? onStart;
+  const failure = useVoiceFailure(stopped, text, disabled, run, onDismiss, onFailure);
+  if (failure) return onFailure ? null : <StatusLines lines={[failure]} />;
   const actions = status && face && (
     <VoiceActions {...{
       toolbar, face, details, live, status, onMute, stoppable, onStopSpeech, onEnd, menu, setMenu, view,
@@ -336,7 +373,7 @@ export function LiveVoicePanelContent({
   return (
     <section
       aria-label="Hands-free voice"
-      className={`px-(--layout-md) face-app ${stopped ? 'border border-err-edge bg-err-surface pt-(--layout-xs) pb-(--layout-md)' : 'py-(--layout-xs)'}`}
+      className="px-(--layout-md) face-app py-(--layout-xs)"
     >
       {face && (
         <div className="flex min-h-11 items-center gap-(--layout-gap) mouse:min-h-7">
@@ -352,15 +389,10 @@ export function LiveVoicePanelContent({
             )}
           </div>
           {actions}
-          {stopped && onDismiss && (
-            <Button size="icon" aria-label="Close voice panel" variant="ghost" align="trailing" className="-mt-(--layout-xs)" onClick={onDismiss}>
-              <CloseIcon className="size-(--vis-icon-action)" />
-            </Button>
-          )}
         </div>
       )}
       <VoiceNotices {...{
-        view, reason, status, face, stopped, mobile, allowMobileTest, onAllowMobileTest, onDismiss,
+        view, status, mobile, allowMobileTest, onAllowMobileTest, onDismiss,
         disabled, onStart,
       }} />
     </section>
@@ -402,9 +434,7 @@ function voicePresentation({ connecting, waiting, view, reason }: {
           ink: 'text-accent-ink',
         },
       }[status.state]
-    : stopped
-      ? { title: 'Voice stopped', Icon: CircleXIcon, ink: 'text-err-ink' }
-      : null;
+    : null;
   // The headline shows one state. The line below shows the task and the speech.
   const details = status
     ? [
@@ -474,14 +504,11 @@ function VoiceActions({
 }
 
 function VoiceNotices({
-  view, reason, status, face, stopped, mobile, allowMobileTest, onAllowMobileTest, onDismiss,
+  view, status, mobile, allowMobileTest, onAllowMobileTest, onDismiss,
   disabled, onStart,
 }: {
   view: LiveVoiceView | null;
-  reason: string | null;
   status: ReturnType<typeof voicePresentation>['status'];
-  face: ReturnType<typeof voicePresentation>['face'];
-  stopped: boolean;
   mobile: boolean;
   allowMobileTest: boolean;
   onAllowMobileTest: ((allowed: boolean) => void) | undefined;
@@ -499,22 +526,12 @@ function VoiceNotices({
           {view.transcript}
         </p>
       )}
-      {reason && (
-        <p role="status" className="mt-(--layout-xs) type-detail">
-          {reason}
-        </p>
-      )}
       {view?.message && (
         <p role="status" className="mt-(--layout-xs) type-detail">
           {view.message}
         </p>
       )}
-      {view && !status && !view.reconciled && (
-        <p role="status" className="mt-(--layout-xs) type-detail text-muted">
-          Check the session before repeating a request. Its admission may be uncertain.
-        </p>
-      )}
-      <VoiceConsent {...{ status, face, stopped, mobile, allowMobileTest, onAllowMobileTest, onDismiss, disabled, onStart }} />
+      <VoiceConsent {...{ status, mobile, allowMobileTest, onAllowMobileTest, onDismiss, disabled, onStart }} />
     </>
   );
 }
@@ -572,10 +589,8 @@ function VoiceOptions({ live, menu, setMenu, view, onOutputMute, cancelTarget, o
   );
 }
 
-function VoiceConsent({ status, face, stopped, mobile, allowMobileTest, onAllowMobileTest, onDismiss, disabled, onStart }: {
+function VoiceConsent({ status, mobile, allowMobileTest, onAllowMobileTest, onDismiss, disabled, onStart }: {
   status: ReturnType<typeof voicePresentation>['status'];
-  face: ReturnType<typeof voicePresentation>['face'];
-  stopped: boolean;
   mobile: boolean;
   allowMobileTest: boolean;
   onAllowMobileTest: ((allowed: boolean) => void) | undefined;
@@ -586,7 +601,7 @@ function VoiceConsent({ status, face, stopped, mobile, allowMobileTest, onAllowM
   return (
     <>
       {!status && (
-        <div className={face ? 'mt-(--layout-sm)' : ''}>
+        <div>
           {mobile && (
             <>
               <p className="type-detail text-muted">
@@ -601,9 +616,9 @@ function VoiceConsent({ status, face, stopped, mobile, allowMobileTest, onAllowM
               </Checkbox>
             </>
           )}
-          {!stopped && <Button variant="cancel" onClick={onDismiss}>Cancel</Button>}
-          <Button variant={stopped ? 'outline' : 'default'} disabled={disabled || (mobile && !allowMobileTest)} onClick={onStart}>
-            {stopped ? 'Retry voice' : 'Start voice'}
+          <Button variant="cancel" onClick={onDismiss}>Cancel</Button>
+          <Button disabled={disabled || (mobile && !allowMobileTest)} onClick={onStart}>
+            Start voice
           </Button>
         </div>
       )}

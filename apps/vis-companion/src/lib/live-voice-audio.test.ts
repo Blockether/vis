@@ -237,22 +237,51 @@ describe('browser live audio lifecycle', () => {
     for (let i = 0; i < 50; i++) value.play(new Int16Array(480), vi.fn());
     expect(() => value.play(new Int16Array(480), vi.fn())).toThrow('credit');
   });
-  it('fails on a lost track, focus, device, or suspended context and removes listeners', async () => {
+  it('keeps playing in a visible window through blur and device list changes', async () => {
+    const value = audio();
+    const failure = vi.fn();
+    const played = vi.fn();
+    await value.prepare(failure);
+    await value.capture(vi.fn());
+    value.play(new Int16Array(480), played);
+    window.dispatchEvent(new Event('blur'));
+    devices.dispatchEvent(new Event('devicechange'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    FakeContext.last.currentTime = 0.5;
+    await vi.advanceTimersByTimeAsync(40);
+    expect(failure).not.toHaveBeenCalled();
+    expect(played).toHaveBeenCalledWith(480);
+  });
+  it('refuses to start if the page was hidden during the permission prompt', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      await expect(audio().prepare(vi.fn())).rejects.toThrow(/hidden/);
+    } finally {
+      hidden.mockRestore();
+    }
+  });
+  it('reports the actual interruption and removes listeners on close', async () => {
     const value = audio();
     const failure = vi.fn();
     await value.prepare(failure);
     await value.capture(vi.fn());
     tracks[0].dispatchEvent(new Event('ended'));
-    devices.dispatchEvent(new Event('devicechange'));
-    window.dispatchEvent(new Event('blur'));
+    expect(failure).toHaveBeenLastCalledWith('The microphone disconnected.');
     FakeContext.last.state = 'suspended';
     FakeContext.last.dispatchEvent(new Event('statechange'));
-    expect(failure).toHaveBeenCalledTimes(4);
-    value.close();
-    expect(outputLease.release).toHaveBeenCalledTimes(1);
-    devices.dispatchEvent(new Event('devicechange'));
-    window.dispatchEvent(new Event('blur'));
-    expect(failure).toHaveBeenCalledTimes(4);
+    expect(failure).toHaveBeenLastCalledWith(expect.stringMatching(/audio.*interrupted/i));
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(failure).toHaveBeenLastCalledWith(expect.stringMatching(/hidden/));
+      value.close();
+      expect(outputLease.release).toHaveBeenCalledTimes(1);
+      document.dispatchEvent(new Event('visibilitychange'));
+      FakeContext.last.dispatchEvent(new Event('statechange'));
+      expect(failure).toHaveBeenCalledTimes(3);
+    } finally {
+      hidden.mockRestore();
+    }
   });
   it('selects gated native audio only when its app plugin is installed', () => {
     native.value = true;

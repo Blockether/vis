@@ -23,6 +23,7 @@ const JUMP_TO_LATEST_CLASS =
   'inline-flex vertical-target min-h-(--layout-composer-action-height) items-center gap-(--layout-xs) rounded-none border border-edge bg-input px-(--layout-md) mouse:px-(--layout-sm) face-app type-session-caption emphasis-strong text-dialog-foreground hover:bg-hover transition-[opacity,transform,translate,scale,rotate,background-color] focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-accent-edge active:scale-[0.97] starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none';
 
 const LiveVoicePanel = liveVoicePanel.Screen;
+const stopReading = () => speechOutput.stop();
 
 export function PhaseStatus({ model, joined, controls }: { model: SessionViewModel; joined: boolean; controls?: ReactNode }) {
   const { sessionAgentName, connected, runningTurn } = model.turnState;
@@ -71,11 +72,13 @@ function PhaseAndQueue({ model, joined, hideComposer }: { model: SessionViewMode
   const takesInput = !model.headerModel.isSubagent && !model.conversation.isArchived;
   const queued = takesInput ? visibleQueue : [];
   const lines = takesInput && !hideComposer ? voiceDownloadLines(model) : [];
-  // A failure never folds: the user must see it.
+  // Download errors stay visible. A voice interruption shares the phase toggle.
+  const interrupted = takesInput && !hideComposer && model.voiceState.voiceFailure;
   const failedLines = lines.filter((line) => line.state === 'failed');
-  const runningLines = lines.filter((line) => line.state === 'running');
+  const statusLines = lines.filter((line) => line.state === 'running');
+  if (interrupted) statusLines.unshift(interrupted);
   const isRunning = runningTurn?.status === 'running';
-  const hasStatus = isRunning && runningLines.length > 0;
+  const hasStatus = isRunning && statusLines.length > 0;
   // Without a running line, or with a paused queue to continue, the queue keeps its own header.
   const inPhaseLine = isRunning && !queuePaused && queued.length > 0;
   const rows = { client, sid, queued, running, onError: setError };
@@ -90,15 +93,15 @@ function PhaseAndQueue({ model, joined, hideComposer }: { model: SessionViewMode
       <QueueFlight root={root} sid={sid} queued={queued} open={fold.open} listId={fold.listId} />
       <PhaseStatus model={model} joined={joined} controls={(hasStatus || inPhaseLine) && (
         <>
-          {hasStatus && <StatusToggle lines={runningLines} {...statusFold} />}
+          {hasStatus && <StatusToggle lines={statusLines} {...statusFold} />}
           {inPhaseLine && <QueueToggle count={queued.length} {...fold} />}
         </>
       )} />
       <StatusLines lines={failedLines} />
-      {runningLines.length > 0 && (
+      {statusLines.length > 0 && (
         // Without a running line nothing can open the status, so it stays open.
         <CollapsibleContent id={statusFold.listId} open={!isRunning || statusFold.open} isKept growsUp>
-          <StatusLines lines={runningLines} />
+          <StatusLines lines={statusLines} />
         </CollapsibleContent>
       )}
       <QueuedTurnsTray
@@ -171,7 +174,8 @@ function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: 
               onActive={setLiveVoiceActive}
               onDownload={setSpeechDownload}
               mayStartAfterDownload={mayStartAfterDownload}
-              onBegin={() => speechOutput.stop()}
+              onFailure={voiceControlsTarget ? undefined : model.voiceState.setVoiceFailure}
+              onBegin={stopReading}
             />
           </div>
         )}

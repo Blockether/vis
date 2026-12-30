@@ -1,7 +1,8 @@
-import { CloseButton } from '@/components/ui/button';
+import { Button, CloseButton } from '@/components/ui/button';
 import { FOOTER_TITLE } from '@/components/ui/classes';
 import { keepKeyboard } from '../lib/keyboard';
 import { ProgressMeter, ProgressRing } from './ProgressMeter';
+import { CircleXIcon } from './icons';
 import { PhaseToggle } from './PhaseToggle';
 
 /** One thing that runs or failed beside the session. */
@@ -17,25 +18,33 @@ export type StatusLine = {
   isAnnounced?: boolean;
   /** Shows the button that hides the line. */
   onDismiss?: () => void;
+  dismissLabel?: string;
+  region?: string;
+  summary?: string;
+  retry?: { label: string; disabled: boolean; run(): void };
 };
 
-function Line({ id, text, state, progress, isAnnounced = true, onDismiss }: StatusLine) {
+function Line({ id, text, state, progress, isAnnounced = true, onDismiss, dismissLabel, region, retry }: StatusLine) {
   const isFailed = state === 'failed';
   const shown = isFailed ? undefined : progress;
   const hasMeter = shown !== undefined;
   return (
     <div
       data-status-line={id}
+      role={region ? 'region' : undefined}
+      aria-label={region}
       className={`col-span-full grid grid-cols-subgrid items-center border-b border-edge footer-row-height edge-inner sm:border-field-edge sm:last:border-b-0 ${FOOTER_TITLE} ${isFailed ? 'text-err-ink' : 'text-vis-message'}`}
     >
       <span role={isAnnounced ? 'status' : undefined} title={text} className={`min-w-0 truncate ${hasMeter ? '' : 'col-span-2'}`}>
         {text}{!isFailed && !hasMeter && '...'}
       </span>
       {hasMeter && <ProgressMeter value={shown} label={text} />}
-      {(hasMeter || onDismiss) && (
+      {(hasMeter || retry || onDismiss) && (
         <span className="col-start-3 flex items-center justify-end gap-(--layout-xs)">
           {hasMeter && <span aria-hidden="true" className="figures-table">{Math.round(shown * 100)}%</span>}
-          {onDismiss && <CloseButton type="button" size="sm" aria-label="Dismiss notice" onMouseDown={keepKeyboard} onClick={onDismiss} />}
+          {retry && <Button variant="plain" className="vertical-target shrink-0 px-(--layout-sm) text-fg hover:text-accent-ink"
+            aria-label={retry.label} disabled={retry.disabled} onMouseDown={keepKeyboard} onClick={retry.run}>Retry</Button>}
+          {onDismiss && <CloseButton type="button" size="sm" aria-label={dismissLabel ?? 'Dismiss notice'} onMouseDown={keepKeyboard} onClick={onDismiss} />}
         </span>
       )}
     </div>
@@ -51,11 +60,13 @@ export function StatusToggle({ lines, open, onOpenChange, listId }: {
 }) {
   const known = lines.flatMap(({ progress }) => progress ?? []);
   const announced = lines.filter((line) => line.isAnnounced !== false);
-  const label = lines.map(({ text, progress }) => progress === undefined ? text : `${text}, ${Math.round(progress * 100)}%`).join('; ');
+  const failed = lines.some(line => line.state === 'failed');
+  const label = lines.map(({ text, summary, progress }) => progress === undefined ? summary ?? text : `${text}, ${Math.round(progress * 100)}%`).join('; ');
   return (
     <>
-      <PhaseToggle label={label} open={open} onOpenChange={onOpenChange} listId={listId}>
-        <ProgressRing value={known.length ? known.reduce((sum, value) => sum + value, 0) / known.length : undefined} />
+      <PhaseToggle label={label} title={failed ? lines.map(line => line.text).join('; ') : label} open={open} onOpenChange={onOpenChange} listId={listId}>
+        {failed ? <CircleXIcon className="size-(--vis-icon-row) text-err-ink" /> :
+          <ProgressRing value={known.length ? known.reduce((sum, value) => sum + value, 0) / known.length : undefined} />}
       </PhaseToggle>
       {/* The folded lines are silent, so their text is announced here. */}
       {!open && announced.length > 0 && <span className="sr-only" role="status">{announced.map((line) => line.text).join('; ')}</span>}
