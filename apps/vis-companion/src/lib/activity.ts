@@ -211,6 +211,11 @@ export function visibleTargets(names: readonly string[], fits: (text: string, co
   return names.length - 1;
 }
 
+/** The digest follows the first running row, or the last row once work settles. */
+export function preferRunningRow(current: ActivityRow | undefined, next: ActivityRow): ActivityRow {
+  return current?.state === 'running' ? current : next;
+}
+
 /** Merge display receipts without mutating wire data. */
 export function mergeActivity(activities: readonly ActivityProjection[]): ActivityProjection {
   // Scope even the first receipt: appending another form must not change its row IDs.

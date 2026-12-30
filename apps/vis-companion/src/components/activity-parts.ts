@@ -1,6 +1,7 @@
 import { createContext, type ReactNode } from 'react';
+import { preferRunningRow } from '../lib/activity';
 import { shellCaption, type ShellIcon } from '../lib/shell-caption';
-import type { ActivityProjection } from '../lib/wire.generated';
+import type { ActivityProjection, ActivityRow } from '../lib/wire.generated';
 
 /** One counter in the margin: the words, and the tone that repeats them. */
 export interface ActivityCostPart {
@@ -16,13 +17,12 @@ export interface ActivityCostPart {
 // two identical commands can be distinct runs.
 export function activityCostParts(activity?: ActivityProjection): readonly ActivityCostPart[] {
   const handles = new Set<string>();
-  let commandIcon: ShellIcon | undefined;
+  let command: ActivityRow | undefined;
   const counts = { mutation: 0, observation: 0, verification: 0, command: 0, external: 0 };
   for (const row of activity?.rows ?? []) {
     const signal = row.signal;
     if (signal === 'external' && row.presenter === 'shell') {
-      const icon = shellCaption(row).icon;
-      commandIcon = commandIcon && commandIcon !== icon ? 'terminal' : icon;
+      command = preferRunningRow(command, row);
       const handle = row.handle_id ?? row.presentation?.handle_id;
       if (handle) handles.add(handle);
       else counts.command++;
@@ -32,6 +32,7 @@ export function activityCostParts(activity?: ActivityProjection): readonly Activ
     }
   }
   counts.command += handles.size;
+  const commandIcon = command && shellCaption(command).icon;
   const parts: ActivityCostPart[] = [];
   function add(kind: keyof typeof counts, tone: string) {
     const count = counts[kind];

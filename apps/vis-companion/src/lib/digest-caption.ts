@@ -1,4 +1,4 @@
-import { receiptHeadline, searchCaptionParts, testTitle, workTitle } from './activity';
+import { preferRunningRow, receiptHeadline, searchCaptionParts, testTitle, workTitle } from './activity';
 import { shellCaption } from './shell-caption';
 import { fileName } from './session-file';
 import { attachmentIsArtifact, isVisualization } from './artifacts';
@@ -77,7 +77,7 @@ export function digestCaption(
   const source = blockSource(blocks.at(-1));
   const heading = summaryHeading(thinking);
   const file = attachments.filter(attachmentIsArtifact).at(-1);
-  const row = rows.find((item) => item.state === 'running') ?? rows.at(-1);
+  const row = rows.reduce<ActivityRow | undefined>(preferRunningRow, undefined);
   const operation = row?.operation;
   // A failed call has no attachment yet. Never put its markup in the caption.
   const attempt = !file && !row && /^\s*(?:await\s+)?(visualize|attach)\s*\(/m.exec(source)?.[1];

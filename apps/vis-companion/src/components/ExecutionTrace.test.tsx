@@ -263,6 +263,37 @@ describe('execution grouping', () => {
     else expect(label).toHaveTextContent(title);
   });
 
+  it('tracks the command behind the digest title while a mixed group runs and settles', () => {
+    const trace = (running: number[]) => {
+      const state = running.length ? 'running' : 'succeeded';
+      const shell = activity(state, '');
+      const commands = ['git status --short', 'npm test', 'osascript -e "display dialog"', 'osascript -e "display dialog"'];
+      shell.rows = commands.map((command, i) => ({
+        ...shell.rows[0], id: String(i), sequence: i, presenter: 'shell', operation: 'bash', signal: 'external',
+        handle_id: i < 2 ? command : 'script', state: running.includes(i) ? 'running' : 'succeeded',
+        presentation: { headline: 'Shell', summary: '', content: [{ type: 'shell', command: [command], output: [] }] },
+      }));
+      shell.counts.running = running.length;
+      shell.counts.succeeded = commands.length - running.length;
+      return <StepTrace whole live={!!running.length} steps={storySteps(iterations([
+        { code: 'check()', activity: shell, status: running.length ? 'running' : 'done' },
+      ]))} />;
+    };
+    const view = render(trace([0, 1]));
+    const expectCommand = (title: string, mark: string) => {
+      const digest = view.container.querySelector('[data-step-digest]')!;
+      expect(digest).toHaveAttribute('title', title);
+      const count = digest.querySelector('[data-count-pair]')!;
+      expect(count).toHaveAttribute('title', '3 commands');
+      expect(count.querySelector(mark)).toHaveClass(iconSize.row);
+    };
+    expectCommand('Checking changed files', '.lucide-git-branch');
+    view.rerender(trace([1]));
+    expectCommand('Running tests', '.lucide-package');
+    view.rerender(trace([]));
+    expectCommand('Running AppleScript', '.lucide-layout-grid');
+  });
+
   it('shows code and output together without a label or a code toggle', () => {
     const shell = activity('succeeded', 'git status --short');
     shell.rows[0].presenter = 'shell';
