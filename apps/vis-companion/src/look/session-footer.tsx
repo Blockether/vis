@@ -15,6 +15,7 @@ import type { VoiceModel } from '../lib/wire.generated';
 /** The transcription model of a machine, in the state of the scene. */
 const listening: Record<string, VoiceModel> = {
   download: { status: 'ready', engine: 'gigaam-local' },
+  'download-both': { status: 'downloading', engine: 'gigaam-local', progress: 10 },
   'download-dictation': { status: 'downloading', engine: 'gigaam-local', progress: 10 },
   'download-failed': { status: 'failed', engine: 'gigaam-local', error: 'The disk is full.' },
 };
@@ -106,9 +107,12 @@ function mountFooter(state: string) {
 /** Start hands-free voice, wait for its download and write a draft meanwhile. */
 async function showVoiceDownload(container: HTMLElement) {
   const { fireEvent, waitFor, within } = await import('@testing-library/react');
-  fireEvent.click(await within(container).findByRole('button', { name: 'Start hands-free voice' }));
-  await waitFor(() => { if (!container.querySelector('[data-voice-download]')) throw new Error('No download'); });
+  const start = await within(container).findByRole('button', { name: 'Start hands-free voice' });
   const editor = container.querySelector<HTMLElement & { value: string }>('[role=textbox]')!;
+  // The draft of an earlier state would refuse the start.
+  fireEvent.change(editor, { target: { value: '' } });
+  fireEvent.click(start);
+  await waitFor(() => { if (!container.querySelector('[data-voice-download=voice]')) throw new Error('No download'); });
   fireEvent.change(editor, { target: { value: 'I can still write while it downloads.' } });
 }
 
@@ -130,7 +134,7 @@ export const SessionFooterScene: SceneView = ({ state, ready }) => {
       view.container.classList.add('look-session-footer');
       const footer = view.container.querySelector('footer')!;
       if (state === 'expanded') footer.querySelector<HTMLButtonElement>('[data-agent-dock] button[aria-expanded="false"]')?.click();
-      if (state === 'download') void showVoiceDownload(view.container).then(ready);
+      if (state === 'download' || state === 'download-both') void showVoiceDownload(view.container).then(ready);
       else if (state === 'download-failed') void showVoiceFailure(view.container).then(ready);
       else frame = requestAnimationFrame(ready);
     });

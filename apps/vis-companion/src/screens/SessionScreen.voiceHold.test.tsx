@@ -578,6 +578,26 @@ describe('dictation acquisition ownership', () => {
     expect(await screen.findByRole('button', { name: 'Start hands-free voice' })).toBeEnabled();
   });
 
+  // User question: what shows when both models download at once?
+  it('shows both downloads when both models are missing', async () => {
+    const listening = { status: 'downloading', engine: 'gigaam-local', progress: 10 };
+    const both = { ...capabilities, features: { ...capabilities.features, voice: { enabled: true, model: listening } } };
+    const caps = voiceCapabilities();
+    caps.engines.tts.available = false;
+    renderSessionScreen({ client: {
+      cachedCapabilities: () => both,
+      capabilities: async () => both,
+      voiceModel: async () => listening,
+      liveVoiceCapabilities: async () => caps,
+      speechModel: async () => ({ status: 'downloading', engine: 'pokka-local', progress: 42 }),
+    } });
+    const start = await screen.findByRole('button', { name: 'Start hands-free voice' });
+    fireEvent.change(editor(), { target: { value: '' } });
+    fireEvent.click(start);
+    expect(await screen.findByRole('progressbar', { name: 'Downloading voice model' })).toHaveAttribute('aria-valuenow', '42');
+    expect(screen.getByRole('progressbar', { name: 'Downloading transcription model' })).toHaveAttribute('aria-valuenow', '10');
+  });
+
   it('shows the download of the transcription model after a press on the microphone', async () => {
     const absent = { ...capabilities, features: { ...capabilities.features,
       voice: { enabled: true, model: { status: 'absent' } } } };
