@@ -18,6 +18,7 @@ These pages describe the gateway.
 - [wire](../../crates/wire/README.md)
 - [relay](../../crates/relay/README.md)
 - [testkit](../../crates/testkit/README.md) — Shared test helpers.
+- [vis-fuzz](../../fuzz/README.md) — Shared harness, corpus replay and isolated runner.
 - [sdk](../../crates/sdk/README.md) — Rust extension workers and their test host.
 - [vis-lang-clojure](../../crates/lang/vis-lang-clojure/README.md) — Clojure tools and JVM sessions.
 - [vis-lang-rust](../../crates/lang/vis-lang-rust/README.md) — Cargo tasks and Rust REPL drivers.

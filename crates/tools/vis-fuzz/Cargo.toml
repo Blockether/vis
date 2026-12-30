@@ -1,0 +1,18 @@
+[package]
+name = "vis-fuzz"
+description = "Shared test harness and corpus replay for Vis."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64ct = { version = "=1.8.3", default-features = false, features = ["alloc"] }
+serde_json = { workspace = true, features = ["arbitrary_precision", "preserve_order", "float_roundtrip"] }
+vis-codec = { path = "../../wire/vis-codec" }
+vis-contract = { path = "../../wire/vis-contract" }
+vis-crypto = { path = "../../wire/vis-crypto" }
+vis-gateway-core = { path = "../../gateway/vis-gateway-core" }
+
+[lints]
+workspace = true

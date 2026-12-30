@@ -1,6 +1,6 @@
 [package]
-name = "vis-codec-fuzz"
-description = "Coverage-guided fuzzing pilot for the vis-codec decoders. Not part of the product."
+name = "vis-fuzz-runner"
+description = "Isolated libFuzzer runner for vis-fuzz."
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.101"
@@ -10,21 +10,12 @@ publish = false
 [package.metadata]
 cargo-fuzz = true
 
-# An independent workspace: the pilot stays out of the product lockfile.
+# Keep libFuzzer out of the product workspace.
 [workspace]
 
 [dependencies]
-# The harness needs only workspace crates, so the seed replay in normal CI adds
-# nothing to the product lockfile. Cargo.lock pins every transitive crate,
-# including the `arbitrary` and `cc` that libfuzzer-sys brings, at the versions
-# of the product lockfile where both have the crate.
-base64ct = { version = "=1.8.3", default-features = false, features = ["alloc"] }
 libfuzzer-sys = "=0.4.13"
-serde_json = { version = "=1.0.157", features = ["arbitrary_precision", "preserve_order", "float_roundtrip"] }
-vis-codec = { path = "../crates/wire/vis-codec" }
-vis-contract = { path = "../crates/wire/vis-contract" }
-vis-crypto = { path = "../crates/wire/vis-crypto" }
-vis-gateway-core = { path = "../crates/gateway/vis-gateway-core" }
+vis-fuzz = { path = "../crates/tools/vis-fuzz" }
 
 [[bin]]
 name = "wire_json"

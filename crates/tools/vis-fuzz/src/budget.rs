@@ -9,11 +9,8 @@ pub const MAX_INPUT_BYTES: usize = 96 * 1024;
 /// Allocation budget: live heap bytes a target may hold above its starting point.
 pub const MAX_ALLOC_BYTES: usize = 8 * 1024 * 1024;
 /// Recursion budget: the deepest JSON nesting a target accepts. Deeper text is rejected.
-// Only the codec targets use this; crypto targets stay within the JWS limit.
-#[allow(dead_code)]
 pub const MAX_DEPTH: usize = 128;
 /// Expansion budget handed to the decoders that write into memory.
-#[allow(dead_code)]
 pub const MAX_DECODED_BYTES: usize = 1024 * 1024;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
@@ -31,20 +28,25 @@ static ALLOCATOR: Counting = Counting;
 
 impl Counting {
     fn grown(size: usize) {
-        let live = LIVE.fetch_add(size, Ordering::Relaxed) + size;
-        if ARMED.load(Ordering::Relaxed) && live > BASE.load(Ordering::Relaxed) + MAX_ALLOC_BYTES {
+        let live = LIVE.fetch_add(size, Ordering::Relaxed).saturating_add(size);
+        if ARMED.load(Ordering::Relaxed)
+            && live > BASE.load(Ordering::Relaxed).saturating_add(MAX_ALLOC_BYTES)
+        {
             // No formatting here: the allocator must not allocate to report.
             // A nested call on the report path skips the message and aborts.
             if !REPORTING.swap(true, Ordering::Relaxed) {
-                let _ = std::io::stderr().write_all(b"vis-fuzz: allocation budget exceeded\n");
+                // The process aborts even if stderr is unavailable.
+                drop(std::io::stderr().write_all(b"vis-fuzz: allocation budget exceeded\n"));
             }
             std::process::abort();
         }
     }
 }
 
+// SAFETY: All allocations use System. Accounting never changes the returned pointers.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: The caller supplies a valid allocation layout.
         let pointer = unsafe { System.alloc(layout) };
         if !pointer.is_null() {
             Self::grown(layout.size());
@@ -53,6 +55,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: The caller supplies a valid allocation layout.
         let pointer = unsafe { System.alloc_zeroed(layout) };
         if !pointer.is_null() {
             Self::grown(layout.size());
@@ -62,16 +65,18 @@ unsafe impl GlobalAlloc for Counting {
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        // SAFETY: The pointer and original layout come from System.
         unsafe { System.dealloc(pointer, layout) };
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        // SAFETY: The caller supplies the original allocation and a valid new size.
         let moved = unsafe { System.realloc(pointer, layout, size) };
         if !moved.is_null() {
             if size >= layout.size() {
-                Self::grown(size - layout.size());
+                Self::grown(size.saturating_sub(layout.size()));
             } else {
-                LIVE.fetch_sub(layout.size() - size, Ordering::Relaxed);
+                LIVE.fetch_sub(layout.size().saturating_sub(size), Ordering::Relaxed);
             }
         }
         moved

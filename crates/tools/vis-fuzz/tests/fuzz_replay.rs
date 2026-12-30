@@ -1,14 +1,8 @@
-//! Replays the fuzz seed corpus through the same budgets as the `fuzz/` targets.
-
-// Only the budget and the codec targets are shared with the `fuzz/` pilot.
-// The crypto targets need `vis-crypto`, which this crate does not depend on.
-#[path = "../../../../fuzz/src/budget.rs"]
-mod budget;
-#[path = "../../../../fuzz/src/targets.rs"]
-mod targets;
+//! Replay the checked-in corpus without libFuzzer.
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use vis_fuzz::{budget, crypto_targets, gateway_targets, targets};
 
 /// The nearest ancestor with a workspace manifest, found from the current directory.
 fn workspace_root() -> PathBuf {
@@ -18,7 +12,6 @@ fn workspace_root() -> PathBuf {
         .find(|dir| {
             std::fs::read_to_string(dir.join("Cargo.toml"))
                 .is_ok_and(|text| text.lines().any(|line| line.trim() == "[workspace]"))
-                && dir.join("fuzz/src/lib.rs").is_file()
         })
         .expect("workspace root")
         .to_path_buf()
@@ -42,7 +35,7 @@ fn read_seed(path: &Path) -> Vec<u8> {
 )]
 fn replay(name: &str, target: fn(&[u8])) {
     let dir = workspace_root()
-        .join("crates/wire/vis-codec/tests/fuzz_seeds")
+        .join("crates/tools/vis-fuzz/tests/fuzz_seeds")
         .join(name);
     let mut seeds: Vec<PathBuf> = std::fs::read_dir(&dir)
         .unwrap_or_else(|error| panic!("read {}: {error}", dir.display()))
@@ -72,6 +65,13 @@ fn replays_the_seed_corpus_under_the_budgets() {
     replay("attachment_unpack", targets::attachment_unpack);
     replay("base64_text", targets::base64_text);
     replay("space_id", targets::space_id);
+    replay("cap_arguments", gateway_targets::cap_arguments);
+    replay("artifact_manifest", gateway_targets::artifact_manifest);
+    replay("crypto_jws", crypto_targets::crypto_jws);
+    replay("crypto_genesis", crypto_targets::crypto_genesis);
+    replay("crypto_delegation", crypto_targets::crypto_delegation);
+    replay("crypto_base64url", crypto_targets::crypto_base64url);
+    replay("crypto_profile", crypto_targets::crypto_profile);
 
     let nested = |levels: usize| format!("{}{}", "[".repeat(levels), "]".repeat(levels));
     let last_accepted = nested(budget::MAX_DEPTH - 1);

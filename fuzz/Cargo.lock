@@ -761,19 +761,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "vis-codec-fuzz"
-version = "0.0.0"
-dependencies = [
- "base64ct",
- "libfuzzer-sys",
- "serde_json",
- "vis-codec",
- "vis-contract",
- "vis-crypto",
- "vis-gateway-core",
-]
-
-[[package]]
 name = "vis-config"
 version = "1.10.0"
 dependencies = [
@@ -823,6 +810,26 @@ version = "1.10.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "vis-fuzz"
+version = "1.10.0"
+dependencies = [
+ "base64ct",
+ "serde_json",
+ "vis-codec",
+ "vis-contract",
+ "vis-crypto",
+ "vis-gateway-core",
+]
+
+[[package]]
+name = "vis-fuzz-runner"
+version = "0.0.0"
+dependencies = [
+ "libfuzzer-sys",
+ "vis-fuzz",
 ]
 
 [[package]]

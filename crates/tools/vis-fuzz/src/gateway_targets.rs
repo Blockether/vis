@@ -21,7 +21,7 @@ use vis_gateway_core::membership::Actor;
 /// The reviewed operation under test: its argument table, input and output
 /// schemas and manifest. Every field but the argument table, the input schema
 /// and the input limit has the value it has in the crate's own test fixture.
-pub struct Fixture {
+struct Fixture {
     fields: Fields,
     schema: Map<String, Value>,
     output: Map<String, Value>,
@@ -30,7 +30,7 @@ pub struct Fixture {
 }
 
 impl Fixture {
-    pub fn under_test() -> Self {
+    fn under_test() -> Self {
         let (fields, schema) = table();
         Self {
             fields,
@@ -46,7 +46,7 @@ impl Fixture {
     }
 
     /// The operation with the given input length limit, bound to this fixture.
-    pub fn descriptor(&self, input_bytes: u64) -> Descriptor<'_> {
+    fn descriptor(&self, input_bytes: u64) -> Descriptor<'_> {
         let manifest = Manifest {
             provider: Provider {
                 gateway: "local",
@@ -82,13 +82,21 @@ impl Fixture {
 /// The argument table and input schema of the crate's own test: a fixed
 /// scalar, a fixed value and a caller scalar inside one object, an array of
 /// objects with a caller scalar, and two aliases.
+#[expect(
+    clippy::disallowed_macros,
+    reason = "The fixture describes an open JSON Schema, not a wire object"
+)]
+#[expect(
+    clippy::expect_used,
+    reason = "The literal schema above the assertion is always an object"
+)]
 fn table() -> (Fields, Map<String, Value>) {
     let fields = Fields::from([
-        ("mode".into(), Argument::Fixed(json!("read"))),
+        ("mode".into(), Argument::Fixed(Value::from("read"))),
         (
             "options".into(),
             Argument::Object(Fields::from([
-                ("root".into(), Argument::Fixed(json!("private"))),
+                ("root".into(), Argument::Fixed(Value::from("private"))),
                 ("text".into(), Argument::CallerScalar),
             ])),
         ),
@@ -131,11 +139,13 @@ pub fn cap_arguments(data: &[u8]) {
     let Some((head, raw)) = data.split_first_chunk::<2>() else {
         return;
     };
-    let limit = 1 + u16::from_be_bytes(*head) as u64;
+    let limit = u64::from(u16::from_be_bytes(*head)).saturating_add(1);
     let fixture = Fixture::under_test();
     let pinned = fixture.descriptor(limit);
     let size = |args: &Map<String, Value>| {
-        serde_json::to_vec(args).map_or(u64::MAX, |bytes| bytes.len() as u64)
+        serde_json::to_vec(args).map_or(u64::MAX, |bytes| {
+            u64::try_from(bytes.len()).unwrap_or(u64::MAX)
+        })
     };
     if let Some(bound) = pinned.bind_arguments(raw) {
         // The binder returns a map within the limit, and a caller scalar is
@@ -162,10 +172,11 @@ pub fn cap_arguments(data: &[u8]) {
             "binding is not deterministic"
         );
     }
-    let full = fixture.descriptor(MAX_INPUT_BYTES as u64);
+    let max_bytes = u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX);
+    let full = fixture.descriptor(max_bytes);
     if let Some(bound) = full.bind_arguments(raw) {
         assert!(
-            size(&bound) <= MAX_INPUT_BYTES as u64,
+            size(&bound) <= max_bytes,
             "bound arguments are over the harness limit"
         );
     }
@@ -187,6 +198,10 @@ fn assert_scalar_value(value: &Value) {
 /// Artifact snapshots. The input is three length-prefixed segments: the name,
 /// the media type and the bytes of the first snapshot. What follows is the
 /// bytes of the proposed successor. The publisher is the verified local user.
+#[expect(
+    clippy::expect_used,
+    reason = "The first revision is one and always has a successor"
+)]
 pub fn artifact_manifest(data: &[u8]) {
     let mut rest = data;
     let Some(name) = take(&mut rest) else {
@@ -208,34 +223,7 @@ pub fn artifact_manifest(data: &[u8]) {
         return;
     };
     check(&first, &name, &media_type, bytes, NonZeroU64::MIN);
-    // The descriptor verifies its own bytes and no other bytes: not the
-    // proposed successor when it differs, not the same bytes with one byte
-    // changed, shortened by one byte or extended by one byte.
-    let descriptor = first.descriptor();
-    assert!(
-        rest == bytes || !descriptor.verifies(rest),
-        "the descriptor verified other bytes"
-    );
-    if let Some(byte) = bytes.first() {
-        let mut changed = bytes.to_vec();
-        changed[0] ^= 1;
-        assert!(
-            !descriptor.verifies(&changed),
-            "the descriptor verified changed bytes"
-        );
-        let mut shorter = bytes.to_vec();
-        shorter.pop();
-        assert!(
-            !descriptor.verifies(&shorter),
-            "the descriptor verified shorter bytes"
-        );
-        let mut longer = bytes.to_vec();
-        longer.push(*byte);
-        assert!(
-            !descriptor.verifies(&longer),
-            "the descriptor verified longer bytes"
-        );
-    }
+    check_content(&first, bytes, rest);
 
     // The same user proposes the successor, which keeps the name and the
     // publisher and takes the next revision.
@@ -270,10 +258,43 @@ pub fn artifact_manifest(data: &[u8]) {
     );
 }
 
+fn check_content(first: &Snapshot, bytes: &[u8], rest: &[u8]) {
+    // The descriptor verifies its own bytes and no other bytes: not the
+    // proposed successor when it differs, not the same bytes with one byte
+    // changed, shortened by one byte or extended by one byte.
+    let descriptor = first.descriptor();
+    assert!(
+        rest == bytes || !descriptor.verifies(rest),
+        "the descriptor verified other bytes"
+    );
+    if let Some(byte) = bytes.first() {
+        let mut changed = bytes.to_vec();
+        if let Some(head) = changed.first_mut() {
+            *head ^= 1;
+        }
+        assert!(
+            !descriptor.verifies(&changed),
+            "the descriptor verified changed bytes"
+        );
+        let mut shorter = bytes.to_vec();
+        shorter.pop();
+        assert!(
+            !descriptor.verifies(&shorter),
+            "the descriptor verified shorter bytes"
+        );
+        let mut longer = bytes.to_vec();
+        longer.push(*byte);
+        assert!(
+            !descriptor.verifies(&longer),
+            "the descriptor verified longer bytes"
+        );
+    }
+}
+
 /// Take one length-prefixed segment. A truncated segment ends the input.
-pub fn take<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+fn take<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
     let (len, tail) = rest.split_first_chunk::<2>()?;
-    let (segment, tail) = tail.split_at_checked(u16::from_be_bytes(*len) as usize)?;
+    let (segment, tail) = tail.split_at_checked(usize::from(u16::from_be_bytes(*len)))?;
     *rest = tail;
     Some(segment)
 }

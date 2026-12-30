@@ -37,7 +37,9 @@ pub fn wire_json(data: &[u8]) {
         wire::parse_json(&canonical).is_some(),
         "canonical JSON does not parse"
     );
-    let _ = serde_json::from_value::<Vec<vis_contract::content::Block>>(value.clone());
+    drop(serde_json::from_value::<Vec<vis_contract::content::Block>>(
+        value.clone(),
+    ));
     let ordered = wire::ordered_json_str(&value);
     assert_eq!(
         ordered.len(),
@@ -65,7 +67,7 @@ fn nesting(text: &[u8]) -> usize {
             match byte {
                 b'"' => in_string = true,
                 b'[' | b'{' => {
-                    depth += 1;
+                    depth = depth.saturating_add(1);
                     deepest = deepest.max(depth);
                 }
                 b']' | b'}' => depth = depth.saturating_sub(1),
@@ -87,22 +89,22 @@ pub fn sse_decoder(data: &[u8]) {
         Some((head, rest)) => (usize::from(*head), rest),
         None => (0, &[][..]),
     };
-    let chunk = 1 + head % MAX_CHUNK_BYTES;
+    let chunk = (head % MAX_CHUNK_BYTES).saturating_add(1);
     let mut streamed = sse::Decoder::new(sse::MAX_FRAME_BYTES);
     let mut read = 0usize;
     for part in rest.chunks(chunk) {
         feed(&mut streamed, part, read);
-        read += part.len();
+        read = read.saturating_add(part.len());
     }
     // A reconnect carries the cursor of the stream it continues.
     let cursor = String::from_utf8_lossy(rest.get(..MAX_CURSOR_BYTES).unwrap_or(rest));
     streamed.resume_from(&cursor);
-    let _ = streamed.push(rest);
+    drop(streamed.push(rest));
     let _ = streamed.last_id();
 
     // No input inside the length budget reaches the production frame limit, so
     // the limit logic also runs against a limit the stream can exceed.
-    let mut bounded = sse::Decoder::new(1 + (head << 4));
+    let mut bounded = sse::Decoder::new((head << 4).saturating_add(1));
     feed(&mut bounded, rest, 0);
 }
 
@@ -112,32 +114,32 @@ pub fn sse_decoder(data: &[u8]) {
 /// name gets the seven bytes of `message`. A frame that names its id once and
 /// then dispatches many events therefore grows with `items * read`.
 fn feed(decoder: &mut sse::Decoder, bytes: &[u8], read: usize) {
-    let consumed = read + bytes.len();
-    match decoder.push(bytes) {
-        Ok(items) => {
+    let consumed = read.saturating_add(bytes.len());
+    if let Ok(items) = decoder.push(bytes) {
+        assert!(
+            items.len() <= consumed / 2,
+            "the decoder dispatched more items than the input has blank lines"
+        );
+        for item in &items {
             assert!(
-                items.len() <= consumed / 2,
-                "the decoder dispatched more items than the input has blank lines"
+                item_bytes(item) <= consumed.saturating_mul(7).saturating_add(7),
+                "an item holds more text than the input it came from"
             );
-            for item in &items {
-                assert!(
-                    item_bytes(item) <= 7 * consumed + 7,
-                    "an item holds more text than the input it came from"
-                );
-            }
-            let _ = decoder.last_id();
         }
-        Err(_) => {
-            // A refused chunk is not fatal: the caller reconnects or stops.
-            let _ = decoder.push(b"\n");
-            let _ = decoder.last_id();
-        }
+    } else {
+        // Retry after a rejected chunk. Either result is valid.
+        drop(decoder.push(b"\n"));
     }
+    let _ = decoder.last_id();
 }
 
 fn item_bytes(item: &sse::Item) -> usize {
     match item {
-        sse::Item::Event(event) => event.event.len() + event.id.len() + event.data.len(),
+        sse::Item::Event(event) => event
+            .event
+            .len()
+            .saturating_add(event.id.len())
+            .saturating_add(event.data.len()),
         sse::Item::Retry(_) => 0,
         sse::Item::Comment(text) => text.len(),
     }
@@ -148,12 +150,8 @@ pub fn zstd_frame(data: &[u8]) {
     if data.len() <= MAX_ROUND_TRIP_BYTES
         && let Ok(frame) = compression::compress(data)
     {
-        let back = compression::decompress(&frame, MAX_DECODED_BYTES)
-            .unwrap_or_else(|error| panic!("a frame the encoder produced was rejected: {error}"));
-        assert!(
-            back == data,
-            "a frame the encoder produced decoded to other bytes"
-        );
+        let back = compression::decompress(&frame, MAX_DECODED_BYTES);
+        assert_eq!(back.as_deref().ok(), Some(data), "a frame must round-trip");
     }
     let Ok(decoded) = compression::decompress(data, MAX_DECODED_BYTES) else {
         return;

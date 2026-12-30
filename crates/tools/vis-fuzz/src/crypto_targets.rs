@@ -4,6 +4,11 @@
 //! is byte-equal to the genuine wire for its pinned keys, and that malformed
 //! input never panics.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "Invalid fixed fixtures or failed round trips must fail replay, not skip the input"
+)]
+
 use base64ct::{Base64UrlUnpadded as Url, Encoding};
 use vis_crypto::{
     Algorithm, IdentityId, Material, SecretSeed, canonicalize,
@@ -41,7 +46,7 @@ struct Parties {
 
 fn genesis_pair(kind: Kind, a: u8, b: u8) -> (Genesis, SigningPair) {
     let keys = pair(a, b);
-    let recovery = pair(a + 10, b + 10);
+    let recovery = pair(a.saturating_add(10), b.saturating_add(10));
     let document = body(
         kind,
         &keys.public_keys().unwrap(),
@@ -98,7 +103,7 @@ fn segments(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut rest = data;
     std::iter::from_fn(move || {
         let (len, tail) = rest.split_first_chunk::<2>()?;
-        let len = u16::from_be_bytes(*len) as usize;
+        let len = usize::from(u16::from_be_bytes(*len));
         let (wire, tail2) = tail.split_at_checked(len)?;
         rest = tail2;
         Some(wire)
@@ -205,7 +210,7 @@ pub fn crypto_delegation(data: &[u8]) {
         if root.verify(wire, 20, None).is_ok() {
             assert_eq!(wire, root_wire.as_slice(), "altered grant accepted");
         }
-        let _ = root.verify(wire, 20, Some(&parent));
+        drop(root.verify(wire, 20, Some(&parent)));
         // A chain rooted in policy: same wire at every hop position.
         let policy = ChainPolicy {
             root: &p.issuer,
@@ -213,7 +218,7 @@ pub fn crypto_delegation(data: &[u8]) {
             max_depth: 2,
         };
         let path = [(root, wire), (root, wire)];
-        let _ = policy.verify(&p.subject, 20, &path);
+        drop(policy.verify(&p.subject, 20, &path));
     }
 
     // Whole-input single wire too, so a lone mutated envelope is exercised.
@@ -301,7 +306,7 @@ pub fn crypto_profile(data: &[u8]) {
     }
 
     // History rotation records decoded from private storage: no panic.
-    let _ = Record::decode_rotation(data);
+    drop(Record::decode_rotation(data));
 }
 
 /// Keep the base64 helper used by envelope fields honest as well.

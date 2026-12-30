@@ -3,5 +3,5 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    vis_codec_fuzz::budget::run(data, vis_codec_fuzz::targets::zstd_frame);
+    vis_fuzz::budget::run(data, vis_fuzz::targets::zstd_frame);
 });

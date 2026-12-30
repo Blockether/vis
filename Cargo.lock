@@ -3862,7 +3862,6 @@ dependencies = [
  "ruzstd",
  "serde",
  "serde_json",
- "vis-contract",
  "vis-testkit",
 ]
 
@@ -3980,6 +3979,18 @@ dependencies = [
  "serde_json",
  "tokio",
  "vis-extension",
+]
+
+[[package]]
+name = "vis-fuzz"
+version = "1.10.0"
+dependencies = [
+ "base64ct",
+ "serde_json",
+ "vis-codec",
+ "vis-contract",
+ "vis-crypto",
+ "vis-gateway-core",
 ]
 
 [[package]]

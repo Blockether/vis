@@ -1,6 +1,6 @@
-# vis-codec, vis-crypto and vis-gateway-core fuzz pilot
+# Vis fuzzing and corpus replay
 
-Coverage-guided fuzzing of the `vis-codec` decoders (FUZZ-01), the `vis-crypto` signed identity and pairing inputs (FUZZ-02) and the `vis-gateway-core` capability argument binder and artifact snapshots (FUZZ-03A) with `cargo-fuzz` 0.13.2 on `libfuzzer-sys` 0.4.13. `fuzz/` is its own workspace: it adds nothing to the product lockfile and no CI job runs it. The owner approved a scoped exception for the NCSA in `libfuzzer-sys` 0.4.13 only: development, tests and CI. No product linkage, no redistribution of test binaries, notices preserved, upgrades need fresh approval. `deny.toml` is unchanged.
+`crates/tools/vis-fuzz` owns the shared harness, budgets and regression corpus. The root workspace runs replay on every push. The separate `vis-fuzz-runner` workspace in `fuzz/` contains only the libFuzzer entry points. CI does not run campaigns. The runner uses `cargo-fuzz` 0.13.2 and `libfuzzer-sys` 0.4.13. The engine stays out of the root lockfile. The owner approved a scoped exception for the NCSA in `libfuzzer-sys` 0.4.13 only: development, tests and CI. No product linkage, no redistribution of test binaries, notices preserved, upgrades need fresh approval. `deny.toml` is unchanged.
 
 ## Targets
 
@@ -22,7 +22,7 @@ Coverage-guided fuzzing of the `vis-codec` decoders (FUZZ-01), the `vis-crypto` 
 
 ## Budgets
 
-`fuzz/src/budget.rs` holds the budgets. `tests/fuzz_replay.rs` in `vis-codec` runs the same code.
+`crates/tools/vis-fuzz/src/budget.rs` defines the limits for both the runner and replay.
 
 | Budget | Value | How it holds |
 | --- | --- | --- |
@@ -115,6 +115,6 @@ Two fresh runs per target from an empty corpus, with `-seed=7` and a fixed run c
 
 ## Seeds
 
-`crates/wire/vis-codec/tests/fuzz_seeds/<target>/` holds the codec manual seeds and minimized campaign corpus. `crates/wire/vis-crypto/tests/fuzz_seeds/<target>/` holds the crypto seeds: manual structural seeds (valid genesis document and proofs, a valid grant wire bare and length-framed, canonical base64url) plus the minimized campaign corpora, 880 files of 182 KB. `cargo test -p vis-codec --test fuzz_replay` and `cargo test -p vis-crypto --test fuzz_replay` replay every seed under the budgets wherever the workspace tests run. `crates/gateway/vis-gateway-core/tests/fuzz_seeds/<target>/` holds the gateway seeds: manual structural seeds plus the minimized campaign corpus, cut to inputs up to 8 KiB for `cap_arguments`. That is 522 and 229 files, 241 KB in total, replayed by `cargo test -p vis-gateway-core --test fuzz_replay`. The corpus comes from `libFuzzer -set_cover_merge=1`. It kept the coverage of the full corpus and lost at most one feature per target, in 1,729 files. With the manual seeds the directory is 445 KB. `cargo test -p vis-codec --test fuzz_replay` replays every seed under the budgets wherever the workspace tests run. The `rust-tests` job of CI replays them on each push.
+`crates/tools/vis-fuzz/tests/fuzz_seeds/<target>/` holds manual seeds and minimized campaign inputs. Run `cargo test -p vis-fuzz --test fuzz_replay` from the repository root. One test runs every target in sequence because the allocation counter is process-wide. The workspace test job includes it. Testing a product crate alone does not run replay.
 
 To refresh the corpus, run a campaign into a scratch directory, then run `fuzz/target/<triple>/release/<target> -set_cover_merge=1 <new-dir> <scratch-dir>` and copy the files into the seed directory.

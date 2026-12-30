@@ -1,6 +1,6 @@
-# vis-codec-fuzz dependencies
+# vis-fuzz and vis-fuzz-runner dependencies
 
-`vis-codec-fuzz` is the isolated fuzz pilot for `vis-codec` (FUZZ-01), `vis-crypto` (FUZZ-02) and `vis-gateway-core` (FUZZ-03A). It is its own workspace under `fuzz/` and stays out of the product build. See `fuzz/README.md`.
+`crates/tools/vis-fuzz` owns the harness for `vis-codec` (FUZZ-01), `vis-crypto` (FUZZ-02) and `vis-gateway-core` (FUZZ-03A). It also uses `vis-contract` for base64. Only the isolated `vis-fuzz-runner` workspace under `fuzz/` links `libfuzzer-sys`. Neither crate ships in the product. See `fuzz/README.md`.
 
 | Name | Reason | Size cost |
 | --- | --- | --- |
@@ -9,13 +9,13 @@
 | `cc` | Builds the libFuzzer C++ sources. Needs a C++ compiler on the build machine. Already in the root lock | Build time only |
 | `vis-codec` | Codec code under test (FUZZ-01) | Path dependency, no copy |
 | `vis-crypto` | Signed identity and pairing code under test (FUZZ-02) | Path dependency, no copy |
-| `vis-gateway-core` | Capability argument binder and artifact snapshot code under test (FUZZ-03A) | Path dependency, no copy. Its dependency graph is built into the fuzz binaries only; the product lockfile is unchanged |
+| `vis-gateway-core` | Capability argument binder and artifact snapshot code under test (FUZZ-03A) | Path dependency, no copy. Replay and the isolated runner share the same harness |
 | `serde_json` | The `vis-gateway-core` target reads bound arguments as `serde_json` values, built with the workspace features. Already in the root lock | Compiled, shared |
 | `base64ct` | base64url encode/decode in the crypto targets. Already a `vis-crypto` dependency and in the root lock | Compiled, shared |
 
 ## Licenses
 
-`libfuzzer-sys` 0.4.13 declares `(MIT OR Apache-2.0) AND NCSA`. `NCSA` is not on the `deny.toml` allow list. The vendored libFuzzer sources carry `Apache-2.0 WITH LLVM-exception` headers. `fuzz/Cargo.lock` has 87 packages. Besides `libfuzzer-sys`, 84 are in the root lockfile at the same versions and checksums, `arbitrary` 1.4.2 is the version reviewed in FUZZ-01 and `vis-codec-fuzz` is the pilot itself. The license expressions read by hand from the crate sources use only `MIT`, `Apache-2.0`, `BSD-3-Clause`, `Unicode-3.0`, `Unlicense`, `Zlib` and `0BSD`; `r-efi` also names `LGPL-2.1-or-later` as an alternative to `MIT` and `Apache-2.0`. Fifteen packages had no extracted source on the build machine: the `vis-*` workspace crates, which take the workspace license `Apache-2.0`, and the target-specific crates `curve25519-dalek-derive`, `fiat-crypto`, `jiff-static`, `jiff-tzdb`, `jiff-tzdb-platform`, `portable-atomic-util` and `windows-link`, which the product lockfile holds at the same checksums and its `cargo deny` job covers. This is a comparison of license expressions by hand; `cargo deny` was not run on this workspace.
+`libfuzzer-sys` 0.4.13 declares `(MIT OR Apache-2.0) AND NCSA`. `NCSA` is not on the `deny.toml` allow list. The vendored libFuzzer sources carry `Apache-2.0 WITH LLVM-exception` headers. The original pilot reviewed `arbitrary` 1.4.2 alongside `libfuzzer-sys`. The license expressions read by hand from the crate sources use only `MIT`, `Apache-2.0`, `BSD-3-Clause`, `Unicode-3.0`, `Unlicense`, `Zlib` and `0BSD`; `r-efi` also names `LGPL-2.1-or-later` as an alternative to `MIT` and `Apache-2.0`. Fifteen packages had no extracted source on the build machine: the `vis-*` workspace crates, which take the workspace license `Apache-2.0`, and the target-specific crates `curve25519-dalek-derive`, `fiat-crypto`, `jiff-static`, `jiff-tzdb`, `jiff-tzdb-platform`, `portable-atomic-util` and `windows-link`, which the product lockfile holds at the same checksums and its `cargo deny` job covers. This is a comparison of license expressions by hand; `cargo deny` was not run on this workspace.
 
 The owner approved a scoped exception for the NCSA in `libfuzzer-sys` 0.4.13 only: development, tests and CI. Test binaries only; no product linkage, no redistribution of test binaries. Preserve the Apache-2.0, LLVM exception and NCSA notices. Upgrades require fresh approval. `deny.toml` is unchanged.
 

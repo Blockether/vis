@@ -8,6 +8,7 @@ members = [
     "crates/sdk/*",
     "crates/lang/*",
     "crates/tools/vis-dev",
+    "crates/tools/vis-fuzz",
 ]
 # The desktop Companion build unpacks a Tauri project here. It is not a member.
 exclude = ["apps/vis-companion/build", "vendor/neo_frizbee"]
