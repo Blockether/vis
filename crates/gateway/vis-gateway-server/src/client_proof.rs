@@ -5,6 +5,7 @@ pub mod authority;
 pub mod credentials;
 pub mod enrollment;
 pub mod invitation;
+pub mod native;
 pub(crate) mod portal;
 pub mod roster;
 pub mod session;
@@ -65,6 +66,19 @@ enum Terms {
     Invitation(invitation::Terms),
 }
 
+#[derive(serde::Serialize)]
+struct Body<'a> {
+    action: Action,
+    client: &'a [u8; 32],
+    #[serde(flatten)]
+    terms: Option<Terms>,
+    epoch: u64,
+    expires_at: u64,
+    gateway: &'a [u8; 32],
+    issued_at: u64,
+    nonce: [u8; 32],
+}
+
 impl Challenge {
     pub fn issue(
         audience: Audience,
@@ -80,18 +94,6 @@ impl Challenge {
         journal: &impl Journal,
         terms: Option<Terms>,
     ) -> Result<Self, Invalid> {
-        #[derive(serde::Serialize)]
-        struct Body<'a> {
-            action: Action,
-            client: &'a [u8; 32],
-            #[serde(flatten)]
-            terms: Option<Terms>,
-            epoch: u64,
-            expires_at: u64,
-            gateway: &'a [u8; 32],
-            issued_at: u64,
-            nonce: [u8; 32],
-        }
         if client.kind() != Kind::Client || client.id() == audience.gateway {
             return Err(Invalid);
         }

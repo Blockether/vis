@@ -52,6 +52,7 @@ names! {
     DryRun => "dry-run",
     Env => "env",
     Exchange => "exchange",
+    Native => "native",
     Extensions => "extensions",
     File => "file",
     FlowId => "flow-id",

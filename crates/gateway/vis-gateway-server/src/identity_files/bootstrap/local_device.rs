@@ -395,6 +395,15 @@ impl LocalDevices<'_> {
     /// One in-memory attempt. The caller transports the exact document to
     /// the device for its existing ClientProof, not for human signing.
     pub fn begin(&mut self, evidence: Vec<u8>, nonce: [u8; 32]) -> Result<&[u8], StoreError> {
+        self.begin_on(evidence, nonce, Surface::Browser)
+    }
+
+    pub(in crate::identity_files) fn begin_on(
+        &mut self,
+        evidence: Vec<u8>,
+        nonce: [u8; 32],
+        surface: Surface,
+    ) -> Result<&[u8], StoreError> {
         self.available()?;
         self.pending = None;
         let client = original(verify_genesis(Kind::Client, &evidence)?)?;
@@ -402,7 +411,7 @@ impl LocalDevices<'_> {
             gateway: self.installation.gateway,
             human: self.installation.owner.ok_or(Conflict)?,
             client: client.id(),
-            surface: Surface::Browser,
+            surface,
             client_purpose: ClientPurpose::Interactive,
         };
         if self
@@ -494,7 +503,8 @@ impl LocalDevices<'_> {
             client: &client,
         };
         self.roster
-            .enroll_owner(
+            .enroll_owner_on(
+                target.surface,
                 enrollment,
                 &parties,
                 &mut self.credentials,

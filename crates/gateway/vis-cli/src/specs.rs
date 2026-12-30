@@ -958,7 +958,7 @@ pub(super) const SPECS: &[Spec] = &[
         path: &["gateway", "pair"],
         doc: "Print a companion pairing QR for the gateway already running for this DB, or for the --gateway target. With --exchange, pair a LOCAL owner device offline on this host instead.",
         usage: Some(
-            "vis-agent gateway pair [--db PATH] [--advertise URL]\n  vis-agent gateway pair --db PATH --exchange PATH",
+            "vis-agent gateway pair [--db PATH] [--advertise URL]\n  vis-agent gateway pair --db PATH --exchange PATH [--native]",
         ),
         raw: false,
         run: Some(Run::Gateway(GatewayCommand::Pair)),
@@ -975,6 +975,14 @@ pub(super) const SPECS: &[Spec] = &[
                 name: Name::Advertise,
                 doc: "Address the pairing link should carry instead of the detected one (HOST, HOST:PORT or a full URL). Defaults to VIS_GATEWAY_ADVERTISE, then to `gateway: advertise:` in the Vis config.",
                 kind: Kind::Text,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+            Arg {
+                name: Name::Native,
+                doc: "Enroll an interactive Native device instead of a browser. Requires --exchange.",
+                kind: Kind::Bool,
                 flag: true,
                 required: false,
                 variadic: false,

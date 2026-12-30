@@ -116,7 +116,12 @@ fn execute(
             let exchange = args
                 .value(Name::Exchange)
                 .ok_or("Missing LOCAL exchange directory.")?;
-            launcher.pair_offline(db, Path::new(exchange)).map_err(
+            let surface = if args.flag(Name::Native) {
+                crate::client_proof::enrollment::Surface::Native
+            } else {
+                crate::client_proof::enrollment::Surface::Browser
+            };
+            launcher.pair_offline(db, Path::new(exchange), surface).map_err(
                 |_| "LOCAL device enrollment not confirmed. Check device state before retrying.",
             )?;
             Ok(Output::stdout("LOCAL owner device paired.\n"))

@@ -159,9 +159,12 @@ impl Roster {
                 surface: Surface::Browser,
                 client_purpose: ClientPurpose::Interactive,
             };
-            if credentials::client(target)? != saved {
-                return Err(Invalid);
-            }
+            // Match the exact anchored approval. Never infer the surface from a request.
+            let target = [Surface::Browser, Surface::Native]
+                .into_iter()
+                .map(|surface| Target { surface, ..target })
+                .find(|candidate| credentials::client(*candidate) == Ok(saved))
+                .ok_or(Invalid)?;
             if db.generation(saved, None).is_err() {
                 roster.retired.insert(id);
                 continue;
@@ -308,7 +311,24 @@ impl Roster {
         db: &mut Credentials,
         proofs: [&[u8]; 2],
     ) -> Result<Target, Invalid> {
-        let target = browser(p);
+        self.enroll_owner_on(Surface::Browser, enrollment, p, db, proofs)
+    }
+
+    pub(crate) fn enroll_owner_on(
+        &mut self,
+        surface: Surface,
+        enrollment: Enrollment,
+        p: &Parties<'_>,
+        db: &mut Credentials,
+        proofs: [&[u8]; 2],
+    ) -> Result<Target, Invalid> {
+        if !matches!(surface, Surface::Browser | Surface::Native) {
+            return Err(Invalid);
+        }
+        let target = Target {
+            surface,
+            ..browser(p)
+        };
         if target.human != self.owner {
             return Err(Invalid);
         }

@@ -32,3 +32,43 @@ The same rules and the same Pyright test cover the workers in `package/` and `re
 The workers import types only under `TYPE_CHECKING`, so that they start as fast as without them.
 
 `VIS_TEST_LOCAL_COMMAND` can select a built Vis engine for the live tests.
+
+## Enrolled Native clients
+
+A trusted Native host supplies an exclusive, pinned `_backend._native_auth.Session`.
+Pass that session to `Client.native(session)` or `await AsyncClient.native(session)`.
+The SDK does not discover or enroll a device, start a service, or ask for a token.
+Use `client.routes` for routes or bind the client for SDK operations as usual.
+`renew()` (await in async code) returns a **new** client. Rebind it and re-fetch
+handles: previous bindings, entities and streams cannot use the new generation.
+The host determines access and refresh expiry. Nothing is retried or renewed
+automatically. `logout()`, `close()` and context exit revoke the current Native
+session. Disposing an older client does not revoke its replacement.
+
+### Private SDK-to-host transport
+
+These messages are for the existing `Host.dispatch` port, not HTTP wire types.
+The host owns origin validation, signed exchanges, ticket storage, expiry,
+revocation and authorization of **each** operation and stream read. It must not
+return authentication material, redirect, retry, or use lease credentials. All
+host calls must be bounded, including close and authentication; port calls are
+serialized, and cancellation waits for an in-progress stream call to settle.
+
+- `request`: JSON `method`, canonical relative `target` (including encoded query),
+  `timeout_ms`, `media_type` (or null) and base64 `content`. The reply is JSON
+  `status`, lowercase `headers` and base64 `content`. Only response metadata used
+  by the SDK is surfaced. Error payloads and host exception text are discarded.
+- `stream.open`: the same request plus integer `stream`. Open in SSE mode and
+  return empty bytes on success. A stream id belongs only to its generation.
+- `stream.next`: JSON `stream` and `timeout_ms`. Return at most one complete SSE
+  record (data or heartbeat) per call, or empty bytes for EOF. Never read ahead
+  across the port. Authorize the data immediately before returning it.
+- `stream.close`: JSON `stream` and `timeout_ms`. Return empty bytes. Closing
+  a missing handle must be safe, including after a lost open reply.
+
+Report authentication failures as `Denied`, timeouts as `TimeoutError`, and
+connection failures as `OSError`. The host must retire all of its old streams
+and caches on rotation, expiry, revocation or logout, including when a stale
+client can no longer dispatch a stream close. The SDK keeps no Native response
+cache and does not reconnect a dropped stream. A Native client does not own a
+local process, make a forward proxy, or register client-owned extensions.

@@ -2,6 +2,7 @@
 #![cfg(test)]
 
 mod http;
+mod native;
 
 use super::{Conflict, GROUP, LocalPassphrase, StoreError, terminal::Input};
 use crate::{

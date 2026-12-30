@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Literal, ParamSpec, Self, TypeVar, Unpack, cas
 
 from blockether.vis import _binding, errors
 from blockether.vis._backend import _proxy
+from blockether.vis._backend._native import NativeBackend, finish_worker
 from blockether.vis._backend._route_methods import AsyncRoutes, Routes
 from blockether.vis._backend._routes import RouteRequest, _task_reader
 from blockether.vis._backend._service import _HOST, _Record, _targets
@@ -41,6 +42,7 @@ from blockether.vis._binding import Binding
 
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
+    from blockether.vis._backend._native_auth import Session as NativeSession
     from blockether.vis._backend._transport import CallOptions
     from blockether.vis._entities.view import _Data, _EventRelay
 
@@ -401,9 +403,10 @@ async def _aclose_view(backend: GatewayBackend, ident: str) -> None:
 class _Client:
     _flavor: Literal["sync", "async"]
 
-    def __init__(self, backend: GatewayBackend) -> None:
+    def __init__(self, backend: GatewayBackend | NativeBackend) -> None:
         self._backend = backend
-        backend._views = {}
+        if isinstance(backend, GatewayBackend):
+            backend._views = {}
         self._binding = _binding.Binding(backend, self._flavor, owner=backend.name)
 
     def clear_runtime_cache(self) -> None:
@@ -468,6 +471,11 @@ class _Client:
             changes["extension"] = cast("str | None", extension)
         return replace(current, **changes)
 
+    def _native_backend(self) -> NativeBackend:
+        if not isinstance(self._backend, NativeBackend):
+            raise errors.NotSupported("this operation needs a native session")
+        return self._backend
+
     def _local_backend(self) -> tuple[GatewayBackend, _LocalService]:
         backend = self._backend
         if not isinstance(backend, GatewayBackend) or backend._local_service is None:
@@ -493,7 +501,23 @@ class Client(_Client):
 
     _flavor = "sync"
 
-    def __init__(self, backend: GatewayBackend) -> None:
+    @classmethod
+    def native(
+        cls, session: NativeSession, *, timeout: float = 30, name: str | None = None
+    ) -> Self:
+        """Log in with a trusted host's `blockether.vis._backend._native_auth.Session`."""
+        return cls(NativeBackend.login(session, timeout, _name(name)))
+
+    def renew(self) -> Self:
+        """Rotate this native session and return a client for the new generation."""
+        return type(self)(self._native_backend().renew())
+
+    def logout(self) -> None:
+        """Revoke this native client's generation and release its resources."""
+        self._native_backend()
+        self.close()
+
+    def __init__(self, backend: GatewayBackend | NativeBackend) -> None:
         super().__init__(backend)
         self.routes: Routes = Routes(self)
         backend._sdk_routes = self.routes
@@ -524,10 +548,12 @@ class Client(_Client):
         return self
 
     def close(self) -> None:
-        """Release the lease, connection pool or owned process."""
-        for ident in tuple(self._backend._views):
-            _close_view(self._backend, ident)
-        self._backend.close()
+        """Release this transport; a current native client logs out."""
+        backend = self._backend
+        if isinstance(backend, GatewayBackend):
+            for ident in tuple(backend._views):
+                _close_view(backend, ident)
+        backend.close()
 
     def shutdown(self) -> bool:
         """Stop the shared local gateway without deleting its sessions."""
@@ -574,7 +600,30 @@ class AsyncClient(_Client):
 
     _flavor = "async"
 
-    def __init__(self, backend: GatewayBackend) -> None:
+    @classmethod
+    async def native(
+        cls, session: NativeSession, *, timeout: float = 30, name: str | None = None
+    ) -> Self:
+        """Log in with a trusted host's `blockether.vis._backend._native_auth.Session`."""
+        backend = await finish_worker(
+            lambda: NativeBackend.login(session, timeout, _name(name)),
+            abandon=NativeBackend.close,
+        )
+        return cls(backend)
+
+    async def renew(self) -> Self:
+        """Rotate this native session and return a client for the new generation."""
+        backend = await finish_worker(
+            self._native_backend().renew, abandon=NativeBackend.close
+        )
+        return type(self)(backend)
+
+    async def logout(self) -> None:
+        """Revoke this native client's generation and release its resources."""
+        self._native_backend()
+        await self.close()
+
+    def __init__(self, backend: GatewayBackend | NativeBackend) -> None:
         super().__init__(backend)
         self.routes: AsyncRoutes = AsyncRoutes(self)
         backend._sdk_routes = self.routes
@@ -605,10 +654,12 @@ class AsyncClient(_Client):
         return self
 
     async def close(self) -> None:
-        """Release the lease, connection pool or owned process."""
-        for ident in tuple(self._backend._views):
-            await _aclose_view(self._backend, ident)
-        await self._backend.aclose()
+        """Release this transport; a current native client logs out."""
+        backend = self._backend
+        if isinstance(backend, GatewayBackend):
+            for ident in tuple(backend._views):
+                await _aclose_view(backend, ident)
+        await backend.aclose()
 
     async def aclose(self) -> None:
         """Release resources. This is the same as `await close()`."""

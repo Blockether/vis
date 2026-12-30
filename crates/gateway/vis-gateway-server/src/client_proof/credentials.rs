@@ -14,12 +14,12 @@ use zeroize::Zeroizing;
 
 #[derive(serde::Serialize)]
 pub(super) struct Terms {
-    client_purpose: enrollment::ClientPurpose,
-    epochs: [u64; 3],
-    generation: u64,
-    human: [u8; 32],
-    refresh: bool,
-    surface: enrollment::Surface,
+    pub(super) client_purpose: enrollment::ClientPurpose,
+    pub(super) epochs: [u64; 3],
+    pub(super) generation: u64,
+    pub(super) human: [u8; 32],
+    pub(super) refresh: bool,
+    pub(super) surface: enrollment::Surface,
 }
 
 const ACCESS_MS: u64 = 5 * 60 * 1000;

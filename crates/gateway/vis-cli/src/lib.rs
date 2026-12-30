@@ -448,6 +448,9 @@ fn parse_command(args: &[String], run: Vec<String>, spec: Option<&Spec>, offline
         Err(LeafError::Usage(msg)) => return invalid(spec, msg),
         Err(LeafError::Value(msg)) => return Command::Display(Output::user_error(msg)),
     };
+    if parsed.flag(Name::Native) && !parsed.flag(Name::Exchange) {
+        return invalid(spec, "--native requires --exchange PATH");
+    }
     if parsed.flag(Name::Exchange) {
         if parsed.flag(Name::Advertise) {
             return invalid(

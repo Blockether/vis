@@ -1187,6 +1187,7 @@ class RouteBackend:
     _dispatch = RouteDispatch()
     _protocol_features: frozenset[str] | None = None
     _call_owned_task_observer = False
+    _reconnect_streams = True
 
     def _view_route(
         self, op: str, route: RouteRequest, args: Args, binding: Binding
@@ -2059,12 +2060,16 @@ class RouteBackend:
                     self, "_lease_error", None
                 ):
                     raise
-                if polling and isinstance(failure, errors.VisTimeout):
+                if not self._reconnect_streams or (
+                    polling and isinstance(failure, errors.VisTimeout)
+                ):
                     raise
                 if not replay.retry():
                     return
                 replay.closed.wait(replay.pause(replay.delay))
                 continue
+            if not self._reconnect_streams:
+                return
             if polling:
                 replay.closed.wait(replay.poll_pause())
             elif replay.retry():
@@ -2117,12 +2122,16 @@ class RouteBackend:
                     self, "_lease_error", None
                 ):
                     raise
-                if polling and isinstance(failure, errors.VisTimeout):
+                if not self._reconnect_streams or (
+                    polling and isinstance(failure, errors.VisTimeout)
+                ):
                     raise
                 if not replay.retry():
                     return
                 await asyncio.sleep(replay.pause(replay.delay))
                 continue
+            if not self._reconnect_streams:
+                return
             if polling:
                 await asyncio.sleep(replay.poll_pause())
             elif replay.retry():

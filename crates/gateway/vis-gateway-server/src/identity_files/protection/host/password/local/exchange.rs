@@ -30,7 +30,12 @@ const POLL: Duration = Duration::from_millis(200);
 
 impl LocalPassphrase<'_> {
     /// Pair an owner device without opening any listener or exporting secrets.
-    pub(crate) fn pair_offline(&self, database: &Path, exchange: &Path) -> Result<(), StoreError> {
+    pub(crate) fn pair_offline(
+        &self,
+        database: &Path,
+        exchange: &Path,
+        surface: crate::client_proof::enrollment::Surface,
+    ) -> Result<(), StoreError> {
         if !super::terminal::available() {
             return Err(Conflict);
         }
@@ -63,7 +68,7 @@ impl LocalPassphrase<'_> {
         self.with_devices(database, |devices| {
             let mut nonce = [0; 32];
             getrandom::fill(&mut nonce).map_err(|_| EntropyUnavailable)?;
-            exchange.publish(devices.begin(evidence, nonce)?)?;
+            exchange.publish(devices.begin_on(evidence, nonce, surface)?)?;
             writeln!(
                 io::stderr().lock(),
                 "Challenge ready: {}. Transfer it to the device and place {} in the exchange directory within five minutes.",

@@ -123,7 +123,23 @@ fn pairing_keeps_the_legacy_route_and_accepts_an_offline_exchange() {
     assert_eq!(args.value(Name::Exchange), Some("owner exchange"));
     assert_eq!(args.value(Name::Db), Some("local.mdb"));
 
+    let (_, native) = parse(
+        [
+            "gateway",
+            "pair",
+            "--native",
+            "--db",
+            "a",
+            "--exchange",
+            "b",
+        ]
+        .map(str::to_owned),
+    );
+    assert!(matches!(native, Command::Gateway(GatewayCommand::Pair, _)));
     for tail in [
+        &["--native"][..],
+        &["--native", "--db", "a"],
+        &["--native", "--exchange", "b"],
         &["--exchange", "x"][..],
         &["--exchange", "x", "--db"],
         &["--exchange=", "--db", "d"],

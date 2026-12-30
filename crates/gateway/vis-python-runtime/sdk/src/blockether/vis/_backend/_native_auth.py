@@ -42,7 +42,7 @@ class Binding:
         ):
             raise Denied
 
-    def check(self, document: bytes, refresh: bool, now: int) -> None:
+    def check(self, document: bytes, refresh: bool, now: int) -> int:
         # Rebuild the exact signed bytes. Reject duplicates, alternate encodings,
         # extra terms and JSON booleans in integer fields.
         if type(document) is not bytes or len(document) > 2048:
@@ -59,6 +59,8 @@ class Binding:
             or not _uint(issued + 60000)
             or not issued <= now < issued + 60000
             or not _uint(generation)
+            or generation == 0
+            or not _uint(generation + 1)
             or not isinstance(nonce, list)
             or len(nonce) != 32
             or not all(_uint(n) and n < 256 for n in nonce)
@@ -83,6 +85,7 @@ class Binding:
         }
         if document != json.dumps(expected, separators=(",", ":")).encode():
             raise Denied
+        return int(generation)
 
 
 class Host(Protocol):
@@ -92,6 +95,7 @@ class Host(Protocol):
     exchange with hybrid ClientProof. Gate every commit (including each stream
     write) through Authority and scope streams and caches to this generation.
     Retire them on rotation, expiry and logout. Never redirect or retry.
+    Route dispatch uses the SDK port envelope documented in DEVELOPMENT.md.
     """
 
     @property
@@ -113,6 +117,7 @@ class Session:
         self._lock = threading.Lock()
         self._state = "new"
         self._generation = object()
+        self._signed_generation: int | None = None
 
     def _exchange(self, refresh: bool, generation: object | None) -> object:
         with self._lock:
@@ -122,8 +127,12 @@ class Session:
                 raise Denied
             self._state = "failed"
             document = self._host.issue(self._binding, refresh)
-            self._binding.check(document, refresh, time.time_ns() // 1_000_000)
+            signed = self._binding.check(document, refresh, time.time_ns() // 1_000_000)
+            if refresh and signed != self._signed_generation:
+                raise Denied
             self._host.finish(document)
+            # A successful Authority replace advances the signed generation once.
+            self._signed_generation = signed + 1
             self._generation = object()
             self._state = "active"
             return self._generation
@@ -134,14 +143,23 @@ class Session:
     def renew(self, generation: object) -> object:
         return self._exchange(True, generation)
 
+    def _check(self, generation: object) -> None:
+        if self._state != "active" or generation is not self._generation:
+            raise Denied
+
+    def check(self, generation: object) -> None:
+        with self._lock:
+            self._check(generation)
+
     def dispatch(self, generation: object, operation: str, payload: bytes) -> bytes:
         with self._lock:
-            if self._state != "active" or generation is not self._generation:
-                raise Denied
+            self._check(generation)
             return self._host.dispatch(operation, payload)
 
-    def logout(self) -> None:
+    def logout(self, generation: object | None = None) -> None:
         with self._lock:
+            if generation is not None and generation is not self._generation:
+                return
             if self._state != "closed":
                 self._state = "failed"
                 self._host.logout()

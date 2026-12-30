@@ -31,6 +31,7 @@ class Port:
     closed = False
     generation = 0
     calls = 0
+    refresh_offset = 0
 
     def issue(self, binding, refresh):
         assert binding == self.binding and not self.closed
@@ -46,7 +47,7 @@ class Port:
         body["credential"].update(
             human=list(binding.human),
             refresh=refresh,
-            generation=self.generation,
+            generation=self.generation + 1 + (self.refresh_offset if refresh else 0),
             client_purpose=binding.purpose,
         )
         self.pending = encode(body)
@@ -146,6 +147,20 @@ def test_mismatched_host_or_failed_refresh():
     assert port.closed and port.calls == 0
 
 
+@pytest.mark.parametrize("offset", [-1, 1])
+def test_renewal_refuses_wrong_signed_generation_before_finish(offset):
+    port = Port()
+    session = Session(port, PIN)
+    active = session.login()
+    port.refresh_offset = offset
+    with pytest.raises(Denied):
+        session.renew(active)
+    assert port.generation == 1  # finish was not called for the wrong generation
+    with pytest.raises(Denied):
+        session.dispatch(active, "write", b"")
+    session.logout()
+
+
 def test_challenge_before_proof():
     doc = Port().issue(PIN, False)
     body = json.loads(doc)
@@ -168,6 +183,8 @@ def test_challenge_before_proof():
     for key, value in [
         ("refresh", True),
         ("generation", -1),
+        ("generation", 0),
+        ("generation", (1 << 64) - 1),
         ("human", [2] * 32),
         ("surface", "browser"),
         ("client_purpose", "automation"),
