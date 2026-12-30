@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { changeSessionSharing, permissionRight, type SharedSession, type SessionShareAction, type SpaceAudience } from '../lib/identity-chat';
 import type { SpacePermission, SpaceRight } from '../lib/wire.generated';
 import { PrivateSpaceSession } from './PrivateSpaceSession';
+import { AppIcon } from './icons';
 import { Button, CloseButton } from './ui/button';
 import { Select } from './ui/select';
 
@@ -67,7 +68,10 @@ export function SpaceShortcuts({ docked, tab, onTab, onClose, mention, source, s
   return <ResizablePanel hidden={paused} docked={docked} panelKey="space" resizeLabel="Resize Space sidebar">
     <ConversationSidebar label="Space sidebar" overlay={!docked} onEscape={onClose}>
       <ConversationTabs ref={tabs} label="Space sidebar" selected={tab}
-        choices={[{ id: 'people', label: 'People' }, { id: 'sessions', label: 'Sessions' }]}
+        choices={[
+          { id: 'people', label: 'People', icon: <AppIcon name="users" /> },
+          { id: 'sessions', label: 'Sessions', icon: <AppIcon name="chat" /> },
+        ]}
         onSelect={id => { if (id === 'people' || id === 'sessions') onTab(id); }}
         actions={<CloseButton aria-label="Close right sidebar" onClick={onClose} />}>
         {tab === 'people' && !paused && <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -169,7 +173,7 @@ function SessionSharing({ source, space, members, paused, sessions, failed, onCh
     <h4 className="type-navigation-section">Share in this Space</h4>
     <p className="type-label-compact text-dialog-hint">Attach an existing session, then invite people to each right separately. Send allows room mentions. Direct allows private messages. Read shows session questions, final answers, and turn status, without tools or files. Interrupt can stop a running turn you can see. Approve actions are not available here yet.</p>
     {unconfirmed && <p role="alert">Could not confirm the change. Check the current access before trying again.</p>}
-    {failed ? <p role="alert">Could not load session access. Refresh chat to try again.</p> : !sessions
+    {failed ? <p role="alert">Could not load session access.</p> : !sessions
       ? <p role="status">Checking session access…</p> : !sessions.length && <p>No sessions available to share here.</p>}
     {listed.map(item => {
       if (!('permissions' in item)) {

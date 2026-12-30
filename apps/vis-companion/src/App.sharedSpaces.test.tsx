@@ -50,7 +50,9 @@ it.each([
     const composer = within(chat).getByRole('textbox', { name: 'Message' });
     expect(chat).toHaveAttribute('data-conversation');
     expect(chat).not.toHaveAttribute('data-session-surface');
-    expect(chat.querySelector('header')).toContainElement(within(chat).getByRole('button', { name: 'Refresh chat' }));
+    const header = within(chat.querySelector('header')!);
+    expect(header.getAllByRole('button')).toEqual([header.getByRole('button', { name: 'Right sidebar' })]);
+    expect(header.queryByRole('button', { name: 'Refresh chat' })).toBeNull();
     expect(composer.closest('[data-composer-card]')).toContainElement(within(chat).getByRole('button', { name: 'Send message' }));
     const pane = composer.closest('main > div');
     if (desk) {

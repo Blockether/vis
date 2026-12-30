@@ -6,7 +6,7 @@ import { StateIcon } from './StateIcon';
 import { goalDuration, GOAL_MARKS } from './goal-marks';
 import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { Popover, PopoverContent } from '@/components/ui/popover';
-import { ConversationHeader } from './ConversationLayout';
+import { ConversationHeader, ConversationSidebarToggle } from './ConversationLayout';
 import { Input } from '@/components/ui/input';
 import { type MouseEvent, type ReactNode, type Ref, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
@@ -24,7 +24,6 @@ import {
   ClipIcon,
   CopyIcon,
   DownloadIcon,
-  LivePanelIcon,
   LogIcon,
   SettingsIcon,
   PinIcon,
@@ -35,7 +34,6 @@ import {
   DropdownChevronIcon,
 } from './icons';
 import { Button } from '@/components/ui/button';
-import { iconSize } from '@/components/ui/classes';
 
 const titleTypography = 'type-control-title emphasis-heading';
 const GOAL_STATUS = Object.fromEntries(GOAL_STATUSES.map(({ status, title }) => [status, title]));
@@ -351,12 +349,7 @@ export function SessionHeader({
       actions={<>
         {model.goal && <GoalMark key={model.sessionId} goal={model.goal} commands={commands} />}
         {model.goal && panel && <span aria-hidden="true" data-goal-rule className="h-3.5 shrink-0 border-l border-field-edge" />}
-        {panel && (
-          <Button size="icon" variant="ghost"
-            nativeClick aria-label="Right sidebar" title="Right sidebar" aria-expanded={panel.isOpen} onClick={panel.onToggle}>
-            <LivePanelIcon className={iconSize.action} />
-          </Button>
-        )}
+        {panel && <ConversationSidebarToggle {...panel} />}
       </>}
     >
       {menu && (

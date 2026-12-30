@@ -6,14 +6,13 @@ import {
   type SharedFile, type SharedSession, type SharedSpace, type SpaceAudience, type SpaceMessage, type SpaceWrite,
 } from '../lib/identity-chat';
 import { randomUuid } from '../lib/uuid';
-import { AppIcon, RefreshIcon } from './icons';
 import { AttachmentFileActions } from './AttachmentFileActions';
 import { SpaceShortcuts, type Shortcuts } from './SpaceShortcuts';
 import { Button } from './ui/button';
 import { SharedTranscriptMessage } from './ChatContent';
 import { ConversationTranscript } from './ConversationTranscript';
 import { useListTranscript } from './use-list-transcript';
-import { ConversationHeader, ConversationLayout } from './ConversationLayout';
+import { ConversationHeader, ConversationLayout, ConversationSidebarToggle } from './ConversationLayout';
 import { ComposerSendButton, ConversationComposerActions, ConversationComposerBody, ConversationComposerFrame } from './ConversationComposer';
 import { spaceTurnStatusLabel } from './space-turn-status';
 import { ComposerEditor } from './ComposerEditor';
@@ -25,7 +24,7 @@ const MESSAGE_LIMIT = 4_096;
 const MENTION_LIMIT = 32;
 type History = SpaceAudience & { generation: number; messages: SpaceMessage[]; more: boolean };
 
-export function SpaceConversation({ space, through, shortcuts, checking = false, retryAccess, generation = 0 }: {
+export function SpaceConversation({ space, through, shortcuts, checking = false, generation = 0 }: {
   space: SharedSpace;
   through?: number;
   checking?: boolean;
@@ -251,26 +250,19 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
     }
     setSidebar({ generation, tab: next });
   }
-  function toggle(next: 'people' | 'sessions', button: HTMLButtonElement) {
+  function toggle(button: HTMLButtonElement) {
     opener.current = button;
-    if (tab === next) setSidebar(undefined);
-    else selectTab(next);
+    if (tab) setSidebar(undefined);
+    else selectTab('people');
   }
   const header = (
     <ConversationHeader
       title={<h3 ref={heading} tabIndex={-1} className="type-navigation-title min-w-0 flex-1 truncate" title={space.name}><bdi>{checking ? 'Chat' : space.name}</bdi></h3>}
-      actions={<>
-        <Button size="icon" variant="ghost" aria-label="People" title="People" disabled={!members}
-          aria-expanded={!!members && tab === 'people'} onClick={event => toggle('people', event.currentTarget)}><AppIcon name="users" /></Button>
-        <Button variant="outline" disabled={!members} aria-expanded={!!members && tab === 'sessions'}
-          onClick={event => toggle('sessions', event.currentTarget)}>Sessions</Button>
-      <Button variant="ghost" size="icon" className="min-w-(--vis-touch-target) mouse:min-w-0" aria-label="Refresh chat" title="Refresh chat" disabled={!checking && loading}
-        onClick={checking ? retryAccess : () => requestHistory()}><RefreshIcon isBusy={!checking && loading} /></Button>
-      </>} />
+      actions={<ConversationSidebarToggle isOpen={Boolean(tab && members)} disabled={!members} onToggle={toggle} />} />
   );
   const transcript = <>
     {unconfirmed && <div role="alert">
-      Could not confirm withdrawal. The file may still be shared. Refresh chat to check.
+      Could not confirm withdrawal. The file may still be shared.
       <Button variant="ghost" onClick={() => setUnconfirmed(false)}>Dismiss</Button>
     </div>}
     {stale && history && <p role="status">Could not refresh chat.</p>}
@@ -612,7 +604,7 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
         {unselectedSession && !suggestions.length && <p className={audienceClass} role="status">Choose a session from the @ menu or remove the session address.</p>}
         {targets.length > 1 && <p role="alert">Mention only one session per message.</p>}
         {invalidSession && sessions && !loading && <p role="alert">Choose the session again or remove the outdated mention.</p>}
-        {target && sessionUnavailable && <p role="alert">Could not confirm session access. Refresh chat to try again.</p>}
+        {target && sessionUnavailable && <p role="alert">Could not confirm session access.</p>}
         {mentions.length > MENTION_LIMIT && <p role="alert">Up to {MENTION_LIMIT} mentions per message.</p>}
         <p className={`${audienceClass} max-h-[16dvh] overflow-y-auto overscroll-contain`}>{members ? <>
           Visible to everyone in this Space{others.length ? ': ' : '.'}

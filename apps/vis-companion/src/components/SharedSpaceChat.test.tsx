@@ -18,9 +18,9 @@ let useSharedSpaces: typeof import('../lib/use-shared-spaces').useSharedSpaces;
 // Exercise the production list hook and transcript together. App.sharedSpaces covers navigation.
 function RoomList() {
   const [id, select] = useState<string>();
-  const { spaces, refresh, checking, generation } = useSharedSpaces(true, Boolean(id));
+  const { spaces, checking, generation } = useSharedSpaces(true, Boolean(id));
   const room = Array.isArray(spaces) && spaces.find(item => item.id === id);
-  if (room) return <SpaceConversation key={room.id} space={room} checking={checking} retryAccess={refresh} generation={generation} />;
+  if (room) return <SpaceConversation key={room.id} space={room} checking={checking} generation={generation} />;
   return Array.isArray(spaces) && spaces.length ? spaces.map(item =>
     <button key={item.id} onClick={() => select(item.id)}>{item.name}</button>) : <p>No Shared Spaces.</p>;
 }
@@ -36,6 +36,10 @@ const deleted = { ...sender, file: undefined };
 const credential = `Vis-Identity ${'ab'.repeat(32)}.${'ef'.repeat(64)}`;
 const button = (name: string) => screen.getByRole('button', { name });
 const click = (name: string) => fireEvent.click(button(name));
+function openSessions() {
+  click('Right sidebar');
+  fireEvent.click(screen.getByRole('tab', { name: 'Sessions' }));
+}
 
 beforeEach(async () => {
   // A new tab has no cached login or channel from the previous test.
@@ -73,10 +77,10 @@ function gateway(chat: (call: GatewayCall) => unknown, sharing = false) {
   });
 }
 
-it('keeps Sessions visible but disabled while checking access', () => {
+it('keeps the right sidebar toggle visible but disabled while checking access', () => {
   const load = vi.fn();
   render(<SpaceConversation space={scope} checking shortcuts={{ load, open: vi.fn() }} />);
-  expect(screen.getByRole('button', { name: 'Sessions' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Right sidebar' })).toBeDisabled();
   expect(screen.queryByRole('region', { name: 'Private shortcuts' })).toBeNull();
   expect(load).not.toHaveBeenCalled();
 });
@@ -125,7 +129,7 @@ it('shares an existing session without sending its private shortcut ID', async (
   const open = vi.fn();
   render(<SpaceConversation space={scope} shortcuts={{ load: async () => [{ id: session, title: 'Draft' }], open }} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   fireEvent.click(await screen.findByRole('button', { name: 'Open Draft' }));
   expect(open).toHaveBeenCalledWith(session);
   for (const action of ['Attach Draft', 'Invite Send for Alice to Draft', 'Cancel Send invite for Alice to Draft', 'Detach Draft']) {
@@ -155,7 +159,7 @@ it('keeps the selected Read right after an unconfirmed invite and retries with t
   }, true);
   render(<SpaceConversation space={scope} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   fireEvent.click(await screen.findByRole('combobox', { name: 'Right for Alice to Draft' }));
   fireEvent.click(await screen.findByRole('option', { name: 'Read' }));
   const invite = 'Invite Read for Alice to Draft';
@@ -188,12 +192,12 @@ it('accepts Send explicitly, then sends a structured mention with the ordinary c
   const editor = await screen.findByRole('textbox', { name: 'Message' });
   fireEvent.change(editor, { target: { value: '@Alice/Planner ready?' } });
   expect(button('Send message')).toBeDisabled();
-  click('Sessions');
+  openSessions();
   fireEvent.click(await screen.findByRole('button', { name: 'Accept Send for Planner' }));
   await screen.findByRole('button', { name: 'Leave Send for Planner' });
   expect(server.to('identityChat').find(call => call.params.action === 'session-share')?.body)
     .toEqual({ space: scope.id, audience: 'reviewed', session: planner.session, revision: planner.revision, action: 'accept' });
-  click('Sessions');
+  click('Right sidebar');
   fireEvent.change(editor, { target: { value: '@Alice/Pl' } });
   fireEvent.click(await screen.findByRole('option', { name: 'Alice/Planner · Session' }));
   expect(editor).toHaveValue('@Alice/Planner ');
@@ -226,7 +230,7 @@ it('invalidates mention suggestions when leaving Send even if closing Sessions a
   }, true);
   render(<SpaceConversation space={scope} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   const leave = await screen.findByRole('button', { name: 'Leave Send for Planner' });
   fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: '@Alice/' } });
   await screen.findByRole('option', { name: 'Alice/Planner · Session' });
@@ -235,11 +239,13 @@ it('invalidates mention suggestions when leaving Send even if closing Sessions a
   fireEvent.click(leave);
   expect(screen.queryByRole('option', { name: 'Alice/Planner · Session' })).toBeNull();
   await vi.waitFor(() => expect(mutation?.aborted).toBe(false));
-  click('Refresh chat');
-  await vi.waitFor(() => expect(button('Refresh chat')).toBeEnabled());
+  const historyReads = () => server.to('identityChat').filter(call => call.params.action === 'history').length;
+  const before = historyReads();
+  await act(async () => { fireEvent(window, new Event('focus')); });
+  expect(historyReads()).toBe(before + 1);
   expect(server.to('identityChat').filter(call => call.params.action === 'sessions')).toHaveLength(reads);
 
-  click('Sessions');
+  click('Right sidebar');
   expect(mutation?.aborted).toBe(true);
   expect(screen.queryByRole('option', { name: 'Alice/Planner · Session' })).toBeNull();
   await screen.findByRole('option', { name: 'Alice/Notes · Session' });
@@ -341,7 +347,7 @@ it('keeps the private draft across panel tabs and removes it when access ends', 
     permissions: [{ human: sharingPeople[1].id, right: 'direct', state: 'granted' }] }] : [] } : sharingPage(), true);
   render(<SpaceConversation space={scope} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   fireEvent.click(await screen.findByRole('button', { name: `Open private session ${planner.title}` }));
   const field = () => screen.getByRole('textbox', { name: 'Private message' });
   expect(field()).toHaveAttribute('contenteditable', 'true');
@@ -384,7 +390,7 @@ it('keeps Direct, Read, Interrupt and Approve independent of room Send', async (
   }, true);
   render(<SpaceConversation space={scope} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   expect(await screen.findByRole('button', { name: 'Accept Interrupt for Planner' })).toBeVisible();
   expect(button('Accept Approve for Planner')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Accept Send for Planner' })).toBeNull();
@@ -413,7 +419,7 @@ it('keeps Direct, Read, Interrupt and Approve independent of room Send', async (
   expect(await screen.findByText('Private answer')).toBeVisible();
   expect(transcript).not.toHaveTextContent('Private answer');
   revoked = true;
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   await vi.waitFor(() => expect(screen.queryByText('Private answer')).toBeNull());
   fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
   expect(screen.getByRole('textbox', { name: 'Private message' })).toBeVisible();
@@ -441,7 +447,7 @@ it('checks the Direct receipt when Read history omits a cancelled queued turn', 
   }, true);
   render(<SpaceConversation space={scope} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
   const editor = await screen.findByRole('textbox', { name: 'Private message' });
   await screen.findByText('Earlier private turn');
@@ -483,7 +489,7 @@ it('keeps owner work read-only even with Interrupt', async () => {
   }, true);
   render(<SpaceConversation space={scope} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
   expect(await screen.findByText('Owner request')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Interrupt turn' })).toBeNull();
@@ -507,7 +513,7 @@ it('interrupts a known running private turn without Direct or room Send', async 
   }, true);
   render(<SpaceConversation space={scope} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
   const interrupt = await screen.findByRole('button', { name: 'Interrupt turn' });
   expect(screen.queryByRole('textbox', { name: 'Private message' })).toBeNull();
@@ -533,7 +539,7 @@ it('invites Approve without granting any other right', async () => {
   }, true);
   render(<SpaceConversation space={scope} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   fireEvent.click(await screen.findByRole('combobox', { name: 'Right for Alice to Draft' }));
   fireEvent.click(await screen.findByRole('option', { name: 'Approve' }));
   click('Invite Approve for Alice to Draft');
@@ -553,7 +559,7 @@ it.each([429, 503])('retries Direct after HTTP %s without changing its UUID or t
   }, true);
   render(<SpaceConversation space={scope} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
   const draft = screen.getByRole('textbox', { name: 'Private message' });
   fireEvent.change(draft, { target: { value: 'Private prompt' } });
@@ -565,12 +571,12 @@ it.each([429, 503])('retries Direct after HTTP %s without changing its UUID or t
   expect(draft).not.toHaveValue('Do not replace');
   if (status === 429) expect(screen.getByText(/^The private turn queue is full/)).toBeVisible();
   offline = true;
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   await screen.findByText(/Could not load session access/);
   expect(screen.queryByRole('textbox', { name: 'Private message' })).toBeNull();
   expect(attempts).toBe(1);
   offline = false;
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   fireEvent.click(await screen.findByRole('button', { name: 'Retry private message' }));
   await screen.findByText('Private turn: Queued');
   const [first, second] = server.to('identityChat').filter(call => call.params.action === 'session-turn');
@@ -606,7 +612,7 @@ it.each(['same access', 'new revision', 'revoked'])('revalidates a Direct retry 
   }, true);
   render(<SpaceConversation space={scope} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Private message' }), { target: { value: 'Private prompt' } });
   click('Send privately');
@@ -661,26 +667,26 @@ it.each(['same access', 'new revision', 'new owner', 'refusal'])('revalidates a 
   }, true);
   render(<SpaceConversation space={scope} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Private message' }), { target: { value: 'Private prompt' } });
   click('Send privately');
   await screen.findByRole('button', { name: 'Retry private message' });
 
   history = 'offline';
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   await screen.findByText('Could not refresh chat.');
   expect(screen.queryByRole('region', { name: 'Session sharing' })).toBeNull();
   expect(screen.queryByRole('textbox', { name: 'Private message' })).toBeNull();
 
   if (recovery === 'refusal') {
     history = 'refused';
-    click('Refresh chat');
+    fireEvent(window, new Event('focus'));
     await screen.findByText('Could not load this chat.');
   }
   history = 'ok';
   catalogPending = true;
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   await screen.findByText('Checking session access…');
   expect(screen.queryByRole('button', { name: 'Retry private message' })).toBeNull();
   expect(attempts).toBe(1);
@@ -720,19 +726,19 @@ it.each(['restored', 'revoked', 'refused then restored'])('handles accepted Dire
   const calls = (action: string) => server.to('identityChat').filter(call => call.params.action === action);
   render(<SpaceConversation space={scope} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Private message' }), { target: { value: 'Private prompt' } });
   click('Send privately');
   await screen.findByText('Private turn: Queued');
   catalog = 'offline';
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   await screen.findByText(/Could not load session access/);
   expect(screen.queryByText('Planner')).toBeNull();
   expect(screen.queryByText('Private turn: Queued')).toBeNull();
   expect(screen.queryByRole('textbox', { name: 'Private message' })).toBeNull();
   catalog = recovery === 'restored' ? 'ok' : recovery === 'revoked' ? 'empty' : 'refused';
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   if (recovery === 'restored') {
     expect(await screen.findByText('Private turn: Completed')).toBeVisible();
     expect(calls('session-status').map(call => call.body)).toEqual([calls('session-turn')[0]?.body]);
@@ -741,7 +747,7 @@ it.each(['restored', 'revoked', 'refused then restored'])('handles accepted Dire
     else {
       await vi.waitFor(() => expect(calls('sessions').length).toBeGreaterThanOrEqual(3));
       await screen.findByText(/Could not load session access/);
-      click('Refresh chat');
+      fireEvent(window, new Event('focus'));
       fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
     }
     expect(screen.queryByText('Private turn: Queued')).toBeNull();
@@ -767,16 +773,16 @@ it('does not republish stale private history after a catalog outage', async () =
   }, true);
   render(<SpaceConversation space={scope} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
   await screen.findByText('Previous private text');
   offline = true;
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   await screen.findByText(/Could not load session access/);
   expect(screen.queryByText('Previous private text')).toBeNull();
   offline = false;
   recovered = true;
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   await screen.findByRole('region', { name: 'Private session Planner' });
   expect(screen.queryByText('Previous private text')).toBeNull();
   await vi.waitFor(() => expect(server.to('identityChat').filter(call => call.params.action === 'session-history')).toHaveLength(2));
@@ -799,7 +805,7 @@ it('interrupts only the exact running turn with Interrupt and clears history on 
   }, true);
   render(<SpaceConversation space={scope} />);
   await screen.findByRole('textbox', { name: 'Message' });
-  click('Sessions');
+  openSessions();
   fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Interrupt turn' }));
   expect(await screen.findByText('Interrupt requested.')).toBeVisible();
@@ -829,7 +835,7 @@ it('blocks a stale session mention until it is explicitly selected again', async
   fireEvent.change(editor, { target: { value: '@Alice/Planner private draft' } });
   expect(button('Send message')).toBeEnabled();
   revision = 'revision-two';
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   await screen.findByText('Choose the session again or remove the outdated mention.');
   expect(editor).toHaveValue('@Alice/Planner private draft');
   expect(button('Send message')).toBeDisabled();
@@ -855,7 +861,7 @@ it('refreshes status on an own session mention without changing its author or ex
   expect(answer).not.toHaveTextContent('To shared session');
   expect(screen.queryByText(planner.session)).toBeNull();
   status = 'completed';
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   expect(await screen.findByText('Completed')).toBeVisible();
   expect(screen.queryByText('Queued')).toBeNull();
 });
@@ -891,7 +897,7 @@ it.each([true, false])('discards late indexed downloads when a file list changes
   await vi.waitFor(() => expect(pending).toHaveLength(2));
 
   files = keepFirst ? [file] : [];
-  await act(async () => click('Refresh chat'));
+  await act(async () => fireEvent(window, new Event('focus')));
   expect(screen.queryByRole('button', { name: 'Download result.txt' })).toBeNull();
   if (keepFirst) expect(button('Download memo.txt')).toBeEnabled();
   else expect(screen.queryByRole('button', { name: 'Download memo.txt' })).toBeNull();
@@ -1302,9 +1308,10 @@ it('mentions a current room participant from People without sending or opening a
     : params.action === 'write' ? { id: 1 } : chatPage([]));
   const input = await openTeamChat();
   fireEvent.change(input, { target: { value: 'Notes' } });
-  click('People');
+  click('Right sidebar');
   const panel = screen.getByRole('complementary', { name: 'Space sidebar' });
   expect(within(panel).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['People', 'Sessions']);
+  for (const tab of within(panel).getAllByRole('tab')) expect(tab.querySelector('svg')).not.toBeNull();
   expect(within(panel).getByRole('tab', { name: 'People' })).toHaveFocus();
   expect(within(panel).queryByRole('button', { name: `Mention ${people[1].name}` })).toBeNull();
   click(`Mention ${people[0].name}`);
@@ -1323,19 +1330,19 @@ it('keeps People read-only, restores focus on Escape and clears the roster on re
   gateway(() => denied ? reply(403, {}) : chatPage([]));
   render(<SpaceConversation space={reader} />);
   await screen.findByText('No messages in this chat.');
-  click('People');
+  click('Right sidebar');
   const panel = screen.getByRole('complementary', { name: 'Space sidebar' });
   expect(within(panel).getByText(people[0].name)).toBeVisible();
   expect(screen.getByRole('region', { name: 'Transcript' }).closest('[data-conversation]')).toHaveAttribute('inert');
   expect(within(panel).queryByRole('button', { name: /^Mention/ })).toBeNull();
   fireEvent.keyDown(within(panel).getByRole('tab', { name: 'People' }), { key: 'Escape' });
-  expect(button('People')).toHaveFocus();
-  click('People');
+  expect(button('Right sidebar')).toHaveFocus();
+  click('Right sidebar');
   denied = true;
   fireEvent(window, new Event('online'));
   await screen.findByText('Could not load this chat.');
   expect(screen.queryByText(people[0].name)).toBeNull();
-  expect(button('People')).toBeDisabled();
+  expect(button('Right sidebar')).toBeDisabled();
 });
 
 // Production transcript and signed transport. Please keep these regression tests.
@@ -1364,11 +1371,11 @@ it('keeps text through an outage but clears it on a refusal', async () => {
   expect(screen.getByText('Private note')).toBeVisible();
   expect(button('Send message')).toBeDisabled();
   status = 408;
-  click('Refresh chat');
-  await vi.waitFor(() => expect(button('Refresh chat')).toBeEnabled());
+  fireEvent(window, new Event('focus'));
+  await vi.waitFor(() => expect(screen.getByRole('list')).toHaveAttribute('aria-busy', 'false'));
   expect(screen.getByText('Private note')).toBeVisible();
   status = 403;
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   expect(await screen.findByText('Could not load this chat.')).toBeVisible();
   expect(screen.queryByText('Private note')).toBeNull();
 });
@@ -1385,7 +1392,7 @@ it('drops the old audience before the second page can fail', async () => {
   click('Load more messages');
   await screen.findByText('Old note');
   changed = true;
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   expect(await screen.findByText('Could not load this chat.')).toBeVisible();
   expect(screen.queryByText('Old note')).toBeNull();
 });
@@ -1491,7 +1498,7 @@ it('removes a preview before a later history page finishes', async () => {
   click('Preview memo.txt');
   await screen.findByText('Contents');
   removed = true;
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   await vi.waitFor(() => expect(screen.queryByText('Contents')).toBeNull());
 });
 
@@ -1522,7 +1529,7 @@ it('aborts the older history before rendering the confirmed withdrawal', async (
     return new Promise<Response>(() => {});
   });
   await openTeamChat();
-  click('Refresh chat');
+  fireEvent(window, new Event('focus'));
   await vi.waitFor(() => expect(reading?.aborted).toBe(false));
   click('Withdraw…');
   let atRemoval: boolean | undefined;
@@ -1595,7 +1602,7 @@ it('keeps focus on the room heading but closes session controls on access renewa
   const panel = render(<SpaceConversation space={scope} />);
   const heading = screen.getByRole('heading', { name: scope.name });
   await screen.findByText(sender.sender);
-  click('Sessions');
+  openSessions();
   expect(screen.getByRole('region', { name: 'Session sharing' })).toBeVisible();
   heading.focus();
   panel.rerender(<SpaceConversation space={scope} generation={1} />);

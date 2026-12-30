@@ -1,4 +1,7 @@
 import type { ReactNode, Ref } from 'react';
+import { LivePanelIcon } from './icons';
+import { Button } from './ui/button';
+import { iconSize } from './ui/classes';
 import { sessionBarClass } from './session-bar';
 
 // Keep overlays inside their conversation, never over the dock next to it.
@@ -22,6 +25,19 @@ export function ConversationLayout({ header, transcript, composer, panel, covere
       </section>
       {panel}
     </div>
+  );
+}
+
+export function ConversationSidebarToggle({ isOpen, onToggle, disabled }: {
+  isOpen: boolean;
+  onToggle: (button: HTMLButtonElement) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Button size="icon" variant="ghost" nativeClick aria-label="Right sidebar" title="Right sidebar"
+      aria-expanded={isOpen} disabled={disabled} onClick={event => onToggle(event.currentTarget)}>
+      <LivePanelIcon className={iconSize.action} />
+    </Button>
   );
 }
 
