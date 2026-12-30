@@ -1369,8 +1369,7 @@ sys.addaudithook(deny_socket)
         self.evaluate(host, 5, "fun()")
         fault = self.terminal(host, 5)[0]["fault"]
         self.assertIn("name 'fun' is not defined", fault["message"])
-        self.assertIn("restored", fault["message"])
-        self.assertIn("redefine", fault["message"])
+        self.assertIn("lost in a restart", fault["message"])
         self.evaluate(host, 6, "def fun(): return 42")
         self.assertEqual(self.terminal(host, 6)[0]["status"], "ok")
         self.evaluate(host, 7, "print(fun())")
@@ -2827,6 +2826,24 @@ class SessionStateRestore(unittest.TestCase):
                 self.evaluate(host, 4, "print(callable(demo.say), kept)")
                 self.assertEqual(self.terminal(host, 4)[1], "True 42\n")
 
+    # User report: each unknown name got the same long advice after a restart.
+    def test_only_a_lost_name_mentions_the_restart(self):
+        host = self.host()
+        self.evaluate(host, 3, "folder = Path('/tmp/look')\nhandle = object()")
+        self.assertEqual(self.terminal(host, 3)[0]["status"], "ok")
+        fresh = self.fresh(self.capture(host, 4)[0])
+        self.evaluate(fresh, 4, "print(folder / 'a.png')")
+        self.assertEqual(self.terminal(fresh, 4)[1], "/tmp/look/a.png\n")
+        for ident, name, tail in [
+            (5, "handle", ". Its value was lost in a restart. Set it again."),
+            (6, "typo", ""),
+        ]:
+            self.evaluate(fresh, ident, name)
+            self.assertEqual(
+                self.terminal(fresh, ident)[0]["fault"]["message"],
+                f"NameError: name '{name}' is not defined{tail}",
+            )
+
     def test_helper_source_survives_restore(self):
         host = self.host()
         source = "def helper(x):\n    return x + 1"
@@ -2923,7 +2940,9 @@ del deleted
         self.assertEqual(
             [item["name"] for item in omissions], ["answer", "Body", "touched"]
         )
-        self.assertEqual(self.definitions(data), b"")
+        self.assertEqual(
+            self.definitions(data), b'{"lost":["Body","answer","touched"]}\n'
+        )
 
         fresh = self.fresh(data)
         self.evaluate(fresh, 4, "print(math.floor(2.7), twice(4), twice(3, scale=5))")
@@ -2940,7 +2959,7 @@ del deleted
             self.evaluate(fresh, ident, name)
             fault = self.terminal(fresh, ident)[0]["fault"]
             self.assertIn(f"name '{name}' is not defined", fault["message"])
-            self.assertIn("redefine", fault["message"])
+            self.assertIn("lost in a restart", fault["message"])
 
     def test_a_restored_session_captures_its_helpers_again(self):
         host = self.host()

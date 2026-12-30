@@ -755,7 +755,8 @@ class Peer:
         self.injected: Namespace = dict(self.namespace)
         self.definitions: evaluation.Tracked = {}
         self.fresh = True
-        self.restored = False
+        self.lost: set[str] = set()
+        """The names that the last restore could not bring back."""
         self.owner = threading.get_ident()
 
     def accept(self, frame: Request) -> None:
@@ -1015,7 +1016,7 @@ class Peer:
                 source,
                 filename,
                 self.wire.limits["metadata_bytes"],
-                restored=self.restored,
+                lost=self.lost,
             )
         return "ok"
 
@@ -1204,7 +1205,7 @@ class Peer:
                     raise ValueError("The state codec does not match this peer.")
                 assert stream is not None  # The reader opened it for the seal.
                 data = stream.verified()
-                values, definitions = state.restore(data, self.injected)
+                values, definitions = state.restore(data, self.injected, self.lost)
                 # A saved declaration may intentionally shadow a default import.
                 for name in self.active_imports().intersection(dict(definitions)):
                     del self.namespace[name]
@@ -1212,7 +1213,6 @@ class Peer:
                 evaluation.restore_definitions(
                     self.namespace, definitions, self.injected, self.definitions
                 )
-                self.restored = True
                 self.accept(frame)
             else:
                 omissions: list[state.Omission] = []
@@ -1224,6 +1224,7 @@ class Peer:
                     omissions,
                     self.wire.limits["metadata_bytes"],
                     definitions=self.definitions,
+                    lost=self.lost,
                 )
                 self.wire.send_bulk(frame["id"], chunks, sink["max_bytes"])
                 self.wire.send({"id": frame["id"], "value": {"omissions": omissions}})

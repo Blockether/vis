@@ -27,7 +27,7 @@ from session_state import DECLARATIONS, TRACKED, declaration
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from collections.abc import Callable, Container, Iterable, Iterator
+    from collections.abc import Callable, Collection, Container, Iterable, Iterator
     from types import CodeType, FrameType
     from typing import Literal, Protocol, TypeAlias
 
@@ -438,7 +438,7 @@ def fault(
     filename: str,
     maximum: int,
     *,
-    restored: bool = False,
+    lost: Collection[str] = (),
 ) -> _types.RuntimeSessionFault:
     code = getattr(error, "code", None)
     if type(code) is not str or not code or text_prefix(code, 128) != code:
@@ -446,11 +446,8 @@ def fault(
     detail = error.msg if isinstance(error, SyntaxError) else str(error)
     if isinstance(error, SyntaxError) and CONTINUATION in (error.msg or ""):
         detail += ". " + CONTINUATION_ADVICE
-    if restored and type(error) is NameError and error.name:
-        detail += (
-            ". This worker restored a checkpoint. Check globals() and the spelling. "
-            "For a previous helper, redefine it or repeat its import once."
-        )
+    if type(error) is NameError and error.name in lost:
+        detail += ". Its value was lost in a restart. Set it again."
     loc = None
     frames = traceback.extract_tb(error.__traceback__)
     if isinstance(error, SyntaxError) and error.filename == filename:

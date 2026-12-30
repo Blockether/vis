@@ -8,6 +8,7 @@ import json
 import math
 import sys
 import types
+from pathlib import Path
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -86,6 +87,9 @@ def encode(
     ):
         budget.charge(len(str(item)))
         return item
+    if isinstance(item, Path):
+        budget.charge(10)
+        return ["path", encode(str(item), budget, depth + 1)]
     # A read that prints as a summary is bytes all the same.
     if isinstance(item, bytes) and len(item) <= budget.maximum * 3 // 4:
         budget.charge(12 + (len(item) + 2) // 3 * 4)
@@ -158,6 +162,9 @@ def decode(
     tag, data = item
     if tag == "bytes" and type(data) is str:
         return base64.b64decode(data, validate=True)
+    if tag == "path" and type(data) is str:
+        # A saved `~` is a name from disk, so it must not expand to the home folder.
+        return Path().with_segments(decode(data, budget, depth + 1))
     if memo is None:
         memo = {"ref": [], "setref": [], "frozenref": []}
     if tag in memo:
@@ -321,7 +328,12 @@ def capture(
     omissions: list[Omission],
     max_metadata: int,
     definitions: Definitions | tuple[()] = (),
+    lost: Collection[str] = (),
 ) -> Iterator[bytes]:
+    """One line for each value. The last line names the values that are not saved.
+
+    `lost` has the names that an earlier restore did not bring back.
+    """
     budget = Budget(maximum)
     encoder = json.JSONEncoder(
         ensure_ascii=False, allow_nan=False, separators=(",", ":")
@@ -365,12 +377,24 @@ def capture(
             continue
         # One text for each variable: json writes it in C, but iterencode does not.
         yield encoder.encode([name, entry]).encode("utf-8") + b"\n"
+    names = {item["name"] for item in omissions if valid_name(item["name"])}
+    names.update(name for name in lost if name not in namespace)
+    if names:
+        row = encoder.encode({"lost": sorted(names)[:TRACKED]}).encode() + b"\n"
+        # The names only explain an error, so they never cost a value.
+        if len(row) <= budget.remaining:
+            yield row
 
 
 def restore(
-    payload: bytes | bytearray, reserved: Collection[str]
+    payload: bytes | bytearray,
+    reserved: Collection[str],
+    lost: set[str] | None = None,
 ) -> tuple[Namespace, list[tuple[str, str]]]:
-    """The saved values and the declarations that re-create the session's names."""
+    """The saved values and the declarations that re-create the session's names.
+
+    `lost` receives the names that the checkpoint could not save.
+    """
     budget = Budget(len(payload))
     result: Namespace = {}
     if not payload:
@@ -407,6 +431,17 @@ def restore(
         if end < 0:
             raise ValueError("Incomplete state entry.")
         entry = json.loads(payload[start:end].decode("utf-8", "strict"))
+        if type(entry) is dict and set(entry) == {"lost"} and end + 1 == len(payload):
+            names = entry["lost"]
+            if (
+                type(names) is not list
+                or len(names) > TRACKED
+                or not all(valid_name(name) for name in names)
+            ):
+                raise ValueError("Invalid lost state names.")
+            if lost is not None:
+                lost.update(names)
+            break
         if type(entry) is not list or len(entry) != 2:
             raise ValueError("Invalid state entry.")
         name, value = entry

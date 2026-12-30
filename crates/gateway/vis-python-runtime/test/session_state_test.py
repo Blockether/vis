@@ -29,6 +29,28 @@ class CheckpointTest(unittest.TestCase):
         self.assertIsNot(values["a"], values["c"])
         self.assertEqual(values["a"], [7])
 
+    # User report: a Path was gone after a restart of the worker.
+    def test_paths_survive_alone_and_inside_containers(self):
+        path = Path("/tmp/vis look")
+        namespace = {"path": path, "rows": [path, {"home": path}], "keys": {path: 1}}
+        (values, _), omissions = round_trip(namespace)
+        self.assertEqual(omissions, [])
+        self.assertEqual(values, namespace)
+        self.assertIs(type(values["path"]), type(path))
+
+    def test_lost_names_stay_known_until_they_are_set_again(self):
+        def pass_on(namespace, lost=()):
+            data = b"".join(
+                session_state.capture(namespace, set(), 4096, [], 4096, lost=lost)
+            )
+            names = set()
+            session_state.restore(data, set(), names)
+            return names
+
+        self.assertEqual(pass_on({"handle": object(), "kept": 1}), {"handle"})
+        self.assertEqual(pass_on({"kept": 1}, {"handle"}), {"handle"})
+        self.assertEqual(pass_on({"handle": 2}, {"handle"}), set())
+
     def test_nested_aliases_and_cycles_across_rows(self):
         items = []
         mapping = {"items": items}
