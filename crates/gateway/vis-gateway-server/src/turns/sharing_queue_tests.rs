@@ -10,6 +10,8 @@ async fn enqueue_shared(h: &Harness, sid: &str, request: &str, sharing: Sharing)
     let facts = h.store.session_get(sid.into()).await.unwrap().unwrap();
     let state = h.turns.session(sid);
     let mut slot = Session::lock_settled(&state).await;
+    // As the gateway does. Else the next read takes the queue of the store, and the turn is lost.
+    h.turns.load(&mut slot, sid).await.unwrap();
     let mut queue = slot.queue.clone();
     let accepted = queue
         .submit(Admission {
