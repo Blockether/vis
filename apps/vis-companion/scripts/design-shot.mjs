@@ -118,7 +118,19 @@ async function check(page) {
   assert.equal(await shared.getAttribute('aria-checked'), 'true');
   const labels = await page.locator('#button [data-variant-label]').evaluateAll(nodes =>
     nodes.map(node => ({ text: node.textContent, x: node.getBoundingClientRect().left, weight: Number(getComputedStyle(node).fontWeight) })));
-  assert.deepEqual(labels.slice(0, 4).map(label => label.text), ['default', 'outline', 'cancel', 'ghost']);
+  assert.deepEqual(labels.map(label => label.text), ['default', 'outline', 'cancel', 'ghost', 'destructive']);
+  assert.equal(await page.locator('#button [data-preview] button').count(), labels.length);
+  assert.equal(await page.locator('#textarea [data-preview] textarea').count(), 1);
+  const input = page.locator('#input [data-preview]');
+  const field = input.getByRole('textbox', { name: 'Project name' });
+  const clear = input.getByRole('button', { name: 'Clear' });
+  await field.fill('Demo');
+  const box = await field.boundingBox();
+  const action = await clear.boundingBox();
+  assert(box.x + box.width < action.x && box.y === action.y && box.height === action.height);
+  await clear.click();
+  assert.equal(await field.inputValue(), '');
+  assert(await clear.isDisabled());
   assert(labels.every(label => label.x === labels[0].x && label.weight >= 600));
   const tabs = page.locator('#tabs [role="tablist"]');
   await tabs.nth(1).getByRole('tab', { name: 'Review' }).click();
@@ -155,8 +167,9 @@ async function check(page) {
   assert.equal(await page.locator('header').first().evaluate(header => header.getBoundingClientRect().top), 0,
     'Section links must keep the navigation and theme picker in view');
   const button = page.locator('#button');
-  await button.locator('[data-preview] button').first().click();
-  await button.getByText('Pressed 1').waitFor();
+  const save = button.getByRole('button', { name: 'Save', exact: true });
+  await save.focus();
+  assert(await save.evaluate(node => node === document.activeElement));
   await button.getByRole('button', { name: 'Variables' }).click();
   await button.locator('[data-variable="--vis-button-height"]').waitFor();
   await page.locator('#dialog [data-preview] button').first().click();

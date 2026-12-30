@@ -34,9 +34,10 @@ export function Variables({ names }: { names: string[] }) {
   </dl>;
 }
 
-export function Row({ label, children }: { label: string; children: ReactNode }) {
+export function Row({ label, children, compact }: { label: string; children: ReactNode; compact?: boolean }) {
   return (
-    <div className="grid w-full min-w-0 items-center gap-x-(--layout-lg) gap-y-(--layout-sm) @md/preview:grid-cols-[8rem_minmax(0,1fr)]">
+    <div className={'grid w-full min-w-0 items-center gap-x-(--layout-lg) gap-y-(--layout-sm) ' +
+      (compact ? 'grid-cols-[8rem_minmax(0,1fr)]' : '@md/preview:grid-cols-[8rem_minmax(0,1fr)]')}>
       <span data-variant-label className="type-control-detail emphasis-strong wrap-anywhere">{label}</span>
       <div className="flex min-w-0 flex-wrap items-center gap-(--layout-md)">{children}</div>
     </div>

@@ -1,16 +1,12 @@
 import { useState, type ReactNode } from 'react';
-import {
-  ArrowOutIcon, ChevronIcon, CodeIcon, MicIcon, PlusIcon, SearchIcon, SendIcon, StopIcon,
-  ThinkingLevelIcon, TimelineIcon,
-} from '@/components/icons';
-import { Button, CloseButton, InlineButton, LoadMore, SidebarToggle } from '@/components/ui/button';
-import { textFaces as faces, textSizes, iconSizes } from '@/components/ui/button-variants';
+import { PlusIcon, ThinkingLevelIcon } from '@/components/icons';
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { iconSize } from '@/components/ui/classes';
 import { ColorPicker } from '@/components/ui/color-picker';
 import { CopyButton } from '@/components/ui/copy-button';
 import { FormLabel } from '@/components/ui/form-label';
-import { CommitInput, Input } from '@/components/ui/input';
+import { Input } from '@/components/ui/input';
 import { LevelSlider } from '@/components/ui/level-slider';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { RangeSlider } from '@/components/ui/range-slider';
@@ -22,14 +18,6 @@ import { Toggle } from '@/components/ui/toggle';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Example, Row } from './Example';
 
-const metaSizes = ['default', 'sm', 'inline'] as const;
-const composerFaces = [
-  ['composer', 'Dictate', <MicIcon key="mic" />],
-  ['composer-starting', 'Starting', <MicIcon key="mic" />],
-  ['composer-recording', 'Recording', <MicIcon key="mic" />],
-  ['composer-send', 'Send', <SendIcon key="send" />],
-  ['composer-stop', 'Stop', <StopIcon key="stop" />],
-] as const;
 const saveStates = ['idle', 'dirty', 'saving', 'saved', 'error'] as const;
 const levels = ['low', 'medium', 'high', 'max'] as const;
 const levelHints = new Map<string, string>([['low', 'Fast'], ['medium', 'Balanced'], ['high', 'Thorough'], ['max', 'Hard problems']]);
@@ -43,157 +31,52 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function Buttons() {
-  const [open, setOpen] = useState(true);
-  const [presses, setPresses] = useState(0);
-  const press = () => setPresses((count) => count + 1);
+  const actions = [
+    ['default', 'Save'],
+    ['outline', 'Edit'],
+    ['cancel', 'Cancel'],
+    ['ghost', 'Skip'],
+    ['destructive', 'Delete'],
+  ] as const;
   return (
-    <Example id="button" title="Button" summary="Text, icon, link and bar actions." files={['button']}>
-      {faces.map((variant) => (
-        <Row key={variant} label={variant}>
-          <div className="grid grid-cols-2 items-center gap-(--layout-sm) @xs/preview:flex @xs/preview:flex-wrap">
-            {textSizes.map((size) => <Button key={size} type="button" variant={variant} size={size} onClick={press}>{size}</Button>)}
-          </div>
-          <div className="flex flex-wrap items-center gap-(--layout-icon-gap)">
-            <Button type="button" variant={variant} disabled>disabled</Button>
-            {iconSizes.map((size) => (
-              <Button key={size} variant={variant} size={size} aria-label={`${variant} ${size}`} title={size} onClick={press}>
-                <PlusIcon className={iconSize.action} />
-              </Button>
-            ))}
-            <Button variant={variant} size="icon" aria-label={`${variant} disabled`} title="disabled" disabled><PlusIcon className={iconSize.action} /></Button>
-          </div>
+    <Example id="button" title="Button" summary="Primary, secondary and destructive actions." files={['button']}>
+      {actions.map(([variant, label]) => (
+        <Row compact key={variant} label={variant}>
+          <Button type="button" variant={variant}>{label}</Button>
         </Row>
       ))}
-      <Row label="press">
-        <Button type="button" variant="outline" pressEffect="none" onClick={press}>No scale</Button>
-        <Button variant="ghost" size="icon" align="trailing" aria-label="Trailing" title="Trailing" onClick={press}><ChevronIcon className={iconSize.action} /></Button>
-        <span role="status" className="face-app type-control-detail text-dialog-hint">Pressed {presses}</span>
-      </Row>
-      {(['meta', 'meta-picker'] as const).map((variant) => (
-        <Row key={variant} label={variant}>
-          {metaSizes.map((size) => <Button key={size} variant={variant} size={size} onClick={press}>{size}</Button>)}
-        </Row>
-      ))}
-      <Row label="link">
-        <Button variant="link" onClick={press}>link</Button>
-        <Button variant="link" size="caption" onClick={press}>caption</Button>
-        <Button variant="link-token" onClick={press}>link-token</Button>
-        <Button variant="link-token" size="caption" onClick={press}>token caption</Button>
-        <Button variant="link-band" onClick={press}>link-band</Button>
-        <Button variant="link-tally" onClick={press}>link-tally</Button>
-        <Button variant="external-link" aria-label="External link" title="External link" onClick={press}><ArrowOutIcon className={iconSize.action} /></Button>
-        <InlineButton onPress={press} aria-label="Inline button" className="face-app type-control-detail text-accent-ink">Inline button</InlineButton>
-        <Button variant="plain" className="face-app type-control-detail" onClick={press}>plain</Button>
-      </Row>
-      <Row label="composer">
-        {composerFaces.map(([variant, label, icon]) => (
-          <Button key={variant} variant={variant} aria-label={label} title={label} onClick={press}>{icon}</Button>
-        ))}
-        <Button variant="composer-send" aria-label="Send disabled" title="Send disabled" disabled><SendIcon /></Button>
-      </Row>
-      <Row label="band">
-        <div className="flex min-h-(--vis-pane-header-height) max-w-full flex-wrap border border-edge">
-          <SidebarToggle open={open} onOpenChange={setOpen} />
-          <CloseButton size="band-leading" aria-label="Back" onClick={press} />
-          <Button variant="band" onClick={press}>Band</Button>
-          <Button variant="band-primary" onClick={press}>Primary</Button>
-          <Button variant="band" size="icon" aria-label="Band icon" onClick={press}><SearchIcon className={iconSize.action} /></Button>
-          <CloseButton size="band" aria-label="Close band" onClick={press} />
-        </div>
-      </Row>
-      <Row label="close">
-        <CloseButton aria-label="Close" onClick={press} />
-        <CloseButton size="sm" aria-label="Close small" onClick={press} />
-        <CloseButton aria-label="Close disabled" disabled />
-      </Row>
-      <Row label="navigation">
-        <Button variant="pdf-pager" aria-label="Previous page" onClick={press}><ChevronIcon back className={iconSize.row} /></Button>
-        <Button variant="pdf-pager" size="inline" onClick={press}>100%</Button>
-        <Button variant="calendar-nav" onClick={press}>Today</Button>
-        <Button variant="diff-action" onClick={press}>Diff action</Button>
-        <Button variant="team-timeline" aria-label="Timeline" title="Timeline" aria-pressed={open} onClick={() => setOpen(!open)}><TimelineIcon className={iconSize.row} /></Button>
-      </Row>
-      <Row label="execution"><Button variant="execution" onClick={press}>Run command</Button></Row>
-      <Row label="agent-row"><Button variant="agent-row" onClick={press}>Review changes</Button></Row>
-      <Row label="surface">
-        <div className="relative w-full border border-edge p-(--layout-sm)">Open project<Button variant="surface" aria-label="Surface" onClick={press} /></div>
-      </Row>
-      <Row label="team-fold">
-        <div className="relative p-(--layout-sm)">Team activity<Button variant="team-fold" aria-label="Team fold" onClick={press} /></div>
-      </Row>
-      <Row label="load more">
-        <div className="grid w-full min-w-0 gap-(--layout-sm)">
-          <LoadMore aria-label="Load more" onClick={press}>Load 20 more</LoadMore>
-          <LoadMore aria-label="Retry loading" variant="destructive" onClick={press}>Retry loading</LoadMore>
-          <LoadMore aria-label="All items loaded">All 40 items</LoadMore>
-        </div>
-      </Row>
     </Example>
   );
 }
 
-function failCopy(): Promise<string> {
-  return Promise.reject(new Error('Example failure.'));
-}
-
-function slowCopy(): Promise<string> {
-  return new Promise((resolve) => { window.setTimeout(() => resolve('Slow copy'), 1500); });
-}
-
 function CopyButtons() {
   return (
-    <Example id="copy-button" title="Copy button" summary="Copies a value and shows the result." files={['copy-button']}>
-      <Row label="icon">
-        <CopyButton value="Default" label="Copy" />
-        <CopyButton value="Small" label="Copy small" size="sm" />
-        <CopyButton value="Fixed" label="Copy source" fixedIcon={<CodeIcon className={iconSize.action} />} />
-        <CopyButton value="Edge" label="Copy at edge" variant="edge" />
-        <CopyButton value="Disabled" label="Copy disabled" disabled />
-      </Row>
-      <Row label="value">
-        <CopyButton value="session-42" label="Copy session">session-42</CopyButton>
-        <CopyButton value="session-42" label="Copy small session" size="sm">session-42</CopyButton>
-        <CopyButton value="session-42" label="Copy disabled session" disabled>Disabled</CopyButton>
-      </Row>
-      <Row label="result">
-        <CopyButton value={slowCopy} label="Copy slowly">Slow</CopyButton>
-        <CopyButton value={failCopy} label="Copy with failure">Failure</CopyButton>
-      </Row>
+    <Example id="copy-button" title="Copy button" summary="Copy a session ID to the clipboard." files={['copy-button']}>
+      <CopyButton value="session-42" label="Copy session ID">session-42</CopyButton>
     </Example>
   );
 }
 
 function Inputs() {
-  const [text, setText] = useState('Vis');
-  const [saved, setSaved] = useState('Workspace');
+  const [name, setName] = useState('Workspace');
   return (
-    <Example id="input" title="Input" summary="One line of text with an optional icon or action." files={['input']}>
-      <Field label="Default"><Input aria-label="Default" value={text} onChange={(event) => setText(event.target.value)} /></Field>
-      <Field label="Placeholder"><Input aria-label="Placeholder" placeholder="Name" /></Field>
-      <Field label="Icon"><Input aria-label="Icon" placeholder="Find" icon={<SearchIcon className={iconSize.row} />} /></Field>
-      <Field label="Action">
-        <Input aria-label="Action" value={text} onChange={(event) => setText(event.target.value)} action={<CopyButton size="sm" value={text} label="Copy text" />} />
-      </Field>
-      <Field label="Action outside">
-        <Input aria-label="Action outside" value={text} onChange={(event) => setText(event.target.value)} actionOutside
-          action={<Button type="button" variant="outline" size="sm" onClick={() => setText('')}>Clear</Button>} />
+    <Example id="input" title="Input" summary="Single-line fields." files={['input']}>
+      <Field label="Default"><Input aria-label="Name" placeholder="Name" /></Field>
+      <Field label="With action">
+        <Input aria-label="Project name" placeholder="Project name" value={name} onChange={event => setName(event.target.value)}
+          actionOutside action={<Button type="button" className="h-(--layout-input-height)" disabled={!name} onClick={() => setName('')}>Clear</Button>} />
       </Field>
       <Field label="Password"><Input aria-label="Password" type="password" autoComplete="off" defaultValue="example" /></Field>
-      <Field label="Invalid"><Input aria-label="Invalid" aria-invalid defaultValue="Not valid" /></Field>
-      <Field label="Disabled"><Input aria-label="Disabled" disabled defaultValue="Locked" /></Field>
-      <Field label="Bare"><Input aria-label="Bare" size="none" inputClassName="w-full bg-transparent face-app type-field" defaultValue="No frame" /></Field>
-      <Field label={`Saves on Enter: ${saved}`}><CommitInput aria-label="Commit" value={saved} onCommit={setSaved} required /></Field>
     </Example>
   );
 }
 
 function Textareas() {
   return (
-    <Example id="textarea" title="Textarea" summary="Longer text at a fixed or growing height." files={['textarea']}>
-      <Field label="Default"><Textarea aria-label="Default text" placeholder="Write a note" /></Field>
-      <Field label="Auto grow"><Textarea aria-label="Growing text" autoGrow defaultValue={'First line\nSecond line'} /></Field>
-      <Field label="Invalid"><Textarea aria-label="Invalid text" aria-invalid defaultValue="Too short" /></Field>
-      <Field label="Disabled"><Textarea aria-label="Disabled text" disabled defaultValue="Locked" /></Field>
+    <Example id="textarea" title="Textarea" summary="Grows as you type." files={['textarea']}>
+      <div className="w-full max-w-sm">
+        <Textarea aria-label="Note" autoGrow placeholder="Write a note" />
+      </div>
     </Example>
   );
 }
