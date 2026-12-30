@@ -160,7 +160,7 @@ export function BrowserData({ sheet, host, call, canDownload, downloads, toggleD
 
   return <Dialog variant="fit" onOpenChange={dismiss}>
     <DialogContent title={titles[sheet]} aria-busy={pending} onClose={pending ? undefined : dismiss} manageFocus>
-      <div className="flex min-h-0 flex-col gap-(--layout-md) overflow-auto p-(--layout-gutter) type-control-detail text-dialog-foreground">
+      <div className="flex min-h-0 flex-col gap-(--layout-md) overflow-auto p-(--layout-gutter) type-ui text-dialog-foreground">
         {sheet === 'downloads' && (desktop ? <Downloads call={call} revision={revision} /> : <>
           <p>Open Downloads in your browser to see the files saved on this device.</p>
           {canDownload && <>

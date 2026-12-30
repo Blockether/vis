@@ -19,8 +19,8 @@ export const toggleGroupItemVariants = cva(
     variants: {
       variant: {
         picker: 'inline-flex h-full flex-1 type-picker-value px-(--layout-segment-inset)',
-        default: '-ml-(--layout-pixel) border type-control-detail inline-flex h-(--layout-control-height) min-w-0 px-(--layout-control) focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-accent-edge mouse:h-(--layout-control-height)',
-        segments: '-ml-(--layout-pixel) border type-control-detail -mt-(--layout-pixel) flex min-h-(--layout-choice-height) min-w-16 px-(--layout-md) transition-colors focus-visible:border-accent-edge focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge motion-reduce:transition-none mouse:min-h-(--layout-choice-height)',
+        default: '-ml-(--layout-pixel) border type-ui inline-flex h-(--layout-control-height) min-w-0 px-(--layout-control) focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-accent-edge mouse:h-(--layout-control-height)',
+        segments: '-ml-(--layout-pixel) border type-ui -mt-(--layout-pixel) flex min-h-(--layout-choice-height) min-w-16 px-(--layout-md) transition-colors focus-visible:border-accent-edge focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge motion-reduce:transition-none mouse:min-h-(--layout-choice-height)',
       },
       pressed: {
         true: 'z-[1] bg-accent text-accent-foreground',

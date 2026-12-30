@@ -2,7 +2,7 @@ import { cva } from 'class-variance-authority';
 
 // Old kind neutral is default, ok is success, warn is warning and err is destructive.
 export const toastVariants = cva(
-  'pointer-events-auto relative border bg-panel pt-(--layout-xs) pr-(--layout-xs) pb-(--layout-control) pl-(--layout-md) face-app type-control-copy text-dialog-foreground shadow-float [overflow-wrap:anywhere] transition-[opacity,translate] duration-(--vis-panel-duration) starting:-translate-x-2 starting:opacity-0 motion-reduce:transition-none',
+  'pointer-events-auto relative border bg-panel pt-(--layout-xs) pr-(--layout-xs) pb-(--layout-control) pl-(--layout-md) face-app type-body text-dialog-foreground shadow-float [overflow-wrap:anywhere] transition-[opacity,translate] duration-(--vis-panel-duration) starting:-translate-x-2 starting:opacity-0 motion-reduce:transition-none',
   {
     variants: {
       variant: {

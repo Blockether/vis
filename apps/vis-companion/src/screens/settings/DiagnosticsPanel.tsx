@@ -11,7 +11,7 @@ import { SettingsPanel } from './SettingsLayout';
 
 function DiagnosticFact({ label, value }: { label: string; value: string }) {
   return (
-    <tr className="h-(--layout-diagnostics-row) border-b border-edge last:border-b-0 type-control-copy">
+    <tr className="h-(--layout-diagnostics-row) border-b border-edge last:border-b-0 type-body">
       <th scope="row" className="border-r border-edge bg-panel-2 px-(--layout-picker-inset) text-left align-middle emphasis-strong text-dialog-hint">
         {label}
       </th>

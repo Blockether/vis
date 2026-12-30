@@ -126,7 +126,7 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
         <ButtonBase
           type="button"
           autoFocus
-          className="flex flex-1 items-center justify-center bg-panel-2 face-app type-control-detail emphasis-strong text-dialog-hint transition-colors enabled:hover:text-fg enabled:active:bg-hover focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none"
+          className="flex flex-1 items-center justify-center bg-panel-2 face-app type-ui emphasis-strong text-dialog-hint transition-colors enabled:hover:text-fg enabled:active:bg-hover focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none"
           onClick={onKeep}
         >
           {keepLabel}
@@ -134,7 +134,7 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
         <ButtonBase
           type="button"
           disabled={isBusy}
-          className="flex flex-1 items-center justify-center border-l border-err-edge bg-err-surface face-app type-control-detail emphasis-strong text-err-ink transition-colors active:bg-err active:text-white focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-err/70 disabled:opacity-(--vis-disabled-action-opacity) motion-reduce:transition-none"
+          className="flex flex-1 items-center justify-center border-l border-err-edge bg-err-surface face-app type-ui emphasis-strong text-err-ink transition-colors active:bg-err active:text-white focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-err/70 disabled:opacity-(--vis-disabled-action-opacity) motion-reduce:transition-none"
           onClick={onConfirm}
         >
           {confirmLabel}
@@ -335,7 +335,7 @@ function ChoiceLabel({ isLeaf, title, sub, selected, showSelectionMark }: {
         </span>
       )}
       {showSelectionMark && (
-        <span className={cn('shrink-0 face-app type-control-detail', !sub && 'ml-auto')} aria-hidden="true">
+        <span className={cn('shrink-0 face-app type-ui', !sub && 'ml-auto')} aria-hidden="true">
           {selected ? '●' : '○'}
         </span>
       )}

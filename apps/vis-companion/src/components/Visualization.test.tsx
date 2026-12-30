@@ -56,7 +56,7 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   expect([...chooser.querySelectorAll('[data-reserve]')].map(node => node.getAttribute('data-reserve')))
     .toEqual(['Compact', 'Full']);
   expect(chooser).toHaveTextContent(/^Full\s*2 \/ 2$/);
-  expect(chooser).toHaveClass('type-control-detail');
+  expect(chooser).toHaveClass('type-ui');
   expect(chooser).not.toHaveClass('type-media-caption');
   // On a phone a long name gets shorter instead of pushing the arrows under the other icons.
   expect(chooser).toHaveClass('min-w-0', 'shrink');
@@ -114,13 +114,13 @@ it('gives the settings bold names, one text size and a dropdown that stays in it
   ] }] };
   render(<VisualizationControls view={view as never} edit={vi.fn()} picking={false} picks={[]} togglePicking={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: 'Design settings' }));
-  expect(screen.getByText('Theme')).toHaveClass('emphasis-heading', 'type-control-detail');
+  expect(screen.getByText('Theme')).toHaveClass('emphasis-heading', 'type-ui');
   const theme = screen.getByRole('combobox', { name: 'Theme' });
   expect(theme).toHaveTextContent('dark');
   expect(theme).toHaveClass('max-w-3/5');
   expect(theme.parentElement).not.toHaveClass('flex-wrap');
   expect(screen.queryByRole('radio')).toBeNull();
-  expect(screen.getByText('24px')).toHaveClass('type-control-detail');
+  expect(screen.getByText('24px')).toHaveClass('type-ui');
 });
 
 it('counts every quick click before the frame answers', () => {

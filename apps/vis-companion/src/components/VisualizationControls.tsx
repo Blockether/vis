@@ -27,7 +27,7 @@ function Control({ field, change }: { field: VisualField; change: (value: Visual
         <div className="flex w-40 max-w-3/5 shrink-0 items-center gap-(--layout-gap)">
           <RangeSlider aria-label={field.label} min={field.min} max={field.max} step={field.step}
             value={field.value} className="min-h-7! flex-1" onChange={event => change(event.currentTarget.valueAsNumber)} />
-          <span className="face-app type-control-detail figures-table text-dialog-hint">{field.value}{field.unit}</span>
+          <span className="face-app type-ui figures-table text-dialog-hint">{field.value}{field.unit}</span>
         </div>
       );
   }
@@ -103,7 +103,7 @@ function VariantPicker({ view, edit }: { view: VisualControls; edit: (edit: Visu
       </Button>
       <DropdownMenu
         label="Choose variant"
-        className="min-w-0 shrink border-0 bg-transparent p-0 emphasis-regular type-control-detail rhythm-icon text-white after:content-none sm:p-0 enabled:hover:bg-transparent enabled:hover:text-accent-ink"
+        className="min-w-0 shrink border-0 bg-transparent p-0 emphasis-regular type-ui rhythm-icon text-white after:content-none sm:p-0 enabled:hover:bg-transparent enabled:hover:text-accent-ink"
         icon={
           // Each name takes part in the width. The arrows stay put and the shown row is centered between them.
           <span className="grid min-w-0 grid-cols-[minmax(0,auto)]">
@@ -185,13 +185,13 @@ export function VisualizationControls({ view, edit, prepare, expand, collapse, p
         <SettingsItemList key={group.id} className="border-t border-edge px-(--layout-edge) py-(--layout-sm)">
           {!single && (
             <div className="flex min-h-8 items-center justify-between gap-x-(--layout-gap)">
-              <span className="min-w-0 truncate face-app type-control-detail text-dialog-hint">{group.label || 'Design settings'}</span>
+              <span className="min-w-0 truncate face-app type-ui text-dialog-hint">{group.label || 'Design settings'}</span>
               <ResetButton reset={() => edit({ group: group.id, reset: true })} />
             </div>
           )}
           {group.fields.map(field => (
             <div key={field.id} className="flex min-h-8 items-center justify-between gap-x-(--layout-lg) py-(--layout-xs)">
-              <span className="min-w-0 break-words face-app type-control-detail emphasis-heading text-white">{field.label}</span>
+              <span className="min-w-0 break-words face-app type-ui emphasis-heading text-white">{field.label}</span>
               <Control field={field} change={value => edit({ group: group.id, field: field.id, value })} />
             </div>
           ))}

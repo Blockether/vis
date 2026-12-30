@@ -10,8 +10,8 @@ const readingText = 'casing-original spacing-default';
 export const textVariants = cva('face-app', {
   variants: {
     variant: {
-      page: [readingText, 'type-page emphasis-heading'],
-      band: [readingText, 'type-band emphasis-heading'],
+      page: [readingText, 'type-head emphasis-heading'],
+      band: [readingText, 'type-subhead emphasis-heading'],
       group: [readingText, 'type-group emphasis-strong casing-heading spacing-band'],
       heading: [readingText, 'type-heading emphasis-heading'],
       section: [readingText, 'type-section emphasis-heading'],

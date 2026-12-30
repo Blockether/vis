@@ -126,7 +126,7 @@ export function PluginAgent({ client, sid, manifest }: Props) {
       >
         Agent
       </Toggle>
-      {control.error && <span role="alert" className="min-w-0 type-control-detail text-err-ink">{control.error}</span>}
+      {control.error && <span role="alert" className="min-w-0 type-ui text-err-ink">{control.error}</span>}
     </div>
   );
 }

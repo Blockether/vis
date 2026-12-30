@@ -580,7 +580,7 @@ function SharedDetails({ base, space, navigation, shown }: {
 }) {
   const people = space.people ?? [];
   return <div className="min-w-0 bg-panel">
-    <div className="px-(--layout-gutter) pb-(--layout-xs) type-control-detail text-muted wrap-anywhere">
+    <div className="px-(--layout-gutter) pb-(--layout-xs) type-ui text-muted wrap-anywhere">
       {space.owner && <p dir="auto">Shared by {space.owner}</p>}
       {people.length > 0 && <p aria-label="Participants">{people.map((person, i) => <span key={person.id}>
         {i > 0 && ', '}<bdi>{person.name}</bdi>{person.mine && ' (you)'}

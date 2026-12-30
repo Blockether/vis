@@ -11,11 +11,9 @@ import { names, roles } from './tokens';
 
 const primary = ['bg', 'surface', 'fg', 'primary', 'primary-fg', 'ok', 'err', 'warning', 'link-fg'];
 const scale = [
-  ['display', 'type-display'], ['head', 'type-page'], ['subhead', 'type-band'],
-  ['message', 'type-markdown-title'], ['title', 'type-control-title'], ['body', 'type-control-copy'],
-  ['ui', 'type-control-detail'],
-];
-const scaleVariables = scale.flatMap(([step]) => ['--vis-text-' + step, '--vis-leading-' + step]);
+  'type-display', 'type-head', 'type-subhead', 'type-message', 'type-title', 'type-body', 'type-ui',
+].map(role => ({ role, name: role.slice('type-'.length) }));
+const scaleVariables = scale.flatMap(({ name }) => ['--vis-text-' + name, '--vis-leading-' + name]);
 
 export function Foundations() {
   const spacing = roles('space');
@@ -30,7 +28,7 @@ export function Foundations() {
     </Example>
     <Example id="typography" title="Typography" summary="Each size has a matching line height." variables={scaleVariables}>
       <dl className="grid w-full gap-(--layout-md)">
-        {scale.map(([name, role]) => <div key={name} className="flex items-baseline gap-(--layout-md)">
+        {scale.map(({ name, role }) => <div key={name} className="flex items-baseline gap-(--layout-md)">
           <dt className="w-20 shrink-0 emphasis-strong">{name}</dt>
           <dd className={role}>Workspace</dd>
           <dd className="ml-auto hidden text-dialog-hint sm:block"><code>{role}</code></dd>

@@ -405,7 +405,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h1: ({ children: heading1 }) => (
       <h1
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-compact) mt-(--layout-lg) type-markdown-title', `mb-(--layout-sm) mt-(--layout-xxl) ${HEADING_TYPE.heading1}`)} ${MARKDOWN_LOOK.heading1}`}
+        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-compact) mt-(--layout-lg) type-message', `mb-(--layout-sm) mt-(--layout-xxl) ${HEADING_TYPE.heading1}`)} ${MARKDOWN_LOOK.heading1}`}
       >
         {heading1}
       </h1>

@@ -35,7 +35,9 @@ async function check(page) {
   const steps = ['display', 'head', 'subhead', 'message', 'title', 'body', 'ui'];
   const samples = typography.locator('[data-preview] dl > div');
   assert.deepEqual(await samples.locator('dt').allTextContents(), steps);
-  assert.equal(await samples.count(), steps.length);
+  const classes = steps.map(step => 'type-' + step);
+  assert.deepEqual(await samples.locator('code').allTextContents(), classes);
+  assert.deepEqual(await samples.evaluateAll(rows => rows.map(row => row.querySelector('dd').className)), classes);
   assert(await samples.evaluateAll((rows, names) => rows.every((row, i) => {
     const sample = row.querySelector('dd');
     const css = getComputedStyle(sample);

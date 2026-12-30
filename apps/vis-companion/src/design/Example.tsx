@@ -22,7 +22,7 @@ export function Variables({ names }: { names: string[] }) {
     window.addEventListener('resize', read);
     return () => { observer.disconnect(); window.removeEventListener('resize', read); };
   }, [names]);
-  return <dl className="w-full divide-y divide-edge type-control-detail">
+  return <dl className="w-full divide-y divide-edge type-ui">
     {names.map((name, index) => <div key={name} data-variable={name} className="flex flex-wrap items-center justify-between gap-(--layout-sm) py-(--layout-sm)">
       <dt className="flex min-w-0 items-center gap-(--layout-sm)">
         {name.startsWith('--vis-color-') && <span className="size-(--vis-icon-action) shrink-0 border border-edge" style={{ backgroundColor: 'var(' + name + ')' }} />}
@@ -38,7 +38,7 @@ export function Row({ label, children, compact }: { label: string; children: Rea
   return (
     <div className={'grid w-full min-w-0 items-center gap-x-(--layout-lg) gap-y-(--layout-sm) ' +
       (compact ? 'grid-cols-[8rem_minmax(0,1fr)]' : '@md/preview:grid-cols-[8rem_minmax(0,1fr)]')}>
-      <span data-variant-label className="type-control-detail emphasis-strong wrap-anywhere">{label}</span>
+      <span data-variant-label className="type-ui emphasis-strong wrap-anywhere">{label}</span>
       <div className="flex min-w-0 flex-wrap items-center gap-(--layout-md)">{children}</div>
     </div>
   );
@@ -59,7 +59,7 @@ export function Example({ id, title, summary, children, files = [], variables = 
     const Icon = name === 'Variables' ? ViewOptionsIcon : CodeIcon;
     return <ButtonBase type="button" aria-label={name} title={name} aria-pressed={detail === name}
       aria-controls={id + '-detail'} onClick={() => setDetail(detail === name ? undefined : name)}
-      className="app-focus-ring inline-flex h-(--vis-touch-target) px-(--layout-xs) sm:px-(--layout-sm) items-center justify-center gap-(--layout-xs) type-control-detail emphasis-strong text-dialog-hint hover:text-accent-ink aria-pressed:text-accent-ink mouse:h-(--vis-control-height)">
+      className="app-focus-ring inline-flex h-(--vis-touch-target) px-(--layout-xs) sm:px-(--layout-sm) items-center justify-center gap-(--layout-xs) type-ui emphasis-strong text-dialog-hint hover:text-accent-ink aria-pressed:text-accent-ink mouse:h-(--vis-control-height)">
       <Icon className={iconSize.mark} />{name}
     </ButtonBase>;
   }
@@ -94,7 +94,7 @@ export function Example({ id, title, summary, children, files = [], variables = 
   return <article id={id} data-example={title} data-files={files.join(' ')} data-roles={variables.join(' ')}
     className="min-w-0 border-b border-edge py-(--layout-xxl)">
     <div className="flex flex-wrap items-center gap-(--layout-sm)">
-      <h3 className="type-band emphasis-heading"><a href={'#' + id} className="hover:text-accent-ink">{title}</a></h3>
+      <h3 className="type-subhead emphasis-heading"><a href={'#' + id} className="hover:text-accent-ink">{title}</a></h3>
       {!variants && actions}
     </div>
     <p className="mb-(--layout-lg) mt-(--layout-xs) text-dialog-hint">{summary}</p>

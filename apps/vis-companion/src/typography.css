@@ -136,11 +136,19 @@
   --text-body--line-height: var(--text-title--line-height);
 }
 
+/* Scale utilities share the names of their size and line-height tokens. */
+@utility type-display { @apply text-display; }
+@utility type-head { @apply text-head; }
+@utility type-subhead { @apply text-subhead; }
+@utility type-message { @apply text-message; }
+@utility type-title { @apply text-title; }
+@utility type-body { @apply text-body; }
+@utility type-ui { @apply text-ui; }
+
 /* Screen roles. A single step applies to every width. sm and lg override
    tablet and desktop. Container queries follow the available panel width. */
 @utility type-action-key { @apply text-meta sm:text-ui lg:text-meta; }
 @utility type-badge { @apply text-chip; }
-@utility type-band { @apply text-subhead; }
 @utility type-calendar { @apply text-body lg:text-ui; }
 @utility type-canvas-title { @apply text-(length:--vis-canvas-title-text); }
 @utility type-caption { @apply text-meta; }
@@ -154,15 +162,11 @@
 @utility type-composer-detail { @apply text-ui; }
 @utility type-control-badge { @apply text-chip; }
 @utility type-control-caption { @apply text-meta; }
-@utility type-control-copy { @apply text-body; }
-@utility type-control-detail { @apply text-ui; }
 @utility type-picker-value { @apply text-body; }
-@utility type-control-title { @apply text-title; }
 @utility type-copy { @apply text-body; }
 @utility type-counter { @apply text-(length:--vis-text-meta); }
 @utility type-detail { @apply text-ui; }
 @utility type-digest-tab { @apply text-meta @lg:text-ui; }
-@utility type-display { @apply text-display; }
 @utility type-document-badge { @apply text-chip; }
 @utility type-document-caption { @apply text-meta; }
 @utility type-document-copy { @apply text-body; }
@@ -183,7 +187,6 @@
 @utility type-navigation-detail { @apply text-ui; }
 @utility type-navigation-section { @apply text-(length:--vis-small-label-text)/(--vis-leading-chip); }
 @utility type-navigation-title { @apply text-title; }
-@utility type-page { @apply text-head; }
 @utility type-pane-heading { @apply text-title lg:text-body; }
 @utility type-pane-title { @apply text-(length:--vis-text-body); }
 @utility type-picture-action { @apply text-body; }
@@ -220,7 +223,6 @@
 @utility type-settings-detail { @apply text-ui; }
 @utility type-swipe-action { @apply text-(length:--vis-small-label-text); }
 @utility type-team { @apply text-meta sm:text-ui; }
-@utility type-title { @apply text-title; }
 @utility type-trace-badge { @apply text-chip; }
 @utility type-trace-caption { @apply text-meta; }
 @utility type-trace-copy { @apply text-body; }
@@ -299,11 +301,11 @@
 pre, code, kbd, samp, .face-code { font-family: var(--font-mono); }
 code.bg-result-path:not(pre code) { font: inherit; }
 
-.settings-view [data-slot="text"]:not([data-transcript-preview] *):is(.type-label, .type-label-compact, .type-section, .type-page, .type-heading, .type-band) {
+.settings-view [data-slot="text"]:not([data-transcript-preview] *):is(.type-label, .type-label-compact, .type-section, .type-head, .type-heading, .type-subhead) {
   @apply text-title;
 }
 
-.settings-content :is(h3, h4, h5, h6)[data-slot="text"]:is(.type-group, .type-band, .type-section) {
+.settings-content :is(h3, h4, h5, h6)[data-slot="text"]:is(.type-group, .type-subhead, .type-section) {
   @apply text-ui;
 }
 
@@ -391,7 +393,6 @@ code.bg-result-path:not(pre code) { font: inherit; }
 #vis-boot-recovery > :first-child { font-weight: var(--vis-weight-heading); }
 #vis-boot-recovery > :last-child { font: 12px/1.4 ui-monospace, monospace; }
 
-@utility type-markdown-title { @apply text-message; }
 @utility type-crop-options { @apply text-body; }
 
 :root {

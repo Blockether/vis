@@ -65,7 +65,7 @@ export function BrowserFind({ native, searchFrame, close }: Props) {
         if (event.key === 'Escape') close();
         else search(event.shiftKey);
       }} />
-    <span role="status" className="max-w-full break-words type-control-detail text-dialog-hint">{result}</span>
+    <span role="status" className="max-w-full break-words type-ui text-dialog-hint">{result}</span>
     <Button size="icon" variant="ghost" aria-label="Previous match" title="Previous match" onClick={() => search(true)}><KeyArrowIcon direction="up" /></Button>
     <Button size="icon" variant="ghost" aria-label="Next match" title="Next match" onClick={() => search(false)}><KeyArrowIcon direction="down" /></Button>
     <CloseButton aria-label="Close find" onClick={close} />

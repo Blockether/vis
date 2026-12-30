@@ -23,7 +23,7 @@ export const itemVariants = cva(
 
 // ChoiceRow keeps its row, card and bare variants.
 export const itemChoiceVariants = cva(
-  'relative flex min-h-(--layout-choice-height) min-w-0 items-center gap-(--layout-gap) border text-left face-app type-control-detail transition-colors focus-visible:z-[2] focus-visible:border-accent-edge focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge disabled:text-muted motion-reduce:transition-none mouse:min-h-(--layout-choice-height)',
+  'relative flex min-h-(--layout-choice-height) min-w-0 items-center gap-(--layout-gap) border text-left face-app type-ui transition-colors focus-visible:z-[2] focus-visible:border-accent-edge focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge disabled:text-muted motion-reduce:transition-none mouse:min-h-(--layout-choice-height)',
   {
     variants: {
       variant: {

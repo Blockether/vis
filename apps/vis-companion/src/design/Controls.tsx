@@ -91,7 +91,7 @@ function Searches() {
       <Field label="default"><SearchInput {...field} aria-label="Search" placeholder="Search" /></Field>
       <Field label="path and action">
         <SearchInput {...field} aria-label="Search files" placeholder="Search files"
-          breadcrumbs={<span className="shrink-0 face-app type-control-detail">src /</span>}
+          breadcrumbs={<span className="shrink-0 face-app type-ui">src /</span>}
           actions={<Button variant="ghost" size="icon" aria-label="Add" title="Add" onClick={() => setQuery('new')}><PlusIcon /></Button>} />
       </Field>
       <Field label="settings">

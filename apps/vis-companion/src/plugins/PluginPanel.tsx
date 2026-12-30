@@ -113,7 +113,7 @@ export function PluginPanel({ client, sid, manifest, active, onUninstalled }: Pr
   const label = screen ? 'Exit full screen' : 'Full screen';
   return <section aria-label={manifest.title} ref={panel} onKeyDown={event => {
       if (screen && event.key === 'Escape') expand(false);
-    }} className={'flex min-h-0 flex-1 flex-col bg-panel type-control-detail text-fg' + (screen ? ' fixed inset-0 z-30' : '')}>
+    }} className={'flex min-h-0 flex-1 flex-col bg-panel type-ui text-fg' + (screen ? ' fixed inset-0 z-30' : '')}>
     <header className="flex shrink-0 flex-wrap items-center justify-end gap-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)">
       <span className="mr-auto truncate type-control-caption text-dialog-hint">{manifest.title} · {manifest.version}</span>
       {active && state && web && manifest.actions.length > 0 && <PluginAgent client={client} sid={sid} manifest={manifest} />}
@@ -136,7 +136,7 @@ export function PluginPanel({ client, sid, manifest, active, onUninstalled }: Pr
       : <PanelLoading label={'Loading ' + manifest.title + '…'} />}
     {confirm && <Dialog variant="fit" onOpenChange={open => { if (!busy) setConfirm(open); }}>
       <DialogContent title={'Uninstall ' + manifest.title + '?'} onClose={busy ? undefined : () => setConfirm(false)} manageFocus>
-        <div className="flex flex-col gap-(--layout-md) p-(--layout-gutter) type-control-detail">
+        <div className="flex flex-col gap-(--layout-md) p-(--layout-gutter) type-ui">
           <p>This removes {manifest.title} from all devices on this gateway. Reinstall it to access your data again.</p>
           <div className="flex flex-wrap justify-end gap-(--layout-sm)">
             <Button variant="cancel" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button>

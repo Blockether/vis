@@ -63,7 +63,7 @@ export function BrowserHistory({ recent, open, close }: {
     setConfirm(false);
   }
   return (
-    <section aria-label="Browser history" className="@container/history flex min-h-0 flex-1 flex-col bg-panel type-control-detail text-fg"
+    <section aria-label="Browser history" className="@container/history flex min-h-0 flex-1 flex-col bg-panel type-ui text-fg"
       onKeyDown={event => {
         if (event.key !== 'Escape') return;
         event.stopPropagation();

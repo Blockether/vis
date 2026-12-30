@@ -23,7 +23,7 @@ function NewSessionCue({ model }: { model: SessionViewModel }) {
         {session ? (
           <WelcomeProjectPicker key={sid} client={client} session={session} onChange={setSession} />
         ) : (
-          <h2 className="type-page emphasis-heading text-balance text-dialog-foreground">What's next?</h2>
+          <h2 className="type-head emphasis-heading text-balance text-dialog-foreground">What's next?</h2>
         )}
         <p className="mt-(--layout-xs) type-session-copy text-balance text-dialog-hint">
           Describe a change, ask about the code, or paste a screenshot.

@@ -11,7 +11,7 @@ function Screen({ theme, scene }: { theme: string; scene: string }) {
   const url = '?' + new URLSearchParams({ scene, theme, state });
   return <details id={'screen-' + scene} data-example={scene} data-states={states.join(' ')}
     className="border-b border-edge py-(--layout-sm)" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer py-(--layout-md) type-control-title emphasis-heading hover:text-accent-ink">
+    <summary className="cursor-pointer py-(--layout-md) type-title emphasis-heading hover:text-accent-ink">
       {scene} <span className="type-control-caption text-dialog-hint">({states.length})</span>
     </summary>
     {open && <>
@@ -31,7 +31,7 @@ function Screen({ theme, scene }: { theme: string; scene: string }) {
 
 export function Screens({ theme }: { theme: string }) {
   return <section data-group="Screens">
-    <h2 className="mt-(--layout-action) type-page emphasis-heading">Screens</h2>
+    <h2 className="mt-(--layout-action) type-head emphasis-heading">Screens</h2>
     <p className="my-(--layout-md) text-dialog-hint">Expand a screen to test its states. Each preview has its own viewport.</p>
     {Object.keys(SCENES).map(scene => <Screen key={scene} scene={scene} theme={theme} />)}
   </section>;

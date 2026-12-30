@@ -72,7 +72,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
           aria-label={digest ? choice.label : undefined}
           title={choice.hint}
           className={cn(
-            'app-focus-ring shrink-0 face-app type-control-detail',
+            'app-focus-ring shrink-0 face-app type-ui',
             !digest && 'px-(--layout-md)',
             choice.icon && 'inline-flex items-center gap-(--layout-compact)',
             // The chosen tab of a bar has the accent as its ground, so accent ink would vanish on it.

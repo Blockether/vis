@@ -7,7 +7,7 @@ import type { MarkdownBlock, MarkdownMark } from '../lib/markdown-source';
 
 /** The size of each heading in a message. A tool result has smaller ones of its own. */
 export const HEADING_TYPE = {
-  heading1: 'type-markdown-title',
+  heading1: 'type-message',
   heading2: 'type-heading',
   heading3: 'type-section',
   heading4: 'type-group',

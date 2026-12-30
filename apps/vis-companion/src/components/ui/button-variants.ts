@@ -68,7 +68,7 @@ export const buttonVariants = cva('', {
       'external-link': [iconControlClass, iconBox, colorTransition, 'bg-transparent text-white hover:text-accent-ink'],
       // The execution action opens a screen. The content stays in place.
       execution: [
-        'relative flex min-h-(--layout-action-row) w-full min-w-0 items-center gap-(--layout-compact) text-left face-app type-control-detail text-code-result enabled:hover:text-accent-ink after:absolute after:inset-x-0 after:-inset-y-1 after:-z-10 after:content-[""] mouse:min-h-(--layout-action-row) mouse:after:inset-y-0',
+        'relative flex min-h-(--layout-action-row) w-full min-w-0 items-center gap-(--layout-compact) text-left face-app type-ui text-code-result enabled:hover:text-accent-ink after:absolute after:inset-x-0 after:-inset-y-1 after:-z-10 after:content-[""] mouse:min-h-(--layout-action-row) mouse:after:inset-y-0',
         colorTransition,
         focusRing,
       ],
@@ -108,9 +108,9 @@ export const buttonVariants = cva('', {
   },
   compoundVariants: [
     { variant: [...textFaces], size: [...textSizes], class: textControlWidth },
-    { variant: [...textFaces], size: 'default', class: [textBox, textReach, 'min-h-(--layout-button-height) px-(--layout-button-inset) type-control-detail sm:px-(--layout-button-wide-inset) mouse:min-h-(--layout-button-height)'] },
+    { variant: [...textFaces], size: 'default', class: [textBox, textReach, 'min-h-(--layout-button-height) px-(--layout-button-inset) type-ui sm:px-(--layout-button-wide-inset) mouse:min-h-(--layout-button-height)'] },
     { variant: [...textFaces], size: 'sm', class: [textBox, textReach, 'h-(--layout-button-height) min-h-(--layout-button-height) px-(--layout-button-inset) self-center type-compact-control sm:px-(--layout-button-wide-inset) mouse:h-(--layout-button-height) mouse:min-h-(--layout-button-height)'] },
-    { variant: [...textFaces], size: 'panel', class: [textBox, textReach, 'min-h-(--layout-button-height) px-(--layout-button-wide-inset) face-app type-control-detail mouse:min-h-(--layout-button-height)'] },
+    { variant: [...textFaces], size: 'panel', class: [textBox, textReach, 'min-h-(--layout-button-height) px-(--layout-button-wide-inset) face-app type-ui mouse:min-h-(--layout-button-height)'] },
     {
       variant: [...textFaces], size: 'inline',
       class: [textBox, 'relative inline-flex h-(--layout-inline-height) min-h-(--layout-inline-height) self-center items-center justify-center px-(--layout-inline-inset) type-control-caption after:absolute after:inset-x-0 after:-top-(--layout-inline-reach) after:-bottom-(--layout-inline-reach) after:content-[""] mouse:h-(--layout-inline-height) mouse:min-h-(--layout-inline-height) mouse:after:content-none'],
@@ -141,7 +141,7 @@ export const buttonVariants = cva('', {
     },
     {
       variant: [...textFaces], size: [...iconSizes],
-      class: [iconControlClass, iconBox, colorTransition, 'items-center type-control-detail emphasis-strong disabled:text-muted'],
+      class: [iconControlClass, iconBox, colorTransition, 'items-center type-ui emphasis-strong disabled:text-muted'],
     },
     // Align a header glyph with row chevrons. Keep its extra reach inside the edge.
     {
@@ -162,7 +162,7 @@ export const buttonVariants = cva('', {
     // The inline action sits next to the preceding words.
     { variant: ['meta', 'meta-picker'], size: 'inline', class: 'pr-(--layout-xs) pl-0 spacing-action-key' },
     { variant: ['link', 'link-token', 'link-band', 'link-tally'], class: [linkBox, colorTransition] },
-    { variant: ['link', 'link-token', 'link-band'], size: 'default', class: 'type-control-detail' },
+    { variant: ['link', 'link-token', 'link-band'], size: 'default', class: 'type-ui' },
     { variant: ['link', 'link-token'], size: 'caption', class: 'type-caption-link' },
     {
       variant: [...composerVariants],

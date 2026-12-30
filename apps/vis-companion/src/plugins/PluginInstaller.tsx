@@ -17,7 +17,7 @@ export function PluginInstaller({ catalog }: { catalog: ReturnType<typeof usePlu
     }} />
     {(error || manifest) && <Dialog variant="fit" onOpenChange={close}>
       <DialogContent title="Install plugin" onClose={busy ? undefined : close} manageFocus>
-        <div className="flex flex-col gap-(--layout-md) overflow-auto p-(--layout-gutter) type-control-detail wrap-anywhere">
+        <div className="flex flex-col gap-(--layout-md) overflow-auto p-(--layout-gutter) type-ui wrap-anywhere">
           {error && <Alert role="alert" variant="destructive">{error}</Alert>}
           {manifest && <>
             <h2 className="flex items-center gap-(--layout-sm) emphasis-heading">

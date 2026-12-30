@@ -236,7 +236,7 @@ function StatusRow({ node, action }: { node: LiveNodeOf<'status'>; action?: Reac
   return (
     <div className="min-w-0 space-y-(--layout-xs) face-app">
       <p
-        className={`flex min-w-0 items-start gap-(--layout-gap) text-left type-band emphasis-strong ${
+        className={`flex min-w-0 items-start gap-(--layout-gap) text-left type-subhead emphasis-strong ${
           node.tone === 'error' ? 'text-err' : 'text-white'
         }`}
       >
@@ -293,7 +293,7 @@ function ProgressRow({ node }: { node: LiveNodeOf<'progress'> }) {
   return (
     <div className="min-w-0 space-y-(--layout-sm) face-app">
       <p className="flex flex-wrap items-baseline gap-x-(--layout-md)">
-        <span className="type-page emphasis-strong figures-table text-white">
+        <span className="type-head emphasis-strong figures-table text-white">
           {livePercent(fraction)}%
         </span>
         {counted && <span className="type-media-copy figures-table text-dialog-hint">{counted}</span>}

@@ -89,7 +89,7 @@ export function ViewHeading({
   const Heading = `h${level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
   return (
     <Heading
-      className={`face-app emphasis-strong text-white ${level === 1 ? 'type-page' : level === 2 ? 'type-band' : 'type-title'}`}
+      className={`face-app emphasis-strong text-white ${level === 1 ? 'type-head' : level === 2 ? 'type-subhead' : 'type-title'}`}
     >
       {children}
     </Heading>

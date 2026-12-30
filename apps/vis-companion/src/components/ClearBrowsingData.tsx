@@ -34,7 +34,7 @@ function DataType({ label, detail, checked, select, disabled }: {
   const hint = useId();
   return <Checkbox variant="bare" className="m-0 w-full py-(--layout-md)" disabled={disabled}
     aria-label={label} aria-describedby={hint} checked={checked} onCheckedChange={select}>
-    <span className="block type-control-detail emphasis-strong">{label}</span>
+    <span className="block type-ui emphasis-strong">{label}</span>
     <span id={hint} className="mt-(--layout-xs) block type-control-caption text-dialog-hint">{detail}</span>
   </Checkbox>;
 }
@@ -89,14 +89,14 @@ export function ClearBrowsingData({ host, call, recent, close }: Props) {
     else close();
   }
   return <section aria-label="Delete browsing data" aria-busy={pending}
-    className="min-h-0 flex-1 overflow-y-auto bg-panel type-control-detail text-fg"
+    className="min-h-0 flex-1 overflow-y-auto bg-panel type-ui text-fg"
     onKeyDown={event => {
       if (event.key !== 'Escape') return;
       event.stopPropagation();
       cancel();
     }}>
     <div className="mx-auto flex w-full max-w-xl flex-col gap-(--layout-lg) p-(--layout-gutter) @sm:p-(--layout-xl)">
-      <h2 className="type-control-title emphasis-heading">Delete browsing data</h2>
+      <h2 className="type-title emphasis-heading">Delete browsing data</h2>
       <div hidden={confirm}>
         <div className="mb-(--layout-md) flex flex-wrap items-center gap-(--layout-compact)">
           <ToggleGroup type="single" variant="spaced" className="contents" aria-label="Time range" disabled={pending} value={period.id} onValueChange={change}>

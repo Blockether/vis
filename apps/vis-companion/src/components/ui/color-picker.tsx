@@ -149,7 +149,7 @@ function ColourEditor({ color, onColor, onPick }: {
   }
 
   return (
-    <div data-slot="color-editor" role="group" aria-label="Custom colour settings" className="grid min-w-0 basis-full gap-(--layout-xs) pt-(--layout-md) bg-menu face-app type-control-detail text-white">
+    <div data-slot="color-editor" role="group" aria-label="Custom colour settings" className="grid min-w-0 basis-full gap-(--layout-xs) pt-(--layout-md) bg-menu face-app type-ui text-white">
       <div role="slider" aria-label="Colour spectrum" tabIndex={0} aria-valuenow={Math.round(hsv.saturation * 100)}
         aria-valuetext={preview} aria-description="Left and right adjust saturation. Up and down adjust brightness."
         className="relative h-[clamp(3rem,15dvh,7rem)] touch-none cursor-crosshair overflow-clip focus-visible:outline focus-visible:outline-accent-edge"
@@ -227,7 +227,7 @@ export function ColorPicker({ color, onColor, label, presets, onPick, inline = f
   return (
     <>
       <div data-slot="color-picker" className={cn('flex min-w-0 items-center gap-(--layout-md)', presets && 'min-h-(--layout-menu-row) flex-1')}>
-        {!presets && <span className="face-app type-control-detail casing-heading">{color}</span>}
+        {!presets && <span className="face-app type-ui casing-heading">{color}</span>}
         <Button nativeClick variant="plain" aria-label={label} title={label} aria-expanded={open}
           onClick={() => setOpen(!open)}
           className="size-5 shrink-0 border border-edge-strong aria-expanded:outline aria-expanded:outline-1 aria-expanded:outline-offset-2 aria-expanded:outline-white"

@@ -29,7 +29,7 @@ export const FOOTER_TITLE = 'face-app type-turn-meta emphasis-regular slant-asid
  */
 export const BAND_NAME = 'emphasis-heading spacing-band';
 // Step labels (THINKING, CODE, RESULT, ACTIVITY) stay quiet: the content is the news.
-export const THINKING_LABEL = `face-app type-control-detail ${BAND_NAME} text-dialog-hint`;
+export const THINKING_LABEL = `face-app type-ui ${BAND_NAME} text-dialog-hint`;
 
 /**
  * A band edge spans the band height and includes the phone's safe area.

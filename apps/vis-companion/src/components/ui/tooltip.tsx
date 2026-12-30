@@ -200,7 +200,7 @@ export const Tooltip = forwardRef<HTMLSpanElement, TooltipProps>(function Toolti
             id={id}
             role="tooltip"
             data-slot="tooltip-content"
-            className="pointer-events-none fixed left-0 top-0 z-[70] flex max-h-[70dvh] w-max max-w-[min(30rem,calc(100vw-1.5rem))] flex-col border border-dialog-edge bg-panel px-(--layout-md) py-(--layout-sm) text-left face-app type-control-detail emphasis-regular casing-original text-white no-underline shadow-float has-[[data-file-preview]]:border-edge-strong has-[[data-file-preview]]:p-0 transition-opacity starting:opacity-0 motion-reduce:transition-none"
+            className="pointer-events-none fixed left-0 top-0 z-[70] flex max-h-[70dvh] w-max max-w-[min(30rem,calc(100vw-1.5rem))] flex-col border border-dialog-edge bg-panel px-(--layout-md) py-(--layout-sm) text-left face-app type-ui emphasis-regular casing-original text-white no-underline shadow-float has-[[data-file-preview]]:border-edge-strong has-[[data-file-preview]]:p-0 transition-opacity starting:opacity-0 motion-reduce:transition-none"
           >
             <div
               ref={bodyRef}

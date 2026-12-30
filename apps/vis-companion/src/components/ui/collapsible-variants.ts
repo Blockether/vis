@@ -19,15 +19,15 @@ export const collapsibleTriggerVariants = cva(
       size: {
         default: '',
         sm: 'relative min-h-(--layout-small-action) type-compact-control after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:-inset-y-0.5',
-        lg: 'min-h-(--layout-choice-height) type-control-detail mouse:min-h-(--layout-choice-height)',
+        lg: 'min-h-(--layout-choice-height) type-ui mouse:min-h-(--layout-choice-height)',
       },
       bleed: { true: '-ml-(--layout-sm) px-(--layout-sm)', false: '' },
       alignsWithMarks: { true: 'gap-(--layout-gap)', false: 'gap-(--layout-compact)' },
     },
     compoundVariants: [
-      { size: 'default', variant: ['step', 'branch', 'thinking'], className: 'min-h-(--layout-disclosure) mouse:min-h-(--layout-disclosure) type-control-detail' },
+      { size: 'default', variant: ['step', 'branch', 'thinking'], className: 'min-h-(--layout-disclosure) mouse:min-h-(--layout-disclosure) type-ui' },
       { size: 'default', variant: ['muted', 'caption', 'chronology'], className: 'min-h-(--layout-disclosure) mouse:min-h-(--layout-disclosure) type-control-badge' },
-      { size: 'default', variant: 'execution', className: 'relative min-h-(--layout-inline-height) type-control-detail mouse:min-h-(--layout-inline-height) after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0' },
+      { size: 'default', variant: 'execution', className: 'relative min-h-(--layout-inline-height) type-ui mouse:min-h-(--layout-inline-height) after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0' },
       { bleed: true, variant: ['step', 'thinking', 'muted', 'branch', 'chronology', 'execution'], className: 'w-[calc(100%_+_0.5rem)]' },
       { bleed: false, variant: ['step', 'thinking', 'muted', 'branch', 'chronology', 'execution'], className: 'w-full' },
     ],

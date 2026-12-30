@@ -910,7 +910,7 @@ export function Header({ onSearch, globalApps }: HeaderProps) {
     <>
       {brand.logo && <BrandLogo className="h-8 w-auto max-w-32 object-contain" />}
       {brand.name && (
-        <span className="truncate face-app type-page emphasis-brand spacing-brand text-white">
+        <span className="truncate face-app type-head emphasis-brand spacing-brand text-white">
           {brand.name}
         </span>
       )}

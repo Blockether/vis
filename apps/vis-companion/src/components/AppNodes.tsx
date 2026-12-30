@@ -674,7 +674,7 @@ function FileHeader({ file, review, canFold, isOpen, onToggle }: FileHeaderProps
         )}
         {review ? <>
           <span className="min-w-0 emphasis-heading">{file.path.slice(slash + 1)}</span>
-          {slash > 0 && <span className="min-w-0 shrink-[100] type-control-detail text-dialog-hint @max-[29rem]:hidden">{file.path.slice(0, slash)}</span>}
+          {slash > 0 && <span className="min-w-0 shrink-[100] type-ui text-dialog-hint @max-[29rem]:hidden">{file.path.slice(0, slash)}</span>}
         </> : <span>{file.path}</span>}
       </span>
     </>

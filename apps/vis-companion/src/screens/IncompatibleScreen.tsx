@@ -140,7 +140,7 @@ function ProtocolHalf({
       </div>
 
       <p
-        className={`mt-(--layout-xs) face-app type-page emphasis-display figures-table ${
+        className={`mt-(--layout-xs) face-app type-head emphasis-display figures-table ${
           isStale ? 'text-warn' : 'text-white'
         }`}
       >

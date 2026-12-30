@@ -62,7 +62,7 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose }: Prop
     onEdit(null);
   };
   return (
-    <div className="flex max-h-1/2 shrink-0 flex-col gap-(--layout-sm) overflow-auto border-b border-edge edge-start edge-end py-(--layout-md) type-control-detail">
+    <div className="flex max-h-1/2 shrink-0 flex-col gap-(--layout-sm) overflow-auto border-b border-edge edge-start edge-end py-(--layout-md) type-ui">
       <div className="flex items-center justify-between gap-(--layout-md)">
         <span className="truncate emphasis-heading">{edit?.label ?? 'Comments'}</span>
         <CloseButton aria-label="Close comments" onClick={onClose} />

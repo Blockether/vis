@@ -99,7 +99,7 @@ function ModelAccessSwitch({ access }: { access: ModelAccess }) {
     <div className="flex min-h-(--layout-navigation-row) items-center gap-(--layout-md)">
       <label htmlFor={id} className="flex min-w-0 flex-1 cursor-pointer flex-col justify-center self-stretch">
         <span className="emphasis-label">{label}</span>
-        <span id={description} className="type-control-detail text-muted">Lets this member choose a model. Turning this off does not disable inference.</span>
+        <span id={description} className="type-ui text-muted">Lets this member choose a model. Turning this off does not disable inference.</span>
       </label>
       <Switch id={id} label={label} aria-describedby={description} checked={allowed}
         disabled={busy} isBusy={busy} onCheckedChange={allow => void change(allow)} />

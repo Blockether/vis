@@ -62,7 +62,7 @@ export function SessionHealth({ snapshot }: { snapshot?: RequestHealth }) {
         <div>
           <Text as="p" variant="meta">Context / working budget</Text>
           <p
-            className="mt-(--layout-xs) type-page emphasis-strong figures-table text-white"
+            className="mt-(--layout-xs) type-head emphasis-strong figures-table text-white"
             title={`${input.toLocaleString('en-US')} / ${budget?.toLocaleString('en-US') ?? 'unreported budget'} tokens`}
           >
             {humanizeCount(input)}{' '}
@@ -72,7 +72,7 @@ export function SessionHealth({ snapshot }: { snapshot?: RequestHealth }) {
           </p>
         </div>
         {percent !== undefined && (
-          <p className={`type-page emphasis-strong figures-table ${ink}`}>{percent}%</p>
+          <p className={`type-head emphasis-strong figures-table ${ink}`}>{percent}%</p>
         )}
       </div>
       {hasBudget && (

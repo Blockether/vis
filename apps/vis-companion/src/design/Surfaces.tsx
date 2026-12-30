@@ -39,7 +39,7 @@ const inks = ['default', 'inherit', 'hint', 'error'] as const;
 const projects = ['Companion', 'Gateway', 'Contract'] as const;
 const views = [{ id: 'files', label: 'Files' }, { id: 'review', label: 'Review' }, { id: 'log', label: 'Log' }] as const;
 const iconViews = views.map((view) => ({ ...view, icon: view.id === 'log' ? <LogIcon /> : <SidebarTabIcon tab={view.id} /> }));
-const hint = 'type-control-detail text-dialog-hint';
+const hint = 'type-ui text-dialog-hint';
 const column = 'flex w-full min-w-0 flex-col gap-(--layout-sm)';
 
 function AlertExample() {
@@ -129,7 +129,7 @@ function ItemExample() {
         </ItemGroup>
         <div role="listbox" aria-label="Suggestions">
           {projects.map((name) => (
-            <ItemOption key={name} selected={selected === name} className="items-center type-control-detail" onClick={() => setSelected(name)}>{name}</ItemOption>
+            <ItemOption key={name} selected={selected === name} className="items-center type-ui" onClick={() => setSelected(name)}>{name}</ItemOption>
           ))}
         </div>
         <div className="grid gap-(--layout-pixel) border border-edge-strong bg-edge-strong">
@@ -312,7 +312,7 @@ export function Surfaces() {
       <Example id="kbd" title="Keyboard key" summary="The visible key of a shortcut." files={['kbd']}>
         {['ArrowUp', 'Enter', 'Escape', 'q'].map((key) => <Kbd key={key} keyName={key} />)}
         <Kbd keyName="Enter" lit />
-        <Kbd keyName="Enter" size="text" className="type-control-copy" />
+        <Kbd keyName="Enter" size="text" className="type-body" />
         <span className={hint}>Pointer only: <Kbd keyName="k" pointerOnly /></span>
       </Example>
       <Example id="time-label" title="Time and metadata" summary="Times, icon labels and the end of a phase line." files={['time-label', 'icon-text', 'phase-meta']}>

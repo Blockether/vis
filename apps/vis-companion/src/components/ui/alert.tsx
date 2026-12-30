@@ -28,8 +28,8 @@ export const Alert = forwardRef<HTMLDivElement, AlertProps>(function Alert({
       {isTitled ? (
         <>
           <div className="min-w-0 flex-1 px-(--layout-md) py-(--layout-xs)">
-            <div className="block type-control-title emphasis-strong">{title}</div>
-            <div className="block truncate type-control-copy text-footer-strong">{children}</div>
+            <div className="block type-title emphasis-strong">{title}</div>
+            <div className="block truncate type-body text-footer-strong">{children}</div>
           </div>
           {dismiss ? <CloseButton size="band" aria-label={dismiss.label} onClick={dismiss.onClick} /> : null}
         </>

@@ -79,8 +79,8 @@ export function PageSurface({ enabled, device, choose, native, onLayout, zoom, c
   return (
     <>
       {enabled && (
-        <div className="@container flex shrink-0 flex-wrap items-center justify-end gap-(--layout-sm) border-b border-edge bg-panel-2 edge-start edge-end py-(--layout-xs) type-control-detail">
-          <div className="flex shrink-0 items-center gap-(--layout-xs) [&_input]:px-(--layout-xs) [&_input]:text-center [&_input]:type-control-detail">
+        <div className="@container flex shrink-0 flex-wrap items-center justify-end gap-(--layout-sm) border-b border-edge bg-panel-2 edge-start edge-end py-(--layout-xs) type-ui">
+          <div className="flex shrink-0 items-center gap-(--layout-xs) [&_input]:px-(--layout-xs) [&_input]:text-center [&_input]:type-ui">
             {dimension('width', width)} × {dimension('height', height)}
           </div>
           <Select aria-label="Scale" className="shrink-0 gap-(--layout-xs) border-0 bg-transparent px-(--layout-xs)"

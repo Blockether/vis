@@ -57,7 +57,7 @@ export function WelcomeProjectPicker({ client, session, onChange }: {
     (session.project_id === undefined && root === p.root);
   return (
     <>
-      <h2 className="type-page emphasis-heading text-balance text-dialog-foreground"
+      <h2 className="type-head emphasis-heading text-balance text-dialog-foreground"
         aria-label={loose ? "What's next?" : `What's next in ${name}?`}>
         {!loose && "What's next in "}
         <ButtonBase ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={!!panel}

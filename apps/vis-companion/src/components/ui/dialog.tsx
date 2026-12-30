@@ -211,7 +211,7 @@ function titleClass({ isTitleHidden, band, isCloseLeading, isTitleTruncated }: H
   return cn(
     isCloseLeading
       ? 'type-navigation-copy emphasis-heading text-white'
-      : 'face-app type-control-detail emphasis-label spacing-default text-foreground',
+      : 'face-app type-ui emphasis-label spacing-default text-foreground',
     // File names use one row. Questions can wrap to three.
     isTitleTruncated ? 'truncate' : 'line-clamp-3',
   );
@@ -297,7 +297,7 @@ export const DialogDescription = forwardRef<HTMLParagraphElement, ComponentProps
         {...props}
         ref={ref}
         data-slot="dialog-description"
-        className={cn('face-app casing-original spacing-default', isCompact ? 'type-control-caption' : 'type-control-detail', 'emphasis-regular text-inherit', className)}
+        className={cn('face-app casing-original spacing-default', isCompact ? 'type-control-caption' : 'type-ui', 'emphasis-regular text-inherit', className)}
       />
     );
   },

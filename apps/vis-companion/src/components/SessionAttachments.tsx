@@ -50,7 +50,7 @@ export function SessionAttachments({ client, sid, onClose }: {
   return (
     <Dialog onOpenChange={onClose}>
       <DialogContent title={sharing ? 'Share to Space' : 'Attachments'} onClose={onClose} manageFocus>
-        <div className="px-(--layout-gutter) py-(--layout-sm) face-app type-control-detail text-dialog-hint">
+        <div className="px-(--layout-gutter) py-(--layout-sm) face-app type-ui text-dialog-hint">
           {sharing && openSpace ? (
             <ShareToSpace source={{ session: sid, turn: sharing.turnId, attachment: sharing.id }}
               name={sharing.filename || 'Attachment'} onBack={() => setSharing(undefined)}

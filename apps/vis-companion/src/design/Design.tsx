@@ -28,7 +28,7 @@ function Navigation({ entries, current, close }: { entries: Entry[]; current: st
       {!filtered.length && <p className="p-(--layout-md) text-dialog-hint">No matching sections</p>}
       {filtered.map(({ group, label, id }, index) => <div key={id}>
         {group !== filtered[index - 1]?.group && (
-          <h2 className="border-y border-edge px-(--layout-lg) py-(--layout-sm) type-control-detail emphasis-strong"
+          <h2 className="border-y border-edge px-(--layout-lg) py-(--layout-sm) type-ui emphasis-strong"
             style={{
               borderTopColor: 'var(--color-edge-strong)',
               backgroundColor: 'color-mix(in oklab, var(--color-ink), var(--color-fg) 6%)',
@@ -87,13 +87,13 @@ export function Design({ initial }: { initial: string }) {
     };
   }, []);
 
-  return <div className="fixed inset-0 flex flex-col bg-ink face-app type-control-detail text-white"
+  return <div className="fixed inset-0 flex flex-col bg-ink face-app type-ui text-white"
     onKeyDown={event => { if (event.key === 'Escape') setExpanded(false); }}>
     <header className="flex shrink-0 flex-wrap items-center gap-(--layout-md) border-b border-edge edge-start edge-end py-(--layout-md)">
       <Button variant="ghost" size="icon" aria-label="Design navigation" aria-expanded={expanded}
         className="md:hidden" onClick={() => setExpanded(!expanded)}><SidebarIcon className={iconSize.action} /></Button>
       <img className="hidden size-(--layout-xxl) sm:block" src="/vis-logo.png" alt="Vis" />
-      <h1 className="mr-auto type-control-title emphasis-heading">Design system</h1>
+      <h1 className="mr-auto type-title emphasis-heading">Design system</h1>
       <div className="ml-auto flex w-full min-w-0 items-center justify-end gap-(--layout-sm) sm:w-auto [&>.picker-height]:min-w-0 [&>.picker-height]:w-(--layout-settings-picker-width)">
         <AppearancePickers header theme={theme} status="idle" onTheme={setTheme} />
       </div>

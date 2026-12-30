@@ -447,25 +447,25 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
           setReload(value => value + 1);
         }} close={() => setSheet(null)} />}
       <div hidden={clearing} className="contents hidden:hidden">
-      {notice && <div role="status" className="flex items-center justify-between edge-start edge-end type-control-detail text-fg">
+      {notice && <div role="status" className="flex items-center justify-between edge-start edge-end type-ui text-fg">
         <Button variant="ghost" onClick={() => { notify(''); setSheet('downloads'); }}>{notice}</Button>
         <CloseButton aria-label="Dismiss download" onClick={() => notify('')} />
       </div>}
-      {privatePage && <div role="status" className="edge-start edge-end type-control-detail text-fg">
+      {privatePage && <div role="status" className="edge-start edge-end type-ui text-fg">
         AutoFill protects this tab from agent control. Choose New page to resume.
       </div>}
-      {control?.enabled && focused && !privatePage && <div className="flex flex-wrap items-center justify-between edge-start edge-end type-control-detail text-fg">
+      {control?.enabled && focused && !privatePage && <div className="flex flex-wrap items-center justify-between edge-start edge-end type-ui text-fg">
         <span role="status">{control.status}</span>
         {url && !loading && !error && !showHistory && <Button variant="ghost" aria-pressed={javascript}
           title="Let the agent run JavaScript that can read and change data on this page until you leave or reload it."
           onClick={() => allowJavascript(!javascript)}>{javascript ? 'Stop JS' : 'Allow JS'}</Button>}
         <Button variant="ghost" onClick={control.toggle}>Stop agent control</Button>
       </div>}
-      {inspectorError && <div role="alert" className="edge-start edge-end type-control-detail text-fg">{inspectorError}</div>}
-      {control?.error && focused && <div role="alert" className="edge-start edge-end type-control-detail text-fg">{control.error}</div>}
+      {inspectorError && <div role="alert" className="edge-start edge-end type-ui text-fg">{inspectorError}</div>}
+      {control?.error && focused && <div role="alert" className="edge-start edge-end type-ui text-fg">{control.error}</div>}
       {comments && <BrowserComments key={edit ? 'edit' : 'list'} notes={notes} edit={edit} onEdit={setEdit}
         onChange={setNotes} onClose={() => { setEdit(null); setComments(false); }} />}
-      {error && <div role="alert" className="edge-start edge-end py-(--layout-sm) type-control-detail text-fg">{error}</div>}
+      {error && <div role="alert" className="edge-start edge-end py-(--layout-sm) type-ui text-fg">{error}</div>}
       {showHistory && <BrowserHistory recent={recent} open={go} close={() => setShowHistory(false)} />}
       <div className={showHistory ? 'hidden' : 'contents'}>
       <PageSurface enabled={devices} device={device} choose={chooseDevice} native={!!invoke} onLayout={changeLayout} zoom={zoom}>{fit =>
@@ -474,7 +474,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
             {!privateLink && recent.pages.length > 0 ? <BrowserHistory recent={recent} open={go} /> : (
               <div className="flex flex-1 flex-col items-center justify-center gap-(--layout-md) text-dialog-hint">
                 <WebLinkIcon className={iconSize.mark} />
-                <span className="type-control-detail">{privateLink ? 'Open this private link in the app.' : 'Search ' + engines[prefs.searchEngine].name + ' or enter a URL'}</span>
+                <span className="type-ui">{privateLink ? 'Open this private link in the app.' : 'Search ' + engines[prefs.searchEngine].name + ' or enter a URL'}</span>
               </div>
             )}
           </div>

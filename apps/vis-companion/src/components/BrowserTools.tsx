@@ -132,6 +132,6 @@ export function BrowserTools({ inspect, onClose }: Props) {
     {panel === 'trace.analyze' && <div className="flex shrink-0 items-center border-b border-edge">
       <Button variant="ghost" disabled={pending} onClick={toggleTrace}>{recording ? 'Stop recording' : 'Record trace'}</Button>
     </div>}
-    <pre aria-busy={pending} className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words edge-start edge-end py-(--layout-sm) face-code type-control-detail">{output}</pre>
+    <pre aria-busy={pending} className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words edge-start edge-end py-(--layout-sm) face-code type-ui">{output}</pre>
   </Tabs>;
 }

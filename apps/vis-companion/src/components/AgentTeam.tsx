@@ -149,7 +149,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
       {hasGraph && (
         <Button type="button" variant="plain" aria-label="Graph"
           data-disclosure-toggle aria-expanded={expanded} aria-controls={expanded ? stages.id : body}
-          className="relative ml-auto inline-flex items-center gap-(--layout-xs) type-control-copy text-code-syntax-keyword hover:text-white aria-expanded:text-accent-ink"
+          className="relative ml-auto inline-flex items-center gap-(--layout-xs) type-body text-code-syntax-keyword hover:text-white aria-expanded:text-accent-ink"
           onClick={() => {
             stages.setOpen(!expanded);
             if (!open) onToggle();
@@ -158,7 +158,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
           <span className="hidden @min-[18rem]/team:inline">Graph</span>
         </Button>
       )}
-      <span id={tally} className={`pointer-events-none ${hasGraph ? 'border-l border-code-duration/40' : 'ml-auto'} flex items-center gap-(--layout-gap) pl-(--layout-sm) type-control-detail`}>
+      <span id={tally} className={`pointer-events-none ${hasGraph ? 'border-l border-code-duration/40' : 'ml-auto'} flex items-center gap-(--layout-gap) pl-(--layout-sm) type-ui`}>
         <MixProgress agents={agents} />
         {time !== undefined && <TimeLabel clock divided={agents.length > 0} data-team-time>{formatAgentTime(time)}</TimeLabel>}
       </span>
