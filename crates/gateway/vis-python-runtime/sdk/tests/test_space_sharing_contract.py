@@ -69,6 +69,38 @@ def test_write_requires_both_structured_mention_fields_or_neither():
     assert not _valid("space_write", dict(write, revision=share["revision"]))
 
 
+def test_write_accepts_up_to_four_uploads_with_or_without_a_mention():
+    write = _ROWS["space_write"]
+    share = _ROWS["space_share"]
+    upload = {"filename": "note.txt", "media_type": "text/plain", "base64": "eA=="}
+    assert _valid("space_upload", upload)
+    assert _valid("space_write", dict(write, attachments=[upload] * 4))
+    assert _valid(
+        "space_write",
+        dict(
+            write,
+            text="",
+            attachments=[upload],
+            session=share["session"],
+            revision=share["revision"],
+        ),
+    )
+    assert not _valid("space_write", dict(write, attachments=[upload] * 5))
+    for key in upload:
+        missing = {name: value for name, value in upload.items() if name != key}
+        assert not _valid("space_write", dict(write, attachments=[missing]))
+    assert not _valid(
+        "space_write", dict(write, attachments=[dict(upload, path="private")])
+    )
+
+
+def test_write_requires_text_without_uploads():
+    write = _ROWS["space_write"]
+    assert not _valid("space_write", dict(write, text=""))
+    assert not _valid("space_write", dict(write, text="", attachments=[]))
+    assert _valid("space_write", dict(write, attachments=[]))
+
+
 def test_history_keeps_old_messages_and_indexed_attachments():
     message = _ROWS["space_message"]
     ordinary = {

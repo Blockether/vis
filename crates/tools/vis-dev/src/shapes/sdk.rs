@@ -57,6 +57,7 @@ const NAMED: &[(&str, &str)] = &[
     (GATEWAY, "/$defs/space_share"),
     (GATEWAY, "/$defs/space_share_action"),
     (GATEWAY, "/$defs/space_shared"),
+    (GATEWAY, "/$defs/space_upload"),
     (GATEWAY, "/$defs/space_write"),
     (GATEWAY, "/$defs/space_posted"),
     (GATEWAY, "/$defs/space_file"),

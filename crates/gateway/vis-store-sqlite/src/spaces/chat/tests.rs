@@ -283,6 +283,7 @@ fn text_post() -> TextPost {
         audience: vec![AUTHOR, READER],
         sent_at: 4,
         text: "Hi @Alice!\nSee the file above.".into(),
+        files: Vec::new(),
         mentions: vec!["Alice".into(), "Zoë, Jr.".into()],
         target: None,
         revision: None,
@@ -465,6 +466,51 @@ fn targeted_text_retry_requires_the_same_target_revision_payload_and_audience() 
     assert_eq!(rows[1].text.as_deref(), Some(target.text.as_str()));
     assert_eq!(rows[1].mentions, target.mentions);
     assert!(store.chat_history(&space, &OUTSIDER, 0).unwrap().is_empty());
+}
+
+#[test]
+fn human_uploads_match_receipts_byte_for_byte_and_withdraw_only_for_the_author() {
+    let dir = Directory::new();
+    let mut store = Spaces::open(&dir.0, "home").unwrap();
+    let space = store.create().unwrap();
+    for targeted in [false, true] {
+        let post = TextPost {
+            key: [u8::from(targeted) + 1; 32],
+            target: targeted.then(|| "target".into()),
+            revision: targeted.then(|| "revision".into()),
+            text: String::new(),
+            files: vec![test_file("a.txt", b"a"), test_file("b.txt", b"b")],
+            ..text_post()
+        };
+        let id = store.chat_write(&space, &post).unwrap();
+        assert_eq!(store.chat_write(&space, &post).unwrap(), id);
+        let rows = store.chat_history(&space, &READER, id - 1).unwrap();
+        assert_eq!(rows[0].text.as_deref(), Some(""));
+        assert_eq!(rows[0].files.len(), 2);
+        assert!(store.chat_has_uploads(&space, &AUTHOR, id).unwrap());
+        assert!(!store.chat_has_uploads(&space, &READER, id).unwrap());
+        for (index, file) in post.files.iter().enumerate() {
+            assert_eq!(&store.chat_open(&space, &READER, id, index).unwrap(), file);
+            assert!(store.chat_open(&space, &READMITTED, id, index).is_err());
+        }
+        let mut changed = post.clone();
+        changed.files[0].bytes = b"x".to_vec();
+        assert!(store.chat_write(&space, &changed).is_err());
+        changed.files = post.files.iter().rev().cloned().collect();
+        assert!(store.chat_write(&space, &changed).is_err());
+        changed.files.clear();
+        assert!(store.chat_write(&space, &changed).is_err());
+        assert!(store.chat_withdraw(&space, &READER, id).is_err());
+        store.chat_withdraw(&space, &AUTHOR, id).unwrap();
+        store.chat_withdraw(&space, &AUTHOR, id).unwrap();
+        assert!(!store.chat_has_uploads(&space, &AUTHOR, id).unwrap());
+        assert!(store.chat_write(&space, &post).is_err());
+        assert!(store.chat_write(&space, &changed).is_err());
+        assert!(store.chat_open(&space, &READER, id, 0).is_err());
+        let rows = store.chat_history(&space, &READER, id - 1).unwrap();
+        assert!(rows[0].files.is_empty());
+        assert_eq!(rows[0].target, post.target);
+    }
 }
 
 #[test]

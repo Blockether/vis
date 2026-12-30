@@ -541,6 +541,17 @@ fn guard_content(mask: &mut Mask<'_>, content: &Content) -> Option<Content> {
                 Content::ToolCall(call)
             })
         }
+        Content::Document {
+            name,
+            media_type,
+            data,
+        } if matches!(mask.source, MaskSource::Space(_)) => {
+            mask.hide(name).map(|name| Content::Document {
+                name,
+                media_type: media_type.clone(),
+                data: data.clone(),
+            })
+        }
         Content::Image { .. }
         | Content::Video { .. }
         | Content::Audio { .. }

@@ -80,6 +80,7 @@ pub struct TextPost {
     pub sent_at: i64,
     pub text: String,
     pub mentions: Vec<String>,
+    pub files: Vec<File>,
     /// Opaque destination token, already checked by the gateway.
     pub target: Option<String>,
     /// Opaque grant revision paired with the target. Not part of chat history.
@@ -113,6 +114,7 @@ struct Target<'a> {
 #[serde(untagged)]
 enum StoredMentions<M, T> {
     Plain(M),
+    Withdrawn { withdrawn: M, target: Option<T> },
     Targeted { mentions: M, target: T, revision: T },
 }
 
@@ -180,31 +182,58 @@ fn check_human_retry(db: &Connection, space: &[u8; 16], id: i64, post: Append<'_
             |row| Ok((row.get::<_, String>(0)?, read_mentions(row, 1)?)),
         )
         .optional()?;
-    let Some((
-        body,
-        Some(StoredMentions::Targeted {
-            mentions,
-            target,
-            revision,
-        }),
-    )) = stored
-    else {
-        return if post.text.and_then(|text| text.target).is_none() {
+    let untargeted = post.text.is_none_or(|text| text.target.is_none());
+    let Some((body, Some(mentions))) = stored else {
+        // Legacy reviewed files retain their receipt even after withdrawal.
+        return if untargeted && (post.text.is_none() || post.files.is_empty()) {
             Ok(())
         } else {
             Err(denied())
         };
     };
-    let target = Target {
-        token: &target,
-        revision: &revision,
+    let stored_files = db.prepare(
+        "SELECT name,media_type,bytes FROM space_chat_file WHERE space=?1 AND message=?2 ORDER BY position",
+    )?.query_map(params![space, id], read_file)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    // Legacy text-only retries remain key-based, but uploads always match the payload.
+    let (mentions, target) = match &mentions {
+        StoredMentions::Withdrawn { .. } => return Err(denied()),
+        StoredMentions::Plain(_) if stored_files.is_empty() => {
+            return if untargeted && (post.text.is_none() || post.files.is_empty()) {
+                Ok(())
+            } else {
+                Err(denied())
+            };
+        }
+        StoredMentions::Plain(mentions) => (mentions, None),
+        StoredMentions::Targeted {
+            mentions,
+            target,
+            revision,
+        } => (
+            mentions,
+            Some(Target {
+                token: target,
+                revision,
+            }),
+        ),
     };
-    if !post.text.is_some_and(|text| {
-        text.target == Some(target) && text.body == body && text.mentions == mentions
-    }) {
+    if stored_files != post.files
+        || !post.text.is_some_and(|text| {
+            text.target == target && text.body == body && text.mentions == mentions
+        })
+    {
         return Err(denied());
     }
-    let mut audience = post.audience.to_vec();
+    check_retry_audience(db, space, id, post.audience)
+}
+
+fn check_retry_audience(
+    db: &Connection,
+    space: &[u8; 16],
+    id: i64,
+    audience: &[[u8; 32]],
+) -> Result<()> {
+    let mut audience = audience.to_vec();
     audience.sort_unstable();
     let stored_audience = db
         .prepare(
@@ -302,6 +331,7 @@ fn read_message(row: &Row<'_>) -> rusqlite::Result<Message> {
             mentions, target, ..
         }) => (mentions, Some(target)),
         Some(StoredMentions::Plain(mentions)) => (mentions, None),
+        Some(StoredMentions::Withdrawn { withdrawn, target }) => (withdrawn, target),
         None => (Vec::new(), None),
     };
     Ok(Message {
@@ -389,7 +419,7 @@ impl Spaces {
     }
 
     /// Append text with the same sequence and retry keys as files. A targeted
-    /// retry must match its original destination, grant revision, body, mentions, and audience.
+    /// or upload retry must match its original content, files, audience, and target.
     pub fn chat_write(&mut self, space: &SharedSpaceId, post: &TextPost) -> Result<i64> {
         let target = match (post.target.as_deref(), post.revision.as_deref()) {
             (None, None) => None,
@@ -409,7 +439,7 @@ impl Spaces {
                     mentions: &post.mentions,
                     target,
                 }),
-                files: &[],
+                files: &post.files,
             },
         )
     }
@@ -502,7 +532,24 @@ impl Spaces {
             .ok_or_else(denied)
     }
 
-    /// Clear a human file atomically, retaining only the trace and original grant.
+    /// Check that the exact author still has an ordinary upload at the mention.
+    pub fn chat_has_uploads(
+        &mut self,
+        space: &SharedSpaceId,
+        author: &[u8; 32],
+        id: i64,
+    ) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM space_chat m JOIN space s ON s.id=m.space
+             JOIN space_chat_text t ON t.space=m.space AND t.message=m.id
+             JOIN space_chat_file f ON f.space=m.space AND f.message=m.id AND f.position=0
+             WHERE s.gateway=?1 AND m.space=?2 AND m.person=?3 AND m.id=?4)",
+            params![self.gateway, space.to_bytes(), author, id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Clear all files of a human message atomically. Keep its text and audience.
     pub fn chat_withdraw(
         &mut self,
         space: &SharedSpaceId,
@@ -513,20 +560,40 @@ impl Spaces {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let space = space.to_bytes();
-        let owns_file: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM space_chat m JOIN space s ON s.id=m.space
-             WHERE s.gateway=?1 AND m.space=?2 AND m.person=?3 AND m.id=?4
-                 AND NOT EXISTS(SELECT 1 FROM space_chat_text WHERE space=?2 AND message=?4))",
-            params![self.gateway, space, author, id],
-            |row| row.get(0),
-        )?;
-        if !owns_file {
-            return Err(denied());
+        let mentions = tx
+            .query_row(
+                "SELECT t.mentions FROM space_chat m JOIN space s ON s.id=m.space
+             LEFT JOIN space_chat_text t ON t.space=m.space AND t.message=m.id
+             WHERE s.gateway=?1 AND m.space=?2 AND m.person=?3 AND m.id=?4",
+                params![self.gateway, space, author, id],
+                |row| read_mentions(row, 0),
+            )
+            .optional()?
+            .ok_or_else(denied)?;
+        if matches!(mentions, Some(StoredMentions::Withdrawn { .. })) {
+            return Ok(());
         }
-        tx.execute(
+        let removed = tx.execute(
             "DELETE FROM space_chat_file WHERE space=?1 AND message=?2",
             params![space, id],
         )?;
+        if let Some(mentions) = mentions {
+            if removed == 0 {
+                return Err(denied());
+            }
+            let (withdrawn, target) = match mentions {
+                StoredMentions::Plain(mentions) => (mentions, None),
+                StoredMentions::Targeted {
+                    mentions, target, ..
+                } => (mentions, Some(target)),
+                StoredMentions::Withdrawn { .. } => return Ok(()),
+            };
+            let marker = StoredMentions::Withdrawn { withdrawn, target };
+            tx.execute(
+                "UPDATE space_chat_text SET mentions=?3 WHERE space=?1 AND message=?2",
+                params![space, id, vis_codec::json::to_string(&marker)?],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }

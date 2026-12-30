@@ -27,7 +27,7 @@ use vis_store_sqlite::spaces::{
 
 #[path = "chat/sharing.rs"]
 pub(crate) mod sharing;
-use vis_contract::space_sharing::{SpaceRoom, SpaceShare, SpaceWrite};
+use vis_contract::space_sharing::{SpaceRoom, SpaceShare, SpaceUpload, SpaceWrite};
 type Stamp = [u8; 32];
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -702,6 +702,7 @@ impl Desk {
                             address,
                             text: String::new(),
                             kind: sharing::Kind::Interrupt(input.turn),
+                            files: Vec::new(),
                             author: row.to_owned(),
                         });
                         Answer::Granted { ok: true }
@@ -744,6 +745,7 @@ impl Desk {
                             text: input.text,
                             kind,
                             author: row.to_owned(),
+                            files: Vec::new(),
                         });
                         answer
                     }
@@ -764,6 +766,7 @@ impl Desk {
                                 address,
                                 text: String::new(),
                                 kind: sharing::Kind::Receipt,
+                                files: Vec::new(),
                                 author: row.to_owned(),
                             });
                             Ok(Answer::SessionHistory(history))
@@ -787,7 +790,6 @@ impl Desk {
                     Action::Write(input) => {
                         if !publish
                             || input.audience != audience_id
-                            || input.text.trim().is_empty()
                             || input.text.chars().count() > 4096
                             || input.mentions.len() > 32
                             || input.request.len() != 36
@@ -798,6 +800,8 @@ impl Desk {
                         {
                             return Err(Invalid);
                         }
+                        let files = uploads(input.attachments.unwrap_or_default())?;
+                        let text = write_text(input.text, !files.is_empty())?;
                         let mut mentions = Vec::new();
                         for id in input.mentions {
                             let person = room
@@ -825,8 +829,9 @@ impl Desk {
                                 .map_err(|_| Invalid)?,
                             revision: target.as_ref().map(|(_, revision)| revision.clone()),
                             target: target.as_ref().map(|(session, _)| session.clone()),
-                            text: input.text,
+                            text,
                             mentions,
+                            files,
                         };
                         let id = crate::host::hand_over(|| {
                             if !room.live(&self.main) {
@@ -845,6 +850,7 @@ impl Desk {
                             question = Some(sharing::Question {
                                 address,
                                 text: post.text,
+                                files: post.files,
                                 kind,
                                 author: row.to_owned(),
                             });
@@ -991,6 +997,77 @@ impl Desk {
         )
     }
 }
+fn write_text(mut text: String, has_uploads: bool) -> std::result::Result<String, Invalid> {
+    if text.chars().all(|c| c.is_whitespace() || c == '\u{feff}')
+        || vis_gateway_core::prompt::blank(&text)
+    {
+        if !has_uploads {
+            return Err(Invalid);
+        }
+        text.clear();
+    }
+    Ok(text)
+}
+
+const MAX_UPLOAD_BYTES: usize = 4 * 1024 * 1024;
+const MAX_UPLOAD_FILES: usize = 4;
+const MAX_UPLOAD_PIXELS: u64 = 40_000_000;
+
+fn uploads(input: Vec<SpaceUpload>) -> std::result::Result<Vec<File>, Invalid> {
+    if input.len() > MAX_UPLOAD_FILES {
+        return Err(Invalid);
+    }
+    let mut remaining = MAX_UPLOAD_BYTES;
+    input
+        .into_iter()
+        .map(|upload| {
+            let name = upload.filename;
+            if name.is_empty()
+                || name.len() > 255
+                || name.trim() != name
+                || name.contains('\u{feff}')
+                || name.ends_with('.')
+                || name.contains(['/', '\\', ':'])
+                || name.chars().any(char::is_control)
+                || upload.base64.len() > remaining.div_ceil(3) * 4
+            {
+                return Err(Invalid);
+            }
+            let bytes = vis_contract::base64::base64_decode(&upload.base64).ok_or(Invalid)?;
+            remaining = remaining.checked_sub(bytes.len()).ok_or(Invalid)?;
+            let media_type = upload.media_type;
+            let image_format = match media_type.as_str() {
+                "text/plain" if !bytes.is_empty() && std::str::from_utf8(&bytes).is_ok() => None,
+                "application/pdf" if bytes.starts_with(b"%PDF-") => None,
+                "image/png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => {
+                    Some(image::ImageFormat::Png)
+                }
+                "image/jpeg" if bytes.starts_with(b"\xff\xd8\xff") => {
+                    Some(image::ImageFormat::Jpeg)
+                }
+                _ => return Err(Invalid),
+            };
+            if let Some(format) = image_format {
+                let (width, height) =
+                    image::ImageReader::with_format(std::io::Cursor::new(&bytes), format)
+                        .into_dimensions()
+                        .map_err(|_| Invalid)?;
+                if width == 0
+                    || height == 0
+                    || u64::from(width) * u64::from(height) > MAX_UPLOAD_PIXELS
+                {
+                    return Err(Invalid);
+                }
+            }
+            Ok(File {
+                name,
+                media_type,
+                bytes,
+            })
+        })
+        .collect()
+}
+
 fn file_hash(file: &File) -> Stamp {
     digest(&[
         file.name.as_bytes(),
@@ -1244,6 +1321,55 @@ mod tests {
         SqliteStore,
         ownership::session::{Binding, provision},
     };
+
+    #[test]
+    fn chat_uploads_normalize_whitespace_only_text() {
+        assert!(write_text(" \t\n".into(), true).unwrap().is_empty());
+        assert!(write_text(" \t\n".into(), false).is_err());
+        assert_eq!(write_text("  hello  ".into(), true).unwrap(), "  hello  ");
+    }
+
+    #[test]
+    fn chat_uploads_check_paths_types_count_and_decoded_aggregate() {
+        let upload = |name: &str, media: &str, bytes: &[u8]| SpaceUpload {
+            filename: name.into(),
+            media_type: media.into(),
+            base64: vis_contract::base64::base64_encode(bytes),
+        };
+        let text = upload("note.txt", "text/plain", b"note");
+        let pdf = upload("file.pdf", "application/pdf", b"%PDF-1.4");
+        let png = upload(
+            "image.png",
+            "image/png",
+            &crate::image_fit::tests::png(4, 4),
+        );
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(4, 4)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let jpeg = upload("image.jpg", "image/jpeg", jpeg.get_ref());
+        assert_eq!(
+            uploads(vec![text.clone(), pdf, png, jpeg]).unwrap().len(),
+            4
+        );
+        assert!(uploads(vec![text.clone(); 5]).is_err());
+        for invalid in [
+            upload("\u{feff}", "text/plain", b"note"),
+            upload("../note.txt", "text/plain", b"note"),
+            upload("note.txt", "text/html", b"note"),
+            upload("note.txt", "text/plain", b"\xff"),
+            upload("image.png", "image/png", b"\x89PNG\r\n\x1a\n"),
+            SpaceUpload {
+                base64: "!".into(),
+                ..text.clone()
+            },
+        ] {
+            assert!(uploads(vec![invalid]).is_err());
+        }
+        let large = upload("large.txt", "text/plain", &vec![b'a'; MAX_UPLOAD_BYTES]);
+        assert!(uploads(vec![large.clone()]).is_ok());
+        assert!(uploads(vec![large, text]).is_err());
+    }
 
     pub(super) struct CouncilFixture {
         pub main: SqliteStore,

@@ -1303,7 +1303,10 @@ const LOOSE: &[(&str, &[&str])] = &[
     ("gateway.json/$defs/space_message", &["if", "not", "then"]),
     ("gateway.json/$defs/space_share", &["else", "if", "then"]),
     ("gateway.json/$defs/space_share/allOf/0", &["if", "then"]),
-    ("gateway.json/$defs/space_write", &["dependentRequired"]),
+    (
+        "gateway.json/$defs/space_write",
+        &["dependentRequired", "else", "if"],
+    ),
     ("gateway.json/$defs/view_outcome", &["else", "if", "then"]),
     (
         "provider.json/$defs/limit_footer_cell",

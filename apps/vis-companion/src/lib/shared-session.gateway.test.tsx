@@ -86,8 +86,9 @@ it.skipIf(!binary)('shares an ordinary Space session over loopback HTTP', async 
     expect(invitation).toMatchObject({ mine: false, send: false, permissions: [{ human, state: 'invited' }] });
     expect((await ownSession()).permissions).toEqual([{ human, state: 'invited' }]);
 
-    const mention = ({ session, revision }: SharedSession, request: string) => use(member, () => writeSpaceMessage({
-      space, audience, session, revision, request, mentions: [], text: 'Plan the review.',
+    const plan = { filename: 'plan.txt', media_type: 'text/plain', base64: 'SGVsbG8=' };
+    const mention = ({ session, revision }: SharedSession, request: string, file = plan) => use(member, () => writeSpaceMessage({
+      space, audience, session, revision, request, mentions: [], text: 'Plan the review.', attachments: [file],
     }, signal));
     await expect(mention(invitation, '3b083b40-c8bb-4efb-925f-b2f4d15b660c')).rejects.toBeInstanceOf(SpaceChatRefused);
     await share(member, invitation, 'accept');
@@ -99,6 +100,7 @@ it.skipIf(!binary)('shares an ordinary Space session over loopback HTTP', async 
     const request = 'e350d6a4-3a05-4d25-bd03-765a954e5e0b';
     const id = await mention(granted, request);
     expect(await mention(granted, request)).toBe(id);
+    await expect(mention(granted, request, { ...plan, base64: 'T3RoZXI=' })).rejects.toBeInstanceOf(SpaceChatRefused);
 
     const result = { sender: 'Shared session', session: granted.session, text: 'Selected answer' };
     await vi.waitFor(async () => {
@@ -111,6 +113,13 @@ it.skipIf(!binary)('shares an ordinary Space session over loopback HTTP', async 
     const memberPost = (await history(owner)).messages;
     expect(memberPost).toEqual([expect.objectContaining({ id, mine: false }), expect.objectContaining(result)]);
     expect(memberPost[0]).not.toHaveProperty('status');
+    expect(memberPost[0].files).toEqual([{ name: 'plan.txt', media_type: 'text/plain', size: 5 }]);
+    const readPlan = () => use(owner, () => openSharedFile(space, id, 5, signal, vi.fn(), 0));
+    expect((await readPlan()).size).toBe(5);
+    await expect(use(owner, () => withdrawSharedFile(space, id, signal, vi.fn()))).rejects.toBeInstanceOf(SpaceChatRefused);
+    await use(member, () => withdrawSharedFile(space, id, signal, vi.fn()));
+    await expect(readPlan()).rejects.toBeInstanceOf(SpaceChatRefused);
+    await expect(mention(granted, request)).rejects.toBeInstanceOf(SpaceChatRefused);
 
     const own = await ownSession();
     const ownerPost = () => use(owner, () => writeSpaceMessage({

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import type { GatewayClient } from '../../lib/gateway';
 import { keepKeyboard } from '../../lib/keyboard';
@@ -7,15 +7,23 @@ import { MicIcon } from '../icons';
 import { Button } from '@/components/ui/button';
 
 /** Where the microphone is during dictation. */
-type Phase = 'idle' | 'starting' | 'recording' | 'transcribing';
+type Phase = 'idle' | 'starting' | 'recording' | 'transcribing' | 'cancelling';
+
+type Take = {
+  request: AbortController;
+  opening: boolean;
+  interrupted: boolean;
+  finishing: boolean;
+  recording?: WavRecording;
+};
 
 function isWaiting(phase: Phase) {
-  return phase === 'starting' || phase === 'transcribing';
+  return phase === 'starting' || phase === 'transcribing' || phase === 'cancelling';
 }
 
 export type DictateButtonProps = {
   client: Pick<GatewayClient, 'transcribeVoice'>;
-  sid: string;
+  sid: string | null;
   onText: (text: string) => void;
   onError: (error: string) => void;
   onBusy: (busy: boolean) => void;
@@ -24,83 +32,123 @@ export type DictateButtonProps = {
 };
 
 export function DictateButton({ client, sid, onText, onError, onBusy, onWaiting, disabled }: DictateButtonProps) {
-  const mounted = useRef(true);
-  const recording = useRef<WavRecording | null>(null);
+  const mounted = useRef(false);
+  const take = useRef<Take | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
-  // The owner hears about a busy change, not about every phase inside one dictation.
+  const callbacks = useRef({ onText, onError, onBusy, onWaiting });
   const busy = useRef(false);
 
-  const enter = (next: Phase) => {
-    setPhase(next);
-    onWaiting?.(isWaiting(next));
-    const now = next !== 'idle';
-    if (now === busy.current) return;
-    busy.current = now;
-    onBusy(now);
-  };
+  useLayoutEffect(() => {
+    callbacks.current = { onText, onError, onBusy, onWaiting };
+  });
 
-  // Closing the popup drops a recording nobody will hear and gives the microphone back.
-  useEffect(() => {
+  function reportBusy(next: boolean) {
+    if (busy.current === next) return;
+    busy.current = next;
+    callbacks.current.onBusy(next);
+  }
+
+  function enter(next: Phase) {
+    if (!mounted.current) return;
+    setPhase(next);
+    callbacks.current.onWaiting?.(isWaiting(next));
+    reportBusy(next !== 'idle' && next !== 'cancelling');
+  }
+
+  function retire(open: Take) {
+    if (take.current !== open) return;
+    take.current = null;
+    enter('idle');
+  }
+
+  function cancel() {
+    const open = take.current;
+    if (!open || open.request.signal.aborted) return;
+    open.request.abort();
+    if (mounted.current) enter('cancelling');
+    else reportBusy(false);
+    // Pending microphone permission cannot be dismissed. Do not start a new take until
+    // the old request returns and its microphone is released.
+    if (open.recording) {
+      void open.recording.cancel().catch(() => undefined).finally(() => retire(open));
+    } else if (!open.opening) {
+      retire(open);
+    }
+  }
+
+  useLayoutEffect(() => {
     mounted.current = true;
+    if (!take.current) setPhase('idle');
     return () => {
       mounted.current = false;
-      const open = recording.current;
-      recording.current = null;
-      if (open) void open.cancel();
+      cancel();
     };
-  }, []);
+  }, [client, sid]);
 
-  const fail = (cause: unknown) => {
-    if (!mounted.current) return;
-    enter('idle');
-    onError(cause instanceof Error ? cause.message : String(cause));
+  useLayoutEffect(() => {
+    if (disabled) cancel();
+  }, [disabled]);
+
+  const fail = (open: Take, cause: unknown) => {
+    if (!open.request.signal.aborted) {
+      callbacks.current.onError(cause instanceof Error ? cause.message : String(cause));
+    }
   };
 
-  const finish = async () => {
-    const open = recording.current;
-    if (!open) return;
-    recording.current = null;
+  const finish = async (open: Take) => {
+    const recording = open.recording;
+    const { signal } = open.request;
+    if (!recording || open.finishing || signal.aborted) return;
+    open.finishing = true;
     enter('transcribing');
     try {
-      const wav = await open.stop();
-      const transcript = await client.transcribeVoice(sid, wav);
-      if (!mounted.current) return;
-      onText(transcript.text);
-      enter('idle');
+      const wav = await recording.stop();
+      signal.throwIfAborted();
+      open.recording = undefined;
+      const transcript = await client.transcribeVoice(sid, wav, { signal });
+      signal.throwIfAborted();
+      callbacks.current.onText(transcript.text);
     } catch (cause) {
-      fail(cause);
+      fail(open, cause);
     }
+    if (!signal.aborted) retire(open);
   };
 
   const dictate = async () => {
-    if (phase === 'recording') {
-      await finish();
+    if (disabled) return;
+    if (take.current) {
+      await finish(take.current);
       return;
     }
-    if (phase !== 'idle') return;
-    // The microphone is asked for inside the press's own gesture window: iOS honours
-    // getUserMedia there and nowhere else.
+    const open: Take = { request: new AbortController(), opening: true, interrupted: false, finishing: false };
+    take.current = open;
     enter('starting');
-    let started: WavRecording;
     try {
-      started = await startWavRecording({
-        // The OS can take the microphone away mid-sentence. Send what was said.
-        onInterrupted: () => void finish(),
+      const recording = await startWavRecording({
+        onInterrupted: () => {
+          open.interrupted = true;
+          void finish(open);
+        },
       });
+      open.opening = false;
+      if (open.request.signal.aborted) {
+        await recording.cancel();
+        retire(open);
+        return;
+      }
+      open.recording = recording;
+      enter('recording');
+      if (open.interrupted) await finish(open);
     } catch (cause) {
-      fail(cause);
-      return;
+      fail(open, cause);
+      retire(open);
     }
-    if (!mounted.current) {
-      void started.cancel();
-      return;
-    }
-    recording.current = started;
-    enter('recording');
   };
 
-  const waiting = isWaiting(phase);
-  const active = phase === 'recording';
+  return <DictateControl disabled={disabled || isWaiting(phase)} active={phase === 'recording'} onClick={() => void dictate()} />;
+}
+
+export function DictateControl({ disabled, active, onClick }: { disabled?: boolean; active: boolean; onClick: () => void }) {
   const label = active ? 'Finish dictation' : 'Dictate';
   if (window.isSecureContext === false) return null;
   return (
@@ -111,12 +159,12 @@ export function DictateButton({ client, sid, onText, onError, onBusy, onWaiting,
       variant="ghost"
       size="icon"
       onMouseDown={keepKeyboard}
-      disabled={disabled || waiting}
+      disabled={disabled}
       aria-label={label}
       aria-pressed={active}
       className={active ? 'text-err-ink' : undefined}
       title={label}
-      onClick={() => void dictate()}
+      onClick={onClick}
     >
       <MicIcon className="size-(--vis-icon-action)" />
     </Button>

@@ -9,7 +9,10 @@ import { randomUuid } from '../lib/uuid';
 import { AttachmentFileActions } from './AttachmentFileActions';
 import { SpaceShortcuts, type Shortcuts } from './SpaceShortcuts';
 import { Button } from './ui/button';
-import { SharedTranscriptMessage } from './ChatContent';
+import { ComposerAttachmentPicker } from './ComposerAttachmentPicker';
+import { useSpaceUploads } from './use-space-uploads';
+import { SpaceDictation } from './SpaceDictation';
+import { SharedTranscriptMessage, TurnPhaseLine } from './ChatContent';
 import { ConversationTranscript } from './ConversationTranscript';
 import { useListTranscript } from './use-list-transcript';
 import { ConversationHeader, ConversationLayout, ConversationSidebarToggle } from './ConversationLayout';
@@ -32,6 +35,9 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
   retryAccess?: () => void;
   generation?: number;
 }) {
+  // Observed membership changes belong to the transcript, not the draft. Never retain old labels.
+  const roster = useRef<{ generation: number; space: string; audience: string; ids: Set<string> }>(undefined);
+  const [change, setChange] = useState<{ audience: string; joined: string[]; left: number; after: number }>();
   const [pageSet, setHistory] = useState<History>();
   // Even a fast renewal may batch the refusal and the new list into one render.
   // Keep the draft, never the history that predates that refusal.
@@ -150,6 +156,14 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
         if (members) {
           pages.current = count;
           target.current = undefined;
+          const ids = new Set(members.people.map(person => person.id));
+          const previous = roster.current;
+          if (previous?.generation !== generation || previous.space !== space.id) setChange(undefined);
+          else if (previous.audience !== members.audience) {
+            setChange({ audience: members.audience, joined: [...ids].filter(id => !previous.ids.has(id)),
+              left: [...previous.ids].filter(id => !ids.has(id)).length, after: messages.at(-1)?.id ?? 0 });
+          }
+          roster.current = { generation, space: space.id, ids, audience: members.audience };
           setHistory({ generation, messages, more, ...members });
         } else setHistory(undefined);
       }
@@ -229,7 +243,7 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
     read.current = null;
     setHistory(held => held && { ...held, messages: held.messages.map(message => {
       if (message.id !== id) return message;
-      return { ...message, file: undefined };
+      return { ...message, file: undefined, files: undefined };
     }) });
     setRevision(value => value + 1);
   }
@@ -260,25 +274,36 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
       title={<h3 ref={heading} tabIndex={-1} className="type-navigation-title min-w-0 flex-1 truncate" title={space.name}><bdi>{checking ? 'Chat' : space.name}</bdi></h3>}
       actions={<ConversationSidebarToggle isOpen={Boolean(tab && members)} disabled={!members} onToggle={toggle} />} />
   );
-  const transcript = <>
+  function transcript(review?: ReactNode) {
+    const event = change && members?.audience === change.audience ? change : undefined;
+    const joined = members?.people.filter(person => event?.joined.includes(person.id)).map(person => person.name) ?? [];
+    const phase = event && [joined.length && `${joined.join(', ')} joined`,
+      event.left && `${event.left} ${event.left === 1 ? 'person' : 'people'} left`].filter(Boolean).join(' · ');
+    const notice = event && <li className="my-(--layout-sm)"><TurnPhaseLine terminal phase={phase || 'Space membership changed'} /></li>;
+    return <>
     {unconfirmed && <div role="alert">
       Could not confirm withdrawal. The file may still be shared.
       <Button variant="ghost" onClick={() => setUnconfirmed(false)}>Dismiss</Button>
     </div>}
     {stale && history && <p role="status">Could not refresh chat.</p>}
     <ConversationTranscript kind="list" {...viewport} busy={loading}
-      empty={checking || !history?.messages.length}
+      empty={checking || (!history?.messages.length && !notice && !review)}
       before={checking ? <p role="status">Checking access…</p> : !history ?
         <p role={loading ? 'status' : 'alert'}>{loading ? 'Loading chat…' : 'Could not load this chat.'}</p> :
-        !history.messages.length ? <p>No messages in this chat.</p> : null}
+        !history.messages.length && !notice && !review ? <p>No messages in this chat.</p> : null}
       after={!checking && history?.more && <Button variant="outline" disabled={loading}
         onClick={() => requestHistory(true)}>Load more messages</Button>}>
-      {!checking && history?.messages.map(message =>
-        <MessageRow onRefusal={deny} stale={stale} key={message.id} space={space.id} message={message} onWithdraw={withdraw} />)}
+      {event?.after === 0 && notice}
+      {!checking && history?.messages.map(message => <Fragment key={message.id}>
+        <MessageRow onRefusal={deny} stale={stale} space={space.id} message={message} onWithdraw={withdraw} />
+        {event?.after === message.id && notice}
+      </Fragment>)}
+      {review && <li className="mt-(--layout-md) grid gap-(--layout-xs) text-vis-message type-transcript">{review}</li>}
     </ConversationTranscript>
   </>;
+  }
   const insert = useRef<((id: string) => boolean) | null>(null);
-  function layout(composer: ReactNode, canMention = false) {
+  function layout(composer: ReactNode, canMention = false, review?: ReactNode) {
     const panel = tab && !checking && history && (
       <SpaceShortcuts docked={docked} tab={tab} onTab={selectTab} onClose={() => {
         setSidebar(undefined);
@@ -302,7 +327,7 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
         }} />
     );
     return <ConversationLayout label={checking ? 'Chat' : `Chat in ${space.name}`}
-      header={header} covered={Boolean(panel && !stale && !docked)} panel={panel} transcript={transcript} composer={composer} />;
+      header={header} covered={Boolean(panel && !stale && !docked)} panel={panel} transcript={transcript(review)} composer={composer} />;
   }
   if (!space.publish) return layout(null);
   return <MessageComposer insert={insert} layout={layout} key={space.id} space={space.id} members={members}
@@ -361,7 +386,7 @@ function hasMention(text: string, name: string) {
 
 function MessageComposer({ insert, layout, space, members, sessions, sessionUnavailable, onMention, loading, refresh, onRefusal }: {
   insert: Ref<(id: string) => boolean>;
-  layout: (composer: ReactNode, canMention?: boolean) => ReactNode;
+  layout: (composer: ReactNode, canMention?: boolean, review?: ReactNode) => ReactNode;
   sessions?: SharedSession[];
   sessionUnavailable: boolean;
   onMention: () => void;
@@ -387,11 +412,15 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
   const active = useRef<AbortController | null>(null);
   const pickerId = useId();
   const audience = members?.audience;
+  const [dictating, setDictating] = useState(false);
+  const changed = Boolean(audience && reviewed && audience !== reviewed);
+  const locked = sending || Boolean(pending);
+  const uploads = useSpaceUploads(audience, locked || changed || refused || dictating, id => setReviewed(held => held ?? id));
+  const attachments = uploads.files.length ? uploads.files : undefined;
   const participants = members?.people ?? [];
   const others = participants.filter(person => !person.mine).map(person =>
     participants.some(other => other.id !== person.id && other.name === person.name)
       ? { ...person, name: `${person.name} · ${person.id}` } : person);
-  const changed = Boolean(audience && reviewed && audience !== reviewed);
   const mentions = [...new Set(selected.flatMap(person => 'id' in person ? [person.id] : []))];
   const targets = selected.filter((item): item is SessionChoice & { at: number } => 'session' in item);
   const target = targets[0];
@@ -505,7 +534,7 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
   const unselectedSession = /(?:^|[^\p{L}\p{M}\p{N}_@])@[^\s@/]+(?:[ \t]+[\p{L}\p{M}\p{N}_.'’-]+)*\//u.test(plainDraft) || participants.some(person =>
     plainDraft.toLowerCase().includes(`@${person.name.toLowerCase()}/`));
   const canSend = Boolean(!unselectedSession && !invalidSession && targets.length <= 1 && !invalidMention && mentions.length <= MENTION_LIMIT &&
-    audience && !loading && !changed && !refused && !sending && draft.trim() && count <= MESSAGE_LIMIT);
+    audience && !loading && !changed && !refused && !sending && !dictating && !uploads.busy && (draft.trim() || attachments) && count <= MESSAGE_LIMIT);
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -513,6 +542,7 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
     if (editor.current) editor.current.value = '';
     setDraft('');
     setSelected([]);
+    uploads.remove();
     undo.current.length = 0;
     redo.current.length = 0;
     setReviewed(undefined);
@@ -527,10 +557,10 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
     if (mentions.length > MENTION_LIMIT || mentions.some(id => !others.some(person => person.id === id))) return;
     const previous = refusedMention.current;
     const sameMention = target && previous && previous.space === space && previous.audience === audience &&
-      previous.session === target.session && previous.revision === target.revision && previous.text === draft &&
+      previous.session === target.session && previous.revision === target.revision && previous.text === draft && previous.attachments === attachments &&
       previous.mentions.length === mentions.length && previous.mentions.every((id, index) => id === mentions[index]);
     const body = pending ?? (sameMention ? previous : { space, text: draft, mentions, audience, request: randomUuid(),
-      ...(target ? { session: target.session, revision: target.revision } : {}) });
+      ...(attachments && { attachments }), ...(target ? { session: target.session, revision: target.revision } : {}) });
     refusedMention.current = undefined;
     const abort = new AbortController();
     active.current = abort;
@@ -556,7 +586,7 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
     setSending(false);
   }
 
-  if (!members && !draft && !pending) return layout(null);
+  if (!members && !draft && !pending && !attachments && !refused) return layout(null);
   const editorField = (
     <div className="relative min-w-0">
       {!!suggestions.length && <div id={pickerId} role="listbox" aria-label="Mention a person or session"
@@ -572,7 +602,13 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
         aria-activedescendant={suggestions.length ? `${pickerId}-${index}` : undefined}
         disabled={sending || Boolean(pending)}
         onEdit={(input, _, inputType, data) => editDraft(input.value, input.selectionStart, inputType, undefined, data)}
-        onPaste={({ currentTarget }) => {
+        onPaste={event => {
+          const { currentTarget, clipboardData } = event;
+          if (clipboardData.files?.length) {
+            event.preventDefault();
+            void uploads.picker.commands.addBrowserFiles(Array.from(clipboardData.files));
+            return;
+          }
           pasted.current = { start: currentTarget.selectionStart, end: currentTarget.selectionEnd };
         }}
         onCaret={input => setCaret(input.selectionStart === input.selectionEnd ? input.selectionStart : undefined)}
@@ -593,12 +629,38 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
   const label = sending ? 'Sending…' : pending ? 'Retry message' : 'Send message';
   const actions = (
     <ConversationComposerActions>
+      <ComposerAttachmentPicker {...uploads.picker} />
+      <SpaceDictation disabled={!members || locked || changed || refused || uploads.busy} onBusy={setDictating}
+        onText={words => {
+          if (!editor.current || !words.trim() || locked || !members || changed || refused) return;
+          const text = `${draft}${draft && !/\s$/u.test(draft) ? ' ' : ''}${words.trim()}`;
+          editDraft(text, text.length);
+          editor.current.complete(text, text.length);
+          setCaret(undefined);
+        }} />
       {pending && <Button type="button" variant="ghost" disabled={sending} onClick={clearDraft}>Discard retry</Button>}
       <div className="min-w-0 flex-1" />
       <ComposerSendButton type="submit" disabled={!canSend} label={label} title={label} />
     </ConversationComposerActions>
   );
-  return layout(<form className="min-w-0 shrink-0 wrap-anywhere" onSubmit={event => { event.preventDefault(); void send(); }}>
+  const review = (changed || refused || pending) && !sending && <>
+    <p role="alert">{pending ? `Message delivery is unknown. ${changed ? 'The audience changed, so this message cannot be retried.'
+      : invalidSession ? 'This session is no longer available for retry.' : 'Retrying uses the same request.'}`
+      : changed ? 'The audience changed. Review who can see your message.' : 'The message was refused. Review the audience before trying again.'}</p>
+    {!pending && members && <>
+      <p className="wrap-anywhere">{others.map(person => <bdi className="mr-(--layout-sm)" key={person.id}>{person.name}</bdi>)}You</p>
+      <Button type="button" className="justify-self-start" variant="outline" disabled={loading}
+        onClick={() => { setReviewed(members.audience); setRefused(false); }}>Use this audience</Button>
+    </>}
+  </>;
+  return layout(<form className="min-w-0 shrink-0 wrap-anywhere"
+    onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
+    onDropCapture={event => {
+      if (!event.dataTransfer.files.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void uploads.picker.commands.addBrowserFiles(Array.from(event.dataTransfer.files));
+    }} onSubmit={event => { event.preventDefault(); void send(); }}>
     <ConversationComposerFrame>
       <ConversationComposerBody editor={editorField} actions={actions}>
         {unselectedSession && !suggestions.length && <p className={audienceClass} role="status">Choose a session from the @ menu or remove the session address.</p>}
@@ -606,27 +668,19 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
         {invalidSession && sessions && !loading && <p role="alert">Choose the session again or remove the outdated mention.</p>}
         {target && sessionUnavailable && <p role="alert">Could not confirm session access.</p>}
         {mentions.length > MENTION_LIMIT && <p role="alert">Up to {MENTION_LIMIT} mentions per message.</p>}
-        <p className={`${audienceClass} max-h-[16dvh] overflow-y-auto overscroll-contain`}>{members ? <>
-          Visible to everyone in this Space{others.length ? ': ' : '.'}
-          {others.map((person, i) => <span key={person.id}>{i > 0 && ', '}<bdi>{person.name}</bdi></span>)}
-          {others.length > 0 && ' and you.'}
-        </> : 'Refresh the chat to confirm who can see this message.'}</p>
+        {uploads.files.length > 0 && <div className="flex max-h-[20dvh] flex-wrap gap-(--layout-xs) overflow-auto">
+          {uploads.files.map(file => <Button key={file.filename} type="button" variant="ghost" disabled={locked || uploads.busy}
+            aria-label={`Remove ${file.filename}`} onClick={() => uploads.remove(file)}>
+            <bdi className="truncate">{file.filename}</bdi> ×
+          </Button>)}
+        </div>}
+        {uploads.error && <p role="alert">{uploads.error}</p>}
         {count > MESSAGE_LIMIT && <p role="alert">Messages can be up to {MESSAGE_LIMIT.toLocaleString()} characters.</p>}
-        {pending && !sending ? <p role="alert">Message delivery is unknown. {changed
-          ? 'The audience changed, so this message cannot be retried.'
-          : invalidSession ? 'This session is no longer available for retry.' : 'Retrying uses the same request.'}</p> : (changed || refused) && <p role="alert">
-          {changed ? 'The audience changed. Review who can see your message.' : 'The message was refused. Review the audience before trying again.'}
-        </p>}
         {members && invalidMention && !changed && !refused && !pending &&
           <p role="alert">Remove outdated mentions before sending to this audience.</p>}
-        {(changed || refused) && !pending && members && <Button type="button" className="self-start" variant="outline"
-          disabled={loading || sending} onClick={() => {
-            setReviewed(members.audience);
-            setRefused(false);
-          }}>Use this audience</Button>}
       </ConversationComposerBody>
     </ConversationComposerFrame>
-  </form>, allowMention);
+  </form>, allowMention, review);
 }
 
 function MessageRow({ space, message, onWithdraw, stale, onRefusal }: {
@@ -660,13 +714,14 @@ function MessageRow({ space, message, onWithdraw, stale, onRefusal }: {
     {message.file && !stale && <ChatFile {...{ space, onWithdraw, onRefusal }} id={message.id} file={message.file} mine={message.mine} />}
     {!stale && files && <Fragment key={fileListKey}>
       {files.map((file, index) => <ChatFile key={file.name}
-        {...{ space, onWithdraw, onRefusal, file, index }} id={message.id} mine={false} />)}
+        {...{ space, onWithdraw, onRefusal, file, index }} id={message.id} mine={!message.session && message.mine && index === 0} group={files.length > 1} />)}
     </Fragment>}
     {!message.file && !message.files?.length && message.text === undefined && !message.session && <p>File withdrawn</p>}
   </SharedTranscriptMessage></li>;
 }
 
-function ChatFile({ space, id, index, file, mine, onWithdraw, onRefusal }: {
+function ChatFile({ space, id, index, file, mine, group, onWithdraw, onRefusal }: {
+  group?: boolean;
   onRefusal: () => void;
   space: string;
   id: number;
@@ -703,7 +758,7 @@ function ChatFile({ space, id, index, file, mine, onWithdraw, onRefusal }: {
     </AttachmentFileActions>
     <p>{file.size.toLocaleString()} bytes · <bdi>{file.media_type}</bdi></p>
     {mine && withdrawal && <div className="py-(--layout-sm)">
-      <p>Withdraw this file for everyone? Previously downloaded copies remain.</p>
+      <p>Withdraw {group ? 'all files in this message' : 'this file'} for everyone? Previously downloaded copies remain.</p>
       <Button disabled={withdrawal === 'pending'} onClick={() => void withdraw()}>
         {withdrawal === 'pending' ? 'Withdrawing…' : 'Withdraw for everyone'}
       </Button>

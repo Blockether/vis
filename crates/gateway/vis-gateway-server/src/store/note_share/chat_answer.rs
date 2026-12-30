@@ -79,7 +79,11 @@ pub(super) fn message(row: chat::Message) -> Message {
             media_type: file.media_type,
         })
         .collect();
-    let file = if session.is_none() { files.pop() } else { None };
+    let file = if session.is_none() && row.text.is_none() {
+        files.pop()
+    } else {
+        None
+    };
     Message {
         target: row.target,
         status: None,
@@ -100,6 +104,31 @@ pub(crate) struct Participant {
     pub id: String,
     pub name: String,
     pub mine: bool,
+}
+
+#[cfg(test)]
+#[test]
+fn ordinary_single_upload_uses_files_but_reviewed_file_uses_file() {
+    let row = chat::Message {
+        id: 1,
+        author: chat::Author::Human { mine: true },
+        sender: "Member".into(),
+        sent_at: 1,
+        files: vec![chat::Metadata {
+            name: "note.txt".into(),
+            media_type: "text/plain".into(),
+            size: 10,
+        }],
+        text: Some(String::new()),
+        mentions: vec![],
+        target: None,
+    };
+    let ordinary = message(row.clone());
+    assert!(ordinary.file.is_none());
+    assert_eq!(ordinary.files.unwrap().len(), 1);
+    let reviewed = message(chat::Message { text: None, ..row });
+    assert!(reviewed.file.is_some());
+    assert!(reviewed.files.is_none());
 }
 
 /// The file that a person confirms before it goes to a chat.

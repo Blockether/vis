@@ -594,6 +594,7 @@ pub(super) const SHAPES: &[Shape] = &[
         "SpaceShareAction",
     ),
     gateway("space_sharing", "/$defs/space_shared", "SpaceShared"),
+    gateway("space_sharing", "/$defs/space_upload", "SpaceUpload"),
     gateway("space_sharing", "/$defs/space_write", "SpaceWrite"),
     gateway("space_sharing", "/$defs/space_posted", "SpacePosted"),
     gateway("space_sharing", "/$defs/space_file", "SpaceFile"),

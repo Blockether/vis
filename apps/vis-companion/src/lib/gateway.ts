@@ -3070,6 +3070,40 @@ export class GatewayClient {
     return latest;
   }
 
+  /** Standalone dictation never borrows a session or sends audio without a current browser login. */
+  private async uploadStandaloneVoice(wav: Blob, signal?: AbortSignal, engine?: string | null): Promise<VoiceJob> {
+    const requireOwner = () => {
+      if (!this.isSignedIn || this.isMember || isMemberAt(this.base) || scopeAt(this.base) !== this.scope) {
+        throw new GatewayError(403, 'Dictation requires a gateway owner login.');
+      }
+    };
+    requireOwner();
+    const deadline = AbortSignal.timeout(voiceTimeoutMs(wav.size));
+    const request = linkSignals(signal ? [signal, deadline] : [deadline]);
+    try {
+      const login = await within(identityLogin(), request.signal);
+      request.signal.throwIfAborted();
+      requireOwner();
+      if (!login?.startsWith('Vis-Identity ')) throw new GatewayError(401, 'Sign in again to dictate.');
+      const path = withEngine('/v1/voice?preserve_audio=true', engine);
+      const response = await fetch(this.base + path, {
+        method: 'POST',
+        body: wav,
+        headers: this.headers({ 'Content-Type': 'audio/wav', Authorization: login }),
+        signal: request.signal,
+        cache: 'no-store',
+        redirect: 'error',
+      });
+      if (!response.ok) {
+        const body: unknown = await response.json().catch(() => undefined);
+        throw new GatewayError(response.status, errorText(body, response.status), body);
+      }
+      return await response.json() as VoiceJob;
+    } finally {
+      request.release();
+    }
+  }
+
   /**
    * Upload the recording and get the JOB back (HTTP 202), reporting the bytes as
    * they leave. This is the only part of a transcription the client can measure
@@ -3329,7 +3363,7 @@ export class GatewayClient {
    * holding the result, so a locked screen lost the words.
    */
   async transcribeVoice(
-    sid: string,
+    sid: string | null,
     wav: Blob,
     opts: {
       onProgress?: (progress: VoiceProgress) => void;
@@ -3347,13 +3381,9 @@ export class GatewayClient {
       }
     };
     report({ phase: 'uploading', progress: 0 });
-    const accepted = await this.uploadVoice(
-      sid,
-      wav,
-      (percent) => report({ phase: 'uploading', progress: percent }),
-      signal,
-      engine,
-    );
+    const accepted = sid === null
+      ? await this.uploadStandaloneVoice(wav, signal, engine)
+      : await this.uploadVoice(sid, wav, (percent) => report({ phase: 'uploading', progress: percent }), signal, engine);
     report({
       phase: accepted.phase ?? 'queued',
       progress: accepted.progress ?? 0,
@@ -3373,8 +3403,12 @@ export class GatewayClient {
               engine: tick.engine,
             }),
           signal,
-        );
+        ).catch((cause: unknown) => {
+          if (sid === null && signal?.aborted) void this.forgetVoiceJob(accepted.id);
+          throw cause;
+        });
     void this.forgetVoiceJob(job.id);
+    signal?.throwIfAborted();
     if (job.phase === 'failed' || job.error) {
       throw new GatewayError(0, job.error || 'transcription failed');
     }

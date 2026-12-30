@@ -346,7 +346,17 @@ impl SpaceTurnView {
     }
 }
 
-/// Bounds: a rule in `dependentRequired`.
+/// `gateway.json` `/$defs/space_upload`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpaceUpload {
+    pub filename: String,
+    pub media_type: String,
+    /// Bounds: `maxLength` 5592408.
+    pub base64: String,
+}
+
+/// Bounds: a rule in `dependentRequired`, a rule in `if`.
 /// `gateway.json` `/$defs/space_write`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -355,8 +365,12 @@ pub struct SpaceWrite {
     pub space: String,
     /// Bounds: `pattern` `^[0-9a-f]{64}$`.
     pub audience: String,
-    /// Bounds: `minLength` 1, `maxLength` 4096.
+    /// Bounds: `maxLength` 4096.
     pub text: String,
+    /// Uploads with at most 4 MiB (4194304 bytes) of decoded data combined.
+    /// Bounds: `maxItems` 4.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<SpaceUpload>>,
     /// Bounds: `maxItems` 32.
     pub mentions: Vec<String>,
     /// Bounds: `pattern` `^[0-9a-fA-F-]{36}$`.
@@ -385,6 +399,7 @@ impl SpaceWrite {
             space,
             audience,
             text,
+            attachments: None,
             mentions,
             request,
             session: None,

@@ -704,12 +704,14 @@ pub(crate) struct Question {
     pub text: String,
     pub kind: Kind,
     pub author: String,
+    pub files: Vec<File>,
 }
 
 /// Live consent travels with one ordinary turn. Neither the login nor any
 /// send capability is serialized in the queue or handed to the provider.
 pub(crate) struct Sender {
     public: bool,
+    upload_message: Option<i64>,
     desk: Weak<Mutex<Desk>>,
     gateway: Weak<Gateway>,
     caller: Arc<Caller>,
@@ -754,7 +756,14 @@ impl Sender {
                         }
                     }
                     desk.shared_current(&permit, me, &self.address, |db| {
-                        if proof.current() {
+                        if proof.current()
+                            && self.upload_message.is_none_or(|id| {
+                                room.author(me).is_ok_and(|author| {
+                                    db.chat_has_uploads(&room.space, &author, id)
+                                        .unwrap_or(false)
+                                })
+                            })
+                        {
                             work(db, room, &|| proof.current());
                         }
                     })
@@ -982,6 +991,7 @@ impl Question {
             address: self.address,
             key,
             public: message.is_some(),
+            upload_message: message.filter(|_| !self.files.is_empty()),
         });
         if matches!(self.kind, Kind::Receipt) {
             return Ok((grant, None));
@@ -1025,9 +1035,26 @@ impl Question {
             }
             return Ok((grant, None));
         }
+        let attachments: Vec<_> = self
+            .files
+            .into_iter()
+            .map(|file| vis_contract::turns::RequestFile {
+                filename: Some(file.name),
+                media_type: Some(file.media_type),
+                base64: Some(vis_contract::base64::base64_encode(&file.bytes)),
+                ..Default::default()
+            })
+            .collect();
+        let request = if self.text.trim().is_empty() && !attachments.is_empty() {
+            // The native queue requires a non-blank request. Keep the Space row unchanged.
+            "See the attached files.".into()
+        } else {
+            self.text
+        };
         let input = Submission {
             sharing: Some(origin),
-            request: self.text,
+            request,
+            attachments,
             idempotency_key: Some(hex(&key)),
             ..Submission::default()
         };
@@ -1307,6 +1334,7 @@ mod tests {
         let desk = Arc::new(Mutex::new(desk));
         let sender = Sender {
             public: right == Right::Send,
+            upload_message: None,
             desk: Arc::downgrade(&desk),
             gateway: Weak::new(),
             caller: Arc::new(caller),
@@ -1315,6 +1343,47 @@ mod tests {
             address,
         };
         (home, desk, space, sender)
+    }
+
+    #[test]
+    fn withdrawn_upload_closes_the_live_mention_handoff() {
+        use vis_store_sqlite::spaces::chat::TextPost;
+
+        let (home, desk, space, mut sender) = sender_fixture(Right::Send);
+        let author = [2; 32];
+        let post = TextPost {
+            key: [3; 32],
+            author,
+            sender: "Member".into(),
+            audience: vec![[1; 32], author],
+            sent_at: 1,
+            text: String::new(),
+            mentions: vec![],
+            files: vec![File {
+                name: "file.txt".into(),
+                media_type: "text/plain".into(),
+                bytes: b"content".to_vec(),
+            }],
+            target: Some(sender.address.token.clone()),
+            revision: Some("revision".into()),
+        };
+        let id = desk
+            .lock()
+            .unwrap()
+            .spaces
+            .chat_write(&space, &post)
+            .unwrap();
+        sender.upload_message = Some(id);
+        assert_eq!(sender.deliver(|| ()), Some(()));
+        desk.lock()
+            .unwrap()
+            .spaces
+            .chat_withdraw(&space, &author, id)
+            .unwrap();
+        assert_eq!(sender.deliver(|| ()), None);
+        drop(sender);
+        drop(desk);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[tokio::test]

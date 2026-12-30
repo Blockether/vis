@@ -126,7 +126,8 @@ function names(value: unknown): string[] {
 }
 
 function file(value: ReturnType<typeof record>): SharedFile {
-  return { name: text(value.name), size: integer(value.size), media_type: text(value.media_type) };
+  const name = typeof value.name === 'string' && value.name && !value.name.trim() ? 'Attachment' : text(value.name);
+  return { name, size: integer(value.size), media_type: text(value.media_type) };
 }
 
 export async function listSharedSpaces(signal: AbortSignal, onRefusal?: () => void): Promise<SharedSpace[]> {
@@ -248,9 +249,9 @@ export async function changeSessionSharing(body: SessionShare, signal: AbortSign
 }
 
 export async function writeSpaceMessage(body: SpaceWrite, signal: AbortSignal, onRefusal?: () => void): Promise<number> {
-  const { space, audience, text: message, mentions, request, session, revision } = body;
+  const { space, audience, text: message, mentions, request, session, revision, attachments } = body;
   if (session === undefined && revision === undefined) return integer((await call('write', body, signal, onRefusal)).id);
-  const shared: SpaceWrite = { space, audience, text: message, mentions, request, session: text(session), revision: text(revision) };
+  const shared: SpaceWrite = { space, audience, text: message, mentions, request, ...(attachments && { attachments }), session: text(session), revision: text(revision) };
   const reply = await call('write', shared, signal, onRefusal, 'once');
   only(reply, ['id']);
   const posted: SpacePosted = { id: integer(reply.id) };
@@ -334,7 +335,7 @@ export async function spaceHistory(space: string, after: number | undefined, sig
     if (!Number.isFinite(new Date(sentAt).getTime())) throw new Error('Invalid message timestamp');
     return { id: next, sender: text(sender), mine, sent_at: sentAt,
       ...(attachment === undefined ? {} : { file: file(record(attachment)) }),
-      ...(body === undefined ? {} : { text: text(body) }),
+      ...(body === undefined || (typeof body === 'string' && !body.trim()) ? {} : { text: text(body) }),
       ...(mentions === undefined ? {} : { mentions: names(mentions) }),
       ...(session === undefined ? {} : { session: text(session) }),
       ...(target === undefined ? {} : { target: text(target) }),

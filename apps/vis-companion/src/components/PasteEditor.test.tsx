@@ -79,7 +79,7 @@ it.each(['paste', 'comment'])('dictates into the selected range of the %s', asyn
   fireEvent.click(stop);
   await waitFor(() => expect(field).toHaveValue('one three'));
   expect(field.selectionStart).toBe(9);
-  expect(transcribeVoice).toHaveBeenCalledWith('s', expect.any(Blob));
+  expect(transcribeVoice).toHaveBeenCalledWith('s', expect.any(Blob), { signal: expect.any(AbortSignal) });
   expect(submit).toBeEnabled();
   fireEvent.click(submit);
   expect(save).toHaveBeenCalledWith('one three');

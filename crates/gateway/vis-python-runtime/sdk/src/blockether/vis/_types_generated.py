@@ -7587,10 +7587,17 @@ class SpaceShared(TypedDict):
     ok: Literal[True]
 
 
+class SpaceUpload(TypedDict):
+    filename: str
+    media_type: str
+    base64: str
+
+
 class SpaceWrite(TypedDict):
     space: str
     audience: str
     text: str
+    attachments: NotRequired[list[SpaceUpload]]
     mentions: list[str]
     request: str
     session: NotRequired[str]

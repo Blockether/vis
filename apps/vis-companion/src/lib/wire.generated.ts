@@ -3249,10 +3249,18 @@ export interface SpaceTurnView {
   answer?: string;
 }
 
+export interface SpaceUpload {
+  filename: string;
+  media_type: string;
+  base64: string;
+}
+
 export interface SpaceWrite {
   space: string;
   audience: string;
   text: string;
+  /** Uploads with at most 4 MiB (4194304 bytes) of decoded data combined. */
+  attachments?: SpaceUpload[];
   mentions: string[];
   request: string;
   /** An opaque session reference scoped to the Space, never the private session ID. */

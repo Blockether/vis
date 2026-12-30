@@ -86,7 +86,7 @@ describe('queue edit tools', () => {
     fireEvent.click(finish);
 
     await waitFor(() => expect(onText).toHaveBeenCalledWith('Spoken words'));
-    expect(transcribeVoice).toHaveBeenCalledWith('session-1', expect.any(Blob));
+    expect(transcribeVoice).toHaveBeenCalledWith('session-1', expect.any(Blob), { signal: expect.any(AbortSignal) });
     expect(onBusy.mock.calls).toEqual([[true], [false]]);
     expect(onError).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Dictate' })).toBeInTheDocument();

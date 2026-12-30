@@ -25,6 +25,8 @@ const SIGNER: Option<&[u8]> = Some(include_bytes!(env!("VIS_IDENTITY_SIGNER_FILE
 const SIGNER: Option<&[u8]> = None;
 /// Two genesis records of at most 64 KiB and their JSON escapes.
 const LIMIT: usize = 384 * 1024;
+/// Four MiB of upload bytes in base64, plus the chat envelope.
+const CHAT_WRITE_LIMIT: usize = 6 * 1024 * 1024;
 
 // A process runs one gateway. No holder waits while it has the lock.
 static PORTAL: Lock<Option<Box<dyn Portal>>> = Lock::new(None);
@@ -608,11 +610,33 @@ where
     if given.is_some() && login().is_none() {
         return denied();
     }
-    let Ok(body) = Limited::new(body, LIMIT).collect().await else {
+    let operation = parts.uri.path().strip_prefix(PREFIX).unwrap_or_default();
+    let limit = if operation == "chat/write" {
+        let Some(bearer) = login() else {
+            return denied();
+        };
+        let started = std::time::Instant::now();
+        // Do not poll the larger body before authenticating the ticket. The chat action
+        // checks it again after reading the body, under its normal admission fences.
+        let verify = || PORTAL.lock().as_ref()?.enter(&bearer).ok();
+        match retry_login(|| std::future::ready(verify())).await {
+            Ok(_) => CHAT_WRITE_LIMIT,
+            Err(RegistryAccess::Refused) => return denied(),
+            Err(RegistryAccess::Busy) => {
+                return timed_response(
+                    hyper::StatusCode::SERVICE_UNAVAILABLE,
+                    Body::Empty,
+                    started,
+                );
+            }
+        }
+    } else {
+        LIMIT
+    };
+    let Ok(body) = Limited::new(body, limit).collect().await else {
         return denied();
     };
     let body = body.to_bytes();
-    let operation = parts.uri.path().strip_prefix(PREFIX).unwrap_or_default();
     let started = std::time::Instant::now();
     // These only read, so they may start again. A change runs at most once.
     let reads = matches!(
@@ -699,6 +723,14 @@ where
     let Some((status, body)) = answer else {
         return denied();
     };
+    timed_response(status, body, started)
+}
+
+fn timed_response(
+    status: hyper::StatusCode,
+    body: Body,
+    started: std::time::Instant,
+) -> HttpResponse<WireBody> {
     let work_ms = started.elapsed().as_millis();
     HttpResponse::builder()
         .status(status)
@@ -920,6 +952,43 @@ mod tests {
             let row = "00000000-0000-4000-8000-000000000066";
             Ok(Box::pin(std::future::ready(Ok(row.into()))))
         }
+    }
+
+    #[tokio::test]
+    async fn chat_upload_body_is_only_read_with_a_live_login() {
+        struct Unread;
+        impl hyper::body::Body for Unread {
+            type Data = hyper::body::Bytes;
+            type Error = std::convert::Infallible;
+
+            fn poll_frame(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut Context<'_>,
+            ) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+                panic!("a refused ticket must not poll the upload body");
+            }
+        }
+        let _turn = alone().await;
+        install(Box::new(Slow(Arc::default())));
+        ENTRANT.set(None);
+        let login = format!("Vis-Identity {}.{}", "01".repeat(32), "02".repeat(64));
+        let request = |path| {
+            HttpRequest::post(path)
+                .header(Header::Host.name(), "gateway")
+                .header(Header::ContentType.name(), "application/json")
+                .header(Header::Authorization.name(), &login)
+        };
+        let rejected = answer(request("/v1/identity/chat/write").body(Unread).unwrap()).await;
+        assert_eq!(rejected.status(), hyper::StatusCode::FORBIDDEN);
+
+        ENTRANT.set(Some(Entrant::Owner));
+        let body = || http_body_util::Full::new(hyper::body::Bytes::from(vec![b' '; LIMIT + 1]));
+        let accepted = answer(request("/v1/identity/chat/write").body(body()).unwrap()).await;
+        let unchanged = answer(request("/v1/identity/chat/history").body(body()).unwrap()).await;
+        ENTRANT.set(None);
+        close();
+        assert_eq!(accepted.status(), hyper::StatusCode::OK);
+        assert_eq!(unchanged.status(), hyper::StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

@@ -71,6 +71,7 @@ fn a_restored_council_anchor_does_not_revive_a_direct_grant() {
             space: space.clone(),
             audience: String::new(),
             text: "Check the input".into(),
+            attachments: None,
             mentions: vec![],
             request: "77777777-2222-4333-8444-555555555555".into(),
             session: Some("shared-session".into()),

@@ -20542,6 +20542,28 @@
       ],
       "description": "The visible question and answer only, without private session data or runtime details."
     },
+    "space_upload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "filename": {
+          "type": "string"
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "base64": {
+          "type": "string",
+          "contentEncoding": "base64",
+          "maxLength": 5592408
+        }
+      },
+      "required": [
+        "filename",
+        "media_type",
+        "base64"
+      ]
+    },
     "space_write": {
       "type": "object",
       "additionalProperties": false,
@@ -20556,8 +20578,15 @@
         },
         "text": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 4096
+        },
+        "attachments": {
+          "description": "Uploads with at most 4 MiB (4194304 bytes) of decoded data combined.",
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/space_upload"
+          }
         },
         "mentions": {
           "type": "array",
@@ -20596,6 +20625,21 @@
         "revision": [
           "session"
         ]
+      },
+      "if": {
+        "required": ["attachments"],
+        "properties": {
+          "attachments": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "text": {
+            "minLength": 1
+          }
+        }
       }
     },
     "space_posted": {

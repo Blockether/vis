@@ -1,5 +1,5 @@
 use super::{behavior_tests::*, *};
-use vis_gateway_core::turns::{CopyFile, Handoff, Sharing};
+use vis_gateway_core::turns::{CopyFile, Handoff, Query, Sharing};
 
 async fn enqueue_share(h: &Harness, sid: &str, request: &str, consent: Arc<Consent>) -> String {
     enqueue_shared(h, sid, request, Sharing::direct("space".into(), consent)).await
@@ -348,6 +348,76 @@ impl Handoff for Publication {
         });
         Box::pin(std::future::ready(()))
     }
+}
+
+#[tokio::test]
+async fn mention_uploads_reach_the_guarded_provider_as_user_parts() {
+    let home = Home::new();
+    let script = Arc::<Script>::default();
+    script.reply("Shared reply");
+    let h = start_shared(&home, script.clone()).await;
+    let sid = h.session(Some("Original title")).await;
+    let session = h.store.session_get(sid.clone()).await.unwrap().unwrap();
+    let file = |name: &str, media: &str, bytes: &[u8]| RequestFile {
+        filename: Some(name.into()),
+        media_type: Some(media.into()),
+        base64: Some(vis_contract::base64::base64_encode(bytes)),
+        ..Default::default()
+    };
+    let png = crate::image_fit::tests::png(10, 10);
+    let pdf = b"%PDF-1.4";
+    h.turns
+        .execute(Call {
+            op: Operation::Submit(Box::new(Submission {
+                request: "See the attached files.".into(),
+                sharing: Some(Sharing::new(
+                    "space".into(),
+                    1,
+                    Arc::new(Publication {
+                        live: Lock::new(true),
+                        ..Default::default()
+                    }),
+                )),
+                attachments: vec![
+                    file("note.txt", "text/plain", b"public note"),
+                    file("sample.pdf", "application/pdf", pdf),
+                    file("sample.png", "image/png", &png),
+                ],
+                ..Default::default()
+            })),
+            session,
+            turn_id: String::new(),
+            query: Query {
+                author_person_id: Some("participant".into()),
+                ..Query::default()
+            },
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        h.until(async || !script.calls.lock().is_empty()),
+    )
+    .await
+    .unwrap();
+    {
+        let calls = script.calls.lock();
+        let request = &calls[0].request;
+        let user = request.messages.last().unwrap();
+        assert_eq!(user.role, Role::User);
+        assert!(user.parts.iter().any(|part| matches!(&part.content,
+            canonical::Content::Text { text } if text == "Space attachment: note.txt\n\npublic note"
+        )));
+        assert!(user.parts.iter().any(|part| matches!(&part.content,
+            canonical::Content::Document { name, media_type, data }
+                if name == "sample.pdf" && media_type == "application/pdf"
+                    && data.as_ref() == vis_contract::base64::base64_encode(pdf)
+        )));
+        assert!(user.parts.iter().any(|part| matches!(&part.content,
+            canonical::Content::Image { url, .. } if url.starts_with("data:image/png;base64,")
+        )));
+    }
+    h.stop().await;
 }
 
 #[tokio::test]

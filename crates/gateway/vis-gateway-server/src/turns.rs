@@ -929,7 +929,10 @@ impl NativeTurns {
             execution.request.cache_key = Some(format!("vis-shared-{}", turn.turn_id));
             execution.runtime_prompt = None;
             execution.extension_command = None;
-            turn.input.attachments.clear();
+            // Only a live public mention can supply Space upload bytes.
+            if share.message.is_none() || replay.is_some() {
+                turn.input.attachments.clear();
+            }
             execution.request.tool_choice = canonical::ToolChoice::None;
             if let Some(gw) = self.gateway() {
                 let provider = guard::shared(
@@ -1112,7 +1115,7 @@ impl NativeTurns {
                     .push(crate::store::turns::authors::initial(&authors.initial, &turn.input.request));
             }
             let attachment_descriptors: Vec<TurnFile> = if let Some(user) = base.messages.last_mut() {
-                attach_files(user, &mut turn.input.attachments, &*execution.accepts_audio);
+                attach_turn_files(user, &mut turn.input.attachments, &*execution.accepts_audio, source.is_some());
                 turn_files(&turn.input.attachments)
             } else {
                 Vec::new()
@@ -1700,6 +1703,74 @@ fn attach_files(
         rows.iter().partition(|row| row.native_input == Some(true));
     for row in sounds.into_iter().chain(pictures) {
         attach_input(user, row);
+    }
+}
+
+fn attach_turn_files(
+    user: &mut Message,
+    rows: &mut [RequestFile],
+    accepts: &(dyn Fn(&str) -> bool + Sync),
+    shared: bool,
+) {
+    if shared {
+        for row in rows {
+            attach_space_upload(user, row);
+        }
+    } else {
+        attach_files(user, rows, accepts);
+    }
+}
+
+async fn mask_space_uploads(
+    gateway: &Gateway,
+    sid: &str,
+    files: &mut [RequestFile],
+) -> Result<(), ApiError> {
+    for file in files {
+        if let Some(name) = &mut file.filename {
+            *name = gateway.secrets_mask_shared(sid, name).await?;
+        }
+        if file.media_type.as_deref() == Some("text/plain")
+            && let Some(data) = &mut file.base64
+        {
+            let text = vis_contract::base64::base64_decode(data)
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .ok_or_else(queue_unavailable)?;
+            let masked = gateway.secrets_mask_shared(sid, &text).await?;
+            *data = vis_contract::base64::base64_encode(masked.as_bytes());
+        }
+    }
+    Ok(())
+}
+
+fn attach_space_upload(user: &mut Message, row: &RequestFile) {
+    let (Some(media), Some(data)) = (row.media_type.as_deref(), row.base64.as_deref()) else {
+        return;
+    };
+    let name = row.filename.as_deref().unwrap_or("attachment");
+    match media {
+        "text/plain" => {
+            if let Some(text) = vis_contract::base64::base64_decode(data)
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+            {
+                user.parts.push(
+                    canonical::Content::Text {
+                        text: format!("Space attachment: {name}\n\n{text}"),
+                    }
+                    .into(),
+                );
+            }
+        }
+        "application/pdf" => user.parts.push(
+            canonical::Content::Document {
+                name: name.into(),
+                media_type: media.into(),
+                data: data.into(),
+            }
+            .into(),
+        ),
+        "image/png" | "image/jpeg" => attach_input(user, row),
+        _ => {}
     }
 }
 
@@ -2564,6 +2635,7 @@ impl NativeTurns {
                 input.author_person_id = query.author_person_id;
                 if let Some(shared) = &input.sharing {
                     if !shared.current()
+                        || (shared.message.is_none() && !input.attachments.is_empty())
                         || input.author_person_id.is_none()
                         || self.0.store.agent_get(sid.clone()).await?.is_some()
                     {
@@ -2576,6 +2648,7 @@ impl NativeTurns {
                 if input.sharing.is_some() {
                     let gateway = self.gateway().ok_or_else(queue_unavailable)?;
                     input.request = gateway.secrets_mask_shared(&sid, &input.request).await?;
+                    mask_space_uploads(&gateway, &sid, &mut input.attachments).await?;
                 } else if let Some(gateway) = self.gateway() {
                     input.request = gateway
                         .secrets_mask(&sid, &input.request, Origin::Request)

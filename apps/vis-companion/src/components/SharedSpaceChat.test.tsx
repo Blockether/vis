@@ -1856,6 +1856,66 @@ it('suggests the whole room except me and sends only mentions left in the text',
     .toMatchObject({ text: 'Hey **@Alice**!', mentions: ['alice'] }));
 });
 
+const upload = { filename: 'plan.txt', media_type: 'text/plain', base64: 'SGVsbG8=' };
+function attachPlan() {
+  const file = new File(['Hello'], upload.filename, { type: upload.media_type });
+  fireEvent.change(screen.getByLabelText('Choose attachment files'), { target: { files: [file] } });
+  return screen.findByRole('button', { name: 'Remove plan.txt' });
+}
+
+it('sends only selected bytes to the chosen session and retries the exact same upload', async () => {
+  let writes = 0;
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') return { sessions: [planner] };
+    if (params.action === 'write') return ++writes === 1 ? reply(502, {}) : { id: 1 };
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  const input = await screen.findByRole('textbox', { name: 'Message' });
+  expect(screen.queryByText(/Visible to everyone in this Space/)).toBeNull();
+  expect(screen.queryByRole('button', { name: /live voice/i })).toBeNull();
+  await attachPlan();
+  fireEvent.change(input, { target: { value: '@Pl' } });
+  fireEvent.click(await screen.findByRole('option', { name: 'Alice/Planner · Session' }));
+  click('Send message');
+  await screen.findByRole('button', { name: 'Retry message' });
+  expect(button('Remove plan.txt')).toBeDisabled();
+  click('Retry message');
+  await vi.waitFor(() => expect(screen.queryByText(upload.filename)).toBeNull());
+  const calls = server.to('identityChat').filter(call => call.params.action === 'write');
+  expect(calls).toHaveLength(2);
+  expect(calls[0].body).toMatchObject({ session: planner.session, revision: planner.revision, attachments: [upload] });
+  expect(calls[1].body).toEqual(calls[0].body);
+});
+
+it('pastes files without invoking a session and allows removal before sending', async () => {
+  const server = gateway(({ params }) => params.action === 'write' ? { id: 1 } : chatPage([]));
+  render(<SpaceConversation space={scope} />);
+  const input = await screen.findByRole('textbox', { name: 'Message' });
+  fireEvent.click(await attachPlan());
+  expect(button('Send message')).toBeDisabled();
+  fireEvent.paste(input, { clipboardData: { files: [new File(['Hello'], upload.filename, { type: upload.media_type })] } });
+  await screen.findByRole('button', { name: 'Remove plan.txt' });
+  click('Send message');
+  await vi.waitFor(() => expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)
+    .toEqual({ text: '', audience: 'reviewed', space: scope.id, mentions: [], request: expect.any(String), attachments: [upload] }));
+});
+
+it('keeps other messages visible when a saved file has an invisible name', async () => {
+  gateway(() => chatPage([{ ...older, text: 'Earlier message' }, { ...sender, files: [{ ...file, name: '\ufeff' }] }]));
+  render(<SpaceConversation space={scope} />);
+  expect(await screen.findByText('Earlier message')).toBeVisible();
+  expect(screen.getByText('Attachment')).toBeVisible();
+});
+
+it('keeps attachment history readable when a file caption contains only whitespace', async () => {
+  gateway(() => chatPage([{ ...sender, text: '  \n', files: [file] }]));
+  render(<SpaceConversation space={scope} />);
+  expect(await screen.findByText(file.name)).toBeVisible();
+  expect(button('Withdraw…')).toBeEnabled();
+});
+
 it('writes plain text with selected participants and reuses the request on an unknown outcome', async () => {
   let writes = 0;
   const server = gateway(({ params }) => {
@@ -1903,7 +1963,9 @@ it('blocks a draft on audience change until the new audience is reviewed, then a
   fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
   changed = true;
   fireEvent(window, new Event('online'));
-  expect(await screen.findByRole('alert')).toHaveTextContent('The audience changed');
+  const transcript = within(screen.getByRole('region', { name: 'Transcript' }));
+  expect(await transcript.findByRole('alert')).toHaveTextContent('The audience changed');
+  expect(transcript.getByRole('status')).toHaveTextContent('Eve joined · 1 person left');
   expect(button('Send message')).toBeDisabled();
   expect(server.to('identityChat').some(call => call.params.action === 'write')).toBe(false);
   click('Use this audience');
