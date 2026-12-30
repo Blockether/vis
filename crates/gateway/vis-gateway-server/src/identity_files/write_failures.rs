@@ -29,8 +29,22 @@ pub(super) fn fail_next(point: Point) {
     FAIL.set(Some((point, 0)));
 }
 
+thread_local! {
+    static PUBLICATION: std::cell::Cell<Option<Point>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn fail_after_sync() {
+    FAIL.set(Some((Point::Sync, 1)));
+}
+
 pub(super) fn fail_publication(point: Point) {
-    FAIL.set(Some((point, ORDER.len() - 1)));
+    PUBLICATION.set(Some(point));
+}
+
+pub(super) fn publication() {
+    if let Some(point) = PUBLICATION.take() {
+        fail_next(point);
+    }
 }
 
 pub(super) fn check(point: Point) -> Result<(), StoreError> {

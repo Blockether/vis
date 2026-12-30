@@ -60,6 +60,14 @@ fn terminal_child() {
         super::super::super::tests::redirected_activation();
         return;
     }
+    if case == "terminal-devices" {
+        super::super::local::device::terminal_devices();
+        return;
+    }
+    if case == "local-recovery" {
+        super::super::super::tests::terminal_recovery();
+        return;
+    }
     if case == "local-activation" {
         super::super::super::tests::terminal_activation();
         return;
@@ -229,14 +237,11 @@ impl Pty {
         }
     }
 
-    fn expect_prompt(&mut self, expected: &[u8]) {
+    fn output(&mut self, length: usize) -> Zeroizing<Vec<u8>> {
         let deadline = Instant::now() + TIMEOUT;
-        let mut buffer = Vec::new();
-        loop {
-            assert!(
-                Instant::now() < deadline,
-                "terminal prompt timed out: {buffer:?}"
-            );
+        let mut buffer = Zeroizing::new(Vec::with_capacity(length));
+        while buffer.len() < length {
+            assert!(Instant::now() < deadline, "terminal prompt timed out");
             let mut byte = [0];
             match self.master.read(&mut byte) {
                 Ok(1) => (),
@@ -250,11 +255,15 @@ impl Pty {
             if !matches!(byte[0], b'\r' | b'\n') {
                 buffer.push(byte[0]);
             }
-            assert!(expected.starts_with(&buffer), "unexpected terminal output");
-            if buffer == expected {
-                break;
-            }
         }
+        buffer
+    }
+
+    fn expect_prompt(&mut self, expected: &[u8]) {
+        assert!(
+            self.output(expected.len()).as_slice() == expected,
+            "unexpected terminal output"
+        );
         let current = attributes(self.slave.as_fd()).unwrap();
         assert_eq!(
             current.c_lflag & (libc::ECHO | libc::ICANON | libc::ISIG),
@@ -379,6 +388,53 @@ fn local_activation_prompts_once_on_interactive_gateway_start() {
         pty.expect_prompt(prompt);
         pty.write(b"example local fixture\r");
     }
+    pty.finish();
+}
+
+#[test]
+fn local_device_changes_require_terminal_confirmation() {
+    let mut pty = Pty::start("terminal-devices");
+    for action in [b"Enroll owner device.".as_slice(), b"Revoke owner device."] {
+        assert!(pty.output(action.len()).as_slice() == action);
+        let mut text = Vec::new();
+        while !text.ends_with(b"Digest: ") {
+            assert!(text.len() < 600);
+            text.push(pty.output(1)[0]);
+        }
+        for field in [b"Gateway: ".as_slice(), b"Owner: ", b"Client: "] {
+            assert!(text.windows(field.len()).any(|part| part == field));
+        }
+        let digest = pty.output(64);
+        assert!(digest.iter().all(u8::is_ascii_hexdigit));
+        pty.expect_prompt(b"Enter the digest to confirm: ");
+        pty.write(&digest);
+        pty.write(b"\r");
+    }
+    pty.finish();
+}
+
+#[test]
+fn local_recovery_displays_once_then_replaces_only_the_passphrase() {
+    let mut pty = Pty::start("local-recovery");
+    for prompt in [CHOOSE, CONFIRM] {
+        pty.expect_prompt(prompt);
+        pty.write(b"previous fixture\r");
+    }
+    let notice = b"Save this Recovery Key offline. It will not be shown again.";
+    assert!(pty.output(notice.len()).as_slice() == notice);
+    let key = pty.output(64);
+    assert!(key.iter().all(u8::is_ascii_hexdigit));
+    pty.expect_prompt(b"Vis Recovery Key: ");
+    pty.write(&key);
+    pty.write(b"\r");
+    for prompt in [CHOOSE, CONFIRM] {
+        pty.expect_prompt(prompt);
+        pty.write(b"replacement fixture\r");
+    }
+    pty.expect_prompt(UNLOCK);
+    pty.write(b"previous fixture\r");
+    pty.expect_prompt(UNLOCK);
+    pty.write(b"replacement fixture\r");
     pty.finish();
 }
 

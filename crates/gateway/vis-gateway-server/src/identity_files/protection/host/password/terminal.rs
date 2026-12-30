@@ -23,10 +23,43 @@ static INTERRUPTED: AtomicU32 = AtomicU32::new(CLOSED);
 pub(crate) enum Input {
     Setup,
     Unlock,
+    Recovery,
+}
+
+impl crate::identity_files::bootstrap::DeviceReview {
+    /// Terminal callback for LocalDevices::finish and LocalDevices::revoke.
+    pub(in crate::identity_files) fn confirm(&self) -> Result<String, StoreError> {
+        use crate::client_proof::portal::hex;
+        use crate::identity_files::bootstrap::DeviceAction;
+        let action = match self.action {
+            DeviceAction::Enroll => "Enroll owner device. Compare the digest on the new device.",
+            DeviceAction::Revoke => "Revoke owner device. Check the client ID before confirming.",
+        };
+        let message = format!(
+            "{action}\r\nGateway: {}\r\nOwner: {}\r\nClient: {}\r\nSurface: {:?} / {:?}\r\nDigest: {}\r\nEnter the digest to confirm: ",
+            hex(self.target.gateway.as_bytes()),
+            hex(self.target.human.as_bytes()),
+            hex(self.target.client.as_bytes()),
+            self.target.surface,
+            self.target.client_purpose,
+            self.confirmation
+        );
+        let response = hidden_input(message.as_bytes(), false)?;
+        String::from_utf8(response.to_vec()).map_err(|_| Conflict)
+    }
 }
 
 /// Setup asks for confirmation. Unlock reads one hidden line from the foreground terminal.
 pub(crate) fn input(mode: Input) -> Result<Zeroizing<Vec<u8>>, StoreError> {
+    let message: &[u8] = match mode {
+        Input::Setup => b"Choose Vis passphrase: ",
+        Input::Unlock => b"Unlock Vis identity: ",
+        Input::Recovery => b"Vis Recovery Key: ",
+    };
+    hidden_input(message, matches!(mode, Input::Setup))
+}
+
+fn hidden_input(message: &[u8], confirm: bool) -> Result<Zeroizing<Vec<u8>>, StoreError> {
     let _reader = READER.try_lock().map_err(|_| Conflict)?;
     let source = File::from(
         std::io::stdin()
@@ -43,10 +76,25 @@ pub(crate) fn input(mode: Input) -> Result<Zeroizing<Vec<u8>>, StoreError> {
     let _mask = JobControl::block()?;
     let signals = Signals::install()?;
     let mut hidden = Hidden::enter(source.as_fd())?;
-    let result = read_passphrase(mode, &source, &mut terminal, &hidden.original);
+    let result = read_passphrase(message, confirm, &source, &mut terminal, &hidden.original);
     hidden.restore()?;
     signals.finish()?;
     result
+}
+
+pub(super) fn display_recovery(key: &[u8]) -> Result<(), StoreError> {
+    let _reader = READER.try_lock().map_err(|_| Conflict)?;
+    let _mask = JobControl::block()?;
+    let mut tty = OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
+        .open("/dev/tty")
+        .map_err(|_| Conflict)?;
+    foreground(tty.as_fd())?;
+    tty.write_all(b"Save this Recovery Key offline. It will not be shown again.\r\n")
+        .and_then(|()| tty.write_all(key))
+        .and_then(|()| tty.write_all(b"\r\n"))
+        .map_err(|_| Conflict)
 }
 
 pub(super) fn available() -> bool {
@@ -282,7 +330,8 @@ impl Keys<'_> {
 }
 
 fn read_passphrase(
-    mode: Input,
+    message: &[u8],
+    confirm: bool,
     source: &File,
     terminal: &mut File,
     original: &libc::termios,
@@ -293,16 +342,8 @@ fn read_passphrase(
         settings: original,
         disabled: u8::try_from(disabled).map_err(|_| Conflict)?,
     };
-    let first = prompt(
-        source,
-        terminal,
-        &keys,
-        match mode {
-            Input::Setup => b"Choose Vis passphrase: ",
-            Input::Unlock => b"Unlock Vis identity: ",
-        },
-    )?;
-    if let Input::Setup = mode {
+    let first = prompt(source, terminal, &keys, message)?;
+    if confirm {
         let confirmation = prompt(source, terminal, &keys, b"Confirm Vis passphrase: ")?;
         if *first != *confirmation {
             return Err(Conflict);

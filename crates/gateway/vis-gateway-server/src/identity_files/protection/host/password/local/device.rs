@@ -1,0 +1,315 @@
+//! Isolated Fresh-store checks for host-only device recovery.
+#![cfg(test)]
+
+use super::{Conflict, GROUP, LocalPassphrase, StoreError, terminal::Input};
+use crate::{
+    client_proof::tests::pair,
+    identity_files::bootstrap::{Activation, DeviceAction, LocalDevices},
+};
+use std::{
+    fs::{self, DirBuilder, File},
+    io::Write,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+use vis_codec::etag::sha256_hex;
+use vis_crypto::{
+    IdentityId,
+    genesis::{Kind, body},
+    jws::{Context, Purpose},
+};
+use zeroize::Zeroizing;
+
+const PASSWORD: &[u8] = b"device recovery fixture passphrase";
+
+#[derive(serde::Serialize)]
+struct GrantFile<'a> {
+    home: &'a Path,
+    group: &'static str,
+    installation: &'static str,
+    allow_first_use: bool,
+    mode: &'static str,
+    owner: &'a Path,
+}
+
+struct Host {
+    base: PathBuf,
+    root: PathBuf,
+    home: PathBuf,
+    database: PathBuf,
+}
+
+impl Host {
+    fn new() -> Self {
+        let (_, base) = crate::host::runtime::scratch::create("vis-local-device-").unwrap();
+        let root = base.join("gateway");
+        let home = base.join("home");
+        let owner = base.join("human");
+        for path in [&root, &home, &owner] {
+            DirBuilder::new().mode(0o700).create(path).unwrap();
+        }
+        let grant = GrantFile {
+            home: &home,
+            group: GROUP,
+            installation: "device-recovery-test",
+            allow_first_use: true,
+            mode: "local",
+            owner: &owner,
+        };
+        File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(root.join("host.json"))
+            .unwrap()
+            .write_all(&vis_codec::json::to_vec(&grant).unwrap())
+            .unwrap();
+        let database = home.join("store");
+        Self {
+            base,
+            root,
+            home,
+            database,
+        }
+    }
+
+    fn initialize(&self) -> Activation {
+        let read = |input| {
+            assert!(matches!(input, Input::Setup));
+            Ok(Zeroizing::new(PASSWORD.to_vec()))
+        };
+        LocalPassphrase::new(&self.root, &self.home)
+            .reading(&read)
+            .initialize_store(&self.database, |_, _| Ok(()))
+            .unwrap()
+    }
+
+    fn unlocked<T>(
+        &self,
+        action: impl FnOnce(&mut LocalDevices<'_>) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        self.with_password(PASSWORD, action)
+    }
+
+    fn with_password<T>(
+        &self,
+        password: &[u8],
+        action: impl FnOnce(&mut LocalDevices<'_>) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let read = |input| {
+            assert!(matches!(input, Input::Unlock));
+            Ok(Zeroizing::new(password.to_vec()))
+        };
+        LocalPassphrase::new(&self.root, &self.home)
+            .reading(&read)
+            .with_devices(&self.database, action)
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.base).unwrap();
+    }
+}
+
+struct Client {
+    id: IdentityId,
+    seed: u8,
+    genesis: Vec<u8>,
+}
+
+impl Client {
+    fn new(seed: u8) -> Self {
+        let (keys, spare) = (pair(seed), pair(seed + 1));
+        let doc = body(
+            Kind::Client,
+            &keys.public_keys().unwrap(),
+            &spare.public_keys().unwrap(),
+        )
+        .unwrap();
+        let id = IdentityId::from_genesis(&doc).unwrap();
+        let ctx = |purpose| Context {
+            signer: id,
+            epoch: 0,
+            purpose,
+        };
+        let proof = keys.sign(ctx(Purpose::Genesis), &doc).unwrap();
+        let recovery = spare.sign(ctx(Purpose::GenesisRecovery), &doc).unwrap();
+        let genesis = vis_codec::json::to_vec(
+            &[doc, proof, recovery].map(|bytes| String::from_utf8(bytes).unwrap()),
+        )
+        .unwrap();
+        Self { id, seed, genesis }
+    }
+
+    fn proof(&self, document: &[u8]) -> Vec<u8> {
+        pair(self.seed)
+            .sign(
+                Context {
+                    signer: self.id,
+                    epoch: 0,
+                    purpose: Purpose::ClientProof,
+                },
+                document,
+            )
+            .unwrap()
+    }
+}
+
+pub(in crate::identity_files::protection::host::password) fn terminal_devices() {
+    let host = Host::new();
+    host.initialize();
+    let client = Client::new(18);
+    host.unlocked(|devices| {
+        let doc = devices.begin(client.genesis.clone(), [4; 32])?.to_vec();
+        let target = devices.finish(&client.proof(&doc))?;
+        assert_eq!(target.client, client.id);
+        Ok(())
+    })
+    .unwrap();
+    host.unlocked(|devices| devices.revoke(client.id)).unwrap();
+    host.unlocked(|devices| {
+        assert!(devices.owner_devices()?.is_empty());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn lost_client_recovery_checks_exact_attempt_owner_and_device_and_persists_revocation() {
+    let host = Host::new();
+    let active = host.initialize().installation;
+    let old = Client::new(4);
+    let replacement = Client::new(12);
+    host.unlocked(|devices| {
+        assert!(devices.owner_devices()?.is_empty());
+        let first = devices.begin(old.genesis.clone(), [1; 32])?.to_vec();
+        let second = devices.begin(old.genesis.clone(), [2; 32])?.to_vec();
+        assert_ne!(first, second);
+        assert!(
+            devices
+                .test_finish(&old.proof(&first), |_| panic!(
+                    "wrong attempt prompted the operator"
+                ))
+                .is_err()
+        );
+        assert!(
+            devices
+                .test_finish(&old.proof(&second), |_| panic!(
+                    "spent attempt was accepted"
+                ))
+                .is_err()
+        );
+        let doc = devices.begin(old.genesis.clone(), [3; 32])?.to_vec();
+        assert!(
+            devices
+                .test_finish(&replacement.proof(&doc), |_| panic!(
+                    "wrong device prompted the operator"
+                ))
+                .is_err()
+        );
+        let doc = devices.begin(old.genesis.clone(), [4; 32])?.to_vec();
+        assert!(
+            devices
+                .test_finish(&old.proof(&doc), |_| Ok(sha256_hex(&first)))
+                .is_err()
+        );
+        assert!(devices.owner_devices()?.is_empty());
+        let doc = devices.begin(old.genesis.clone(), [5; 32])?.to_vec();
+        let target = devices.test_finish(&old.proof(&doc), |review| {
+            assert_eq!(review.target.gateway, active.gateway);
+            assert_eq!(Some(review.target.human), active.owner);
+            assert_eq!(review.target.client, old.id);
+            assert_eq!(review.action, DeviceAction::Enroll);
+            let shown_on_client = sha256_hex(&doc);
+            assert_eq!(review.confirmation, shown_on_client);
+            Ok(shown_on_client)
+        })?;
+        assert_eq!(target.client, old.id);
+        assert!(devices.owner_devices().is_err());
+        Ok(())
+    })
+    .unwrap();
+
+    host.unlocked(|devices| {
+        assert_eq!(devices.owner_devices()?, vec![old.id]);
+        assert!(
+            devices
+                .test_revoke(replacement.id, |_| panic!(
+                    "unknown client prompted the operator"
+                ))
+                .is_err()
+        );
+        let mut declined = String::new();
+        assert!(
+            devices
+                .test_revoke(old.id, |review| {
+                    declined.clone_from(&review.confirmation);
+                    Err(Conflict)
+                })
+                .is_err()
+        );
+        assert!(devices.test_revoke(old.id, |_| Ok(declined)).is_err());
+        assert_eq!(devices.owner_devices()?, vec![old.id]);
+        devices.test_revoke(old.id, |review| {
+            assert_eq!(review.action, DeviceAction::Revoke);
+            assert_eq!(review.target.client, old.id);
+            assert_eq!(Some(review.target.human), active.owner);
+            assert_eq!(review.target.gateway, active.gateway);
+            Ok(review.confirmation.clone())
+        })
+    })
+    .unwrap();
+
+    host.unlocked(|devices| {
+        assert!(devices.owner_devices()?.is_empty());
+        assert!(devices.begin(old.genesis.clone(), [6; 32]).is_err());
+        let doc = devices
+            .begin(replacement.genesis.clone(), [7; 32])?
+            .to_vec();
+        let target = devices.test_finish(&replacement.proof(&doc), |_| Ok(sha256_hex(&doc)))?;
+        assert_eq!(Some(target.human), active.owner);
+        assert_eq!(target.gateway, active.gateway);
+        assert_eq!(target.client, replacement.id);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        host.unlocked(|devices| devices.owner_devices()).unwrap(),
+        [replacement.id]
+    );
+}
+
+#[test]
+fn lost_client_recovery_requires_unlock_committed_store_and_complete_authority() {
+    let host = Host::new();
+    let deny = || panic!("untrusted state reached recovery callback");
+    assert!(host.unlocked::<()>(|_| deny()).is_err());
+    let active = host.initialize();
+    assert!(
+        host.with_password::<()>(b"wrong passphrase", |_| deny())
+            .is_err()
+    );
+
+    let pins = host.root.join("installation.pins");
+    let saved = host.root.join("saved");
+    fs::rename(&pins, &saved).unwrap();
+    assert!(host.unlocked::<()>(|_| deny()).is_err());
+    fs::rename(&saved, &pins).unwrap();
+
+    let db = host.database.join("store.db");
+    let main = host.database.join("saved.db");
+    fs::rename(&db, &main).unwrap();
+    fs::copy(&main, &db).unwrap();
+    assert!(host.unlocked::<()>(|_| deny()).is_err());
+    fs::rename(&main, &db).unwrap();
+
+    let owner = active.installation.owner.unwrap();
+    let dir = host
+        .root
+        .join(format!("owner-{}", sha256_hex(owner.as_bytes())));
+    let log = dir.join("login").join("client-credentials.sqlite");
+    fs::remove_file(&log).unwrap();
+    assert!(host.unlocked::<()>(|_| deny()).is_err());
+    assert!(!log.exists(), "lost credential database was recreated");
+}

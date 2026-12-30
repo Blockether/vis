@@ -1,12 +1,13 @@
 //! Opt-in local installation. Never adopt or upgrade an existing store.
 use super::{
-    Activation, ActivationHost, Conflict, KeyStore, LocalPassphrase, Path, StoreError, with_reader,
+    Activation, ActivationHost, Conflict, KeyStore, LocalPassphrase, Path, Startup, StoreError,
+    recovery::Access, with_access,
 };
 use crate::{
     client_proof::session::{Members, label},
     identity_files::{
         Custodian, LocalFiles,
-        bootstrap::{Installation, SessionPins, StoragePlan},
+        bootstrap::{Installation, LocalDevices, SessionPins, StoragePlan},
     },
 };
 use StoreError::Unreadable;
@@ -64,6 +65,7 @@ fn source_binding(source: &Path) -> Result<Binding, StoreError> {
 
 type Consent<'a> = dyn FnMut(&StoragePlan<'_>, &Path) -> Result<(), StoreError> + 'a;
 struct Fresh<'a, 'b> {
+    startup: &'a Startup<'a>,
     home: &'a Path,
     root: &'a Path,
     human: &'a Path,
@@ -171,6 +173,7 @@ impl ActivationHost for Fresh<'_, '_> {
             .and_then(|pins| pins.provision(&store, owner))
             .map_err(|_| Conflict)?;
         drop(store);
+        self.startup.prepare_local_devices(self.root, pair)?;
         for path in [self.database, self.home] {
             fs::File::open(path)
                 .and_then(|dir| dir.sync_all())
@@ -195,31 +198,77 @@ impl LocalPassphrase<'_> {
         database: &Path,
         mut consent: impl FnMut(&StoragePlan<'_>, &Path) -> Result<(), StoreError>,
     ) -> Result<Activation, StoreError> {
-        self.local_store(database, Some(&mut consent))
+        self.local_store(
+            database,
+            Some(&mut consent),
+            Access::Initialize(self.display),
+            |mut store| {
+                store
+                    .startup
+                    .activate(self.home, KeyStore::Passphrase, &mut store)
+            },
+        )
     }
 
     /// Check committed ownership only. Never creates a missing database or pin.
     pub fn reopen_store(&self, database: &Path) -> Result<Activation, StoreError> {
-        self.local_store(database, None)
+        self.local_store(database, None, Access::Normal, |store| {
+            store.startup.activated(self.home, &store)
+        })
     }
 
-    fn local_store<'b>(
+    /// Explicit offline recovery. Prompt for the replacement password only after verification.
+    pub fn recover_store(&self, database: &Path) -> Result<Activation, super::RecoveryError> {
+        let published = std::cell::Cell::new(false);
+        self.local_store(
+            database,
+            None,
+            Access::Recover {
+                saved: Default::default(),
+                published: &published,
+            },
+            |store| store.startup.activated(self.home, &store),
+        )
+        .map_err(|error| {
+            if published.get() {
+                super::RecoveryError::PublicationUnconfirmed
+            } else {
+                super::RecoveryError::Unchanged(error)
+            }
+        })
+    }
+
+    /// Trusted local host only. No login, network listener or implicit device approval.
+    pub fn with_devices<T>(
+        &self,
+        database: &Path,
+        run: impl FnOnce(&mut LocalDevices<'_>) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        self.local_store(database, None, Access::Normal, |store| {
+            store.startup.with_local_devices(self.root, &store, run)
+        })
+    }
+
+    fn local_store<'b, T>(
         &self,
         database: &Path,
         consent: Option<&'b mut Consent<'b>>,
-    ) -> Result<Activation, StoreError> {
+        access: Access<'_>,
+        action: impl FnOnce(Fresh<'_, 'b>) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
         let name = database.file_name().ok_or(Conflict)?;
         if self.home.join(name).as_os_str() != database.as_os_str() {
             return Err(Conflict);
         }
-        with_reader(self.root, self.home, self.read, |startup, human| {
+        with_access(self.root, self.home, self.read, access, |startup, human| {
             let home = LocalFiles::open(self.home, Custodian::Gateway)?;
             home.dir.try_lock().map_err(|_| Conflict)?;
             let id = |dir: &fs::File| -> Result<Binding, StoreError> {
                 let m = dir.metadata().map_err(|_| Unreadable)?;
                 Ok((m.dev(), m.ino()))
             };
-            let mut store = Fresh {
+            let store = Fresh {
+                startup: &startup,
                 home: self.home,
                 root: self.root,
                 human,
@@ -232,12 +281,10 @@ impl LocalPassphrase<'_> {
                 consent,
             };
             store.check()?;
-            if store.consent.is_some() {
-                startup.activate(self.home, KeyStore::Passphrase, &mut store)
-            } else {
-                startup.activated(self.home, &store)
-            }
+            // Keep the exclusive home lease until any password publication finishes.
+            action(store).map(|result| (result, home))
         })
+        .map(|(result, _lease)| result)
     }
 }
 

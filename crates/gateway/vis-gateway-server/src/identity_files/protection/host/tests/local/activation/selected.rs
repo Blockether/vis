@@ -133,6 +133,95 @@ fn reject_foreign_wal_store_before_sqlite_opens_it() {
 }
 
 #[test]
+fn recovery_requires_committed_ownership_and_preserves_identity_on_failure() {
+    use crate::identity_files::protection::RecoveryError;
+    use crate::identity_files::write_failures::fail_after_sync;
+    use crate::identity_files::write_failures::{Point, fail_next};
+    use std::cell::OnceCell;
+    let host = fixture("recovery-failure", true);
+    let db = host.home.join("new.mdb");
+    let saved = OnceCell::new();
+    let capture = |text: &[u8]| {
+        saved
+            .set(Zeroizing::new(text.to_vec()))
+            .map_err(|_| Conflict)
+    };
+    let launcher = LocalPassphrase::new(&host.root, &host.home)
+        .reading(&|_| Ok(Zeroizing::new(PASSWORD.to_vec())))
+        .displaying(&capture);
+    let active = launcher.initialize_store(&db, |_, _| Ok(())).unwrap();
+    let key = saved.get().unwrap();
+    assert_eq!(key.len(), 64);
+    let sealed = [
+        host.root.join("identity.sealed"),
+        host.owner.join("identity.sealed"),
+        host.root.join("installation.pins"),
+        host.root.join("local.recovery"),
+    ];
+    let state = || sealed.each_ref().map(|p| fs::read(p).unwrap());
+    let original = state();
+    let daily = host.root.join("local.password");
+    let before = fs::read(&daily).unwrap();
+    let recover = |text: &[u8], allow: bool| {
+        let read = |mode| match mode {
+            Input::Recovery => Ok(Zeroizing::new(text.to_vec())),
+            Input::Setup if allow => {
+                // The old password cannot race a reset, even through generic startup.
+                assert!(
+                    with_reader(
+                        &host.root,
+                        &host.home,
+                        &|_| panic!("concurrent read"),
+                        |_, _| Ok(())
+                    )
+                    .is_err()
+                );
+                Ok(Zeroizing::new(b"replacement".to_vec()))
+            }
+            _ => panic!("unexpected prompt before validating ownership"),
+        };
+        LocalPassphrase::new(&host.root, &host.home)
+            .reading(&read)
+            .recover_store(&db)
+    };
+    assert!(recover(b"invalid", false).is_err());
+    let mut wrong = key.clone();
+    wrong[0] = if wrong[0] == b'a' { b'b' } else { b'a' };
+    assert!(recover(&wrong, false).is_err());
+    let moved = host.home.join("moved");
+    fs::rename(&db, &moved).unwrap();
+    assert!(recover(key, false).is_err());
+    fs::rename(&moved, &db).unwrap();
+    for point in [Point::Write, Point::Sync] {
+        fail_next(point);
+        assert_eq!(
+            recover(key, true),
+            Err(RecoveryError::Unchanged(StoreError::Unreadable))
+        );
+        assert_eq!(fs::read(&daily).unwrap(), before);
+        assert_eq!(launcher.reopen_store(&db), Ok(active));
+    }
+    fail_after_sync();
+    assert_eq!(
+        recover(key, true),
+        Err(RecoveryError::PublicationUnconfirmed)
+    );
+    assert_ne!(fs::read(&daily).unwrap(), before);
+    assert_eq!(state(), original);
+    assert!(launcher.reopen_store(&db).is_err());
+    assert_eq!(
+        attempt(&host, Some(Input::Unlock), Some(b"replacement"), |l| l
+            .reopen_store(&db)),
+        Ok(active)
+    );
+    // A repeat recovery is forward-only and preserves the same pair.
+    assert_eq!(recover(key, true), Ok(active));
+    fs::remove_file(host.root.join("installation.pins")).unwrap();
+    assert!(recover(key, false).is_err());
+    assert!(!host.root.join("installation.pins").exists());
+}
+
+#[test]
 fn fresh_owner_survives_writes_but_not_store_substitution() {
     let host = fixture("fresh-reopen", true);
     let db = host.home.join("new.mdb");

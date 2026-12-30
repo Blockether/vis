@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 #[cfg(feature = "identity-bootstrap")]
 pub(crate) mod host;
 #[cfg(feature = "identity-bootstrap")]
-pub use host::password::local::LocalPassphrase;
+pub use host::password::local::{LocalPassphrase, RecoveryError};
 #[cfg(target_os = "macos")]
 mod keychain;
 #[cfg(all(feature = "identity-bootstrap", any(target_os = "linux", test)))]

@@ -65,6 +65,17 @@ impl Grant {
     fn locked(files: &LocalFiles) -> Result<(Self, std::fs::File), StoreError> {
         let file = open_at(files.dir.as_raw_fd(), c"host.json", READ).map_err(|_| Unreadable)?;
         file.try_lock_shared().map_err(|_| Unreadable)?;
+        Self::read_locked(file)
+    }
+
+    // Exclude all shared starts until the password replacement is durable.
+    fn exclusive(files: &LocalFiles) -> Result<(Self, std::fs::File), StoreError> {
+        let file = open_at(files.dir.as_raw_fd(), c"host.json", READ).map_err(|_| Unreadable)?;
+        file.try_lock().map_err(|_| Unreadable)?;
+        Self::read_locked(file)
+    }
+
+    fn read_locked(file: std::fs::File) -> Result<(Self, std::fs::File), StoreError> {
         private(&file, false)?;
         let mut bytes = Vec::new();
         (&file)

@@ -10,7 +10,10 @@ use vis_gateway_core::ports::identity::{IdentityFiles, IdentitySecrets, StoreErr
 use zeroize::Zeroizing;
 
 pub mod headless;
+mod local_device;
 mod registry;
+
+pub use local_device::{DeviceAction, DeviceReview, LocalDevices};
 pub(crate) use registry::OwnerPins;
 #[cfg(test)]
 pub(crate) use registry::managed;

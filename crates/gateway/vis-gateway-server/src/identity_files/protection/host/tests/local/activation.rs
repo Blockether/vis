@@ -101,6 +101,16 @@ pub(in crate::identity_files::protection::host) fn redirected_activation() {
     assert!(error.to_string().contains("foreground terminal"));
 }
 
+pub(in crate::identity_files::protection::host) fn terminal_recovery() {
+    let host = fixture("recover-terminal", true);
+    let db = host.home.join("new.mdb");
+    let launcher = LocalPassphrase::new(&host.root, &host.home);
+    let active = launcher.initialize_store(&db, |_, _| Ok(())).unwrap();
+    assert_eq!(launcher.recover_store(&db), Ok(active));
+    assert!(launcher.reopen_store(&db).is_err());
+    assert_eq!(launcher.reopen_store(&db), Ok(active));
+}
+
 fn approved() -> Approval {
     Approval {
         consent: true,

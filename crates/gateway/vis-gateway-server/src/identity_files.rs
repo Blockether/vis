@@ -318,7 +318,12 @@ impl LocalFiles {
         let result = (|| {
             private(&file, false)?;
             #[cfg(all(test, feature = "identity-bootstrap"))]
-            write_failures::check(write_failures::Point::Write)?;
+            {
+                if name == c"installation.pins" {
+                    write_failures::publication();
+                }
+                write_failures::check(write_failures::Point::Write)?;
+            }
             for part in parts {
                 file.write_all(part).map_err(|_| Unreadable)?;
             }

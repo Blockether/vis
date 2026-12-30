@@ -1,5 +1,15 @@
 //! One operation on the local pair under the host grant and startup locks.
+#[cfg(test)]
+pub(super) mod device;
 mod ownership;
+mod recovery;
+
+/// Reconcile a lost directory sync by reopening, never by restoring old files.
+#[derive(Debug, PartialEq)]
+pub enum RecoveryError {
+    Unchanged(StoreError),
+    PublicationUnconfirmed,
+}
 
 use super::{
     Conflict, Custodian, GROUP, Grant, HostSlot, LocalFiles, Mode, Policy, Protection, Secrets,
@@ -74,6 +84,7 @@ impl Provider for Pair<'_> {
 pub struct LocalPassphrase<'a> {
     root: &'a Path,
     home: &'a Path,
+    display: recovery::Display<'a>,
     read: Reader<'a>,
 }
 
@@ -88,13 +99,24 @@ impl<'a> LocalPassphrase<'a> {
         Self {
             root,
             home,
+            display: &terminal::display_recovery,
             read: &terminal::input,
         }
     }
 
     #[cfg(test)]
     pub(in crate::identity_files::protection::host) fn reading(mut self, read: Reader<'a>) -> Self {
+        self.display = &|_| Ok(());
         self.read = read;
+        self
+    }
+
+    #[cfg(test)]
+    pub(in crate::identity_files::protection::host) fn displaying(
+        mut self,
+        display: recovery::Display<'a>,
+    ) -> Self {
+        self.display = display;
         self
     }
 
@@ -204,8 +226,22 @@ pub(in crate::identity_files::protection::host) fn with_reader<T>(
     read: Reader<'_>,
     action: impl FnOnce(Startup<'_>, &Path) -> Result<T, StoreError>,
 ) -> Result<T, StoreError> {
+    with_access(root, home, read, recovery::Access::Normal, action)
+}
+
+fn with_access<T>(
+    root: &Path,
+    home: &Path,
+    read: Reader<'_>,
+    access: recovery::Access<'_>,
+    action: impl FnOnce(Startup<'_>, &Path) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
     let gateway = LocalFiles::open(root, Custodian::Gateway)?;
-    let (grant, _lock) = Grant::locked(&gateway)?;
+    let (grant, _lock) = if matches!(access, recovery::Access::Recover { .. }) {
+        Grant::exclusive(&gateway)?
+    } else {
+        Grant::locked(&gateway)?
+    };
     grant.check(root, home)?;
     if grant.group != GROUP || !matches!(grant.mode, Mode::Local) {
         return Err(Conflict);
@@ -219,17 +255,19 @@ pub(in crate::identity_files::protection::host) fn with_reader<T>(
         .open(home)
         .map_err(|_| Conflict)?;
     separate([(root, &gateway.dir), (owner, &human.dir), (home, &home_dir)])?;
+    let slot = grant.slot(root, Custodian::Gateway)?;
+    let input = |mode| access.input(&gateway, slot, mode, read);
     let pair = Pair {
         gateway: &gateway,
         human: &human,
-        gateway_slot: grant.slot(root, Custodian::Gateway)?,
+        gateway_slot: slot,
         human_slot: grant.slot(root, Custodian::Human)?,
-        read,
+        read: &input,
         keys: OnceCell::new(),
     };
     let first = Secrets::bind(pair.gateway_slot, pair.policy(), &pair)?;
     let second = Secrets::bind(pair.human_slot, pair.policy(), &pair)?;
-    action(
+    let result = action(
         Startup {
             home: &grant.home,
             gateway: HostSlot {
@@ -243,5 +281,7 @@ pub(in crate::identity_files::protection::host) fn with_reader<T>(
             allow_first_use: grant.allow_first_use,
         },
         owner,
-    )
+    )?;
+    access.finish(&gateway, slot, read)?;
+    Ok(result)
 }

@@ -1,5 +1,5 @@
 mod local;
-pub(super) use local::activation::{redirected_activation, terminal_activation};
+pub(super) use local::activation::{redirected_activation, terminal_activation, terminal_recovery};
 mod site;
 mod unattended;
 use super::super::{Item, WrappingKey};
