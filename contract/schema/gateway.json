@@ -2167,14 +2167,57 @@
     {
       "audience": "sdk",
       "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "plugin_catalog",
+          "tag": "observation",
+          "summary": "List installed panel plugins",
+          "description": "List installed panel plugins for the gateway owner.",
+          "section": "Apps",
+          "statuses": {
+            "200": {
+              "description": "List installed panel plugins."
+            }
+          }
+        }
+      },
+      "path": "/v1/plugins"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "plugin_package",
+          "tag": "observation",
+          "summary": "Read an installed panel package",
+          "description": "Read an installed panel package for the gateway owner.",
+          "section": "Apps",
+          "statuses": {
+            "200": {
+              "description": "Read an installed panel package."
+            }
+          }
+        }
+      },
+      "path": "/v1/plugins/:name",
+      "path_parameters": {
+        "name": "The installed plugin identifier."
+      }
+    },
+    {
+      "audience": "sdk",
+      "operations": {
         "post": {
           "request": "json",
           "request_schema": "plugin_command",
           "response": "json",
           "response_schema": "plugin_snapshot",
           "tag": "mutation",
-          "summary": "Use a bundled app",
-          "description": "Install, open, update or uninstall an owner app on this gateway. Uninstall retains its data.",
+          "summary": "Manage a panel plugin",
+          "description": "Install a plugin package or operate an installed plugin on this gateway. Uninstall retains its data.",
           "section": "Apps",
           "statuses": {
             "200": {"description": "Installation status and the current state when installed."},
@@ -10910,12 +10953,141 @@
       ],
       "additionalProperties": false
     },
+    "plugin_action_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "description",
+        "params"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "maxItems": 16
+        }
+      }
+    },
+    "plugin_manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "description",
+        "version",
+        "icon",
+        "surfaces",
+        "actions"
+      ],
+      "properties": {
+        "digest": {"type":"string","description":"Gateway fingerprint of the installed package."},
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "icon": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "surfaces": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "maxItems": 8
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/plugin_action_spec"
+          },
+          "maxItems": 64
+        }
+      }
+    },
+    "plugin_package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manifest",
+        "backend",
+        "web"
+      ],
+      "properties": {
+        "manifest": {
+          "$ref": "#/$defs/plugin_manifest"
+        },
+        "backend": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 524288
+        },
+        "web": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2097152
+        }
+      }
+    },
+    "plugin_catalog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plugins"
+      ],
+      "properties": {
+        "plugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/plugin_manifest"
+          },
+          "maxItems": 64
+        }
+      }
+    },
     "plugin_command": {
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "operation"],
       "properties": {
         "id": {"type": "string", "minLength": 1, "maxLength": 80},
+        "package": {"$ref": "#/$defs/plugin_package"},
+        "digest": {"type":"string","description":"Fingerprint of the active package."},
         "operation": {"enum": ["install", "read", "dispatch", "worker", "uninstall"]},
         "revision": {"type": "integer", "minimum": 0},
         "action": {"description": "The extension defines the fields of its action.", "type": "object"}

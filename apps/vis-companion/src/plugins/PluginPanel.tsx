@@ -1,75 +1,31 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { AppsIcon, ChevronIcon, FullScreenIcon, LoadingIcon, MoreIcon, RefreshIcon, TrashIcon } from '../components/icons';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CloseIcon, FullScreenIcon, MoreIcon, RefreshIcon, TrashIcon } from '../components/icons';
+import { PanelLoading } from '../components/PanelLoading';
 import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
 import { iconSize } from '../components/ui/classes';
 import { Dialog, DialogContent } from '../components/ui/dialog';
 import { DropdownMenu } from '../components/ui/dropdown-menu';
 import type { GatewayClient } from '../lib/gateway';
+import type { PluginManifest } from '../lib/wire.generated';
+import { pluginClient, type PluginState, type PluginAction } from './client';
 import { PluginAgent } from './PluginAgent';
-import { apps, renderApp, type AppDefinition, type PluginId } from './views.generated';
+import { PluginFrame } from './PluginFrame';
 
-type Props = { client: GatewayClient; sid: string };
+type Props = {
+  client: GatewayClient;
+  sid: string;
+  manifest: PluginManifest;
+  active: boolean;
+  onUninstalled: (id: string) => void;
+};
 
-export function PluginPanel({ client, sid }: Props) {
-  const [expanded, setExpanded] = useState(false);
-  // Move one mounted view between surfaces. A fresh mount loses unsent edits.
-  const [host] = useState(() => {
-    const node = document.createElement('div');
-    node.className = 'flex min-h-0 flex-1 flex-col';
-    return node;
-  });
-  const attach = useCallback((slot: HTMLDivElement | null) => {
-    if (slot) slot.append(host);
-  }, [host]);
-  const slot = <div ref={attach} className="flex min-h-0 flex-1 flex-col" />;
-  return <>
-    {expanded ? <Dialog variant="screen" onOpenChange={setExpanded}>
-      <DialogContent title="Apps" onClose={() => setExpanded(false)} closeLabel="Exit full screen" manageFocus>
-        {slot}
-      </DialogContent>
-    </Dialog> : slot}
-    {createPortal(<Catalog key={client.base} client={client} sid={sid}
-      expand={expanded ? undefined : () => setExpanded(true)} />, host)}
-  </>;
-}
-
-function Loading() {
-  return <p role="status" className="flex items-center gap-(--layout-sm) p-(--layout-gutter) text-dialog-hint">
-    <LoadingIcon className={iconSize.row} /> Loading apps…
-  </p>;
-}
-
-function Catalog({ client, sid, expand }: Props & { expand?: () => void }) {
-  const entries = Object.values(apps);
-  const [selected, select] = useState<PluginId | undefined>(() =>
-    entries.length === 1 ? entries[0].manifest.id : undefined);
-  if (!selected) return <section aria-label="Apps" className="flex flex-1 flex-col gap-(--layout-sm) overflow-auto bg-panel p-(--layout-gutter) type-control-detail text-fg">
-    {entries.map(({ manifest }) => (
-      <Button key={manifest.id} variant="plain" className="flex items-center justify-start gap-(--layout-md) border border-edge bg-panel-2 p-(--layout-gutter) text-left hover:border-edge-strong"
-        onClick={() => select(manifest.id)}>
-        <AppsIcon className={iconSize.action} />
-        <span className="flex min-w-0 flex-1 flex-col gap-(--layout-xs) whitespace-normal">
-          <span className="emphasis-heading">{manifest.title}</span>
-          <span className="type-control-detail text-dialog-hint">{manifest.description}</span>
-        </span>
-        <ChevronIcon className={iconSize.row} />
-      </Button>
-    ))}
-  </section>;
-  return renderApp(selected, app => <App key={selected} app={app} client={client} sid={sid}
-    expand={expand} back={entries.length > 1 ? () => select(undefined) : undefined} />);
-}
-
-function App<State extends { revision: number }, Action>({ app, client, sid, expand, back }: Props & {
-  app: AppDefinition<State, Action>;
-  expand?: () => void;
-  back?: () => void;
-}) {
-  const { manifest, View, pluginClient } = app;
-  const api = useMemo(() => pluginClient(client), [client, pluginClient]);
-  const [state, setState] = useState<State | null>();
+export function PluginPanel({ client, sid, manifest, active, onUninstalled }: Props) {
+  const api = useMemo(() => pluginClient(client, manifest), [client, manifest]);
+  const [state, setState] = useState<PluginState | null>();
+  const [web, setWeb] = useState('');
+  const [expanded, expand] = useState(false);
+  const [attempt, retry] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -84,16 +40,17 @@ function App<State extends { revision: number }, Action>({ app, client, sid, exp
     void api.read(controller.signal).then(current => {
       if (!controller.signal.aborted) {
         setState(current);
-        if (!current) setConfirm(false);
+        if (!current) onUninstalled(manifest.id);
       }
     }, reason => {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not load apps.');
     }).finally(() => {
       if (reading.current === controller) reading.current = null;
     });
-  }, [api]);
+  }, [api, manifest.id, onUninstalled]);
 
   useEffect(() => {
+    if (!active) return;
     const node = panel.current!;
     const poll = () => {
       if (!document.hidden && node.getClientRects().length) refresh();
@@ -107,17 +64,20 @@ function App<State extends { revision: number }, Action>({ app, client, sid, exp
       reading.current?.abort();
       reading.current = null;
     };
-  }, [refresh]);
+  }, [active, refresh]);
 
   // A read started before an edit cannot replace the result of that edit.
-  async function write(run: () => Promise<State | null>) {
+  async function write(run: () => Promise<PluginState | null>) {
     if (writing.current) throw new Error('A change is already in progress.');
     writing.current = true;
     reading.current?.abort();
     reading.current = null;
     setError('');
     setBusy(true);
-    await Promise.resolve().then(run).then(setState, reason => {
+    await Promise.resolve().then(run).then(next => {
+      if (!next) onUninstalled(manifest.id);
+      setState(next);
+    }, reason => {
       setError(reason instanceof Error ? reason.message : 'Could not save your changes.');
       throw reason;
     }).finally(() => {
@@ -126,7 +86,7 @@ function App<State extends { revision: number }, Action>({ app, client, sid, exp
     });
   }
 
-  function dispatch(action: Action) {
+  function dispatch(action: PluginAction) {
     if (!state) return Promise.reject(new Error('Install ' + manifest.title + ' first.'));
     return write(() => api.dispatch(state.revision, action)).catch(reason => {
       refresh();
@@ -134,62 +94,59 @@ function App<State extends { revision: number }, Action>({ app, client, sid, exp
     });
   }
 
-  return <section aria-label="Apps" ref={panel} className="flex min-h-0 flex-1 flex-col bg-panel type-control-detail text-fg">
-    {back && <Button variant="plain" disabled={busy} className="flex min-h-(--layout-control-height) items-center self-start hover:text-accent-ink gap-(--layout-xs) edge-start" onClick={back}>
-      <ChevronIcon back className={iconSize.row} /> All apps
-    </Button>}
+  useEffect(() => {
+    const controller = new AbortController();
+    void client.pluginPackage(manifest.id, controller.signal).then(pkg => {
+      if (controller.signal.aborted) return;
+      if (pkg.manifest.id !== manifest.id || pkg.manifest.digest !== manifest.digest) {
+        setError('The installed plugin has changed. Reopen this tab.');
+        return;
+      }
+      setWeb(pkg.web);
+    }, reason => {
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not load plugin.');
+    });
+    return () => controller.abort();
+  }, [client, manifest.id, manifest.digest, attempt]);
+
+  const screen = expanded && active;
+  const label = screen ? 'Exit full screen' : 'Full screen';
+  return <section aria-label={manifest.title} ref={panel} onKeyDown={event => {
+      if (screen && event.key === 'Escape') expand(false);
+    }} className={'flex min-h-0 flex-1 flex-col bg-panel type-control-detail text-fg' + (screen ? ' fixed inset-0 z-30' : '')}>
+    <header className="flex shrink-0 flex-wrap items-center justify-end gap-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)">
+      <span className="mr-auto truncate type-control-caption text-dialog-hint">{manifest.title} · {manifest.version}</span>
+      {active && state && web && manifest.actions.length > 0 && <PluginAgent client={client} sid={sid} manifest={manifest} />}
+      {manifest.surfaces.includes('fullscreen') && <Button variant="ghost" size="icon"
+        aria-label={label} title={label} onClick={() => expand(!screen)}>{screen ? <CloseIcon /> : <FullScreenIcon />}</Button>}
+      <DropdownMenu label="Plugin options" icon={<MoreIcon />} align="end" disabled={busy}
+        items={[
+          { id: 'refresh', label: 'Refresh plugin', icon: <RefreshIcon className={iconSize.row} /> },
+          { id: 'uninstall', label: 'Uninstall ' + manifest.title, icon: <TrashIcon className={iconSize.row} />, variant: 'destructive' },
+        ]} onSelect={id => {
+          if (id === 'uninstall') setConfirm(true);
+          else { setError(''); refresh(); if (!web) retry(value => value + 1); }
+        }} />
+    </header>
     {error && <Alert role="alert" variant="destructive" dismiss={{ label: 'Dismiss', onClick: () => setError('') }}>
       {error}
     </Alert>}
-    {state === undefined ? error ? <Button variant="outline" onClick={() => { setError(''); refresh(); }}>Retry</Button>
-      : <Loading /> : state === null ? (
-      <div className="flex flex-col gap-(--layout-md) overflow-auto p-(--layout-gutter)">
-        <article className="flex min-w-0 flex-col gap-(--layout-md) border border-edge bg-panel-2 p-(--layout-gutter)">
-          <h2 className="flex items-center gap-(--layout-sm) type-control-title emphasis-heading">
-            <AppsIcon className={iconSize.action} />{manifest.title}
-            <span className="ml-auto type-control-caption text-dialog-hint">{manifest.version}</span>
-          </h2>
-          <p>{manifest.description}</p>
-          <div className="flex flex-wrap items-center justify-between gap-(--layout-sm)">
-            <span className="type-control-caption text-dialog-hint">Shared on this gateway</span>
-            <Button disabled={busy} onClick={() => void write(() => api.install()).catch(refresh)}>
-              {busy ? 'Installing…' : 'Install ' + manifest.title}
-            </Button>
+    {state && web ? <PluginFrame manifest={manifest} state={state} web={web} busy={busy} dispatch={dispatch} />
+      : error ? <Button variant="outline" onClick={() => { setError(''); refresh(); retry(value => value + 1); }}>Retry</Button>
+      : <PanelLoading label={'Loading ' + manifest.title + '…'} />}
+    {confirm && <Dialog variant="fit" onOpenChange={open => { if (!busy) setConfirm(open); }}>
+      <DialogContent title={'Uninstall ' + manifest.title + '?'} onClose={busy ? undefined : () => setConfirm(false)} manageFocus>
+        <div className="flex flex-col gap-(--layout-md) p-(--layout-gutter) type-control-detail">
+          <p>This removes {manifest.title} from all devices on this gateway. Reinstall it to access your data again.</p>
+          <div className="flex flex-wrap justify-end gap-(--layout-sm)">
+            <Button variant="cancel" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button>
+            <Button variant="destructive" disabled={busy} onClick={() => {
+              setConfirm(false);
+              void write(() => api.uninstall()).catch(refresh);
+            }}>Uninstall</Button>
           </div>
-        </article>
-      </div>
-    ) : <>
-      <header className="flex shrink-0 flex-wrap items-center gap-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)">
-        <h2 className="mr-auto flex items-center gap-(--layout-sm) emphasis-heading">
-          <AppsIcon className={iconSize.row} />{manifest.title}
-        </h2>
-        <PluginAgent client={client} sid={sid} id={manifest.id} />
-        {expand && manifest.surfaces.includes('fullscreen') && <Button variant="ghost" size="icon"
-          aria-label="Full screen" title="Full screen" onClick={expand}><FullScreenIcon /></Button>}
-        <DropdownMenu label="App options" icon={<MoreIcon />} align="end" disabled={busy}
-          items={[
-            { id: 'refresh', label: 'Refresh app', icon: <RefreshIcon className={iconSize.row} /> },
-            { id: 'uninstall', label: 'Uninstall ' + manifest.title, icon: <TrashIcon className={iconSize.row} />, variant: 'destructive' },
-          ]} onSelect={id => {
-            if (id === 'uninstall') setConfirm(true);
-            else { setError(''); refresh(); }
-          }} />
-      </header>
-      <Suspense fallback={<Loading />}><View state={state} dispatch={dispatch} busy={busy} /></Suspense>
-      {confirm && <Dialog variant="fit" onOpenChange={open => { if (!busy) setConfirm(open); }}>
-        <DialogContent title={'Uninstall ' + manifest.title + '?'} onClose={busy ? undefined : () => setConfirm(false)} manageFocus>
-          <div className="flex flex-col gap-(--layout-md) p-(--layout-gutter) type-control-detail">
-            <p>This removes {manifest.title} from all devices on this gateway. Reinstall it to access your data again.</p>
-            <div className="flex flex-wrap justify-end gap-(--layout-sm)">
-              <Button variant="cancel" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button>
-              <Button variant="destructive" disabled={busy} onClick={() => {
-                setConfirm(false);
-                void write(() => api.uninstall()).catch(refresh);
-              }}>Uninstall</Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>}
-    </>}
+        </div>
+      </DialogContent>
+    </Dialog>}
   </section>;
 }

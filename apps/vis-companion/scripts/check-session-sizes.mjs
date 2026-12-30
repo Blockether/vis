@@ -42,8 +42,8 @@ async function checkComposer(page, scale, mouse, size) {
 }
 
 async function checkMessages(page, base, touch) {
-  await page.goto(base + 'look.html?scene=RunCases&state=messages&theme=blockether-light');
-  await page.waitForSelector('body[data-look-ready=messages]');
+  await page.goto(base + 'design.html?scene=RunCases&state=messages&theme=blockether-light');
+  await page.waitForSelector('body[data-scene-ready=messages]');
   await page.evaluate(() => document.fonts.ready);
   for (const width of [320, 360, 390, 639, 640, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
@@ -69,8 +69,8 @@ async function checkMessages(page, base, touch) {
 }
 
 async function checkActivity(page, base, touch) {
-  await page.goto(base + 'look.html?scene=RunCases&state=open&theme=modern-light');
-  await page.waitForSelector('body[data-look-ready=open]');
+  await page.goto(base + 'design.html?scene=RunCases&state=open&theme=modern-light');
+  await page.waitForSelector('body[data-scene-ready=open]');
   await page.evaluate(() => document.fonts.ready);
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
@@ -125,8 +125,8 @@ export async function checkSessionSizes(browser, base) {
       await checkMessages(page, base, touch);
       await checkActivity(page, base, touch);
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.goto(base + 'look.html?scene=SessionFooter&state=queued&theme=modern-light');
-      await page.waitForSelector('body[data-look-ready=queued]');
+      await page.goto(base + 'design.html?scene=SessionFooter&state=queued&theme=modern-light');
+      await page.waitForSelector('body[data-scene-ready=queued]');
       await page.locator('[data-session-header]').waitFor();
       await page.evaluate(() => document.fonts.ready);
       await page.setViewportSize({ width: 1440, height: 900 });

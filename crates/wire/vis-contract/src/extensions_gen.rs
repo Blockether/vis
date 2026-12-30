@@ -501,12 +501,35 @@ impl KeybindingRun {
     }
 }
 
+/// `gateway.json` `/$defs/plugin_action_spec`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PluginActionSpec {
+    /// Bounds: `minLength` 1, `maxLength` 48.
+    pub kind: String,
+    /// Bounds: `minLength` 1, `maxLength` 512.
+    pub description: String,
+    /// Bounds: `maxItems` 16.
+    pub params: Vec<String>,
+}
+
+/// `gateway.json` `/$defs/plugin_catalog`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PluginCatalog {
+    /// Bounds: `maxItems` 64.
+    pub plugins: Vec<PluginManifest>,
+}
+
 /// `gateway.json` `/$defs/plugin_command`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginCommand {
     /// Bounds: `minLength` 1, `maxLength` 80.
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package: Option<PluginPackage>,
+    /// Fingerprint of the active package.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
     pub operation: PluginCommandOperation,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revision: Option<u64>,
@@ -521,6 +544,8 @@ impl PluginCommand {
     pub const fn new(id: String, operation: PluginCommandOperation) -> Self {
         Self {
             id,
+            package: None,
+            digest: None,
             operation,
             revision: None,
             action: None,
@@ -536,6 +561,64 @@ pub struct PluginInvocation {
     pub state: Option<crate::open::Any>,
     /// The extension defines the fields of its request.
     pub request: crate::open::Object,
+}
+
+/// `gateway.json` `/$defs/plugin_manifest`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PluginManifest {
+    /// Gateway fingerprint of the installed package.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
+    /// Bounds: `minLength` 1, `maxLength` 64.
+    pub id: String,
+    /// Bounds: `minLength` 1, `maxLength` 60.
+    pub title: String,
+    /// Bounds: `minLength` 1, `maxLength` 512.
+    pub description: String,
+    /// Bounds: `minLength` 1, `maxLength` 40.
+    pub version: String,
+    /// Bounds: `minLength` 1, `maxLength` 48.
+    pub icon: String,
+    /// Bounds: `maxItems` 8.
+    pub surfaces: Vec<String>,
+    /// Bounds: `maxItems` 64.
+    pub actions: Vec<PluginActionSpec>,
+}
+
+impl PluginManifest {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(
+        id: String,
+        title: String,
+        description: String,
+        version: String,
+        icon: String,
+        surfaces: Vec<String>,
+        actions: Vec<PluginActionSpec>,
+    ) -> Self {
+        Self {
+            digest: None,
+            id,
+            title,
+            description,
+            version,
+            icon,
+            surfaces,
+            actions,
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/plugin_package`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginPackage {
+    pub manifest: PluginManifest,
+    /// Bounds: `minLength` 1, `maxLength` 524288.
+    pub backend: String,
+    /// Bounds: `minLength` 1, `maxLength` 2097152.
+    pub web: String,
 }
 
 /// `gateway.json` `/$defs/plugin_snapshot`.

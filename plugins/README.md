@@ -1,0 +1,70 @@
+# Vis panel plugins
+
+A plugin is a single JSON file with the extension `.visplugin`. It contains a
+manifest, a synchronous backend and a React view with its own React runtime.
+The SDK builds the file independently. Installing it needs no Vis rebuild,
+Node installation or separate service.
+
+## Install Kanban
+
+1. Save [kanban.visplugin](kanban/kanban.visplugin) on a phone or desktop.
+2. Open a session as the gateway owner. In the right sidebar choose
+   **Group actions → Install plugin…** and select the file.
+3. Review the package details and press **Install Kanban**. On a second device
+   paired to the same gateway, choose Kanban from **Group actions**.
+   The devices share the board. The task menu supports touch controls.
+
+Only install packages from sources you trust. Installation applies to the
+gateway. Uninstall removes the package but keeps the state. A package with
+the same id can read that state. Installing over a live package requires the
+current digest. The new implementation must read existing state unchanged.
+
+Agent access starts disabled. Press **Agent** in an idle session. In a Python
+session try `print(await kanban.read())` or
+`await kanban.add(title="Review the release")`. Keep the session visible.
+Press **Agent** again to revoke access. Switching session, gateway or package
+revokes the grant. Browser control shares the client extension slot.
+
+## Build and test
+
+Use Node.js 24 or later in this directory.
+
+```sh
+npm ci
+npm test
+```
+
+The test command rebuilds Kanban, checks types and runs the tests. Run
+`npm run build` for the package alone. These dependencies are separate from
+the gateway and Companion builds.
+
+## Create another plugin
+
+Copy the Kanban directory and change its source files. For an app in
+`notes/`, run `node sdk/build.mjs notes` and distribute `notes/notes.visplugin`.
+
+- In `contract.json`, change the id constant in `$defs.invocation`, title,
+  description and `x-plugin` metadata. The id starts with a lowercase ASCII
+  letter and uses lowercase letters and digits. Include the sidebar surface.
+  Define the state with an integer revision, a read request and discriminated
+  actions. Keep the read variant first in `request.oneOf`. The generator
+  supports closed objects with required fields, strings, string enums, safe
+  integers, arrays and local references. Tool arguments are required strings.
+- In `server.ts`, return initial state at revision zero. Each mutation returns
+  a new state at the next revision. In `worker.ts`, handle requests and
+  delegate writes to the reducer. In `plugin.ts`, default-export the result
+  of `definePlugin`. Keep the backend synchronous. The gateway runs each
+  invocation in fresh QuickJS with no Node APIs or host bindings. Ordinary
+  snapshot reads use stored state directly.
+- In `web.tsx`, default-export a React view with the generated props
+  `state`, `busy` and `dispatch`. It runs in a sandboxed frame. The SDK
+  uses a MessageChannel for state, actions and theme changes. Use
+  `theme('color-fg')` from `../sdk/theme` or `var(--vis-color-fg)` in CSS.
+  Vis maintainers refresh the public theme types with
+  `npm run gen:plugin-theme` in `apps/vis-companion`.
+
+The build generates `contract.ts` with types, validators and limits, plus
+`plugin.json` and the distributable package. Agent tool declarations are
+derived from the installed manifest. The gateway limits the backend to
+512 KiB, the view to 2 MiB, a request to 64 KiB and state to 1 MiB.
+Each invocation has 32 MiB of runtime memory and a 300 ms deadline.

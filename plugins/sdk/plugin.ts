@@ -1,4 +1,4 @@
-/** A trusted package is compiled into the gateway. The host owns storage and revision checks. */
+/** The gateway owns storage and revision checks. */
 export function definePlugin<
   const Manifest extends { id: string },
   State extends { revision: number },

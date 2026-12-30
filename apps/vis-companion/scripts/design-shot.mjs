@@ -1,0 +1,103 @@
+// Take reference shots from the running design server. Never start a second Vite.
+import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
+import { parseArgs } from 'node:util';
+import { chromium } from 'playwright';
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    check: { type: 'boolean' }, device: { type: 'string' }, theme: { type: 'string' },
+    scene: { type: 'string' }, state: { type: 'string' }, variables: { type: 'boolean' },
+  },
+});
+const devices = {
+  desktop: { viewport: { width: 1360, height: 900 } },
+  phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
+};
+const files = readdirSync('src/components/ui').filter(file => /^[\w-]+\.tsx$/.test(file)).map(file => file.slice(0, -4));
+const base = 'http://127.0.0.1:15274/';
+for (const term of [...positionals, values.scene, values.state, values.theme]) {
+  if (term !== undefined && !/^[\w-]+$/.test(term)) throw Error('Invalid name: ' + term);
+}
+
+async function check(page) {
+  const sections = await page.locator('[data-example]').evaluateAll(nodes => nodes.map(node => ({
+    id: node.id, files: (node.dataset.files ?? '').split(' '), overflow: node.scrollWidth - node.clientWidth,
+  })));
+  assert.equal(new Set(sections.map(item => item.id)).size, sections.length);
+  assert.deepEqual(files.filter(file => !sections.some(item => item.files.includes(file))), [], 'Missing UI examples');
+  assert.deepEqual(sections.filter(item => item.overflow > 1), [], 'Clipped sections');
+  const palette = await page.locator('#color-picker').getAttribute('data-roles');
+  assert(palette.includes('--vis-swatch-picker-foreground') && palette.includes('--vis-swatch-editor-background'));
+  const navigation = page.getByRole('button', { name: 'Design navigation' });
+  if (await navigation.isVisible()) await navigation.click();
+  await page.locator('nav a[href="#button"]').click();
+  await page.waitForURL('**#button');
+  assert.equal(await page.locator('header').first().evaluate(header => header.getBoundingClientRect().top), 0,
+    'Section links must keep the navigation and theme picker in view');
+  const button = page.locator('#button');
+  await button.locator('button').first().click();
+  await button.getByText('Pressed 1').waitFor();
+  await button.locator('summary').click();
+  await button.locator('[data-variable="--vis-button-height"]').waitFor();
+  await page.locator('#dialog button').first().click();
+  await page.getByRole('dialog').first().waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').first().waitFor({ state: 'hidden' });
+  if (await navigation.isVisible()) await navigation.click();
+  await page.getByRole('searchbox', { name: 'Find a component' }).fill('Settings');
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  const screen = page.frameLocator('#screen-Settings iframe');
+  await screen.locator('body[data-scene-ready=navigation]').waitFor();
+  await page.locator('#screen-Settings summary').click();
+}
+
+const browser = await chromium.launch();
+try {
+  for (const device of values.device ? [values.device] : Object.keys(devices)) {
+    assert(Object.hasOwn(devices, device), 'Unknown device');
+    for (const theme of values.theme ? [values.theme] : ['blockether-light', 'blockether-dark']) {
+      const page = await browser.newPage({ ...devices[device], reducedMotion: 'reduce' });
+      const errors = [];
+      page.on('pageerror', error => { console.error(error.message); errors.push(error.message); });
+      const query = new URLSearchParams({ theme });
+      if (values.scene) query.set('scene', values.scene);
+      if (values.state) query.set('state', values.state);
+      const response = await page.goto(base + '?' + query);
+      assert(response?.ok(), 'Open the dev server first');
+      assert(!(await response.text()).includes('CapacitorStorage.'), 'The catalogue must not seed gateway storage');
+      await page.waitForSelector(values.scene ? 'body[data-scene-ready]' : 'body[data-design-ready]');
+      await page.evaluate(() => document.fonts.ready);
+      assert.equal(await page.locator('vite-error-overlay').count(), 0, 'Vite reported a build error');
+      if (!values.scene) assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+      if (values.check) {
+        await check(page);
+        console.log('Checked', device, theme);
+      } else {
+        for (const id of positionals.length ? positionals : ['']) {
+          const target = id && page.locator('article#' + id);
+          const viewport = page.viewportSize();
+          if (target) {
+            assert.equal(await target.count(), 1, 'Unknown section: ' + id);
+            if (values.variables) await target.locator(':scope > details > summary').click();
+            // Locator screenshots clip at the scroll pane. Keep the requested width and
+            // pointer but give a tall specimen enough space for every row.
+            const extra = await target.evaluate(node => node.offsetHeight - node.closest('main').clientHeight);
+            if (extra > 0) await page.setViewportSize({ ...viewport, height: viewport.height + extra + 1 });
+            await target.evaluate(node => node.scrollIntoView());
+          }
+          const name = values.scene ? [values.scene, values.state].filter(Boolean).join('.') : id || 'overview';
+          const path = 'design-shots/' + [name, device, theme, 'png'].join('.');
+          await (target || page).screenshot({ path, animations: 'disabled' });
+          if (target) await page.setViewportSize(viewport);
+          console.log(path);
+        }
+      }
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  }
+} finally {
+  await browser.close();
+}

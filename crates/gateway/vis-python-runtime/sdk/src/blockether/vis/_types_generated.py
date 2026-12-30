@@ -2085,6 +2085,33 @@ AppDoorAnswer: TypeAlias = (
 )
 
 
+class PluginActionSpec(TypedDict):
+    kind: str
+    description: str
+    params: list[str]
+
+
+class PluginManifest(TypedDict):
+    digest: NotRequired[str]
+    id: str
+    title: str
+    description: str
+    version: str
+    icon: str
+    surfaces: list[str]
+    actions: list[PluginActionSpec]
+
+
+class PluginCatalog(TypedDict):
+    plugins: list[PluginManifest]
+
+
+class PluginPackage(TypedDict):
+    manifest: PluginManifest
+    backend: str
+    web: str
+
+
 class PluginSnapshot(TypedDict):
     installed: bool
     state: JSONValue
@@ -10655,6 +10682,8 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/generate/models": "GenerationModels",
     "GET /v1/mcp/servers": "McpServers",
     "GET /v1/models": "ModelsCatalog",
+    "GET /v1/plugins": "PluginCatalog",
+    "GET /v1/plugins/:name": "PluginPackage",
     "GET /v1/projects": "ProjectList",
     "GET /v1/projects/overview": "ProjectOverview",
     "GET /v1/provider-presets": "ProviderPresets",

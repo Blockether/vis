@@ -91,7 +91,7 @@ function openEditor(state: string, ready: () => void) {
   return () => cancelAnimationFrame(frame);
 }
 
-// These frames run Look itself. The parent reads each scene's ready flag.
+// These frames run the selected scenes. The parent reads each scene's ready flag.
 const lookPermissions = 'allow-scripts allow-forms allow-same-origin';
 
 function PhoneComparison({ ready }: { ready: () => void }) {
@@ -99,7 +99,7 @@ function PhoneComparison({ ready }: { ready: () => void }) {
   useEffect(() => {
     const frames = document.querySelectorAll<HTMLIFrameElement>('iframe[data-comment-phone]');
     const timer = window.setInterval(() => {
-      if (![...frames].every(frame => frame.contentDocument?.body?.dataset.lookReady)) return;
+      if (![...frames].every(frame => frame.contentDocument?.body?.dataset.sceneReady)) return;
       clearInterval(timer);
       ready();
     }, 100);

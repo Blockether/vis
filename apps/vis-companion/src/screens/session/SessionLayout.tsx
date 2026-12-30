@@ -3,7 +3,7 @@ import { ConversationLayout } from '../../components/ConversationLayout';
 import { TeamView } from '../../components/team-view';
 import { ExportChoices } from '../../components/SessionExportMenu';
 import { BrowserSession, BrowserDock } from '../../components/BrowserSession';
-import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { AppRevealContext, SessionAppViewsContext, SessionAppsReadContext } from '../../components/app-view';
 import { BackgroundTasks } from '../../components/BackgroundTasks';
 import { ProviderSettingsContext } from '../../components/chat-content';
@@ -13,7 +13,6 @@ import { nextActiveFile, withOpenFile, type OpenFile } from '../../lib/open-file
 import { FilePanel } from '../../components/FilePanel';
 import { HumanInputPrompt } from '../../components/HumanInputPrompt';
 import { LivePanel } from '../../components/LivePanel';
-import { PanelLoading } from '../../components/PanelLoading';
 import { PasteEditor } from '../../components/PasteEditor';
 import { PromptAudit } from '../../components/PromptAudit';
 import { SessionAppSlot } from '../../components/SessionAppSlot';
@@ -35,8 +34,6 @@ import { ScopedSettingsScreen } from '../settings/ScopedSettingsScreen';
 import { SessionFooter } from './SessionFooter';
 import { TranscriptPane } from './TranscriptPane';
 import type { SessionViewModel } from './model';
-
-const PluginPanel = lazy(() => import('../../plugins/PluginPanel').then(module => ({ default: module.PluginPanel })));
 
 function WorkspaceFiles({ model, id }: { model: SessionViewModel; id: string }) {
   const { client, sid } = model.route;
@@ -100,11 +97,7 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
       client={client}
       sid={sid}
       selected={selectedTab}
-      apps={!client.isMember && (
-        <Suspense fallback={<PanelLoading label="Loading apps…" />}>
-          <PluginPanel client={client} sid={sid} />
-        </Suspense>
-      )}
+      plugins={client.isMember ? undefined : client}
       processes={processes && <div className="contents" ref={setTaskPane}>{processes}</div>}
       onSelect={(id) => {
         setSideTab(id);

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { GatewayClient } from '../lib/gateway';
+import { mockGateway } from '../test-gateway';
 import { SessionSidebar } from './SessionSidebar';
 
 afterEach(cleanup);
@@ -77,31 +79,37 @@ it('starts without a browser, adds browsers from the menu and closes any tab ind
   expect(screen.queryByRole('tab', { name: 'Browser' })).toBeNull();
 });
 
-it('opens Apps on demand and persists its tab only for that session', () => {
+it('opens a named plugin tab from the group menu and persists it per session', async () => {
+  const manifest = { id: 'notes', title: 'Notes', description: 'Take notes', version: '1', icon: 'notes',
+    digest: 'abc', actions: [], surfaces: ['sidebar'] };
+  const gateway = mockGateway({
+    plugins: { plugins: [manifest] }, pluginPackage: { manifest, backend: '', web: 'init()' },
+    runPlugin: { installed: true, state: { revision: 1 } },
+  });
+  const plugins = new GatewayClient({ url: 'https://gateway.test', token: 'test-token' });
   const sidebar = (sid: string) => <SessionSidebar client={{ suggestFiles: async () => [] }}
     sid={sid} selected="files" onSelect={vi.fn()} onOpen={vi.fn()} onClose={vi.fn()}
-    files={null} review={null} processes={null} live={null} apps={<input aria-label="Task draft" />} />;
+    files={null} review={null} processes={null} live={null} plugins={plugins} />;
   const view = render(sidebar('plugins-first'));
-  const apps = () => screen.queryByRole('tab', { name: 'Apps' });
-  const open = () => {
+  const tab = () => screen.queryByRole('tab', { name: 'Notes' });
+  const open = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Group actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Apps' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Notes' }));
   };
-  expect(apps()).toBeNull();
-  open();
-  const draft = screen.getByRole('textbox', { name: 'Task draft' });
-  fireEvent.change(draft, { target: { value: 'Plan' } });
+  expect(tab()).toBeNull();
+  await open();
+  expect(screen.queryByRole('tab', { name: 'Apps' })).toBeNull();
+  const frame = await screen.findByTitle('Notes');
   fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
-  expect(draft).not.toBeVisible();
-  open();
-  expect(screen.getByRole('textbox', { name: 'Task draft' })).toHaveValue('Plan');
-  expect(apps()).toHaveAttribute('aria-selected', 'true');
+  expect(frame).not.toBeVisible();
+  await open();
+  expect(screen.getByTitle('Notes')).toBe(frame);
+  expect(tab()).toHaveAttribute('aria-selected', 'true');
   view.rerender(sidebar('plugins-second'));
-  expect(apps()).toBeNull();
+  expect(tab()).toBeNull();
   view.rerender(sidebar('plugins-first'));
-  expect(apps()).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Close Apps tab' }));
-  view.rerender(sidebar('plugins-second'));
-  view.rerender(sidebar('plugins-first'));
-  expect(apps()).toBeNull();
+  expect(await screen.findByRole('tab', { name: 'Notes' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Close Notes tab' }));
+  expect(tab()).toBeNull();
+  for (const request of gateway.to('runPlugin')) expect(request.body).toMatchObject({ operation: 'read' });
 });

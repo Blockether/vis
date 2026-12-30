@@ -5,84 +5,116 @@ import { GatewayClient } from '../lib/gateway';
 import type { PluginSnapshot } from '../lib/wire.generated';
 import { inOrder, mockGateway, reply } from '../test-gateway';
 import { PluginPanel } from './PluginPanel';
+import type { HostMessage } from './client';
 
-const available = { installed: false, state: null } satisfies PluginSnapshot;
-const installed = { installed: true, state: { revision: 0, cards: [] } } satisfies PluginSnapshot;
-const edited = { installed: true, state: {
-  revision: 1, cards: [{ id: 'task-1', title: 'Ship', column: 'todo' }],
-} } satisfies PluginSnapshot;
+const manifest = { id: 'notes', digest: 'abc', title: 'Notes', description: 'Take notes', version: '1.0', icon: 'notes',
+  surfaces: ['sidebar', 'fullscreen'], actions: [{ kind: 'add', params: ['title'], description: 'Add a note.' }] };
+const pkg = { manifest, backend: 'main()', web: 'app()' };
+const installed = { installed: true, state: { revision: 0 } } satisfies PluginSnapshot;
+const edited = { installed: true, state: { revision: 1 } } satisfies PluginSnapshot;
+const action = { kind: 'add', title: 'Ship' };
+const channels: MessageChannel[] = [];
 
 afterEach(() => {
   cleanup();
+  channels.splice(0).forEach(({port1, port2}) => { port1.close(); port2.close(); });
   vi.restoreAllMocks();
 });
 
 function open() {
   const client = new GatewayClient({ url: 'https://gateway.test', token: 'test-token' });
-  return render(<PluginPanel client={client} sid="kanban" />);
+  const remove = vi.fn();
+  const view = render(<PluginPanel client={client} sid="notes" manifest={manifest} active onUninstalled={remove} />);
+  return { view, remove };
+}
+
+function connect(source: Window | null) {
+  const channel = new MessageChannel();
+  channels.push(channel);
+  const responses: HostMessage[] = [];
+  channel.port2.onmessage = event => responses.push(event.data);
+  fireEvent(window, Object.assign(new Event('message'), {
+    source, origin: 'null', data: { kind: 'ready' }, ports: [channel.port1],
+  }));
+  return { responses, send: (action: object) => channel.port2.postMessage({ kind: 'dispatch', id: 1, action }) };
 }
 
 function click(name: string) {
   fireEvent.click(screen.getByRole('button', { name }));
 }
 
-function resume() {
-  const panel = screen.getByRole('region', { name: 'Apps' });
-  vi.spyOn(panel, 'getClientRects').mockReturnValue(Object.assign([new DOMRect()], { item: () => null }));
-  fireEvent(document, new Event('visibilitychange'));
-}
-
-it('installs, keeps the same draft across surfaces and confirms uninstall', async () => {
-  const gateway = mockGateway({ runPlugin: inOrder(available, installed, edited, available) });
-  open();
-  fireEvent.click(await screen.findByRole('button', { name: 'Install Kanban' }));
-  const input = await screen.findByRole('textbox', { name: 'New task' });
-  fireEvent.change(input, { target: { value: 'Ship' } });
+it('keeps one isolated frame across surfaces and confirms uninstall', async () => {
+  const gateway = mockGateway({ pluginPackage: pkg, runPlugin: inOrder(installed, { installed: false, state: null }) });
+  const { remove } = open();
+  const frame = await screen.findByTitle('Notes');
+  expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+  expect(frame.getAttribute('srcdoc')).toContain("frame-src 'none'");
   click('Full screen');
-  expect(screen.getByRole('dialog')).toContainElement(input);
+  expect(screen.getByTitle('Notes')).toBe(frame);
   click('Exit full screen');
-  expect(screen.getByRole('textbox', { name: 'New task' })).toBe(input);
-  expect(input).toHaveValue('Ship');
-  click('Add');
-  expect(await screen.findByText('Ship')).toBeVisible();
-  click('App options');
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Uninstall Kanban' }));
-  expect(gateway.to('runPlugin')).toHaveLength(3);
+  expect(screen.getByTitle('Notes')).toBe(frame);
+  click('Plugin options');
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Uninstall Notes' }));
+  expect(gateway.to('runPlugin')).toHaveLength(1);
   click('Uninstall');
-  expect(await screen.findByRole('button', { name: 'Install Kanban' })).toBeEnabled();
-  expect(gateway.to('runPlugin').map(call => call.body)).toEqual([
-    { id: 'kanban', operation: 'read' },
-    { id: 'kanban', operation: 'install' },
-    { id: 'kanban', operation: 'dispatch', revision: 0, action: { kind: 'add', title: 'Ship' } },
-    { id: 'kanban', operation: 'uninstall' },
-  ]);
+  await waitFor(() => expect(remove).toHaveBeenCalledWith('notes'));
+  expect(gateway.to('runPlugin')[1].body).toEqual({ operation: 'uninstall', id: 'notes', digest: 'abc' });
 });
 
-it('picks up installation on a second device and ignores an earlier read after an edit', async () => {
-  const gateway = mockGateway({ runPlugin: inOrder(available, installed) });
+it('ignores a foreign channel, rejects undeclared commands and dispatches with host revision and id', async () => {
+  const gateway = mockGateway({ pluginPackage: pkg, runPlugin: inOrder(installed, edited) });
+  const { view } = open();
+  const frame = await screen.findByTitle<HTMLIFrameElement>('Notes');
+  const foreign = connect(window);
+  foreign.send(action);
+  const { responses, send } = connect(frame.contentWindow);
+  send({ kind: 'uninstall' });
+  await waitFor(() => expect(responses).toContainEqual({ kind: 'result', id: 1, error: 'Invalid action.' }));
+  expect(foreign.responses).toHaveLength(0);
+  expect(gateway.to('runPlugin')).toHaveLength(1);
+  send(action);
+  await waitFor(() => expect(responses).toContainEqual(expect.objectContaining({ kind: 'render', state: edited.state })));
+  expect(gateway.to('runPlugin')[1].body).toEqual({ id: 'notes', digest: 'abc', operation: 'dispatch', revision: 0, action });
+  view.unmount();
+  send(action);
+  await act(async () => new Promise(resolve => setTimeout(resolve, 10)));
+  expect(gateway.to('runPlugin')).toHaveLength(2);
+});
+
+it('refreshes after a conflict without replacing the unsaved view', async () => {
+  mockGateway({ pluginPackage: pkg, runPlugin: inOrder(installed, reply(409), edited) });
   open();
-  await screen.findByRole('button', { name: 'Install Kanban' });
-  resume();
-  const input = await screen.findByRole('textbox', { name: 'New task' });
+  const frame = await screen.findByTitle<HTMLIFrameElement>('Notes');
+  const { responses, send } = connect(frame.contentWindow);
+  send(action);
+  await waitFor(() => expect(responses).toContainEqual(expect.objectContaining({ kind: 'render', state: edited.state })));
+  expect(screen.getByTitle('Notes')).toBe(frame);
+  expect(screen.getByRole('alert')).toBeVisible();
+});
+
+it('sends the host layout size to the sandbox at startup without scaling', async () => {
+  mockGateway({ pluginPackage: pkg, runPlugin: installed });
+  open();
+  const frame = await screen.findByTitle<HTMLIFrameElement>('Notes');
+  vi.spyOn(frame, 'clientWidth', 'get').mockReturnValue(390);
+  vi.spyOn(frame, 'clientHeight', 'get').mockReturnValue(752);
+  const post = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {});
+  connect(frame.contentWindow);
+  expect(post).toHaveBeenCalledWith({ kind: 'viewport', width: 390, height: 752 }, '*');
+});
+
+it('ignores a pending read when a later dispatch succeeds', async () => {
   let resolve!: (value: PluginSnapshot) => void;
   const held = new Promise<PluginSnapshot>(done => { resolve = done; });
-  gateway.answer({ runPlugin: inOrder(held, edited) });
-  resume();
-  fireEvent.change(input, { target: { value: 'Ship' } });
-  click('Add');
-  expect(await screen.findByText('Ship')).toBeVisible();
-  await act(async () => resolve(installed));
-  expect(screen.getByText('Ship')).toBeVisible();
-});
-
-it('refreshes a board after a conflict and leaves the unsent title intact', async () => {
-  const gateway = mockGateway({ runPlugin: inOrder(installed, reply(409), edited) });
+  const gateway = mockGateway({ pluginPackage: pkg, runPlugin: inOrder(installed, held, edited) });
   open();
-  const input = await screen.findByRole('textbox', { name: 'New task' });
-  fireEvent.change(input, { target: { value: 'Check the release' } });
-  click('Add');
-  await waitFor(() => expect(gateway.to('runPlugin')).toHaveLength(3));
-  expect(await screen.findByText('Ship')).toBeVisible();
-  expect(input).toHaveValue('Check the release');
-  expect(screen.getByRole('alert')).toBeVisible();
+  const frame = await screen.findByTitle<HTMLIFrameElement>('Notes');
+  const { responses, send } = connect(frame.contentWindow);
+  click('Plugin options');
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Refresh plugin' }));
+  await waitFor(() => expect(gateway.to('runPlugin')).toHaveLength(2));
+  send(action);
+  await waitFor(() => expect(responses).toContainEqual(expect.objectContaining({ kind: 'render', state: edited.state })));
+  await act(async () => resolve(installed));
+  expect(responses.filter(message => message.kind === 'render').at(-1)?.state).toEqual(edited.state);
 });

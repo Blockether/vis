@@ -80,16 +80,6 @@ fn holds(path: &Path, text: &[u8], data: &[u8]) -> bool {
 }
 
 fn generate(root: &Path, check: bool) -> std::io::Result<()> {
-    let mut plugins = std::process::Command::new("node");
-    plugins
-        .current_dir(root)
-        .arg("apps/vis-companion/scripts/gen-plugins.mjs");
-    if check {
-        plugins.arg("--check");
-    }
-    if !plugins.status()?.success() {
-        return Err(std::io::Error::other("Plugin contract generation failed"));
-    }
     time_names::check(root)?;
     contract_form::check(root)?;
     let schema = openapi::read_schema(root, "gateway");

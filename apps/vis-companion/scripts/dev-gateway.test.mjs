@@ -230,7 +230,11 @@ describe('companion dev server shown at the address of a gateway', () => {
     const { default: config } = await import('../vite.config.ts');
     const { plugins } = await config({ command: 'serve', mode: 'development' });
     const seed = plugins.flat().find((plugin) => plugin?.name === 'vis-dev-gateway-autoconnect');
-    const [script] = seed.transformIndexHtml();
+    const { designRequest } = await import('./design-server.ts');
+    const page = path => seed.transformIndexHtml('', { path });
+    expect(page('/design.html')).toEqual([]);
+    expect(designRequest.run(true, () => page('/index.html'))).toEqual([]);
+    const [script] = page('/index.html');
     expect(script.children).toBe(sameOriginConnectionStorageScript());
     expect(script.children).not.toContain('token');
   });

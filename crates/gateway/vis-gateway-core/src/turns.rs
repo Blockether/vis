@@ -219,6 +219,29 @@ pub trait Turns: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
+    fn plugin_package(
+        &self,
+        _id: String,
+    ) -> ApiFuture<'_, vis_contract::extensions::PluginPackage> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "unavailable",
+                "Plugins are unavailable.",
+            ))
+        })
+    }
+
+    fn plugin_catalog(&self) -> ApiFuture<'_, vis_contract::extensions::PluginCatalog> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "unavailable",
+                "Plugins are unavailable.",
+            ))
+        })
+    }
+
     fn plugin(
         &self,
         _command: vis_contract::extensions::PluginCommand,

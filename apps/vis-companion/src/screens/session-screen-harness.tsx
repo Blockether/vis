@@ -242,6 +242,7 @@ export function renderSessionScreen({
   };
   // The attach answers at once here, so nothing waits for the read beside it.
   known.openSession ??= () => new Promise(() => {});
+  known.plugins ??= async () => ({ plugins: [] });
   known.noteSessionDefaultModel ??= (_sid: string, model: unknown) => model;
   // Anything else the screen or one of its children reaches for answers the way
   // an empty gateway does: a cache knows nothing, a request resolves to nothing.

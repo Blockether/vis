@@ -1,27 +1,58 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { GatewayClient } from '../lib/gateway';
-import { mockGateway } from '../test-gateway';
-import { PluginPanel } from './PluginPanel';
+import { inOrder, mockGateway } from '../test-gateway';
+import { PluginInstaller } from './PluginInstaller';
+import { usePluginCatalog } from './use-plugin-catalog';
 
-vi.mock('./views.generated', async importOriginal => {
-  const generated = await importOriginal<typeof import('./views.generated')>();
-  const notes = { manifest: { id: 'notes', title: 'Notes', description: 'Take notes.' } };
-  return { ...generated, apps: { ...generated.apps, notes } };
-});
+const manifest = { id: 'board', title: 'Board', description: 'Notes', version: '1.0',
+  icon: 'board', surfaces: ['sidebar'], actions: [] };
+const pkg = { manifest, web: 'app()', backend: 'main()' };
 
 afterEach(cleanup);
 
-it('only reads the selected app and lets the user return to the catalog', async () => {
-  const gateway = mockGateway({ runPlugin: { installed: false, state: null } });
+function open() {
   const client = new GatewayClient({ url: 'https://gateway.test', token: 'test-token' });
-  render(<PluginPanel client={client} sid="catalog" />);
-  expect(screen.getByRole('button', { name: /Notes/ })).toBeVisible();
+  const select = vi.fn();
+  function Fixture() {
+    const catalog = usePluginCatalog(client, true, select);
+    return <>
+      <PluginInstaller catalog={catalog} />
+      {Array.from(catalog.entries.values()).map(item => <span key={item.id}>{item.digest}</span>)}
+    </>;
+  }
+  render(<Fixture />);
+  return select;
+}
+
+function upload(source: string) {
+  const file = new File([source], 'plugin.visplugin');
+  Object.assign(file, { text: async () => source });
+  fireEvent.change(screen.getByLabelText('Plugin package'), { target: { files: [file] } });
+}
+
+it('does not send invalid files to the gateway', async () => {
+  const gateway = mockGateway({ plugins: { plugins: [] } });
+  open();
+  upload('{}');
+  expect(await screen.findByRole('alert')).toHaveTextContent('.visplugin');
   expect(gateway.to('runPlugin')).toHaveLength(0);
-  fireEvent.click(screen.getByRole('button', { name: /Kanban/ }));
-  expect(await screen.findByRole('button', { name: 'Install Kanban' })).toBeVisible();
-  expect(gateway.to('runPlugin').map(call => call.body)).toEqual([{ id: 'kanban', operation: 'read' }]);
-  fireEvent.click(screen.getByRole('button', { name: 'All apps' }));
-  expect(screen.getByRole('button', { name: /Notes/ })).toBeVisible();
+});
+
+it('confirms replacement with the previous fingerprint and opens the new install', async () => {
+  const gateway = mockGateway({
+    plugins: inOrder({ plugins: [{ ...manifest, digest: 'old' }] }, { plugins: [{ ...manifest, digest: 'new' }] }),
+    runPlugin: { installed: true, state: { revision: 0 } },
+  });
+  const select = open();
+  await screen.findByText('old');
+  upload(JSON.stringify(pkg));
+  expect(await screen.findByText(/This replaces/)).toBeVisible();
+  expect(screen.getByText(/retained data/)).toBeVisible();
+  expect(gateway.to('runPlugin')).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Install Board' }));
+  await waitFor(() => expect(select).toHaveBeenCalledWith('plugin:board'));
+  expect(gateway.to('runPlugin')[0].body).toEqual({ operation: 'install', id: 'board', package: pkg, digest: 'old' });
+  expect(screen.getByText('new')).toBeVisible();
 });

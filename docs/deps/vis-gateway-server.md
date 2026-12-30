@@ -11,6 +11,7 @@
 | `vis-lang-clojure` | Run Clojure tools and serve the JVM sources | About 390 KiB of Clojure source plus the worker. JVM dependencies resolve on first use |
 | `vis-lang-rust` | Run Cargo tools and the REPL driver | Uses the installed Rust toolchain for evaluation |
 | `vis-python-runtime` | Check the system interpreter probe | Probe text and decoder only |
+| `rquickjs` | Run panel reducers in a fresh JS context with resource limits and no host functions | Links one QuickJS C engine and Rust bindings. No Node installation or separate process. |
 | `vis-cli` | Parse commands and render pinned help | CLI text and validation alone |
 | `vis-codec` | Discovery record JSON and key digest | Shared with `vis-gateway-core` |
 | `vis-store` | Route all store calls through `Store` | Rows and trait only |

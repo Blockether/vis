@@ -22,8 +22,8 @@ export async function checkSidebars(browser, base) {
   for (const touch of [true, false]) {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 }, isMobile: touch, hasTouch: touch, reducedMotion: 'reduce' });
     const scene = async (name, state) => {
-      await page.goto(base + 'look.html?scene=' + name + '&state=' + state + '&theme=modern-light');
-      await page.waitForSelector('body[data-look-ready=' + state + ']');
+      await page.goto(base + 'design.html?scene=' + name + '&state=' + state + '&theme=modern-light');
+      await page.waitForSelector('body[data-scene-ready=' + state + ']');
       await page.evaluate(() => { document.documentElement.dataset.style = 'modern'; });
       await page.evaluate(() => document.fonts.ready);
     };

@@ -2,9 +2,9 @@ import { cva, type VariantProps } from 'class-variance-authority';
 
 import { BAND_EDGE_CLASS, iconControlClass } from './classes';
 
-const textFaces = ['default', 'outline', 'cancel', 'ghost', 'destructive', 'remove', 'overlay'] as const;
-const textSizes = ['default', 'sm', 'panel', 'inline'] as const;
-const iconSizes = ['icon', 'icon-roomy', 'icon-band'] as const;
+export const textFaces = ['default', 'outline', 'cancel', 'ghost', 'destructive', 'remove', 'overlay'] as const;
+export const textSizes = ['default', 'sm', 'panel', 'inline'] as const;
+export const iconSizes = ['icon', 'icon-roomy', 'icon-band'] as const;
 const composerVariants = ['composer', 'composer-starting', 'composer-recording', 'composer-send', 'composer-stop'] as const;
 
 const dimmed = 'disabled:border-edge disabled:bg-panel-2 disabled:text-muted';

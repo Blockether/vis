@@ -21,6 +21,55 @@
 - Companion relay: no device tokens or OAuth callbacks.
 - Take the client of a gateway from `clientFor(conn)`: the list and the open session then share their reads.
 
+## Design system
+
+Open [the design system](http://127.0.0.1:15274/) on the dev machine. It uses Companion's
+stylesheet and React controls. Search the left navigation by component, slot, variable or screen
+state. On a phone the sidebar icon opens navigation. Switch the theme in the header.
+Open an example's variables to read the current values, copy a CSS reference or inspect the source.
+An unset override shows `initial`. The control supplies the fallback.
+
+Each new shared control needs a live example. Add a default export to
+`apps/vis-companion/src/design/<name>.example.tsx`. Vite discovers it and the sidebar reads
+the section name. Give it a unique id and the stems of its real files in `src/components/ui/`.
+Include disabled, active and error states where relevant. Keep state local.
+
+```tsx
+import { Button } from '../components/ui/button';
+import { Example } from './Example';
+
+export default function Retry() {
+  return (
+    <Example id="retry" title="Retry" summary="Repeat a failed action." files={['button']}>
+      <Button variant="outline">Retry</Button>
+      <Button variant="outline" disabled>Retry</Button>
+    </Example>
+  );
+}
+```
+
+For a screen that needs its own viewport or focus, register its states in `src/look/registry.ts`.
+Expand it under Screens to interact inline. Full screen opens that state alone.
+
+Run these in `apps/vis-companion` while the dev web is up.
+
+```sh
+npm run test:design
+npm run design:shot
+npm run design:shot -- button search-input
+npm run design:shot -- button --variables --device phone --theme blockether-dark
+npm run design:shot -- --scene Settings --state navigation
+```
+
+The screenshot command reads port 15274. It saves PNGs to `design-shots/` for phone and
+desktop in light and dark by default. Inspect all four and test open, hover, focus and pressed
+states. The design check verifies coverage of shared controls, clipping, interactions and an
+inline screen. For changes to an actual screen, check it in the running app as well.
+
+The gallery and plugin SDK read public properties from `src/tokens.css` and
+`src/lib/themes.generated.css`. After adding or removing a property, run
+`npm run gen:plugin-theme`. Typecheck verifies the generated names in `plugins/sdk/`.
+
 ## Theme typography
 
 Set public names on `:root` in an unlayered rule or on the root style. Remove an override to restore

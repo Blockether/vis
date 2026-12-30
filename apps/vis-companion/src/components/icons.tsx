@@ -257,7 +257,7 @@ export function FolderIcon({ open, hasNews }: { open: boolean; hasNews?: boolean
   return <Mark icon={open ? FolderOpen : Folder} className={hasNews ? 'size-(--vis-icon-row) text-status-new' : 'size-(--vis-icon-row) text-dialog-hint'} />;
 }
 
-const sidebarMarks = { files: FolderOpen, browser: Globe, apps: LayoutGrid, review: GitPullRequest, processes: Activity, live: Radio };
+const sidebarMarks = { files: FolderOpen, browser: Globe, review: GitPullRequest, processes: Activity, live: Radio };
 
 export function SidebarTabIcon({ tab }: { tab: keyof typeof sidebarMarks }) {
   return <Mark icon={sidebarMarks[tab]} className="size-(--vis-icon-row)" />;
@@ -1039,6 +1039,14 @@ const APP_MARKS: Record<ViewAppIcon, LucideIcon> = {
   lightning: Zap,
   board: SquareKanban,
 };
+
+const pluginMarks = new Map<string, LucideIcon>(Object.entries(APP_MARKS));
+pluginMarks.set('kanban', SquareKanban);
+pluginMarks.set('notes', FileText);
+
+export function PluginIcon({ name, className }: { name: string; className?: string }) {
+  return <Mark icon={pluginMarks.get(name) ?? LayoutGrid} className={className} />;
+}
 
 export function AppIcon({ name, className }: { name?: ViewAppIcon; className?: string }) {
   return <Mark icon={APP_MARKS[appIconName(name)]} className={className} />;

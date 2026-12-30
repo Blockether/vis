@@ -6,6 +6,8 @@ import type { Session } from './lib/wire.generated';
  * against the contract and keeps private paths outside it.
  */
 export const ROUTES = {
+  plugins: 'GET /v1/plugins',
+  pluginPackage: 'GET /v1/plugins/:name',
   runPlugin: 'POST /v1/plugins/actions/run',
   addProvider: 'POST /v1/providers',
   addProviderAccount: 'POST /v1/providers/:provider-id/accounts',

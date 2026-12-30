@@ -127,8 +127,8 @@ async function checkEffects(page) {
 async function checkControls(page, width, touch, modern) {
   const mouse = width >= 640 && !touch;
   const theme = modern ? 'modern-dark' : 'blockether-light';
-  await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=Typography&state=embedded&theme=' + theme);
-  await page.waitForSelector('body[data-look-ready=embedded]');
+  await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=Typography&state=embedded&theme=' + theme);
+  await page.waitForSelector('body[data-scene-ready=embedded]');
   await page.evaluate(() => document.fonts.ready);
   await checkControlIcons(page, width, mouse);
   await checkColors(page);
@@ -312,8 +312,8 @@ async function checkPalettes(page) {
 async function checkStates(page) {
   const background = (selector) => page.locator(selector).first().evaluate((el) => getComputedStyle(el).backgroundColor);
   const scene = async (name, state) => {
-    await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=' + name + '&state=' + state);
-    await page.waitForSelector('body[data-look-ready=' + state + ']');
+    await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=' + name + '&state=' + state);
+    await page.waitForSelector('body[data-scene-ready=' + state + ']');
   };
   await scene('SessionsPolish', 'now');
   assert.ok(await page.locator('[data-session-row]').count());
@@ -347,8 +347,8 @@ async function checkStates(page) {
 }
 
 async function checkSession(page, width, touch) {
-  await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=SessionFooter&state=queued&theme=blockether-dark');
-  await page.waitForSelector('body[data-look-ready=queued]');
+  await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=SessionFooter&state=queued&theme=blockether-dark');
+  await page.waitForSelector('body[data-scene-ready=queued]');
   await checkSessionIcons(page, width, touch);
   const session = () => page.evaluate(() => {
     const css = (selector) => getComputedStyle(document.querySelector(selector));
@@ -413,8 +413,8 @@ async function checkSession(page, width, touch) {
 
 async function checkModels(page, width, touch) {
   const mouse = width >= 640 && !touch;
-  await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=ModelPicker&state=balanced');
-  await page.waitForSelector('body[data-look-ready=balanced]');
+  await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=ModelPicker&state=balanced');
+  await page.waitForSelector('body[data-scene-ready=balanced]');
   await checkModelIcons(page, width, mouse);
   const read = () => page.evaluate(() => {
     const model = getComputedStyle(document.querySelector('.picker-model'));

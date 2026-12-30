@@ -15,6 +15,7 @@ name = "vis"
 path = "src/main.rs"
 
 [dependencies]
+rquickjs = "=0.15.0"
 vis-injection-guard = { path = "../vis-injection-guard", features = ["native"] }
 vis-cli = { path = "../vis-cli" }
 vis-engine = { path = "../vis-engine" }

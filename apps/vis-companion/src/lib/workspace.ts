@@ -1,10 +1,14 @@
 import { randomUuid } from './uuid';
 
-export const titles = { files: 'Files', review: 'Review', browser: 'Browser', apps: 'Apps', processes: 'Tasks', live: 'Live' };
-export type Kind = keyof typeof titles;
+export const titles = { files: 'Files', review: 'Review', browser: 'Browser', processes: 'Tasks', live: 'Live' };
+export type PluginKind = `plugin:${string}`;
+export type Kind = keyof typeof titles | PluginKind;
+export function isPlugin(kind: Kind): kind is PluginKind {
+  return typeof kind === 'string' && kind.startsWith('plugin:') && kind.length > 7;
+}
 // Tools are available in the group menu but never open by themselves.
-export function isPanelTool(kind: Kind): kind is 'browser' | 'apps' {
-  return kind === 'browser' || kind === 'apps';
+export function isPanelTool(kind: Kind): kind is 'browser' | PluginKind {
+  return kind === 'browser' || isPlugin(kind);
 }
 export type Tab = { id: string; kind: Kind };
 export type Group = { id: string; tabs: Tab[]; active: string };
@@ -97,7 +101,7 @@ export function restore(key: string, kinds: Kind[], selected: string): Saved {
   function valid(node: Tree): boolean {
     if (!unique(node.id)) return false;
     if ('tabs' in node) return Array.isArray(node.tabs) && node.tabs.some(t => t.id === node.active)
-      && node.tabs.every(t => unique(t.id) && Object.hasOwn(titles, t.kind) && (t.kind === 'browser' || t.kind === 'files' || t.id === t.kind));
+      && node.tabs.every(t => unique(t.id) && (Object.hasOwn(titles, t.kind) || isPlugin(t.kind)) && (t.kind === 'browser' || t.kind === 'files' || t.id === t.kind));
     return typeof node.across === 'boolean' && Number.isFinite(node.ratio) && node.ratio >= 0.1 && node.ratio <= 0.9
       && valid(node.first) && valid(node.second);
   }

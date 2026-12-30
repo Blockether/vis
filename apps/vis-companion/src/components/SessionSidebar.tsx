@@ -1,15 +1,15 @@
 import { useWorkspaceDrag } from './use-workspace-drag';
 import { randomUuid } from '../lib/uuid';
-import { change, dock, initial, position, groups, layout, isPanelTool, remove, restore, titles, visible, type Edge, type Group, type Kind, type Tab, type Tree } from '../lib/workspace';
+import { change, dock, initial, position, groups, layout, isPanelTool, isPlugin, remove, restore, titles, visible, type Edge, type Group, type Kind, type Tab, type Tree } from '../lib/workspace';
 import { DropdownMenu } from './ui/dropdown-menu';
 import { WorkspaceDivider } from './WorkspaceDivider';
 
 import { BrowserContext } from '../lib/browser-control';
 import { browserScope } from '../lib/browser-profile';
-import { Activity, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { lazy, Suspense, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import { cn } from '../lib/utils';
-import { CloseIcon, MoreIcon, SideBySideIcon, SidebarTabIcon, StackedIcon } from './icons';
+import { CloseIcon, MoreIcon, PluginIcon, UploadIcon, SideBySideIcon, SidebarTabIcon, StackedIcon } from './icons';
 import { iconSize } from './ui/classes';
 import { BrowserPanel } from './BrowserPanel';
 import { FileFinder } from './FileFinder';
@@ -17,6 +17,11 @@ import { PanelLoading } from './PanelLoading';
 import { CloseButton } from './ui/button';
 import { CloseAction } from './ui/closable';
 import { ConversationSidebar, ConversationTabs } from './ConversationPanel';
+
+import { usePluginCatalog } from '../plugins/use-plugin-catalog';
+import { PluginInstaller } from '../plugins/PluginInstaller';
+
+const PluginPanel = lazy(() => import('../plugins/PluginPanel').then(module => ({ default: module.PluginPanel })));
 
 type Props = {
   under?: RefObject<HTMLElement | null>;
@@ -27,7 +32,7 @@ type Props = {
   onSelect: (id: string) => void;
   onOpen: (path: string) => void;
   onClose: () => void;
-  apps?: ReactNode;
+  plugins?: GatewayClient;
   files: ReactNode;
   fileGroup?: (id: string) => ReactNode;
   review: ReactNode;
@@ -35,19 +40,18 @@ type Props = {
   live: ReactNode;
 };
 
-export function SessionSidebar({ under, client, sid, spaceIds, selected, onSelect, onOpen, onClose, apps, files, fileGroup, review, processes, live }: Props) {
+export function SessionSidebar({ under, client, sid, spaceIds, selected, onSelect, onOpen, onClose, plugins, files, fileGroup, review, processes, live }: Props) {
   const scope = browserScope(client.base, sid, spaceIds);
   const storage = JSON.stringify(['workspace', scope ?? ['loading', client.base], sid]);
   const kinds: Kind[] = ['files'];
   if (review) kinds.push('review');
   kinds.push('browser');
-  if (apps) kinds.push('apps');
   if (processes) kinds.push('processes');
   if (live) kinds.push('live');
   return (
     <ConversationSidebar label="Session sidebar" under={under}>
-      <Workspace key={storage} {...{ fileGroup, storage, kinds, scope, selected, onSelect, onClose, sid }}
-        panels={{ processes, review, live, apps, files: <>
+      <Workspace key={storage} {...{ fileGroup, plugins, storage, kinds, scope, selected, onSelect, onClose, sid }}
+        panels={{ processes, review, live, files: <>
           <FileFinder key={sid} client={client} sid={sid} onOpen={onOpen} hasFiles={!!files} />
           {files && <div className="min-h-0 flex-1">{files}</div>}
         </> }} />
@@ -55,14 +59,21 @@ export function SessionSidebar({ under, client, sid, spaceIds, selected, onSelec
   );
 }
 
-type WorkspaceProps = Pick<Props, 'selected' | 'onSelect' | 'onClose' | 'sid' | 'fileGroup'> & {
+type WorkspaceProps = Pick<Props, 'selected' | 'onSelect' | 'onClose' | 'sid' | 'fileGroup' | 'plugins'> & {
   storage: string;
   scope: string | null;
   kinds: Kind[];
-  panels: Record<Exclude<Kind, 'browser'>, ReactNode>;
+  panels: Record<Exclude<keyof typeof titles, 'browser'>, ReactNode>;
 };
 
-function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, onClose, panels }: WorkspaceProps) {
+function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, selected, onSelect, onClose, panels }: WorkspaceProps) {
+  const control = useContext(BrowserContext);
+  const catalog = usePluginCatalog(plugins, control?.visible ?? true, onSelect);
+  const kinds = [...builtins, ...catalog.entries.keys()];
+  const title = (kind: Kind) => isPlugin(kind) ? catalog.entries.get(kind)!.title : titles[kind];
+  const icon = (kind: Kind) => isPlugin(kind)
+    ? <PluginIcon name={catalog.entries.get(kind)!.icon} className={iconSize.row} />
+    : <SidebarTabIcon tab={kind} />;
   const [saved] = useState(() => restore(storage, kinds, selected));
   const [tree, setTree] = useState(saved.tree);
   const [focus, setFocus] = useState(saved.focus);
@@ -132,7 +143,6 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
     activate(dock(tree, tab, group, edge, before), tab.id);
   }
 
-  const control = useContext(BrowserContext);
   useLayoutEffect(() => {
     if (!control?.enabled) return;
     return control.tabs.bind({
@@ -181,6 +191,7 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
       minWidth: 'calc(var(--vis-icon-action) * 14 * ' + minWidth + ')',
       minHeight: 'calc(var(--vis-header-height) * 4 * ' + minHeight + ')',
     }}>
+    {plugins && <PluginInstaller catalog={catalog} />}
     {cells.map(({ node, box }) => {
       if (!('tabs' in node)) return <WorkspaceDivider key={node.id} split={node} box={box}
         resize={ratio => setTree(change(tree, node.id, () => ({ ...node, ratio: Math.max(0.1, Math.min(0.9, ratio)) })))} />;
@@ -195,9 +206,9 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
         place({ id, kind: 'browser' }, group, edge);
       }
       const choices = group.tabs.map(tab => ({
-        id: tab.id, label: titles[tab.kind], icon: <SidebarTabIcon tab={tab.kind} />,
+        id: tab.id, label: title(tab.kind), icon: icon(tab.kind),
         after: <CloseAction face="tab" selected={tab === current} className={tab === current ? 'bg-accent' : undefined}
-          aria-label={'Close ' + titles[tab.kind] + ' tab'} onClick={() => close(group, tab.id)} />,
+          aria-label={'Close ' + title(tab.kind) + ' tab'} onClick={() => close(group, tab.id)} />,
         events: {
           ...handlers(tab),
           onAuxClick(event: React.MouseEvent) {
@@ -222,13 +233,15 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
         <ConversationTabs label="Session sidebar" choices={choices} selected={current.id} onSelect={id => activate(tree, id)}
           draggable actions={<>
               <DropdownMenu label="Group actions" icon={<MoreIcon />} align="end" items={[
-                ...kinds.map(kind => ({ id: kind, label: titles[kind], icon: <SidebarTabIcon tab={kind} /> })),
+                ...kinds.map(kind => ({ id: kind, label: title(kind), icon: icon(kind) })),
+                ...(plugins ? [{ id: 'install', label: 'Install plugin…', icon: <UploadIcon className={iconSize.row} /> }] : []),
                 { id: 'actions', label: '', isSeparator: true },
                 { id: 'right', label: 'Split right', icon: <SideBySideIcon className={iconSize.row} /> },
                 { id: 'down', label: 'Split down', icon: <StackedIcon className={iconSize.row} /> },
                 { id: 'before-close', label: '', isSeparator: true },
                 { id: 'close', label: 'Close tab', icon: <CloseIcon className={iconSize.row} /> },
               ]} onSelect={id => {
+                if (id === 'install') return catalog.choose();
                 if (id === 'right') return split('right');
                 if (id === 'down') return split('bottom');
                 if (id === 'close') return close(group, current.id);
@@ -255,13 +268,18 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
     })}
     {tools.map(({ tab, group, box }) => {
       const active = (control?.visible ?? true) && group.active === tab.id;
-      return <div key={tab.id} style={position(box)}
+      return <div key={tab.id} hidden={!active} style={position(box)}
         className={cn('pointer-events-none absolute flex flex-col', !active && 'hidden')}
         onFocusCapture={() => { if (focused !== group) activate(tree, tab.id); }}
         onPointerDownCapture={() => { if (focused !== group) activate(tree, tab.id); }}>
         <div className="h-[var(--vis-session-header-height,var(--vis-header-height))] shrink-0" />
         <div className={cn('flex min-h-0 flex-1 flex-col overflow-auto', !moving && 'pointer-events-auto')}>
-          {tab.kind === 'apps' ? <Activity mode={active ? 'visible' : 'hidden'}>{panels.apps}</Activity>
+          {isPlugin(tab.kind) ? (
+            <Suspense fallback={<PanelLoading label={'Loading ' + title(tab.kind) + '…'} />}>
+              {plugins && <PluginPanel active={active} key={catalog.entries.get(tab.kind)!.digest} client={plugins} sid={sid}
+                manifest={catalog.entries.get(tab.kind)!} onUninstalled={catalog.remove} />}
+            </Suspense>
+          )
             : scope === null ? <PanelLoading label="Loading Browser…" /> : (
             <BrowserPanel slot={tab.id} session={JSON.stringify(['browser', scope, sid, tab.id])} scope={scope}
               active={active} focused={focused === group} />

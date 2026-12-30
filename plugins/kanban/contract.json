@@ -3,20 +3,12 @@
   "$id": "https://vis.blockether.com/schema/kanban.json",
   "title": "Kanban",
   "description": "Organize tasks on a shared board. Move cards from To do to In progress and Done.",
+  "x-plugin": {
+    "version": "1.0.0",
+    "icon": "kanban",
+    "surfaces": ["sidebar", "fullscreen"]
+  },
   "$defs": {
-    "plugin": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": { "const": "kanban" },
-        "title": { "type": "string", "minLength": 1 },
-        "description": { "type": "string", "minLength": 1 },
-        "version": { "const": "1.0.0" },
-        "actions": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "surfaces": { "type": "array", "items": { "enum": ["sidebar", "fullscreen"] } }
-      },
-      "required": ["id", "title", "description", "version", "actions", "surfaces"]
-    },
     "column": { "enum": ["todo", "doing", "done"] },
     "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
     "title": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "\\S" },
@@ -87,7 +79,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "id": { "$ref": "#/$defs/plugin/properties/id" },
+        "id": { "const": "kanban" },
         "state": { "anyOf": [{ "$ref": "#/$defs/board" }, { "type": "null" }] },
         "request": { "$ref": "#/$defs/request" }
       },

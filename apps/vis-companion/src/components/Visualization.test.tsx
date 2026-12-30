@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { menuPosition } from '../lib/anchored-menu';
 import { isKeyboardCovering, readViewportMetrics } from '../lib/viewport-metrics';
 import appHtml from '../../index.html?raw';
-import lookHtml from '../../look.html?raw';
+import designHtml from '../../design.html?raw';
 import { VISUALIZATION_SHELL, VISUALIZATION_SIZE } from '../lib/visualization';
 import { previewEdits, VisualizationPrompt } from '../lib/visualization-prompt';
 import { SessionEventsContext } from '../lib/session-events';
@@ -17,7 +17,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 // Chrome clips isolated frames at device scale when the mobile viewport
 // forbids scaling, even when the frame reports the correct innerWidth.
-it.each([['app', appHtml], ['look', lookHtml]])('allows the %s viewport to paint the full sandbox', (_, html) => {
+it.each([['app', appHtml], ['design', designHtml]])('allows the %s viewport to paint the full sandbox', (_, html) => {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const viewport = doc.querySelector<HTMLMetaElement>('meta[name="viewport"]')?.content;
   expect(viewport).toContain('width=device-width');

@@ -1,0 +1,33 @@
+import { properties } from './properties';
+import components from '../component-colors.css?raw';
+import tokens from '../tokens.css?raw';
+import colors from '../lib/themes.generated.css?raw';
+
+const files = import.meta.glob<string>(['../components/ui/*.tsx', '!../components/ui/*.test.tsx'], { eager: true, query: '?raw', import: 'default' });
+
+export const names = properties(tokens, colors);
+export const source = (stem: string) => files['../components/ui/' + stem + '.tsx'];
+
+export function roles(...prefixes: string[]) {
+  return names.filter(name => prefixes.some(prefix => name.startsWith('--vis-' + prefix + '-')));
+}
+
+// Some component families share roles across slots.
+const bindings = [...components.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
+const shared: { [stem: string]: string[] } = {
+  'search-input': ['search'], 'icon-text': ['inline'], 'dictate-button': ['dictate'],
+  'dropdown-menu': ['menu'], 'floating-window': ['window'], 'range-slider': ['range'],
+  'level-slider': ['slider'], 'form-label': ['label'], 'radio-group': ['radio'],
+  checkbox: ['choice'], button: ['control', 'icon-button'], input: ['field'], textarea: ['field'],
+  toggle: ['choice'], 'toggle-group': ['choice'], switch: ['choice'], select: ['choice'],
+};
+
+export function componentRoles(stems: string[]) {
+  const sources = stems.map(source).join('\n');
+  const slots = [...sources.matchAll(/(?:data-slot=|['"]data-slot['"]:\s*)['"]([\w-]+)['"]/g)].map(match => match[1]);
+  const prefixes = [...stems, ...slots, ...stems.flatMap(stem => shared[stem] ?? [])];
+  const styles = bindings.filter(([, selector]) => slots.some(slot => selector.includes('data-slot="' + slot + '"')))
+    .map(([, , body]) => body).join('\n');
+  const direct = (sources + '\n' + styles).match(/--vis-[\w-]+/g) ?? [];
+  return [...new Set([...roles(...prefixes), ...direct.filter(name => names.includes(name))])].sort();
+}

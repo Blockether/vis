@@ -551,8 +551,39 @@ export interface SdkStateEntries {
   value: { [key: string]: JsonValue };
 }
 
+export interface PluginActionSpec {
+  kind: string;
+  description: string;
+  params: string[];
+}
+
+export interface PluginManifest {
+  /** Gateway fingerprint of the installed package. */
+  digest?: string;
+  id: string;
+  title: string;
+  description: string;
+  version: string;
+  icon: string;
+  surfaces: string[];
+  actions: PluginActionSpec[];
+}
+
+export interface PluginPackage {
+  manifest: PluginManifest;
+  backend: string;
+  web: string;
+}
+
+export interface PluginCatalog {
+  plugins: PluginManifest[];
+}
+
 export interface PluginCommand {
   id: string;
+  package?: PluginPackage;
+  /** Fingerprint of the active package. */
+  digest?: string;
   operation: 'install' | 'read' | 'dispatch' | 'worker' | 'uninstall';
   revision?: number;
   /** The extension defines the fields of its action. */
@@ -7287,64 +7318,6 @@ export type CouncilEntryId = number;
 
 /** Exclusive entry-ID cursor; zero starts a page. */
 export type CouncilCursor = number;
-
-export interface KanbanPlugin {
-  id: 'kanban';
-  title: string;
-  description: string;
-  version: '1.0.0';
-  actions: string[];
-  surfaces: ('sidebar' | 'fullscreen')[];
-}
-
-export type KanbanColumn = 'todo' | 'doing' | 'done';
-
-export type KanbanId = string;
-
-export type KanbanTitle = string;
-
-export interface KanbanCard {
-  id: KanbanId;
-  title: KanbanTitle;
-  column: KanbanColumn;
-}
-
-export interface KanbanBoard {
-  revision: number;
-  cards: KanbanCard[];
-}
-
-export type KanbanAction =
-  | {
-      kind: 'add';
-      title: KanbanTitle;
-    }
-  | {
-      kind: 'move';
-      id: KanbanId;
-      column: KanbanColumn;
-    }
-  | {
-      kind: 'edit';
-      id: KanbanId;
-      title: KanbanTitle;
-    }
-  | {
-      kind: 'delete';
-      id: KanbanId;
-    };
-
-export type KanbanRequest =
-  | {
-      kind: 'read';
-    }
-  | KanbanAction;
-
-export interface KanbanInvocation {
-  id: 'kanban';
-  state: KanbanBoard | null;
-  request: KanbanRequest;
-}
 
 /** The portable provider vocabulary every SDK renders: the limits report with its rows, windows and sources, and the model catalog with price, billing, capabilities and the limits of each model's provider. */
 export type Provider = ProviderReport;

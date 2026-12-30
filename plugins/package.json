@@ -1,0 +1,28 @@
+{
+  "name": "vis-plugin-workspace",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node sdk/build.mjs kanban",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "npm run build && npm run typecheck && vitest run"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "26.1.1",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "jsdom": "31.0.1",
+    "rolldown": "1.2.19",
+    "typescript": "7.1.2",
+    "vitest": "5.1.1"
+  }
+}

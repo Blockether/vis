@@ -3,7 +3,8 @@ import { resolve } from 'node:path';
 import { constants, deflateRawSync } from 'node:zlib';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig, type Plugin, type PreviewServer, type ViteDevServer } from 'vite';
+import { defineConfig, type IndexHtmlTransformContext, type Plugin, type PreviewServer, type ViteDevServer } from 'vite';
+import { designRequest, designServer } from './scripts/design-server';
 import pkg from './package.json' with { type: 'json' };
 import {
   devConnectionStorageScript,
@@ -98,8 +99,6 @@ const DEV_BLANK_PAGE_RECOVERY = [
 ].join('\n');
 // https://vite.dev/config/
 export default defineConfig(async ({ command, mode }) => {
-  // `npm run look` (scripts/look.mjs) sets VIS_LOOK=1: it opens look.html, never the app.
-  const look = process.env.VIS_LOOK === '1';
   // The transcript export is a document of a session, not the app: it keeps the Vis look.
   const brand = mode === 'export' ? null : buildBrand();
   // VIS_DEV_AT_GATEWAY=1: a proxy shows this dev server at the address of a gateway, also to other
@@ -155,6 +154,7 @@ export default defineConfig(async ({ command, mode }) => {
     // The preview page carries the same bearer tokens as the dev page: loopback only.
     preview: { host: '127.0.0.1', port: 5274 },
     plugins: [
+      designServer(),
       mode !== 'export' && {
         name: 'vis-browser-script',
         buildStart() {
@@ -192,7 +192,8 @@ export default defineConfig(async ({ command, mode }) => {
       {
         name: 'vis-dev-gateway-autoconnect',
         apply: 'serve',
-        transformIndexHtml() {
+        transformIndexHtml(_: string, context: IndexHtmlTransformContext) {
+          if (designRequest.getStore() || context.path !== '/index.html') return [];
           const children = atGateway ? sameOriginConnectionStorageScript() : devConnectionStorageScript(devGateways);
           return children ? [{ tag: 'script', children, injectTo: 'head-prepend' as const }] : [];
         },
@@ -282,8 +283,7 @@ export default defineConfig(async ({ command, mode }) => {
       port: 5273,
       // The first transform of the app takes about a second, so the server does it at start.
       // The session screen loads after the list, and the first click must not wait for it.
-      // Look opens its own page, so it warms that one.
-      warmup: { clientFiles: look ? ['./src/look/main.tsx'] : ['./src/main.tsx', './src/screens/SessionScreen.tsx'] },
+      warmup: { clientFiles: ['./src/main.tsx', './src/screens/SessionScreen.tsx'] },
     },
   };
 });

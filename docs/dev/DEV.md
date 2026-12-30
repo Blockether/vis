@@ -5,6 +5,9 @@
 - The dev web is Vite on `127.0.0.1:15273`, run by launchd (`local.vis.dev.web`, `web.plist` in the dev home). Tailscale shows it
   on port 17890 of this machine and sends `/v1` and the other gateway paths to the gateway. A saved change shows there at once,
   so never leave the checkout broken. Never start a second one, and never put the gateway token into its page (`VIS_DEV_AT_GATEWAY`).
+- The same Vite process serves the [design system](http://127.0.0.1:15274/) on a separate
+  loopback origin. It shares the compiler and live updates. It never seeds gateway credentials.
+  Keep port 15274 free. See [the Companion guide](COMPANION.md#design-system) for examples and screenshots.
 - Try changes on this instance and its real database. Never copy the database or home, and never start a second gateway to test.
 - To test the built Companion, run `.github/scripts/dev-web` and open `http://127.0.0.1:17890`. It builds the checkout in about
   6 s, and the gateway serves it without a restart. An open tab needs a reload.
@@ -20,5 +23,5 @@
   Never import the SDK from that package or change its files: sessions stop when they differ from the reviewed ones.
 - `./dev.sh` does it all: takes new commits when it can fast-forward, builds the gateway, stops stray Vis processes, and
   restarts the gateway when it is down or its build changed. It starts Vite only when it is down. Then open `http://127.0.0.1:15273`. Its Vite sends the gateway paths to the gateway.
-  `./dev.sh --open` also copies the gateway token and opens the page. It runs only on macOS, because launchd owns the jobs.
+  `./dev.sh --open` also copies the gateway token and opens Companion and the design system. It runs only on macOS, because launchd owns the jobs.
 - Restart without asking. Then check that `/healthz` shows the current protocol, and report any turns that stopped.

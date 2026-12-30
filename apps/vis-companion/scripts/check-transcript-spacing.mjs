@@ -11,8 +11,8 @@ const notes = [...cases.settled, ...cases.live].map((step) => step.assistant_pro
 
 /** Check the icon insets and the full touch area of the first close button. */
 async function checkFileTabs(page, device) {
-  await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=FilePanel&state=code&theme=blockether-light`);
-  await page.waitForSelector('body[data-look-ready="code"]');
+  await page.goto(`${server.resolvedUrls.local[0]}design.html?scene=FilePanel&state=code&theme=blockether-light`);
+  await page.waitForSelector('body[data-scene-ready="code"]');
   await checkTabClose(page, page.getByRole('tablist', { name: 'Open files' }), !device.endsWith('desktop'));
   await page.evaluate(() => document.fonts.ready);
   if (!device.endsWith('desktop')) {
@@ -97,8 +97,8 @@ try {
     // Two closed steps with no text between them stand 26px apart, title to title.
     // A phone sets the title in smaller ink, so the same rows stand 2px further apart there.
     const closedSteps = device === 'phone' ? 12 : 10;
-    await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=visualization&theme=blockether-dark`);
-    await page.waitForSelector('body[data-look-ready="visualization"]');
+    await page.goto(`${server.resolvedUrls.local[0]}design.html?scene=RunCases&state=visualization&theme=blockether-dark`);
+    await page.waitForSelector('body[data-scene-ready="visualization"]');
     await page.evaluate(() => document.fonts.ready);
     const previews = await page.locator('iframe').evaluateAll((frames) => {
       const ink = (node) => {
@@ -130,8 +130,8 @@ try {
       }
     }
     await checkResize('visualization');
-    await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=messages&theme=blockether-dark`);
-    await page.waitForSelector('body[data-look-ready="messages"]');
+    await page.goto(`${server.resolvedUrls.local[0]}design.html?scene=RunCases&state=messages&theme=blockether-dark`);
+    await page.waitForSelector('body[data-scene-ready="messages"]');
     await page.evaluate(() => document.fonts.ready);
     const offsets = await page.locator('.type-answer').first().evaluate((answer) => {
       const textLeft = (item) => item.getBoundingClientRect().left + parseFloat(getComputedStyle(item).paddingLeft);
@@ -173,8 +173,8 @@ try {
     assert.deepEqual(samples.answer, body);
     await checkResize('messages');
     for (const state of ['closed', 'open', 'expanded', 'live']) {
-      await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=${state}&theme=blockether-dark`);
-      await page.waitForSelector(`body[data-look-ready="${state}"]`);
+      await page.goto(`${server.resolvedUrls.local[0]}design.html?scene=RunCases&state=${state}&theme=blockether-dark`);
+      await page.waitForSelector(`body[data-scene-ready="${state}"]`);
       await page.evaluate(() => document.fonts.ready);
       assert.deepEqual(await metrics('.type-progress p'), body);
       if (state === 'open') {

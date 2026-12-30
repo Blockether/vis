@@ -1,0 +1,48 @@
+{
+  "id": "kanban",
+  "title": "Kanban",
+  "description": "Organize tasks on a shared board. Move cards from To do to In progress and Done.",
+  "version": "1.0.0",
+  "icon": "kanban",
+  "surfaces": [
+    "sidebar",
+    "fullscreen"
+  ],
+  "actions": [
+    {
+      "kind": "read",
+      "params": [],
+      "description": "Read the current Kanban board with card ids and revision."
+    },
+    {
+      "kind": "add",
+      "params": [
+        "title"
+      ],
+      "description": "Add a new task to To do."
+    },
+    {
+      "kind": "move",
+      "params": [
+        "id",
+        "column"
+      ],
+      "description": "Move a card by id to todo, doing or done."
+    },
+    {
+      "kind": "edit",
+      "params": [
+        "id",
+        "title"
+      ],
+      "description": "Rename a card by id."
+    },
+    {
+      "kind": "delete",
+      "params": [
+        "id"
+      ],
+      "description": "Delete one card by id."
+    }
+  ]
+}

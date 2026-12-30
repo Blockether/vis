@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { expectedScale } from './check-icons.mjs';
 
 async function checkPicker(page, base, touch) {
-  await page.goto(base + 'look.html?scene=ModelPicker&state=exact&theme=modern-light');
-  await page.waitForSelector('body[data-look-ready=exact]');
+  await page.goto(base + 'design.html?scene=ModelPicker&state=exact&theme=modern-light');
+  await page.waitForSelector('body[data-scene-ready=exact]');
   const search = page.getByLabel('Search models');
   const panel = page.getByRole('dialog', { name: 'Model' });
   for (const [width, height] of [[320, 568], [359, 740], [360, 740], [390, 844], [568, 320],
@@ -83,8 +83,8 @@ async function checkPicker(page, base, touch) {
 }
 
 async function checkSurfaces(page, base, touch) {
-  await page.goto(base + 'look.html?scene=Overlays&state=controls');
-  await page.waitForSelector('body[data-look-ready=controls]');
+  await page.goto(base + 'design.html?scene=Overlays&state=controls');
+  await page.waitForSelector('body[data-scene-ready=controls]');
   const button = (name) => page.getByRole('button', { name, exact: true });
   const panel = page.locator('dialog[open], [role=dialog], [role=listbox], [role=menu]').last();
   const assertFits = async (label) => {
@@ -183,8 +183,8 @@ async function checkSurfaces(page, base, touch) {
 async function checkQueue(page, base) {
   for (const state of ['paste', 'message']) {
     await page.setViewportSize({ width: 844, height: 240 });
-    await page.goto(base + 'look.html?scene=QueueEdit&state=' + state);
-    await page.waitForSelector('body[data-look-ready=' + state + ']');
+    await page.goto(base + 'design.html?scene=QueueEdit&state=' + state);
+    await page.waitForSelector('body[data-scene-ready=' + state + ']');
     const dialog = page.getByRole('dialog');
     for (const [width, height] of [[844, 240], [320, 568], [768, 1024]]) {
       await page.setViewportSize({ width, height });

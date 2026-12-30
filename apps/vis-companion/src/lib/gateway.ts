@@ -6,7 +6,7 @@
 // prompt a re-pair.
 
 import { browserExtensions, type BrowserClient } from './browser-control';
-import type { ClientCalls, ClientLease, ClientExtensions, PluginCommand, PluginSnapshot } from './wire.generated';
+import type { ClientCalls, ClientLease, ClientExtensions, PluginCatalog, PluginCommand, PluginPackage, PluginSnapshot } from './wire.generated';
 import { ObjectUrl } from './object-url';
 import { hasPasteFence } from './paste';
 import { getSpeechPrefs } from './storage';
@@ -2360,6 +2360,14 @@ export class GatewayClient {
     urgent = false,
   ): Promise<T> {
     return (await this.requestFull<T>(method, path, body, signal, undefined, urgent)).data as T;
+  }
+
+  plugins(signal?: AbortSignal): Promise<PluginCatalog> {
+    return this.request('GET', '/v1/plugins', undefined, signal);
+  }
+
+  pluginPackage(id: string, signal?: AbortSignal): Promise<PluginPackage> {
+    return this.request('GET', '/v1/plugins/' + encodeURIComponent(id), undefined, signal);
   }
 
   plugin(command: PluginCommand, signal?: AbortSignal): Promise<PluginSnapshot> {

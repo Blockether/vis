@@ -2,16 +2,16 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import { Toggle } from '../components/ui/toggle';
 import { GatewayError, type GatewayClient } from '../lib/gateway';
 import { useSessionActive } from '../lib/session-active';
-import type { ClientCallResult, ClientCalls } from '../lib/wire.generated';
+import type { ClientCallResult, ClientCalls, PluginManifest } from '../lib/wire.generated';
 import { workerCall } from './client';
-import { pluginExtensions, type PluginId } from './symbols.generated';
+import { pluginExtensions } from './symbols';
 
 const FIRST_RECHECK_MS = 8;
 const RETRY_MS = 500;
 // The app does not know when a turn runs, so this is also the longest wait for a first call.
 const IDLE_POLL_MS = 1000;
 
-type Props = { client: GatewayClient; sid: string; id: PluginId };
+type Props = { client: GatewayClient; sid: string; manifest: PluginManifest };
 type Phase = 'off' | 'connecting' | 'on';
 type Control = Props & { phase: Phase; error: string };
 
@@ -30,13 +30,14 @@ function refusal(reason: unknown) {
 }
 
 /** Installs one app’s tools in one session, only while the button is pressed. */
-export function PluginAgent({ client, sid, id }: Props) {
+export function PluginAgent({ client, sid, manifest }: Props) {
   const active = useSessionActive();
-  const [control, setControl] = useState<Control>({ client, sid, id, phase: 'off', error: '' });
+  const [control, setControl] = useState<Control>({ client, sid, manifest, phase: 'off', error: '' });
   // Changing the app, session or gateway requires fresh consent.
-  if (control.client !== client || control.sid !== sid || control.id !== id) {
-    setControl({ client, sid, id, phase: 'off', error: '' });
+  if (control.client !== client || control.sid !== sid || control.manifest.id !== manifest.id || control.manifest.digest !== manifest.digest) {
+    setControl({ client, sid, manifest, phase: 'off', error: '' });
   }
+  const grant = control.manifest;
   const enabled = control.phase !== 'off';
 
   const execute = useEffectEvent(async (call: ClientCalls['calls'][number], signal: AbortSignal): Promise<ClientCallResult> => {
@@ -44,7 +45,7 @@ export function PluginAgent({ client, sid, id }: Props) {
       return { status: 'failure', error: { type: 'PluginError', message: 'Return to this session to use this app.' } };
     }
     try {
-      const result = await workerCall(client, id, call, signal);
+      const result = await workerCall(client, grant, call, signal);
       return { status: 'success', result };
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : 'App command failed.';
@@ -54,7 +55,7 @@ export function PluginAgent({ client, sid, id }: Props) {
 
   useEffect(() => {
     if (!enabled) return;
-    const transport = client.browser(sid, pluginExtensions(id));
+    const transport = client.browser(sid, pluginExtensions(grant));
     const controller = new AbortController();
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout>;
@@ -63,7 +64,7 @@ export function PluginAgent({ client, sid, id }: Props) {
     let delay = FIRST_RECHECK_MS;
     const answers = new Map<string, { result: ClientCallResult; acknowledged: boolean }>();
     function update(phase: Phase, error = '') {
-      if (!signal.aborted) setControl({ client, sid, id, phase, error });
+      if (!signal.aborted) setControl({ client, sid, manifest: grant, phase, error });
     }
     async function poll(leaseId: string) {
       while (!signal.aborted) {
@@ -113,7 +114,7 @@ export function PluginAgent({ client, sid, id }: Props) {
       window.removeEventListener('pagehide', pageHide);
       disconnect();
     };
-  }, [enabled, client, sid, id]);
+  }, [enabled, client, sid, grant]);
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-(--layout-compact)">
@@ -121,7 +122,7 @@ export function PluginAgent({ client, sid, id }: Props) {
         pressed={enabled}
         aria-busy={control.phase === 'connecting'}
         title={titles[control.phase]}
-        onPressedChange={pressed => setControl({ client, sid, id, phase: pressed ? 'connecting' : 'off', error: '' })}
+        onPressedChange={pressed => setControl({ client, sid, manifest, phase: pressed ? 'connecting' : 'off', error: '' })}
       >
         Agent
       </Toggle>

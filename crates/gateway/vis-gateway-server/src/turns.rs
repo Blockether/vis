@@ -478,7 +478,7 @@ impl Drop for Claim<'_> {
 }
 
 struct Inner {
-    plugin_lock: Mutex<()>,
+    plugins: plugins::Registry,
     store: Arc<NativeStore>,
     events: Arc<NativeEvents>,
     clock: Arc<dyn WallClock>,
@@ -519,7 +519,7 @@ impl NativeTurns {
         factories: Arc<dyn Factories>,
     ) -> Self {
         let turns = Self(Arc::new(Inner {
-            plugin_lock: Default::default(),
+            plugins: Default::default(),
             store,
             events,
             owner: vis_store::PendingOwner {
@@ -2071,6 +2071,14 @@ impl Turns for NativeTurns {
             self.0.events.end_dead_turns(abandoned.closed).await;
             Ok(())
         })
+    }
+
+    fn plugin_package(&self, id: String) -> ApiFuture<'_, vis_contract::extensions::PluginPackage> {
+        Box::pin(plugins::package(self, id))
+    }
+
+    fn plugin_catalog(&self) -> ApiFuture<'_, vis_contract::extensions::PluginCatalog> {
+        Box::pin(plugins::catalog(self))
     }
 
     fn plugin(

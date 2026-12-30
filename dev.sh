@@ -2,7 +2,7 @@
 # Bring the dev Vis of this checkout up to date. The gateway restarts only when it is down or its
 # build changed. A live Vite stays, because it shows changes itself. launchd owns both, see
 # docs/dev/DEV.md.
-# `./dev.sh --open` also copies the gateway token and opens the page.
+# `./dev.sh --open` also copies the gateway token and opens Companion and the design system.
 set -euo pipefail
 if [[ $(uname) != Darwin ]]; then
     echo 'dev.sh: the dev instance needs launchd, so it runs only on macOS' >&2
@@ -18,6 +18,7 @@ dev=$HOME/.local/share/vis-dev-main
 domain=gui/$(id -u)
 gateway_url=http://127.0.0.1:17890
 web_url=http://127.0.0.1:15273
+design_url=http://127.0.0.1:15274
 start_limit=120
 
 # Take new commits only when nothing local can conflict. Other sessions share this checkout.
@@ -86,7 +87,7 @@ if gateway_current; then
 else
     restart gateway
 fi
-if [[ -z $new_packages ]] && alive "$web_url/"; then
+if [[ -z $new_packages ]] && alive "$web_url/" && alive "$design_url/"; then
     echo 'dev.sh: Vite is up'
     web_up=1
 else
@@ -106,10 +107,12 @@ done
 curl --fail --silent --show-error --max-time 10 "$web_url/healthz"
 echo
 echo "Vis: $web_url"
+curl --fail --silent --show-error --retry 4 --retry-connrefused --max-time 10 --output /dev/null "$design_url/"
+echo "Design system: $design_url"
 if [[ ${1-} == --open ]]; then
     tr -d '\n' <"$dev/home/.vis/token" | pbcopy
     echo 'dev.sh: the token is in the clipboard'
-    open "$web_url"
+    open "$web_url" "$design_url"
 else
-    echo 'dev.sh: --open copies the token and opens the page'
+    echo 'dev.sh: --open copies the token and opens both pages'
 fi

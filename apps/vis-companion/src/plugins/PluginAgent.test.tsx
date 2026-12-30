@@ -5,10 +5,17 @@ import { GatewayClient } from '../lib/gateway';
 import type { ClientCalls, PluginCommand, PluginSnapshot } from '../lib/wire.generated';
 import { mockGateway, reply } from '../test-gateway';
 import { PluginAgent } from './PluginAgent';
-import type { KanbanBoard } from './kanban/contract';
-import { pluginExtensions } from './symbols.generated';
 
-const board = { revision: 1, cards: [{ id: 'a', title: 'Ship', column: 'todo' }] } satisfies KanbanBoard;
+import { pluginExtensions } from './symbols';
+
+const manifest = {
+  id: 'kanban', digest: 'abc', title: 'Board', description: 'Tasks', version: '1.0.0', icon: 'kanban', surfaces: ['sidebar'],
+  actions: [
+    { kind: 'add', description: 'Add a card.', params: ['title'] },
+    { kind: 'move', description: 'Move a card.', params: ['id', 'column'] },
+  ],
+};
+const board = { revision: 1, cards: [{ id: 'a', title: 'Ship', column: 'todo' }] };
 const snapshot = { installed: true, state: board } satisfies PluginSnapshot;
 
 afterEach(() => {
@@ -32,8 +39,8 @@ function harness({ lostReplies = 0 } = {}) {
     },
   });
   const client = new GatewayClient({ url: 'https://gateway.test', token: 'test-token' });
-  const view = render(<PluginAgent id="kanban" client={client} sid="first" />);
-  return { gateway, view, open: (sid: string) => view.rerender(<PluginAgent id="kanban" client={client} sid={sid} />) };
+  const view = render(<PluginAgent manifest={manifest} client={client} sid="first" />);
+  return { gateway, view, open: (sid: string, app = manifest) => view.rerender(<PluginAgent manifest={app} client={client} sid={sid} />) };
 }
 
 /** A board request that stays open until the test finishes it. */
@@ -57,11 +64,11 @@ it('installs the tools only after a press and answers a call with the board', as
   });
   expect(agent()).toHaveAttribute('aria-pressed', 'true');
   expect(gateway.to('runPlugin')[0].body).toEqual({
-    id: 'kanban', operation: 'worker', action: { kind: 'add', title: 'Ship' },
+    id: 'kanban', digest: 'abc', operation: 'worker', action: { kind: 'add', title: 'Ship' },
   } satisfies PluginCommand);
   const [registration] = gateway.to('clientExtensions');
   expect(registration.params.sid).toBe('first');
-  const tools = pluginExtensions('kanban');
+  const tools = pluginExtensions(manifest);
   expect(registration.body).toEqual(tools);
   expect(tools.extensions.map(extension => extension.name)).toEqual(['kanban']);
   expect(tools.extensions[0].symbols.map(symbol => symbol.name)).toContain('kanban.add');
@@ -170,4 +177,17 @@ it.each([[409, 'idle'], [403, 'Another client'], [500, 'Could not connect']])('s
   gateway.answer({ clientExtensions: {}, clientCalls: { calls: [] } });
   press();
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('keeps the grant on a catalog refresh and revokes it on a package change', async () => {
+  const { gateway, open } = harness();
+  press();
+  await waitFor(() => expect(gateway.to('clientResult')).toHaveLength(1));
+  open('first', { ...manifest });
+  expect(agent()).toHaveAttribute('aria-pressed', 'true');
+  expect(gateway.to('clientRelease')).toHaveLength(0);
+  open('first', { ...manifest, digest: 'replacement' });
+  expect(agent()).toHaveAttribute('aria-pressed', 'false');
+  await waitFor(() => expect(gateway.to('clientRelease')).toHaveLength(1));
+  expect(gateway.to('clientLease')).toHaveLength(1);
 });
