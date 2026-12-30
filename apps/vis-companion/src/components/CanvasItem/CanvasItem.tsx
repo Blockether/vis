@@ -34,7 +34,7 @@ import { AppIcon, CheckIcon, ImageIcon, PencilIcon, PlayIcon, PlusIcon, SpeakerI
 
 // Keep the comment mark above the item as it grows against the camera.
 const CANVAS_COMMENT_CLASS =
-  'absolute -right-2.5 bottom-[calc(100%+2px)] z-10 flex items-center text-[color:var(--cv-ink)] hover:text-accent-ink aria-expanded:text-accent-ink focus-visible:outline-(length:--focus-width) focus-visible:outline-offset-(--focus-width) focus-visible:outline-accent-edge motion-reduce:transition-none origin-[calc(100%-0.625rem)_100%] scale-[var(--cv-mark,1)] after:absolute after:left-1/2 after:top-1/2 after:min-h-full after:min-w-full after:w-[calc(44px*var(--cv-hit,1))] after:h-[calc(44px*var(--cv-hit,1))] after:-translate-x-1/2 after:-translate-y-1/2 mouse:after:w-[calc(24px*var(--cv-hit,1))] mouse:after:h-[calc(24px*var(--cv-hit,1))]';
+  'absolute -right-2.5 bottom-[calc(100%+2px)] z-10 flex items-center text-[color:var(--cv-note)] hover:text-accent-ink aria-expanded:text-accent-ink focus-visible:outline-(length:--focus-width) focus-visible:outline-offset-(--focus-width) focus-visible:outline-accent-edge motion-reduce:transition-none origin-[calc(100%-0.625rem)_100%] scale-[var(--cv-mark,1)] after:absolute after:left-1/2 after:top-1/2 after:min-h-full after:min-w-full after:w-[calc(44px*var(--cv-hit,1))] after:h-[calc(44px*var(--cv-hit,1))] after:-translate-x-1/2 after:-translate-y-1/2 mouse:after:w-[calc(24px*var(--cv-hit,1))] mouse:after:h-[calc(24px*var(--cv-hit,1))]';
 
 // Show the add mark on focus, hover, or while the person adds comments.
 const CANVAS_ADD_COMMENT_CLASS =

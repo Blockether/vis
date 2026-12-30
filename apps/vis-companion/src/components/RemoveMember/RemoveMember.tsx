@@ -81,11 +81,11 @@ function Removal({ access, shown, collapsible }: { access: Access; shown: Access
             {step === 'confirm' || busy ? (
               <>
                 <p>This member will be disconnected from this gateway immediately on all devices. Projects and files will be kept.</p>
-                <Button nativeClick disabled={busy} onClick={() => void submit()}>Confirm removal</Button>
+                <Button nativeClick variant="danger" disabled={busy} onClick={() => void submit()}>Confirm removal</Button>
                 <Button nativeClick variant="cancel" disabled={busy} onClick={() => setStep('ready')}>Cancel</Button>
               </>
             ) : (
-              <Button nativeClick onClick={() => setStep('confirm')}>Remove access</Button>
+              <Button nativeClick variant="danger" onClick={() => setStep('confirm')}>Remove access</Button>
             )}
           </li>
         </ul>

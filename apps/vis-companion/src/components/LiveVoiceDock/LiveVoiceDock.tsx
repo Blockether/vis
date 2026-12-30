@@ -32,6 +32,7 @@ export function LiveVoiceDock({ voice, onOpen }: { voice: LiveVoiceOwner; onOpen
       <Button
         variant="danger"
         size="inline"
+        className="gap-(--layout-xs)"
         aria-label="End voice mode"
         onClick={() => void voice.session.stop()}
       >

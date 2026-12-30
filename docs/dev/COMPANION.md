@@ -21,8 +21,9 @@
   Icons take a role (`iconSize`), never a size.
 - Keep label weight fixed on hover, focus, press, preview and selection.
 - Icon buttons: glyph only. No background, border, box, shadow or padding on icons or toolbars.
-  Use ink colour for hover, pressed and selected states. Space icons with row gap.
-  Use the shared icon button for an invisible hit area.
+  Use ink colour for hover, pressed and selected states.
+  The shared icon button has an invisible 44px reach. `icon-row` spaces a row of them, so neighbours split the gap.
+  `row-reach` keeps the reach of a control inside its own row of a list.
   Tab names and their close actions share one background and foreground. Keep the cross visible on touch and keyboard.
 - Apply these rules to mockups too. Test rendered controls, including open and active states.
 - For every UI change, inspect the rendered result on desktop and mobile in light and dark themes.
@@ -61,7 +62,8 @@ export default function ButtonExample() {
 give data by props. Use `variants` of `Example` for alternative views of one control.
 
 Run `npm run test:design` in `apps/vis-companion` while the dev web is up. It checks that each component draws,
-that nothing is clipped, the page itself and the production build. `node scripts/check-design.mjs Button Tabs` checks
+that nothing is clipped, that text has 3:1 contrast, that no touch area covers a neighbour, the page itself and
+the production build. `node scripts/check-design.mjs Button Tabs` checks
 two sections. Look at a changed component on phone and desktop in light and dark, also open, hovered and focused.
 Check a changed screen in the running app.
 
@@ -125,7 +127,8 @@ Set lengths on `:root` as for typography. Remove them to restore the current the
 Keep component defaults at `initial` when they inherit a shared value. Resolve fallbacks in
 `src/layout.css` or in the sheet of the component. Components use the private `--layout-*` names for spacing.
 
-- `--space-*` sets the shared scale. Use `--edge`, `--row-gap` and `--section-gap`
+- The shared spacing steps are `--space-xs`, `--space-sm`, `--space-md`, `--space-lg`, `--space-xl` and `--space-xxl`.
+  Intermediate padding follows the neighbouring steps. Use `--edge`, `--row-gap` and `--section-gap`
   for pane insets and gaps. Override one component with names such as `--search-margin`,
   `--transcript-inset` or `--composer-inset`. The queue and draft share the composer inset.
 - Layout has three heights. Use the same names in Companion and the plugin SDK.
@@ -195,7 +198,7 @@ Resolve local and density fallbacks at the control. A matching pixel count alone
 make two roles interchangeable.
 
 - Use the spacing scale for gaps and insets. Keep row heights, minimum widths and touch
-  targets independent. Changing `--space-action` must not resize a field or a settings row.
+  targets independent. Changing `--space-lg` must not resize a field or a settings row.
   Use `--height-lg` for pane headers and `--status-mark-size` for status dots.
 - A range uses `--range-thumb-size` and `--range-track-size`. Derive the offset from
   both dimensions. For a virtual list or a menu, keep the JavaScript measurement and the CSS

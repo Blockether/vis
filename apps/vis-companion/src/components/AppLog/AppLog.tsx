@@ -73,6 +73,15 @@ export function AppBandMenu({
   };
   return (
     <>
+      {errors > 0 && (
+        <span
+          aria-hidden
+          data-log-errors
+          className="grid h-4 min-w-4 shrink-0 place-items-center self-center border border-err-edge bg-err-surface px-(--layout-hairline) face-app type-caption emphasis-strong rhythm-icon figures-table text-err-ink"
+        >
+          {errors > 99 ? '99+' : errors}
+        </span>
+      )}
       <Button
         variant={variant}
         size="icon"
@@ -83,18 +92,7 @@ export function AppBandMenu({
         onClick={(event) => setMenu(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}
         data-app-log-button
       >
-        <span className="relative grid place-items-center">
-          <MoreIcon className="size-(--icon-row)" />
-          {errors > 0 && (
-            <span
-              aria-hidden
-              data-log-errors
-              className="absolute -right-3 -top-2.5 grid h-4 min-w-4 place-items-center border border-err-edge bg-err-surface px-(--layout-hairline) face-app type-caption emphasis-strong rhythm-icon figures-table text-err-ink"
-            >
-              {errors > 99 ? '99+' : errors}
-            </span>
-          )}
-        </span>
+        <MoreIcon className="size-(--icon-row)" />
       </Button>
       {menu && (
         <DropdownMenu open onOpenChange={() => setMenu(null)}><DropdownMenuContent label={`${title} actions`} at={menu}>

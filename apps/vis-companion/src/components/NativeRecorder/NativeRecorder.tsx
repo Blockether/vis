@@ -47,7 +47,7 @@ function Monitor({ capture, video, startedAt }: { capture: Capture; video: boole
   return (
     <>
       {video && <video ref={player} autoPlay muted playsInline className="max-h-[50dvh] w-full" />}
-      <div className="flex items-center gap-(--layout-md) text-accent">
+      <div className="flex items-center gap-(--layout-md) text-accent-ink">
         <svg aria-hidden="true" viewBox="0 0 192 40" preserveAspectRatio="none" className="h-12 min-w-0 flex-1 fill-current">
           {levels.map((level, index) => (
             <rect key={index} x={index * 4} y={19 - level * 19} width={3} height={2 + level * 38} />

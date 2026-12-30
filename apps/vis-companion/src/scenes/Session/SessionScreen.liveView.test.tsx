@@ -380,7 +380,8 @@ it('appends a native review note to the draft without submitting a turn', async 
   fireEvent.change(composer, { target: { value: 'Existing draft' } });
   fireEvent.keyDown(document.body, { key: 'd', ctrlKey: true });
   fireEvent.click(await screen.findByRole('button', { name: 'Comment on src/a.ts old line 3' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Add comment' }));
+  // A click can come before the row listens to its state. The control then shows a moment later.
+  fireEvent.click(await screen.findByRole('button', { name: 'Add comment' }));
   const editor = screen.getByRole('textbox', { name: 'Comment on src/a.ts line 3' });
   fireEvent.keyDown(editor, { key: 'r' });
   fireEvent.change(editor, { target: { value: 'Restore this line' } });

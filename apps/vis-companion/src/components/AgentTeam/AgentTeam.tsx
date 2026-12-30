@@ -142,7 +142,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
           if (!open) stages.setOpen(false);
           onToggle();
         }}
-        className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
+        className="w-auto min-h-6 shrink-0 rhythm-trace after:absolute after:inset-0">
         <Users className="size-(--icon-row) shrink-0 text-white" />
         <span id={label} className={cn(FOOTER_TITLE, 'text-code-duration', !dock && 'slant-upright')}>Team</span>
       </CollapsibleTrigger>

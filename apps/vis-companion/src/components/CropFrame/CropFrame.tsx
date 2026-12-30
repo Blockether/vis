@@ -137,10 +137,10 @@ export function CropFrame({ area, onChange, options = initialCrop }: { options?:
       }}
     >
       <div
-        className="absolute grid cursor-move grid-cols-3 grid-rows-3 border border-white shadow-crop"
+        className="absolute grid cursor-move grid-cols-3 grid-rows-3 border border-(--absolute-white) shadow-crop"
         style={{ left: area.x * 100 + '%', top: area.y * 100 + '%', width: area.width * 100 + '%', height: area.height * 100 + '%' }}
       >
-        {Array.from({ length: 9 }, (_, i) => <span key={i} className="pointer-events-none border border-white/25" />)}
+        {Array.from({ length: 9 }, (_, i) => <span key={i} className="pointer-events-none border border-(--absolute-white)/25" />)}
         {['nw', 'ne', 'sw', 'se'].map((handle) => (
           <span key={handle} data-handle={handle} className="absolute grid size-10 place-items-center"
             style={{
@@ -148,7 +148,7 @@ export function CropFrame({ area, onChange, options = initialCrop }: { options?:
               top: handle[0] === 'n' ? -20 : 'calc(100% - 20px)',
               left: handle[1] === 'w' ? -20 : 'calc(100% - 20px)',
             }}>
-            <span className="pointer-events-none size-3 border border-black bg-white" />
+            <span className="pointer-events-none size-3 border border-(--absolute-black) bg-(--absolute-white)" />
           </span>
         ))}
       </div>

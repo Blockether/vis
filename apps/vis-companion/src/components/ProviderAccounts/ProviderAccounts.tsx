@@ -96,7 +96,7 @@ export function ProviderAccounts({
         </form>
       )}
       {addError && (
-        <Text as="p" variant="description" role="alert" className="mt-(--layout-sm)">
+        <Text as="p" variant="description" role="alert" className="mt-(--layout-sm) text-err-ink">
           {addError}
         </Text>
       )}
@@ -147,7 +147,7 @@ export function ProviderAccounts({
                   />
                 )}
                 {errors[key] && (
-                  <Text as="p" variant="description" role="alert">
+                  <Text as="p" variant="description" role="alert" className="text-err-ink">
                     {errors[key]}
                   </Text>
                 )}

@@ -5,6 +5,7 @@ import { readdirSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
 import { checkIconPickers } from './check-button-icons.mjs';
+import { checkContrast } from './check-contrast.mjs';
 import { checkTouchAreas } from './check-touch.mjs';
 
 const { positionals: only } = parseArgs({ allowPositionals: true });
@@ -346,6 +347,9 @@ async function check(page) {
   await page.waitForURL('**#button');
   assert.equal(await page.locator('header').first().evaluate(header => header.getBoundingClientRect().top), 0,
     'Section links must keep the navigation and theme picker in view');
+  // A loading row that is taller than a session moves the list when the sessions arrive.
+  const rowHeight = selector => page.locator(`[data-component="SessionList"] ${selector}`).first().evaluate(row => row.offsetHeight);
+  assert.equal(await rowHeight('[data-skeleton-row]'), await rowHeight('[data-session-row]'), 'A loading row and a session row have one height');
   const button = page.locator('#button');
   const save = button.getByRole('button', { name: 'Save', exact: true });
   await save.focus();
@@ -391,6 +395,10 @@ try {
         assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       }
       await (only.length ? checkSections(page, only) : check(page));
+      await checkContrast(page);
+      await page.locator('[data-component="CommandSurface"]').getByRole('button', { name: 'Command palette' }).click();
+      await checkContrast(page, 'dialog[open]');
+      await page.keyboard.press('Escape');
       if (options.hasTouch && theme === 'blockether-light') {
         // These bars take the focus when they open, so their examples start closed.
         for (const name of ['BrowserFind', 'DiffSearch']) await page.locator(`[data-component="${name}"] [data-preview] button`).first().click();

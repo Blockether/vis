@@ -18,7 +18,7 @@ import { Checkbox } from '@/components/Checkbox/Checkbox';
 import { ItemConfirm } from '@/components/Item/Item';
 import { LIST_EDGE } from '@/components/Text/Text';
 import { SessionHealth } from '@/components/SessionHealth/SessionHealth';
-import { EditableNameField, HeaderActions, HeaderTitle, SectionHeader } from '@/components/SessionNavigator/SessionNavigator';
+import { EditableNameField, LIST_MARK, SectionHeader } from '@/components/SessionNavigator/SessionNavigator';
 import { LIST_EDGE_END, sessionStatusTone } from '@/lib/ui/navigator-style';
 import { SwipeActions, type SwipeAction } from '@/components/SwipeActions/SwipeActions';
 import {
@@ -882,57 +882,26 @@ export function NavigatorSkeleton() {
       <div className="animate-pulse motion-reduce:animate-none" aria-hidden="true">
         {SKELETON_GROUPS.map((rows, group) => (
           <div key={group}>
-            {/* The list's OWN header band, so a loading screen can never stand at a
-                different height from the screen it turns into. */}
+            {/* The header band and the rows of the list, so nothing moves when the sessions arrive. */}
             <SectionHeader>
-              {/* Two lines, because the header it stands in for is two: a name over
-                  the path that qualifies it. A one-line skeleton grew by a line the
-                  moment data landed, which is a layout jump on every cold open — so
-                  the bars go through the same `name`/`qualifier` slots the real
-                  header uses rather than a hand-stacked pair. */}
-              <HeaderTitle
-                name={<SkeletonBar type="type-navigation-title" width="w-28" baz="h-2.5" tone="bg-muted/40" />}
-                qualifier={
-                  <SkeletonBar type="type-navigation-badge" width="w-40" baz="h-1.5" tone="bg-muted/20" />
-                }
-              />
-              <HeaderActions>
-                <SkeletonBar type="type-navigation-badge" width="w-14" baz="h-1.5" tone="bg-muted/25" />
-              </HeaderActions>
+              <span className="flex min-w-0 flex-1 items-center py-(--layout-xs) pl-(--layout-gutter) pr-(--layout-xs)">
+                <span className={`mr-(--layout-gap) ${LIST_MARK}`}><span className="size-(--icon-mark) bg-muted/25" /></span>
+                <SkeletonBar type="type-navigation-detail" width="w-28" baz="h-2.5" tone="bg-muted/40" />
+              </span>
             </SectionHeader>
-            {/* Mirrors `SessionRow` — the SAME grid, the same leading edge, the same
-                trailing column — because a skeleton that stands anywhere else is a
-                layout jump the user pays for on every cold open. It used to carry an
-                `invisible` chevron and `px-(--layout-md)`, indenting its bars 32px in a list whose
-                real rows started their titles at 8px. */}
             <div>
               {rows.map((width, row) => (
                 <div
                   key={row}
-                  className={`flex session-row-height w-full items-center py-(--layout-compact) [&+&]:border-t [&+&]:border-edge mouse:py-(--layout-xs) ${LIST_EDGE}`}
+                  data-skeleton-row
+                  className="mx-(--layout-gutter) flex session-row-height items-center gap-(--layout-xs) py-(--layout-xs) pl-layout-rail-wide pr-(--layout-lg) mouse:py-0 mouse:pr-(--layout-sm)"
                 >
-                  <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-(--layout-md) gap-y-(--layout-xs) mouse:@3xl:grid-cols-[minmax(0,1fr)_5.5rem_4.5rem_4.5rem_7.25rem_6rem] mouse:@3xl:gap-y-0">
-                    <span className="col-start-1 row-start-1 mouse:@3xl:col-start-auto mouse:@3xl:row-start-auto">
-                      <SkeletonBar type="type-navigation-caption" width={width} baz="h-2.5" tone="bg-muted/30" />
-                    </span>
-                    <span className="col-start-1 row-start-2 flex items-center gap-x-(--layout-gap) mouse:@3xl:contents">
-                      <SkeletonBar type="type-navigation-badge" width="w-14" baz="h-1.5" tone="bg-muted/20" />
-                      <SkeletonBar type="type-navigation-badge" width="w-10" baz="h-1.5" tone="bg-muted/20" />
-                    </span>
-                    {/* The flag column a real row keeps for `NEW`.
-                        Nothing is loading in it, but the track has to exist or the
-                        columns shift the moment the rows arrive. */}
-                    <span className="col-start-2 row-start-1 mouse:@3xl:col-start-auto mouse:@3xl:row-start-auto" />
-                    <span className="col-start-3 row-start-1 justify-self-end mouse:@3xl:col-start-auto mouse:@3xl:row-start-auto mouse:@3xl:justify-self-start">
-                      <SkeletonBar type="type-navigation-badge" width="w-12" baz="h-1.5" tone="bg-muted/25" />
-                    </span>
-                    <span className="col-start-3 row-start-2 block justify-self-end mouse:@3xl:col-start-auto mouse:@3xl:row-start-auto mouse:@3xl:justify-self-start">
-                      <SkeletonBar type="type-navigation-badge" width="w-12" baz="h-1.5" tone="bg-muted/20" />
-                    </span>
+                  <span className="min-w-0 flex-1">
+                    <SkeletonBar type="type-navigation-detail" width={width} baz="h-2.5" tone="bg-muted/30" />
                   </span>
-                  <HeaderActions>
-                    <span className="w-7 sm:w-8 mouse:w-6" />
-                  </HeaderActions>
+                  <span className="shrink-0 mouse:hidden">
+                    <SkeletonBar type="type-navigation-caption" width="w-6" baz="h-1.5" tone="bg-muted/25" />
+                  </span>
                 </div>
               ))}
             </div>
@@ -1246,7 +1215,7 @@ function RowTitle({
         <span
           title={title}
           className={`min-w-0 truncate type-navigation-detail emphasis-label mouse:group-hover:text-accent-ink ${
-            session.title?.trim() ? 'text-white' : 'text-white/45'
+            session.title?.trim() ? 'text-white' : 'text-dialog-hint'
           }`}
         >
           {title}

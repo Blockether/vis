@@ -845,7 +845,7 @@ function CanvasToolbar({
           <Button
             variant="ghost"
             size="sm"
-            className="min-w-11 px-0 sm:px-0 figures-table"
+            className="min-w-8 px-0 sm:px-0 figures-table"
             style={{ color: 'var(--palette-fg)' }}
             aria-label="Full size"
             title="Full size"

@@ -56,7 +56,7 @@ export const buttonVariants = cva('', {
       // Band and tally links take the ink of their row. Reach keeps the row at its own height.
       'link-band': [inlineLink, 'emphasis-strong casing-heading spacing-band text-current disabled:opacity-(--disabled-action-opacity)'],
       'link-tally': inlineLink,
-      composer: 'text-dialog-hint enabled:hover:text-dialog-hint-key disabled:text-muted',
+      composer: 'text-dialog-hint enabled:hover:text-dialog-hint-key disabled:text-muted disabled:opacity-(--disabled-muted-opacity)',
       'composer-starting': 'animate-pulse text-dialog-hint disabled:text-muted motion-reduce:animate-none',
       'composer-recording': 'animate-pulse text-err-ink disabled:text-muted motion-reduce:animate-none',
       'composer-send': 'text-accent-ink enabled:hover:text-white disabled:text-muted',
@@ -139,7 +139,7 @@ export const buttonVariants = cva('', {
     },
     {
       variant: [...textFaces], size: [...iconSizes],
-      class: [iconControlClass, iconBox, colorTransition, 'items-center type-ui emphasis-strong disabled:text-muted'],
+      class: [iconControlClass, iconBox, colorTransition, 'items-center type-ui emphasis-strong disabled:text-muted disabled:opacity-(--disabled-muted-opacity)'],
     },
     // Align a header glyph with row chevrons. Keep its extra reach inside the edge.
     {

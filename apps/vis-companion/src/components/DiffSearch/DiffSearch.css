@@ -1,12 +1,6 @@
 .diff-search {
   font-size: var(--diff-text, var(--text-body));
-}
-
-.diff-search {
   line-height: var(--diff-leading, var(--leading-ui));
-}
-
-.diff-search {
   position: sticky;
   top: var(--diff-toolbar-height, 0px);
   z-index: 8;
@@ -14,7 +8,7 @@
   flex-wrap: wrap;
   gap: var(--layout-xs);
   align-items: center;
-  padding: var(--layout-xs) var(--layout-gutter) var(--layout-xs) 0;
+  padding: var(--layout-xs) var(--layout-gutter);
   background: var(--palette-surface);
   border: 1px solid var(--palette-line2);
 }

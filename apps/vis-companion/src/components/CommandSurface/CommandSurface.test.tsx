@@ -77,4 +77,14 @@ describe('CommandSurface', () => {
     expect(search).toHaveBeenCalledTimes(1);
     done();
   });
+
+  it('names each group of commands once', async () => {
+    const handle = vi.fn<() => void>();
+    const { done } = mount({ 'show-sessions': handle, settings: handle, 'command-palette': handle, help: handle });
+    await userEvent.keyboard('{Control>}x{/Control}p');
+    const headings = Array.from(screen.getByRole('listbox').querySelectorAll('li > [role=presentation]'), (node) => node.textContent);
+    expect(headings.length).toBeGreaterThan(1);
+    expect(headings).toEqual([...new Set(headings)]);
+    done();
+  });
 });

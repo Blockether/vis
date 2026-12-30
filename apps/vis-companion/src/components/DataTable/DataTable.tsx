@@ -140,7 +140,7 @@ function TableSummary({ chosen, ordered, header, label, shape, isNameShown, cell
   return (
     <>
       <div className="flex min-h-9 flex-wrap items-center gap-x-(--layout-md) gap-y-(--layout-xs) border-b border-edge-strong bg-panel px-(--layout-gutter) py-(--layout-compact)">
-        <span className="flex min-w-0 flex-1 items-baseline gap-(--layout-gap)">
+        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-(--layout-gap)">
           {isNameShown ? <span className="min-w-0 truncate emphasis-heading text-white">{label}</span> : null}
           <span className="shrink-0 text-dialog-hint">{shape}</span>
         </span>
@@ -331,29 +331,31 @@ export const DataTable = memo(function DataTable({
               ]}
             />
           </label>
-          <span className="min-w-0 flex-1 truncate type-detail text-code-foreground">
+          <span className="flex-1 whitespace-nowrap type-detail text-code-foreground">
             {`${range.first}–${range.last} of ${ordered.length}`}
           </span>
           <span className="hidden shrink-0 type-badge text-muted sm:inline">PgUp/PgDn</span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => goPage(current - 1)}
-            disabled={current === 0}
-            aria-label="Previous page"
-          >
-            Prev
-          </Button>
-          <span className="shrink-0 type-detail figures-table text-code-foreground">{`Page ${current + 1}/${pages}`}</span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => goPage(current + 1)}
-            disabled={current >= pages - 1}
-            aria-label="Next page"
-          >
-            Next
-          </Button>
+          <span className="ml-auto flex shrink-0 items-center gap-(--layout-gap)">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => goPage(current - 1)}
+              disabled={current === 0}
+              aria-label="Previous page"
+            >
+              Prev
+            </Button>
+            <span className="shrink-0 type-detail figures-table text-code-foreground">{`Page ${current + 1}/${pages}`}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => goPage(current + 1)}
+              disabled={current >= pages - 1}
+              aria-label="Next page"
+            >
+              Next
+            </Button>
+          </span>
         </div>
       )}
 

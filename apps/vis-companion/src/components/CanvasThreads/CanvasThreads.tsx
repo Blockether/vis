@@ -151,7 +151,7 @@ function ThreadMessages({ thread, isEditing }: { thread: ViewThread; isEditing: 
           <Message key={message.id} message={message} isLast={at === count - 1 && !hasDraft} />
         ))}
         {hasDraft && !isEditing && (
-          <Row face="border border-dashed border-accent text-accent" letters="Y" isLast>
+          <Row face="border border-dashed border-accent-edge text-accent-ink" letters="Y" isLast>
             <div className="flex min-w-0 items-baseline gap-(--layout-compact)">
               <span className="face-app type-media-detail emphasis-strong text-dialog-foreground">You</span>
               <span className="min-w-0 truncate face-app type-media-caption text-dialog-hint">

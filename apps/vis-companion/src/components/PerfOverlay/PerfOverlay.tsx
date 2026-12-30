@@ -353,7 +353,7 @@ function MemoryCounters({ heap, baseline, report }: {
   report: PerfReport;
 }) {
   return (
-    <div className="grid grid-cols-4 gap-(--layout-xs)">
+    <div className="grid grid-cols-2 gap-(--layout-xs) sm:grid-cols-4">
       <Figure
         label="JS heap"
         value={heap === null ? 'Not reported' : formatBytes(heap)}

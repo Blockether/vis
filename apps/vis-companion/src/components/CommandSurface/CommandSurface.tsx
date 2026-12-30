@@ -28,8 +28,9 @@ import { DialogContent, Dialog } from '@/components/Dialog/Dialog';
 import { SearchInput } from '@/components/SearchInput/SearchInput';
 import { Kbd } from '@/components/Kbd/Kbd';
 
-/** Every command of the palette: the C-x verbs, then the commands without a key. */
-const PALETTE_VERBS: readonly KeymapVerb[] = [...KEYMAP_VERBS, ...PALETTE_ONLY_VERBS];
+/** Every command of the palette. A command without a key stands with its group, so each heading shows once. */
+const PALETTE_VERBS: readonly KeymapVerb[] = [...new Set([...KEYMAP_VERBS, ...PALETTE_ONLY_VERBS].map((verb) => verb.group))]
+  .flatMap((group) => [...KEYMAP_VERBS, ...PALETTE_ONLY_VERBS].filter((verb) => verb.group === group));
 
 type PaletteMode = 'palette' | 'help';
 
@@ -340,7 +341,7 @@ export function CommandPalette({
                   </span>
                   <span className="flex shrink-0 gap-(--layout-xs) self-center type-secondary">
                     {chordKeys(verb).map((key, place) => (
-                      <Kbd key={place} keyName={key} size="text" />
+                      <Kbd key={place} keyName={key} size="text" className={index === at ? 'text-current' : undefined} />
                     ))}
                   </span>
                 </div>

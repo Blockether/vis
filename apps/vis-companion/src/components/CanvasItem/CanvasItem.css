@@ -14,6 +14,8 @@
    An item with no hue and no tone keeps the plain paints of the board. */
 [data-canvas] {
   --cv-ink: var(--palette-fg);
+  /* The comment mark stands on the board above its item, never on a solid fill. */
+  --cv-note: var(--palette-fg);
   --cv-edge: color-mix(in oklab, var(--palette-fg) 26%, var(--palette-surface));
   --cv-soft: var(--palette-surface);
   --cv-faint: color-mix(in oklab, var(--palette-fg) 4%, transparent);
@@ -89,6 +91,7 @@
     [data-canvas-tone='error']
   ) {
   --cv-ink: color-mix(in oklab, var(--cv) 68%, var(--palette-fg));
+  --cv-note: color-mix(in oklab, var(--cv) 68%, var(--palette-fg));
   --cv-edge: color-mix(in oklab, var(--cv) 62%, var(--palette-surface));
   --cv-soft: color-mix(in oklab, var(--cv) 11%, var(--palette-surface));
   --cv-faint: color-mix(in oklab, var(--cv) 10%, transparent);

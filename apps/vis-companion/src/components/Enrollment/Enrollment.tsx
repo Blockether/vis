@@ -81,7 +81,7 @@ function Profile({ name, setName, invalid }: {
   if (name === undefined) return null;
   return (
     <>
-      <label>Display name (optional)
+      <label className="grid gap-(--layout-xs)">Display name (optional)
         <Input aria-label="Display name (optional)" value={name} onChange={event => setName(event.target.value)}
           maxLength={64} autoComplete="off" aria-invalid={invalid} />
       </label>
