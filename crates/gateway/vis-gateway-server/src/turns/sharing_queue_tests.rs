@@ -400,7 +400,11 @@ async fn orderly_drain_allows_only_current_publication_after_completed() {
     for revoke in [false, true] {
         let home = Home::new();
         let script = Arc::<Script>::default();
-        script.reply(r#"{"publish":"Selected answer","files":[]}"#);
+        script.steps.lock().push_back(super::behavior_tests::Step {
+            text: r#"{"text":"Selected answer"}"#.into(),
+            space_reply: true,
+            ..Default::default()
+        });
         let h = start_shared(&home, script).await;
         let sid = h.session(Some("Original title")).await;
         let publication = Arc::new(Publication {

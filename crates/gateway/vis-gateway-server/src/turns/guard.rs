@@ -45,7 +45,7 @@ pub(super) fn shared(
     sid: &str,
     epoch: u64,
     sharing: Sharing,
-) -> Arc<dyn Provider> {
+) -> Arc<Guarded> {
     wrap(provider, gateway, sid, epoch, false, Some(sharing))
 }
 
@@ -66,7 +66,7 @@ fn wrap(
     epoch: u64,
     sampling: bool,
     sharing: Option<Sharing>,
-) -> Arc<dyn Provider> {
+) -> Arc<Guarded> {
     Arc::new(Guarded {
         sampling,
         inner: provider,
@@ -74,6 +74,9 @@ fn wrap(
         handover: Handover {
             sid: sid.to_owned(),
             epoch,
+            selected: sharing
+                .as_ref()
+                .and_then(|s| s.message.map(|_| Default::default())),
             sharing,
         },
     })
@@ -86,6 +89,10 @@ impl Provider for Guarded {
 }
 
 impl Guarded {
+    pub(super) fn selected(&self) -> Option<super::sharing::Selected> {
+        self.handover.selected.clone()
+    }
+
     async fn open_stream(&self, mut call: CallRequest) -> Result<Stream, StreamFailure> {
         let gw = self
             .gateway
@@ -116,6 +123,9 @@ impl Guarded {
         let inner =
             poll_fn(
                 |cx| match wait.poll(&self.handover, cx, |cx| request.as_mut().poll(cx)) {
+                    Ok(Poll::Ready(Err(failure))) if self.handover.selected.is_some() => {
+                        Poll::Ready(Err(super::sharing::public_failure(failure)))
+                    }
                     Ok(poll) => poll,
                     Err(failure) => Poll::Ready(Err(failure)),
                 },
@@ -136,6 +146,7 @@ struct Handover {
     sid: String,
     epoch: u64,
     sharing: Option<Sharing>,
+    selected: Option<super::sharing::Selected>,
 }
 
 impl Handover {
@@ -254,6 +265,10 @@ impl ProviderStream for GuardedStream {
                 this.inner = None;
                 Poll::Ready(None)
             }
+            Ok(Poll::Ready(Some(frame))) => Poll::Ready(Some(match &this.handover.selected {
+                Some(selected) => super::sharing::capture(selected, frame),
+                None => frame,
+            })),
             Ok(frame) => frame,
             Err(failure) => {
                 // Drop pending transport work outside the handover lock.
@@ -988,7 +1003,7 @@ pub(crate) mod tests {
         let sid = if stale { "stale-provider" } else { "sid" };
         let epoch = crate::host::project_work::generation(sid);
         let weak = Arc::downgrade(&gateway);
-        let provider = match sharing {
+        let provider: Arc<dyn Provider> = match sharing {
             Some(sharing) => shared(sent.clone(), weak, sid, epoch, sharing),
             None => guarded(sent.clone(), weak, sid, epoch),
         };

@@ -63,6 +63,7 @@ pub(super) struct Step {
     pub(super) fail: bool,
     /// Call the tool with the text as its code.
     pub(super) call: bool,
+    pub(super) space_reply: bool,
     /// Refuse the request because it is too long.
     pub(super) refuse: bool,
 }
@@ -244,7 +245,16 @@ impl Provider for Model {
                 let script = self.0.clone();
                 Box::pin(async move { script.release.notified().await })
             });
-            let (part, finish) = if step.call {
+            let (part, finish) = if step.space_reply {
+                (
+                    Content::ToolCall(canonical::ToolCall {
+                        id: "send".into(),
+                        name: "reply".into(),
+                        input: serde_json::from_str(&step.text).unwrap(),
+                    }),
+                    canonical::FinishReason::ToolCalls,
+                )
+            } else if step.call {
                 (
                     Content::ToolCall(canonical::ToolCall {
                         id: format!("call{}", self.0.calls.lock().len()),

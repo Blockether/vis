@@ -116,19 +116,31 @@ impl Provider for LocalModel {
         };
         let release = self.release.clone();
         Box::pin(async move {
-            let text = match number {
-                1 | 2 => r#"{"publish":"Selected answer","files":[]}"#,
+            let (part, finish) = match number {
+                1 | 2 => (
+                    Content::ToolCall(vis_llm_providers::canonical::ToolCall {
+                        id: format!("reply-{number}"),
+                        name: "reply".into(),
+                        input: serde_json::from_str(r#"{"text":"Selected answer"}"#).unwrap(),
+                    }),
+                    FinishReason::ToolCalls,
+                ),
                 3..=5 => {
                     if let Ok(permit) = release.acquire().await {
                         permit.forget();
                     }
-                    DIRECT_REPLY
+                    (
+                        Content::Text {
+                            text: DIRECT_REPLY.into(),
+                        },
+                        FinishReason::Stop,
+                    )
                 }
                 _ => panic!("unexpected provider request {number}"),
             };
             let response = FinalResponse {
-                parts: vec![Content::Text { text: text.into() }.into()].into(),
-                finish: Some(FinishReason::Stop),
+                parts: vec![part.into()].into(),
+                finish: Some(finish),
                 ..Default::default()
             };
             Ok(
@@ -242,7 +254,14 @@ fn assert_shared_request(call: &CallRequest, expected: &str, introduction: &str)
     assert!(!wire.contains(PRIVATE_REPLY));
     assert!(call.standing_context.is_none());
     assert!(call.history.is_none());
-    assert!(request.tools.is_empty());
+    if introduction.starts_with("You are answering") {
+        let [tool] = request.tools.as_ref() else {
+            panic!("expected reply only")
+        };
+        assert_eq!(tool.name, "reply");
+    } else {
+        assert!(request.tools.is_empty());
+    }
     let [guide, question] = request.messages.as_slice() else {
         panic!("expected only the safe guide and the current question");
     };

@@ -21,7 +21,8 @@ mod transport;
 
 pub use driver::thread::{ThreadCursor, ThreadCursors};
 pub use driver::{
-    CalibrationStore, Measurement, ModelDriver, ModelDriverBuilder, Observer, RetryPolicy, Timeouts,
+    CalibrationStore, Measurement, ModelDriver, ModelDriverBuilder, Observer, RetryPolicy,
+    SPACE_REPLY, Timeouts, space_reply_tool,
 };
 pub use fleet::{Account, Configured, CredentialError, Credentials, Definition, Resolved};
 pub use transport::json_request;

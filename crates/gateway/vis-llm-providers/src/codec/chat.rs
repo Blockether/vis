@@ -503,7 +503,7 @@ pub struct Stream {
 impl Stream {
     pub fn new(request: &CanonicalRequest, facts: &ProviderFacts) -> Self {
         Self {
-            output: Output::new(&request.model, facts),
+            output: Output::new(request, facts),
         }
     }
 }
@@ -531,6 +531,10 @@ impl Output {
             {
                 self.image(media, data, events);
             }
+        }
+        // Each frame can contribute at most one fragment to a Space reply.
+        if self.calls == CallPolicy::SingleReply && delta.tool_calls.len() > 1 {
+            self.calls = CallPolicy::Ambiguous;
         }
         for (n, call) in (0_u64..).zip(&delta.tool_calls) {
             let index = call.index.unwrap_or(n).saturating_add(2);
@@ -572,7 +576,7 @@ impl StreamCodec for Stream {
             }
             return Ok(events);
         };
-        let frame: Frame<'_> = read(data).map_err(|_| Error::InvalidJson)?;
+        let frame: Frame<'_> = out.read_frame(data)?;
         if out.ended() {
             return Ok(events);
         }

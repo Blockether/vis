@@ -916,6 +916,7 @@ impl NativeTurns {
         let sid = facts.session.id.clone();
         // Both normal launches and recovered turns pass through this boundary.
         let source = turn.input.sharing.clone();
+        let mut selected = None;
         if let Some(share) = &source {
             // No session-owner tools, including unadvertised provider calls.
             execution.tools = host_commands::execution().tools;
@@ -928,13 +929,21 @@ impl NativeTurns {
             turn.input.attachments.clear();
             execution.request.tool_choice = canonical::ToolChoice::None;
             if let Some(gw) = self.gateway() {
-                execution.provider = guard::shared(
+                let provider = guard::shared(
                     execution.provider,
                     Arc::downgrade(&gw),
                     &sid,
                     facts.project_epoch,
                     share.clone(),
                 );
+                selected = provider.selected();
+                if selected.is_some()
+                    && let Some(tool) = vis_llm::space_reply_tool()
+                {
+                    execution.request.tools = vec![tool].into();
+                    execution.request.tool_choice = canonical::ToolChoice::Auto;
+                }
+                execution.provider = provider;
             } else {
                 execution = host_commands::execution();
             }
@@ -1135,8 +1144,7 @@ impl NativeTurns {
             audit.start(measured.as_ref());
             let policy = TurnPolicy {
                 shared: source.is_some(),
-                space_reply: source.as_ref().is_some_and(|share| share.message.is_some()),
-                selected: Lock::default(),
+                selected,
                 turn_id: turn.turn_id.clone(),
                 sample: Lock::default(),
                 accepts_audio: execution.accepts_audio,
@@ -1285,10 +1293,10 @@ impl NativeTurns {
                 && source.message.is_some()
                 && value.status == Settled::Completed
                 && !cancel.stopped()
-                && let Some(raw) = policy.selected.take()
+                && let Some(choice) = policy.selected.as_ref().and_then(|slot| slot.take())
                 && let Some(gw) = this.gateway()
             {
-                sharing::publish(&gw, &sid, source, &raw).await;
+                sharing::publish(&gw, &sid, source, choice).await;
             }
             // Return a live worker before the queue can start the next turn.
             drop(execution.tools);
@@ -3233,8 +3241,7 @@ impl RuntimePrompt {
 
 struct TurnPolicy {
     shared: bool,
-    space_reply: bool,
-    selected: Lock<Option<String>>,
+    selected: Option<sharing::Selected>,
     turn_id: String,
     sample: Lock<Option<vis_engine::title::ThreadSample>>,
     accepts_audio: Box<dyn Fn(&str) -> bool + Send + Sync>,
@@ -3542,13 +3549,14 @@ impl driver::Policy for TurnPolicy {
     }
 
     fn expose_reply_prose(&self) -> bool {
-        !self.voice && !self.space_reply
+        !self.voice && self.selected.is_none()
     }
 
     async fn presentation(&self, reply: &canonical::FinalResponse) -> Option<Vec<Block>> {
-        if self.space_reply {
+        if let Some(selected) = &self.selected {
             return Some(
-                sharing::presentation(self.host.gateway(), &self.sid, &self.turn_id, reply).await,
+                sharing::presentation(self.host.gateway(), &self.sid, &self.turn_id, selected)
+                    .await,
             );
         }
         self.voice.then(|| voice::records(reply))
@@ -3678,9 +3686,6 @@ impl driver::Policy for TurnPolicy {
         request: &driver::CallRequest,
         reply: &canonical::FinalResponse,
     ) {
-        if self.space_reply {
-            self.selected.set(sharing::answer(reply));
-        }
         self.sample
             .set(vis_engine::title::ThreadSample::from_reply(request, reply));
         self.record_measurement(request, reply).await;

@@ -1,5 +1,8 @@
 //! Pure request builders and stream reducers.
 mod arguments;
+mod strict;
+/// Native tool with a single, irreversible publication decision.
+pub const SPACE_REPLY: &str = "reply";
 mod body;
 mod cache_key;
 mod key;
@@ -600,6 +603,14 @@ struct ToolBuffer {
     end: ToolEnd,
 }
 
+impl ToolBuffer {
+    fn conflicts(&self, id: &str, name: &str, args: &str) -> bool {
+        (!id.is_empty() && !self.id.is_empty() && self.id != id)
+            || (!name.is_empty() && !self.name.is_empty() && self.name != name)
+            || (self.end != ToolEnd::Open && !args.is_empty())
+    }
+}
+
 #[derive(Debug, Default, Eq, PartialEq)]
 enum ToolEnd {
     /// More arguments can arrive.
@@ -611,8 +622,17 @@ enum ToolEnd {
     Broken,
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+enum CallPolicy {
+    #[default]
+    Ordinary,
+    SingleReply,
+    Ambiguous,
+}
+
 #[derive(Debug, Default)]
 struct Output {
+    calls: CallPolicy,
     data: FinalResponse,
     slots: BTreeMap<u64, Slot>,
     finish_emitted: bool,
@@ -620,8 +640,20 @@ struct Output {
 }
 
 impl Output {
-    fn new(model: &str, f: &ProviderFacts) -> Self {
+    fn read_frame<'a, T: Deserialize<'a> + Default>(&self, data: &'a str) -> Result<T, Error> {
+        if self.calls != CallPolicy::Ordinary && !strict::unique(data) {
+            return Err(Error::InvalidJson);
+        }
+        read(data).map_err(|_| Error::InvalidJson)
+    }
+    fn new(request: &CanonicalRequest, f: &ProviderFacts) -> Self {
+        let model = request.model.as_str();
         Self {
+            calls: if matches!(request.tools.as_ref(), [only] if only.name == SPACE_REPLY) {
+                CallPolicy::SingleReply
+            } else {
+                CallPolicy::Ordinary
+            },
             data: FinalResponse {
                 route: Some(Route {
                     provider: f.provider.clone(),
@@ -635,6 +667,23 @@ impl Output {
 
     fn response(&self) -> FinalResponse {
         let mut data = self.data.clone();
+        if self.calls == CallPolicy::Ambiguous
+            || self.calls == CallPolicy::SingleReply
+                && self.slots.values().any(|slot| {
+                    slot.tool.as_ref().is_some_and(|call| {
+                        call.end != ToolEnd::Ended
+                            || !call.started
+                            || call.overflow
+                            || slot
+                                .part
+                                .as_ref()
+                                .and_then(|part| part.content.call())
+                                .is_none()
+                    })
+                })
+        {
+            data.finish = None;
+        }
         let parts = self.slots.values().filter_map(|slot| slot.part.clone());
         data.parts = parts.collect::<Vec<_>>().into();
         data
@@ -772,6 +821,9 @@ impl Output {
             .or_default()
             .tool
             .get_or_insert_with(ToolBuffer::default);
+        if self.calls == CallPolicy::SingleReply && b.conflicts(id, name, args) {
+            self.calls = CallPolicy::Ambiguous;
+        }
         if b.end != ToolEnd::Open {
             return;
         }
@@ -843,7 +895,9 @@ impl Output {
         if let Some(args) = authoritative.filter(|text| !text.is_empty()) {
             b.arguments = args.into();
         }
-        if let Ok(input @ Value::Object(_)) = serde_json::from_str(&b.arguments) {
+        if (self.calls == CallPolicy::Ordinary || strict::unique(&b.arguments))
+            && let Ok(input @ Value::Object(_)) = serde_json::from_str(&b.arguments)
+        {
             let call = ToolCall {
                 id: b.id.clone(),
                 name: b.name.clone(),
@@ -861,6 +915,9 @@ impl Output {
     /// the engine never runs a call of a cut reply. Another one is repaired, or it stays with
     /// an error for the model.
     fn settle_tools(&mut self, is_cut: bool, events: &mut Vec<StreamEvent>) {
+        if self.calls != CallPolicy::Ordinary {
+            return;
+        }
         for (index, slot) in &mut self.slots {
             let Some(b) = slot.tool.as_mut() else {
                 continue;

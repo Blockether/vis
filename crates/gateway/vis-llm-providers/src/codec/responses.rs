@@ -913,7 +913,7 @@ fn index(item: u64, content: u64) -> u64 {
 impl Stream {
     pub fn new(request: &CanonicalRequest, facts: &ProviderFacts) -> Self {
         Self {
-            output: Output::new(&request.model, facts),
+            output: Output::new(request, facts),
             ..Self::default()
         }
     }
@@ -1166,7 +1166,7 @@ impl StreamCodec for Stream {
         let Event::Json { name, data } = event else {
             return Ok(events);
         };
-        let frame: Frame<'_> = read(data).map_err(|_| Error::InvalidJson)?;
+        let frame: Frame<'_> = self.output.read_frame(data)?;
         if self.output.ended() {
             return Ok(events);
         }

@@ -515,7 +515,7 @@ pub struct Stream {
 impl Stream {
     pub fn new(request: &CanonicalRequest, facts: &ProviderFacts) -> Self {
         Self {
-            output: Output::new(&request.model, facts),
+            output: Output::new(request, facts),
             json_response: !request.stream || facts.provider == "antigravity",
             ..Self::default()
         }
@@ -630,7 +630,7 @@ impl StreamCodec for Stream {
                 self.final_events()
             });
         };
-        let mut frame: Frame<'_> = read(data).map_err(|_| Error::InvalidJson)?;
+        let mut frame: Frame<'_> = self.output.read_frame(data)?;
         if self.output.ended() {
             return Ok(events);
         }

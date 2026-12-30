@@ -1,4 +1,6 @@
 mod input;
+mod space_reply;
+pub use space_reply::{SPACE_REPLY, space_reply_tool};
 mod preflight;
 mod prompt_cache;
 #[cfg(any(test, feature = "websocket"))]
@@ -886,9 +888,7 @@ impl Provider for ModelDriver {
             call.standing_context = None;
             call.history = None;
             call.cache = None;
-            let request = call.request_mut();
-            request.tools = Arc::default();
-            request.tool_choice = vis_llm_providers::canonical::ToolChoice::None;
+            space_reply::restrict(call.request_mut());
         }
         let driver = self.clone();
         Box::pin(async move {
