@@ -23,8 +23,7 @@ import {
   liveVoiceNeedsVerification,
 } from '../lib/live-voice-audio';
 import { LiveVoiceSession, cancellableVoiceTurn, liveVoiceStatus } from '../lib/live-voice';
-import { prepareVoice, voiceModelLabel, type VoiceModelSource } from '../lib/live-voice-model';
-import type { VoiceModel } from '../lib/wire.generated';
+import { prepareVoice, voiceModelLabel, type VoiceDownload, type VoiceModelSource } from '../lib/live-voice-model';
 import type { LiveVoiceView, LiveVoiceGateway } from '../lib/live-voice';
 import {
   claimLiveVoice,
@@ -75,6 +74,7 @@ export function LiveVoicePanel({
   onActive,
   onBegin,
   onDownload,
+  mayStartAfterDownload,
 }: {
   client: LiveVoiceGateway & VoiceModelSource & { readonly base: string };
   sid: string;
@@ -85,15 +85,17 @@ export function LiveVoicePanel({
   toolbar?: Element | null;
   onActive: (active: boolean) => void;
   onBegin: () => void;
-  /** The speech model that a start waits for. Null when nothing downloads. */
-  onDownload?: (model: VoiceModel | null) => void;
+  /** The model that a start waits for. Null when nothing downloads. */
+  onDownload?: (download: VoiceDownload | null) => void;
+  /** Asked once after a download. False ends the start without an error, such as for a draft. */
+  mayStartAfterDownload?: () => boolean;
 }) {
   // A restart hides the closed view of the voice that it replaces.
   const [dismissed, setDismissed] = useState<object | null>(null);
   const { mine, mineSession, view } = useSessionVoice(client.base, sid, title, dismissed);
   const [reason, setReason] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [download, setDownload] = useState<VoiceModel | null>(null);
+  const [download, setDownload] = useState<VoiceDownload | null>(null);
   const [requested, setRequested] = useState(false);
   const muted = useRef(false);
   const [mobile] = useState(liveVoiceNeedsVerification);
@@ -109,9 +111,9 @@ export function LiveVoicePanel({
   const [handledRequest, setHandledRequest] = useState(0);
   const pending = useRef(false);
   const reportActivity = useEffectEvent(onActive);
-  const reportDownload = useCallback((model: VoiceModel | null) => {
-    setDownload(model);
-    onDownload?.(model);
+  const reportDownload = useCallback((next: VoiceDownload | null) => {
+    setDownload(next);
+    onDownload?.(next);
   }, [onDownload]);
   const dropDownload = useEffectEvent(() => onDownload?.(null));
   // Only a pending start ends with the screen. A started voice belongs to the device.
@@ -160,8 +162,18 @@ export function LiveVoicePanel({
       if (attempt.current !== id) return;
       if (capabilities.enabled) {
         // A conversation needs a recognizer and a voice. The microphone waits for both.
-        await prepareVoice(client, capabilities, () => attempt.current === id, reportDownload);
+        let isDownloaded = false;
+        await prepareVoice(client, capabilities, () => attempt.current === id, (next) => {
+          isDownloaded = true;
+          reportDownload(next);
+        });
         if (attempt.current !== id) return;
+        if (isDownloaded && mayStartAfterDownload && !mayStartAfterDownload()) {
+          reportDownload(null);
+          setRequested(false);
+          onActive(false);
+          return;
+        }
         if (!capabilities.available) capabilities = await client.liveVoiceCapabilities();
         if (attempt.current !== id) return;
       }
@@ -191,7 +203,7 @@ export function LiveVoicePanel({
         setLoading(false);
       }
     });
-  }, [client, sid, title, disabled, mobile, onActive, onBegin, ownSession, reportDownload]);
+  }, [client, sid, title, disabled, mobile, onActive, onBegin, ownSession, reportDownload, mayStartAfterDownload]);
   if (startRequest && handledRequest !== startRequest) {
     setHandledRequest(startRequest);
     if (!isLiveVoiceActive(mine)) {
@@ -216,7 +228,7 @@ export function LiveVoicePanel({
       <LiveVoicePanelContent
         view={null}
         connecting
-        waiting={download && voiceModelLabel(download)}
+        waiting={download && voiceModelLabel(download.kind, download.model)}
         toolbar={ownToolbar}
         disabled={disabled}
         reason={null}

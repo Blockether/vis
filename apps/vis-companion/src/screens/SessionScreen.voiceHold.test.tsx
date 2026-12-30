@@ -527,8 +527,9 @@ describe('dictation acquisition ownership', () => {
     expect(screen.getByRole('button', { name: /Dictate message/ })).toBeInTheDocument();
   });
 
-  // User report: hands-free started without a voice. It now downloads first, with the notice of dictation.
-  it('shows the download of the voice above the composer before hands-free starts', async () => {
+  // User report: hands-free started without a voice. It now downloads first, in a row of its own.
+  // User report: nobody could write a message during the download.
+  it('shows the download of the voice in a row and keeps the composer free', async () => {
     const caps = voiceCapabilities();
     caps.engines.tts.available = false;
     const startLiveVoice = vi.fn();
@@ -542,12 +543,55 @@ describe('dictation acquisition ownership', () => {
     const start = await screen.findByRole('button', { name: 'Start hands-free voice' });
     fireEvent.change(editor(), { target: { value: '' } });
     fireEvent.click(start);
-    // The notice for the eye and the status of the toolbar for a screen reader.
-    expect(await screen.findAllByText('Downloading voice model · 42%')).toHaveLength(2);
-    expect(editor()).toHaveAttribute('aria-placeholder', 'Voice starts after the download');
+    expect(await screen.findByRole('progressbar', { name: 'Downloading voice model' })).toHaveAttribute('aria-valuenow', '42');
+    expect(editor()).toHaveAttribute('contenteditable', 'true');
+    fireEvent.change(editor(), { target: { value: 'Written meanwhile' } });
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Start hands-free voice' })).not.toBeInTheDocument();
     expect(startLiveVoice).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'End voice mode' }));
-    await waitFor(() => expect(screen.queryByText('Downloading voice model · 42%')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument());
+    expect(editor().value).toBe('Written meanwhile');
+  });
+
+  it('does not start hands-free over a draft written during the download', async () => {
+    const caps = voiceCapabilities();
+    caps.engines.tts.available = false;
+    const startLiveVoice = vi.fn();
+    let status = 'downloading';
+    renderSessionScreen({ client: {
+      cachedCapabilities: () => capabilities,
+      capabilities: async () => capabilities,
+      liveVoiceCapabilities: async () => caps,
+      speechModel: async () => ({ status, engine: 'pokka-local', progress: 42 }),
+      startLiveVoice,
+    } });
+    const start = await screen.findByRole('button', { name: 'Start hands-free voice' });
+    fireEvent.change(editor(), { target: { value: '' } });
+    fireEvent.click(start);
+    await screen.findByRole('progressbar', { name: 'Downloading voice model' });
+    fireEvent.change(editor(), { target: { value: 'Written meanwhile' } });
+    status = 'ready';
+    expect(await screen.findByText(/Voice is ready/, undefined, { timeout: 3000 })).toBeVisible();
+    expect(startLiveVoice).not.toHaveBeenCalled();
+    expect(editor().value).toBe('Written meanwhile');
+    expect(await screen.findByRole('button', { name: 'Start hands-free voice' })).toBeEnabled();
+  });
+
+  it('shows the download of the transcription model after a press on the microphone', async () => {
+    const absent = { ...capabilities, features: { ...capabilities.features,
+      voice: { enabled: true, model: { status: 'absent' } } } };
+    vi.mocked(startWavRecording).mockResolvedValueOnce({ stop: voice.stop, cancel: voice.cancel, isCapturing: () => true });
+    renderSessionScreen({ client: {
+      cachedCapabilities: () => absent,
+      capabilities: async () => absent,
+      voiceModel: async () => ({ status: 'downloading', engine: 'gigaam-local', progress: 10 }),
+    } });
+    fireEvent.click(await screen.findByRole('button', { name: /Dictate message/ }));
+    expect(await screen.findByRole('progressbar', { name: 'Downloading transcription model' })).toHaveAttribute('aria-valuenow', '10');
+    expect(editor()).toHaveAttribute('contenteditable', 'true');
+    fireEvent.change(editor(), { target: { value: 'Written meanwhile' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
   });
 
   it('waits for pending recorder cancellation before requesting hands-free', async () => {

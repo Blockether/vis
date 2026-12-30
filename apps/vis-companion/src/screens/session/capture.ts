@@ -53,10 +53,8 @@ export function buildVoiceCapture({
       await retryPendingVoice();
       return;
     }
-    if (voiceModel?.status === 'downloading') {
-      setComposerNotice('Voice model is still downloading — dictation starts when it lands.');
-      return;
-    }
+    // The row above the composer shows the download.
+    if (voiceModel?.status === 'downloading') return;
 
     // The microphone is acquired FIRST, inside the press's own user-gesture
     // window. iOS/WKWebView only honours getUserMedia + AudioContext.resume()
@@ -207,13 +205,9 @@ export function buildVoiceCapture({
             'Gateway unreachable — recording anyway; it transcribes once it answers.',
           );
         } else if (model && model.status !== 'ready') {
-          setComposerNotice(
-            model.status === 'downloading'
-              ? 'Downloading the voice model — dictation starts when it lands.'
-              : model.status === 'failed'
-                ? `Voice model failed${model.error ? ` · ${model.error}` : ''}`
-                : 'Voice model is not ready yet.',
-          );
+          // The row above the composer shows a download and its failure.
+          if (model.status !== 'downloading' && model.status !== 'failed')
+            setComposerNotice('Transcription model is not ready yet.');
           return;
         }
       }

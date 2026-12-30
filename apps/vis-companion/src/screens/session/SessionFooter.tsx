@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { AgentDock, TeamPhase } from '../../components/AgentDock';
@@ -12,6 +12,7 @@ import { QueueFlight } from '../../lib/queue-flight';
 import { speechOutput } from '../../lib/speech';
 import { liveVoicePanel } from './live-voice-panel';
 import { ComposerCard } from './ComposerCard';
+import { VoiceDownloadRow } from './VoiceDownloadRow';
 import type { SessionViewModel } from './model';
 import { runningTurnIteration, runningTurnPhase } from './turn-phase';
 
@@ -111,6 +112,14 @@ function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: 
   } = model.voiceState;
   const { rememberQueued, queueEdit, setQueueEdit } = model.queuedDrafts;
   const { advertisedAttachmentLimits } = model.recorderOptions;
+  const { composerRef, attachmentsRef } = model.draft;
+  const { setComposerNotice } = model.draftAttachments;
+  // Voice takes over the message box, so it never starts over a draft written during the download.
+  const mayStartAfterDownload = useCallback(() => {
+    if (!composerRef.current?.value.trim() && !attachmentsRef.current.length) return true;
+    setComposerNotice('Voice is ready. Send or clear the message, then start hands-free voice.');
+    return false;
+  }, [composerRef, attachmentsRef, setComposerNotice]);
   const { unarchive } = model.sessionSubmission;
   const { title } = model.sessionTitle;
 
@@ -139,6 +148,7 @@ function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: 
               disabled={voiceStarting || voicePhase !== 'idle'}
               onActive={setLiveVoiceActive}
               onDownload={setSpeechDownload}
+              mayStartAfterDownload={mayStartAfterDownload}
               onBegin={() => speechOutput.stop()}
             />
           </div>
@@ -158,6 +168,7 @@ function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: 
             }}
           />
         )}
+        <VoiceDownloadRow model={model} />
         <ComposerCard model={model} />
       </div>
     </>

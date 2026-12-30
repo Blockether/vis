@@ -14,48 +14,37 @@ import {
 import { StopIcon } from '../../components/icons';
 import { downloadArtifact } from '../../lib/artifact-share';
 import { keepKeyboard } from '../../lib/keyboard';
-import { voiceModelLabel } from '../../lib/live-voice-model';
 import { MemberModelPicker } from '../RouterScreen';
 import { DraftEditor } from './DraftEditor';
 import type { SessionViewModel } from './model';
 
 function ComposerNotice({ model }: { model: SessionViewModel }) {
   const { notice, setComposerNotice, composerNotice } = model.draftAttachments;
-  const { securePage, voiceRequested, speechDownload } = model.voiceState;
-  const { voiceModel } = model.voiceCapabilities;
 
   return (
     <>
-      {(composerNotice || speechDownload ||
-        (securePage && voiceModel?.status === 'downloading') ||
-        (voiceRequested && voiceModel?.status !== 'ready')) && (
+      {composerNotice && (
         <div className="pointer-events-none absolute bottom-full left-0 mb-(--layout-sm) flex max-w-full items-center max-sm:left-(--layout-edge) max-sm:max-w-[calc(100%-2*var(--layout-edge))] gap-(--layout-xs) whitespace-pre-line border border-dialog-edge bg-panel px-(--layout-sm) py-(--layout-hairline) face-app type-session-badge text-dialog-hint transition-[opacity,transform,translate,scale,rotate] starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
-          {composerNotice ? (
-            <>
-              <span className="min-w-0 break-words">{composerNotice}</span>
-              {typeof notice === 'object' && notice?.recording && (
-                <ButtonBase
-                  type="button"
-                  className="pointer-events-auto shrink-0 underline"
-                  onClick={() => {
-                    if (notice.recording) downloadArtifact(notice.recording, 'dictation.wav');
-                  }}
-                >
-                  Save audio
-                </ButtonBase>
-              )}
-              <CloseButton
-                type="button"
-                size="sm"
-                className="pointer-events-auto"
-                aria-label="Dismiss notice"
-                onMouseDown={keepKeyboard}
-                onClick={() => setComposerNotice(null)}
-              />
-            </>
-          ) : (
-            <VoiceModelNotice model={model} />
+          <span className="min-w-0 break-words">{composerNotice}</span>
+          {typeof notice === 'object' && notice?.recording && (
+            <ButtonBase
+              type="button"
+              className="pointer-events-auto shrink-0 underline"
+              onClick={() => {
+                if (notice.recording) downloadArtifact(notice.recording, 'dictation.wav');
+              }}
+            >
+              Save audio
+            </ButtonBase>
           )}
+          <CloseButton
+            type="button"
+            size="sm"
+            className="pointer-events-auto"
+            aria-label="Dismiss notice"
+            onMouseDown={keepKeyboard}
+            onClick={() => setComposerNotice(null)}
+          />
         </div>
       )}
     </>
@@ -103,7 +92,7 @@ function ComposerRecorder({ model }: { model: SessionViewModel }) {
 function ComposerActions({ model }: { model: SessionViewModel }) {
   const { isArchived } = model.conversation;
   const { running, runningTurn } = model.turnState;
-  const { voicePhase, setVoiceToolbar } = model.voiceState;
+  const { voicePhase, setVoiceToolbar, speechDownload } = model.voiceState;
   const { inVoice } = model.speechTranscription;
   const { nativeBusy, attachmentIntake } = model.recorderOptions;
   const { attachmentCommands } = model.fileIntake;
@@ -123,7 +112,7 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
             commands={attachmentCommands}
           />
           {/* The microphone dictates; live voice sits beside it. Recording is in the + menu. */}
-          {!inVoice && (
+          {!inVoice && !speechDownload && (
             <VoiceControls
               conversation={model.conversation}
               voiceState={model.voiceState}
@@ -219,11 +208,4 @@ export function ComposerCard({ model }: { model: SessionViewModel }) {
       </ConversationComposerFrame>
     </>
   );
-}
-
-function VoiceModelNotice({ model }: { model: SessionViewModel }) {
-  const { voiceModel } = model.voiceCapabilities;
-  const waiting = model.voiceState.speechDownload ?? voiceModel;
-  if (waiting?.status === 'absent') return <>Tap the microphone to install the local voice model</>;
-  return waiting && voiceModelLabel(waiting);
 }

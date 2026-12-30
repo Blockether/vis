@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDictation, useReportDictation } from '../../lib/dictation';
 import { DictationSocket } from '../../lib/dictation-socket';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from '../../lib/live-voice-owner';
+import type { VoiceDownload } from '../../lib/live-voice-model';
 import { speechOutput } from '../../lib/speech';
 import type { VoiceProgress } from '../../lib/types';
 import type { Capabilities, CapabilitySpeechModel, VoiceModel } from '../../lib/wire.generated';
@@ -30,8 +31,8 @@ export function useVoiceState({
   const voicePhaseRef = useRef(voicePhase);
   const retryPendingVoiceRef = useRef<(() => Promise<void>) | null>(null);
   const [liveVoiceActive, setLiveVoiceActive] = useState(false);
-  // The speech model that a hands-free start waits for.
-  const [speechDownload, setSpeechDownload] = useState<VoiceModel | null>(null);
+  // The model that a hands-free start waits for.
+  const [speechDownload, setSpeechDownload] = useState<VoiceDownload | null>(null);
   const [voiceToolbar, setVoiceToolbar] = useState<HTMLDivElement | null>(null);
   const [voiceControlsTarget, setVoiceControlsTarget] = useState<HTMLDivElement | null>(null);
   const [voiceStarting, setVoiceStarting] = useState(false);

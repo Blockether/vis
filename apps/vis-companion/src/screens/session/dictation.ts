@@ -41,7 +41,7 @@ export function useSpeechTranscription({
   draftAttachments: { setComposerNotice },
   voiceState: {
     voicePhase, setVoicePhase, dictationPreview, setVoicePreview, readingRef, voicePhaseRef,
-    retryPendingVoiceRef, liveVoiceActive, voiceAcquisitionRef, voiceHandoffRef, voiceVisitRef,
+    retryPendingVoiceRef, liveVoiceActive, speechDownload, voiceAcquisitionRef, voiceHandoffRef, voiceVisitRef,
     voiceMountedRef, deviceVoice, isVoiceHere, voiceProgress, setVoiceProgress, recordingRef,
     shelveRecording, pendingVoiceRef, voiceFailures, setVoiceFailures,
   },
@@ -67,7 +67,8 @@ export function useSpeechTranscription({
   const [voiceTranscribed, setVoiceTranscribed] = useState(false);
 
   const liveView = isVoiceHere && isLiveVoiceActive(deviceVoice) ? deviceVoice.view : null;
-  const inVoice = liveVoiceActive || !!liveView;
+  // A start that waits for a download leaves the draft free.
+  const inVoice = (liveVoiceActive && !speechDownload) || !!liveView;
   const voicePreview = liveView?.transcript ?? (voicePhase === 'idle' ? '' : dictationPreview);
   const previewActive = !!voicePreview;
   // One reveal writes in the whole dictation. A confirmed phrase continues where its preview

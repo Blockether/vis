@@ -228,7 +228,7 @@ describe('hands-free panel', () => {
     render(<LiveVoicePanel title="Chat" client={client} sid="s" startRequest={1} disabled={false} onActive={vi.fn()} onBegin={vi.fn()} onDownload={onDownload} />);
     expect(await screen.findByText('Downloading voice model · 40%')).toBeVisible();
     expect(client.speechModel).toHaveBeenCalledWith({ start: true, engine: 'pokka-local' });
-    expect(onDownload).toHaveBeenLastCalledWith(model);
+    expect(onDownload).toHaveBeenLastCalledWith({ kind: 'voice', model });
     expect(client.startLiveVoice).not.toHaveBeenCalled();
     expect(media.factory).not.toHaveBeenCalled();
     model = { status: 'ready', engine: 'pokka-local' };
@@ -255,7 +255,7 @@ describe('hands-free panel', () => {
     let model: VoiceModel = { status: 'downloading', engine: 'gigaam-local', progress: 10 };
     vi.mocked(client.voiceModel).mockImplementation(async () => model);
     render(<LiveVoicePanel title="Chat" client={client} sid="s" startRequest={1} disabled={false} onActive={vi.fn()} onBegin={vi.fn()} />);
-    expect(await screen.findByText('Downloading voice model · 10%')).toBeVisible();
+    expect(await screen.findByText('Downloading transcription model · 10%')).toBeVisible();
     expect(client.voiceModel).toHaveBeenCalledWith({ start: true, engine: 'gigaam-local' });
     expect(client.startLiveVoice).not.toHaveBeenCalled();
     model = { status: 'ready', engine: 'gigaam-local' };

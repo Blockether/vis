@@ -9,10 +9,22 @@ import type { TurnQueuedPayload } from '../lib/wire.generated';
 import type { QueuedTurn } from '../lib/types';
 import type { SceneView } from './registry';
 import { live as liveTeam } from './team-data';
+import { voiceCapabilities } from '../test-live-voice';
+import type { VoiceModel } from '../lib/wire.generated';
+
+/** The transcription model of a machine, in the state of the scene. */
+const listening: Record<string, VoiceModel> = {
+  download: { status: 'ready', engine: 'gigaam-local' },
+  'download-dictation': { status: 'downloading', engine: 'gigaam-local', progress: 10 },
+  'download-failed': { status: 'failed', engine: 'gigaam-local', error: 'The disk is full.' },
+};
+const machine = (model: VoiceModel) => ({
+  version: 1, features: { voice: { enabled: true, model }, attachments: { max_files: 8, media_types: ['image/*'] } },
+});
 
 function mountFooter(state: string) {
   const sidebar = state === 'sidebar';
-  const team = !sidebar && state !== 'running' && state !== 'queued';
+  const team = !sidebar && state !== 'running' && !listening[state] && state !== 'queued';
   const agents = team ? liveTeam : [];
   const started = agents[0]?.created_at ?? Date.now() - 72_000;
   const session = sessionFixture({
@@ -25,7 +37,7 @@ function mountFooter(state: string) {
   const tasks: Task[] = [{ ...task, session_id: session.id, kind: 'tool', state: 'running', started_at: started }];
   let seq = 0;
   const messages = ['Check the mobile layout too.', 'Test the migration rollback.', 'Summarize the changes.'];
-  let turns: QueuedTurn[] = sidebar || state === 'running' || state === 'team' ? [] :
+  let turns: QueuedTurn[] = sidebar || state === 'running' || listening[state] || state === 'team' ? [] :
     messages.map((request, i) => ({ turnId: `next-${i}`, request, preview: request, attachments: [] }));
   const mark = (id: string, deliver: TurnQueuedPayload['deliver']) => {
     turns = turns.map(row => row.turnId === id ? { ...row, deliver } : row);
@@ -44,6 +56,17 @@ function mountFooter(state: string) {
       },
     },
     client: {
+      ...(listening[state] && {
+        cachedCapabilities: () => machine(listening[state]),
+        capabilities: async () => machine(listening[state]),
+        voiceModel: async () => listening[state],
+        liveVoiceCapabilities: async () => {
+          const caps = voiceCapabilities();
+          caps.engines.tts.available = false;
+          return caps;
+        },
+        speechModel: async () => ({ status: 'downloading', engine: 'pokka-local', progress: 42 }),
+      }),
       cachedSessionModel: () => model,
       sessionModel: async () => model,
       liveViews: async () => sidebar ? [{ ...STORY_LIVE_VIEW, placement: 'panel' }] : [],
@@ -80,6 +103,24 @@ function mountFooter(state: string) {
   });
 }
 
+/** Start hands-free voice, wait for its download and write a draft meanwhile. */
+async function showVoiceDownload(container: HTMLElement) {
+  const { fireEvent, waitFor, within } = await import('@testing-library/react');
+  fireEvent.click(await within(container).findByRole('button', { name: 'Start hands-free voice' }));
+  await waitFor(() => { if (!container.querySelector('[data-voice-download]')) throw new Error('No download'); });
+  const editor = container.querySelector<HTMLElement & { value: string }>('[role=textbox]')!;
+  fireEvent.change(editor, { target: { value: 'I can still write while it downloads.' } });
+}
+
+/** Press the microphone of a machine whose model failed. The page has no microphone, so close that notice. */
+async function showVoiceFailure(container: HTMLElement) {
+  const { fireEvent, within } = await import('@testing-library/react');
+  fireEvent.click(await within(container).findByRole('button', { name: 'Dictate message' }));
+  const isMicrophoneNotice = (button: HTMLElement) => !button.closest('[data-voice-download]');
+  const dismiss = await within(container).findAllByRole('button', { name: 'Dismiss notice' }, { timeout: 5000 });
+  dismiss.filter(isMicrophoneNotice).forEach((button) => fireEvent.click(button));
+}
+
 // Let SessionScreen own the layout, subscriptions and interactions. Only the data is local.
 export const SessionFooterScene: SceneView = ({ state, ready }) => {
   useEffect(() => {
@@ -89,7 +130,9 @@ export const SessionFooterScene: SceneView = ({ state, ready }) => {
       view.container.classList.add('look-session-footer');
       const footer = view.container.querySelector('footer')!;
       if (state === 'expanded') footer.querySelector<HTMLButtonElement>('[data-agent-dock] button[aria-expanded="false"]')?.click();
-      frame = requestAnimationFrame(ready);
+      if (state === 'download') void showVoiceDownload(view.container).then(ready);
+      else if (state === 'download-failed') void showVoiceFailure(view.container).then(ready);
+      else frame = requestAnimationFrame(ready);
     });
     return () => cancelAnimationFrame(frame);
   }, [ready, state]);
