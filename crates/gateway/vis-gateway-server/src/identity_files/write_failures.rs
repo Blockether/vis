@@ -202,11 +202,7 @@ fn run(
             secrets: &Secrets::headless(Human, [2; 32], policy, &keys[1]).unwrap(),
         }),
     };
-    let mut host = Host(Migration {
-        home: &home,
-        owner_slot: &owner,
-        approved: &[],
-    });
+    let mut host = Host(Migration::new(&home, &owner, &[], db.to_str().unwrap()).unwrap());
     let activate = |host: &mut Host<'_>| startup.activate(&home, KeyStore::External, host);
     if point != Point::Exit || child {
         FAIL.set(Some((point, index)));

@@ -460,12 +460,15 @@ fn rehearse(prior: Option<&Path>) {
     let keys = [home.join("identity.sealed"), owner.join("identity.sealed")];
     let pins = home.join("installation.pins");
     let file = fs::File::open(&project).unwrap();
+    let approved = [(project.as_path(), &file)];
     let mut host = Trial {
-        migration: Migration {
-            home: &home,
-            owner_slot: &owner,
-            approved: &[(&project, &file)],
-        },
+        migration: Migration::new(
+            &home,
+            &owner,
+            &approved,
+            home.join("vis.mdb").to_str().unwrap(),
+        )
+        .unwrap(),
         interrupt: true,
     };
     let staged = || {

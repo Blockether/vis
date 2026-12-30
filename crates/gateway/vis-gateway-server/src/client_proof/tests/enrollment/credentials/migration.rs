@@ -47,11 +47,8 @@ fn resumed_clients_cannot_swap_tickets_and_policy_keeps_migrated_project_private
             owner: Some([2; 32]),
         },
     };
-    let migration = Migration {
-        home: &home,
-        owner_slot: &slot,
-        approved: &[],
-    };
+    let migration =
+        Migration::new(&home, &slot, &[], home.join("vis.mdb").to_str().unwrap()).unwrap();
     let activation = Activation {
         installation,
         migration: migration.stage(installation).unwrap(),

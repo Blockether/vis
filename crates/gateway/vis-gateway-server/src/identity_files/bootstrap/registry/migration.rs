@@ -62,8 +62,49 @@ pub struct Migration<'a> {
     pub home: &'a Path,
     pub owner_slot: &'a Path,
     pub approved: &'a [(&'a Path, &'a File)],
+    source: std::path::PathBuf,
+    pinned: Binding,
 }
-impl Migration<'_> {
+
+fn source_binding(source: &Path) -> Result<Binding, StoreError> {
+    let meta = source.symlink_metadata().map_err(|_| Unreadable)?;
+    if !meta.is_file()
+        || meta.nlink() != 1
+        || source.canonicalize().map_err(|_| Unreadable)?.as_os_str() != source.as_os_str()
+    {
+        return Err(Conflict);
+    }
+    Ok((meta.dev(), meta.ino()))
+}
+
+impl<'a> Migration<'a> {
+    /// Pin the effective database before setup. Never open or create a missing store.
+    pub fn new(
+        home: &'a Path,
+        owner_slot: &'a Path,
+        approved: &'a [(&'a Path, &'a File)],
+        database: &str,
+    ) -> Result<Self, StoreError> {
+        let source = crate::store::backend::Backend::parse(database.to_owned())
+            .store_file()
+            .ok_or(Conflict)?;
+        let source = std::path::absolute(source).map_err(|_| Unreadable)?;
+        let directory = source.parent().ok_or(Conflict)?;
+        if directory.starts_with(owner_slot)
+            || owner_slot.starts_with(directory)
+            || home.starts_with(directory) && home != directory
+        {
+            return Err(Conflict);
+        }
+        let pinned = source_binding(&source)?;
+        Ok(Self {
+            home,
+            owner_slot,
+            approved,
+            source,
+            pinned,
+        })
+    }
     fn root(&self, path: &Path) -> Result<Binding, StoreError> {
         let (_, file) = self
             .approved
@@ -75,7 +116,11 @@ impl Migration<'_> {
         if id != (meta.dev(), meta.ino()) {
             return Err(Conflict);
         }
-        for protected in [self.home, self.owner_slot] {
+        for protected in [
+            self.home,
+            self.owner_slot,
+            self.source.parent().ok_or(Conflict)?,
+        ] {
             let key = binding(protected)?;
             for ancestor in path.ancestors() {
                 if binding(ancestor)? == key {
@@ -90,6 +135,18 @@ impl Migration<'_> {
         }
         Ok(id)
     }
+    #[cfg(any(target_os = "linux", test))]
+    fn check_store_mounts(&self, table: &str) -> Result<(), StoreError> {
+        // SQLite also reads sibling files such as store.db-wal.
+        let mut paths = vec![
+            self.home,
+            self.owner_slot,
+            self.source.parent().ok_or(Conflict)?,
+        ];
+        paths.extend(self.approved.iter().map(|(path, _)| *path));
+        check_mounts(table, &paths)
+    }
+
     fn snapshot(
         &self,
         pair: Installation,
@@ -97,23 +154,16 @@ impl Migration<'_> {
     ) -> Result<(Vec<u8>, Snapshot), StoreError> {
         let owner = pair.owner.ok_or(Conflict)?;
         #[cfg(target_os = "linux")]
-        {
-            let mut paths = vec![self.home, self.owner_slot];
-            paths.extend(self.approved.iter().map(|(path, _)| *path));
-            check_mounts(
-                &std::fs::read_to_string("/proc/self/mountinfo").map_err(|_| Unreadable)?,
-                &paths,
-            )?;
-        }
-        let source = self.home.join("vis.mdb/store.db");
-        let meta = source.symlink_metadata().map_err(|_| Unreadable)?;
-        if !meta.is_file()
-            || meta.nlink() != 1
-            || source.canonicalize().map_err(|_| Unreadable)? != source
-        {
+        self.check_store_mounts(
+            &std::fs::read_to_string("/proc/self/mountinfo").map_err(|_| Unreadable)?,
+        )?;
+        if source_binding(&self.source)? != self.pinned {
             return Err(Conflict);
         }
-        let snapshot = inventory(&source, *owner.as_bytes(), session).map_err(|_| Corrupt)?;
+        let snapshot = inventory(&self.source, *owner.as_bytes(), session).map_err(|_| Corrupt)?;
+        if source_binding(&self.source)? != self.pinned {
+            return Err(Conflict);
+        }
         let data = &snapshot.inventory;
         let mut roots = BTreeMap::new();
         for path in data
@@ -132,8 +182,8 @@ impl Migration<'_> {
             owner.as_bytes(),
             binding(self.home)?,
             binding(self.owner_slot)?,
-            meta.dev(),
-            meta.ino(),
+            self.pinned.0,
+            self.pinned.1,
             roots,
             data,
         ))
@@ -209,6 +259,41 @@ mod tests {
     }
 
     #[test]
+    fn protect_external_store_and_sidecars() {
+        let (_, root) = crate::host::runtime::scratch::create("vis-external-").unwrap();
+        let root = root.canonicalize().unwrap();
+        let home = root.join("state");
+        let owner = root.join("owner");
+        let store = root.join("external");
+        for path in [&home, &owner, &store] {
+            fs::create_dir(path).unwrap();
+        }
+        let pin = || Migration::new(&home, &owner, &[], store.to_str().unwrap());
+        let file = store.join("store.db");
+        assert!(pin().is_err());
+        assert!(!file.exists());
+        assert!(Migration::new(&home, &owner, &[], ":memory:").is_err());
+        File::create_new(&file).unwrap();
+        let migration = pin().unwrap();
+        let base = "1 0 8:1 / / rw - ext4 /dev/root rw\n";
+        assert!(migration.check_store_mounts(base).is_ok());
+        for name in ["store.db", "store.db-wal", "store.db-shm"] {
+            let mount = store.join(name);
+            let table = format!(
+                "{base}2 1 8:1 /other {} rw - ext4 /dev/root rw",
+                mount.display()
+            );
+            assert!(migration.check_store_mounts(&table).is_err());
+        }
+        let alias = root.join("linked");
+        symlink(&store, &alias).unwrap();
+        assert!(Migration::new(&home, &owner, &[], alias.to_str().unwrap()).is_err());
+        fs::hard_link(&file, root.join("second")).unwrap();
+        assert!(pin().is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn protected_roots_reject_parents_children_and_aliases() {
         let (_, root) = crate::host::runtime::scratch::create("vis-migration-").unwrap();
         let home = root.join("state");
@@ -219,14 +304,14 @@ mod tests {
             fs::create_dir(path).unwrap();
         }
         symlink(&project, &alias).unwrap();
+        let db = home.join("vis.mdb");
+        fs::create_dir(&db).unwrap();
+        File::create_new(db.join("store.db")).unwrap();
         let check = |path: &Path| {
             let handle = File::open(path).unwrap();
-            Migration {
-                home: &home,
-                owner_slot: &owner,
-                approved: &[(path, &handle)],
-            }
-            .root(path)
+            Migration::new(&home, &owner, &[(path, &handle)], db.to_str().unwrap())
+                .unwrap()
+                .root(path)
         };
         assert!(check(&project).is_ok());
         assert!(check(&root).is_err());

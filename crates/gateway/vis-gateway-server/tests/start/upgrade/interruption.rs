@@ -75,14 +75,17 @@ fn worker() {
     let owner = root.join("owner");
     let project = root.join("project");
     let file = fs::File::open(&project).unwrap();
+    let approved = [(project.as_path(), &file)];
     assert!(!home.join("installation.pins").try_exists().unwrap());
     let mut host = Interrupted {
         host: Trial {
-            migration: Migration {
-                home: &home,
-                owner_slot: &owner,
-                approved: &[(&project, &file)],
-            },
+            migration: Migration::new(
+                &home,
+                &owner,
+                &approved,
+                home.join("vis.mdb").to_str().unwrap(),
+            )
+            .unwrap(),
             interrupt: false,
         },
         after,

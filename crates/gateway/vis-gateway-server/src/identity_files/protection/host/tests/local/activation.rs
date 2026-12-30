@@ -1,4 +1,5 @@
 mod rebuild;
+mod selected;
 
 use super::*;
 use crate::identity_files::bootstrap::{Activation, ActivationHost, StoragePlan};

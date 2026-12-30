@@ -81,6 +81,14 @@ impl Backend {
         ))
     }
 
+    /// The on-disk database used for startup and ownership migration.
+    pub(crate) fn store_file(&self) -> Option<std::path::PathBuf> {
+        match self {
+            Self::Sqlite(dir) => Some(std::path::Path::new(dir).join("store.db")),
+            Self::SqliteMemory => None,
+        }
+    }
+
     /// The database argument of this backend.
     pub(crate) fn path(&self) -> &str {
         match self {

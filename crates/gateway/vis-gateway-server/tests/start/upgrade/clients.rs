@@ -252,14 +252,18 @@ fn restart() {
     assert_eq!(env::var_os("VIS_HOME").unwrap(), home);
     let project = root.join("project");
     let file = fs::File::open(&project).unwrap();
+    let approved = [(project.as_path(), &file)];
+    let owner = root.join("owner");
     assert!(!home.join("gateway.token").exists());
     let socket = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned().unwrap());
     let mut host = Trial {
-        migration: super::Migration {
-            home: &home,
-            owner_slot: &root.join("owner"),
-            approved: &[(&project, &file)],
-        },
+        migration: super::Migration::new(
+            &home,
+            &owner,
+            &approved,
+            home.join("vis.mdb").to_str().unwrap(),
+        )
+        .unwrap(),
         interrupt: false,
     };
     let activation = super::trial(&mut host, false).unwrap();

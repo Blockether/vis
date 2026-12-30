@@ -838,12 +838,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     let backend =
         crate::store::backend::Backend::configured(spec.as_ref(), &options.db, options.db_default)?;
     options.db = backend.path().to_owned();
-    let store_file = match &backend {
-        crate::store::backend::Backend::Sqlite(dir) => {
-            Some(std::path::Path::new(dir).join("store.db"))
-        }
-        crate::store::backend::Backend::SqliteMemory => None,
-    };
+    let store_file = backend.store_file();
     let mut store_watch = StoreWatch::default();
     if !notices.is_empty() {
         let report = vis_config::report(&notices);
