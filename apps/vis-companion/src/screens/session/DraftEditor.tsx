@@ -117,7 +117,7 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
           // The box grows with its text up to 80px, then scrolls. Its own height is
           // one line between 6px paddings, so the text stands 12px from the top and the sides.
           // Confirmed words keep their color while the person dictates the next ones.
-          className={`${isArchived ? 'text-cancelled-foreground' : 'text-dialog-foreground'} col-start-1 row-start-1 block max-h-(--layout-composer-max) min-h-(--layout-composer-min) w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-(--layout-xs) pl-0 py-(--layout-composer-line-padding) type-composer outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)]`}
+          className={`${isArchived ? 'text-cancelled-foreground' : 'text-dialog-foreground'} col-start-1 row-start-1`}
           onPaste={handlePaste}
           onCopy={handleComposerCopy}
           onFocus={pinBeforeComposerGrowth}

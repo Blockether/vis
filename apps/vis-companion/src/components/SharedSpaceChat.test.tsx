@@ -2,6 +2,7 @@
 // @vitest-environment-options {"url":"https://demo.invalid/"}
 
 import { useState } from 'react';
+import type { ComposerEditorElement } from './composer-box';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PIN, READER, ROLE } from '../lib/identity-transport';
@@ -196,6 +197,11 @@ it('accepts Send explicitly, then sends a structured mention with the ordinary c
   fireEvent.change(editor, { target: { value: '@Alice/Pl' } });
   fireEvent.click(await screen.findByRole('option', { name: 'Alice/Planner · Session' }));
   expect(editor).toHaveValue('@Alice/Planner ');
+  fireEvent.keyDown(editor, { key: 'z', metaKey: true });
+  expect(editor).toHaveValue(`@${sharingPeople[0].name}/Pl`);
+  expect(button('Send message')).toBeDisabled();
+  fireEvent.keyDown(editor, { key: 'z', metaKey: true, shiftKey: true });
+  expect(editor).toHaveValue(`@${sharingPeople[0].name}/${planner.title} `);
   fireEvent.change(editor, { target: { value: '@Alice/Planner ready?' } });
   click('Send message');
   expect(await screen.findByText('Ready.')).toBeVisible();
@@ -1182,6 +1188,85 @@ async function openTeamChat() {
   return screen.findByRole('textbox', { name: 'Message' });
 }
 
+it('edits Markdown without session commands, file chips or dropped markup', async () => {
+  gateway(({ params }) => params.action === 'list' ? { spaces: [scope] } : chatPage([]));
+  const input = await openTeamChat();
+  expect(input).toHaveAttribute('contenteditable', 'true');
+  const text = '/goal **draft** [IMAGE #1] https://example.invalid';
+  fireEvent.paste(input, { clipboardData: { getData: (type: string) => type === 'text/plain' ? text : '<img src="https://example.invalid">' } });
+  expect(input).toHaveValue(text);
+  expect(input.querySelector('[data-source]')).not.toBeNull();
+  expect(input.querySelector('[data-mark],img,a')).toBeNull();
+  expect(fireEvent.drop(input, { dataTransfer: { files: [], types: ['text/html'] } })).toBe(false);
+});
+
+it('restores a selected person on keyboard undo after a plain paste', async () => {
+  const server = gateway(({ params }) => params.action === 'list' ? { spaces: [scope] }
+    : params.action === 'write' ? { id: 1 } : chatPage([]));
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: '@' } });
+  fireEvent.click(screen.getByRole('option', { name: people[0].name }));
+  fireEvent.keyDown(input, { key: 'a', ctrlKey: true });
+  fireEvent.paste(input, { clipboardData: { getData: () => 'replacement' } });
+  expect(input).toHaveValue('replacement');
+  fireEvent.keyDown(input, { key: 'z', ctrlKey: true });
+  click('Send message');
+  await act(async () => {});
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)
+    .toMatchObject({ mentions: [people[0].id] });
+});
+
+it('undoes and redoes the mention completion as one edit with its identity', async () => {
+  const server = gateway(({ params }) => params.action === 'list' ? { spaces: [scope] }
+    : params.action === 'write' ? { id: 1 } : chatPage([]));
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: 'Notes @' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(input).toHaveValue(`Notes @${people[0].name} `);
+  fireEvent.keyDown(input, { key: 'z', ctrlKey: true });
+  expect(input).toHaveValue('Notes @');
+  fireEvent.keyDown(input, { key: 'z', ctrlKey: true, shiftKey: true });
+  expect(input).toHaveValue(`Notes @${people[0].name} `);
+  click('Send message');
+  await act(async () => {});
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)
+    .toMatchObject({ mentions: [people[0].id] });
+});
+
+it('undoes addressing even if completion did not change the draft text', async () => {
+  const server = gateway(({ params }) => params.action === 'list' ? { spaces: [scope] }
+    : params.action === 'write' ? { id: 1 } : chatPage([]));
+  const input = await openTeamChat();
+  const value = `@${people[0].name} `;
+  fireEvent.change(input, { target: { value, selectionStart: 2, selectionEnd: 2 } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(input).toHaveValue(value);
+  fireEvent.keyDown(input, { key: 'z', ctrlKey: true });
+  expect(input).toHaveValue(value);
+  click('Send message');
+  await act(async () => {});
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)
+    .toMatchObject({ mentions: [] });
+});
+
+it.each([false, true])('tracks an identical paste over a recipient as a separate step (redo: %s)', async redo => {
+  const server = gateway(({ params }) => params.action === 'list' ? { spaces: [scope] }
+    : params.action === 'write' ? { id: 1 } : chatPage([]));
+  const input = await openTeamChat();
+  fireEvent.change(input, { target: { value: '@' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  const label = `@${people[0].name} `;
+  (input as ComposerEditorElement).setSelectionRange(0, label.length);
+  fireEvent.paste(input, { clipboardData: { getData: () => label } });
+  fireEvent.keyDown(input, { key: 'z', ctrlKey: true });
+  if (redo) fireEvent.keyDown(input, { key: 'z', ctrlKey: true, shiftKey: true });
+  expect(input).toHaveValue(label);
+  click('Send message');
+  await act(async () => {});
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)
+    .toMatchObject({ mentions: redo ? [] : [people[0].id] });
+});
+
 // Production transcript and signed transport. Please keep these regression tests.
 it('shows a Space as a transcript without loading pictures from another person', async () => {
   gateway(({ params }) => params.action === 'list' ? { spaces: [scope] }
@@ -1501,8 +1586,7 @@ it.each([false, true])('respects paste over a mention and undo (%s)', async undo
   const input = await openTeamChat();
   fireEvent.change(input, { target: { value: '@' } });
   fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
-  if (!(input instanceof HTMLTextAreaElement)) throw new Error('Expected composer');
-  input.setSelectionRange(0, 7);
+  (input as ComposerEditorElement).setSelectionRange(0, 7);
   fireEvent.paste(input, { clipboardData: { getData: () => '@Alice' } });
   fireEvent.input(input, { inputType: 'insertFromPaste', target: { value: '@Alice' } });
   if (undoPaste) fireEvent.input(input, { inputType: 'historyUndo', target: { value: '@Alice ' } });
@@ -1543,8 +1627,7 @@ it('drops the ID when a replacement overwrites the selected label', async () => 
   const input = await openTeamChat();
   fireEvent.change(input, { target: { value: '@' } });
   fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
-  if (!(input instanceof HTMLTextAreaElement)) throw new Error('Expected composer');
-  input.setSelectionRange(0, 7);
+  (input as ComposerEditorElement).setSelectionRange(0, 7);
   fireEvent(input, new InputEvent('beforeinput', { bubbles: true, inputType: 'insertReplacementText', data: '@Alice!' }));
   fireEvent.input(input, { inputType: 'insertReplacementText', data: '@Alice!', target: { value: '@Alice!' } });
   click('Send message');
@@ -1711,7 +1794,7 @@ it('writes plain text with selected participants and reuses the request on an un
   fireEvent.click(screen.getByRole('option', { name: 'Alice' }));
   click('Send message');
   expect(await screen.findByRole('alert')).toHaveTextContent('delivery is unknown');
-  expect(input).toBeDisabled();
+  expect(input).toHaveAttribute('aria-disabled', 'true');
   click('Retry message');
   const line = await screen.findByText(/<b>Hi<\/b>/, { selector: 'p' });
   expect(line.closest('[data-transcript-message]')).toHaveTextContent('Bye');

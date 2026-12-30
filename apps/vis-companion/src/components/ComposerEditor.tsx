@@ -17,7 +17,7 @@ import { LinkedText } from './linked-text';
 import { ImageViewer } from './ImageViewer';
 import { commandFor, SlashCatalog } from './slash-catalog';
 import { CommandChip } from './CommandChip';
-import { ComposerBox, type ChipHost, type ComposerEditorElement } from './composer-box';
+import { ComposerBox, type ChipHost, type ComposerEdit, type ComposerEditorElement } from './composer-box';
 import { MarkChip, type ComposerMark, type ComposerMarkCommands } from './ComposerMarks';
 import { PROSE } from './ui/text';
 
@@ -29,7 +29,7 @@ import { PROSE } from './ui/text';
  */
 export function ComposerEditor({
   editorRef,
-  marks,
+  marks = [],
   slashCompleted = false,
   commands,
   disabled,
@@ -44,22 +44,25 @@ export function ComposerEditor({
   ...aria
 }: {
   editorRef: RefObject<ComposerEditorElement | null>;
-  marks: ComposerMark[];
+  marks?: ComposerMark[];
   slashCompleted?: boolean;
-  commands: ComposerMarkCommands;
+  commands?: ComposerMarkCommands;
   disabled: boolean;
   placeholder: string;
   className: string;
   /** The person changed the text. */
-  onEdit: (editor: ComposerEditorElement, deletedText?: string) => void;
+  onEdit: ComposerEdit;
   /** The caret or the selection moved. */
   onCaret: (editor: ComposerEditorElement) => void;
   onKeyDown: (event: ReactKeyboardEvent<ComposerEditorElement>) => void;
   /** Runs first; the box inserts plain text unless it prevents the default. */
   onPaste: (event: ReactClipboardEvent<ComposerEditorElement>) => void;
   /** Runs first for copy and cut; the box copies its text unless it prevents the default. */
-  onCopy: (event: ReactClipboardEvent<ComposerEditorElement>) => void;
-  onFocus: (event: ReactFocusEvent<ComposerEditorElement>) => void;
+  onCopy?: (event: ReactClipboardEvent<ComposerEditorElement>) => void;
+  onFocus?: (event: ReactFocusEvent<ComposerEditorElement>) => void;
+  onBlur?: () => void;
+  dir?: 'auto';
+  'aria-activedescendant'?: string;
   'aria-label': string;
   'aria-controls'?: string;
   'aria-autocomplete'?: 'list';
@@ -70,10 +73,11 @@ export function ComposerEditor({
   const [viewing, setViewing] = useState<string | null>(null);
   const boxRef = useRef<ComposerBox | null>(null);
   const catalog = useContext(SlashCatalog);
-  const latest = useRef({ marks, catalog, slashCompleted, onEdit, onCaret, setChips });
+  const session = Boolean(commands);
+  const latest = useRef({ session, marks, catalog, slashCompleted, onEdit, onCaret, setChips });
   // First of the layout effects: the box reads the newest marks and handlers.
   useLayoutEffect(() => {
-    latest.current = { marks, catalog, slashCompleted, onEdit, onCaret, setChips };
+    latest.current = { session, marks, catalog, slashCompleted, onEdit, onCaret, setChips };
   });
   const markKey = marks.map((mark) => mark.token).join('\n');
 
@@ -118,30 +122,32 @@ export function ComposerEditor({
         autoCorrect="off"
         autoCapitalize="none"
         tabIndex={disabled ? -1 : 0}
-        className={`${className} ${PROSE} caret-primary`}
+        className={`${className} ${PROSE} caret-primary block max-h-(--layout-composer-max) min-h-(--layout-composer-min) w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-(--layout-xs) pl-0 py-(--layout-composer-line-padding) type-composer outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)]`}
         onKeyDown={onKeyDown}
         onFocus={onFocus}
         onPaste={(event) => {
+          if (disabled) return event.preventDefault();
           onPaste(asEditor(event));
           if (event.defaultPrevented) return;
           event.preventDefault();
           const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
           if (text) {
-            pastedPageTitle(text, event.clipboardData);
+            if (session) pastedPageTitle(text, event.clipboardData);
             boxRef.current?.paste(text);
           }
         }}
         onCopy={(event) => {
-          onCopy(asEditor(event));
+          onCopy?.(asEditor(event));
           if (!event.defaultPrevented) boxRef.current?.copy(event.clipboardData, false) && event.preventDefault();
         }}
         onCut={(event) => {
-          onCopy(asEditor(event));
+          if (disabled) return event.preventDefault();
+          onCopy?.(asEditor(event));
           if (!event.defaultPrevented) boxRef.current?.copy(event.clipboardData, true) && event.preventDefault();
         }}
         {...aria}
       />
-      {chips.map((chip) => {
+      {commands && chips.map((chip) => {
         const command = chip.token.startsWith('/') && commandFor(chip.token, catalog);
         if (command) return createPortal(<CommandChip command={command} editing />, chip.host, chip.key);
         const mark = byToken.get(chip.token);
@@ -153,7 +159,7 @@ export function ComposerEditor({
             )
           : createPortal(<LinkedText text={chip.token} openPath={openPath} />, chip.host, chip.key);
       })}
-      {viewed?.kind === 'image' && (
+      {commands && viewed?.kind === 'image' && (
         <ImageViewer
           src={viewed.src}
           name={viewed.name}

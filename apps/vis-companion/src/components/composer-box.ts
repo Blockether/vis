@@ -20,6 +20,8 @@ import { leadingCommand } from './slash-catalog';
 export interface ComposerEditorElement extends HTMLDivElement {
   value: string;
   readonly textLength: number;
+  /** Commit a menu completion without resetting the history of this draft. */
+  complete(text: string, caret: number): void;
   selectionStart: number;
   selectionEnd: number;
   setSelectionRange(start: number, end: number): void;
@@ -31,11 +33,14 @@ type Span = { start: number; end: number };
 /** A chip in the box: React draws it inside `host`. */
 export type ChipHost = { key: string; token: string; host: HTMLElement };
 
+export type ComposerEdit = (editor: ComposerEditorElement, deletedText?: string, inputType?: string, data?: string | null) => void;
+
 export type BoxInput = RefObject<{
+  session: boolean;
   catalog: readonly SlashCommand[];
   slashCompleted: boolean;
   marks: ComposerMark[];
-  onEdit: (editor: ComposerEditorElement, deletedText?: string) => void;
+  onEdit: ComposerEdit;
   onCaret: (editor: ComposerEditorElement) => void;
   setChips: (chips: ChipHost[]) => void;
 }>;
@@ -122,6 +127,10 @@ export class ComposerBox {
         get: () => box.read(),
         set: (text: string) => { box.write(String(text)); },
       },
+      complete: {
+        configurable: true,
+        value: (text: string, caret: number) => box.complete(text, caret),
+      },
       textLength: { configurable: true, get: () => box.read().length },
       selectionStart: {
         configurable: true,
@@ -169,7 +178,7 @@ export class ComposerBox {
       this.letterKey(event);
     });
     listen('beforeinput', (event) => this.beforeInput(event));
-    listen('input', (event) => this.edited(event.inputType));
+    listen('input', (event) => this.edited(event.inputType, event.data));
     // A test or an autofill sets `value` and fires change, as it would on a textarea.
     listen('change', () => this.edited());
     listen('compositionstart', () => {
@@ -224,7 +233,7 @@ export class ComposerBox {
     });
     listen('drop', (event) => {
       // Files are the screen's; the box would draw them as markup.
-      if (event.dataTransfer?.files.length) event.preventDefault();
+      if (!this.latest.current.session || event.dataTransfer?.files.length) event.preventDefault();
     });
     const moved = () => {
       const live = this.live();
@@ -263,8 +272,20 @@ export class ComposerBox {
     this.future = [];
   }
 
+  private complete(text: string, caret: number) {
+    this.rowEnd = undefined;
+    this.saved = { start: caret, end: caret };
+    this.render(text, this.saved);
+    // A completion can bind an address without changing its visible spelling.
+    this.remember(true);
+  }
+
   paste(text: string) {
     const range = this.selection();
+    if (!this.latest.current.session) {
+      this.apply(editMarkdown(this.doc(), range.start, range.end, text), undefined, 'insertFromPaste');
+      return;
+    }
     const link = isMessageLink(text);
     const afterWord = link && /[\p{L}\p{N}_]$/u.test(this.read().slice(0, range.start));
     if (afterWord || (this.adjacentChip(range.start, true) && needsSpace(text))) text = ` ${text}`;
@@ -293,7 +314,7 @@ export class ComposerBox {
   }
 
   private includesChip({ start, end }: Span) {
-    if (start === end) return false;
+    if (!this.latest.current.session || start === end) return false;
     const text = this.read();
     for (const { at } of markers(this.doc(), this.pattern(text))) {
       if (at >= end) break;
@@ -306,17 +327,19 @@ export class ComposerBox {
     this.apply(editMarkdown(this.doc(), start, end, text), deletedText);
   }
 
-  private apply({ text, caret }: MarkdownEdit, deletedText?: string) {
+  private apply({ text, caret }: MarkdownEdit, deletedText?: string, inputType?: string) {
     const isChanged = text !== this.read();
     this.rowEnd = undefined;
     this.saved = { start: caret, end: caret };
     this.render(text, this.saved);
-    if (!isChanged) return;
+    // A paste of the same words can remove a selected recipient.
+    const paste = inputType === 'insertFromPaste';
+    if (!isChanged && !paste) return;
     // The file or paste of a deleted marker is gone, so undo must not bring the marker back.
     const lost = deletedText && this.latest.current.marks.some(({ token }) => token && deletedText.includes(token));
     if (lost) this.past = [];
-    this.remember();
-    this.latest.current.onEdit(this.root as ComposerEditorElement, deletedText);
+    this.remember(paste);
+    this.latest.current.onEdit(this.root as ComposerEditorElement, deletedText, inputType);
   }
 
   /** The Markdown of the text as it stands in the box now. */
@@ -387,13 +410,13 @@ export class ComposerBox {
   }
 
   /** Keeps the state after an edit. Letters typed in a row are one step. */
-  private remember() {
+  private remember(separate = false) {
     const text = this.page.text;
     const last = this.past.at(-1);
-    if (last?.text === text) return;
+    if (!separate && last?.text === text) return;
     const now = performance.now();
     const step = text.length - (last?.text.length ?? 0);
-    const typing = Math.abs(step) === 1 ? step : 0;
+    const typing = !separate && Math.abs(step) === 1 ? step : 0;
     // A run of letters or of deletions is one step, and a new word starts the next.
     const isSpace = step === 1 && /\s/.test(text[this.saved.start - 1] ?? '');
     const isSame = typing !== 0 && typing === this.typing && !isSpace && now - this.editedAt < UNDO_PAUSE_MS;
@@ -414,7 +437,7 @@ export class ComposerBox {
     this.rowEnd = undefined;
     this.saved = { start, end };
     this.render(text, this.saved);
-    this.latest.current.onEdit(this.root as ComposerEditorElement);
+    this.latest.current.onEdit(this.root as ComposerEditorElement, undefined, back ? 'historyUndo' : 'historyRedo');
   }
 
   // The browser cannot undo across children that the box replaced, so the box does it.
@@ -647,7 +670,7 @@ export class ComposerBox {
     return edit.text === text ? null : edit;
   }
 
-  private edited(inputType?: string) {
+  private edited(inputType?: string, data?: string | null) {
     if (this.composing) return;
     this.placed = null;
     // WebKit and Chromium leave a filler <br> when the last character before
@@ -679,7 +702,7 @@ export class ComposerBox {
       this.select(live.start, live.start);
     }
     this.remember();
-    this.latest.current.onEdit(this.root as ComposerEditorElement);
+    this.latest.current.onEdit(this.root as ComposerEditorElement, undefined, inputType, data);
   }
 
   private focused(): boolean {
@@ -687,6 +710,7 @@ export class ComposerBox {
   }
 
   private pattern(text: string): RegExp | null {
+    if (!this.latest.current.session) return null;
     const { marks, catalog, slashCompleted } = this.latest.current;
     const tokens = marks.map((mark) => mark.token).filter(Boolean).map(escape);
     const command = leadingCommand(text, catalog);
@@ -719,7 +743,7 @@ export class ComposerBox {
     const old = this.page;
     const pattern = this.pattern(text);
     const doc = readMarkdown(text, pattern);
-    const pieces = piecesOfText(doc, pattern);
+    const pieces = piecesOfText(doc, pattern, this.latest.current.session);
     const language = textLanguage(text) ?? '';
     if (language !== this.root.lang) {
       // Another language splits its words at other places.
@@ -1354,7 +1378,7 @@ function* markers(doc: MarkdownDoc, pattern: RegExp | null) {
 }
 
 /** A text as the box draws it: chips where `pattern` finds a marker, the rest by its Markdown. */
-function piecesOfText(doc: MarkdownDoc, pattern: RegExp | null): Piece[] {
+function piecesOfText(doc: MarkdownDoc, pattern: RegExp | null, session: boolean): Piece[] {
   const { text, runs, blocks } = doc;
   const pieces: Piece[] = [];
   const code = blocks.filter((block) => block.kind === 'code');
@@ -1376,7 +1400,7 @@ function piecesOfText(doc: MarkdownDoc, pattern: RegExp | null): Piece[] {
   };
   const seen = new Map<string, number>();
   let offset = 0;
-  for (const { at, token } of markers(doc, pattern)) {
+  for (const { at, token } of session ? markers(doc, pattern) : []) {
     if (at > offset) write(offset, at);
     // Browsers can skip a chip at a line start or beside another chip without an editable stop.
     const before = pieces.at(-1);

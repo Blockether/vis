@@ -16,7 +16,8 @@ import { audienceClass } from './space-composer';
 import { ConversationLayout } from './ConversationLayout';
 import { ComposerSendButton, ConversationComposerActions, ConversationComposerBody, ConversationComposerFrame } from './ConversationComposer';
 import { spaceTurnStatusLabel } from './space-turn-status';
-import { Textarea } from './ui/textarea';
+import { ComposerEditor } from './ComposerEditor';
+import type { ComposerEditorElement } from './composer-box';
 
 const CHAT_REFRESH_MS = 10_000;
 const MESSAGE_LIMIT = 4_096;
@@ -339,7 +340,7 @@ function MessageComposer({ space, members, sessions, sessionUnavailable, onMenti
   const [selected, setSelected] = useState<Mention[]>([]);
   const undo = useRef<{ text: string; selected: Mention[] }[]>([]);
   const redo = useRef<{ text: string; selected: Mention[] }[]>([]);
-  const editor = useRef<HTMLTextAreaElement>(null);
+  const editor = useRef<ComposerEditorElement>(null);
   const pasted = useRef<{ start: number; end: number } | undefined>(undefined);
   const [caret, setCaret] = useState<number>();
   const [activeIndex, setActiveIndex] = useState(0);
@@ -435,11 +436,8 @@ function MessageComposer({ space, members, sessions, sessionUnavailable, onMenti
     const insert = prefix + (!continuesName(tail) && /^[\s.,;:!?)]/u.test(tail) ? '' : ' ');
     editDraft(insert + tail, insert.length, undefined, { ...person, at: start - 1 });
     setCaret(undefined);
-    const input = editor.current;
-    input?.focus();
-    requestAnimationFrame(() => {
-      if (input && input.value === insert + tail) input.setSelectionRange(insert.length, insert.length);
-    });
+    editor.current?.complete(insert + tail, insert.length);
+    editor.current?.focus();
   }
 
   useEffect(() => {
@@ -458,6 +456,7 @@ function MessageComposer({ space, members, sessions, sessionUnavailable, onMenti
   useEffect(() => () => active.current?.abort(), []);
 
   function clearDraft() {
+    if (editor.current) editor.current.value = '';
     setDraft('');
     setSelected([]);
     undo.current.length = 0;
@@ -513,22 +512,16 @@ function MessageComposer({ space, members, sessions, sessionUnavailable, onMenti
           className="min-h-(--vis-touch-target) shrink-0 justify-start aria-selected:bg-hover mouse:min-h-(--layout-button-height)" onMouseDown={event => event.preventDefault()}
           onClick={() => choose(person)}><bdi className="truncate">{person.name}</bdi>{'session' in person && <span className="type-navigation-section ml-auto text-dialog-hint">Session</span>}</Button>)}
       </div>}
-      <Textarea ref={editor} aria-label="Message" placeholder="Write a message · @ to mention" autoGrow className="max-h-[28dvh] px-0" dir="auto" value={draft}
+      <ComposerEditor editorRef={editor} aria-label="Message" placeholder="Write a message · @ to mention"
+        className="text-dialog-foreground" dir="auto" aria-haspopup="listbox"
         aria-autocomplete="list" aria-controls={suggestions.length ? pickerId : undefined}
         aria-activedescendant={suggestions.length ? `${pickerId}-${index}` : undefined}
-        disabled={sending || Boolean(pending)} onChange={({ currentTarget, nativeEvent }) => {
-          const { inputType, data } = nativeEvent as InputEvent;
-          editDraft(currentTarget.value, currentTarget.selectionStart, inputType, undefined, data);
+        disabled={sending || Boolean(pending)}
+        onEdit={(input, _, inputType, data) => editDraft(input.value, input.selectionStart, inputType, undefined, data)}
+        onPaste={({ currentTarget }) => {
+          pasted.current = { start: currentTarget.selectionStart, end: currentTarget.selectionEnd };
         }}
-        onPaste={({ currentTarget, clipboardData }) => {
-          const { selectionStart: start, selectionEnd: end } = currentTarget;
-          pasted.current = { start, end };
-          // Replacing a selection with identical text may not fire onChange.
-          if (start !== end && clipboardData.getData('text/plain') === draft.slice(start, end)) {
-            setSelected(items => items.filter(item => item.at >= end || item.at + item.name.length + 1 <= start));
-          }
-        }}
-        onSelect={({ currentTarget }) => setCaret(currentTarget.selectionStart === currentTarget.selectionEnd ? currentTarget.selectionStart : undefined)}
+        onCaret={input => setCaret(input.selectionStart === input.selectionEnd ? input.selectionStart : undefined)}
         onBlur={() => setCaret(undefined)}
         onKeyDown={event => {
           if (!suggestions.length || event.nativeEvent.isComposing) return;
