@@ -35,6 +35,11 @@ async function checkPicker(page, base, touch) {
         readable: name.clientWidth >= Math.min(96, name.scrollWidth),
         marks: row.querySelectorAll('[role=img] svg').length,
         aligned: Math.abs(logo.left - plus.getBoundingClientRect().left) < 1,
+        // Reported: the logos and the plus stood farther in than the mark of the slider.
+        indent: logo.left - rail.getBoundingClientRect().left
+          - (speed.querySelector('svg').getBoundingClientRect().left - speed.getBoundingClientRect().left),
+        // Reported: the ticks were too small to see.
+        tick: [speed.querySelector('.level-slider-stop')].map((el) => [el.offsetWidth, el.offsetHeight === speed.clientHeight])[0],
         divider: getComputedStyle(rail).borderRightWidth === '1px'
           && rail.getBoundingClientRect().bottom === add.getBoundingClientRect().bottom,
         contrast: getComputedStyle(plus).color !== getComputedStyle(add).backgroundColor,
@@ -45,6 +50,8 @@ async function checkPicker(page, base, touch) {
     const label = JSON.stringify({ width, height, touch, ...sizes });
     assert.ok(sizes.contrast && sizes.aligned && sizes.divider, label);
     assert.ok(!sizes.split, label);
+    if (width >= 640) assert.ok(Math.abs(sizes.indent) < 1, label);
+    assert.deepEqual(sizes.tick, [2, true], label);
     assert.equal(sizes.search, expectedScale(width, mouse).compact, label);
     assert.ok(sizes.inset >= 11 && sizes.overflow === 0, label);
     assert.ok(sizes.readable && sizes.marks === 5, label);

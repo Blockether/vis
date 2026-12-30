@@ -359,7 +359,9 @@
   width: calc(2 * var(--provider-inset) + var(--vis-icon-row));
   background: color-mix(in oklab, var(--vis-color-fg) 2.5%, var(--color-panel));
 
+  /* The names have room here, so the logos and the plus take the indent of the slider. */
   @variant sm {
+    --provider-inset: var(--layout-gutter);
     width: --spacing(46);
   }
 }
@@ -498,7 +500,7 @@
   gap: var(--layout-model-gap);
   min-width: 0;
   min-height: max(var(--layout-stacked-min), var(--vis-provider-row-height, var(--layout-model-height)));
-  /* The logos stand under the mark of the search and over the mark of the slider. */
+  /* The logos stand over the plus. On a phone they are centred in the column. */
   padding-inline: var(--provider-inset);
   text-align: left;
 

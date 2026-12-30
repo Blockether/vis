@@ -48,17 +48,18 @@
   clip-path: inset(0 calc((1 - var(--level-at)) * 100%) 0 calc(var(--level-at) * 100% - 3px));
 }
 
-/* A tick ends where the share of its level ends, as the edge does. */
+/* A tick ends where the share of its level ends, as the edge does. It is cut in the middle,
+   so it never crosses a word. */
 @utility level-slider-stop {
+  --stop-color: var(--vis-color-fg);
   position: absolute;
-  bottom: 0;
-  width: 1px;
-  height: 4px;
+  inset-block: 0;
+  width: 2px;
   translate: -100%;
-  background: var(--color-muted);
+  background: linear-gradient(var(--stop-color) 25%, transparent 25% 75%, var(--stop-color) 75%);
 
   &[data-lit] {
-    background: var(--color-primary-foreground);
+    --stop-color: var(--color-primary-foreground);
   }
 }
 
