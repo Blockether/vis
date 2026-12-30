@@ -60,7 +60,6 @@ use vis_codec::signal::Signal;
 use vis_contract::{
     activity::{Evidence, Row},
     services::{Answer, Printed, Refused, Service, SessionCall},
-    shell::ShellResult,
     worker::Namespace,
 };
 
@@ -139,10 +138,8 @@ fn lossy(bytes: &[u8]) -> Cow<'_, str> {
 
 /// The engine supplies the Activity sink. It is not part of the guest reply.
 pub trait Activity {
-    /// `output` has both streams in the order they came.
-    fn shell(&self, _caller: &Caller, _result: &ShellResult, _output: &str) {}
-    /// One finished call of a file or search verb, as its Activity row.
-    fn call(&self, _caller: &Caller, _row: Row) {}
+    /// One file, search or shell update. A shell keeps its handle from start to exit.
+    fn call(&self, caller: &Caller, row: Row);
 }
 
 /// Reserve a new shell Task number for this session across all native actors.

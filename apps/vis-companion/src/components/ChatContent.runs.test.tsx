@@ -234,6 +234,7 @@ describe('gateway runs', () => {
     expect(digest.nextElementSibling?.querySelector('svg.lucide-clock')).toBeTruthy();
     view.rerender(trace(first + '\n\n**Bumping the SDK version**\n\nCheck the release.'));
     expect(digest).toHaveTextContent('Checking Git status');
+    expect(digest.querySelector('[data-count-pair] .lucide-git-branch')).toBeTruthy();
     expect(view.container).not.toHaveTextContent('Check the release.');
     fireEvent.click(digest);
     expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
@@ -254,7 +255,7 @@ describe('gateway runs', () => {
       } }],
     };
     const view = render(<StepTrace whole steps={storySteps([step])} />);
-    expect(view.getByRole('button', { name: /Checking Git status.*1 command/ })).not.toHaveTextContent('cd ~/vis');
+    expect(view.getByRole('button', { name: /Checking changed files.*1 command/ })).not.toHaveTextContent('cd ~/vis');
   });
 
   it('names Git commands without showing arguments or the generic shell caption', () => {

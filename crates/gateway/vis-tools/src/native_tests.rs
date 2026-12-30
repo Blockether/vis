@@ -17,8 +17,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use vis_contract::{
+    activity::State,
     services::{self, files::WalkOptions},
-    shell::{ShellResult, ShellStatus},
 };
 use vis_gateway_core::ports::BoxFuture;
 use vis_testkit::{assert_schema, heap};
@@ -257,10 +257,10 @@ impl Launcher for TestLauncher<'_> {
 #[test]
 fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     #[derive(Default)]
-    struct Events(vis_codec::lock::Lock<Vec<(ShellResult, String)>>);
+    struct Events(vis_codec::lock::Lock<Vec<Row>>);
     impl Activity for Events {
-        fn shell(&self, _: &Caller, result: &ShellResult, output: &str) {
-            self.0.lock().push((result.clone(), output.into()));
+        fn call(&self, _: &Caller, row: Row) {
+            self.0.lock().push(row);
         }
     }
     let events = Events::default();
@@ -278,7 +278,7 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     let started = bash(&mut tools, &owner, r#"printf '%s' "$HOME""#, json!({}));
     assert_eq!(started["snapshot"]["shell"], "bash");
     assert_eq!(events.0.lock().len(), 1);
-    assert_eq!(events.0.lock()[0].0.status, ShellStatus::Running);
+    assert_eq!(events.0.lock()[0].state, State::Running);
     let handle = json!({"id":started["id"],"token":started["token"]});
     let snapshot = json!({"handle":handle,"operation":"snapshot","options":{}});
     let (other, asked) = (caller("other"), snapshot.clone());
@@ -298,9 +298,13 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     assert_eq!(same, *finished);
     let updates = events.0.lock();
     assert_eq!(updates.len(), 2);
-    assert_eq!(updates[0].0.id, updates[1].0.id);
-    assert_eq!(updates[1].0.status, ShellStatus::Exited);
-    assert_eq!(updates[1].1, home);
+    assert!(updates[0].handle_id.is_some());
+    assert_eq!(updates[0].handle_id, updates[1].handle_id);
+    assert_eq!(updates[1].state, State::Succeeded);
+    assert_eq!(
+        super::shell_tests::shell_block(&updates[1]).output[0].text,
+        home
+    );
 }
 
 const OPERATION: &str = services::SHELL_OPERATION;

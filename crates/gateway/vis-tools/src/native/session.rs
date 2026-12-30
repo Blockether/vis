@@ -26,7 +26,6 @@ use vis_contract::{
     package::{Descriptor, Role},
     runtime::{BlockFault, Eval, Evaluation},
     services::{Answer, Lane, Refused, SessionCall, attachments::SessionFile},
-    shell::ShellResult,
     steps::FaultDetail,
     turns::AttachmentAudience,
     worker::{CallId, Fault},
@@ -319,9 +318,6 @@ impl Reports {
     }
 }
 impl Activity for Reports {
-    fn shell(&self, _caller: &Caller, result: &ShellResult, output: &str) {
-        self.append(crate::activity_rows::shell(result, output));
-    }
     fn call(&self, _caller: &Caller, row: Row) {
         self.append(row);
     }
@@ -1106,7 +1102,7 @@ mod evaluation_tests {
         assert!(run.as_mut().poll(&mut cx).is_pending());
         let event = |id, status| {
             let result = crate::shell_tests::result(id, "cargo test", status);
-            reports.append(crate::activity_rows::shell(&result, ""));
+            reports.append(crate::activity_rows::shell(&result, "", &[]));
         };
         event("a", ShellStatus::Running);
         assert!(signal.0.load(Ordering::Acquire));
@@ -1180,7 +1176,7 @@ mod evaluation_tests {
         ));
         let start = |id: usize| {
             let result = crate::shell_tests::result(&id.to_string(), "ls", ShellStatus::Running);
-            reports.append(crate::activity_rows::shell(&result, ""));
+            reports.append(crate::activity_rows::shell(&result, "", &[]));
         };
         start(0);
         assert!(run.as_mut().poll(&mut cx).is_pending());

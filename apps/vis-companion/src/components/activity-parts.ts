@@ -1,10 +1,11 @@
 import { createContext, type ReactNode } from 'react';
+import { shellCaption } from '../lib/shell-caption';
 import type { ActivityProjection } from '../lib/wire.generated';
 
 /** One counter in the margin: the words, and the tone that repeats them. */
 export interface ActivityCostPart {
   readonly text: string;
-  readonly icon?: 'failure' | 'cancelled' | 'mutation' | 'observation' | 'verification' | 'command' | 'external';
+  readonly icon?: 'failure' | 'cancelled' | 'mutation' | 'observation' | 'verification' | 'command' | 'git' | 'external';
   readonly running?: number;
   /** Empty for the margin's own ink — a count that needs no colour to be read. */
   readonly tone: string;
@@ -15,10 +16,12 @@ export interface ActivityCostPart {
 // two identical commands can be distinct runs.
 export function activityCostParts(activity?: ActivityProjection): readonly ActivityCostPart[] {
   const handles = new Set<string>();
+  let onlyGit = true;
   const counts = { mutation: 0, observation: 0, verification: 0, command: 0, external: 0 };
   for (const row of activity?.rows ?? []) {
     const signal = row.signal;
     if (signal === 'external' && row.presenter === 'shell') {
+      onlyGit &&= shellCaption(row).icon === 'git';
       const handle = row.handle_id ?? row.presentation?.handle_id;
       if (handle) handles.add(handle);
       else counts.command++;
@@ -29,11 +32,12 @@ export function activityCostParts(activity?: ActivityProjection): readonly Activ
   }
   counts.command += handles.size;
   const parts: ActivityCostPart[] = [];
-  function add(icon: keyof typeof counts, tone: string) {
-    const count = counts[icon];
+  function add(kind: keyof typeof counts, tone: string) {
+    const count = counts[kind];
     if (!count) return;
-    const plural = count === 1 || icon === 'external' ? '' : 's';
-    parts.push({ icon, text: `${count} ${icon}${plural}`, tone });
+    const plural = count === 1 || kind === 'external' ? '' : 's';
+    const icon = kind === 'command' && onlyGit ? 'git' : kind;
+    parts.push({ icon, text: `${count} ${kind}${plural}`, tone });
   }
   add('mutation', 'text-accent-ink');
   add('observation', 'text-code-syntax-keyword');

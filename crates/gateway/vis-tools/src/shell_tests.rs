@@ -1336,14 +1336,79 @@ fn a_shell_the_host_dropped_is_unavailable_and_still_removable() {
     assert_eq!(answered(&mut tools, &owner, "list", json!({})), json!([]));
 }
 
+pub(super) fn shell_block(row: &Row) -> &vis_contract::activity::ContentShell {
+    let [vis_contract::activity::Content::Shell(block)] =
+        row.presentation.as_ref().unwrap().content.as_slice()
+    else {
+        panic!("one shell block")
+    };
+    block
+}
+
+#[test]
+fn git_argv_names_the_work_in_activity_without_publishing_arguments() {
+    use super::tests::TestFile;
+    use vis_contract::{activity::Row, shell::LaunchOptions};
+    #[derive(Default)]
+    struct Log(Lock<Vec<Row>>);
+    impl Activity for Log {
+        fn call(&self, _: &Caller, row: Row) {
+            self.0.lock().push(row);
+        }
+    }
+    let clock = Time(AtomicU64::new(0));
+    let log = Log::default();
+    let process = rig(&clock, Vec::new());
+    let file = TestFile(Lock::default(), None);
+    let id = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &id)
+        .with_processes(&process, &clock)
+        .with_activity(&log);
+    let owner = caller("owner");
+    let options = LaunchOptions {
+        argv: Some(
+            [
+                "git",
+                "-C",
+                "private-dir",
+                "-c",
+                "key=private-value",
+                "show",
+                "private-ref",
+            ]
+            .map(String::from)
+            .into(),
+        ),
+        ..Default::default()
+    };
+    let task = call(
+        &mut tools,
+        &owner,
+        services::SHELL,
+        json!([options]),
+        Value::Null,
+    );
+    waited(&mut tools, &owner, &task, 2.0);
+    let rows = log.0.lock();
+    assert_eq!(rows.len(), 2);
+    for row in rows.iter() {
+        assert_eq!(row.presentation.as_ref().unwrap().headline, "git show");
+        assert!(!json!(row).to_string().contains("private"));
+    }
+    assert_eq!(
+        process.request.lock().as_ref().unwrap().args,
+        options.argv.unwrap()[1..]
+    );
+}
+
 #[test]
 fn bash_reports_start_before_wait_and_exit_for_the_same_handle() {
     use super::tests::TestFile;
-    struct Log<'a>(&'a Time, Lock<Vec<(u64, ShellResult, String)>>);
+    use vis_contract::activity::State;
+    struct Log<'a>(&'a Time, Lock<Vec<(u64, Row)>>);
     impl Activity for Log<'_> {
-        fn shell(&self, _: &Caller, result: &ShellResult, output: &str) {
-            let seen = (self.0.wall_ms(), result.clone(), output.into());
-            self.1.lock().push(seen);
+        fn call(&self, _: &Caller, row: Row) {
+            self.1.lock().push((self.0.wall_ms(), row));
         }
     }
     let clock = Time(AtomicU64::new(0));
@@ -1361,14 +1426,13 @@ fn bash_reports_start_before_wait_and_exit_for_the_same_handle() {
     let events = log.1.lock();
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].0, 0);
-    assert_eq!(events[0].1.status, ShellStatus::Running);
-    assert_eq!(events[0].1.command, "cargo test");
-    assert_eq!(events[1].1.id, events[0].1.id);
-    assert_eq!(events[1].1.status, ShellStatus::Exited);
-    assert_eq!(
-        (events[0].2.as_str(), events[1].2.as_str()),
-        ("", "finished")
-    );
+    assert_eq!(events[0].1.state, State::Running);
+    assert_eq!(events[0].1.summary, "cargo test");
+    assert!(events[0].1.handle_id.is_some());
+    assert_eq!(events[1].1.handle_id, events[0].1.handle_id);
+    assert_eq!(events[1].1.state, State::Succeeded);
+    assert!(shell_block(&events[0].1).output.is_empty());
+    assert_eq!(shell_block(&events[1].1).output[0].text, "finished");
 }
 
 #[test]

@@ -544,6 +544,17 @@ fn observe_one(
         .ok_or_else(|| Error::tool("The shell task has no snapshot."))
 }
 
+impl Task {
+    fn activity_row(&self, result: &ShellResult, output: &str) -> vis_contract::activity::Row {
+        // A script receives positional parameters, not words of the command.
+        let args = match self.request.mode {
+            ShellMode::Program => self.request.args.as_slice(),
+            ShellMode::Script => &[],
+        };
+        crate::activity_rows::shell(result, output, args)
+    }
+}
+
 /// Give Activity the end of a process once. A person reads both streams in the order they came.
 fn report(
     tools: &crate::Tools<'_>,
@@ -558,7 +569,7 @@ fn report(
         && let Some(activity) = tools.activity
     {
         let output = shell_log::bounded(&snapshot.log).unwrap_or_default().0;
-        activity.shell(caller, result, &output);
+        activity.call(caller, task.activity_row(result, &output));
     }
 }
 
@@ -751,7 +762,7 @@ fn start(
     // consuming the one terminal report guarded by Task::observed.
     if is_new && let Some(activity) = tools.activity {
         let started = stage(&task, &snapshot, clock, ShellStage::Run);
-        activity.shell(caller, &started, "");
+        activity.call(caller, task.activity_row(&started, ""));
     }
     if !is_new {
         snapshot = observe_one(tools, &task, 0)?;

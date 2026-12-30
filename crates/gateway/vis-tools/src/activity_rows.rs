@@ -56,10 +56,65 @@ pub(crate) fn listing(listings: &[Listing]) -> Row {
     quiet("ls", Signal::Observation, "Listed", &paths.join(", "))
 }
 
+/// Program arguments can contain private paths, headers or commit messages. Show only
+/// a known Git operation and the switches that change its meaning. Never replay this label.
+fn git_label(program: &str, args: &[String]) -> Option<String> {
+    if args.is_empty() {
+        return None;
+    }
+    let name = program.rsplit(['/', '\\']).next()?;
+    if !matches!(name, "git" | "git.exe") {
+        return None;
+    }
+    let mut words = args.iter().map(String::as_str);
+    let operation = loop {
+        match words.next()? {
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env" => {
+                words.next()?;
+            }
+            "--no-pager" | "--paginate" | "-p" | "-P" | "--bare" | "--no-optional-locks" => {}
+            option
+                if option.starts_with("-C")
+                    || option.starts_with("-c")
+                    || option.starts_with("--git-dir=")
+                    || option.starts_with("--work-tree=")
+                    || option.starts_with("--config-env=") => {}
+            op @ ("status" | "log" | "show" | "diff" | "add" | "commit" | "push" | "fetch"
+            | "pull" | "branch" | "grep" | "ls-files" | "ls-tree" | "rev-parse"
+            | "rev-list" | "merge-base" | "merge" | "rebase" | "stash" | "reset"
+            | "restore" | "checkout" | "switch" | "tag" | "reflog" | "config" | "archive"
+            | "rm" | "mv" | "apply" | "check-ignore" | "range-diff" | "read-tree"
+            | "update-index" | "blame" | "clone" | "cherry-pick" | "revert" | "worktree") => {
+                break op;
+            }
+            _ => return None,
+        }
+    };
+    let mut label = format!("git {operation}");
+    // Stop at the first operand or unknown switch. Its value could look like a flag.
+    for word in words.take(8) {
+        match (operation, word) {
+            (
+                "status",
+                "--short" | "-s" | "-sb" | "-bs" | "--porcelain" | "--porcelain=v1"
+                | "--porcelain=v2" | "--branch",
+            )
+            | ("diff", "--staged" | "--cached" | "--check" | "--stat" | "--shortstat")
+            | ("commit", "--amend" | "--dry-run" | "--no-edit")
+            | ("push", "--dry-run" | "-n" | "--force-with-lease") => {
+                label.push(' ');
+                label.push_str(word);
+            }
+            _ => break,
+        }
+    }
+    Some(label)
+}
+
 /// The current row of one shell command. `output` has both streams in the order they came.
-#[cfg_attr(not(feature = "native"), allow(dead_code))]
-pub(crate) fn shell(result: &ShellResult, output: &str) -> Row {
-    let command = result.command.trim();
+pub(crate) fn shell(result: &ShellResult, output: &str, args: &[String]) -> Row {
+    let label = git_label(&result.command, args);
+    let command = label.as_deref().unwrap_or_else(|| result.command.trim());
     let verb = services::SHELL;
     let head = command.lines().next().unwrap_or(verb);
     let omitted = output.lines().count().saturating_sub(OUTPUT_LINES);
@@ -158,6 +213,39 @@ mod tests {
         assert!(call(Service::Doc, String::new(), Ok(None)).is_none());
     }
 
+    #[test]
+    fn only_known_git_operations_and_switches_are_visible() {
+        let label = |words: &[&str]| {
+            git_label(
+                "/bin/git",
+                &words.iter().copied().map(String::from).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            label(&["--no-pager", "status", "--short", "private"]).as_deref(),
+            Some("git status --short")
+        );
+        assert_eq!(
+            label(&["diff", "--cached", "--", "private"]).as_deref(),
+            Some("git diff --cached")
+        );
+        assert_eq!(
+            label(&["push", "--dry-run", "private"]).as_deref(),
+            Some("git push --dry-run")
+        );
+        assert_eq!(
+            label(&["commit", "--amend", "--dry-run"]).as_deref(),
+            Some("git commit --amend --dry-run")
+        );
+        assert_eq!(
+            label(&["commit", "-m", "private"]).as_deref(),
+            Some("git commit")
+        );
+        assert_eq!(label(&["-c", "private"]), None);
+        assert_eq!(label(&["custom-alias", "log"]), None);
+        assert_eq!(git_label("other", &["log".into()]), None);
+    }
+
     // User report: `rg` with no match (exit 1) showed a failed mark and "1 failed".
     #[test]
     fn a_command_that_exits_nonzero_is_no_failed_row() {
@@ -165,7 +253,7 @@ mod tests {
             exit: Some(exit),
             ..crate::shell_tests::result("job-1", command, ShellStatus::Exited)
         };
-        let row = shell(&ended("rg -n nope src", 1), "");
+        let row = shell(&ended("rg -n nope src", 1), "", &[]);
         assert_eq!(row.state, State::Succeeded);
         let shown = row.presentation.clone().unwrap();
         assert_eq!((shown.verdict, shown.outcome), (None, None));
@@ -174,7 +262,7 @@ mod tests {
         };
         assert_eq!(block.exit, Some(1));
         assert_eq!(projection(vec![row]).unwrap().counts.failed, 0);
-        let passed = shell(&ended("git status", 0), "");
+        let passed = shell(&ended("git status", 0), "", &[]);
         assert_eq!(passed.state, State::Succeeded);
         assert_eq!(passed.presentation.unwrap().verdict, Some(Verdict::Passed));
     }
@@ -183,7 +271,7 @@ mod tests {
     fn a_command_keeps_its_last_lines_as_one_text() {
         let run = crate::shell_tests::result("job-1", "seq", ShellStatus::Exited);
         let shown = |output: &str| {
-            let content = shell(&run, output).presentation.unwrap().content;
+            let content = shell(&run, output, &[]).presentation.unwrap().content;
             let [Content::Shell(block)] = content.as_slice() else {
                 panic!("a command shows one shell block");
             };

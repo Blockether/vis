@@ -1,4 +1,5 @@
 import { receiptHeadline, searchCaptionParts, testTitle, workTitle } from './activity';
+import { shellCaption } from './shell-caption';
 import { attachmentIsArtifact, isVisualization } from './artifacts';
 import type { ActivityRow, IterationAttachment } from './wire.generated';
 import type { HeldBlock } from './types';
@@ -31,59 +32,11 @@ export function commandLabel(text: string): string {
   return text.replace(/^[a-z]/, (letter) => letter.toUpperCase());
 }
 
-// A shell row without a heading has the command line as its headline. Keep arguments
-// in the expanded terminal.
-function shellStart(command: string) {
-  return command.trim().replace(/^cd\s+[^;&\n]+(?:&&|;)\s*/, '');
-}
-
-function fileCommand(command: string) {
-  if (/^(?:(?:rg|ripgrep)\s+--files|ls|tree|find)\b/.test(command)) return 'files';
-  if (/^(?:rg|ripgrep|grep|git\s+grep)\b/.test(command)) return 'search';
-  return undefined;
-}
-
-export function operationIcon(row: ActivityRow | undefined) {
-  if (!row) return 'terminal';
-  if (row.presenter === 'shell') {
-    const shell = row.presentation?.content.find((block) => block.type === 'shell');
-    const command = shellStart(shell?.command[0] || row.presentation?.headline || row.summary);
-    const kind = fileCommand(command);
-    if (kind) return kind;
-  }
-  if (row.operation === 'grep') return 'search';
-  if (row.operation === 'cat' || row.operation === 'ls') return 'files';
-  return 'terminal';
-}
-
-function shellTitle(command: string): string {
-  const start = shellStart(command);
-  const commit = /(?:^|&&|;|\n)\s*git\s+commit\b/.test(start);
-  const push = /(?:^|&&|;|\n)\s*git\s+push\b/.test(start);
-  if (commit && push) return 'Committing and pushing changes';
-  if (commit) return 'Committing changes';
-  if (push) return 'Pushing changes';
-  if (/^git\s+add\b/.test(start)) return 'Staging changes';
-  if (/^git\s+status\b/.test(start)) return 'Checking Git status';
-  if (/^git\s+log\b/.test(start)) return 'Reading commit history';
-  if (/^git\s+diff\b/.test(start)) return 'Reviewing changes';
-  if (/^wc\s+-l\b/.test(start)) return 'Counting lines';
-  const kind = fileCommand(start);
-  if (kind === 'files') return 'Listing files';
-  if (kind === 'search') return 'Searching files';
-  if (/^(?:cargo test|npm test|pytest|vitest)\b/.test(start)) return 'Running tests';
-  if (/^(?:cargo check|npm run typecheck)\b/.test(start)) return 'Checking types';
-  if (/^(?:cargo build|npm run build)\b/.test(start)) return 'Building the project';
-  if (/^(?:cat|head|tail|sed -n)\b/.test(start)) return 'Reading files';
-  const program = /^([a-zA-Z][\w.-]{0,30})(?=\s|$)/.exec(start)?.[1];
-  return program ? `Running ${program}` : 'Shell command';
-}
-
 type Caption = string | { prefix: string; names: string[] };
 
 function activityTitle(row: ActivityRow | undefined): Caption {
   if (!row) return '';
-  if (row.presenter === 'shell') return shellTitle(row.presentation?.headline || row.summary);
+  if (row.presenter === 'shell') return shellCaption(row).title;
   const headline = receiptHeadline(row)?.trim();
   const object = row.fallback?.object;
   if (!row.presentation && object) {

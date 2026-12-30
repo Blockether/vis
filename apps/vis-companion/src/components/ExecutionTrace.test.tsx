@@ -218,7 +218,7 @@ describe('execution grouping', () => {
 
   it.each([
     ['rg --files src', 'folder'],
-    ['git grep needle', 'search'],
+    ['git grep needle', 'git-branch'],
     ['cargo build', 'square-terminal'],
   ])('uses the operation icon for %s in Activity, not in the digest', (command, icon) => {
     const shell = activity('succeeded', command);

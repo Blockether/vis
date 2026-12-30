@@ -13,7 +13,8 @@ import javascriptLogo from './language-logos/javascript.svg';
 import { keyed } from '../lib/keyed';
 import { ShellView } from './ShellView';
 import { Fragment, useContext, useLayoutEffect, useRef, useState } from 'react';
-import { commandLabel, operationIcon } from '../lib/digest-caption';
+import { commandLabel } from '../lib/digest-caption';
+import { shellCaption } from '../lib/shell-caption';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
 import { MARK_INK, TONE_WORD } from '../lib/view-ink';
 import { transcriptEnterClass } from './ChatContent';
@@ -92,7 +93,7 @@ function activityStepHeadline(row: ActivityRow): string {
   return [receiptHeadline(row) ?? row.operation, activityStepObject(row)].filter(Boolean).join(' · ');
 }
 
-const tallyMarks = { observation: 'files', verification: 'checklist', command: 'terminal', external: 'globe' } as const;
+const tallyMarks = { observation: 'files', verification: 'checklist', command: 'terminal', git: 'branch', external: 'globe' } as const;
 
 function RunningCount({ count, className }: { count: number; className?: string }) {
   return (
@@ -878,7 +879,9 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   const rich = !languageRow && Boolean(firstTally || content?.some(hasSharedDetail) || sections.some((section) => section.content.some(hasSharedDetail)));
   const tone = stepTone(row);
   const search = row.operation === 'grep' && row.presenter !== 'shell';
-  const raw = presentation ? '' : activityStepObject(row);
+  const command = row.presenter === 'shell' ? shellCaption(row) : undefined;
+  const git = command?.icon === 'git';
+  const raw = presentation || git ? '' : activityStepObject(row);
   const query = raw || presentation?.summary;
   const targets = search && query ? searchCaptionParts(query) : undefined;
   const summary = raw && targets ? targets.prefix + targets.names.join(', ') : raw;
@@ -896,7 +899,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   // The group already has a heading. Its rows need the arguments that
   // distinguish repeated invocations. Let the available width limit the line.
   const groupedShell = row.presenter === 'shell' && groupLabel !== undefined;
-  const lead = groupedShell
+  const lead = git ? command.title : groupedShell
     ? shell?.command.join(' ') || headline
     : row.presenter === 'shell'
       ? commandPreview(headline)
@@ -959,6 +962,9 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
     singleTest: !nested && groupLabel === undefined && isTestRun(row),
     tone, caption, captionIsOutcome, aside, shell,
     groupedShell, lead, linkedSummary, commandError, delta, duration,
+    gitCommand: git ? commandPreview(command.command) : undefined,
+    gitFile: git && command.file ? fileName(command.file) : undefined,
+    gitInShell: git && groupedShell && groupLabel !== 'Git',
     children, hasChildren, Headline, diffs, patch, outcome,
     touched, object, showsOutcome, showsFiles, openable, argumentOnly, labelGivesWay,
   };
@@ -1067,12 +1073,13 @@ function StepName({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boo
   if (presentation?.trail?.length) return <ActivityHeadline headline={lead} trail={presentation.trail} className={shrink} />;
   return (
     <span className={`${column ? 'activity-verb' : 'min-w-0'} ${rich ? '[overflow-wrap:anywhere]' : 'truncate'} ${shrink}`} title={stepNameTitle(row, step)}>
-      {lead}
+      {step.gitFile ? <>Reading <ActivityTargets names={[step.gitFile]} /></> : lead}
     </span>
   );
 }
 
-function stepNameTitle(row: ActivityRow, { groupedShell, lead, headline }: StepDetails) {
+function stepNameTitle(row: ActivityRow, { groupedShell, lead, headline, gitCommand }: StepDetails) {
+  if (gitCommand) return gitCommand;
   if (groupedShell) return lead;
   return lead === headline ? activityStepHeadline(row) : undefined;
 }
@@ -1082,6 +1089,12 @@ function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: bo
   const name = <StepName row={row} step={step} labelGivesWay={labelGivesWay} />;
   // No row draws a state icon. The outcome caption says how it ended; a screen reader hears the word.
   const marked = row.presenter !== 'shell' && (rich || cancelled || testRun);
+  if (step.gitInShell) return (
+    <span className="flex min-w-0 items-center gap-(--layout-gap)">
+      <AppIcon name="branch" className={cn(iconSize.row, 'shrink-0 text-code-syntax-special')} />
+      {name}
+    </span>
+  );
   return marked || languageKind(row) ? (
     <span className="flex min-w-0 max-w-full items-center gap-(--layout-gap)">
       {step.singleTest && <span className="emphasis-heading">Tests</span>}
@@ -1524,6 +1537,10 @@ function groupsByArgument(group: OperationGroup) {
 }
 
 function previewTarget(row: ActivityRow): string {
+  if (row.presenter === 'shell') {
+    const caption = shellCaption(row);
+    return caption.icon === 'git' ? caption.title : commandPreview(caption.command);
+  }
   const shell = row.presentation?.content.find((block) => block.type === 'shell');
   if (shell) return commandPreview(shell.command.join(' '));
   const target = (row.summary !== row.operation && row.summary) || row.fallback?.object ||
@@ -1620,7 +1637,7 @@ function ActivityGroup({
     >
       {!repeated && (
         <span aria-hidden="true" className="activity-icon pointer-events-none absolute left-0 flex size-(--icon-row) items-center bg-ink">
-          <OperationIcon row={group.rows[0]} />
+          <OperationIcon group={group} />
         </span>
       )}
       {search && <>
@@ -1684,12 +1701,17 @@ function ActivityGroup({
   );
 }
 
-function OperationIcon({ row }: { row: ActivityRow }) {
+function OperationIcon({ group }: { group: OperationGroup }) {
+  const row = group.rows[0];
   const tone = row.signal === 'mutation' ? 'text-accent-ink'
     : row.signal === 'observation' ? 'text-code-syntax-keyword' : 'text-code-syntax-special';
   const size = `${iconSize.row} ${tone}`;
   if (isTestRun(row)) return <AppIcon name="checklist" className={size} />;
-  if (row.presenter === 'shell') return <AppIcon name={operationIcon(row)} className={size} />;
+  if (row.presenter === 'shell') {
+    const icon = shellCaption(row).icon;
+    const mark = icon === 'git' ? (group.label === 'Git' ? 'branch' : 'terminal') : icon;
+    return <AppIcon name={mark} className={size} />;
+  }
   if (row.operation === 'grep') return <SearchIcon className={size} />;
   if (row.operation === 'attach') return <ImageIcon className={size} />;
   if (row.signal === 'mutation') return <PencilIcon className={size} />;
@@ -1700,9 +1722,10 @@ function ActivityThread({ activity }: { activity: ActivityProjection }) {
   const groups = operationGroups(activity.rows, 'adjacent');
   return (
     <ol aria-label="Operation groups" data-activity-chronology className="relative min-w-0 before:absolute before:border-l before:border-edge-strong">
-      {groups.map((group) => (
-        <ActivityGroup key={group.id} group={group} />
-      ))}
+      {groups.map((group) => {
+        const git = group.rows.every(row => row.presenter === 'shell' && shellCaption(row).icon === 'git');
+        return <ActivityGroup key={group.id} group={git ? { ...group, label: 'Git' } : group} />;
+      })}
     </ol>
   );
 }

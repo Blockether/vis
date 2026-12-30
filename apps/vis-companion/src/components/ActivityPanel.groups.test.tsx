@@ -126,14 +126,22 @@ it('previews every fitting target and drops the preview when a group opens', () 
   expect(screen.getByLabelText('Operation groups')).toHaveTextContent(names.join(', '));
 });
 
-it('keeps shell commands in the closed heading', () => {
+it('keeps a mixed Shell group distinct from a Git group', () => {
   const base = activityFrom(groupingCases[0].projection);
   const rows = ['git status', 'npm run lint'].map((command, sequence) => ({
     ...base.rows[0], id: command, sequence, operation: 'bash', presenter: 'shell' as const,
     presentation: { headline: 'Shell', summary: '', content: [{ type: 'shell' as const, command: [command], output: [] }] },
   }));
-  render(<ActivityPanel inline activity={{ ...base, rows }} />);
-  expect(screen.getByRole('button', { name: /^Shell/ })).toHaveTextContent('git status, npm run lint');
+  const view = render(<ActivityPanel inline activity={{ ...base, rows }} />);
+  expect(screen.getByRole('button', { name: /^Shell/ })).toHaveTextContent('Checking Git status, npm run lint');
+  expect(view.container.querySelector('.activity-icon .lucide-square-terminal')).toBeTruthy();
+  const log = { ...rows[1], presentation: { ...rows[1].presentation, content: [{ type: 'shell' as const, command: ['git log -1'], output: [] }] } };
+  view.rerender(<ActivityPanel inline activity={{ ...base, rows: [rows[0], log] }} />);
+  const group = screen.getByRole('button', { name: /^Git/ });
+  expect(group).toHaveTextContent('Checking Git status, Reading commit history');
+  expect(view.container.querySelector('.activity-icon .lucide-git-branch')).toBeTruthy();
+  fireEvent.click(group);
+  expect(screen.getByTitle('git log -1')).toHaveTextContent('Reading commit history');
 });
 
 it('describes searches without regex syntax, query counts or separator dots', () => {

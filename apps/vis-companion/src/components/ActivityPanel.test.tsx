@@ -33,7 +33,7 @@ it.each(['grep', 'find'])('shows the %s command as typed', (tool) => {
   expect(screen.getByRole('group', { name: 'Shell' })).toHaveTextContent(command);
 });
 
-it('shows the original commands and arguments inside a Shell group', () => {
+it('names Git commands and keeps their original arguments in the terminal', () => {
   const activity = activityProjection();
   const commands = [
     ['ps -p 123 -o pid,command', '&& ps -p 456 -o pid,command | head -5'],
@@ -51,11 +51,38 @@ it('shows the original commands and arguments inside a Shell group', () => {
   }));
   paintActivity({ activity });
   fireEvent.click(screen.getByRole('button', { name: /^Shell/ }));
-  for (const command of commands) {
-    const label = screen.getByText(command.join(' '));
+  for (const [index, command] of commands.entries()) {
+    const label = screen.getByTitle(command.join(' '));
     expect(label).toBeVisible();
+    expect(label).toHaveTextContent(index < 2 ? command.join(' ') : 'Reviewing changes');
     expect(label.closest('button')).toHaveClass('grid-cols-[minmax(0,1fr)_auto_6em]');
   }
+  expect(screen.getByTitle('git diff -- MixedCase.ts').closest('button')?.querySelector('.lucide-git-branch')).toBeTruthy();
+  fireEvent.click(screen.getByTitle('git diff -- MixedCase.ts'));
+  expect(screen.getByRole('group', { name: 'Shell' })).toHaveTextContent('git diff -- MixedCase.ts');
+});
+
+it.each([
+  ['git', 'Git'],
+  ['git status --short', 'Checking changed files'],
+  ['git -C "project dir" --no-pager log -1', 'Reading commit history'],
+  ['git diff --cached -- file', 'Reviewing staged changes'],
+  ['git show HEAD:src/main.rs', 'Reading main.rs'],
+  ['git commit -m "fix; git push"', 'Committing changes'],
+  ['git add . && git commit -m fix && git push', 'Committing and pushing changes'],
+])('uses the Git mark and an action for %s', (command, label) => {
+  const activity = activityProjection();
+  activity.rows = [{
+    ...activity.rows[0], operation: 'bash', presenter: 'shell', summary: 'git',
+    presentation: { headline: 'git', summary: '', content: [{ type: 'shell', command: [command], output: [] }] },
+  }];
+  paintActivity({ activity });
+  expect(document.querySelector('.activity-icon .lucide-git-branch')).toBeTruthy();
+  const target = screen.getByTitle(command);
+  expect(target).toHaveTextContent(label);
+  if (command.startsWith('git show')) expect(target.querySelector('code')).toHaveTextContent('main.rs');
+  fireEvent.click(target);
+  expect(screen.getByRole('group', { name: 'Shell' })).toHaveTextContent(command);
 });
 
 it('keeps chained shell commands short, with one rail and a clock before the time', () => {
