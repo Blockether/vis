@@ -170,7 +170,7 @@ async function checkModels(page) {
     const line = () => page.locator('[data-slot="search-input"]').evaluate((node) => {
       const style = getComputedStyle(node);
       const ring = (style.boxShadow.match(/(?:-?[\d.]+px ){3}[1-9][\d.]*px/g) ?? []).length;
-      return { width: style.borderTopWidth, ring, color: style.borderTopColor };
+      return { width: style.borderBottomWidth, ring, color: style.borderBottomColor };
     });
     await search.focus();
     const focused = await line();

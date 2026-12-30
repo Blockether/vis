@@ -99,6 +99,12 @@
     --layout-model-inset: var(--vis-model-picker-inset, var(--layout-gutter));
     --layout-model-gap: var(--vis-model-picker-gap, var(--layout-md));
     --layout-model-height: max(var(--layout-stacked-min), var(--vis-model-picker-row-height));
+    /* The search, the logos and the plus of the model picker share one indent. A phone shows no
+       names, so a wider indent centres the logos. With names it is the indent of the slider. */
+    --layout-provider-inset: calc(var(--layout-search-margin) + var(--layout-model-inset) + var(--layout-pixel));
+    @variant sm {
+      --layout-provider-inset: var(--layout-gutter);
+    }
     --layout-slider-height: max(var(--layout-stacked-min), var(--vis-slider-height));
 
     /* A compact field can extend its touch target beyond the visible frame. */
@@ -347,22 +353,35 @@
   display: flex;
   flex: 1;
   min-height: 0;
-  /* The line below the search. The search is a field with a frame of its own and has none. */
-  border-top: 1px solid var(--color-dialog-edge);
+}
+
+/* The search spans the panel, so its glass stands over the logos. The line below it is its only
+   edge and shows the focus. It takes the space that its margins had. */
+@utility picker-search {
+  &.search-band[data-slot] {
+    --layout-rail-inset: var(--layout-provider-inset);
+    --layout-rail-gap: var(--layout-model-gap);
+    height: calc(var(--layout-compact-height) + 2 * var(--layout-search-margin) + var(--layout-pixel));
+    margin: 0;
+    padding-inline-end: var(--layout-gutter);
+    border-width: 0 0 1px;
+
+    &:not(:focus-within) {
+      border-color: var(--vis-search-border, var(--color-dialog-edge));
+    }
+  }
 }
 
 @utility picker-column {
-  --provider-inset: calc(var(--layout-search-margin) + var(--layout-model-inset) + var(--layout-pixel));
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  width: calc(2 * var(--provider-inset) + var(--vis-icon-row));
+  width: calc(2 * var(--layout-provider-inset) + var(--vis-icon-row));
   background: color-mix(in oklab, var(--vis-color-fg) 2.5%, var(--color-panel));
 
-  /* The names have room here, so the logos and the plus take the indent of the slider. */
+  /* Wide enough for "Anthropic (Subscription)". */
   @variant sm {
-    --provider-inset: var(--layout-gutter);
-    width: --spacing(46);
+    width: --spacing(56);
   }
 }
 
@@ -502,7 +521,7 @@
   --provider-height: var(--layout-model-height);
   min-height: max(var(--layout-stacked-min), var(--vis-provider-row-height, var(--provider-height)));
   /* The logos stand over the plus. On a phone they are centred in the column. */
-  padding-inline: var(--provider-inset);
+  padding-inline: var(--layout-provider-inset);
   text-align: left;
 
   /* The name and the number of models are two lines, so the row is taller than a model. */
@@ -527,7 +546,7 @@
   align-items: center;
   gap: var(--layout-model-gap);
   height: calc(var(--layout-slider-height) + 1px);
-  padding-left: var(--provider-inset);
+  padding-left: var(--layout-provider-inset);
   border-top: 1px solid var(--color-dialog-edge);
   color: var(--vis-color-fg);
 
@@ -670,6 +689,9 @@
 }
 :root .search-band {
   border-radius: var(--vis-search-radius, var(--vis-control-radius));
+}
+:root .search-band.picker-search {
+  border-radius: 0;
 }
 :root :is([data-slot='toggle-group'].picker-height, [data-slot='select-trigger'], [data-date-picker]) {
   border-radius: var(--vis-picker-radius, var(--vis-control-radius));

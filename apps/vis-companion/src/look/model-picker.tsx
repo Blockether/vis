@@ -15,8 +15,12 @@ const LEVELS: Record<string, [levels: string[], value: string]> = {
 const speed: PickerKnob = { id: 'speed', label: 'Speed', value: 'normal', choices: ['normal', 'fast', 'ultrafast'], busy: false, choose: noop };
 
 /** The fleet with the Codex quota spent: its logo stands last, in gray. */
-const fleet = STORY_FLEET_PROVIDERS.map((provider): RouterProvider => provider.id !== 'openai-codex' ? provider : {
+const fleet = STORY_FLEET_PROVIDERS.map((provider): RouterProvider => provider.id !== 'openai-codex' ? {
+  // The longest label of a preset: the column must show it whole.
+  ...provider, label: provider.id === 'anthropic' ? 'Anthropic (Subscription)' : provider.label,
+} : {
   ...provider,
+  label: 'OpenAI (Subscription)',
   model_details: provider.models.map((name) => ({
     name, is_reasoning_effort_configurable: false, reasoning_effort_options: [],
     verbosity_style: null, thinking_display_style: null,

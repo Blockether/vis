@@ -38,6 +38,11 @@ async function checkPicker(page, base, touch) {
         // Reported: the logos and the plus stood farther in than the mark of the slider.
         indent: logo.left - rail.getBoundingClientRect().left
           - (speed.querySelector('svg').getBoundingClientRect().left - speed.getBoundingClientRect().left),
+        // Reported: the glass stood farther in than the logos, and the column cut the names.
+        glass: get('.search-band .lucide-search').getBoundingClientRect().left - logo.left,
+        query: get('.search-band input').getBoundingClientRect().left
+          - provider.querySelector('.emphasis-label').getBoundingClientRect().left,
+        cut: [...node.querySelectorAll('.picker-provider .emphasis-label')].filter((el) => el.scrollWidth > el.clientWidth).length,
         // Reported: the ticks were too small to see.
         tick: [speed.querySelector('.level-slider-stop')].map((el) => [el.offsetWidth, el.offsetHeight === speed.clientHeight])[0],
         divider: getComputedStyle(rail).borderRightWidth === '1px'
@@ -50,9 +55,11 @@ async function checkPicker(page, base, touch) {
     const label = JSON.stringify({ width, height, touch, ...sizes });
     assert.ok(sizes.contrast && sizes.aligned && sizes.divider, label);
     assert.ok(!sizes.split, label);
-    if (width >= 640) assert.ok(Math.abs(sizes.indent) < 1, label);
+    assert.ok(Math.abs(sizes.glass) < 1, label);
+    if (width >= 640) assert.ok(Math.abs(sizes.indent) < 1 && Math.abs(sizes.query) < 1 && sizes.cut === 0, label);
     assert.deepEqual(sizes.tick, [2, true], label);
-    assert.equal(sizes.search, expectedScale(width, mouse).compact, label);
+    // The search has no margin: its 8px above and below and its line are part of it.
+    assert.equal(sizes.search, expectedScale(width, mouse).compact + 17, label);
     assert.ok(sizes.inset >= 11 && sizes.overflow === 0, label);
     assert.ok(sizes.readable && sizes.marks === 5, label);
     assert.ok(sizes.visible >= sizes.targets[0] * 2, label);
