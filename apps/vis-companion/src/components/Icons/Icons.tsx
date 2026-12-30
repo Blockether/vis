@@ -286,7 +286,7 @@ export function PasteIcon({ className }: { className?: string }) {
 
 /** The way out of a dialog. Two strokes, not a `✕` set in the body font. */
 export function CloseIcon({ className }: { className?: string }) {
-  return <Mark icon={X} className={classes('stroke-[2.5]', className)} />;
+  return <Mark icon={X} className={className} />;
 }
 
 /** Remove every stroke from the current drawing. */

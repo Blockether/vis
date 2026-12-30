@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 
 export async function checkIconPickers(page) {
+  // Finish scrolling before opening a picker. Scrolling dismisses a popover.
+  await page.locator('#button').evaluate(node => node.scrollIntoView({ block: 'center' }));
   const rows = page.locator('#button [data-button-example]');
   assert.equal(await rows.count(), 6);
+  const strokes = await rows.locator('[data-sample] svg').evaluateAll(icons =>
+    icons.map(icon => getComputedStyle(icon).strokeWidth));
+  assert.equal(new Set(strokes).size, 1, 'Close and adjacent button icons should have the same stroke');
   for (const row of await rows.all()) {
     const sample = row.locator('[data-sample]');
     for (const [side, name] of [['left', 'Search'], ['right', 'Save']]) {
