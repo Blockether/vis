@@ -2832,7 +2832,7 @@ class SessionStateRestore(unittest.TestCase):
         self.evaluate(host, 3, "folder = Path('/tmp/look')\nhandle = lambda: 1")
         self.assertEqual(self.terminal(host, 3)[0]["status"], "ok")
         fresh = self.fresh(self.capture(host, 4)[0])
-        self.evaluate(fresh, 4, "print(folder / 'a.png')")
+        self.evaluate(fresh, 4, "print((folder / 'a.png').as_posix())")
         self.assertEqual(self.terminal(fresh, 4)[1], "/tmp/look/a.png\n")
         for ident, name in ((5, "handle"), (6, "typo")):
             self.evaluate(fresh, ident, name)

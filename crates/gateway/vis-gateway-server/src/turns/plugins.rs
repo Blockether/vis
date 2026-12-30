@@ -148,6 +148,8 @@ fn execute(source: &str, input: Vec<u8>) -> Result<Value, ApiError> {
         .with(|ctx| -> rquickjs::Result<_> {
             let data = ctx.json_parse(input)?;
             ctx.eval::<(), _>(source)?;
+            // `invoke` is a JavaScript global, not a key of a JSON object.
+            // ast-grep-ignore: json-read-by-name
             let invoke: rquickjs::Function = ctx.globals().get("invoke")?;
             let result: rquickjs::Value = invoke.call((data,))?;
             ctx.json_stringify(result)?

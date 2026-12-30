@@ -30,7 +30,7 @@ if TYPE_CHECKING:
         Iterator,
         Mapping,
     )
-    from typing import Any, TypeAlias
+    from typing import AnyStr, TypeAlias
 
     from blockether.vis import _types_generated as _types
     from blockether.vis._wire import JSONValue
@@ -90,7 +90,7 @@ class Budget:
             raise ValueError("State value is too complex.")
 
 
-def _match(found: re.Match[Any]) -> tuple[Callable[..., object], tuple[object, ...]]:
+def _match(found: re.Match[AnyStr]) -> tuple[Callable[..., object], tuple[object, ...]]:
     """The search that finds the same match again."""
     text, end = found.string, found.endpos
     for start in dict.fromkeys((found.pos, found.start())):

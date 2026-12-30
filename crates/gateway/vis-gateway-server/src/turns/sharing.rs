@@ -52,7 +52,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
 
 impl Selection {
     fn parse(input: &serde_json::Value) -> Option<Self> {
-        if !input.is_object() || serde_json::to_vec(input).ok()?.len() > MAX_REPLY_BYTES {
+        if !input.is_object() || vis_codec::wire::json_len(input) > MAX_REPLY_BYTES {
             return None;
         }
         let Object(choice) = Object::<Self>::deserialize(input).ok()?;
