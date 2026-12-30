@@ -382,6 +382,42 @@ export interface SdkViewStatus {
 
 export type SdkGlobalAppRequest = AppDoorRequest | SdkViewOpen;
 
+/** A resource that setrlimit limits. */
+export type ShellLimit =
+  | 'as'
+  | 'core'
+  | 'cpu'
+  | 'data'
+  | 'fsize'
+  | 'memlock'
+  | 'nofile'
+  | 'nproc'
+  | 'stack';
+
+/** One step of a launch, before exec. */
+export type ShellLaunchOp =
+  | {
+      op: 'setpgid';
+    }
+  | {
+      op: 'umask';
+      value: number;
+    }
+  | {
+      op: 'nice';
+      value: number;
+    }
+  | {
+      op: 'setrlimit';
+      resource: ShellLimit;
+      soft: number | null;
+      hard: number | null;
+    }
+  | {
+      op: 'reset_signal';
+      signal: number;
+    };
+
 export interface SdkShellRequest {
   command: string;
   is_jailed?: boolean;
@@ -392,38 +428,7 @@ export interface SdkShellRequest {
   /** Start the process in a new POSIX session. */
   start_new_session?: boolean;
   /** POSIX steps the jail runs in order in the child before exec. */
-  launch_ops?: (
-    | {
-        op: 'setpgid';
-      }
-    | {
-        op: 'umask';
-        value: number;
-      }
-    | {
-        op: 'nice';
-        value: number;
-      }
-    | {
-        op: 'setrlimit';
-        resource:
-          | 'as'
-          | 'core'
-          | 'cpu'
-          | 'data'
-          | 'fsize'
-          | 'memlock'
-          | 'nofile'
-          | 'nproc'
-          | 'stack';
-        soft: number | null;
-        hard: number | null;
-      }
-    | {
-        op: 'reset_signal';
-        signal: number;
-      }
-  )[];
+  launch_ops?: ShellLaunchOp[];
   /** Bytes for stdin: text, or base64 for binary data. */
   stdin?:
     | string

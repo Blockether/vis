@@ -2,8 +2,8 @@
 //! calls here.
 
 use super::{
-    Ask, Call, Input, Launch, PROGRAM_NOT_FOUND, ProcessState, ShellDoor, Task, cancel,
-    observe_one, read_text, report, sdk_error, send, stage, start, wall_and_processes,
+    Call, Input, Launch, PROGRAM_NOT_FOUND, ProcessState, ShellDoor, Task, cancel, observe_one,
+    read_text, report, sdk_error, send, stage, start, wall_and_processes,
 };
 use crate::{Caller, Error, Tools};
 use vis_contract::{
@@ -97,7 +97,7 @@ fn launch(tools: &Tools<'_>, caller: &Caller, body: ShellStart) -> Result<Task, 
         .and_then(|launch| {
             let call = Call {
                 door,
-                ask: Ask::Start(Box::new(launch)),
+                launch: Box::new(launch),
                 can_join: true,
             };
             start(tools, caller, call)

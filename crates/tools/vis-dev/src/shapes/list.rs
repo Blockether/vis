@@ -125,6 +125,13 @@ pub(super) const STRICT_SHAPES: &[(&str, &str)] = &[
         "/$defs/voice-sample_service/properties/payload",
     ),
     ("extension-release", "/$defs/protocol_range"),
+    ("session-services", "/$defs/shell_input"),
+    ("session-services", "/$defs/shell_launch"),
+    ("session-services", "/$defs/shell_list_options"),
+    ("session-services", "/$defs/shell_name"),
+    ("session-services", "/$defs/shell_operation_request"),
+    ("session-services", "/$defs/shell_start_request"),
+    ("session-services", "/$defs/shell_wait_request"),
     ("symbol", "/$defs/callable"),
     ("symbol", "/$defs/parameter"),
 ];
@@ -992,6 +999,7 @@ pub(super) const SHAPES: &[Shape] = &[
         module: "shell",
         ..shape("shell-result", "/$defs/shell_stream", "ShellStream")
     },
+    gateway("shell", "/$defs/shell_limit", "Rlimit"),
     Shape {
         module: "shell",
         ..shape("shell-result", "/$defs/shell_range", "ShellRange")
@@ -999,6 +1007,90 @@ pub(super) const SHAPES: &[Shape] = &[
     Shape {
         module: "shell",
         ..shape("shell-result", "/$defs/shell_text", "ShellText")
+    },
+    Shape {
+        module: "shell",
+        ..shape("shell-result", "/$defs/lost_shell", "LostShell")
+    },
+    Shape {
+        module: "shell",
+        ..shape("shell-result", "/$defs/shell_state", "ShellState")
+    },
+    Shape {
+        module: "shell",
+        ..shape("shell-result", "/$defs/settled_shells", "SettledShells")
+    },
+    Shape {
+        module: "shell",
+        ..shape("shell-result", "/$defs/listed_shell", "ListedShell")
+    },
+    Shape {
+        module: "shell",
+        ..shape(
+            "shell-result",
+            "/$defs/listed_shell/properties/status",
+            "ListedStatus",
+        )
+    },
+    Shape {
+        module: "shell",
+        ..shape("session-services", "/$defs/shell_launch", "LaunchOptions")
+    },
+    Shape {
+        module: "shell",
+        ..shape(
+            "session-services",
+            "/$defs/shell_start_request",
+            "ShellStartRequest",
+        )
+    },
+    Shape {
+        module: "shell",
+        ..shape(
+            "session-services",
+            "/$defs/shell_operation_request",
+            "ShellOperation",
+        )
+    },
+    Shape {
+        module: "shell",
+        ..shape(
+            "session-services",
+            "/$defs/shell_wait_request",
+            "ShellWaitRequest",
+        )
+    },
+    Shape {
+        module: "shell",
+        ..shape(
+            "session-services",
+            "/$defs/shell_list_options",
+            "ShellListOptions",
+        )
+    },
+    Shape {
+        module: "shell",
+        ..shape("session-services", "/$defs/shell_name", "ShellName")
+    },
+    Shape {
+        module: "shell",
+        ..shape("session-services", "/$defs/shell_byte_range", "ByteRange")
+    },
+    Shape {
+        module: "shell",
+        ..shape("session-services", "/$defs/shell_byte_stream", "ByteStream")
+    },
+    Shape {
+        module: "shell",
+        ..shape("session-services", "/$defs/shell_input", "ShellSend")
+    },
+    Shape {
+        module: "shell",
+        ..shape("session-services", "/$defs/handle", "TaskHandle")
+    },
+    Shape {
+        module: "shell",
+        ..shape("shell-result", "/$defs/stream_bytes", "StreamBytes")
     },
     shape("provider", "/$defs/report", "LimitsReport"),
     shape(
@@ -1992,6 +2084,17 @@ pub(super) const PLAIN: &[(&str, &str, Kind)] = &[
     // The host names each call itself, with a text.
     ("runtime-protocol", "/$defs/call_id", Kind::Id("CallId")),
     ("runtime-protocol", "/$defs/json_object", Kind::Object),
+    // The shell service names the variable and the launch step that is wrong.
+    (
+        "session-services",
+        "/$defs/shell_launch/properties/env/anyOf/0",
+        Kind::Object,
+    ),
+    (
+        "session-services",
+        "/$defs/shell_launch/properties/launch_ops",
+        Kind::Any,
+    ),
     // The type of a parameter in its language goes to the runtime as it came.
     ("symbol", "/$defs/type", Kind::Object),
     // The config code reads a server and names each wrong key.

@@ -68,6 +68,235 @@
       "required": ["done", "pending", "outcomes"],
       "description": "Indices refer to the input handles. Outcomes are in the same order as done."
     },
+    "shell_launch": {
+      "type": "object",
+      "description": "What to start: a text for the shell, or a program with its words in argv.",
+      "additionalProperties": false,
+      "properties": {
+        "command": {"type": "string", "minLength": 1, "description": "A text for the shell."},
+        "argv": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string"},
+          "description": "A program and its words. No shell reads them."
+        },
+        "args": {
+          "type": ["array", "null"],
+          "items": {"type": "string"},
+          "description": "Words after the command, as \"$@\" in Bash. They are not quoted again."
+        },
+        "id": {
+          "type": ["string", "null"],
+          "description": "A name for the shell. A shell that runs under this name is joined."
+        },
+        "cwd": {"type": ["string", "null"]},
+        "env": {
+          "description": "Variables to set. Null takes one away.",
+          "anyOf": [
+            {"type": "object", "additionalProperties": {"$ref": "#/$defs/shell_variable"}},
+            {"type": "null"}
+          ]
+        },
+        "inherit_env": {"type": "boolean", "default": true, "description": "False starts with an empty environment."},
+        "start_new_session": {"type": "boolean", "default": false},
+        "launch_ops": {
+          "anyOf": [
+            {"$ref": "gateway.json#/$defs/sdk_shell_request/properties/launch_ops"},
+            {"type": "null"}
+          ]
+        },
+        "pass_fds": {
+          "type": ["array", "null"],
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {"type": "integer", "minimum": 3, "maximum": 2147483647},
+          "description": "The descriptors that the worker sent just before this call, in rising order."
+        },
+        "stdin": {"$ref": "extension-host.json#/$defs/shell_options/properties/stdin"},
+        "is_stdin_open": {
+          "type": ["boolean", "null"],
+          "default": false,
+          "description": "Keep the pipe of stdin open after the first bytes."
+        },
+        "is_tty": {
+          "type": ["boolean", "null"],
+          "default": false,
+          "description": "Run on a real terminal of 40 rows and 120 columns."
+        },
+        "timeout": {
+          "type": ["number", "null"],
+          "exclusiveMinimum": 0,
+          "description": "Stop the process after this many seconds."
+        }
+      },
+      "oneOf": [
+        {"required": ["command"], "not": {"required": ["argv"]}},
+        {
+          "required": ["argv"],
+          "not": {"anyOf": [{"required": ["args"]}, {"required": ["id"]}]}
+        }
+      ]
+    },
+    "shell_variable": {
+      "description": "The value of a variable, or the place where the host finds it.",
+      "anyOf": [
+        {"type": ["string", "number", "boolean", "null"]},
+        {"$ref": "config.json#/$defs/environmentSource"}
+      ]
+    },
+    "shell_start_request": {
+      "type": "object",
+      "description": "Start a shell, or join the one that runs under this name.",
+      "additionalProperties": false,
+      "properties": {"options": {"$ref": "#/$defs/shell_launch"}},
+      "required": ["options"]
+    },
+    "shell_wait_request": {
+      "type": "object",
+      "description": "Wait until the first of some shells ends.",
+      "additionalProperties": false,
+      "properties": {
+        "handles": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/handle"}},
+        "timeout": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1800,
+          "description": "Seconds. Without it the call looks at the shells once."
+        },
+        "steerable": {
+          "type": "boolean",
+          "default": false,
+          "description": "A new message of the user ends the wait."
+        }
+      },
+      "required": ["handles"]
+    },
+    "shell_list_options": {
+      "type": "object",
+      "description": "Which shells a list gives. The host filters by status, then skips offset rows, then gives at most limit.",
+      "additionalProperties": false,
+      "properties": {
+        "status": {"$ref": "shell-result.json#/$defs/listed_shell/properties/status"},
+        "summary": {"type": "boolean", "default": false, "description": "Give a row for each shell, not only its id."},
+        "offset": {"type": "integer", "minimum": 0},
+        "limit": {"type": "integer", "minimum": 1}
+      }
+    },
+    "shell_name": {
+      "type": "object",
+      "description": "The exact id that a list gave.",
+      "additionalProperties": false,
+      "properties": {"id": {"type": "string", "minLength": 1}},
+      "required": ["id"]
+    },
+    "shell_byte_stream": {
+      "description": "A stream of a shell. out has both streams, in the order they came.",
+      "enum": ["out", "stdout", "stderr"]
+    },
+    "shell_byte_range": {
+      "type": "object",
+      "description": "Where a part of the raw bytes of a stream starts.",
+      "additionalProperties": false,
+      "properties": {
+        "stream": {"$ref": "#/$defs/shell_byte_stream"},
+        "offset": {"type": "integer", "minimum": 0}
+      },
+      "required": ["stream", "offset"]
+    },
+    "shell_input": {
+      "type": "object",
+      "description": "Input for a running shell: text, or at most 64 KiB of binary data.",
+      "additionalProperties": false,
+      "properties": {
+        "text": {"type": "string"},
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"base64": {"type": "string", "maxLength": 87384}},
+          "required": ["base64"]
+        },
+        "is_enter": {
+          "type": "boolean",
+          "description": "Press Enter after the text. True without data. Binary data takes no Enter."
+        },
+        "is_last": {"type": "boolean", "default": false, "description": "Close stdin after the input."}
+      },
+      "not": {"required": ["text", "data"]}
+    },
+    "shell_operation_request": {
+      "description": "Act on the shells of the session. The handle comes from the answer to a start or to get.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"operation": {"const": "list"}, "options": {"$ref": "#/$defs/shell_list_options"}},
+          "required": ["operation"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"operation": {"const": "get"}, "options": {"$ref": "#/$defs/shell_name"}},
+          "required": ["operation", "options"]
+        },
+        {
+          "type": "object",
+          "description": "Drop a finished shell and its log.",
+          "additionalProperties": false,
+          "properties": {"operation": {"const": "remove"}, "options": {"$ref": "#/$defs/shell_name"}},
+          "required": ["operation", "options"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operation": {"const": "snapshot"},
+            "handle": {"$ref": "#/$defs/handle"},
+            "options": {"$ref": "runtime-protocol.json#/$defs/json_object", "maxProperties": 0}
+          },
+          "required": ["operation", "handle"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operation": {"const": "cancel"},
+            "handle": {"$ref": "#/$defs/handle"},
+            "options": {"$ref": "runtime-protocol.json#/$defs/json_object", "maxProperties": 0}
+          },
+          "required": ["operation", "handle"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operation": {"const": "read_text"},
+            "handle": {"$ref": "#/$defs/handle"},
+            "options": {"$ref": "shell-result.json#/$defs/shell_range"}
+          },
+          "required": ["operation", "handle", "options"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operation": {"const": "read_bytes"},
+            "handle": {"$ref": "#/$defs/handle"},
+            "options": {"$ref": "#/$defs/shell_byte_range"}
+          },
+          "required": ["operation", "handle", "options"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operation": {"const": "send"},
+            "handle": {"$ref": "#/$defs/handle"},
+            "options": {"$ref": "#/$defs/shell_input"}
+          },
+          "required": ["operation", "handle", "options"]
+        }
+      ]
+    },
     "app_operation_request": {
       "oneOf": [
         {

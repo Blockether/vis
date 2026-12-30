@@ -12,13 +12,14 @@ use vis_contract::{
     services::{
         self,
         shell::{
-            Ask, ByteRange, EnvValue, HandleOperation, Input, Launch, ListRange, ListedShell,
-            ListedStatus, LostShell, LostStage, LostStatus, STREAM_CHUNK, Settled, ShellAnswer,
-            ShellHandle, ShellOperation, ShellState, ShellTask, Snapshot, Stream, StreamBytes,
-            bad_offset,
+            EnvValue, Input, Launch, STREAM_CHUNK, ShellAnswer, ShellTask, Snapshot, bad_offset,
         },
     },
-    shell::{LaunchOp, ShellRange, ShellResult, ShellStage, ShellStatus, ShellStream, ShellText},
+    shell::{
+        ByteRange, ByteStream, LaunchOp, ListedShell, ListedStatus, LostShell, LostShellStage,
+        LostShellStatus, SettledShells, ShellListOptions, ShellOperation, ShellRange, ShellResult,
+        ShellStage, ShellState, ShellStatus, ShellStream, ShellText, StreamBytes, TaskHandle,
+    },
     task::{self as contract, TaskCancelReason},
 };
 
@@ -109,11 +110,11 @@ pub struct ProcessSnapshot {
 }
 
 impl ProcessSnapshot {
-    const fn stream(&self, stream: Stream) -> &StreamLog {
+    const fn stream(&self, stream: ByteStream) -> &StreamLog {
         match stream {
-            Stream::Out => &self.log,
-            Stream::Stdout => &self.stdout,
-            Stream::Stderr => &self.stderr,
+            ByteStream::Out => &self.log,
+            ByteStream::Stdout => &self.stdout,
+            ByteStream::Stderr => &self.stderr,
         }
     }
 }
@@ -298,7 +299,7 @@ impl Tasks {
     }
 
     /// The task of a handle that this caller got.
-    fn admit(&self, caller: &Caller, handle: &ShellHandle) -> Option<Task> {
+    fn admit(&self, caller: &Caller, handle: &TaskHandle) -> Option<Task> {
         self.get(caller, &handle.id)
             .filter(|task| task.token == handle.token)
     }
@@ -561,10 +562,10 @@ fn report(
     }
 }
 
-/// One call that starts a process or joins a running one.
+/// One call that starts a process, or joins a running one that it names or repeats.
 struct Call {
     door: ShellDoor,
-    ask: Ask,
+    launch: Box<Launch>,
     /// Without an id, join a running process that does the same.
     can_join: bool,
 }
@@ -733,30 +734,17 @@ fn start(
     caller: &Caller,
     call: Call,
 ) -> Result<(Task, ShellResult), Error> {
-    let (clock, adapter) = wall_and_processes(tools)?;
+    let (clock, _) = wall_and_processes(tools)?;
     let Call {
         door,
-        ask,
+        launch: options,
         can_join,
     } = call;
-    let (task, is_new) = match ask {
-        Ask::Attach(alias) => {
-            let task = tools.tasks.alias(caller, &alias, door, adapter)?;
-            let missing = || {
-                Error::tool(format!(
-                    "No running Shell process '{alias}' in this session."
-                ))
-            };
-            (task.ok_or_else(missing)?, false)
-        }
-        Ask::Start(options) => {
-            let cwd = options.cwd.as_deref().unwrap_or(".");
-            let cwd = tools.policy.path(caller, Access::Execute, cwd)?;
-            match running(tools, caller, door, &options, &cwd, can_join)? {
-                Some(active) => (joined(active, &options, &cwd)?, false),
-                None => (launch(tools, caller, door, *options, cwd)?, true),
-            }
-        }
+    let cwd = options.cwd.as_deref().unwrap_or(".");
+    let cwd = tools.policy.path(caller, Access::Execute, cwd)?;
+    let (task, is_new) = match running(tools, caller, door, &options, &cwd, can_join)? {
+        Some(active) => (joined(active, &options, &cwd)?, false),
+        None => (launch(tools, caller, door, *options, cwd)?, true),
     };
     let mut snapshot = just_started();
     // A real task now exists. Report it before observe can block, without
@@ -783,7 +771,7 @@ fn start(
 pub(crate) fn await_first(
     tools: &crate::Tools<'_>,
     caller: &Caller,
-    handles: &[ShellHandle],
+    handles: &[TaskHandle],
     millis: u64,
 ) -> Result<(), Error> {
     let admitted = handles
@@ -797,7 +785,7 @@ pub(crate) fn await_first(
 pub(crate) fn look_at(
     tools: &crate::Tools<'_>,
     caller: &Caller,
-    handles: &[ShellHandle],
+    handles: &[TaskHandle],
 ) -> Result<ShellAnswer, Error> {
     let task = |handle| {
         tools.tasks.admit(caller, handle).ok_or_else(|| {
@@ -809,8 +797,8 @@ pub(crate) fn look_at(
     };
     let tasks = handles.iter().map(task).collect::<Result<Vec<_>, _>>()?;
     let states = settle_first(tools, &tasks, 0)?;
-    let mut settled = Settled::default();
-    for (i, (task, running)) in tasks.iter().zip(states).enumerate() {
+    let mut settled = SettledShells::new(Vec::new(), Vec::new(), Vec::new());
+    for (i, (task, running)) in (0..).zip(tasks.iter().zip(states)) {
         if running {
             settled.pending.push(i);
         } else {
@@ -871,22 +859,23 @@ fn read_text(
 fn read_bytes(
     tools: &crate::Tools<'_>,
     task: &Task,
-    range: ByteRange,
+    range: &ByteRange,
 ) -> Result<StreamBytes, Error> {
     let (_, adapter) = wall_and_processes(tools)?;
     let snapshot = adapter.snapshot(&task.started.process)?;
     let stream = snapshot.stream(range.stream);
-    if range.offset > stream.len() {
+    let offset = usize::try_from(range.offset).map_err(|_| bad_offset())?;
+    if offset > stream.len() {
         return Err(bad_offset());
     }
     let chunk = stream
-        .read(range.offset, STREAM_CHUNK)
+        .read(offset, STREAM_CHUNK)
         .map_err(|error| log_error(&error))?;
-    let next = range.offset.saturating_add(chunk.len());
+    let next = offset.saturating_add(chunk.len());
     let is_ended = !matches!(snapshot.state, ProcessState::Running);
     Ok(StreamBytes {
         base64: base64_encode(&chunk),
-        next,
+        next: next as u64,
         eof: is_ended && next == stream.len(),
     })
 }
@@ -958,12 +947,12 @@ fn described(task: Task, snapshot: Snapshot) -> ShellAnswer {
 
 fn lost(task: &Task) -> LostShell {
     LostShell {
-        stage: LostStage::Get,
+        stage: LostShellStage::Get,
         shell: powershell::INTERPRETER,
         id: task.alias.clone(),
         cwd: task.request.cwd.path.clone(),
         command: task.request.command.clone(),
-        status: LostStatus::Unavailable,
+        status: LostShellStatus::Unavailable,
         pid: 0,
         exit: None,
         duration_ms: None,
@@ -971,7 +960,7 @@ fn lost(task: &Task) -> LostShell {
         started_at: task.started.started_at,
         finished_at: None,
         already_running: false,
-        note: "This host no longer holds the process. Its log stays. Nothing can be read, sent, waited for or cancelled.",
+        note: "This host no longer holds the process. Its log stays. Nothing can be read, sent, waited for or cancelled.".into(),
     }
 }
 
@@ -979,51 +968,39 @@ fn lost(task: &Task) -> LostShell {
 fn list_shells(
     tools: &crate::Tools<'_>,
     caller: &Caller,
-    range: ListRange,
-) -> Result<Vec<ListedShell>, Error> {
+    options: &ShellListOptions,
+) -> Result<ShellAnswer, Error> {
     let tasks = tools.tasks.0.lock();
-    let mut rows = Vec::new();
-    let mut skipped = 0;
-    for task in tasks
+    let own = tasks
         .values()
-        .filter(|task| task.owner == caller.session && task.namespace == caller.namespace)
-    {
-        let Some(row) = listed(tools, task, range)? else {
-            continue;
-        };
-        if skipped < range.offset {
-            skipped = skipped.saturating_add(1);
-            continue;
-        }
-        rows.push(row);
-        if rows.len() == range.limit {
-            break;
-        }
-    }
-    Ok(rows)
-}
-
-/// The row of `task`, or none when the caller did not ask for tasks in this state.
-fn listed(
-    tools: &crate::Tools<'_>,
-    task: &Task,
-    range: ListRange,
-) -> Result<Option<ListedShell>, Error> {
-    if !range.is_summary && range.is_running.is_none() {
-        return Ok(Some(ListedShell::Id(task.id.clone())));
+        .filter(|task| task.owner == caller.session && task.namespace == caller.namespace);
+    let is_summary = options.summary.unwrap_or_default();
+    let count = |count: Option<u64>| count.map(|n| usize::try_from(n).unwrap_or(usize::MAX));
+    let offset = count(options.offset).unwrap_or_default();
+    let limit = count(options.limit).unwrap_or(usize::MAX);
+    if !is_summary && options.status.is_none() {
+        let ids = own.skip(offset).take(limit).map(|task| task.id.clone());
+        return Ok(ShellAnswer::Ids(ids.collect()));
     }
     let (_, adapter) = wall_and_processes(tools)?;
+    let rows = own.map(|task| listed(adapter, task));
+    let is_wanted = |row: &Result<ListedShell, Error>| {
+        let wanted = options.status;
+        row.as_ref()
+            .map_or(true, |row| wanted.is_none_or(|wanted| wanted == row.status))
+    };
+    let rows = rows.filter(is_wanted).skip(offset).take(limit);
+    let rows = rows.collect::<Result<Vec<_>, _>>()?;
+    Ok(if is_summary {
+        ShellAnswer::List(rows)
+    } else {
+        ShellAnswer::Ids(rows.into_iter().map(|row| row.id).collect())
+    })
+}
+
+fn listed(adapter: &dyn Processes, task: &Task) -> Result<ListedShell, Error> {
     let (end, exit) = context::end_and_exit(&adapter.process_state(&task.started.process)?);
-    if range
-        .is_running
-        .is_some_and(|wanted| wanted != end.is_none())
-    {
-        return Ok(None);
-    }
-    if !range.is_summary {
-        return Ok(Some(ListedShell::Id(task.id.clone())));
-    }
-    Ok(Some(ListedShell::Summary {
+    Ok(ListedShell {
         id: task.id.clone(),
         status: if end.is_some() {
             ListedStatus::Finished
@@ -1031,8 +1008,8 @@ fn listed(
             ListedStatus::Running
         },
         started_at: task.started.started_at,
-        exit,
-    }))
+        exit: exit.map(i64::from),
+    })
 }
 
 /// Drop a finished task. Gives whether the host deleted its files too.
@@ -1059,11 +1036,11 @@ fn remove(tools: &crate::Tools<'_>, task: &Task) -> Result<bool, Error> {
 pub(crate) fn open(
     tools: &crate::Tools<'_>,
     caller: &Caller,
-    ask: Ask,
+    launch: Box<Launch>,
 ) -> Result<ShellAnswer, Error> {
     let call = Call {
         door: ShellDoor::Sandbox,
-        ask,
+        launch,
         can_join: false,
     };
     let (task, result) = start(tools, caller, call)?;
@@ -1080,34 +1057,36 @@ pub(crate) fn operate(
         let task = tools.tasks.get(caller, id);
         task.ok_or_else(|| Error::tool(format!("No shell '{id}' in this session.")))
     };
-    let (handle, operation) = match operation {
-        ShellOperation::List(range) => {
-            return list_shells(tools, caller, range).map(ShellAnswer::List);
-        }
-        ShellOperation::Get(id) => {
-            let task = named(&id)?;
+    let held = |handle: &TaskHandle| {
+        let task = tools.tasks.admit(caller, handle);
+        task.ok_or_else(|| Error::tool("The bash handle does not belong to this session."))
+    };
+    match operation {
+        ShellOperation::List(list) => list_shells(tools, caller, &list.options.unwrap_or_default()),
+        ShellOperation::Get(get) => {
+            let task = named(&get.options.id)?;
             let (clock, adapter) = wall_and_processes(tools)?;
             let snapshot = adapter.snapshot(&task.started.process).map_or_else(
                 |_| Snapshot::Lost(lost(&task)),
                 |snap| Snapshot::Process(Box::new(stage(&task, &snap, clock, ShellStage::Run))),
             );
-            return Ok(described(task, snapshot));
+            Ok(described(task, snapshot))
         }
-        ShellOperation::Remove(id) => return remove(tools, &named(&id)?).map(ShellAnswer::Is),
-        ShellOperation::On(handle, operation) => (handle, operation),
-    };
-    let task = tools
-        .tasks
-        .admit(caller, &handle)
-        .ok_or_else(|| Error::tool("The bash handle does not belong to this session."))?;
-    match operation {
-        HandleOperation::Snapshot => look(tools, caller, &task).map(ShellAnswer::State),
-        HandleOperation::ReadText(range) => read_text(tools, &task, &range).map(ShellAnswer::Text),
-        HandleOperation::ReadBytes(range) => {
-            read_bytes(tools, &task, range).map(ShellAnswer::Bytes)
+        ShellOperation::Remove(removal) => {
+            remove(tools, &named(&removal.options.id)?).map(ShellAnswer::Is)
         }
-        HandleOperation::Cancel => cancel(tools, &task).map(ShellAnswer::Is),
-        HandleOperation::Send(input) => {
+        ShellOperation::Snapshot(on) => {
+            look(tools, caller, &held(&on.handle)?).map(ShellAnswer::State)
+        }
+        ShellOperation::ReadText(on) => {
+            read_text(tools, &held(&on.handle)?, &on.options).map(ShellAnswer::Text)
+        }
+        ShellOperation::ReadBytes(on) => {
+            read_bytes(tools, &held(&on.handle)?, &on.options).map(ShellAnswer::Bytes)
+        }
+        ShellOperation::Cancel(on) => cancel(tools, &held(&on.handle)?).map(ShellAnswer::Is),
+        ShellOperation::Send(on) => {
+            let (task, input) = (held(&on.handle)?, Input::try_from(on.options)?);
             send(tools, &task, input).map(|sent| ShellAnswer::Sent(Box::new(sent)))
         }
     }

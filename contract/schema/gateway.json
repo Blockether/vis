@@ -10302,6 +10302,124 @@
         }
       ]
     },
+    "shell_limit": {
+      "description": "A resource that setrlimit limits.",
+      "enum": [
+        "as",
+        "core",
+        "cpu",
+        "data",
+        "fsize",
+        "memlock",
+        "nofile",
+        "nproc",
+        "stack"
+      ]
+    },
+    "shell_launch_op": {
+      "description": "One step of a launch, before exec.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "setpgid"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "umask"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 511
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "nice"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 19
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "setrlimit"
+            },
+            "resource": {
+              "$ref": "#/$defs/shell_limit"
+            },
+            "soft": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "hard": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          "required": [
+            "op",
+            "resource",
+            "soft",
+            "hard"
+          ],
+          "additionalProperties": false,
+          "description": "Null means unlimited. soft is at most hard."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "reset_signal"
+            },
+            "signal": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 128
+            }
+          },
+          "required": [
+            "op",
+            "signal"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "sdk_shell_request": {
       "type": "object",
       "properties": {
@@ -10357,117 +10475,7 @@
           "maxItems": 16,
           "description": "POSIX steps the jail runs in order in the child before exec. Windows refuses them.",
           "items": {
-            "oneOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "op": {
-                    "const": "setpgid"
-                  }
-                },
-                "required": [
-                  "op"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "op": {
-                    "const": "umask"
-                  },
-                  "value": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 511
-                  }
-                },
-                "required": [
-                  "op",
-                  "value"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "op": {
-                    "const": "nice"
-                  },
-                  "value": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 19
-                  }
-                },
-                "required": [
-                  "op",
-                  "value"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "op": {
-                    "const": "setrlimit"
-                  },
-                  "resource": {
-                    "enum": [
-                      "as",
-                      "core",
-                      "cpu",
-                      "data",
-                      "fsize",
-                      "memlock",
-                      "nofile",
-                      "nproc",
-                      "stack"
-                    ]
-                  },
-                  "soft": {
-                    "type": [
-                      "integer",
-                      "null"
-                    ],
-                    "minimum": 0
-                  },
-                  "hard": {
-                    "type": [
-                      "integer",
-                      "null"
-                    ],
-                    "minimum": 0
-                  }
-                },
-                "required": [
-                  "op",
-                  "resource",
-                  "soft",
-                  "hard"
-                ],
-                "additionalProperties": false,
-                "description": "Null means unlimited. soft is at most hard."
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "op": {
-                    "const": "reset_signal"
-                  },
-                  "signal": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 128
-                  }
-                },
-                "required": [
-                  "op",
-                  "signal"
-                ],
-                "additionalProperties": false
-              }
-            ]
+            "$ref": "#/$defs/shell_launch_op"
           }
         },
         "stdin": {

@@ -7406,42 +7406,54 @@ class PresetsValue(TypedDict):
     custom: list[PresetsValueCustomItem]
 
 
-class SdkShellRequestLaunchOpsItemSetpgid(TypedDict):
+class ShellLaunchOpSetpgid(TypedDict):
     op: Literal["setpgid"]
 
 
-class SdkShellRequestLaunchOpsItemUmask(TypedDict):
+class ShellLaunchOpUmask(TypedDict):
     op: Literal["umask"]
     value: int
 
 
-class SdkShellRequestLaunchOpsItemNice(TypedDict):
+class ShellLaunchOpNice(TypedDict):
     op: Literal["nice"]
     value: int
 
 
-class SdkShellRequestLaunchOpsItemSetrlimit(TypedDict):
+ShellLimit: TypeAlias = Literal[
+    "as",
+    "core",
+    "cpu",
+    "data",
+    "fsize",
+    "memlock",
+    "nofile",
+    "nproc",
+    "stack",
+]
+
+
+class ShellLaunchOpSetrlimit(TypedDict):
     """Null means unlimited. soft is at most hard."""
 
     op: Literal["setrlimit"]
-    resource: Literal[
-        "as",
-        "core",
-        "cpu",
-        "data",
-        "fsize",
-        "memlock",
-        "nofile",
-        "nproc",
-        "stack",
-    ]
+    resource: ShellLimit
     soft: int | None
     hard: int | None
 
 
-class SdkShellRequestLaunchOpsItemResetSignal(TypedDict):
+class ShellLaunchOpResetSignal(TypedDict):
     op: Literal["reset_signal"]
     signal: int
+
+
+ShellLaunchOp: TypeAlias = (
+    ShellLaunchOpSetpgid
+    | ShellLaunchOpUmask
+    | ShellLaunchOpNice
+    | ShellLaunchOpSetrlimit
+    | ShellLaunchOpResetSignal
+)
 
 
 class SdkShellRequestStdin(TypedDict):
@@ -7455,15 +7467,7 @@ class SdkShellRequest(TypedDict):
     env: NotRequired[dict[str, str | None] | None]
     inherit_env: NotRequired[bool]
     start_new_session: NotRequired[bool]
-    launch_ops: NotRequired[
-        list[
-            SdkShellRequestLaunchOpsItemSetpgid
-            | SdkShellRequestLaunchOpsItemUmask
-            | SdkShellRequestLaunchOpsItemNice
-            | SdkShellRequestLaunchOpsItemSetrlimit
-            | SdkShellRequestLaunchOpsItemResetSignal
-        ]
-    ]
+    launch_ops: NotRequired[list[ShellLaunchOp]]
     stdin: NotRequired[str | SdkShellRequestStdin | None]
     is_tty: NotRequired[bool]
     is_stdin_open: NotRequired[bool]
@@ -8940,6 +8944,221 @@ class SdkTable(TypedDict):
     local: list[str]
     low_level_routes: list[str]
     host_denied: list[str]
+
+
+class ConfigEnvironmentSourceEnv(TypedDict):
+    env: str
+    account: NotRequired[str]
+
+
+class ConfigEnvironmentSourceDotenv(TypedDict):
+    dotenv: str
+    account: NotRequired[str]
+
+
+class ConfigEnvironmentSourceKeychain(TypedDict):
+    keychain: str
+    account: NotRequired[str]
+
+
+ConfigCommand: TypeAlias = str | list[str]
+
+
+class ConfigEnvironmentSourceCommand(TypedDict):
+    account: NotRequired[str]
+    command: ConfigCommand
+
+
+class ConfigEnvironmentSourceLiteral(TypedDict):
+    account: NotRequired[str]
+    literal: str | float | bool
+
+
+ConfigEnvironmentSource: TypeAlias = (
+    ConfigEnvironmentSourceEnv
+    | ConfigEnvironmentSourceDotenv
+    | ConfigEnvironmentSourceKeychain
+    | ConfigEnvironmentSourceCommand
+    | ConfigEnvironmentSourceLiteral
+)
+
+
+SessionServicesShellVariable: TypeAlias = (
+    str | float | bool | None | ConfigEnvironmentSource
+)
+
+
+class ExtensionHostShellOptionsStdin(TypedDict):
+    base64: str
+
+
+class SessionServicesShellLaunchCommand(TypedDict):
+    """What to start: a text for the shell, or a program with its words in argv."""
+
+    command: str
+    args: NotRequired[list[str] | None]
+    id: NotRequired[str | None]
+    cwd: NotRequired[str | None]
+    env: NotRequired[dict[str, SessionServicesShellVariable] | None]
+    inherit_env: NotRequired[bool]
+    start_new_session: NotRequired[bool]
+    launch_ops: NotRequired[list[ShellLaunchOp] | None]
+    pass_fds: NotRequired[list[int] | None]
+    stdin: NotRequired[str | ExtensionHostShellOptionsStdin | None]
+    is_stdin_open: NotRequired[bool | None]
+    is_tty: NotRequired[bool | None]
+    timeout: NotRequired[float | None]
+
+
+class SessionServicesShellLaunchArgv(TypedDict):
+    """What to start: a text for the shell, or a program with its words in argv."""
+
+    command: NotRequired[str]
+    argv: list[str]
+    cwd: NotRequired[str | None]
+    env: NotRequired[dict[str, SessionServicesShellVariable] | None]
+    inherit_env: NotRequired[bool]
+    start_new_session: NotRequired[bool]
+    launch_ops: NotRequired[list[ShellLaunchOp] | None]
+    pass_fds: NotRequired[list[int] | None]
+    stdin: NotRequired[str | ExtensionHostShellOptionsStdin | None]
+    is_stdin_open: NotRequired[bool | None]
+    is_tty: NotRequired[bool | None]
+    timeout: NotRequired[float | None]
+
+
+SessionServicesShellLaunch: TypeAlias = (
+    SessionServicesShellLaunchCommand | SessionServicesShellLaunchArgv
+)
+
+
+class SessionServicesShellListOptions(TypedDict):
+    """Which shells a list gives. The host filters by status, then skips offset rows,
+    then gives at most limit.
+    """
+
+    status: NotRequired[Literal["running", "finished"]]
+    summary: NotRequired[bool]
+    offset: NotRequired[int]
+    limit: NotRequired[int]
+
+
+class SessionServicesShellOperationRequestList(TypedDict):
+    operation: Literal["list"]
+    options: NotRequired[SessionServicesShellListOptions]
+
+
+class SessionServicesShellName(TypedDict):
+    """The exact id that a list gave."""
+
+    id: str
+
+
+class SessionServicesShellOperationRequestGet(TypedDict):
+    operation: Literal["get"]
+    options: SessionServicesShellName
+
+
+class SessionServicesShellOperationRequestRemove(TypedDict):
+    """Drop a finished shell and its log."""
+
+    operation: Literal["remove"]
+    options: SessionServicesShellName
+
+
+class SessionServicesHandle(TypedDict):
+    id: str
+    token: str
+
+
+class SessionServicesShellOperationRequestSnapshot(TypedDict):
+    operation: Literal["snapshot"]
+    handle: SessionServicesHandle
+    options: NotRequired[RuntimeProtocolJsonObject]
+
+
+class SessionServicesShellOperationRequestCancel(TypedDict):
+    operation: Literal["cancel"]
+    handle: SessionServicesHandle
+    options: NotRequired[RuntimeProtocolJsonObject]
+
+
+ShellResultShellStream: TypeAlias = Literal["stdout", "stderr"]
+
+
+class ShellResultShellRange(TypedDict):
+    """The part of a stream to read."""
+
+    stream: ShellResultShellStream
+    offset: NotRequired[int]
+    limit: NotRequired[int]
+
+
+class SessionServicesShellOperationRequestReadText(TypedDict):
+    operation: Literal["read_text"]
+    handle: SessionServicesHandle
+    options: ShellResultShellRange
+
+
+SessionServicesShellByteStream: TypeAlias = Literal["out", "stdout", "stderr"]
+
+
+class SessionServicesShellByteRange(TypedDict):
+    """Where a part of the raw bytes of a stream starts."""
+
+    stream: SessionServicesShellByteStream
+    offset: int
+
+
+class SessionServicesShellOperationRequestReadBytes(TypedDict):
+    operation: Literal["read_bytes"]
+    handle: SessionServicesHandle
+    options: SessionServicesShellByteRange
+
+
+class SessionServicesShellInputData(TypedDict):
+    base64: str
+
+
+class SessionServicesShellInput(TypedDict):
+    """Input for a running shell: text, or at most 64 KiB of binary data."""
+
+    text: NotRequired[str]
+    data: NotRequired[SessionServicesShellInputData]
+    is_enter: NotRequired[bool]
+    is_last: NotRequired[bool]
+
+
+class SessionServicesShellOperationRequestSend(TypedDict):
+    operation: Literal["send"]
+    handle: SessionServicesHandle
+    options: SessionServicesShellInput
+
+
+SessionServicesShellOperationRequest: TypeAlias = (
+    SessionServicesShellOperationRequestList
+    | SessionServicesShellOperationRequestGet
+    | SessionServicesShellOperationRequestRemove
+    | SessionServicesShellOperationRequestSnapshot
+    | SessionServicesShellOperationRequestCancel
+    | SessionServicesShellOperationRequestReadText
+    | SessionServicesShellOperationRequestReadBytes
+    | SessionServicesShellOperationRequestSend
+)
+
+
+class SessionServicesShellStartRequest(TypedDict):
+    """Start a shell, or join the one that runs under this name."""
+
+    options: SessionServicesShellLaunch
+
+
+class SessionServicesShellWaitRequest(TypedDict):
+    """Wait until the first of some shells ends."""
+
+    handles: list[SessionServicesHandle]
+    timeout: NotRequired[float | None]
+    steerable: NotRequired[bool]
 
 
 class ShellResultListedShell(TypedDict):

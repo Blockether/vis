@@ -4,13 +4,12 @@
 //! The request is written by hand: an absent flag reads as its default. HTTP clients, extension
 //! workers and the Rust SDK send this one shape.
 
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 include!("shell_gen.rs");
 
 /// Start a Shell process: `POST /v1/sessions/:sid/shell`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, serde::Deserialize, PartialEq, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -59,7 +58,7 @@ pub struct ShellStart {
 }
 
 /// Write to the stdin of a Shell process: `POST /v1/sessions/:sid/shell/:shell-id/input`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, serde::Deserialize, PartialEq, Eq, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShellInput {
     pub text: String,
@@ -71,11 +70,21 @@ pub struct ShellInput {
     pub is_last: bool,
 }
 
+impl From<ShellStream> for ByteStream {
+    fn from(stream: ShellStream) -> Self {
+        match stream {
+            ShellStream::Stdout => Self::Stdout,
+            ShellStream::Stderr => Self::Stderr,
+        }
+    }
+}
+
 /// The most launch steps of one start.
 pub const MAX_LAUNCH_OPS: usize = 16;
 
-/// One declarative step before exec, applied by the launcher.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+/// One declarative step before exec, applied by the launcher. It stands here by hand: its numbers
+/// have the types of the system calls.
+#[derive(Clone, Copy, Debug, serde::Deserialize, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LaunchOp {
     Setpgid {},
@@ -98,21 +107,6 @@ pub enum LaunchOp {
     ResetSignal {
         signal: i32,
     },
-}
-
-/// A resource that `setrlimit` limits.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Rlimit {
-    As,
-    Core,
-    Cpu,
-    Data,
-    Fsize,
-    Memlock,
-    Nofile,
-    Nproc,
-    Stack,
 }
 
 impl LaunchOp {

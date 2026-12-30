@@ -378,7 +378,13 @@ impl Printer {
             } else {
                 format!("serde::Deserialize::deserialize(fields).map(Self::{word})")
             };
-            self.line(&format!("            {name}Word::{word} => {read},"));
+            let arm = format!("            {name}Word::{word} => ");
+            // `rustfmt` puts an arm that is too long into a block.
+            if arm.len().saturating_add(read.len()) < WIDTH {
+                self.line(&format!("{arm}{read},"));
+            } else {
+                self.line(&format!("{arm}{{\n                {read}\n            }}"));
+            }
         }
         self.line("        }\n    }\n}");
         self.line(&format!(

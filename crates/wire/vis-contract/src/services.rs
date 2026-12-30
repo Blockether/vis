@@ -20,10 +20,11 @@ pub use arguments::{Arguments, Extent};
 pub use error::Error;
 pub use search::{GREP_DOC, Grep};
 
+use crate::shell::{ShellOperation, TaskHandle};
 use attachments::{Attach, Target};
 use discovery::{Apropos, Doc};
 use files::{Edit, Ls, Show};
-use shell::{Ask, ShellHandle, ShellOperation, ShellWait};
+use shell::{Launch, ShellWait};
 
 pub const ASK_FORM: &str = "ask_form";
 
@@ -207,7 +208,7 @@ const DECLARATIONS: [Declaration; 15] = [
     Declaration {
         service: Service::ShellOperation,
         name: SHELL_OPERATION,
-        parameters: &[may("handle"), needs("operation"), needs("options")],
+        parameters: &[may("handle"), needs("operation"), may("options")],
         summary: "List, get, remove, read, cancel or send to a shell task. Only a started task takes a handle.",
     },
     Declaration {
@@ -286,10 +287,10 @@ pub enum SessionCall {
     GetAttachment(Target),
     ReadAttachment(Target),
     ShowAttachment(Target),
-    Shell(Ask),
+    Shell(Box<Launch>),
     ShellOperation(ShellOperation),
     /// Look which of the shells ended.
-    ShellWait(Vec<ShellHandle>),
+    ShellWait(Vec<TaskHandle>),
 }
 
 /// A call that its reader refuses.
@@ -356,10 +357,10 @@ impl SessionCall {
             Service::GetAttachment => Target::read(service, arguments).map(Self::GetAttachment),
             Service::ReadAttachment => Target::read(service, arguments).map(Self::ReadAttachment),
             Service::ShowAttachment => Target::read(service, arguments).map(Self::ShowAttachment),
-            Service::Shell => Ask::read(arguments).map(Self::Shell),
-            Service::ShellOperation => ShellOperation::read(arguments).map(Self::ShellOperation),
+            Service::Shell => Launch::read(&arguments).map(Box::new).map(Self::Shell),
+            Service::ShellOperation => ShellOperation::read(&arguments).map(Self::ShellOperation),
             Service::ShellWait => {
-                ShellWait::read(arguments).map(|wait| Self::ShellWait(wait.handles))
+                ShellWait::read(&arguments).map(|wait| Self::ShellWait(wait.handles))
             }
         };
         call.map_err(|error| Refused::of(service, error))

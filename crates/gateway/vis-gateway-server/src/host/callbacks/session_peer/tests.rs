@@ -1,9 +1,9 @@
 use super::*;
 use serde_json::json;
 use tokio::sync::Notify;
-use vis_contract::services::{
-    Answer as Said, Error, SHELL, SHELL_WAIT, SessionCall,
-    shell::{Ask, Settled, ShellAnswer},
+use vis_contract::{
+    services::{Answer as Said, Error, SHELL, SHELL_WAIT, SessionCall, shell::ShellAnswer},
+    shell::SettledShells,
 };
 
 mod revocation;
@@ -212,7 +212,7 @@ impl SessionCalls for Echo {
             SessionCall::Show(show) => show.path,
             SessionCall::Edit(edit) => edit.path,
             SessionCall::ReadAttachment(target) => target.name,
-            SessionCall::Shell(Ask::Start(launch)) => launch.command,
+            SessionCall::Shell(launch) => launch.command,
             other => panic!("no fake for {other:?}"),
         };
         let _ = self.started.send(source.clone());
@@ -291,12 +291,11 @@ impl SessionCalls for PendingShell {
         _: CallbackCancel,
     ) -> Result<Result<Said, Error>, HostFailure> {
         assert!(matches!(request.call, Ok(SessionCall::ShellWait(_))));
-        Ok(Ok(Said::Shell(ShellAnswer::Settled(Settled {
-            done: vec![],
-            pending: vec![0],
-            finished: vec![],
-            steered: false,
-        }))))
+        Ok(Ok(Said::Shell(ShellAnswer::Settled(SettledShells::new(
+            vec![],
+            vec![0],
+            vec![],
+        )))))
     }
 }
 

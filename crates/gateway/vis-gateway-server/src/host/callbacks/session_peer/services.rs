@@ -546,7 +546,7 @@ impl Services {
     /// Wait for shells. The end of a wait leaves them running. Only a stop of the turn ends the
     /// shell that the block awaits. A wait for several shells watches them, so they stay.
     async fn shell_wait(&self, request: &Request<'_>, args: Object) -> Result<Output, ApiError> {
-        let wait = match ShellWait::read(args) {
+        let wait = match ShellWait::read(&args) {
             Ok(wait) => wait,
             Err(error) => return self.refuse(request, Service::ShellWait, error).await,
         };
@@ -599,7 +599,7 @@ impl Services {
                 // Blocking subprocess APIs promise an exit status, not a pending snapshot.
                 () = &mut input, if wait.is_steerable => {
                     request.reply.waiting(false);
-                    settled.steered = true;
+                    settled.steered = Some(true);
                     return Ok(Ok(native::Answer::Shell(ShellAnswer::Settled(settled))));
                 }
                 () = ended => {},

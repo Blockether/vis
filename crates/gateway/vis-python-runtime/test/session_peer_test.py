@@ -55,26 +55,28 @@ def schema_validator():
             yield ValidationError(f"Use at most {size} UTF-8 bytes.")
 
     schemas = [
-        json.loads((CONTRACT / "schema" / name).read_text(encoding="utf-8"))
-        for name in (
-            "runtime-session.json",
-            "runtime-package.json",
-            "runtime.json",
-            "common.json",
-        )
+        json.loads(file.read_text(encoding="utf-8"))
+        for file in (CONTRACT / "schema").glob("*.json")
     ]
     registry = Registry().with_resources(
         (schema["$id"], Resource.from_contents(schema)) for schema in schemas
     )
     validator = validators.extend(Draft202012Validator, {"x-vis-max-bytes": max_bytes})
 
-    def check(frame, definition=None):
-        uri = schemas[0]["$id"] + (f"#/$defs/{definition}" if definition else "")
+    def check(frame, definition=None, file="runtime-session"):
+        uri = f"https://vis.blockether.com/schema/{file}.json"
+        if definition:
+            uri += f"#/$defs/{definition}"
         validator({"$ref": uri}, registry=registry).validate(frame)
 
     return check
 
 
+SHELL_REQUESTS = {
+    SHELL: "shell_start_request",
+    f"{SHELL}_wait": "shell_wait_request",
+    f"{SHELL}_operation": "shell_operation_request",
+}
 BULK_BYTES = 64 << 10
 BULK_HEADER = struct.Struct(">QI")
 
@@ -151,6 +153,8 @@ class Host:
                 request = self.requests.pop(frame["id"])
                 definition = "error_reply" if "error" in frame else REPLY_DEFS[request]
             self.check(frame, definition)
+            if request := SHELL_REQUESTS.get(frame.get("tool")):
+                self.check(frame["args"], request, "session-services")
         return frame
 
     def send_chunk(self, ident, data):
@@ -938,6 +942,7 @@ print(await {name}.list(status="finished", limit=1, offset=0))
 
     def test_shell_list_leaves_option_validation_to_host(self):
         host = self.shell_host()
+        host.check = None  # The options are wrong.
         name = SHELL
         options = {"status": "unknown", "limit": 0, "offset": -1}
         self.evaluate(host, 5, f"await {name}.list(**{options!r})", revision=2)
@@ -2062,14 +2067,16 @@ print(a.stdout, b.stdout)
         def start(task):
             call = host.read()
             self.assertEqual(call.get("tool"), SHELL, call)
-            value = {"id": task, "snapshot": {"status": "running"}}
+            value = {"id": task, "token": "k", "snapshot": {"status": "running"}}
             host.send({"id": call["id"], "value": value})
 
         def wait(ids, *, steered=False, finished=None):
             call = host.read()
             self.assertEqual(call.get("tool"), f"{SHELL}_wait", call)
             self.assertIs(call["args"]["steerable"], True)
-            self.assertEqual(call["args"]["handles"], [{"id": i} for i in ids])
+            self.assertEqual(
+                call["args"]["handles"], [{"id": i, "token": "k"} for i in ids]
+            )
             pending = list(range(len(ids)))
             value = {"done": [], "pending": pending, "finished": []}
             if steered:
@@ -2472,7 +2479,7 @@ print(a.stdout, b.stdout)
                 stop = host.read()
                 self.assertEqual(
                     stop["args"],
-                    {"handle": handle, "operation": "cancel", "options": {}},
+                    {"handle": handle, "operation": "cancel"},
                 )
                 host.send({"id": stop["id"], "value": True})
                 done = {

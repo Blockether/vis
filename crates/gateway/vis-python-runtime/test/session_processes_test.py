@@ -73,7 +73,11 @@ class ProcessCommunicationTest(unittest.TestCase):
 
             def host(tool, args, sent=sent):
                 if tool == processes.SHELL:
-                    return {"id": "task", "snapshot": {"status": "running"}}
+                    return {
+                        "id": "task",
+                        "token": "k",
+                        "snapshot": {"status": "running"},
+                    }
                 if tool == processes.WAIT:
                     return {"finished": [{"snapshot": {"status": "exited", "exit": 0}}]}
                 opts = args["options"]
@@ -110,7 +114,11 @@ class ProcessCommunicationTest(unittest.TestCase):
                 )
 
     def test_invalid_page_never_falls_back_to_preview(self):
-        start = {"id": "task", "snapshot": {"status": "exited", "stdout": "preview"}}
+        start = {
+            "id": "task",
+            "token": "k",
+            "snapshot": {"status": "exited", "stdout": "preview"},
+        }
         for page in (page_bytes(b"", eof=False), page_bytes(b"x", offset=1)):
             with (
                 self.subTest(page=page),
@@ -121,7 +129,7 @@ class ProcessCommunicationTest(unittest.TestCase):
 
     def test_text_decodes_after_joining_pages(self):
         replies = [
-            {"id": "task", "snapshot": {"status": "exited", "exit": 0}},
+            {"id": "task", "token": "k", "snapshot": {"status": "exited", "exit": 0}},
             page_bytes(b"\xe9\r", eof=False),
             page_bytes(b"\n", 2),
         ]
@@ -137,7 +145,7 @@ class ProcessCommunicationTest(unittest.TestCase):
     def test_timeout_keeps_partial_bytes_and_allows_retry(self):
         finished = {"status": "finished", "exit": 0, "stdout": "café!", "stderr": ""}
         replies = [
-            {"id": "task", "snapshot": {"status": "running"}},
+            {"id": "task", "token": "k", "snapshot": {"status": "running"}},
             {"finished": []},
             page_bytes("café".encode(), eof=False),
             page_bytes(b"", 5, eof=False),
@@ -172,7 +180,7 @@ class ProcessCommunicationTest(unittest.TestCase):
 class ShellTurnedOffTest(unittest.TestCase):
     def test_a_running_process_says_that_shell_commands_are_off(self):
         # The next revision can turn shell off while a variable holds a process.
-        started = {"id": "task", "snapshot": {"status": "running"}}
+        started = {"id": "task", "token": "k", "snapshot": {"status": "running"}}
         for name in ("kill", "wait", "poll"):
             with patch.object(processes, "_call", return_value=started):
                 process = processes.ShellPopen(["prog"])
@@ -483,7 +491,11 @@ class ShellOutputTest(unittest.TestCase):
         async def block():
             await asyncio.gather(shell("cat a.txt", wait=0), shell("ls", wait=0))
 
-        started = {"id": "p1", "snapshot": {"status": "finished", "exit": 0}}
+        started = {
+            "id": "p1",
+            "token": "k",
+            "snapshot": {"status": "finished", "exit": 0},
+        }
         with (
             patch.object(
                 processes, "_host_async", new_callable=AsyncMock, return_value=started
@@ -516,14 +528,14 @@ class ShellTextTest(unittest.TestCase):
             self.assertEqual(job.stdout, "one\ntwo\n")
             self.assertEqual(job.stderr, "warn\n")
         self.assertEqual(
-            [call.kwargs["options"]["stream"] for call in host.call_args_list],
+            [call.args[1]["options"]["stream"] for call in host.call_args_list],
             ["stdout", "stdout", "stderr"],
         )
-        call = host.call_args_list[0]
-        self.assertEqual(call.args, (processes.OPERATION,))
-        self.assertEqual(call.kwargs["operation"], "read_text")
-        self.assertEqual(call.kwargs["handle"], {"id": "t1", "token": "k"})
-        self.assertEqual(call.kwargs["options"]["offset"], 0)
+        tool, request = host.call_args_list[0].args
+        self.assertEqual(tool, processes.OPERATION)
+        self.assertEqual(request["operation"], "read_text")
+        self.assertEqual(request["handle"], {"id": "t1", "token": "k"})
+        self.assertEqual(request["options"]["offset"], 0)
 
     def test_a_finished_command_reads_a_cut_text_once(self):
         whole = "a" * 200_000
@@ -547,8 +559,9 @@ class ShellTextTest(unittest.TestCase):
         """A host with one log of this size. Each byte tells its place."""
         log = (b"%07d\n" * (size // 8)) % tuple(range(size // 8))
 
-        def host(_operation, *, handle, operation, options):
-            self.assertEqual(operation, "read_text")
+        def host(_operation, request):
+            self.assertEqual(request["operation"], "read_text")
+            options = request["options"]
             start, end = options["offset"], options["offset"] + options["limit"]
             # One answer of the host has less than 1 MiB.
             self.assertLessEqual(options["limit"], 256 * 1024)

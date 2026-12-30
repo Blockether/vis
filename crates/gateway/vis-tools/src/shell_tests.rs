@@ -6,13 +6,10 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     nullable::Nullable,
     runtime::FileErrorKind,
-    services::{
-        self,
-        shell::{EnvValue, ShellHandle},
-    },
+    services::{self, shell::EnvValue},
     shell::{
         Interpreter, ShellRange, ShellResult, ShellStage, ShellStart, ShellStatus, ShellStream,
-        ShellText,
+        ShellText, TaskHandle,
     },
     task::Task,
 };
@@ -195,6 +192,11 @@ pub(super) fn bash(
     task
 }
 
+/// The part of a task that a call names it by.
+pub(super) fn held(task: &Value) -> Value {
+    json!({"id":task["id"],"token":task["token"]})
+}
+
 /// Act on a task by its handle.
 pub(super) fn operate(
     tools: &mut Tools<'_>,
@@ -203,7 +205,7 @@ pub(super) fn operate(
     operation: &str,
     options: Value,
 ) -> Value {
-    let request = json!([task, operation, options]);
+    let request = json!([held(task), operation, options]);
     let service = services::SHELL_OPERATION;
     let answer = call(tools, owner, service, request, Value::Null);
     let shape = match operation {
@@ -219,11 +221,11 @@ pub(super) fn operate(
 
 /// Wait for the end of a task, then look which ended.
 pub(super) fn waited(tools: &mut Tools<'_>, owner: &Caller, task: &Value, seconds: f64) -> Value {
-    let handle: ShellHandle = serde_json::from_value(task.clone()).unwrap();
+    let handle: TaskHandle = serde_json::from_value(held(task)).unwrap();
     let millis = (seconds * 1000.0) as u64;
     crate::shell::await_first(tools, owner, &[handle], millis).unwrap();
     let service = services::SHELL_WAIT;
-    let settled = call(tools, owner, service, json!([[task], 0]), Value::Null);
+    let settled = call(tools, owner, service, json!([[held(task)], 0]), Value::Null);
     assert_schema("shell-result", "settled_shells", &settled);
     settled
 }
@@ -398,7 +400,7 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
         assert_eq!(start["id"], "p1");
         assert_eq!(start["snapshot"]["attach"], Value::Null);
         assert_schema("shell-result", "shell_result", &start["snapshot"]);
-        let look = json!([start, "snapshot", {}]);
+        let look = json!([held(&start), "snapshot", {}]);
         let service = services::SHELL_OPERATION;
         refused(&mut tools, &other, service, look, Value::Null);
         // The look gives the output of an ended process only, so a running one is not read.
@@ -407,7 +409,7 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
         assert_eq!(v, json!({"done":[],"pending":[0],"finished":[]}));
         assert_eq!(processes.snapshots.load(Ordering::SeqCst), before);
         assert!(!processes.stop.load(Ordering::SeqCst));
-        let join = json!([{"op":"attach","id":start["snapshot"]["id"]}]);
+        let join = json!([{"command":"test","id":start["snapshot"]["id"]}]);
         let again = call(&mut tools, &owner, services::SHELL, join, Value::Null);
         assert_eq!(again["snapshot"]["already_running"], true);
         assert_eq!(again["id"], start["id"]);
@@ -472,7 +474,7 @@ fn private_binary_shell_operations() {
     let started = bash(&mut tools, &owner, "test", json!({"is_stdin_open":true}));
     let service = services::SHELL_OPERATION;
     let read = json!({"stream":"stdout","offset":0});
-    let foreign = json!([started, "read_bytes", read]);
+    let foreign = json!([held(&started), "read_bytes", read]);
     refused(&mut tools, &caller("other"), service, foreign, Value::Null);
     let huge = "AAAA".repeat(21846);
     for (operation, options) in [
@@ -482,7 +484,7 @@ fn private_binary_shell_operations() {
         ("send", json!({"data":{"base64":"?"}})),
         ("send", json!({"data":{"base64":huge}})),
     ] {
-        let bad = json!([started, operation, options]);
+        let bad = json!([held(&started), operation, options]);
         refused(&mut tools, &owner, service, bad, Value::Null);
     }
     let mut ask = |operation, options| operate(&mut tools, &owner, &started, operation, options);
@@ -556,13 +558,6 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
         );
         assert!(process.request.lock().is_none(), "{bad}");
     }
-    assert!(
-        refused(
-            &mut tools,
-            json!({"op":"attach", "start_new_session":false})
-        )
-        .contains("start_new_session only applies at launch")
-    );
     let options =
         json!({"stdin": {"base64": "AP8K"}, "args": ["a b", "$x"], "start_new_session": true});
     let started = bash(&mut tools, &owner, "cat", options);
@@ -574,7 +569,7 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
     assert!(!request.tty);
     let send = asked(
         services::SHELL_OPERATION,
-        json!([started, "send", {"text": "y"}]),
+        json!([held(&started), "send", {"text": "y"}]),
         Value::Null,
     );
     let error = tools.call(&owner, send).unwrap_err();
@@ -1258,7 +1253,7 @@ fn removing_a_shell_is_explicit_and_reports_retention() {
     assert!(is_refused(&mut tools, &owner, "get", json!({"id":"p1"})));
     assert!(is_refused(&mut tools, &owner, "remove", json!({"id":"p1"})));
     // An old handle dies with the record.
-    let look = json!([handle, "snapshot", {}]);
+    let look = json!([held(&handle), "snapshot", {}]);
     let service = services::SHELL_OPERATION;
     refused(&mut tools, &owner, service, look, Value::Null);
     // Retention keeps the log: the answer is false and the record is gone.
@@ -1329,7 +1324,7 @@ fn a_shell_the_host_dropped_is_unavailable_and_still_removable() {
     let text = got.to_string();
     assert!(!text.contains("tail"), "{text}");
     // The stale record never becomes a handle to a new process.
-    let look = json!([handle, "wait", {}]);
+    let look = json!([held(&handle), "wait", {}]);
     let service = services::SHELL_OPERATION;
     refused(&mut tools, &owner, service, look, Value::Null);
     // A retained log is reported, and the record goes anyway.

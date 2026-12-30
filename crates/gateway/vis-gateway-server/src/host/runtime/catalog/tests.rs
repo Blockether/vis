@@ -46,6 +46,17 @@ fn a_built_in_tool_has_the_name_that_a_model_writes() {
     assert!(catalog.admit("unknown", Arguments::default()).is_err());
 }
 
+/// The worker sends the smallest request that the schema of the shell service allows.
+#[test]
+fn a_shell_task_stops_without_options() {
+    let catalog = Catalog::new(vis_contract::services::bindings(true).collect::<Vec<_>>()).unwrap();
+    for operation in ["cancel", "snapshot"] {
+        let request = json!({"handle":{"id":"p1","token":"t"},"operation":operation});
+        let admitted = catalog.admit(vis_contract::services::SHELL_OPERATION, named(request));
+        assert!(admitted.is_ok(), "{operation}");
+    }
+}
+
 #[test]
 fn a_refused_admit_names_the_argument_and_the_ones_it_takes() {
     let catalog = Catalog::new(crate::host::runtime::bindings::session_services(true)).unwrap();
