@@ -1,8 +1,8 @@
 import { useId, type ButtonHTMLAttributes, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
 import { cn } from '@/lib/utils';
-import { ButtonBase } from '@/components/Button/Button';
+import { Button, type ButtonAction } from '@/components/Button/Button';
 
-type Choice = { id: string; label: string; icon?: ReactNode; hint?: string; after?: ReactNode; events?: ButtonHTMLAttributes<HTMLButtonElement> };
+type Choice = { id: string; label: string; icon?: ReactNode; hint?: string; trailingAction?: ButtonAction; events?: ButtonHTMLAttributes<HTMLButtonElement> };
 
 /** Tab strips can also contain close buttons and other actions. */
 export function TabList({ onActivate, ...props }: Omit<ComponentPropsWithRef<'div'>, 'onKeyDown' | 'role'> & {
@@ -58,7 +58,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
       digest && 'sticky top-(--step-row-height) z-9 bg-ink bleed gap-(--layout-lg) @lg:gap-(--layout-xl)',
     )}>
       {choices.map((choice, index) => {
-        const tab = <ButtonBase key={choice.id}
+        return <Button key={choice.id} variant="plain" nativeClick trailingAction={choice.trailingAction}
           {...choice.events}
           id={`${id}-${index}`}
           type="button"
@@ -93,8 +93,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
           {choice.icon}
           {digest ? <span className="inline-flex items-center">{choice.label}</span> : bar?.compact && choice.icon && index !== selectedAt
             ? <span className="@max-sm:sr-only">{choice.label}</span> : choice.label}
-        </ButtonBase>;
-        return choice.after ? <span key={choice.id} className="flex shrink-0">{tab}{choice.after}</span> : tab;
+        </Button>;
       })}
     </TabList>
   );

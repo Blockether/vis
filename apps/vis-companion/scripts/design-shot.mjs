@@ -100,7 +100,7 @@ async function check(page) {
   const fine = await page.evaluate(() => matchMedia('(pointer: fine)').matches);
   assert.deepEqual(await page.locator('#tabs [role="tab"]').evaluateAll(nodes => [...new Set(nodes.map(n => n.offsetHeight))]),
     [fine ? 28 : 32]);
-  assert.deepEqual(await page.locator('#button [data-preview] button:not([data-slot="button-group"] > button), #button [data-slot="button-group"]').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
+  assert.deepEqual(await page.locator('#button [data-preview] button:not([data-button-group] > button), #button [data-button-group]').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
     Array(7).fill(fine ? 28 : 32));
   await page.locator('#button').getByRole('button', { name: 'Image #1' }).click();
   await page.locator('#button').getByRole('button', { name: 'Remove image' }).click();

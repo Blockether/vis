@@ -15,7 +15,6 @@ import { BrowserPanel } from '@/scenes/BrowserPanel/BrowserPanel';
 import { FileFinder } from '@/scenes/FileFinder/FileFinder';
 import { PanelLoading } from '@/components/PanelLoading/PanelLoading';
 import { CloseButton } from '@/components/Button/Button';
-import { CloseAction } from '@/components/Closable/Closable';
 import { ConversationSidebar, ConversationTabs } from '@/components/ConversationPanel/ConversationPanel';
 
 import { usePluginCatalog } from '@/plugins/use-plugin-catalog';
@@ -207,8 +206,7 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
       }
       const choices = group.tabs.map(tab => ({
         id: tab.id, label: title(tab.kind), icon: icon(tab.kind),
-        after: <CloseAction face="tab" selected={tab === current} className={tab === current ? 'bg-accent' : undefined}
-          aria-label={'Close ' + title(tab.kind) + ' tab'} onClick={() => close(group, tab.id)} />,
+        trailingAction: { 'aria-label': 'Close ' + title(tab.kind) + ' tab', onClick: () => close(group, tab.id) },
         events: {
           ...handlers(tab),
           onAuxClick(event: React.MouseEvent) {

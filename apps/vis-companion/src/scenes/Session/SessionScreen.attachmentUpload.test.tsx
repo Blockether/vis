@@ -101,7 +101,7 @@ async function pick() {
   });
   const remove = await screen.findByRole('button', { name: 'Remove shot.png' });
   expect(remove.querySelector('svg')).not.toHaveClass('bg-accent');
-  expect(remove.querySelector('svg')).toHaveClass('group-hover/close:bg-accent', 'group-hover/close:text-accent-foreground');
+  expect(remove).toHaveClass('enabled:hover:opacity-(--hover-opacity)');
 }
 
 function send() {

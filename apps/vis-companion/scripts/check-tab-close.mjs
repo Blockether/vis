@@ -22,20 +22,25 @@ export async function checkTabClose(page, strip, touch) {
   for (const selected of [true, false]) {
     const icon = close(selected);
     const ink = () => icon.evaluate(svg => getComputedStyle(svg).color);
+    const strength = () => icon.evaluate(svg => Number(getComputedStyle(svg.closest('button')).opacity));
     const initial = await ink();
+    assert.equal(await strength(), 1);
     await strip.getByRole('tab', { selected }).first().hover();
     assert.equal(await ink(), initial, 'Hovering the label leaves the cross unchanged');
+    assert.equal(await strength(), 1, 'Hovering the label keeps the cross visible');
     await icon.locator('xpath=ancestor::button[1]').hover();
-    const hovered = await ink();
-    assert.notEqual(hovered, initial, 'Only the close button highlights its cross');
+    const hovered = await strength();
+    assert.ok(hovered > 0 && hovered < 1, 'The close action dims without changing its ink');
     const box = await icon.boundingBox();
     for (const dx of [1, box.width / 2, box.width - 1]) {
       await page.mouse.move(box.x + dx, box.y + box.height / 2);
       assert.equal(await opacity(selected), '1');
-      assert.equal(await ink(), hovered);
+      assert.equal(await ink(), initial);
+      assert.equal(await strength(), hovered);
     }
     await page.mouse.move(0, 200);
     assert.equal(await ink(), initial);
+    assert.equal(await strength(), 1);
   }
   await close(false).evaluate(icon => icon.closest('button').focus());
   assert.equal(await opacity(false), '1');

@@ -2,7 +2,6 @@ import { useRef, useState } from 'react';
 import { CloseIcon, SearchIcon, SidebarIcon } from '@/components/Icons/Icons';
 import { iconSize } from '@/lib/ui/classes';
 import { Button } from '@/components/Button/Button';
-import { Closable } from '@/components/Closable/Closable';
 import { DictateButton } from '@/components/DictateButton/DictateButton';
 import { DraftActions } from '@/components/DraftActions/DraftActions';
 import { SearchInput } from '@/components/SearchInput/SearchInput';
@@ -106,14 +105,7 @@ export function Foundations() {
 export function AttachedControls() {
   const [draft, setDraft] = useState('Draft');
   const field = useRef<HTMLTextAreaElement>(null);
-  const [open, setOpen] = useState(true);
   return <>
-    <Example id="closable" title="Closable" summary="A tab and a chip with separate actions for opening and closing." files={['Closable']}>
-      <Closable face="tab" icon={<SearchIcon />} label="Search" selected={open}
-        open={{ onClick: () => setOpen(true) }} close={{ 'aria-label': 'Close tab', onClick: () => setOpen(false) }} />
-      <Closable face="chip" icon={<SearchIcon />} label="Search" open={{ onClick: () => setOpen(true) }}
-        close={{ 'aria-label': 'Close chip', onClick: () => setOpen(false) }} />
-    </Example>
     <Example id="draft-actions" title="Draft actions" summary="Save or clear a draft. The microphone is disabled in this example." files={['DraftActions', 'DictateButton']}>
       <Textarea ref={field} aria-label="Draft" value={draft} onChange={event => setDraft(event.target.value)} />
       <DraftActions field={field} submitLabel="Save" disabled={!draft} onChange={setDraft} onBusy={() => {}}

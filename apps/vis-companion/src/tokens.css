@@ -341,9 +341,6 @@
     --close-button-foreground: initial;
     --sidebar-toggle-foreground: initial;
     --load-more-foreground: initial;
-    --closable-foreground: initial;
-    --closable-background: initial;
-    --closable-border: initial;
     --checkbox-foreground: initial;
     --checkbox-background: initial;
     --checkbox-border: initial;
@@ -709,7 +706,7 @@
     --icon-mark: var(--tab-icon-mark, inherit);
   }
 
-  [data-slot="closable"] {
+  [data-button-group] {
     --icon-chip: var(--file-tab-icon-chip, inherit);
   }
 

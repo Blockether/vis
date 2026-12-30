@@ -25,7 +25,7 @@ async function checkFileTabs(page, device) {
   }
   for (const tokens of ['', '--space-compact: 8px;', '--tab-icon-row: 15px;']) {
     const style = await page.addStyleTag({ content: `:root { ${tokens} }` });
-    const tabs = await page.getByRole('tablist', { name: 'Open files' }).locator('[data-slot="closable"]').evaluateAll((items) =>
+    const tabs = await page.getByRole('tablist', { name: 'Open files' }).locator('[data-button-group]').evaluateAll((items) =>
       items.map((item) => {
         const tab = item.getBoundingClientRect();
         const lead = item.querySelector('[role="tab"] svg').getBoundingClientRect();

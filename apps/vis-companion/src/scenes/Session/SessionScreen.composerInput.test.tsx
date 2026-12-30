@@ -371,12 +371,12 @@ describe('native composer input', () => {
       expect(composer.value.slice(composer.selectionStart)).toBe(' b');
     }
     expect(composer.querySelectorAll('[data-mark]')).toHaveLength(2);
-    // User request: a divider stands between the label, which opens, and the ×, which removes.
+    // The label and remove action are adjacent keyboard targets.
     for (const remove of screen.getAllByRole('button', { name: /Remove pasted block/ })) {
-      expect(remove.previousElementSibling).toHaveClass('h-(--layout-sm)');
+      expect(remove.previousElementSibling?.tagName).toBe('BUTTON');
       expect(remove).toHaveClass('mouse:w-(--layout-lg)');
       expect(remove.querySelector('svg')).not.toHaveClass('bg-accent');
-      expect(remove.querySelector('svg')).toHaveClass('group-hover/close:bg-accent', 'group-hover/close:text-accent-foreground');
+      expect(remove).toHaveClass('enabled:hover:opacity-(--hover-opacity)');
     }
     // User report: on a phone the × was larger than the icon that leads the chip.
     for (const chip of composer.querySelectorAll('[data-mark]'))

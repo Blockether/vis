@@ -107,3 +107,21 @@ it('keeps the link as the only target when both icons are slotted', () => {
   expect(view.getByRole('link', { name: 'Details' })).toHaveTextContent('firstDetailslast');
   expect(view.queryByRole('button')).toBeNull();
 });
+
+it('keeps the trailing action separate with or without a leading icon', () => {
+  const open = vi.fn();
+  const close = vi.fn();
+  const action = { 'aria-label': 'Remove image', onClick: close };
+  const view = render(<Button variant="chip" onClick={open} trailingAction={action}>Image</Button>);
+  const remove = view.getByRole('button', { name: 'Remove image' });
+  expect(remove.previousElementSibling).toBe(view.getByRole('button', { name: 'Image' }));
+  expect(remove).toHaveAttribute('type', 'button');
+  fireEvent.click(remove);
+  expect(close).toHaveBeenCalledOnce();
+  expect(open).not.toHaveBeenCalled();
+  view.rerender(<Button variant="outline" leadingIcon={<span>first</span>} onClick={open} trailingAction={action}>Image</Button>);
+  fireEvent.click(view.getByRole('button', { name: 'Image' }));
+  expect(open).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+  expect(view.container.querySelector('button button')).toBeNull();
+});

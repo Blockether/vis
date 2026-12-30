@@ -31,6 +31,7 @@ import { holdPageSelection, useTapPress } from '@/lib/use-tap-press';
 import { cn } from '@/lib/utils';
 import { ChevronIcon, CloseIcon, SidebarIcon } from '@/components/Icons/Icons';
 import { buttonControlClass, iconSize } from '@/lib/ui/classes';
+import { inlineChip } from '@/lib/ui/inline-chip-variants';
 import { buttonVariants, getButtonBehavior } from './button-variants';
 
 // Controls with their own gestures use the native event handlers unchanged.
@@ -81,17 +82,25 @@ export function InlineButton({
 }
 
 type ButtonStyle = VariantProps<typeof buttonVariants>;
+export type ButtonAction = Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'title' | 'onMouseDown' | 'disabled'> & {
+  'aria-label': string;
+  onClick: NonNullable<ButtonHTMLAttributes<HTMLButtonElement>['onClick']>;
+  nativeClick?: boolean;
+};
+
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & ButtonStyle & {
   asChild?: boolean;
   /** Decorative icons share the label's action and focus target. */
   leadingIcon?: ReactNode;
   trailingIcon?: ReactNode;
+  /** Give the trailing icon its own focus and click target. Defaults to a cross. */
+  trailingAction?: ButtonAction;
   /** Wait for the browser's click event, for example when a gesture owns pointer release. */
   nativeClick?: boolean;
 };
 
 // A ref lets the owner measure an anchor or return focus to the same control.
-export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function ButtonControl(
   {
     variant = 'default',
     size = 'default',
@@ -100,6 +109,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     nativeClick = false,
     leadingIcon,
     trailingIcon,
+    trailingAction,
     className,
     type,
     disabled = false,
@@ -125,28 +135,67 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     onPointerUp,
   );
   const handlers = asChild || nativeClick || behavior === 'native' ? { onClick, onPointerDown, onPointerUp } : tapPress;
-  const hasIcons = leadingIcon != null || trailingIcon != null;
+  const endIcon = trailingAction ? null : trailingIcon;
+  const hasIcons = leadingIcon != null || endIcon != null;
   const content = hasIcons ? [
     leadingIcon && <span key="leading" aria-hidden="true" className="inline-flex shrink-0">{leadingIcon}</span>,
     <Slottable key="label">{children}</Slottable>,
-    trailingIcon && <span key="trailing" aria-hidden="true" className="inline-flex shrink-0">{trailingIcon}</span>,
+    endIcon && <span key="trailing" aria-hidden="true" className="inline-flex shrink-0">{endIcon}</span>,
   ] : children;
   const defaultType = asChild || behavior === 'form' ? undefined : 'button';
 
-  return (
+  const tab = props.role === 'tab';
+  const selected = props['aria-selected'] === true;
+  const inline = face === 'chip' && size === 'inline';
+  const style = buttonVariants({ variant: face, size, align });
+  const primary = (
     <ButtonBase
       asChild={asChild}
       ref={ref}
       data-slot="button"
-      data-shaped={behavior === 'form' || undefined}
+      data-shaped={!trailingAction && (behavior === 'form' || (face === 'chip' && !inline)) || undefined}
       type={type ?? defaultType}
       disabled={disabled}
-      className={cn(buttonVariants({ variant: face, size, align }), hasIcons && 'inline-flex items-center justify-center gap-(--layout-xs)', className)}
+      className={cn(
+        inline ? inlineChip() : style,
+        hasIcons && 'inline-flex items-center justify-center gap-(--layout-xs)',
+        trailingAction && !tab && !inline && 'h-auto min-h-0 self-stretch mouse:min-h-0',
+        trailingAction && !tab && 'min-w-0 flex-1 border-0 bg-transparent pr-(--layout-xs) sm:pr-(--layout-xs) focus-visible:ring-inset',
+        inline && 'hover:underline active:opacity-(--hover-opacity)',
+        className,
+      )}
       {...handlers}
       {...props}
     >
       {asChild ? content : renderButtonContent(face, size, behavior === 'composer', content)}
     </ButtonBase>
+  );
+  if (!trailingAction) return primary;
+
+  // Separate native buttons keep keyboard activation and pointer events independent.
+  return (
+    <span data-button-group data-shaped={(!tab && !inline) || undefined} className={cn(
+      tab ? 'flex max-w-48 shrink-0' : inline ? inlineChip({ editing: true, split: true })
+        : [style, 'inline-flex items-stretch p-0 sm:px-0 after:content-none'],
+      tab && selected && 'bg-accent',
+    )}>
+      {primary}
+      <Button
+        variant="plain"
+        title={trailingAction['aria-label']}
+        {...trailingAction}
+        disabled={disabled || trailingAction.disabled}
+        className={cn(
+          'relative inline-flex shrink-0 items-center justify-center enabled:hover:opacity-(--hover-opacity) enabled:active:opacity-(--hover-opacity) app-focus-ring',
+          tab && 'pr-(--layout-compact) pointer-coarse:after:absolute pointer-coarse:after:inset-y-0 pointer-coarse:after:right-0 pointer-coarse:after:w-9',
+          tab && (selected ? 'text-accent-foreground' : 'text-dialog-hint'),
+          !tab && (inline ? 'h-4 w-6 mouse:w-(--layout-lg)' : 'w-(--height-md) after:absolute after:inset-x-0 after:-inset-y-[7px] mouse:after:content-none'),
+        )}
+      >
+        {trailingIcon ? <span aria-hidden="true">{trailingIcon}</span>
+          : <CloseIcon className={inline ? iconSize.chip : tab ? iconSize.action : iconSize.mark} />}
+      </Button>
+    </span>
   );
 });
 Button.displayName = 'Button';

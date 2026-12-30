@@ -11,7 +11,7 @@ import { homeifyPath } from "@/lib/path";
 import { fileName, useSessionFile, type SessionFileRead } from "@/lib/session-file";
 import { FileBody, type LineComments } from "@/scenes/FileView/FileView";
 import { DropdownMenu } from "@/components/DropdownMenu/DropdownMenu";
-import { Closable } from "@/components/Closable/Closable";
+import { workspaceTabClass } from "@/lib/ui/session-bar";
 import { ChevronIcon, FileTypeIcon, VisibilityIcon } from "@/components/Icons/Icons";
 import { OpenInMenu } from "@/scenes/OpenInMenu/OpenInMenu";
 import { Button, CloseButton } from "@/components/Button/Button";
@@ -282,10 +282,10 @@ export function FilePanel({
       </Button>
     );
   }
-  const selectedTab = useRef<HTMLSpanElement>(null);
+  const selectedTab = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const strip = tabStrip.current;
-    const tab = selectedTab.current;
+    const tab = selectedTab.current?.parentElement;
     if (!strip || !tab) return;
     const reveal = () => {
       const bounds = strip.getBoundingClientRect();
@@ -335,20 +335,22 @@ export function FilePanel({
               const isSelected = file === shown;
               const name = fileName(file.path);
               return (
-                <Closable
+                <Button
                   key={file.path}
                   ref={isSelected ? selectedTab : null}
-                  face="tab"
-                  icon={<FileTypeIcon path={file.path} />}
-                  label={name}
-                  selected={isSelected}
-                  open={{
-                    ...{ "data-file-tab": file.path },
-                    title: homeifyPath(file.path),
-                    onClick: () => onSelect(file.path),
-                  }}
-                  close={{ "aria-label": `Close ${name}`, onClick: () => onCloseFile(file.path) }}
-                />
+                  variant="plain"
+                  role="tab"
+                  aria-selected={isSelected}
+                  tabIndex={isSelected ? 0 : -1}
+                  data-file-tab={file.path}
+                  title={homeifyPath(file.path)}
+                  className={`${workspaceTabClass} min-w-0 app-focus-ring ${isSelected ? "bg-accent text-accent-foreground" : "text-dialog-hint hover:text-white"}`}
+                  leadingIcon={<span className="contents [&_svg]:size-(--icon-row)"><FileTypeIcon path={file.path} /></span>}
+                  onClick={() => onSelect(file.path)}
+                  trailingAction={{ "aria-label": `Close ${name}`, onClick: () => onCloseFile(file.path) }}
+                >
+                  <span className="min-w-0 truncate">{name}</span>
+                </Button>
               );
             })}
           </TabList>

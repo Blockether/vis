@@ -38,11 +38,6 @@
   [data-slot="close-button"] { color: var(--close-button-foreground, revert-layer); }
   [data-slot="sidebar-toggle"] { color: var(--sidebar-toggle-foreground, revert-layer); }
   [data-slot="load-more"] { color: var(--load-more-foreground, revert-layer); }
-  [data-slot="closable"] {
-    color: var(--closable-foreground, revert-layer);
-    background-color: var(--closable-background, revert-layer);
-    border-color: var(--closable-border, revert-layer);
-  }
   [data-slot="checkbox"] {
     color: var(--checkbox-foreground, revert-layer);
     background-color: var(--checkbox-background, revert-layer);
@@ -78,7 +73,7 @@
     border-color: var(--toggle-group-border, revert-layer);
   }
   [data-slot="switch-thumb"] { background-color: var(--switch-thumb-background, revert-layer); }
-  [data-slot="button"][data-shaped]:enabled {
+  [data-slot="button"][data-shaped]:enabled, [data-button-group][data-shaped] {
     color: var(--button-foreground, revert-layer);
     background-color: var(--button-background, revert-layer);
     border-color: var(--button-border, revert-layer);

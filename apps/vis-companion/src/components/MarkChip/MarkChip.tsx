@@ -1,6 +1,7 @@
 import { designLabel } from '@/lib/paste';
 import { FileReferenceChip } from '@/components/FileReferenceChip/FileReferenceChip';
-import { Closable } from '@/components/Closable/Closable';
+import { Button } from '@/components/Button/Button';
+import { iconSize } from '@/lib/ui/classes';
 import { keepKeyboard } from '@/lib/keyboard';
 import { ImageIcon, PasteIcon, ViewOptionsIcon } from '@/components/Icons/Icons';
 
@@ -36,24 +37,24 @@ export function MarkChip({
   const Icon = mark.kind === 'image' ? ImageIcon : design ? ViewOptionsIcon : PasteIcon;
   const label = mark.kind === 'image' ? mark.token.slice(1, -1).replace(/^IMAGE/, 'Image') : design ?? `Pasted #${mark.id}`;
   return (
-    <Closable
-      face="chip"
-      icon={<Icon />}
-      label={label}
-      open={{
-        nativeClick: true,
-        'aria-label': mark.kind === 'image' ? `Open ${mark.name} full screen` : `Edit ${mark.name}`,
-        title: mark.kind === 'image' ? 'Open and edit this picture' : design ?? 'Edit this paste',
-        onMouseDown: keepKeyboard,
-        onClick: mark.kind === 'image' ? onView : () => commands.openPaste(mark.id),
-      }}
-      close={{
+    <Button
+      variant="chip"
+      size="inline"
+      nativeClick
+      leadingIcon={<Icon className={iconSize.chip} />}
+      aria-label={mark.kind === 'image' ? `Open ${mark.name} full screen` : `Edit ${mark.name}`}
+      title={mark.kind === 'image' ? 'Open and edit this picture' : design ?? 'Edit this paste'}
+      onMouseDown={keepKeyboard}
+      onClick={mark.kind === 'image' ? onView : () => commands.openPaste(mark.id)}
+      trailingAction={{
         nativeClick: true,
         'aria-label': `Remove ${mark.name}`,
         title: 'Remove',
         onMouseDown: keepKeyboard,
         onClick: () => (mark.kind === 'image' ? commands.removeAttachment(mark.id) : commands.removePaste(mark.id)),
       }}
-    />
+    >
+      <span className="max-w-[46vw] truncate">{label}</span>
+    </Button>
   );
 }

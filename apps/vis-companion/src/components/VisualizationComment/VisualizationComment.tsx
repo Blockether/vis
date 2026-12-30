@@ -4,7 +4,9 @@ import { layoutViewport } from '@/lib/viewport-metrics';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 import { hasHardwarePointer } from '@/lib/pointer';
 import type { VisualPick } from '@/lib/visualization-selection';
-import { CloseAction } from '@/components/Closable/Closable';
+import { Button } from '@/components/Button/Button';
+import { CloseIcon } from '@/components/Icons/Icons';
+import { iconSize } from '@/lib/ui/classes';
 import { DraftEditor } from '@/components/ReviewDraft/ReviewDraft';
 import { Popover, PopoverContent } from '@/components/Popover/Popover';
 
@@ -59,8 +61,8 @@ export function VisualizationComment({ pick, members, unselect, frame, box, chan
               <code className="type-control-caption casing-heading emphasis-strong text-accent-ink">{item.path.split(' > ').at(-1)?.split(/[:#]/)[0]}</code>
               <span className="flex min-w-0 type-selection-label text-muted">(<span className="max-w-16 truncate">{item.label}</span>)</span>
               <span className="inline-flex shrink-0 items-center text-accent-ink">
-                <CloseAction face="chip" className="h-6" nativeClick type="button" aria-label={`Unselect ${item.label}`}
-                  onClick={() => unselect(item.path)} />
+                <Button variant="plain" className="inline-flex size-6 items-center justify-center enabled:hover:opacity-(--hover-opacity) app-focus-ring" nativeClick type="button" aria-label={`Unselect ${item.label}`}
+                  onClick={() => unselect(item.path)}><CloseIcon className={iconSize.chip} /></Button>
               </span>
             </div>
           ))}
