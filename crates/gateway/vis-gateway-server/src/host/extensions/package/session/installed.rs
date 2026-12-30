@@ -254,7 +254,7 @@ impl Installed {
     }
 
     async fn exchange(&self, op: Frame) -> Result<Value, Fault> {
-        if matches!(op, Frame::Stop {}) {
+        if matches!(op, Frame::Stop) {
             self.abort();
             return Ok(Value::Null);
         }

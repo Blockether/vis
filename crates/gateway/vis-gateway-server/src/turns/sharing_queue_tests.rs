@@ -171,8 +171,7 @@ async fn a_full_queue_refuses_shared_requests_without_storing_secrets() {
                 },
             })
             .await
-            .err()
-            .expect("full queue");
+            .expect_err("full queue");
         assert_eq!(error.status, 429);
         assert!(h.store.secret_rows(sid.clone()).await.unwrap().is_empty());
         assert!(h.gateway.secrets().lock().list(&sid).is_empty());
@@ -250,6 +249,7 @@ async fn start_shared_with(
     .await
 }
 
+#[cfg(feature = "identity-bootstrap")]
 pub(crate) async fn assert_queued_sharing_completes(
     sharing: Sharing,
     before_launch: impl FnOnce(),

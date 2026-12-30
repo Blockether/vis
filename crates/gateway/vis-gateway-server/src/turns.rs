@@ -36,7 +36,7 @@ mod sharing;
 mod sharing_queue_tests;
 use delegation::{DelegationCheckpoint, delegation_history};
 pub(crate) use delegation::{Duty, council_request};
-#[cfg(test)]
+#[cfg(all(test, feature = "identity-bootstrap"))]
 pub(crate) use sharing_queue_tests::assert_queued_sharing_completes;
 #[cfg(feature = "turn-fixture")]
 pub(crate) mod fixture;
