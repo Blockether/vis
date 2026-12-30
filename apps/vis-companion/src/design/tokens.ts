@@ -1,5 +1,5 @@
 import { sharedBindings } from './theme-bindings';
-import { properties, settings } from './properties';
+import { themeLayers } from './properties';
 import palette from '../colors.css?raw';
 import layout from '../layout.css?raw';
 import tokens from '../tokens.css?raw';
@@ -8,19 +8,16 @@ import colors from '../lib/themes.generated.css?raw';
 const code = import.meta.glob<string>(['../components/*/*.{ts,tsx}', '!../components/*/*.{test,example}.{ts,tsx}'], { eager: true, query: '?raw', import: 'default' });
 const styles = import.meta.glob<string>('../{components,scenes}/*/*.css', { eager: true, query: '?raw', import: 'default' });
 
-export const names = properties(tokens, colors, ...Object.values(styles));
+export const layers = themeLayers(tokens, colors);
+const names = [...layers.global, ...layers.semantic];
 export const source = (name: string) => code[`../components/${name}/${name}.tsx`];
 /** `SearchInput` is `search-input` in links. */
 export const role = (name: string) => name.replace(/(?<=[a-z])(?=[A-Z])/g, '-').toLowerCase();
 
-export const primary = ['bg', 'surface', 'fg', 'primary', 'primary-fg', 'ok', 'err', 'warning', 'link-fg'];
-export const paletteNames = primary.map(role => '--palette-' + role);
-const defaults = new Set(settings(tokens).filter(setting => setting.value !== 'initial').map(setting => setting.name));
-export const sharedNames = [...defaults, ...paletteNames];
-
 export function directoryNames(query: string) {
   const filter = query.trim().toLowerCase();
-  return filter ? names.filter(name => name.includes(filter)) : sharedNames;
+  const matches = (name: string) => name.includes(filter);
+  return { global: layers.global.filter(matches), semantic: layers.semantic.filter(matches) };
 }
 
 /** What a private `--layout-*` or `--color-*` name and a shared utility class stand for. */

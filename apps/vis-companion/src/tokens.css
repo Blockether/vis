@@ -106,9 +106,6 @@
     --icon-chip: --spacing(3);
     /* The icon of a link in running text: as tall as the font, at each size of the text. */
     --icon-text: 1em;
-    --header-icon-action: initial;
-    --header-icon-row: initial;
-    --header-icon-mark: initial;
 
     /* === Controls === */
     /* The space between two icon controls of a bar. */

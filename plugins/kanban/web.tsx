@@ -41,14 +41,14 @@ const css = `
   flex: 1; width: 100%; min-width: 0; min-height: var(--kanban-control);
   padding: 0 var(--kanban-sm);
   border: 1px solid var(--palette-field-edge);
-  border-radius: var(--field-radius, var(--control-radius, 0px));
+  border-radius: var(--control-radius, 0px);
   background: var(--palette-input-field-bg);
 }
 .kanban-input::placeholder { color: var(--palette-dialog-hint); opacity: 1; }
 .kanban-button {
   flex: none; min-height: var(--kanban-control); padding: 0 var(--kanban-md);
   border: 1px solid transparent;
-  border-radius: var(--button-radius, var(--control-radius, 0px));
+  border-radius: var(--control-radius, 0px);
   background: var(--palette-primary);
 }
 .kanban .kanban-button { color: var(--palette-primary-fg); font-weight: var(--weight-label, 500); }
@@ -106,11 +106,12 @@ const css = `
 .kanban-menu {
   position: fixed; z-index: 2; top: 0; left: 0;
   min-width: 10rem; max-width: calc(100vw - 1rem); max-height: calc(100vh - 1rem); overflow-y: auto;
-  padding: var(--menu-padding, 0.125rem) 0;
-  border: var(--kanban-strong-line); border-radius: var(--menu-radius, var(--surface-radius, 0px));
+  padding: var(--kanban-xs) 0;
+  border: var(--kanban-strong-line); border-radius: var(--surface-radius, 0px);
   background: var(--palette-input-field-bg);
-  box-shadow: var(--menu-shadow, var(--float-shadow, none));
+  box-shadow: var(--float-shadow, none);
 }
+@media (pointer: fine) { .kanban-menu { padding-block: calc(var(--kanban-xs) / 2); } }
 .kanban-menu hr { margin: 0; border: 0; border-top: var(--kanban-strong-line); }
 .kanban-menu button {
   display: flex; align-items: center; gap: var(--kanban-sm); width: 100%;
@@ -123,9 +124,9 @@ const css = `
 .kanban-dialog {
   width: min(24rem, calc(100vw - 2rem)); max-width: none; max-height: calc(100vh - 2rem);
   margin: auto; padding: 0; overflow: auto;
-  border: 1px solid var(--palette-dialog-border); border-radius: var(--dialog-radius, var(--surface-radius, 0px));
+  border: 1px solid var(--palette-dialog-border); border-radius: var(--surface-radius, 0px);
   background: var(--palette-surface); color: var(--palette-fg);
-  box-shadow: var(--dialog-shadow, var(--float-shadow, none));
+  box-shadow: var(--float-shadow, none);
 }
 .kanban-dialog::backdrop { background: color-mix(in oklab, var(--palette-bg) 80%, transparent); }
 .kanban-dialog header {
@@ -190,20 +191,21 @@ function TaskMenu({ card, anchor, onChoose, onClose }: {
   useLayoutEffect(() => {
     const element = menu.current;
     if (!element) return;
-    // Keep the menu in the frame. Open upwards when the space below is too small.
-    const margin = 8;
-    const from = anchor.getBoundingClientRect();
-    const size = element.getBoundingClientRect();
-    const below = from.bottom + 4;
-    const top = below + size.height <= window.innerHeight - margin ? below : from.top - size.height - 4;
-    element.style.top = Math.max(margin, top) + 'px';
-    element.style.left = Math.max(margin, Math.min(from.right, window.innerWidth - margin) - size.width) + 'px';
+    const position = () => {
+      // Keep the menu in the frame. Open upwards when the space below is too small.
+      const margin = 8;
+      const from = anchor.getBoundingClientRect();
+      const size = element.getBoundingClientRect();
+      const below = from.bottom + 4;
+      const top = below + size.height <= window.innerHeight - margin ? below : from.top - size.height - 4;
+      element.style.top = Math.max(margin, top) + 'px';
+      element.style.left = Math.max(margin, Math.min(from.right, window.innerWidth - margin) - size.width) + 'px';
+    };
+    position();
     element.querySelector('button')?.focus({ preventScroll: true });
+    window.addEventListener('resize', position);
+    return () => window.removeEventListener('resize', position);
   }, [anchor]);
-  useEffect(() => {
-    window.addEventListener('resize', onClose);
-    return () => window.removeEventListener('resize', onClose);
-  });
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Escape' || event.key === 'Tab') {
       event.preventDefault();

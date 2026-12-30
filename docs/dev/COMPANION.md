@@ -6,7 +6,7 @@
   `Icons` is the one set of many.
   Its tests and private helpers live beside it. Import `@/components/Button/Button`; there are no index files.
   Its `<Name>.example.tsx` puts it in the design system. `npm run lint` and each build stop when a folder breaks one of these rules.
-- `<Name>/<Name>.css` holds all style of one component or scene: its public variables with their defaults, its private
+- `<Name>/<Name>.css` holds all style of one component or scene: its local overrides, its private
   `--layout-*` names, its slot colours and its rules. List the file in `src/components.css`; never import CSS from a `.tsx`.
   What two folders use stays shared: `tokens.css` (scales, heights, effects), `layout.css` (edges, rows, touch reach),
   `typography.css` (type roles), `colors.css` (colour roles), `index.css` (page, scrolling, hosts).
@@ -40,8 +40,9 @@ Open [the design system](http://127.0.0.1:15274/) on the dev machine. It shows e
 with Companion's stylesheet, and nothing else: no scenes, no proposals. `#button` opens the section of `Button`.
 Search the left navigation by component, slot or variable. On a phone the sidebar icon opens navigation.
 The header icon cycles through Auto, Light and Dark. Variables shows the theme values and copies CSS references.
-All variables opens with shared defaults and the nine base colours. Search by name to include
-component overrides and derived colours. Clear the query to return to shared defaults.
+All variables has two groups. Global holds the nine base colours and the typography, spacing and height scales.
+Semantic holds the derived colours and interface roles, including icons, effects and control shapes.
+Search across both groups. Clearing the query restores their previous expansion state.
 Script shows the source. An unset override shows `initial`: the component supplies the fallback.
 
 The example stands beside the component, in `<Name>.example.tsx`:
@@ -86,9 +87,11 @@ to capture each state. Share one `designTemplate` with `designStyles`, call `mou
 and apply only the proposed changes. `test:design` compares the exported transcript pixel for
 pixel with Companion in both themes at phone and desktop widths.
 
-The gallery and plugin SDK read public properties from `src/tokens.css`, the component sheets and
-`src/lib/themes.generated.css`. After adding or removing a property, run
-`npm run gen:plugin-theme`. Typecheck verifies the generated names in `plugins/sdk/`.
+The gallery and plugin SDK share `themeLayers` in `src/design/properties.ts`. Only `src/tokens.css`
+and `src/lib/themes.generated.css` supply public properties. Component and scene sheets can use
+private overrides without adding names to the SDK. Keep the two layers disjoint and the total
+between 150 and 200. Run `npm run gen:plugin-theme` after changing the shared sheets.
+Run `npm test` in `plugins/` to rebuild and test the distributed Kanban.
 
 ## Theme typography
 
@@ -183,7 +186,7 @@ Their line heights stay. Theme and Mode share `--settings-picker-width` (176px,
 `--composer-model-inset` moves the model label and its divider together.
 The available width of the activity list determines where step details appear.
 
-- Give each new shared UI file a named slot and a public variable for its role.
+- Give each shared UI file a named slot. Bind it to a shared role and keep slot overrides local.
   Bind the slot in `@layer component-colors` of its own sheet. A wrapper can use its own marker on the
   shared control. Register that marker in `tokens.test.ts`.
 - For a new size, inherit a shared role or give it a width rule. Record an intentional

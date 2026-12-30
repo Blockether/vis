@@ -1,5 +1,7 @@
 import { themeProperties, type ThemeProperty } from './theme.generated';
 
+export { globalProperties, semanticProperties, type GlobalProperty, type SemanticProperty } from './theme.generated';
+
 export type ThemeRole = ThemeProperty extends `--${infer Role}` ? Role : never;
 
 /** A live CSS reference. For optional overrides, supply a shared role as the fallback. */

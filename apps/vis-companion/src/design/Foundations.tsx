@@ -4,7 +4,8 @@ import { iconSize } from '@/lib/ui/classes';
 import { Button, ButtonBase } from '@/components/Button/Button';
 import { SearchInput } from '@/components/SearchInput/SearchInput';
 import { Section, Variables } from './Example';
-import { directoryNames, paletteNames, primary } from './tokens';
+import { directoryNames } from './tokens';
+import { paletteNames, primary } from './properties';
 
 const scale = [
   'type-display', 'type-head', 'type-subhead', 'type-message', 'type-title', 'type-body', 'type-ui',
@@ -103,7 +104,8 @@ function Directory() {
   const [expanded, setExpanded] = useState(false);
   const [query, setQuery] = useState('');
   const matching = directoryNames(query);
-  const count = matching.length;
+  const searching = !!query.trim();
+  const count = matching.global.length + matching.semantic.length;
   const label = count === 1 ? 'result' : 'results';
   return <article id="variables" data-example="All variables" className="min-w-0 border-b border-edge py-(--layout-xxl)">
     <h3 className="type-subhead emphasis-heading">
@@ -113,14 +115,33 @@ function Directory() {
       </ButtonBase>
     </h3>
     <div id="variable-list" hidden={!expanded}>
-      <p className="mb-(--layout-lg) mt-(--layout-xs) text-dialog-hint">Search by name to include component overrides and derived colours.</p>
+      <p className="mb-(--layout-lg) mt-(--layout-xs) text-dialog-hint">Global variables set base colours and scales. Semantic variables apply them to the interface.</p>
       <div className="border border-edge bg-panel">
         <SearchInput placeholder="Filter variables" aria-label="Filter variables" value={query} onClear={() => setQuery('')} onChange={event => setQuery(event.target.value)} />
         <div className="px-(--layout-sm) pb-(--layout-sm)">
-          <p className="pb-(--layout-sm) text-dialog-hint">{count} {query.trim() ? label : 'shared variables'}</p>
-          {expanded && <Variables names={matching} />}
+          {searching && <p role="status" className="pb-(--layout-sm) text-dialog-hint">{count} {label}</p>}
+          {expanded && <>
+            <VariableGroup title="Global" names={matching.global} searching={searching} />
+            <VariableGroup title="Semantic" names={matching.semantic} searching={searching} />
+          </>}
         </div>
       </div>
     </div>
   </article>;
+}
+
+function VariableGroup({ title, names, searching }: { title: string; names: string[]; searching: boolean }) {
+  const [open, setOpen] = useState(false);
+  if (!names.length) return null;
+  const expanded = searching || open;
+  return <section className="border-t border-edge">
+    <h4 className="type-title emphasis-heading">
+      {searching ? title : <ButtonBase type="button" aria-expanded={expanded} onClick={() => setOpen(!open)}
+        className="app-focus-ring flex min-h-(--height-lg) w-full items-center gap-(--layout-sm) hover:text-accent-ink">
+        <ChevronIcon open={expanded} className={iconSize.row} />{title}
+        <span className="ml-auto type-ui text-dialog-hint">{names.length}</span>
+      </ButtonBase>}
+    </h4>
+    {expanded && <Variables names={names} />}
+  </section>;
 }

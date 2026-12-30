@@ -14,9 +14,23 @@ export function declarations(sheet: string) {
   return found;
 }
 
-/** The variables that a user can set: a default on `:root` in `@layer base`, or a colour of a theme.
-    The gallery and the generated SDK share them. A variable outside the layer stays private. */
+/** Find root defaults and theme colours in one sheet. Only themeLayers selects public sheets. */
 export const settings = (sheet: string) => declarations(sheet).filter(({ name, rule, within }) => !internal.test(name) &&
   (within.includes('@layer base') ? root.test(rule) : themes.test(rule) && rule.includes('data-theme')));
 
 export const properties = (...sheets: string[]) => [...new Set(sheets.flatMap(settings).map(({ name }) => name))];
+
+export const primary = ['bg', 'surface', 'fg', 'primary', 'primary-fg', 'ok', 'err', 'warning', 'link-fg'];
+export const paletteNames = primary.map(role => '--palette-' + role);
+
+/** Only the two shared sheets define the plugin contract. Component CSS stays in the host. */
+export function themeLayers(tokens: string, colors: string) {
+  const global: string[] = [];
+  const semantic: string[] = [];
+  for (const name of properties(tokens, colors)) {
+    const scale = /^--(?:space|height|font|text|leading|weight|tracking)-/.test(name);
+    if (scale || paletteNames.includes(name)) global.push(name);
+    else semantic.push(name);
+  }
+  return { global, semantic };
+}

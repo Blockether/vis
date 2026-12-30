@@ -2,8 +2,8 @@ import { sharedBindings } from './theme-bindings';
 import { expect, it } from 'vitest';
 import { properties } from './properties';
 import { componentRoles, directoryNames, source } from './tokens';
-import { themeProperties } from '../../../../plugins/sdk/theme.generated';
-import { globSync, readFileSync } from 'node:fs';
+import { globalProperties, semanticProperties, themeProperties } from '../../../../plugins/sdk/theme.generated';
+import { readFileSync } from 'node:fs';
 
 it('reads each public property once across themes and ignores references and comments', () => {
   expect(properties('/* --demo: initial; */ @layer base { :root { --one: var(--unused); } }',
@@ -16,17 +16,17 @@ it('keeps the names that a component sets for itself private', () => {
 });
 
 it('exposes every SDK role with a short CSS name', () => {
-  const sheets = ['src/tokens.css', 'src/lib/themes.generated.css', ...globSync('src/{components,scenes}/*/*.css')].map(path => readFileSync(path, 'utf8'));
+  const sheets = ['src/tokens.css', 'src/lib/themes.generated.css'].map(path => readFileSync(path, 'utf8'));
   const names = properties(...sheets);
   expect(names.some(name => name.startsWith('--vis-'))).toBe(false);
-  expect(names.sort()).toEqual(themeProperties);
+  expect(names.sort()).toEqual([...themeProperties].sort());
 });
 
 it('shows the shared theme roles that paint a transcript and its loading state', () => {
   expect(componentRoles('ShellView')).toEqual(expect.arrayContaining([
     '--palette-code-result', '--palette-code-error', '--palette-code-fg', '--palette-dialog-hint',
   ]));
-  expect(componentRoles('PanelLoading')).toContain('--skeleton-background');
+  expect(componentRoles('PanelLoading')).toContain('--palette-hover');
   expect(componentRoles('TranscriptDetails')).toContain('--palette-footer-muted');
 });
 
@@ -49,13 +49,14 @@ it('exports only the six shared spacing steps to plugins', () => {
   );
 });
 
-it('starts with shared defaults and finds component overrides and derived colours by name', () => {
-  const defaults = directoryNames(' ');
-  expect(defaults).toEqual(expect.arrayContaining(['--palette-fg', '--height-sm', '--space-lg']));
-  expect(defaults.filter(name => name.startsWith('--palette-'))).toHaveLength(9);
-  for (const name of ['--button-foreground', '--palette-dialog-hint']) {
-    expect(defaults).not.toContain(name);
-    expect(directoryNames(name.toUpperCase())).toContain(name);
-  }
-  expect(directoryNames('no such variable')).toEqual([]);
+it('uses the same disjoint global and semantic layers in the SDK and the gallery', () => {
+  const { global, semantic } = directoryNames(' ');
+  expect(global).toEqual(globalProperties);
+  expect(semantic).toEqual(semanticProperties);
+  expect(global).toEqual(expect.arrayContaining(['--palette-fg', '--height-sm', '--space-lg']));
+  expect(global.filter(name => name.startsWith('--palette-'))).toHaveLength(9);
+  expect(semantic).toEqual(expect.arrayContaining(['--control-radius', '--palette-dialog-hint']));
+  expect(directoryNames('DIALOG-BORDER')).toEqual({ global: [], semantic: ['--palette-dialog-border'] });
+  expect(directoryNames('--button-foreground')).toEqual({ global: [], semantic: [] });
+  expect(componentRoles('Button')).not.toContain('--button-radius');
 });

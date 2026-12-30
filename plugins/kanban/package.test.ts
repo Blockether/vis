@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { themeProperties } from '../sdk/theme.generated';
 import { fireEvent, screen, waitFor } from '@testing-library/dom';
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
@@ -35,5 +36,14 @@ it('mounts the distributed view on a private port, sends actions and keeps draft
   } finally {
     port.close();
     ready.mockRestore();
+  }
+});
+
+it('only reads shared theme properties and local Kanban values', () => {
+  const view = readFileSync('kanban/web.tsx', 'utf8');
+  const references = Array.from(view.matchAll(/var\((--[\w-]+)/g), match => match[1]);
+  expect(references.length).toBeGreaterThan(0);
+  for (const name of references) {
+    if (!name.startsWith('--kanban-')) expect(themeProperties).toContain(name);
   }
 });

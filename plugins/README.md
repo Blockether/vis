@@ -68,3 +68,25 @@ The build generates `contract.ts` with types, validators and limits, plus
 derived from the installed manifest. The gateway limits the backend to
 512 KiB, the view to 2 MiB, a request to 64 KiB and state to 1 MiB.
 Each invocation has 32 MiB of runtime memory and a 300 ms deadline.
+
+## Theme migration
+
+The SDK exports `globalProperties` and `semanticProperties` from `sdk/theme`. Global properties are
+base colours and scales. Semantic properties describe UI roles such as `--palette-dialog-hint`
+and `--control-radius`. Use `theme('edge', 'space-md')` for an optional inset. The host omits
+unset values such as `edge`, `row-gap`, `section-gap`, `control-min-width` and `disabled-opacity`.
+
+Component and scene overrides stay in Companion. Replace references in both TypeScript and CSS.
+
+| Previous role | Use in a plugin |
+| --- | --- |
+| `button-radius`, `field-radius` | `control-radius` |
+| `menu-radius`, `dialog-radius` | `surface-radius` |
+| `menu-shadow`, `dialog-shadow` | `float-shadow` |
+| `menu-padding` | Local padding based on `space-xs` and pointer precision |
+| Component icon sizes | `icon-action`, `icon-row`, `icon-mark`, `icon-chip` or `icon-text` |
+| Slot colours | A shared palette role or a plugin-local CSS rule |
+
+Build the package again and install it over the existing plugin with the same id.
+Keep the state shape unchanged. Existing packages still receive the same transport keys for
+shared properties. They need a rebuild if they depend on removed overrides without fallbacks.

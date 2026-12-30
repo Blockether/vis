@@ -123,3 +123,19 @@ it('does not open a menu or drag a card while busy', () => {
   expect(screen.queryByRole('menu')).toBeNull();
   expect(trigger.closest('article')!.getAttribute('draggable')).toBe('false');
 });
+
+it('keeps task actions anchored when the panel changes width', () => {
+  render(<Board />);
+  const button = screen.getByRole('button', { name: 'Actions for Plan the launch' });
+  const position = vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 40, 20, 20));
+  fireEvent.click(button);
+  const menu = screen.getByRole('menu');
+  expect(menu.style.left).toBe('120px');
+  position.mockReturnValue(new DOMRect(200, 80, 20, 20));
+  fireEvent(window, new Event('resize'));
+  expect(screen.getByRole('menu')).toBe(menu);
+  expect(menu.style.left).toBe('220px');
+  expect(menu.style.top).toBe('104px');
+  fireEvent.keyDown(menu, { key: 'Escape' });
+  expect(screen.queryByRole('menu')).toBeNull();
+});

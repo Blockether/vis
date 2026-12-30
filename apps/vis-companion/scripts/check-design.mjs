@@ -125,11 +125,16 @@ async function check(page) {
   assert.equal(await toggleDirectory.getAttribute('aria-expanded'), 'false');
   await toggleDirectory.click();
   assert.ok(await directory.getByLabel('Filter variables').isVisible());
-  const sharedCount = await directory.locator('[data-variable]').count();
-  assert.ok(sharedCount > 0);
+  const sharedRows = directory.locator('[data-variable]');
+  assert.equal(await sharedRows.count(), 0);
+  for (const layer of ['Global', 'Semantic']) {
+    await directory.getByRole('button', { name: new RegExp('^' + layer) }).click();
+  }
+  const sharedCount = await sharedRows.count();
+  assert.ok(sharedCount >= 150 && sharedCount <= 200);
   assert.equal(await directory.locator('[data-variable="--button-foreground"]').count(), 0);
   const filter = directory.getByLabel('Filter variables');
-  await filter.fill('--button-foreground');
+  await filter.fill('--palette-dialog-border');
   assert.equal(await directory.locator('[data-variable]').count(), 1);
   assert.ok(await directory.getByText('1 result', { exact: true }).isVisible());
   await filter.fill('');
@@ -348,7 +353,7 @@ async function check(page) {
   await levels.getByRole('tab', { name: 'Plain' }).click();
   assert.equal(await levels.getByRole('slider').getAttribute('aria-label'), 'Effort');
   const palette = await page.locator('#color-picker').getAttribute('data-roles');
-  assert(palette.includes('--swatch-picker-foreground') && palette.includes('--swatch-editor-background'));
+  assert(palette.includes('--palette-dialog-hint') && !palette.includes('--swatch-picker-foreground'));
   const navigation = page.getByRole('button', { name: 'Design navigation' });
   if (await navigation.isVisible()) await navigation.click();
   await page.locator('nav a[href="#button"]').click();

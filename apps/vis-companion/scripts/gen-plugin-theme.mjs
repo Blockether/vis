@@ -1,11 +1,12 @@
-import { properties } from '../src/design/properties.ts';
-import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { themeLayers } from '../src/design/properties.ts';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const { web_brand_theme: brand } = JSON.parse(read('../../../contract/schema/gateway.json')).$defs;
 const color = new RegExp(brand.properties.colors.propertyNames.pattern);
-const own = globSync('src/{components,scenes}/*/*.css', { cwd: new URL('../', import.meta.url) }).map(file => read('../' + file));
-const roles = properties(read('../src/tokens.css'), read('../src/lib/themes.generated.css'), ...own);
+const { global, semantic } = themeLayers(read('../src/tokens.css'), read('../src/lib/themes.generated.css'));
+const roles = [...global, ...semantic];
+if (roles.length < 150 || roles.length > 200) throw new Error('Review the shared theme size: ' + roles.length);
 for (const role of roles) {
   if (role.startsWith('--palette-') && !color.test(role.replace('--palette-', '--vis-color-'))) throw new Error('Invalid gateway theme role: ' + role);
 }
@@ -13,9 +14,14 @@ for (const role of roles) {
 // Only names travel with the SDK. Theme, brand and device density resolve in the host.
 const source = [
   '// Generated from the public CSS roles of Companion. Run npm run gen:plugin-theme to update.',
-  'export const themeProperties = [',
-  roles.sort().map(role => "  '" + role + "',").join('\n'),
-  '] as const;',
+  ...Object.entries({ global, semantic }).flatMap(([layer, names]) => [
+    'export const ' + layer + 'Properties = [',
+    ...names.map(role => "  '" + role + "',"),
+    '] as const;',
+  ]),
+  'export const themeProperties = [...globalProperties, ...semanticProperties] as const;',
+  'export type GlobalProperty = typeof globalProperties[number];',
+  'export type SemanticProperty = typeof semanticProperties[number];',
   'export type ThemeProperty = typeof themeProperties[number];',
   '',
 ].join('\n');
