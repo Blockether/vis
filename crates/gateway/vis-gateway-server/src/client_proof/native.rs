@@ -1,4 +1,6 @@
 //! Explicit interactive Native launchers only. Never consult daemon discovery or a token.
+pub mod agent;
+
 use super::{
     Action, Body, Context, Invalid, Purpose, Terms, credentials,
     enrollment::{ClientPurpose, Surface, Target},
@@ -63,11 +65,7 @@ impl<'a, T: Pinned> NativeClient<'a, T> {
     /// Execute a CLI invocation in this pinned session. No daemon, local store,
     /// lease or command-line destination may replace the trusted channel.
     pub fn command(&mut self, args: impl IntoIterator<Item = String>) -> Output {
-        let (globals, command) = vis_cli::parse(args);
-        let vis_cli::Command::Gateway(command, args) = command else {
-            return Output::user_error("Expected a native gateway command.");
-        };
-        self.execute(&globals, command, args)
+        execute_command(self, args)
     }
 
     pub fn login(
@@ -211,12 +209,27 @@ impl<'a, T: Pinned> NativeClient<'a, T> {
     }
 }
 
+fn execute_command(
+    client: &mut impl GatewayClient,
+    args: impl IntoIterator<Item = String>,
+) -> Output {
+    let (globals, command) = vis_cli::parse(args);
+    let vis_cli::Command::Gateway(command, args) = command else {
+        return Output::user_error("Expected a native gateway command.");
+    };
+    client.execute(&globals, command, args)
+}
+
+fn status_request(globals: &Globals, command: GatewayCommand, args: &Arguments) -> bool {
+    command == GatewayCommand::Status
+        && globals.gateway.is_none()
+        && globals.gateway_token.is_none()
+        && !args.flag(Name::Db)
+}
+
 impl<T: Pinned> GatewayClient for NativeClient<'_, T> {
     fn execute(&mut self, globals: &Globals, command: GatewayCommand, args: Arguments) -> Output {
-        if command == GatewayCommand::Status
-            && globals.gateway.is_none()
-            && globals.gateway_token.is_none()
-            && !args.flag(Name::Db)
+        if status_request(globals, command, &args)
             && let Ok(out) = self.status()
         {
             return out;

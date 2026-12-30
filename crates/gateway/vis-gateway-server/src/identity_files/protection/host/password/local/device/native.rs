@@ -1,4 +1,4 @@
-//! Exercise the CLI gateway client against a real, re-opened Site without sockets.
+//! Exercise the CLI gateway client against a real, re-opened Site without a listener.
 use super::*;
 use crate::client_proof::{
     enrollment::Surface,
@@ -46,6 +46,32 @@ fn status(client: &mut NativeClient<'_, impl Pinned>) -> vis_cli::Output {
     client.command(["gateway", "status"].map(str::to_owned))
 }
 
+fn check_agent(client: &mut NativeClient<'_, impl Pinned>, args: &[&str], allowed: bool) {
+    let expected = allowed.then(|| status(client));
+    let (agent, mut endpoint) = client.agent().unwrap();
+    std::thread::scope(|scope| {
+        let cli = scope.spawn(move || {
+            let output = endpoint.command(args.iter().map(|arg| (*arg).to_owned()));
+            assert_ne!(
+                endpoint
+                    .command(["gateway", "status"].map(str::to_owned))
+                    .code,
+                0
+            );
+            output
+        });
+        assert_eq!(agent.serve().is_ok(), allowed);
+        let output = cli.join().unwrap();
+        if let Some(expected) = expected {
+            assert_eq!(expected.code, 0);
+            assert_eq!(output, expected);
+        } else {
+            assert_ne!(output.code, 0);
+            assert!(output.stdout.is_empty());
+        }
+    });
+}
+
 #[test]
 fn native_owner_cli_uses_only_the_approved_surface_after_restart() {
     let host = Host::new();
@@ -81,11 +107,15 @@ fn native_owner_cli_uses_only_the_approved_surface_after_restart() {
             let mut client = NativeClient::login(Channel(site), target, [0; 3], &keys).unwrap();
             assert_eq!(status(&mut client).code, 0);
             assert_eq!(format!("{client:?}"), "NativeClient(..)");
+            let command = ["gateway", "status"];
+            check_agent(&mut client, &command, true);
+            check_agent(&mut client, &["gateway", "start"], false);
             for args in [
                 ["--gateway", "other", "gateway", "status"],
                 ["gateway", "status", "--db", "other"],
                 ["--gateway-token", "forbidden", "gateway", "status"],
             ] {
+                check_agent(&mut client, &args, false);
                 let output = client.command(args.map(str::to_owned));
                 assert_ne!(output.code, 0);
                 assert!(!output.stderr.contains("forbidden"));
@@ -94,7 +124,9 @@ fn native_owner_cli_uses_only_the_approved_surface_after_restart() {
                 client.renew().unwrap();
                 assert_eq!(status(&mut client).code, 0);
             }
+            check_agent(&mut client, &command, true);
             client.logout().unwrap();
+            check_agent(&mut client, &command, false);
             assert!(client.renew().is_err());
             assert_ne!(status(&mut client).code, 0);
             let mut lost =
