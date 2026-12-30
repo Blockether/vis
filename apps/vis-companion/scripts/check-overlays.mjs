@@ -43,6 +43,8 @@ async function checkPicker(page, base, touch) {
         query: get('.search-band input').getBoundingClientRect().left
           - provider.querySelector('.emphasis-label').getBoundingClientRect().left,
         cut: [...node.querySelectorAll('.picker-provider .emphasis-label')].filter((el) => el.scrollWidth > el.clientWidth).length,
+        rail: rail.offsetWidth,
+        centre: logo.left + logo.right - rail.getBoundingClientRect().left - rail.getBoundingClientRect().right,
         // Reported: the ticks were too small to see.
         tick: [speed.querySelector('.level-slider-stop')].map((el) => [el.offsetWidth, el.offsetHeight === speed.clientHeight])[0],
         divider: getComputedStyle(rail).borderRightWidth === '1px'
@@ -55,8 +57,10 @@ async function checkPicker(page, base, touch) {
     const label = JSON.stringify({ width, height, touch, ...sizes });
     assert.ok(sizes.contrast && sizes.aligned && sizes.divider, label);
     assert.ok(!sizes.split, label);
-    assert.ok(Math.abs(sizes.glass) < 1, label);
-    if (width >= 640) assert.ok(Math.abs(sizes.indent) < 1 && Math.abs(sizes.query) < 1 && sizes.cut === 0, label);
+    assert.ok(Math.abs(sizes.glass) < 1 && Math.abs(sizes.indent) < 1, label);
+    if (width >= 640) assert.ok(Math.abs(sizes.query) < 1 && sizes.cut === 0, label);
+    // Reported: the column of logos was too wide on a phone.
+    else assert.ok(sizes.rail <= 40 && Math.abs(sizes.centre) <= 1, label);
     assert.deepEqual(sizes.tick, [2, true], label);
     // Reported: the search was too tall. It is a compact field and the line below it.
     assert.equal(sizes.search, expectedScale(width, mouse).compact + 1, label);

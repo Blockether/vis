@@ -105,12 +105,6 @@
       --layout-picker-min: var(--layout-stacked-min);
     }
     --layout-model-height: max(var(--layout-picker-min), var(--vis-model-picker-row-height));
-    /* The search, the logos and the plus of the model picker share one indent. A phone shows no
-       names, so a wider indent centres the logos. With names it is the indent of the slider. */
-    --layout-provider-inset: calc(var(--layout-search-margin) + var(--layout-model-inset) + var(--layout-pixel));
-    @variant sm {
-      --layout-provider-inset: var(--layout-gutter);
-    }
     --layout-slider-height: max(var(--layout-picker-min), var(--vis-slider-height));
 
     /* A compact field can extend its touch target beyond the visible frame. */
@@ -365,11 +359,10 @@
    edge and shows the focus. */
 @utility picker-search {
   &.search-band[data-slot] {
-    --layout-rail-inset: var(--layout-provider-inset);
+    --layout-rail-inset: var(--layout-gutter);
     --layout-rail-gap: var(--layout-model-gap);
     height: calc(var(--layout-compact-height) + var(--layout-pixel));
     margin: 0;
-    padding-inline-end: var(--layout-gutter);
     border-width: 0 0 1px;
 
     &:not(:focus-within) {
@@ -382,7 +375,8 @@
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  width: calc(2 * var(--layout-provider-inset) + var(--vis-icon-row));
+  /* A phone shows only the logos: the column is a logo, its indents and the line. */
+  width: calc(2 * var(--layout-gutter) + var(--vis-icon-row) + var(--layout-pixel));
   background: color-mix(in oklab, var(--vis-color-fg) 2.5%, var(--color-panel));
 
   /* Wide enough for "Anthropic (Subscription)". */
@@ -526,8 +520,8 @@
   min-width: 0;
   --provider-height: var(--layout-model-height);
   min-height: max(var(--layout-picker-min), var(--vis-provider-row-height, var(--provider-height)));
-  /* The logos stand over the plus. On a phone they are centred in the column. */
-  padding-inline: var(--layout-provider-inset);
+  /* The search, the logos, the plus and the slider share one indent. */
+  padding-inline: var(--layout-gutter);
   text-align: left;
 
   /* The name and the number of models are two lines, so the row is taller than a model. */
@@ -552,7 +546,7 @@
   align-items: center;
   gap: var(--layout-model-gap);
   height: calc(var(--layout-slider-height) + 1px);
-  padding-left: var(--layout-provider-inset);
+  padding-left: var(--layout-gutter);
   border-top: 1px solid var(--color-dialog-edge);
   color: var(--vis-color-fg);
 
