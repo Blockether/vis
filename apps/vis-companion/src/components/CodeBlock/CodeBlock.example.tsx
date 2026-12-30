@@ -10,10 +10,11 @@ export function newest(turns: Turn[]): Turn | undefined {
   return turns.at(-1);
 }`;
 
-const failing = `rows = read("turns.csv")
-total = sum(row.cost for row in rows)
-print(total / 0)`;
-const failedAt = failing.indexOf('total / 0');
+const failing = `const turns = read('turns.csv');
+const newest = turns.at(-1);
+show(newest.title);`;
+const wrong = 'newest.title';
+const failedAt = failing.indexOf(wrong);
 
 const diff = `--- a/src/turns.ts
 +++ b/src/turns.ts
@@ -33,7 +34,7 @@ export default function CodeBlockExample() {
       </Row>
       <Row label="failed part">
         <div className="w-full min-w-0">
-          <SyntaxCodeBlock value={failing} language="python" compact startLine={1} failed={[failedAt, failedAt + 'total / 0'.length]} failure="division by zero" />
+          <SyntaxCodeBlock value={failing} language="ts" compact startLine={1} failed={[failedAt, failedAt + wrong.length]} failure="newest is undefined" />
         </div>
       </Row>
       <Row label="diff"><div className="w-full min-w-0"><DiffBlock value={diff} compact={false} /></div></Row>
