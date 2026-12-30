@@ -742,11 +742,6 @@ export function LogIcon({ className }: { className?: string }) {
   return <Mark icon={Logs} className={className} />;
 }
 
-/** Back from full screen: the group returns to its place. */
-export function RestoreSizeIcon({ className }: { className?: string }) {
-  return <Mark icon={Minimize2} className={className} />;
-}
-
 /** Two panes, one under the other. */
 export function StackedIcon({ className }: { className?: string }) {
   return <Mark icon={Rows2} className={className} />;

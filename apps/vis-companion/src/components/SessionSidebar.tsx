@@ -1,6 +1,6 @@
 import { useWorkspaceDrag } from './use-workspace-drag';
 import { randomUuid } from '../lib/uuid';
-import { change, dock, full, initial, position, groups, layout, remove, restore, titles, visible, type Edge, type Group, type Kind, type Tab, type Tree } from '../lib/workspace';
+import { change, dock, initial, position, groups, layout, remove, restore, titles, visible, type Edge, type Group, type Kind, type Tab, type Tree } from '../lib/workspace';
 import { DropdownMenu } from './ui/dropdown-menu';
 import { WorkspaceDivider } from './WorkspaceDivider';
 
@@ -9,7 +9,7 @@ import { browserScope } from '../lib/browser-profile';
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import { cn } from '../lib/utils';
-import { CloseIcon, FullScreenIcon, MoreIcon, RestoreSizeIcon, SideBySideIcon, SidebarTabIcon, StackedIcon } from './icons';
+import { CloseIcon, MoreIcon, SideBySideIcon, SidebarTabIcon, StackedIcon } from './icons';
 import { iconSize } from './ui/classes';
 import { BrowserPanel } from './BrowserPanel';
 import { FileFinder } from './FileFinder';
@@ -64,7 +64,6 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
   const [saved] = useState(() => restore(storage, kinds, selected));
   const [tree, setTree] = useState(saved.tree);
   const [focus, setFocus] = useState(saved.focus);
-  const [zoom, setZoom] = useState(false);
   const available = kinds.join(',');
   const previous = useRef(saved.available);
   const shown = visible(tree, kinds) ?? initial(kinds, 'files');
@@ -124,12 +123,10 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
       return;
     }
     const remaining = groups(rendered).find(g => g.id === group.id);
-    if (!remaining) setZoom(false);
     activate(next, remaining?.active ?? groups(rendered)[0].active);
   }
 
   function place(tab: Tab, group: Group, edge?: Edge, before?: string) {
-    setZoom(false);
     activate(dock(tree, tab, group, edge, before), tab.id);
   }
 
@@ -178,12 +175,12 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
   const minWidth = Math.max(...boxes.map(box => 100 / box.w));
   const minHeight = Math.max(...boxes.map(box => 100 / box.h));
   return <div ref={root} className="min-h-0 flex-1 overflow-auto">
-    <div className="relative h-full" style={zoom || boxes.length === 1 ? undefined : {
+    <div className="relative h-full" style={boxes.length === 1 ? undefined : {
       minWidth: 'calc(var(--vis-icon-action) * 14 * ' + minWidth + ')',
       minHeight: 'calc(var(--vis-header-height) * 4 * ' + minHeight + ')',
     }}>
     {cells.map(({ node, box }) => {
-      if (!('tabs' in node)) return zoom ? null : <WorkspaceDivider key={node.id} split={node} box={box}
+      if (!('tabs' in node)) return <WorkspaceDivider key={node.id} split={node} box={box}
         resize={ratio => setTree(change(tree, node.id, () => ({ ...node, ratio: Math.max(0.1, Math.min(0.9, ratio)) })))} />;
       const group = node;
       const current = group.tabs.find(tab => tab.id === group.active) ?? group.tabs[0];
@@ -206,8 +203,8 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
           },
         },
       }));
-      return <div key={group.id} data-workspace-group={group.id} style={position(zoom ? full : box)} hidden={zoom && !active}
-        className={cn('absolute flex flex-col overflow-hidden hidden:hidden', list.length > 1 && active && 'before:absolute before:inset-x-0 before:top-0 before:z-10 before:border-t before:border-accent before:pointer-events-none')}
+      return <div key={group.id} data-workspace-group={group.id} style={position(box)}
+        className={cn('absolute flex flex-col overflow-hidden', list.length > 1 && active && 'before:absolute before:inset-x-0 before:top-0 before:z-10 before:border-t before:border-accent before:pointer-events-none')}
         onFocusCapture={() => { if (!active) activate(tree, current.id); }}
         onPointerDownCapture={() => { if (!active) activate(tree, current.id); }}
         onKeyDown={event => {
@@ -227,12 +224,11 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
                 { id: 'actions', label: '', isSeparator: true },
                 { id: 'right', label: 'Split right', icon: <SideBySideIcon className={iconSize.row} /> },
                 { id: 'down', label: 'Split down', icon: <StackedIcon className={iconSize.row} /> },
-                { id: 'zoom', label: zoom ? 'Restore groups' : 'Maximize group', icon: zoom ? <RestoreSizeIcon className={iconSize.row} /> : <FullScreenIcon className={iconSize.row} />, disabled: list.length === 1 },
+                { id: 'before-close', label: '', isSeparator: true },
                 { id: 'close', label: 'Close tab', icon: <CloseIcon className={iconSize.row} /> },
               ]} onSelect={id => {
                 if (id === 'right') return split('right');
                 if (id === 'down') return split('bottom');
-                if (id === 'zoom') { setFocus(group.id); return setZoom(!zoom); }
                 if (id === 'close') return close(group, current.id);
                 if (id === 'browser') return split();
                 if (id === 'files' && fileGroup) return place({ id: randomUuid(), kind: 'files' }, group);
@@ -242,7 +238,7 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
                   else place({ id, kind }, group);
                 }
               }} />
-              {((zoom && active) || (!zoom && box.y === 0 && box.x + box.w >= 99.999)) &&
+              {box.y === 0 && box.x + box.w >= 99.999 &&
                 <CloseButton aria-label="Close right sidebar" onClick={onClose} />}
           </>}>
           {current.kind === 'files' && current.id !== 'files' && fileGroup ? fileGroup(current.id)
@@ -256,8 +252,8 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
       </div>;
     })}
     {browsers.map(({ tab, group, box }) => {
-      const active = (control?.visible ?? true) && group.active === tab.id && (!zoom || focused === group);
-      return <div key={tab.id} style={position(zoom ? full : box)}
+      const active = (control?.visible ?? true) && group.active === tab.id;
+      return <div key={tab.id} style={position(box)}
         className={cn('pointer-events-none absolute flex flex-col', !active && 'hidden')}
         onFocusCapture={() => { if (focused !== group) activate(tree, tab.id); }}
         onPointerDownCapture={() => { if (focused !== group) activate(tree, tab.id); }}>

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SessionSidebar } from './SessionSidebar';
 
@@ -55,13 +55,12 @@ it('starts without a browser, adds browsers from the menu and closes any tab ind
   expect(screen.queryByRole('button', { name: 'New browser' })).toBeNull();
   click('Group actions');
   const items = screen.getAllByRole('menuitem');
-  expect(items.map((item) => item.textContent)).toEqual([
-    'Files', 'Review', 'Browser', 'Split right', 'Split down', 'Maximize group', 'Close tab',
-  ]);
   for (const item of items) expect(item.querySelector('svg'), item.textContent!).not.toBeNull();
-  const rule = within(screen.getByRole('menu')).getByRole('separator');
-  expect(items[2].compareDocumentPosition(rule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(rule.compareDocumentPosition(items[3]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // User request: Close tab stands alone behind its own divider, and no Maximize group.
+  const rows = screen.getByRole('menu').querySelectorAll('[role=menuitem], [data-slot=dropdown-menu-separator]');
+  expect([...rows].map((row) => row.textContent || '---')).toEqual([
+    'Files', 'Review', 'Browser', '---', 'Split right', 'Split down', '---', 'Close tab',
+  ]);
   fireEvent.click(items[2]);
   expect(screen.getAllByRole('tab', { name: 'Browser' })).toHaveLength(1);
   click('Group actions');
