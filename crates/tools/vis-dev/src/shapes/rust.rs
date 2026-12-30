@@ -2,6 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
+    list,
     model::{At, title},
     types::{
         Branch, Field, Form, Item, Joined, Json, Kind, Print, Reader, Variant, Word, floats, plain,
@@ -71,6 +72,12 @@ pub(super) fn print(
             (format!("{module}_gen.rs"), source)
         })
         .collect()
+}
+
+/// The name of the struct with the fields of a variant.
+fn own_name(union: &str, variant: &Variant) -> String {
+    let word = || format!("{union}{}", title(&plain(&variant.wire)));
+    variant.name.map_or_else(word, str::to_owned)
 }
 
 /// The variant is only its word.
@@ -297,7 +304,7 @@ impl Printer {
                 continue;
             }
             if variant.is_struct() {
-                self.line(&format!("    {variant_name}({name}{variant_name}),"));
+                self.line(&format!("    {variant_name}({}),", own_name(name, variant)));
                 continue;
             }
             if let Some(body) = self.short(module, &variant.fields) {
@@ -313,7 +320,7 @@ impl Printer {
         self.line("}");
         for variant in variants.iter().filter(|variant| variant.is_struct()) {
             self.variant_struct(item, variant, &["serde::Serialize"]);
-            let own = format!("{name}{}", title(&plain(&variant.wire)));
+            let own = own_name(name, variant);
             self.line(&format!("\nimpl From<{own}> for {name} {{"));
             self.line(&format!("    fn from(fields: {own}) -> Self {{"));
             let variant_name = title(&plain(&variant.wire));
@@ -342,9 +349,9 @@ impl Printer {
             self.line(&if is_bare(variant) {
                 format!("    {variant_name},")
             } else if is_boxed {
-                format!("    {variant_name}(Box<{name}{variant_name}>),")
+                format!("    {variant_name}(Box<{}>),", own_name(name, variant))
             } else {
-                format!("    {variant_name}({name}{variant_name}),")
+                format!("    {variant_name}({}),", own_name(name, variant))
             });
         }
         self.line("}");
@@ -414,7 +421,7 @@ impl Printer {
     fn variant_struct(&mut self, item: &Item, variant: &Variant, serde: &[&str]) {
         let Item { name, module, .. } = item;
         let variant_name = title(&plain(&variant.wire));
-        let own = format!("{name}{variant_name}");
+        let own = own_name(name, variant);
         self.line(&format!("\n/// The fields of `{name}::{variant_name}`."));
         let is_quiet = variant.fields.iter().any(is_secret);
         self.derive_as(item, item.derives, serde, is_quiet);
@@ -498,7 +505,7 @@ impl Printer {
             }
             let variant_name = title(&plain(&variant.wire));
             let (open, close) = if variant.is_struct() {
-                (format!("{variant_name}({name}{variant_name}"), ")")
+                (format!("{variant_name}({}", own_name(name, variant)), ")")
             } else {
                 (variant_name, "")
             };
@@ -652,7 +659,7 @@ impl Printer {
         self.limits(indent, &field.bounds);
         self.rename(field, indent);
         match (field.is_required, field.is_nullable) {
-            (true, true) if self.is_request => {
+            (true, true) if self.is_request || self.is_strict => {
                 self.line(&format!(
                     "{indent}#[serde(deserialize_with = \"crate::open::required\")]"
                 ));
@@ -705,8 +712,16 @@ impl Printer {
         };
         match kind {
             Kind::Text => "String".to_owned(),
-            Kind::Id(name) => format!("crate::ids::{name}"),
+            Kind::Id(name) => {
+                let mut homes = list::ID_MODULES.iter();
+                match homes.find(|(id, _)| id == name) {
+                    Some((_, home)) if *home == module => (*name).to_owned(),
+                    Some((_, home)) => format!("crate::{home}::{name}"),
+                    None => format!("crate::ids::{name}"),
+                }
+            }
             Kind::Bool => "bool".to_owned(),
+            Kind::True => "crate::open::True".to_owned(),
             Kind::Signed => "i64".to_owned(),
             Kind::Unsigned => "u64".to_owned(),
             Kind::Unsigned32 => "u32".to_owned(),

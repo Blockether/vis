@@ -45,7 +45,7 @@ use vis_contract::{
     extensions::{Callable, CallableParameter, ExtensionLayer, PromptAudience},
     foreign,
     nullable::Nullable,
-    open::{Object, fields_of},
+    open::{Object, True, fields_of},
     package::Descriptor,
     runtime::{ParameterKind, ToolBinding, ToolParameter},
     services::Arguments,
@@ -1551,7 +1551,7 @@ fn prepare(
             .map(text)
             .transpose()?
             .map(str::to_owned),
-        access_requests: discovered.then_some(true),
+        access_requests: discovered.then_some(True),
     };
     let stream_offered = bus.is_some() && !host.session.is_empty();
     let mut hello_limits = worker_settings;

@@ -1,9 +1,11 @@
 //! The frames between the gateway and an extension worker:
 //! `contract/schema/runtime-protocol.json`.
 //!
-//! `vis-gen` writes the types of the values. The frames around them are written by hand.
+//! `vis-gen` writes the operations and the answers. The frames around them are written by hand: they
+//! move a value on without a second copy of it. A [`Fault`] is by hand too: the session protocol
+//! sends the same object, and a null in its `data` says the same as no data.
 
-use crate::{open::Object, package::Role};
+use crate::package::Role;
 
 use serde_json::Value;
 use std::num::NonZeroU64;
@@ -40,12 +42,13 @@ pub const MAX_ID: u64 = 9_007_199_254_740_991;
 #[serde(transparent)]
 pub struct Namespace(pub String);
 
-/// The two peers have separate ID sequences. An ID is not a block call ID.
-pub type FrameId = NonZeroU64;
-
+/// A call of an extension worker. The host names each one.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(transparent)]
 pub struct CallId(pub String);
+
+/// The two peers have separate ID sequences. An ID is not a block call ID.
+pub type FrameId = NonZeroU64;
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Request {
@@ -54,33 +57,11 @@ pub struct Request {
     pub op: Operation,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Operation {
-    Hello(Hello),
-    Cancel {
-        call: CallId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        package: Option<String>,
-    },
-    Stop {},
-    HostCall {
-        call: CallId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        package: Option<String>,
-        service: HostService,
-        payload: Value,
-    },
-    Discover(Discover),
-    Bind(Bind),
-    Call(Call),
-}
-
 impl Operation {
     pub fn from_host(&self, role: Role) -> bool {
         match self {
-            Self::HostCall { .. } => false,
-            Self::Hello(_) | Self::Cancel { .. } | Self::Stop {} => true,
+            Self::HostCall(_) => false,
+            Self::Hello(_) | Self::Cancel(_) | Self::Stop => true,
             Self::Discover(_) | Self::Bind(_) | Self::Call(_) => role == Role::Extension,
         }
     }
@@ -100,13 +81,6 @@ pub enum Reply {
     Error { id: FrameId, error: Fault },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CallKind {
-    Tool,
-    Callback,
-}
-
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum Problem {
@@ -114,33 +88,16 @@ pub enum Problem {
     Fault(Fault),
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Hello {
-    pub protocol_version: u8,
-    pub role: Role,
-    pub limits: HelloLimits,
-}
-
 impl HelloLimits {
     /// The hello of the host to a worker with these limits.
     #[must_use]
     pub fn hello(&self) -> Hello {
         Hello {
-            protocol_version: PROTOCOL_VERSION,
-            role: Role::Extension,
+            protocol_version: PROTOCOL_VERSION.into(),
+            role: HelloRole::Extension,
             limits: self.clone(),
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Discover {
-    pub package_dir: String,
-    pub entry: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_dir: Option<String>,
 }
 
 pub fn discovery_entry(entry: &str) -> bool {
@@ -148,43 +105,6 @@ pub fn discovery_entry(entry: &str) -> bool {
         && entry.chars().count() <= 255
         && !entry.contains(['/', '\\', ':', '#'])
         && !entry.bytes().any(|b| b.is_ascii_control())
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BindOrigin {
-    Discovered,
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Bind {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub package: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub environment: Option<std::collections::BTreeMap<String, String>>,
-    pub package_dir: String,
-    pub declaration: Object,
-    pub implementation: String,
-    pub prepared: Object,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub origin: Option<BindOrigin>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_dir: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub access_requests: Option<bool>,
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Call {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub package: Option<String>,
-    pub call: CallId,
-    pub target: String,
-    pub kind: CallKind,
-    pub arguments: Object,
-    pub context: CallContext,
 }
 
 impl CallContext {
@@ -224,61 +144,9 @@ impl Fault {
     }
 }
 
-/// The answer to `hello`.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Capabilities {
-    pub protocol_version: u8,
-    pub capabilities: Vec<String>,
-}
-
 impl Capabilities {
     #[must_use]
     pub fn supports(&self, capability: &str) -> bool {
         self.capabilities.iter().any(|name| name == capability)
-    }
-}
-
-/// The answer to `bind`: the targets that the worker can run.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Bound {
-    pub bound: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grants: Option<Vec<Object>>,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::{Value, json};
-
-    #[test]
-    fn fields_are_the_contract_keys() {
-        let schema: Value = serde_json::from_str(include_str!(
-            "../../../../contract/schema/runtime-protocol.json"
-        ))
-        .unwrap();
-        let hello = json!(Capabilities {
-            protocol_version: PROTOCOL_VERSION,
-            capabilities: vec![CALL_OWNED_INPUT.into()],
-        });
-        let bound = json!(Bound {
-            bound: vec!["read".into()],
-            grants: Some(Vec::new()),
-        });
-        for (name, sent) in [("hello_result", hello), ("bind_result", bound)] {
-            let fields = &schema["$defs"][name]["properties"];
-            let keys = |value: &Value| {
-                let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
-                keys.sort_unstable();
-                keys
-            };
-            assert_eq!(keys(&sent), keys(fields), "{name}");
-        }
-        assert_eq!(
-            schema["$defs"]["hello_result"]["properties"]["protocol_version"]["const"],
-            json!(PROTOCOL_VERSION)
-        );
     }
 }

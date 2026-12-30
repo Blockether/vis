@@ -5,7 +5,7 @@ use vis_codec::future::BoxFuture;
 use vis_contract::{
     package::{Descriptor, Role},
     runtime::{Eval, Evaluation},
-    worker::{Bind, Bound, Call, CallId, Capabilities, Fault, Hello, Operation},
+    worker::{Bind, Bound, Call, CallId, Cancel, Capabilities, Fault, Hello, Operation},
 };
 
 pub type RuntimeFuture<'a, T> = BoxFuture<'a, Result<T, Fault>>;
@@ -82,13 +82,10 @@ pub trait RuntimeWorker: Send + Sync {
         })
     }
     fn cancel(&self, call: CallId) -> RuntimeFuture<'_, Value> {
-        self.request(Operation::Cancel {
-            call,
-            package: None,
-        })
+        self.request(Operation::Cancel(Cancel::new(call)))
     }
     fn stop(&self) -> RuntimeFuture<'_, Value> {
-        self.request(Operation::Stop {})
+        self.request(Operation::Stop)
     }
 }
 

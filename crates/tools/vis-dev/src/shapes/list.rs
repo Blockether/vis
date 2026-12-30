@@ -53,6 +53,14 @@ const fn worker(pointer: &'static str, name: &'static str) -> Shape {
     }
 }
 
+/// A command of a package tool, or its answer.
+const fn package_tool(pointer: &'static str, name: &'static str) -> Shape {
+    Shape {
+        module: "package_tool",
+        ..shape("runtime-protocol", pointer, name)
+    }
+}
+
 /// The files whose readers refuse an unknown key: both ends of a frame come from one contract.
 pub(super) const STRICT: &[&str] = &["runtime-protocol"];
 
@@ -119,6 +127,28 @@ pub(super) const STRICT_SHAPES: &[(&str, &str)] = &[
     ("extension-release", "/$defs/protocol_range"),
     ("symbol", "/$defs/callable"),
     ("symbol", "/$defs/parameter"),
+];
+
+/// The ids that a module of its own frames has, not `ids`.
+pub(super) const ID_MODULES: &[(&str, &str)] = &[("CallId", "worker")];
+
+/// The keys that each form of a union has and that its envelope reads: the types of the forms leave
+/// them out.
+pub(super) const ENVELOPES: &[(&str, &str, &[&str])] =
+    &[("runtime-protocol", "/$defs/request", &["id"])];
+
+/// The forms of a union with a name of their own: code hands their fields on without the union.
+pub(super) const FORMS: &[(&str, &str, &str)] = &[
+    ("runtime-protocol", "/$defs/bind_request", "Bind"),
+    ("runtime-protocol", "/$defs/call_request", "Call"),
+    ("runtime-protocol", "/$defs/cancel_request", "Cancel"),
+    ("runtime-protocol", "/$defs/discover_request", "Discover"),
+    ("runtime-protocol", "/$defs/hello_request", "Hello"),
+    (
+        "runtime-protocol",
+        "/$defs/host_call_request",
+        "HostCallRequest",
+    ),
 ];
 
 pub(super) const SHAPES: &[Shape] = &[
@@ -1823,7 +1853,22 @@ pub(super) const SHAPES: &[Shape] = &[
     shape("automations", "/$defs/delivery_input", "DeliveryInput"),
     shape("automations", "/$defs/secret_request", "SecretRequest"),
     gateway("decisions", "/$defs/decision_load", "DecisionLoad"),
+    package_tool("/$defs/files_reply", "FilesResult"),
+    package_tool("/$defs/files_request", "Files"),
+    package_tool("/$defs/inspect_request", "Inspect"),
+    package_tool("/$defs/prepare_reply", "PrepareResult"),
+    package_tool("/$defs/prepare_request", "Prepare"),
+    Shape {
+        derives: &["Default"],
+        ..package_tool("/$defs/prepared_artifact", "PreparedArtifact")
+    },
+    worker("/$defs/request", "Operation"),
+    worker("/$defs/bind_request/properties/origin", "BindOrigin"),
+    worker("/$defs/bind_result", "Bound"),
+    worker("/$defs/call_request/properties/kind", "CallKind"),
     worker("/$defs/hello_limits", "HelloLimits"),
+    worker("/$defs/hello_request/properties/role", "HelloRole"),
+    worker("/$defs/hello_result", "Capabilities"),
     worker("/$defs/gateway_headers", "GatewayHeaders"),
     worker("/$defs/gateway_stream_open_payload", "StreamOpening"),
     worker("/$defs/gateway_stream_open_result", "StreamOpened"),
@@ -1944,6 +1989,9 @@ pub(super) const PLAIN: &[(&str, &str, Kind)] = &[
         "/$defs/speech_options/properties/seed",
         Kind::Any,
     ),
+    // The host names each call itself, with a text.
+    ("runtime-protocol", "/$defs/call_id", Kind::Id("CallId")),
+    ("runtime-protocol", "/$defs/json_object", Kind::Object),
     // The type of a parameter in its language goes to the runtime as it came.
     ("symbol", "/$defs/type", Kind::Object),
     // The config code reads a server and names each wrong key.

@@ -278,7 +278,7 @@ impl Connection {
             {
                 self.limits = Some(Rc::new(limits));
                 encode_result(Capabilities {
-                    protocol_version: PROTOCOL_VERSION,
+                    protocol_version: PROTOCOL_VERSION.into(),
                     capabilities: vec![CALL_OWNED_INPUT.into(), CALL_OWNED_BUS.into()],
                 })
             }

@@ -582,6 +582,22 @@ fn a_reference_can_say_what_it_needs() {
 }
 
 #[test]
+fn a_reference_takes_a_bound_of_a_field_but_no_type() {
+    let with = |field: Value| {
+        edited("task", |task| {
+            task["$defs"]["own"] = json!({"type": "object", "additionalProperties": false,
+                "properties": {"path": {"type": "string"}}});
+            task["properties"]["own"] =
+                json!({"$ref": "#/$defs/own", "properties": {"path": field}});
+        })
+    };
+    let files = with(json!({"maxLength": 4096})).unwrap();
+    assert!(structure(&files, "Task").contains("pub own: Option<Own>,"));
+    let error = with(json!({"type": "string"})).unwrap_err();
+    assert!(error.contains("fields beside a reference"), "{error}");
+}
+
+#[test]
 fn a_list_of_whole_numbers_is_a_number_with_a_bound() {
     let source = probe(json!({"enum": [1, 2]})).unwrap();
     assert!(source.contains("Bounds: only 1 or 2.\n"), "{source}");
@@ -602,6 +618,41 @@ fn a_shape_that_must_refuse_an_unknown_key_does() {
         let attributes = &tail[..tail.find("pub struct").unwrap()];
         assert!(attributes.contains("deny_unknown_fields"), "{place}");
     }
+}
+
+#[test]
+fn a_union_leaves_the_keys_of_its_envelope_to_it() {
+    let documents = contract();
+    let files = render(&documents, list::SHAPES).unwrap();
+    for (file, pointer, keys) in list::ENVELOPES {
+        let union = documents.value(&model::At::new(file, pointer)).unwrap();
+        for form in union["oneOf"].as_array().unwrap() {
+            let at = model::At::new(file, form["$ref"].as_str().unwrap().trim_start_matches('#'));
+            let form = documents.value(&at).unwrap();
+            for key in *keys {
+                assert!(
+                    form["required"].to_string().contains(key),
+                    "{pointer} {key}"
+                );
+            }
+        }
+    }
+    for (_, pointer, name) in list::FORMS {
+        let own = structure(&files, name);
+        assert!(!own.contains("pub id:"), "{pointer}: {own}");
+    }
+}
+
+#[test]
+fn a_strict_reader_takes_only_the_one_flag() {
+    let file = |name: &str| {
+        let files = edited("runtime-protocol", |_| {}).unwrap();
+        files.into_iter().find(|(file, _)| file == name).unwrap().1
+    };
+    assert!(file("worker_gen.rs").contains("pub access_requests: Option<crate::open::True>,"));
+    assert!(file("package_tool_gen.rs").contains("pub ok: crate::open::True,"));
+    let source = probe(json!({"const": true, "type": "boolean"})).unwrap();
+    assert!(source.contains("pub value: Option<bool>,"), "{source}");
 }
 
 #[test]

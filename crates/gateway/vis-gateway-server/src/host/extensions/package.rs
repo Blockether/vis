@@ -1042,7 +1042,8 @@ impl CopyBudget {
 
     fn entry(&mut self) -> io::Result<()> {
         self.artifact.entries += 1;
-        if self.artifact.entries as usize > self.limits.0 {
+        let entries = usize::try_from(self.artifact.entries);
+        if !entries.is_ok_and(|entries| entries <= self.limits.0) {
             return Err(bad("The package exceeds its entry limit."));
         }
         Ok(())

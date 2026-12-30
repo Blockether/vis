@@ -42,10 +42,10 @@ use vis_contract::worker::Namespace;
 use vis_contract::{
     package::{Descriptor, PackageOperation, Role, non_blank},
     worker::{
-        BindOrigin, Bound, CALL_OWNED_BUS, Call, CallId, CallKind, Capabilities, DISCOVER,
-        DISCOVER_BYTES, FRAME_BYTES, Fault, FrameId, GATEWAY_STREAM, HostCall, HostService, MAX_ID,
-        MAX_PENDING_HOST_CALLS, Operation, PROTOCOL_VERSION, Refusal, RefusalCode, Reply, Request,
-        VIEW_EVENTS, WorkerFrame, discovery_entry,
+        BindOrigin, Bound, CALL_OWNED_BUS, Call, CallId, CallKind, Cancel, Capabilities, DISCOVER,
+        DISCOVER_BYTES, FRAME_BYTES, Fault, FrameId, GATEWAY_STREAM, HelloRole, HostCall,
+        HostService, MAX_ID, MAX_PENDING_HOST_CALLS, Operation, PROTOCOL_VERSION, Refusal,
+        RefusalCode, Reply, Request, VIEW_EVENTS, WorkerFrame, discovery_entry,
     },
 };
 
@@ -392,10 +392,7 @@ impl RuntimeWorker for Worker {
             .name("vis-runtime-abort".into())
             .spawn(move || {
                 if let Some(call) = call {
-                    let _ = cleanup.request(Operation::Cancel {
-                        call,
-                        package: None,
-                    });
+                    let _ = cleanup.request(Operation::Cancel(Cancel::new(call)));
                 }
                 cleanup.close(stopped());
             });
@@ -493,8 +490,8 @@ impl State {
         match op {
             Operation::Hello(v) => {
                 self.capabilities.is_none()
-                    && v.role == role
-                    && v.protocol_version == PROTOCOL_VERSION
+                    && (v.role, role) == (HelloRole::Extension, Role::Extension)
+                    && v.protocol_version == u64::from(PROTOCOL_VERSION)
             }
             _ => self.capabilities.is_some(),
         }
@@ -584,10 +581,10 @@ impl Live {
         let cancel = if let Operation::Call(call) = &op {
             Some(Arc::new(Abandoned {
                 is_second: AtomicBool::new(false),
-                cancel: Operation::Cancel {
+                cancel: Operation::Cancel(Cancel {
                     call: call.call.clone(),
                     package: call.package.clone(),
-                },
+                }),
             }))
         } else {
             None
@@ -614,7 +611,7 @@ impl Live {
             }
             (body, id, wait, until)
         };
-        let stopping = matches!(body.op, Operation::Stop {});
+        let stopping = body.op == Operation::Stop;
         drop(body);
         if let Some(call) = cancel {
             call.meet(self);
@@ -653,7 +650,7 @@ impl Live {
     fn lane_stopping(&self, op: &Operation) -> bool {
         self.sharing.is_lane()
             && self.aborting.load(Ordering::Acquire)
-            && !matches!(op, Operation::Cancel { .. })
+            && !matches!(op, Operation::Cancel(_))
     }
 
     fn admit(
@@ -701,7 +698,6 @@ impl Live {
                 if state.pending.is_empty() && matches!(state.extension, Extension::Unbound) =>
             {
                 if bind.environment.is_some() && bind.package.is_none()
-                    || bind.access_requests == Some(false)
                     || (bind.source_dir.is_some() || bind.access_requests.is_some())
                         && bind.origin != Some(BindOrigin::Discovered)
                     || bind.origin == Some(BindOrigin::Discovered) && !state.supports(DISCOVER)
@@ -734,7 +730,7 @@ impl Live {
             Operation::Discover(_) | Operation::Bind(_) => {
                 return Err(protocol());
             }
-            Operation::Cancel { call, .. } => {
+            Operation::Cancel(Cancel { call, .. }) => {
                 let call_owned_signals = state.call_owned_signals();
                 let active = state
                     .active
@@ -745,11 +741,11 @@ impl Live {
                 budget = CANCEL;
                 Effect::None
             }
-            Operation::Stop {} => {
+            Operation::Stop => {
                 state.stopping = true;
                 Effect::None
             }
-            Operation::HostCall { .. } => return Err(protocol()),
+            Operation::HostCall(_) => return Err(protocol()),
         };
         let (send, wait) = mpsc::channel();
         self.seq.store(seq, Ordering::Relaxed);
@@ -1093,7 +1089,9 @@ impl State {
             Effect::Hello => {
                 let value = answer.as_ref().map_err(|_| protocol())?;
                 let cap = Capabilities::deserialize(value).map_err(|_| protocol())?;
-                if cap.protocol_version != PROTOCOL_VERSION || cap.capabilities.len() > 256 {
+                if cap.protocol_version != u64::from(PROTOCOL_VERSION)
+                    || cap.capabilities.len() > 256
+                {
                     return Err(protocol());
                 }
                 self.capabilities = Some(cap);
@@ -1355,8 +1353,8 @@ mod tests {
         let hello = request(
             live,
             Operation::Hello(Hello {
-                role: Role::Extension,
-                protocol_version: PROTOCOL_VERSION,
+                role: HelloRole::Extension,
+                protocol_version: PROTOCOL_VERSION.into(),
                 limits: Default::default(),
             }),
         );
@@ -1493,8 +1491,8 @@ mod tests {
         let (_, _, answer, deadline) = live
             .admit(
                 Operation::Hello(Hello {
-                    role: Role::Extension,
-                    protocol_version: PROTOCOL_VERSION,
+                    role: HelloRole::Extension,
+                    protocol_version: PROTOCOL_VERSION.into(),
                     limits: Default::default(),
                 }),
                 CallMode::Root,
@@ -1510,17 +1508,12 @@ mod tests {
         let before = Instant::now();
         let (_, _, _, deadline) = live
             .admit(
-                Operation::Bind(Bind {
-                    package: None,
-                    environment: None,
-                    package_dir: "/reviewed".into(),
-                    declaration: Default::default(),
-                    implementation: "entry#example".into(),
-                    prepared: Default::default(),
-                    origin: None,
-                    source_dir: None,
-                    access_requests: None,
-                }),
+                Operation::Bind(Bind::new(
+                    "/reviewed".into(),
+                    Default::default(),
+                    "entry#example".into(),
+                    Default::default(),
+                )),
                 CallMode::Root,
             )
             .unwrap();
@@ -1532,17 +1525,12 @@ mod tests {
         use vis_contract::worker::{Bind, Call, CallKind};
         let (live, mut guest, callbacks) = pipe_pair_for(Role::Extension);
         handshake(&live, &mut guest);
-        let bind = Operation::Bind(Bind {
-            package: None,
-            environment: None,
-            package_dir: "/reviewed".into(),
-            declaration: Default::default(),
-            implementation: "entry#example".into(),
-            prepared: Default::default(),
-            origin: None,
-            source_dir: None,
-            access_requests: None,
-        });
+        let bind = Operation::Bind(Bind::new(
+            "/reviewed".into(),
+            Default::default(),
+            "entry#example".into(),
+            Default::default(),
+        ));
         let call = Operation::Call(Call {
             package: None,
             call: CallId("fixture-call".into()),
@@ -1559,13 +1547,13 @@ mod tests {
         assert_eq!(wire_read(&mut guest)["op"], "bind");
         wire_send(&mut guest, json!({"id":2, "value":{"bound":["echo"]}}));
         assert!(binding.join().unwrap().is_ok());
-        let wrong_role = Operation::Hello(Hello {
-            role: Role::Session,
-            protocol_version: PROTOCOL_VERSION,
+        let second_hello = Operation::Hello(Hello {
+            role: HelloRole::Extension,
+            protocol_version: PROTOCOL_VERSION.into(),
             limits: Default::default(),
         });
         assert_eq!(
-            live.request(wrong_role).unwrap_err().code,
+            live.request(second_hello).unwrap_err().code,
             "runtime-protocol"
         );
         assert_eq!(live.request(bind).unwrap_err().code, "runtime-protocol");
@@ -1709,8 +1697,8 @@ mod tests {
             let hello = request(
                 &live,
                 Operation::Hello(Hello {
-                    role: Role::Extension,
-                    protocol_version: PROTOCOL_VERSION,
+                    role: HelloRole::Extension,
+                    protocol_version: PROTOCOL_VERSION.into(),
                     limits: Default::default(),
                 }),
             );
@@ -1723,17 +1711,12 @@ mod tests {
             hello.join().unwrap().unwrap();
             let bound = request(
                 &live,
-                Operation::Bind(Bind {
-                    package: None,
-                    environment: None,
-                    package_dir: "/reviewed".into(),
-                    declaration: Default::default(),
-                    implementation: "entry#example".into(),
-                    prepared: Default::default(),
-                    origin: None,
-                    source_dir: None,
-                    access_requests: None,
-                }),
+                Operation::Bind(Bind::new(
+                    "/reviewed".into(),
+                    Default::default(),
+                    "entry#example".into(),
+                    Default::default(),
+                )),
             );
             assert_eq!(wire_read(&mut guest)["op"], "bind");
             wire_send(&mut guest, json!({"id":2,"value":{"bound":["test"]}}));
@@ -1767,10 +1750,7 @@ mod tests {
             assert_eq!(wire_read(&mut guest)["op"], "call");
             let abort = request(
                 &live,
-                Operation::Cancel {
-                    package: None,
-                    call: CallId("cancelled".into()),
-                },
+                Operation::Cancel(Cancel::new(CallId("cancelled".into()))),
             );
             assert_eq!(wire_read(&mut guest)["op"], "cancel");
             if owns_calls {

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 
 use super::{
-    Shape,
+    Shape, list,
     model::{
         self, At, BOUNDS, Documents, LIMITS, NOTES, RULES, Result, SHAPE, check_keys, is_about,
         is_any_json, note, required, target, title,
@@ -68,6 +68,8 @@ pub(super) struct Word {
 
 pub(super) struct Variant {
     pub wire: String,
+    /// The name of its struct, when it does not follow from the union.
+    pub name: Option<&'static str>,
     pub doc: Option<String>,
     pub fields: Vec<Field>,
     /// The schema allows other keys. The variant drops them.
@@ -92,7 +94,7 @@ impl Variant {
     /// A variant that can leave fields out has its own struct, so that code can make one from
     /// the required fields.
     pub(super) fn is_struct(&self) -> bool {
-        self.fields.iter().any(|field| !field.is_required)
+        self.name.is_some() || self.fields.iter().any(|field| !field.is_required)
     }
 }
 
@@ -156,6 +158,8 @@ pub(super) enum Kind {
     Text,
     Id(&'static str),
     Bool,
+    /// The one flag that a strict reader takes.
+    True,
     Signed,
     Unsigned,
     /// A whole number of 32 bits, by its bounds.
@@ -326,9 +330,11 @@ impl<'a> Types<'a> {
             if is_any_json(&target, inner) {
                 return self.typed(at, schema, seen);
             }
-            return at.refuse("fields beside a reference are not supported");
+            if !has_only_bounds(&schema["properties"]) {
+                return at.refuse("fields beside a reference are not supported");
+            }
         }
-        only(at, schema, &["$ref", "required"])?;
+        only(at, schema, &["$ref", "required", "properties"])?;
         if seen.contains(&target) {
             return at.child("$ref").refuse("this reference leads to itself");
         }
@@ -374,6 +380,9 @@ impl<'a> Types<'a> {
         }
         if let Some(word) = schema.get("const").and_then(Value::as_bool) {
             only(at, schema, &["const", "type"])?;
+            if word && list::STRICT.contains(&at.file.as_str()) {
+                return Ok(Read::of(Kind::True));
+            }
             let mut read = Read::of(Kind::Bool);
             read.bounds.push(format!("only `{word}`"));
             return Ok(read);
@@ -692,9 +701,17 @@ impl<'a> Types<'a> {
 
     fn tagged(&mut self, union: &At, tag: String, rows: &[At]) -> Result<Form> {
         let mut variants = Vec::new();
+        let mut envelopes = list::ENVELOPES.iter();
+        let envelope =
+            envelopes.find(|(file, place, _)| union.file == *file && union.pointer == *place);
+        let envelope = envelope.map_or(&[][..], |(_, _, keys)| *keys);
         for row in rows {
             let at = self.documents.resolved(row)?;
-            let fields = self.fields(&at, &[], Some(&tag))?;
+            let mut fields = self.fields(&at, &[], Some(&tag))?;
+            fields.retain(|field| !envelope.contains(&field.name.as_str()));
+            let mut forms = list::FORMS.iter();
+            let form = forms.find(|(file, place, _)| at.file == *file && at.pointer == *place);
+            let name = form.map(|(_, _, name)| *name);
             let schema = self.documents.object(&at)?;
             let (doc, is_open) = (note(schema), is_open(&at, schema)?);
             let field = at.child("properties").child(&tag);
@@ -703,6 +720,7 @@ impl<'a> Types<'a> {
             for word in words(self.documents, &field)?.unwrap_or_default() {
                 variants.push(Variant {
                     wire: word.wire,
+                    name,
                     doc: doc.clone(),
                     fields: fields.clone(),
                     is_open,
@@ -775,7 +793,7 @@ impl<'a> Types<'a> {
     fn json(&self, kind: &Kind) -> Option<Json> {
         Some(match kind {
             Kind::Text | Kind::Id(_) => Json::Text,
-            Kind::Bool => Json::Flag,
+            Kind::Bool | Kind::True => Json::Flag,
             Kind::Signed | Kind::Unsigned | Kind::Unsigned32 | Kind::Float | Kind::Number => {
                 Json::Number
             }
@@ -950,6 +968,16 @@ fn fields_of_all(union: &At, variants: &[Variant]) -> Result<Vec<Joined>> {
         ));
     }
     Ok(rows)
+}
+
+/// Whether each of these fields says nothing about its type.
+fn has_only_bounds(fields: &Value) -> bool {
+    let is_bound = |field: &Value| {
+        let field = field.as_object();
+        field.is_some_and(|field| field.keys().all(|key| is_about(key)))
+    };
+    let fields = fields.as_object();
+    fields.is_some_and(|fields| fields.values().all(is_bound))
 }
 
 /// The fields that the rules between fields name.

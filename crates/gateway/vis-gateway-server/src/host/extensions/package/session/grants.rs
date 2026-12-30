@@ -2,7 +2,6 @@
 
 use super::super::{bad, expand, manifest::Declaration};
 use crate::server::Canonical;
-use serde::Deserialize as _;
 use std::{
     io,
     path::{Component, Path},
@@ -78,7 +77,7 @@ fn invalid() -> io::Error {
 /// Returns the undeclared host grants.
 pub(super) fn check_bound(
     declaration: &Declaration,
-    requests: &[vis_contract::open::Object],
+    requests: &[Grant],
     host_paths: bool,
 ) -> io::Result<Vec<Grant>> {
     if requests.is_empty() {
@@ -86,9 +85,8 @@ pub(super) fn check_bound(
     }
     let declared = rows(declaration)?;
     let mut host = Vec::new();
-    for request in requests {
-        let grant = Grant::deserialize(request).map_err(|_| undeclared())?;
-        check(&grant).map_err(|_| undeclared())?;
+    for grant in requests {
+        check(grant).map_err(|_| undeclared())?;
         let is_repeated = declared.iter().any(|row| {
             (&row.path, row.mode) == (&grant.path, grant.mode)
                 && (!is_root(&grant.path) || row.reason == grant.reason)
@@ -100,7 +98,7 @@ pub(super) fn check_bound(
         if !host_paths || root_tail(path).is_some() || state_tail(path).is_some() {
             return Err(undeclared());
         }
-        host.push(grant);
+        host.push(grant.clone());
     }
     Ok(host)
 }
@@ -309,6 +307,7 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use crate::server::NativeRandom;
+    use serde::Deserialize as _;
     use serde_json::{Value, json};
     #[cfg(unix)]
     use vis_gateway_core::ports::Random;
@@ -318,7 +317,6 @@ mod tests {
         declared(json)
     }
 
-    #[cfg(unix)]
     fn grant(path: impl Into<String>, mode: GrantMode) -> Grant {
         Grant {
             path: path.into(),
@@ -358,17 +356,12 @@ mod tests {
         let decl = read(
             json!({"permissions":{"files":[{"path":"${root}/note.txt","mode":"read","reason":"Read the note."}]}}),
         );
-        let mut request =
-            json!({"path":"${root}/note.txt","mode":"read","reason":"Read a note for the report."})
-                .as_object()
-                .unwrap()
-                .clone();
-        assert_schema("extension", "grant", &Value::Object(request.clone()));
+        let mut request = grant("${root}/note.txt", GrantMode::Read);
+        assert_schema("extension", "grant", &json!(request));
         assert!(check_bound(&decl, std::slice::from_ref(&request), true).is_ok());
-        request.insert("mode".into(), json!("read_write"));
+        request.mode = GrantMode::ReadWrite;
         assert!(check_bound(&decl, std::slice::from_ref(&request), true).is_err());
-        request.insert("mode".into(), json!("read"));
-        request.insert("path".into(), json!("${root}/new.txt"));
+        let request = grant("${root}/new.txt", GrantMode::Read);
         assert!(check_bound(&decl, &[request], true).is_err());
     }
 
@@ -377,23 +370,13 @@ mod tests {
         let decl = read(
             json!({"permissions":{"files":[{"path":"${root}","mode":"read_write","reason":"Fix files."}]}}),
         );
-        let tool = json!({"path":"/opt/homebrew/bin/uv","mode":"read","reason":"Run uv."})
-            .as_object()
-            .unwrap()
-            .clone();
-        let cache = json!({"path":"~/.cache/uv","mode":"read_write","reason":"Share the cache."})
-            .as_object()
-            .unwrap()
-            .clone();
-        let host = check_bound(&decl, &[tool.clone(), cache.clone()], true).unwrap();
-        assert_eq!(json!(host), json!([tool, cache]));
+        let tool = grant("/opt/homebrew/bin/uv", GrantMode::Read);
+        let cache = grant("~/.cache/uv", GrantMode::ReadWrite);
+        let requests = [tool.clone(), cache];
+        assert_eq!(check_bound(&decl, &requests, true).unwrap(), requests);
         // A worker that nobody approved cannot add a path.
         assert!(check_bound(&decl, std::slice::from_ref(&tool), false).is_err());
-        let relative = json!({"path":"bin/uv","mode":"read","reason":"Run uv."})
-            .as_object()
-            .unwrap()
-            .clone();
-        assert!(check_bound(&decl, &[relative], true).is_err());
+        assert!(check_bound(&decl, &[grant("bin/uv", GrantMode::Read)], true).is_err());
     }
 
     #[cfg(unix)]

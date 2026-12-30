@@ -396,18 +396,13 @@ mod tests {
     async fn dispatch(streams: &Streams, request: &Value) -> Value {
         let Request {
             id,
-            op:
-                Operation::HostCall {
-                    call,
-                    service,
-                    payload,
-                    ..
-                },
+            op: Operation::HostCall(asked),
         } = serde_json::from_value(request.clone()).unwrap()
         else {
             panic!("expected a host call");
         };
-        let door = match service {
+        let payload = asked.payload.unwrap();
+        let door = match asked.service {
             HostService::GatewayStreamOpen => Door::Open,
             HostService::GatewayStreamRead => Door::Read,
             HostService::GatewayStreamClose => Door::Close,
@@ -415,7 +410,7 @@ mod tests {
         };
         let expected_cursor = payload["cursor"].as_i64().unwrap_or_default();
         let result = streams
-            .command(call, door, payload, &|| true, |cursor| async move {
+            .command(asked.call, door, payload, &|| true, |cursor| async move {
                 assert_eq!(cursor, expected_cursor);
                 (200, "text/event-stream", Source::Script(VecDeque::new()))
             })
@@ -473,7 +468,7 @@ mod tests {
                 if expected["op"] == "cancel" {
                     let Request {
                         id,
-                        op: Operation::Cancel { call, .. },
+                        op: Operation::Cancel(cancel),
                     } = serde_json::from_value(expected.clone()).unwrap()
                     else {
                         panic!("expected cancel")
@@ -484,7 +479,7 @@ mod tests {
                         Poll::Ready(())
                     })
                     .await;
-                    streams.close_call(Some(&call));
+                    streams.close_call(Some(&cancel.call));
                     assert!(streams.0.lock().rows.is_empty());
                     // The pump suppresses the reverse reply when it cancels this call.
                     assert_eq!(

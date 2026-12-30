@@ -10,9 +10,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_contract::{
-    package::Role,
-    worker::{Capabilities, Hello, Operation, PROTOCOL_VERSION, Reply, Request},
+use vis_contract::worker::{
+    Capabilities, Hello, HelloRole, Operation, PROTOCOL_VERSION, Reply, Request,
 };
 use vis_tools::worker::codec::{Decoder, Framing, encode};
 
@@ -77,8 +76,8 @@ fn runtime_probe() {
     let Operation::Hello(hello) = op else {
         panic!("Expected a hello operation");
     };
-    assert_eq!(hello.protocol_version, PROTOCOL_VERSION);
-    assert_eq!(hello.role, Role::Extension);
+    assert_eq!(hello.protocol_version, u64::from(PROTOCOL_VERSION));
+    assert_eq!(hello.role, HelloRole::Extension);
     let value = serde_json::to_value(Capabilities {
         protocol_version: hello.protocol_version,
         capabilities: Vec::new(),
@@ -122,8 +121,8 @@ fn loopback_exchanges_bounded_runtime_hello_and_capabilities() {
         &Request {
             id,
             op: Operation::Hello(Hello {
-                protocol_version: PROTOCOL_VERSION,
-                role: Role::Extension,
+                protocol_version: PROTOCOL_VERSION.into(),
+                role: HelloRole::Extension,
                 limits: Default::default(),
             }),
         },
@@ -137,6 +136,6 @@ fn loopback_exchanges_bounded_runtime_hello_and_capabilities() {
     };
     assert_eq!(id, returned);
     let caps: Capabilities = serde_json::from_value(value).unwrap();
-    assert_eq!(caps.protocol_version, PROTOCOL_VERSION);
+    assert_eq!(caps.protocol_version, u64::from(PROTOCOL_VERSION));
     assert!(await_worker(|| worker.0.try_wait().unwrap()).success());
 }

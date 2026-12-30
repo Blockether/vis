@@ -94,6 +94,7 @@ impl Printer {
             Kind::List { item, .. } => Some((format!("&[{}]", self.kind("view", item)), "&[]")),
             Kind::Signed
             | Kind::Unsigned32
+            | Kind::True
             | Kind::Float
             | Kind::Number
             | Kind::Id(_)

@@ -183,8 +183,8 @@ impl RuntimeWorker for SharedPackage {
                 bind.environment = Some(self.environment.clone());
             }
             Operation::Call(call) => call.package = Some(self.name.clone()),
-            Operation::Cancel { package, .. } => *package = Some(self.name.clone()),
-            Operation::Stop {} => {
+            Operation::Cancel(cancel) => cancel.package = Some(self.name.clone()),
+            Operation::Stop => {
                 self.abort();
                 return Box::pin(async { Ok(Value::Null) });
             }
@@ -254,7 +254,7 @@ impl Live {
                     return;
                 }
                 if process.last_package_stopped() {
-                    let _ = process.request(Operation::Stop {});
+                    let _ = process.request(Operation::Stop);
                     process.close(stopped());
                 }
             });
@@ -286,10 +286,10 @@ impl Live {
             .insert(id);
         writer.send(&Request {
             id,
-            op: Operation::Cancel {
+            op: Operation::Cancel(Cancel {
                 call,
                 package: Some(name),
-            },
+            }),
         })
     }
 

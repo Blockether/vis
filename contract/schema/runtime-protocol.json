@@ -153,7 +153,7 @@
       "properties": {
         "id": {"$ref": "#/$defs/frame_id"},
         "op": {"const": "hello"},
-        "protocol_version": {"const": 1},
+        "protocol_version": {"type": "integer", "const": 1},
         "role": {"const": "extension"},
         "limits": {"$ref": "#/$defs/hello_limits"}
       },
@@ -196,7 +196,7 @@
         "op": {"const": "host_call"},
         "package": {"$ref": "#/$defs/package_name"},
         "call": {"$ref": "#/$defs/call_id"},
-        "service": {"$ref": "#/$defs/name"},
+        "service": {"$ref": "extension-host.json#/$defs/host_service"},
         "payload": {"$ref": "#/$defs/json_value"}
       },
       "required": ["id", "op", "call", "service", "payload"]
@@ -476,7 +476,7 @@
       "type": "object",
       "additionalProperties": false,
       "maxProperties": 2,
-      "properties": {"protocol_version": {"const": 1}, "capabilities": {"$ref": "#/$defs/names"}},
+      "properties": {"protocol_version": {"type": "integer", "const": 1}, "capabilities": {"$ref": "#/$defs/names"}},
       "required": ["protocol_version", "capabilities"]
     },
     "bind_result": {

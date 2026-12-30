@@ -17,6 +17,25 @@ pub type Any = Value;
 /// An object whose keys the contract does not know.
 pub type Object = Map<String, Value>;
 
+/// A flag that is only sent when it is true.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(try_from = "bool", into = "bool")]
+pub struct True;
+
+impl From<True> for bool {
+    fn from(_: True) -> Self {
+        true
+    }
+}
+
+impl TryFrom<bool> for True {
+    type Error = &'static str;
+
+    fn try_from(flag: bool) -> Result<Self, Self::Error> {
+        flag.then_some(Self).ok_or("This flag can only be true.")
+    }
+}
+
 /// A number that keeps whether it came as a whole one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Number {

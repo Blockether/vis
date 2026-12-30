@@ -374,6 +374,7 @@ pub struct InputCallValidate {
     pub id: String,
     /// Bounds: `format` `uuid`.
     pub validation_id: String,
+    #[serde(deserialize_with = "crate::open::required")]
     pub verdict: Option<crate::open::Any>,
 }
 

@@ -1,10 +1,10 @@
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize as _, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use vis_contract::{
     open::Object,
     package::{Descriptor, Discovery},
     package_tool,
-    worker::{Bound, Capabilities, FRAME_BYTES, Frame},
+    worker::{Bound, Capabilities, FRAME_BYTES, Frame, Request},
 };
 use vis_testkit::{assert_schema, load_fixture, validate_root_schema, validate_schema};
 
@@ -97,4 +97,27 @@ fn package_and_worker_messages_match_the_contract_pin() {
         };
         assert!(result.is_err(), "{name}");
     }
+}
+
+#[test]
+fn a_frame_with_another_key_or_word_is_refused() {
+    let bind = json!({"id":1,"op":"bind","package_dir":"/p","declaration":{},
+        "implementation":"entry#example","prepared":{}});
+    let is_read = |frame: &Value| Request::deserialize(frame).is_ok();
+    assert!(is_read(&bind));
+    for (key, value) in [
+        ("access_requests", json!(false)),
+        ("origin", json!("declared")),
+        ("source_dir", Value::Null),
+        ("extra", json!(1)),
+        ("op", json!("unbind")),
+        ("id", json!(0)),
+    ] {
+        let mut other = bind.clone();
+        other[key] = value;
+        assert!(!is_read(&other), "{other}");
+    }
+    let stop = json!({"id":1,"op":"stop"});
+    assert!(is_read(&stop));
+    assert!(!is_read(&json!({"id":1,"op":"stop","extra":1})));
 }
