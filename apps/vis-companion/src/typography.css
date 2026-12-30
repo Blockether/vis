@@ -126,6 +126,8 @@
 /* The digest uses a shared collapsible trigger with its own default size. */
 @layer utilities {
   [data-digest-row] :is([data-step-digest], [data-count-pair], .type-tally, time) { @apply text-ui; line-height: var(--text-ui--line-height); }
+  /* Inline targets keep the same vertical bounds as a plain digest. */
+  [data-step-digest] code { padding-block: 0; }
 }
 
 /* Code reads at 13/20, one step above the body text. */
