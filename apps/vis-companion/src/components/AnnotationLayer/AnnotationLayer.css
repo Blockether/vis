@@ -1,18 +1,5 @@
-@layer base {
-  :root {
-    --annotation-line: 1.2;
-    --annotation-font: system-ui, -apple-system, "Segoe UI", sans-serif;
-    --annotation-weight: 600;
-    --selection-box-border: initial;
-  }
-}
-
-@utility rhythm-annotation { @apply leading-(--annotation-line); }
+@utility rhythm-annotation { @apply leading-[1.2]; }
 
 :root {
-  --annotation-family: var(--annotation-font);
-}
-
-@layer component-colors {
-  [data-slot="selection-box"] { border-color: var(--selection-box-border, revert-layer); }
+  --annotation-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 }

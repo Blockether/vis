@@ -1,10 +1,4 @@
-@layer base {
-  :root {
-    --canvas-title-text: 18px;
-  }
-}
-
-@utility type-canvas-title { @apply text-(length:--canvas-title-text); }
+@utility type-canvas-title { @apply text-[length:calc(var(--text-head)+1px)]; }
 @utility rhythm-canvas { @apply leading-(--leading-message); }
 
 /* The colours of a live canvas. An item or an arrow names one hue (`--cv`) with

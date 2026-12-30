@@ -159,11 +159,11 @@
   }
 }
 @utility edge-inner {
-  padding-left: max(var(--layout-inner-inset, var(--layout-edge)), env(safe-area-inset-left));
-  padding-right: max(var(--layout-inner-inset, var(--layout-edge)), env(safe-area-inset-right));
+  padding-left: max(var(--layout-edge), env(safe-area-inset-left));
+  padding-right: max(var(--layout-edge), env(safe-area-inset-right));
 
   @variant sm {
-    padding-inline: max(0px, calc(var(--layout-inner-inset, var(--layout-gutter)) - var(--layout-pixel)));
+    padding-inline: max(0px, calc(var(--layout-gutter) - var(--layout-pixel)));
   }
 }
 

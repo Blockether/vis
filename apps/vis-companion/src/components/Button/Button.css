@@ -1,48 +1,17 @@
 @layer base {
   :root {
-    --button-inset: initial;
-    --button-padding: initial;
-    --disabled-pager-opacity: var(--disabled-opacity, 0.55);
-    --button-radius: initial;
-    --file-tab-icon-chip: initial;
-    --button-icon-action: initial;
-    --button-icon-row: initial;
-    --button-icon-mark: initial;
-    --close-icon-action: initial;
-    --inline-button-foreground: initial;
-    --close-button-foreground: initial;
-    --sidebar-toggle-foreground: initial;
-    --load-more-foreground: initial;
-    --button-foreground: initial;
-    --button-background: initial;
-    --button-border: initial;
-    --icon-button-foreground: initial;
-    --layout-inline-inset: var(--button-inset, var(--layout-sm));
-    --layout-button-inset: var(--button-inset, var(--layout-control));
-    --layout-button-wide-inset: var(--button-inset, var(--layout-md));
-    --layout-button-padding: var(--button-padding, var(--layout-hairline));
+    --layout-inline-inset: var(--layout-sm);
+    --layout-button-inset: var(--layout-control);
+    --layout-button-wide-inset: var(--layout-md);
+    --layout-button-padding: var(--layout-hairline);
     --layout-inline-reach: max(0px, calc((var(--layout-touch-target) - var(--layout-inline-height)) / 2));
-  }
-
-  [data-button-group] {
-    --icon-chip: var(--file-tab-icon-chip, inherit);
-  }
-
-  [data-shaped] {
-    --icon-action: var(--button-icon-action, inherit);
-    --icon-row: var(--button-icon-row, inherit);
-    --icon-mark: var(--button-icon-mark, inherit);
-  }
-
-  [data-slot="close-button"] {
-    --icon-action: var(--close-icon-action, inherit);
   }
 }
 
 /* Keep these roles above rounded-none utilities. Only Modern opts in by default.
    Full screens, icon actions and the middle of a segmented control stay flat. */
 :root [data-shaped] {
-  border-radius: var(--button-radius, var(--control-radius));
+  border-radius: var(--control-radius);
 }
 
 /* Screen roles. A single step applies to every width. sm and lg override
@@ -53,19 +22,3 @@
 @utility type-icon-button { @apply text-scale-ui lg:text-scale-meta; }
 @utility spacing-action-key { @apply tracking-normal lg:tracking-(--tracking-group); }
 @utility spacing-action-small { @apply tracking-normal; }
-
-@layer component-colors {
-  [data-slot="inline-button"] { color: var(--inline-button-foreground, revert-layer); }
-
-  [data-slot="close-button"] { color: var(--close-button-foreground, revert-layer); }
-  [data-slot="sidebar-toggle"] { color: var(--sidebar-toggle-foreground, revert-layer); }
-  [data-slot="load-more"] { color: var(--load-more-foreground, revert-layer); }
-
-  [data-slot="button"][data-shaped]:enabled, [data-button-group][data-shaped] {
-    color: var(--button-foreground, revert-layer);
-    background-color: var(--button-background, revert-layer);
-    border-color: var(--button-border, revert-layer);
-  }
-
-  [data-slot="button"].icon-control:enabled { color: var(--icon-button-foreground, revert-layer); }
-}

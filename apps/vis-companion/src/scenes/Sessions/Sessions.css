@@ -1,11 +1,3 @@
-@layer base {
-  .project-list {
-    --icon-action: var(--sidebar-icon-action, inherit);
-    --icon-row: var(--sidebar-icon-row, inherit);
-    --icon-mark: var(--sidebar-icon-mark, inherit);
-  }
-}
-
 @utility project-list {
   --layout-row: var(--height-lg);
 }

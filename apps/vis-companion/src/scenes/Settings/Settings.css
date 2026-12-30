@@ -1,35 +1,22 @@
-@layer base {
-  :root {
-    --preview-radius: initial;
-    --preview-background: initial;
-    --preview-border: initial;
-  }
-}
-
 /* Search and fields share MD, including within split settings. */
 @utility settings-split {
   --layout-compact-height: var(--layout-control-height);
 }
 
 :root [data-transcript-preview] {
-  border-radius: var(--preview-radius, var(--surface-radius));
+  border-radius: var(--surface-radius);
 }
 
 .type-appearance {
   @apply text-scale-title;
 }
 
-@layer component-colors {
-  [data-transcript-preview] {
-    background-color: var(--preview-background, revert-layer);
-    border-color: var(--preview-border, revert-layer);
-  }
-}
-
 @utility settings-content {
   --layout-diagnostics-row: var(--layout-application-row);
   --layout-row: var(--layout-project-row);
-  --layout-section: var(--settings-gap, var(--layout-sm));
+  --layout-section: var(--layout-sm);
+  @media (width < 40rem) { --layout-section: var(--layout-compact); }
+  @media (width < 22.5rem) { --layout-section: var(--layout-xs); }
 }
 
 .settings-content :is(h3, h4, h5, h6)[data-slot="text"]:is(.type-group, .type-subhead, .type-section) {

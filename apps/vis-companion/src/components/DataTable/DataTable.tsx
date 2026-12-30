@@ -106,7 +106,7 @@ function TableHead({ header, aligns, sort, toggleSort, toggleAll, hasSelection }
               <span className="truncate">{cellLabel || ' '}</span>
               <SortIcon
                 dir={sort?.index === index ? sort.dir : undefined}
-                className={sort?.index === index ? 'size-(--icon-mark)' : 'size-(--icon-mark) opacity-(--inactive-sort-opacity)'}
+                className={sort?.index === index ? 'size-(--icon-mark)' : 'size-(--icon-mark) opacity-[0.5]'}
               />
             </Button>
           </th>

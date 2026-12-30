@@ -1,6 +1,0 @@
-@layer base {
-  :root {
-    --file-bar-edge-width: 1px;
-    --disabled-file-opacity: var(--disabled-opacity, 0.3);
-  }
-}

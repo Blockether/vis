@@ -1,22 +1,3 @@
-@layer base {
-  :root {
-    --popover-shadow: initial;
-    --popover-radius: initial;
-    --popover-icon-action: initial;
-    --popover-icon-row: initial;
-    --popover-icon-mark: initial;
-    --popover-content-foreground: initial;
-    --popover-content-background: initial;
-    --popover-content-border: initial;
-  }
-
-  [data-slot="popover-content"] {
-    --icon-action: var(--popover-icon-action, inherit);
-    --icon-row: var(--popover-icon-row, inherit);
-    --icon-mark: var(--popover-icon-mark, inherit);
-  }
-}
-
 /* A context menu can outlive its trigger. Correct a stale position after rotation
    by the actual painted overflow. Keep the 12px margin from menuPosition. */
 @utility popover-frame {
@@ -27,21 +8,5 @@
 }
 
 :root [data-slot='popover-content'], :root [data-shadow='popover'] {
-  border-radius: var(--popover-radius, var(--surface-radius));
-}
-
-[data-slot='popover-content'] {
-  --_shadow: var(--popover-shadow);
-}
-
-[data-shadow='popover'] {
-  --_shadow: var(--popover-shadow);
-}
-
-@layer component-colors {
-  [data-slot="popover-content"] {
-    color: var(--popover-content-foreground, revert-layer);
-    background-color: var(--popover-content-background, revert-layer);
-    border-color: var(--popover-content-border, revert-layer);
-  }
+  border-radius: var(--surface-radius);
 }

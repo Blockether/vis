@@ -86,7 +86,7 @@ it('gives every corner a radius role of its component', () => {
     // Only a style sheet can use a corner role. Never allow a literal radius.
     const classic = isOwnSheet(file)
       ? code.replace(/^ {2}border-radius: var\(--[a-z]+-radius(?:, var\(--(?:control|surface)-radius\))?\);$/gm, '')
-        .replace(/^ {2}border-(?:start|end)-(?:start|end)-radius: var\(--layout-segment-radius\);$/gm, '')
+        .replace(/^ {2}border-(?:start|end)-(?:start|end)-radius: var\(--control-radius\);$/gm, '')
       : code;
     classic.split('\n').forEach((line, index) => {
       if (line.trimStart().startsWith('//')) return;

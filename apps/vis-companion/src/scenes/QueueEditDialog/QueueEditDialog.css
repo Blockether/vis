@@ -1,6 +1,5 @@
 @layer base {
   :root {
-    --queue-scrim: initial;
     --layout-queue-editor: --spacing(40);
     --layout-queue-paste: --spacing(60);
   }

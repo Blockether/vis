@@ -1,11 +1,5 @@
 @layer base {
   :root {
-    --diff-text: initial;
-    --diff-leading: initial;
-    --diff-detail-text: initial;
-    --diff-hunk-leading: 20px;
-    --diff-tree-leading: 24px;
-    --diff-add-rail-width: 4px;
     --layout-trace-start: 15.65px;
     --layout-trace-end: 15.66px;
     --layout-trace-cell: 7.83px;
@@ -40,11 +34,11 @@
 }
 
 .diff-toolbar, .diff-file-path, .diff-tree-header, .diff-tree-folder, .diff-tree-file, .diff-tree-status, .diff-no-changes, [data-diff-band] {
-  font-size: var(--diff-text, var(--text-body));
+  font-size: var(--text-body);
 }
 
 .diff-toolbar, .diff-toolbar .diff-stat, .diff-file-path, .diff-no-changes, [data-diff-band] {
-  line-height: var(--diff-leading, var(--leading-ui));
+  line-height: var(--leading-ui);
 }
 
 .diff-toolbar button.diff-command,
@@ -54,15 +48,15 @@
 
 .diff-stat,
 .diff-hunk {
-  font-size: var(--diff-detail-text, var(--text-ui));
+  font-size: var(--text-ui);
 }
 
 .diff-stat {
-  line-height: var(--diff-detail-text, var(--text-ui));
+  line-height: var(--text-ui);
 }
 
 .diff-hunk {
-  line-height: var(--diff-hunk-leading);
+  line-height: var(--leading-title);
 }
 
 .diff-tree-header span {
@@ -71,7 +65,7 @@
 
 .diff-tree-folder,
 .diff-tree-file {
-  line-height: var(--diff-tree-leading);
+  line-height: var(--leading-head);
 }
 
 .diff-tree-status {
@@ -161,7 +155,7 @@
 
 .diff-gutter[data-kind='add'] {
   color: var(--color-diff-add-ink);
-  box-shadow: inset var(--diff-add-rail-width) 0 var(--color-diff-add);
+  box-shadow: inset var(--space-xs) 0 var(--color-diff-add);
 }
 
 .diff-gutter[data-kind='remove'] {

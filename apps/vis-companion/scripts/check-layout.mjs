@@ -15,7 +15,11 @@ const server = await createServer({ root, logLevel: 'error', server: { host: '12
 await server.listen();
 
 async function override(page, declarations, check) {
-  const style = await page.addStyleTag({ content: ':root {' + declarations + '}' });
+  return scoped(page, ':root {' + declarations + '}', check);
+}
+
+async function scoped(page, content, check) {
+  const style = await page.addStyleTag({ content });
   try {
     await check();
   } finally {
@@ -40,12 +44,12 @@ async function checkColors(page) {
     };
   });
   const initial = await read();
-  await override(page, `
-    --search-background: rgb(8 15 38);
-    --input-foreground: rgb(188 230 245);
-    --button-border: rgb(60 127 200);
-    --toggle-group-item-selected-background: rgb(18 38 66);
-    --switch-thumb-background: rgb(229 239 200);
+  await scoped(page, `
+    .search-band { background-color: rgb(8 15 38); }
+    :root [data-slot=input] { color: rgb(188 230 245); }
+    :root button[data-shaped] { border-color: rgb(60 127 200); }
+    .type-picker-value[aria-checked=true] { background-color: rgb(18 38 66); }
+    :root [data-slot=switch-thumb] { background-color: rgb(229 239 200); }
   `, async () => {
     const expected = structuredClone(initial);
     expected.search[1] = 'rgb(8, 15, 38)';
@@ -79,7 +83,7 @@ async function checkSearchInsets(page, mouse) {
   await page.getByRole('button', { name: 'Clear settings search' }).click();
   assert.equal(await page.locator('.settings-view kbd').isVisible(), mouse);
   await aligned();
-  await override(page, '--search-inset: 9px; --search-icon-row: 13px;', aligned);
+  await scoped(page, '.search-band { padding-inline: 9px; --icon-row: 13px; }', aligned);
 }
 
 async function checkEffects(page) {
@@ -176,7 +180,7 @@ async function checkControls(page, width, touch, modern) {
     assert.equal(await inline.evaluate((el) => el.offsetHeight), 30);
     assert.equal(await page.locator('button.search-band').evaluate((el) => el.parentElement.clientWidth - el.offsetWidth), 20);
   });
-  await override(page, '--window-radius: 9px;', async () => {
+  await override(page, '--surface-radius: 9px;', async () => {
     assert.deepEqual(await page.evaluate(() => {
       const frame = document.createElement('div');
       frame.dataset.slot = 'floating-window';
@@ -208,7 +212,7 @@ async function checkControls(page, width, touch, modern) {
     assert.deepEqual(edited.field, [48, 16, 6]);
     assert.deepEqual(edited.icon, initial.icon);
     assert.equal(await corner(preview), '15px');
-    await override(page, '--search-margin: 11px; --search-inset: 17px; --search-radius: 3px;', async () => {
+    await scoped(page, ':root .search-band { --layout-search-margin: 11px; padding-inline: 17px; border-radius: 3px; }', async () => {
       const search = [48, 17, 3];
       assert.deepEqual(await read(), { ...edited, search, trigger: search });
       const trigger = page.locator('button.search-band');
@@ -217,9 +221,12 @@ async function checkControls(page, width, touch, modern) {
     });
     assert.deepEqual(await read(), edited);
   });
-  await override(page, `
-    --picker-inset: 13px; --picker-radius: 5px;
-    --height-sm: 38px; --menu-inset: 17px; --menu-radius: 7px;
+  await scoped(page, `
+    :root { --height-sm: 38px; }
+    :root [data-slot=select-trigger] { padding-inline: 13px; border-radius: 5px; }
+    :root [data-slot=toggle-group] { --control-radius: 5px; border-radius: 5px; }
+    :root [role=listbox] { border-radius: 7px; }
+    :root [role=option] { padding-inline: 17px; }
   `, async () => {
     assert.deepEqual(await read(), { ...initial, theme: [compact, 13, 5], mode: [compact, 0, 5], select: [compact, 13, 5] });
     const options = page.locator('button.type-picker-value');
@@ -234,7 +241,7 @@ async function checkControls(page, width, touch, modern) {
     assert.equal(await shadow(), 'none');
     await override(page, '--float-shadow: 0 3px 8px currentColor;', async () => {
       assert.match(await shadow(), /3px 8px/);
-      await override(page, '--menu-shadow: none;', async () => assert.equal(await shadow(), 'none'));
+      await scoped(page, '[role=listbox] { box-shadow: none; }', async () => assert.equal(await shadow(), 'none'));
       assert.match(await shadow(), /3px 8px/);
     });
     assert.equal(await shadow(), 'none');
@@ -242,10 +249,10 @@ async function checkControls(page, width, touch, modern) {
       [el.offsetHeight, getComputedStyle(el).paddingLeft]), [38, '17px']);
     await page.keyboard.press('Escape');
   });
-  await override(page, `
-    --field-inset: 19px; --field-radius: 4px;
-    --button-inset: 14px; --button-radius: 2px;
-    --switch-radius: 9px;
+  await scoped(page, `
+    :root [data-slot=input] { padding-inline: 19px; border-radius: 4px; }
+    :root button[data-shaped] { padding-inline: 14px; border-radius: 2px; }
+    :root [data-slot=switch], :root [data-slot=switch-thumb] { border-radius: 9px; }
   `, async () => {
     assert.deepEqual(await read(), { ...initial, field: [compact, 19, 4], button: [compact, 14, 2],
       track: [20, 2, 9], thumb: [16, 0, 9] });
@@ -324,10 +331,10 @@ async function checkStates(page) {
   const current = '[role=tab][aria-selected=true]';
   const rest = '[role=tab][aria-selected=false]';
   const active = await background(current);
-  await override(page, '--tab-background: rgb(4 5 6);', async () => {
+  await scoped(page, rest + ' { background-color: rgb(4 5 6); }', async () => {
     assert.equal(await background(rest), 'rgb(4, 5, 6)');
     assert.equal(await background(current), active);
-    await override(page, '--tab-selected-background: rgb(7 8 9);', async () => {
+    await scoped(page, current + ' { background-color: rgb(7 8 9); }', async () => {
       assert.equal(await background(current), 'rgb(7, 8, 9)');
     });
   });
@@ -335,12 +342,12 @@ async function checkStates(page) {
   await open('SessionStatus', 'rows');
   const row = '[data-session-row]';
   const base = await background(row);
-  await override(page, '--session-background: rgb(11 22 33);', async () => {
+  await scoped(page, row + ':not([data-session-state=current], [data-session-state=selected]) { background-color: rgb(11 22 33); }', async () => {
     assert.equal(await background(row), 'rgb(11, 22, 33)');
     for (const state of ['current', 'selected']) {
       await page.locator(row).first().evaluate((el, name) => { el.dataset.sessionState = name; }, state);
       assert.equal(await background(row), base);
-      await override(page, '--session-' + state + '-background: rgb(33 22 11);', async () => {
+      await scoped(page, row + '[data-session-state=' + state + '] { background-color: rgb(33 22 11); }', async () => {
         assert.equal(await background(row), 'rgb(33, 22, 11)');
       });
     }
@@ -362,10 +369,12 @@ async function checkSession(page, width, touch) {
   const initial = await session();
   const border = width < 640 ? 0 : 1;
   assert.deepEqual(initial, ['12px', border ? '11px' : '12px', '8px', border ? '8px' : '6px', '0px', touch ? '32px' : '28px', '84px']);
-  await override(page, `
-    --transcript-inset: 17px; --composer-gap: 11px; --composer-padding: 7px;
-    --composer-inset: 20px; --composer-radius: 6px;
-    --height-md: 34px; --composer-line-padding: 9px;
+  await scoped(page, `
+    :root { --height-md: 34px; --space-xs: 10px; }
+    .transcript-column { --edge: 17px; }
+    [data-composer-card] { border-radius: 6px; }
+    [data-composer-card] .edge-inner, [data-live-phase] { padding-inline: ${20 - border}px; }
+    [data-composer-card] .edge-inner { padding-block: 7px; gap: 11px; }
   `, async () => {
     assert.deepEqual(await session(), ['17px', (20 - border) + 'px', '7px', '11px', '6px', '34px', '90px']);
   });
@@ -426,9 +435,9 @@ async function checkModels(page, width, touch) {
   const row = touch ? 32 : 28;
   const slider = touch ? 32 : 28;
   assert.deepEqual(initial, [row + 'px', '12px', '12px', row, slider + 1, slider]);
-  await override(page, `
-    --height-md: 45px; --model-picker-inset: 8px; --model-picker-gap: 9px;
-    --height-lg: 51px;
+  await scoped(page, `
+    :root { --height-md: 45px; --height-lg: 51px; }
+    .picker-model { padding-inline: 8px; gap: 9px; }
   `, async () => {
     assert.deepEqual(await read(), ['51px', '9px', '8px', 51, 46, 45]);
   });

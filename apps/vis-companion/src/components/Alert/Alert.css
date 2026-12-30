@@ -1,28 +1,9 @@
 @layer base {
   :root {
-    --alert-radius: initial;
-    --alert-icon-action: initial;
-    --alert-icon-row: initial;
-    --alert-foreground: initial;
-    --alert-background: initial;
-    --alert-border: initial;
     --layout-alert: var(--height-lg);
-  }
-
-  [data-slot="alert"] {
-    --icon-action: var(--alert-icon-action, inherit);
-    --icon-row: var(--alert-icon-row, inherit);
   }
 }
 
 :root [data-slot='alert'] {
-  border-radius: var(--alert-radius, var(--surface-radius));
-}
-
-@layer component-colors {
-  [data-slot="alert"] {
-    color: var(--alert-foreground, revert-layer);
-    background-color: var(--alert-background, revert-layer);
-    border-color: var(--alert-border, revert-layer);
-  }
+  border-radius: var(--surface-radius);
 }

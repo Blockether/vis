@@ -1,20 +1,3 @@
-@layer base {
-  :root {
-    --kbd-radius: initial;
-    --kbd-foreground: initial;
-    --kbd-background: initial;
-    --kbd-border: initial;
-  }
-}
-
 :root [data-slot='kbd'] {
-  border-radius: var(--kbd-radius, var(--control-radius));
-}
-
-@layer component-colors {
-  [data-slot="kbd"] {
-    color: var(--kbd-foreground, revert-layer);
-    background-color: var(--kbd-background, revert-layer);
-    border-color: var(--kbd-border, revert-layer);
-  }
+  border-radius: var(--control-radius);
 }

@@ -277,7 +277,7 @@ export function FilePanel({
     return (
       <Button variant="ghost" size="icon" ref={back ? leftArrow : rightArrow} aria-label={label} title={label}
         disabled={back ? !edges.left : !edges.right} onClick={scroll}
-        className={cn("disabled:opacity-(--disabled-file-opacity)", back ? "ml-(--layout-edge)" : "narrow-glyph")}>
+        className={cn("disabled:opacity-[var(--disabled-opacity,0.3)]", back ? "ml-(--layout-edge)" : "narrow-glyph")}>
         <ChevronIcon back={back} className="size-(--icon-action)" />
       </Button>
     );

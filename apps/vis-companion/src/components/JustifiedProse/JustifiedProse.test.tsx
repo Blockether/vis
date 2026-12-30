@@ -547,12 +547,12 @@ describe('justified prose', () => {
     const before = reads.mock.calls.length;
     const root = document.documentElement.style;
     try {
-      root.setProperty('--transcript-font', 'serif');
+      root.setProperty('--font-app', 'serif');
       await settle();
       await frame();
       expect(reads.mock.calls.length).toBeGreaterThan(before);
     } finally {
-      root.removeProperty('--transcript-font');
+      root.removeProperty('--font-app');
     }
   });
 

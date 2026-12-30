@@ -1,28 +1,3 @@
-@layer base {
-  :root {
-    --tooltip-shadow: initial;
-    --tooltip-radius: initial;
-    --tooltip-trigger-foreground: initial;
-    --tooltip-content-foreground: initial;
-    --tooltip-content-background: initial;
-    --tooltip-content-border: initial;
-  }
-}
-
 :root [data-slot='tooltip-content'] {
-  border-radius: var(--tooltip-radius, var(--control-radius));
-}
-
-[data-slot='tooltip-content'] {
-  --_shadow: var(--tooltip-shadow);
-}
-
-@layer component-colors {
-  [data-slot="tooltip-trigger"] { color: var(--tooltip-trigger-foreground, revert-layer); }
-
-  [data-slot="tooltip-content"] {
-    color: var(--tooltip-content-foreground, revert-layer);
-    background-color: var(--tooltip-content-background, revert-layer);
-    border-color: var(--tooltip-content-border, revert-layer);
-  }
+  border-radius: var(--control-radius);
 }

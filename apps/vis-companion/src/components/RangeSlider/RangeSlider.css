@@ -1,18 +1,5 @@
 @layer base {
   :root {
-    --range-thumb-size: --spacing(3);
-    --range-track-size: --spacing(1);
-    --range-slider-accent: initial;
-    --range-slider-thumb-background: initial;
-    --range-slider-track-background: initial;
-    --layout-range-offset: calc((var(--range-thumb-size) - var(--range-track-size)) / 2);
+    --layout-range-offset: calc((var(--space-md) - var(--space-xs)) / 2);
   }
-}
-
-@layer component-colors {
-  [data-slot="range-slider"] { accent-color: var(--range-slider-accent, revert-layer); }
-  [data-slot="range-slider"]::-webkit-slider-thumb { background-color: var(--range-slider-thumb-background, revert-layer); }
-  [data-slot="range-slider"]::-moz-range-thumb { background-color: var(--range-slider-thumb-background, revert-layer); }
-  [data-slot="range-slider"]::-webkit-slider-runnable-track { background-color: var(--range-slider-track-background, revert-layer); }
-  [data-slot="range-slider"]::-moz-range-track { background-color: var(--range-slider-track-background, revert-layer); }
 }

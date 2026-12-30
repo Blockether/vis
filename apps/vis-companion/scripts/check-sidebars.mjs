@@ -184,12 +184,18 @@ export async function checkSidebars(browser, base) {
       }
       await panel.getByRole('button', { name: 'Close routes.ts' }).click();
       await resize(widths.at(-1));
-      const style = await page.addStyleTag({ content: ':root { --height-lg: 48px; --sidebar-icon-row: 17px; }' });
-      assert.deepEqual(await panel.evaluate((node) => [
-        node.querySelector('header').offsetHeight, node.querySelector('nav button').offsetHeight,
-        node.querySelector('nav button .lucide-folder').getBoundingClientRect().width,
-      ]), [48, 48, 17]);
-      await style.evaluate((node) => node.remove());
+      // The panel inherits the shared icon role. A rule on the panel wins over it.
+      for (const [icons, expected] of [
+        [':root { --icon-row: 17px; }', 17],
+        [':root { --icon-row: 17px; } .session-sidebar { --icon-row: 19px; }', 19],
+      ]) {
+        const style = await page.addStyleTag({ content: ':root { --height-lg: 48px; } ' + icons });
+        assert.deepEqual(await panel.evaluate((node) => [
+          node.querySelector('header').offsetHeight, node.querySelector('nav button').offsetHeight,
+          node.querySelector('nav button .lucide-folder').getBoundingClientRect().width,
+        ]), [48, 48, expected], icons);
+        await style.evaluate((node) => node.remove());
+      }
       await panel.getByRole('button', { name: 'Group actions', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Browser', exact: true }).click();
       assert.equal(await tab('Browser').count(), 1, 'The menu opens one browser');

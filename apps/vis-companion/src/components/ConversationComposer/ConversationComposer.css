@@ -1,28 +1,17 @@
 @layer base {
   :root {
-    --composer-gap: initial;
-    --composer-padding: initial;
-    --composer-radius: 0px;
-    --composer-icon-action: initial;
-    --composer-icon-row: initial;
-    --composer-icon-mark: initial;
-    --composer-icon-chip: initial;
-    --composer-icon-text: initial;
-    --composer-background: initial;
-    --composer-border: initial;
-    --layout-composer-padding: var(--composer-padding, var(--layout-sm));
-    --layout-composer-gap: var(--composer-gap, var(--layout-compact));
+    --layout-composer-padding: var(--layout-sm);
+    --layout-composer-gap: var(--layout-compact);
     @variant sm {
-      --layout-composer-gap: var(--composer-gap, var(--layout-gap));
+      --layout-composer-gap: var(--layout-gap);
     }
   }
 
   [data-composer-card] {
-    --icon-action: var(--composer-icon-action, var(--panel-icon-action, inherit));
-    --icon-row: var(--composer-icon-row, var(--panel-icon-row, inherit));
-    --icon-mark: var(--composer-icon-mark, var(--panel-icon-mark, inherit));
-    --icon-chip: var(--composer-icon-chip, var(--panel-icon-chip, inherit));
-    --icon-text: var(--composer-icon-text, inherit);
+    --icon-action: var(--panel-icon-action, inherit);
+    --icon-row: var(--panel-icon-row, inherit);
+    --icon-mark: var(--panel-icon-mark, inherit);
+    --icon-chip: var(--panel-icon-chip, inherit);
   }
 }
 
@@ -30,16 +19,5 @@
   min-height: var(--layout-composer-action-height);
   & .icon-control, & [data-composer-controls] {
     min-height: var(--layout-composer-action-height);
-  }
-}
-
-[data-composer-card] {
-  border-radius: var(--composer-radius);
-}
-
-@layer component-colors {
-  [data-composer-card] {
-    background-color: var(--composer-background, revert-layer);
-    border-color: var(--composer-border, revert-layer);
   }
 }

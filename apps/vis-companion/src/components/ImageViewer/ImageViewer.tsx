@@ -737,7 +737,7 @@ function ImageActions({
             )}
             {editable && (
               <>
-                <span role="separator" aria-orientation="vertical" className="pointer-events-none h-5 w-px bg-current opacity-(--divider-opacity)" />
+                <span role="separator" aria-orientation="vertical" className="pointer-events-none h-5 w-px bg-current opacity-[0.3]" />
                 <Button size="icon" nativeClick aria-label={applyName} title={applyName}
                   onClick={() => void applyEdit()} disabled={cropping || busy !== null}>
                   {busy === 'apply' ? <Spinner /> : <SaveIcon className="size-(--icon-action)" />}

@@ -213,23 +213,17 @@
      its own ground puts it one step UNDER the sheet in both directions: #f3ece4
      behind a #faf3eb sheet in light, #14161c behind a #161820 one in dark. */
   --color-page: var(--palette-page, color-mix(in oklab, var(--palette-fg) 3%, var(--palette-bg)));
-  --shadow-crop: 0 0 0 100vmax var(--crop-scrim, color-mix(in srgb, var(--absolute-black) 55%, transparent));
-  --shadow-file-bar: inset 0 var(--file-bar-edge-width) var(--color-edge-strong), inset 0 calc(-1 * var(--file-bar-edge-width)) var(--color-edge-strong);
+  --shadow-crop: 0 0 0 100vmax color-mix(in srgb, var(--absolute-black) 55%, transparent);
+  --shadow-file-bar: inset 0 var(--layout-pixel) var(--color-edge-strong), inset 0 calc(-1 * var(--layout-pixel)) var(--color-edge-strong);
   --shadow-selected-edge: var(--selection-edge-width) 0 0 var(--palette-primary);
   --shadow-focus-inset: inset var(--focus-width) 0 0 currentColor;
-  --color-sheet-scrim: var(--sheet-scrim, color-mix(in oklab, var(--absolute-black) 40%, transparent));
-  --color-queue-scrim: var(--queue-scrim, color-mix(in oklab, var(--absolute-black) 55%, transparent));
-  --color-artifact-scrim: var(--artifact-scrim, color-mix(in oklab, var(--palette-bg) 80%, transparent));
+  --color-sheet-scrim: color-mix(in oklab, var(--absolute-black) 40%, transparent);
+  --color-queue-scrim: color-mix(in oklab, var(--absolute-black) 55%, transparent);
+  --color-artifact-scrim: color-mix(in oklab, var(--palette-bg) 80%, transparent);
 }
 
-/* Keep "none" out of a comma-separated shadow list. Resolve each layer locally
-   so a menu opened in a dialog never borrows the dialog override. */
-@property --_shadow {
-  syntax: '*';
-  inherits: false;
-}
 @utility shadow-float {
-  box-shadow: var(--_shadow, var(--float-shadow));
+  box-shadow: var(--float-shadow);
 }
 
 /* The shadcn/ui names of the palette, for `src/components/ui`. Each name maps to a

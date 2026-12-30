@@ -1,9 +1,4 @@
 @layer base {
-  :root {
-    --header-foreground: initial;
-    --header-background: initial;
-    --header-border: initial;
-  }
 
   @media (width >= 40rem) and (pointer: coarse) {
     /* The top bars share the viewport scale. Only the conversation below
@@ -32,9 +27,9 @@
   }
 
   [data-session-header] {
-    --icon-action: var(--header-icon-action, var(--panel-icon-action, inherit));
-    --icon-row: var(--header-icon-row, var(--panel-icon-row, inherit));
-    --icon-mark: var(--header-icon-mark, var(--panel-icon-mark, inherit));
+    --icon-action: var(--panel-icon-action, inherit);
+    --icon-row: var(--panel-icon-row, inherit);
+    --icon-mark: var(--panel-icon-mark, inherit);
   }
 }
 
@@ -56,13 +51,5 @@
   /* Split the gap evenly between neighbouring buttons. */
   [data-session-header] .icon-control::after {
     width: calc(100% + var(--layout-icon-gap));
-  }
-}
-
-@layer component-colors {
-  [data-session-header] {
-    color: var(--header-foreground, revert-layer);
-    background-color: var(--header-background, revert-layer);
-    border-color: var(--header-border, revert-layer);
   }
 }

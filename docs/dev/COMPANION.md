@@ -16,8 +16,7 @@
 - Progress or a failure above the composer: add a line in `PhaseAndQueue` of `SessionFooter.tsx`.
   A running turn folds it into the ring beside the queue. Never a new row component.
 - Use shared corner roles. Keep square defaults outside Modern. No pills.
-- Public style variables: `--<role>` in `@layer base` on `:root`, with a touch and a mouse value. Each has one home:
-  the sheet of its component, or `src/tokens.css` when more than one uses it. A user overrides it with an unlayered `:root` rule.
+- Define shared roles in `src/tokens.css`. Override them with an unlayered `:root` rule.
   Colours: `--palette-<role>` in `src/lib/themes.generated.css`. Gateway branding uses `--vis-color-<role>` on the wire.
   A theme sets nine main colours. Derive all others from them with `var`, `color-mix` or `oklab(from ...)`, never a plain value.
   Icons take a role (`iconSize`), never a size.
@@ -43,7 +42,7 @@ The header icon cycles through Auto, Light and Dark. Variables shows the theme v
 All variables has two groups. Global holds the nine base colours and the typography, spacing and height scales.
 Semantic holds the derived colours and interface roles, including icons, effects and control shapes.
 Search across both groups. Clearing the query restores their previous expansion state.
-Script shows the source. An unset override shows `initial`: the component supplies the fallback.
+Script shows the source.
 
 The example stands beside the component, in `<Name>.example.tsx`:
 
@@ -88,16 +87,15 @@ and apply only the proposed changes. `test:design` compares the exported transcr
 pixel with Companion in both themes at phone and desktop widths.
 
 The gallery and plugin SDK share `themeLayers` in `src/design/properties.ts`. Only `src/tokens.css`
-and `src/lib/themes.generated.css` supply public properties. Component and scene sheets can use
-private overrides without adding names to the SDK. Keep the two layers disjoint and the total
+and `src/lib/themes.generated.css` supply public properties. Use scoped selectors for local changes.
+Keep the two layers disjoint and the total
 between 150 and 200. Run `npm run gen:plugin-theme` after changing the shared sheets.
 Run `npm test` in `plugins/` to rebuild and test the distributed Kanban.
 
 ## Theme typography
 
 Set public names on `:root` in an unlayered rule or on the root style. Remove an override to restore
-the active theme. The defaults stand in `@layer base`: shared ones in `src/tokens.css`, including Modern,
-and those of a component in its own sheet.
+the active theme. Shared defaults live in `src/tokens.css`.
 `src/typography.css` maps them to the existing type roles.
 
 - Set `--font-app` and `--font-code` to font stacks. Modern uses the desktop system font.
@@ -105,11 +103,8 @@ and those of a component in its own sheet.
 - Pair `--text-<step>` with `--leading-<step>`. Use lengths for both. Layout uses the line
   heights in calculations. The steps are chip, meta, ui, body, title, message, subhead, head and display.
 - Set `--weight-<role>` for regular, label, heading, strong, brand and display.
-- Each of transcript, composer, search, picker and model-picker has a font, text, leading and weight
-  override. Use `--picker-selected-weight` for the selected value. A picker includes its menu.
-  On phones the small transcript labels still use the ui step. Code keeps its own face.
-- Diagrams, visualization frames and image annotations read separate roles in the sheets of
-  `MermaidBlock`, `Visualization` and `AnnotationLayer`.
+- Scope local typography to the element. Target portalled menu items separately.
+  Diagrams and visualization frames share the message size.
   Visualization frames take their font when the frame opens.
 
 For example, set the body size for the app and use a larger draft. Keep the transcript at the body size.
@@ -118,31 +113,29 @@ For example, set the body size for the app and use a larger draft. Keep the tran
 :root {
   --text-body: 14px;
   --leading-body: 21px;
-  --composer-text: 16px;
-  --composer-leading: 24px;
+}
+.type-composer {
+  font-size: 16px;
+  line-height: 24px;
 }
 ```
 
-Component overrides start at `initial`. Resolve their fallback locally. Keep the phone input minimum
-and touch targets intact.
+Keep the phone input minimum and touch targets intact.
 Run `npm run test:typography` and `npm run test:spacing` in `apps/vis-companion` to check the cascade,
 component isolation, reset and layout on phone, tablet and desktop.
 
 ## Theme layout
 
 Set lengths on `:root` as for typography. Remove them to restore the current theme and density.
-Keep component defaults at `initial` when they inherit a shared value. Resolve fallbacks in
-`src/layout.css` or in the sheet of the component. Components use the private `--layout-*` names for spacing.
+Components use the private `--layout-*` names for spacing.
 
 - The shared spacing steps are `--space-xs`, `--space-sm`, `--space-md`, `--space-lg`, `--space-xl` and `--space-xxl`.
   Intermediate padding follows the neighbouring steps. Use `--edge`, `--row-gap` and `--section-gap`
-  for pane insets and gaps. Override one component with names such as `--search-margin`,
-  `--transcript-inset` or `--composer-inset`. The queue and draft share the composer inset.
+  for pane insets and gaps. The queue and draft share the composer inset.
 - Layout has three heights. Use the same names in Companion and the plugin SDK.
   Regenerate the SDK with `node scripts/gen-plugin-theme.mjs` from Companion.
   Replace old component height overrides and rebuild plugins that use them.
-- `--control-radius` and `--surface-radius` set the two corner defaults. Use a component
-  role such as `--button-radius` or `--menu-radius` for exceptions. The composer starts
+- `--control-radius` and `--surface-radius` set the two corner defaults. Use scoped selectors for exceptions. The composer starts
   square in every theme. Icon buttons and full screens stay flat.
 - The pointer sets control heights. Section gaps follow width. Preserve safe areas and
   touch targets. Keep the offscreen session height in sync with its visible row.
@@ -157,7 +150,9 @@ Keep component defaults at `initial` when they inherit a shared value. Resolve f
 :root {
   --edge: 14px;
   --height-md: 36px;
-  --search-radius: 6px;
+}
+:root .search-band {
+  border-radius: 6px;
 }
 ```
 
@@ -181,14 +176,11 @@ also uses the phone step.
 | 640px and up, mouse | 16 | 14 | 12 |
 
 Below 640px the chip and small label steps are 10px and the meta step is 11px.
-Their line heights stay. Theme and Mode share `--settings-picker-width` (176px,
+Their line heights stay. Theme and Mode share a picker width (176px,
 160px below 360px). They stack when their panel is narrower than 32rem.
-`--composer-model-inset` moves the model label and its divider together.
 The available width of the activity list determines where step details appear.
 
 - Give each shared UI file a named slot. Bind it to a shared role and keep slot overrides local.
-  Bind the slot in `@layer component-colors` of its own sheet. A wrapper can use its own marker on the
-  shared control. Register that marker in `tokens.test.ts`.
 - For a new size, inherit a shared role or give it a width rule. Record an intentional
   fixed size in the size test with its group. `npm run lint` runs the token checks.
 - Run `npm run test:layout` for Chromium and WebKit. It checks the Settings dialog,
@@ -207,16 +199,14 @@ make two roles interchangeable.
 - Use the spacing scale for gaps and insets. Keep row heights, minimum widths and touch
   targets independent. Changing `--space-lg` must not resize a field or a settings row.
   Use `--height-lg` for pane headers and `--status-mark-size` for status dots.
-- A range uses `--range-thumb-size` and `--range-track-size`. Derive the offset from
-  both dimensions. For a virtual list or a menu, keep the JavaScript measurement and the CSS
+- Derive the range thumb offset from the track and thumb sizes.
+  For a virtual list or a menu, keep the JavaScript measurement and the CSS
   dimension together before exposing a new setting.
-- Set `--float-shadow` once. Menus, popovers, dialogs, windows, tooltips and toasts can
-  override it: each sheet binds its own shadow to `--_shadow`. Use `data-shadow` for a custom layer that needs only the matching shadow.
+- Set `--float-shadow` once. Use `data-shadow` for a custom layer that needs only the matching shadow.
   Focus, selection, the crop mask and the added-line rail have separate roles.
 - Use `--focus-width` and `--focus-thin-width` for keyboard focus. The two-tone
   inset uses twice the focus width for its outer edge. Keep focus indicators separate from structural borders.
-- `--disabled-opacity` sets the shared default for dimmed controls. A role such as
-  `--disabled-choice-opacity` wins over it. Keep disabled states with full contrast intact.
+- `--disabled-opacity` sets the shared default for dimmed controls. Keep disabled states with full contrast intact.
 - CSS transitions use `--control-duration` by default. Panels, sheets and zoom have
   separate durations. Keep reduced motion. A transition that drives a state change must
   support a zero duration before a theme can own it.
@@ -232,11 +222,7 @@ The icon size and the hit target are independent.
 
 - Set `--icon-action`, `--icon-row`, `--icon-mark`, `--icon-chip` or `--icon-text`
   on the root. The transcript and live status inherit the width scale once.
-- Use `--<component>-icon-<role>` for an exact size. A nested control inherits the surrounding
-  size by default. Bind the roles in the sheet of the component. Check the rendered glyph and its button.
-- Every named slot needs a colour control in the sheet of its component. Use a foreground, background,
-  border or accent that the component paints. Leave the default at `initial`.
-  Use `revert-layer` to restore the palette and state. Icon buttons keep their bare faces.
+- Use shared palette roles for slot colours. Icon buttons keep their bare faces.
   The host translates palette names at the gateway boundary.
 - Run `npm run test:layout` for component isolation, nested icons, hit targets and reset.
   Use the families in `appearance.ts`. Hide Mode for E-Ink. Keep gateway branding bases out of the picker.
@@ -245,10 +231,13 @@ The icon size and the hit target are independent.
 ```css
 :root {
   --icon-row: 16px;
-  --search-icon-row: 18px;
-  --composer-icon-action: 20px;
-  --select-trigger-foreground: var(--palette-fg);
-  --search-background: var(--palette-surface);
+  --icon-action: 20px;
+}
+[data-slot="select-trigger"] {
+  color: var(--palette-fg);
+}
+.search-band {
+  background: var(--palette-surface);
 }
 ```
 

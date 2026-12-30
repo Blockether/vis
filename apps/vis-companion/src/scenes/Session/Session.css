@@ -1,26 +1,16 @@
 @layer base {
-  :root {
-    --composer-model-inset: initial;
-    --composer-inset: initial;
-    --status-icon-action: initial;
-    --status-icon-row: initial;
-    --status-icon-mark: initial;
-    --status-foreground: initial;
-    --status-background: initial;
+
+  [data-live-phase] {
+    --icon-action: var(--panel-icon-action, inherit);
+    --icon-row: var(--panel-icon-row, inherit);
+    --icon-mark: var(--panel-icon-mark, inherit);
+    --icon-chip: var(--panel-icon-chip, inherit);
   }
 
   [data-live-phase] {
-    --icon-action: var(--transcript-icon-action, var(--panel-icon-action, inherit));
-    --icon-row: var(--transcript-icon-row, var(--panel-icon-row, inherit));
-    --icon-mark: var(--transcript-icon-mark, var(--panel-icon-mark, inherit));
-    --icon-chip: var(--transcript-icon-chip, var(--panel-icon-chip, inherit));
-    --icon-text: var(--transcript-icon-text, inherit);
-  }
-
-  [data-live-phase] {
-    --icon-action: var(--status-icon-action, var(--transcript-icon-action, var(--panel-icon-action, inherit)));
-    --icon-row: var(--status-icon-row, var(--transcript-icon-row, var(--panel-icon-row, inherit)));
-    --icon-mark: var(--status-icon-mark, var(--transcript-icon-mark, var(--panel-icon-mark, inherit)));
+    --icon-action: var(--panel-icon-action, inherit);
+    --icon-row: var(--panel-icon-row, inherit);
+    --icon-mark: var(--panel-icon-mark, inherit);
   }
 
   .composer-insets {
@@ -35,27 +25,19 @@
 
 /* On a phone a band of the footer reaches both edges, and its text keeps the line of the transcript. */
 @utility composer-insets {
-  --layout-inner-inset: var(--composer-inset);
   --layout-footer-height: var(--height-md);
   --layout-composer-action-height: var(--height-md);
-  --layout-composer-model-inset: var(--composer-model-inset, var(--layout-md));
+  --layout-composer-model-inset: var(--layout-md);
   @variant max-sm {
-    --layout-composer-model-inset: var(--composer-model-inset, var(--layout-compact));
+    --layout-composer-model-inset: var(--layout-compact);
   }
   @container session (width < 40rem) {
-    --layout-composer-model-inset: var(--composer-model-inset, var(--layout-compact));
+    --layout-composer-model-inset: var(--layout-compact);
   }
 }
 
 @utility type-session-badge { @apply text-scale-chip; }
 @utility type-session-caption { @apply text-scale-meta; }
-
-@layer component-colors {
-  [data-live-phase] {
-    color: var(--status-foreground, revert-layer);
-    background-color: var(--status-background, revert-layer);
-  }
-}
 
 /* A turn row is focusable so PageUp and PageDown can move through the feed. A click focuses
    it too, and WebKit then rings it on the next key, Tab included. Only feed keys ring a row. */

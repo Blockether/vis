@@ -16,7 +16,7 @@ export const toastVariants = cva(
   },
 );
 
-export const toastTrackVariants = cva('absolute -inset-x-px bottom-0 h-(--toast-meter-size)', {
+export const toastTrackVariants = cva('absolute -inset-x-px bottom-0 h-(--space-xs)', {
   variants: {
     variant: {
       default: 'bg-link/30',
@@ -28,7 +28,7 @@ export const toastTrackVariants = cva('absolute -inset-x-px bottom-0 h-(--toast-
   defaultVariants: { variant: 'default' },
 });
 
-export const toastFillVariants = cva('absolute -inset-x-px bottom-0 h-(--toast-meter-size) origin-left animate-toast-countdown', {
+export const toastFillVariants = cva('absolute -inset-x-px bottom-0 h-(--space-xs) origin-left animate-toast-countdown', {
   variants: {
     variant: {
       default: 'bg-link',

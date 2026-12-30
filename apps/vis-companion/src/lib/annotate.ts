@@ -70,7 +70,7 @@ export const ANNOTATION_LINE_HEIGHT = 1.2;
 /** The canvas font for a text mark of `size` pixels. */
 export function textFont(size: number): string {
   const style = getComputedStyle(document.documentElement);
-  return `${style.getPropertyValue('--annotation-weight').trim()} ${size}px ${style.getPropertyValue('--annotation-family').trim()}`;
+  return `${style.getPropertyValue('--weight-heading').trim()} ${size}px ${style.getPropertyValue('--annotation-family').trim()}`;
 }
 
 /**

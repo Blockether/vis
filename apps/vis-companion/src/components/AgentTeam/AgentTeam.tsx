@@ -573,7 +573,7 @@ function TeamStages({ graph, highlight, active, sources }: {
               : upstream(row) ? 'indirect' : 'idle';
             return target.inputs.map((input, index) => (
               <path key={target.key + input.key} data-stage-edge={kind} d={path(input, target, index)}
-                className={kind === 'idle' ? 'opacity-(--subtle-opacity)' : 'text-role-research'}
+                className={kind === 'idle' ? 'opacity-(--drag-opacity)' : 'text-role-research'}
                 strokeWidth={kind === 'direct' ? 1.8 : 1.2} strokeDasharray={kind === 'indirect' ? '4 3' : undefined} />
             ));
           })}

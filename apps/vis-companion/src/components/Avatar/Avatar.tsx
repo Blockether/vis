@@ -1,9 +1,9 @@
 import { cn } from '@/lib/utils';
 
 const SIZES = {
-  small: 'size-(--avatar-small-size) type-control-caption',
-  medium: 'size-(--avatar-size) type-ui',
-  large: 'size-(--avatar-large-size) type-body',
+  small: 'size-(--space-xxl) type-control-caption',
+  medium: 'size-[calc(3*var(--space-md))] type-ui',
+  large: 'size-[calc(2*var(--space-xxl))] type-body',
 };
 
 export function Avatar({ name, size, className }: { name: string; size: keyof typeof SIZES; className?: string }) {

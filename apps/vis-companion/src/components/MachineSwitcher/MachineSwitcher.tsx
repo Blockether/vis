@@ -114,7 +114,7 @@ export function MachineTab({
         </span>
       )}
       {hasUnread && <span className="sr-only">{unread} unread</span>}
-      {note && <span className={isNoteError ? 'text-err' : 'opacity-(--note-opacity)'}>{note}</span>}
+      {note && <span className={isNoteError ? 'text-err' : 'opacity-(--hover-opacity)'}>{note}</span>}
     </Button>
   );
 }

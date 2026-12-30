@@ -103,15 +103,21 @@ async function check(page, width, modern) {
     composer: ['draft'], transcript: ['answer', 'meta'], search: ['settings', 'search', 'trigger'],
     picker: ['theme', 'mode', 'active'],
   })) {
-    const css = await page.addStyleTag({ content: `:root {
-      --${component}-text: 14px; --${component}-leading: 19px;
-      --${component}-font: sans-serif; --${component}-weight: 500;
-    }` });
+    const selectors = {
+      composer: '.type-composer',
+      transcript: '.transcript-column .type-answer, .transcript-column .type-turn-meta',
+      search: '.search-band, .search-band input, [aria-label="Table"]',
+      picker: '[role=combobox] .type-picker-value, button.type-picker-value, [aria-label="Column"], [role=option] .type-appearance',
+    };
+    const css = await page.addStyleTag({ content: `
+      :root :is(${selectors[component]}) { font: 500 14px/19px sans-serif; }
+      :root :is(${selectors[component]}):is(.type-turn-meta, [aria-checked=true], [role=combobox] *) { font-weight: var(--weight-strong); }
+    ` });
     const result = await read();
     for (const [key, before] of Object.entries(edited)) {
       if (!targets.includes(key)) assert.deepEqual(result[key], before, component + ' changed ' + key);
       else {
-        const pair = key === 'meta' && width < 640 ? small : ['14px', '19px'];
+        const pair = ['14px', '19px'];
         const weight = before[2] === '750' ? '750' : '500';
         assert.deepEqual(result[key], [...pair, weight, 'sans-serif'], component + ' missed ' + key);
       }
@@ -119,7 +125,7 @@ async function check(page, width, modern) {
     if (component === 'search') assert.deepEqual((await embedded())[0], ['14px', '19px']);
     if (component === 'picker') {
       assert.deepEqual((await embedded())[1], ['14px', '19px']);
-      const selected = await page.addStyleTag({ content: ':root { --picker-selected-weight: 850; }' });
+      const selected = await page.addStyleTag({ content: ':root :is([role=combobox] .type-picker-value, button.type-picker-value[aria-checked=true]) { font-weight: 850 !important; }' });
       const heavier = await read();
       assert.equal(heavier.theme[2], '850');
       assert.equal(heavier.active[2], '850');
@@ -140,15 +146,13 @@ async function check(page, width, modern) {
   assert.deepEqual(await read(), initial);
 
   const renderer = await page.addStyleTag({ content: `
-    :root { --diagram-text: 1.25rem; --diagram-font: serif;
-            --annotation-font: monospace; --annotation-weight: 550;
-            --visualization-font: sans-serif; --visualization-text: 16px; }
+    :root { --text-message: 20px; --weight-heading: 550; --font-mono: serif; }
   ` });
   assert.deepEqual(await page.evaluate(() => {
     const css = getComputedStyle(document.documentElement);
-    return ['--diagram-size', '--diagram-family', '--diagram-face', '--annotation-family',
-      '--annotation-weight', '--visualization-frame-font'].map((name) => css.getPropertyValue(name).trim());
-  }), ['20px', 'serif', 'serif', 'monospace', '550', '16px/1.5 sans-serif']);
+    return ['--diagram-size', '--diagram-face', '--weight-heading', '--visualization-frame-font']
+      .map((name) => css.getPropertyValue(name).trim());
+  }), ['20px', 'serif', '550', '20px/1.5 ui-monospace, monospace']);
   await renderer.evaluate((node) => node.remove());
 }
 
@@ -184,8 +188,7 @@ async function checkModels(page) {
   await page.goto(server.resolvedUrls.local[0] + 'tests/pages/index.html?page=ModelPicker&state=balanced');
   const before = await search.evaluate((node) => getComputedStyle(node).font);
   await page.addStyleTag({ content: `
-    :root { --model-picker-text: 15px; --model-picker-leading: 21px;
-            --model-picker-weight: 500; --model-picker-font: serif; }
+    .picker-model { font: 500 15px/21px serif; }
   ` });
   assert.deepEqual(await model.evaluate((node) => {
     const style = getComputedStyle(node);

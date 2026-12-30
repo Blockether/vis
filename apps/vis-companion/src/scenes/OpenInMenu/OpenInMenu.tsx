@@ -108,7 +108,7 @@ export function OpenInMenu({
         aria-label={`Open in ${chosen.label}`}
         disabled={isOpening}
         className={compact ? "text-dialog-hint after:w-full" :
-          "flex items-center gap-(--layout-compact) px-(--layout-compact) face-app type-badge opacity-(--badge-opacity) enabled:hover:opacity-100 transition-[background-color,opacity] enabled:hover:bg-current/10 focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge disabled:opacity-(--disabled-action-opacity) motion-reduce:transition-none"}
+          "flex items-center gap-(--layout-compact) px-(--layout-compact) face-app type-badge opacity-[var(--secondary-opacity)] enabled:hover:opacity-100 transition-[background-color,opacity] enabled:hover:bg-current/10 focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge disabled:opacity-(--disabled-action-opacity) motion-reduce:transition-none"}
         onClick={() => open(chosen)}
       >
         <AppMark id={chosen.id} />

@@ -7,7 +7,7 @@ export function visualizationPage(html: string): string {
   const style = getComputedStyle(document.documentElement);
   const font = style.getPropertyValue('--visualization-frame-font');
   return VISUALIZATION_SHELL
-    .replace('var(--visualization-font)', () => font.replace(/[<>]/g, ''))
+    .replace('var(--visualization-frame-font)', () => font.replace(/[<>]/g, ''))
     .replace('var(--layout-visualization)', () => style.getPropertyValue('--layout-visualization').replace(/[<>]/g, '')) + html;
 }
 
@@ -49,7 +49,7 @@ export const VISUALIZATION_SHELL = `<!doctype html>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
 <style>
-  :root { color-scheme: light dark; font: var(--visualization-font); }
+  :root { color-scheme: light dark; font: var(--visualization-frame-font); }
   :where(body, body *, body *::before, body *::after) { border-radius: 0px !important; }
   body { margin: 0; padding: var(--layout-visualization); display: flow-root; }
   button, input, select { font: inherit; }

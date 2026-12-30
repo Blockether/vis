@@ -1,6 +1,6 @@
 .diff-search {
-  font-size: var(--diff-text, var(--text-body));
-  line-height: var(--diff-leading, var(--leading-ui));
+  font-size: var(--text-body);
+  line-height: var(--leading-ui);
   position: sticky;
   top: var(--diff-toolbar-height, 0px);
   z-index: 8;

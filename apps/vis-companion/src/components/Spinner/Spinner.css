@@ -1,13 +1,3 @@
-@layer base {
-  :root {
-    --spinner-foreground: initial;
-  }
-}
-
-@layer component-colors {
-  [data-slot="spinner"] { color: var(--spinner-foreground, revert-layer); }
-}
-
 @theme {
   /* The Braille spinner. It used to be React state: FOUR copies of
      `setInterval(() => setNow(Date.now()), 100)` (sessions skeleton, session

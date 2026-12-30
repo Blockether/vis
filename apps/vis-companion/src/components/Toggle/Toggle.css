@@ -1,25 +1,3 @@
-@layer base {
-  :root {
-    --toggle-radius: initial;
-    --toggle-foreground: initial;
-    --toggle-background: initial;
-    --toggle-selected-foreground: initial;
-    --toggle-selected-background: initial;
-  }
-}
-
 :root [data-slot='toggle'] {
-  border-radius: var(--toggle-radius, var(--control-radius));
-}
-
-@layer component-colors {
-  [data-slot="toggle"]:not(:is([aria-checked="true"], [aria-pressed="true"])) {
-    color: var(--toggle-foreground, revert-layer);
-    background-color: var(--toggle-background, revert-layer);
-  }
-
-  [data-slot="toggle"]:is([aria-checked="true"], [aria-pressed="true"]) {
-    color: var(--toggle-selected-foreground, revert-layer);
-    background-color: var(--toggle-selected-background, revert-layer);
-  }
+  border-radius: var(--control-radius);
 }

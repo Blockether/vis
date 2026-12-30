@@ -57,6 +57,6 @@ it('uses the same disjoint global and semantic layers in the SDK and the gallery
   expect(global.filter(name => name.startsWith('--palette-'))).toHaveLength(9);
   expect(semantic).toEqual(expect.arrayContaining(['--control-radius', '--palette-dialog-hint']));
   expect(directoryNames('DIALOG-BORDER')).toEqual({ global: [], semantic: ['--palette-dialog-border'] });
-  expect(directoryNames('--button-foreground')).toEqual({ global: [], semantic: [] });
-  expect(componentRoles('Button')).not.toContain('--button-radius');
+  expect(directoryNames('--sample-private')).toEqual({ global: [], semantic: [] });
+  expect(componentRoles('Button')).not.toContain('--layout-button-inset');
 });

@@ -153,7 +153,7 @@ export async function checkPhones(browser, base) {
     await desktop.evaluate(() => document.fonts.ready);
     await checkApplicationRows(desktop, 28);
     const narrow = await desktop.addStyleTag({ content: `
-      :root { --settings-picker-width: 192px; }
+      :root { --layout-settings-picker-width: 192px; }
       .settings-content > div { max-width: 419px; }
     ` });
     await checkApplicationRows(desktop, 28);

@@ -1,28 +1,5 @@
-@layer base {
-  :root {
-    --toast-meter-size: --spacing(1);
-    --toast-shadow: initial;
-    --toast-radius: initial;
-    --toast-foreground: initial;
-    --toast-background: initial;
-    --toast-border: initial;
-  }
-}
-
 :root [data-slot='toast'] {
-  border-radius: var(--toast-radius, var(--surface-radius));
-}
-
-[data-slot='toast'] {
-  --_shadow: var(--toast-shadow);
-}
-
-@layer component-colors {
-  [data-slot="toast"] {
-    color: var(--toast-foreground, revert-layer);
-    background-color: var(--toast-background, revert-layer);
-    border-color: var(--toast-border, revert-layer);
-  }
+  border-radius: var(--surface-radius);
 }
 
 @theme {

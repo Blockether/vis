@@ -1,31 +1,15 @@
 @layer base {
-  :root {
-    --dialog-shadow: initial;
-    --dialog-radius: initial;
-    --dialog-foreground: initial;
-    --dialog-content-foreground: initial;
-    --dialog-content-background: initial;
-    --dialog-content-border: initial;
-    --dialog-title-foreground: initial;
-    --dialog-description-foreground: initial;
-    --dialog-header-foreground: initial;
-    --dialog-header-background: initial;
-    --dialog-header-border: initial;
-    --dialog-pane-header-foreground: initial;
-    --dialog-pane-header-background: initial;
-    --dialog-pane-header-border: initial;
-  }
 
   [data-slot="dialog-header"], [data-slot="dialog-pane-header"] {
-    --icon-action: var(--header-icon-action, var(--panel-icon-action, inherit));
-    --icon-row: var(--header-icon-row, var(--panel-icon-row, inherit));
-    --icon-mark: var(--header-icon-mark, var(--panel-icon-mark, inherit));
+    --icon-action: var(--panel-icon-action, inherit);
+    --icon-row: var(--panel-icon-row, inherit);
+    --icon-mark: var(--panel-icon-mark, inherit);
   }
 }
 
 :root [data-slot='dialog']:not([data-screen]) [data-slot='dialog-content'],
 :root [data-shadow='dialog'] {
-  border-radius: var(--dialog-radius, var(--surface-radius));
+  border-radius: var(--surface-radius);
 }
 
 @media (width < 40rem), (pointer: coarse) {
@@ -51,39 +35,6 @@
 }
 
 @utility type-pane-title { @apply text-(length:--text-body); }
-
-[data-slot='dialog-content'] {
-  --_shadow: var(--dialog-shadow);
-}
-
-[data-shadow='dialog'] {
-  --_shadow: var(--dialog-shadow);
-}
-
-@layer component-colors {
-  [data-slot="dialog"] { color: var(--dialog-foreground, revert-layer); }
-
-  [data-slot="dialog-content"] {
-    color: var(--dialog-content-foreground, revert-layer);
-    background-color: var(--dialog-content-background, revert-layer);
-    border-color: var(--dialog-content-border, revert-layer);
-  }
-
-  [data-slot="dialog-title"] { color: var(--dialog-title-foreground, revert-layer); }
-  [data-slot="dialog-description"] { color: var(--dialog-description-foreground, revert-layer); }
-
-  [data-slot="dialog-header"] {
-    color: var(--dialog-header-foreground, revert-layer);
-    background-color: var(--dialog-header-background, revert-layer);
-    border-color: var(--dialog-header-border, revert-layer);
-  }
-
-  [data-slot="dialog-pane-header"] {
-    color: var(--dialog-pane-header-foreground, revert-layer);
-    background-color: var(--dialog-pane-header-background, revert-layer);
-    border-color: var(--dialog-pane-header-border, revert-layer);
-  }
-}
 
 /* A screen over the whole window (`Dialog variant="screen"`) has its own band for the
    traffic lights, so no strip stands above it. */

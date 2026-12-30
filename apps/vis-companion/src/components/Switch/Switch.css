@@ -1,12 +1,7 @@
 @layer base {
   :root {
-    --switch-inset: --spacing(0.5);
-    --switch-radius: initial;
-    --switch-thumb-background: initial;
-    --switch-background: initial;
-    --switch-checked-background: initial;
     --layout-switch-height: --spacing(5);
-    --layout-switch-inset: var(--switch-inset);
+    --layout-switch-inset: var(--layout-hairline);
   }
 }
 
@@ -22,11 +17,5 @@
 }
 
 :root :is([data-slot='switch'], [data-slot='switch-thumb']) {
-  border-radius: var(--switch-radius, var(--control-radius));
-}
-
-@layer component-colors {
-  [data-slot="switch-thumb"] { background-color: var(--switch-thumb-background, revert-layer); }
-  [data-slot="switch"][aria-checked="false"] { background-color: var(--switch-background, revert-layer); }
-  [data-slot="switch"][aria-checked="true"] { background-color: var(--switch-checked-background, revert-layer); }
+  border-radius: var(--control-radius);
 }

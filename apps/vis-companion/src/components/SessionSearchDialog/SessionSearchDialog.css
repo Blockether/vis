@@ -1,17 +1,1 @@
-@layer base {
-  :root {
-    --sidebar-search-background: initial;
-  }
-
-  [data-slot="sidebar-search"] {
-    --icon-action: var(--sidebar-icon-action, inherit);
-    --icon-row: var(--sidebar-icon-row, inherit);
-    --icon-mark: var(--sidebar-icon-mark, inherit);
-  }
-}
-
 @utility pl-layout-rail-leading { padding-left: var(--rail-leading, var(--layout-gutter)); }
-
-@layer component-colors {
-  [data-slot="sidebar-search"] { background-color: var(--sidebar-search-background, revert-layer); }
-}

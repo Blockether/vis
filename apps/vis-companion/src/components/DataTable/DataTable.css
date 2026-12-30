@@ -1,19 +1,3 @@
-@layer base {
-  :root {
-    --inactive-sort-opacity: 0.5;
-    --table-radius: initial;
-    --table-background: initial;
-    --table-border: initial;
-  }
-}
-
 :root [data-table-frame] {
-  border-radius: var(--table-radius, var(--surface-radius));
-}
-
-@layer component-colors {
-  [data-table-frame] {
-    background-color: var(--table-background, revert-layer);
-    border-color: var(--table-border, revert-layer);
-  }
+  border-radius: var(--surface-radius);
 }

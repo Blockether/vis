@@ -98,10 +98,17 @@ async function checkActivity(page, base, touch) {
     assert.ok(meta.length);
     for (const pair of meta) assert.deepEqual(pair, [1, mark], 'Activity metadata at ' + width);
   }
-  const override = await page.addStyleTag({ content: ':root { --height-sm: 48px; --transcript-icon-row: 18px; }' });
   const group = page.locator('[data-activity-group]').first();
-  assert.deepEqual(await group.evaluate((node) => [node.querySelector('button').offsetHeight, node.firstElementChild.offsetWidth]), [48, 18]);
-  await override.evaluate((node) => node.remove());
+  // The transcript inherits the shared icon role. A rule on the transcript wins over it.
+  for (const [icons, expected] of [
+    [':root { --icon-row: 18px; }', 18],
+    [':root { --icon-row: 18px; } .transcript-column { --icon-row: 20px; }', 20],
+  ]) {
+    const override = await page.addStyleTag({ content: ':root { --height-sm: 48px; } ' + icons });
+    assert.deepEqual(await group.evaluate((node) => [node.querySelector('button').offsetHeight, node.firstElementChild.offsetWidth]),
+      [48, expected], icons);
+    await override.evaluate((node) => node.remove());
+  }
 }
 
 async function checkQueue(page, touch) {
@@ -198,10 +205,10 @@ export async function checkSessionSizes(browser, base) {
         if (style) await style.evaluate((node) => node.remove());
       }
       await page.setViewportSize({ width: 320, height: 640 });
-      const override = await page.addStyleTag({ content: `:root {
-        --height-sm: 34px; --height-md: 48px;
-        --composer-model-inset: 10px;
-      }` });
+      const override = await page.addStyleTag({ content: `
+        :root { --height-sm: 34px; --height-md: 48px; }
+        [data-composer-controls] { padding-inline: 10px; }
+      ` });
       assert.deepEqual(await page.evaluate(() => {
         const model = document.querySelector('[data-composer-controls]');
         return [document.querySelector('[data-message-actions]').parentElement.offsetHeight,

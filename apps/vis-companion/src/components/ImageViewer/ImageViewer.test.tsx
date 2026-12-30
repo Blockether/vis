@@ -903,12 +903,12 @@ describe('a mouse while the pen is out', () => {
     expect(parseFloat(actions.style.left) + actions.offsetWidth).toBeLessThanOrEqual(320 - 64);
     const style = document.documentElement.style;
     style.setProperty('--annotation-family', 'monospace');
-    style.setProperty('--annotation-weight', '400');
+    style.setProperty('--weight-heading', '400');
     try {
       act(() => control('Edit text').click());
     } finally {
       style.removeProperty('--annotation-family');
-      style.removeProperty('--annotation-weight');
+      style.removeProperty('--weight-heading');
     }
     expect(document.querySelector('textarea')).toHaveValue('Original');
     expect(document.querySelector('textarea')).toHaveFocus();

@@ -1,15 +1,11 @@
 @layer base {
   :root {
-    --visualization-font: ui-monospace, monospace;
-    --visualization-text: 14px;
-    --visualization-leading: 1.5;
-    --visualization-inset: 8px;
-    --layout-visualization: var(--visualization-inset);
+    --layout-visualization: var(--space-sm);
   }
 }
 
 :root {
-  --visualization-frame-font: var(--visualization-text)/var(--visualization-leading) var(--visualization-font);
+  --visualization-frame-font: var(--text-message)/1.5 ui-monospace, monospace;
 }
 
 /* In Chrome device emulation the sandbox raster is clipped to the root

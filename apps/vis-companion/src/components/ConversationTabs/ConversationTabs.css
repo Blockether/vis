@@ -1,8 +1,8 @@
 @layer base {
   .sidebar-header {
-    --icon-action: var(--header-icon-action, var(--panel-icon-action, inherit));
-    --icon-row: var(--header-icon-row, var(--panel-icon-row, inherit));
-    --icon-mark: var(--header-icon-mark, var(--panel-icon-mark, inherit));
+    --icon-action: var(--panel-icon-action, inherit);
+    --icon-row: var(--panel-icon-row, inherit);
+    --icon-mark: var(--panel-icon-mark, inherit);
   }
 }
 

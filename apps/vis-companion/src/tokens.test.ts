@@ -13,8 +13,8 @@ const tokens = readFileSync('src/tokens.css', 'utf8');
 const palettes = readFileSync('src/lib/themes.generated.css', 'utf8');
 const names = (css: string) => new Set(properties(css));
 const own = [...ownSheets.values()];
-/** The public defaults of the app: the shared scales and what each component adds. */
-const publicDefaults = [tokens, ...own].flatMap(settings).filter(({ rule }) => rule === ':root');
+/** Only the shared sheet supplies public dimensions. */
+const publicDefaults = settings(tokens).filter(({ rule }) => rule === ':root');
 const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], { exclude: ['**/*.test.*', '**/*.example.tsx'] })
   .map((file) => ({ file: file.replaceAll('\\', '/'), source: readFileSync(file, 'utf8') }));
 const values = (css: string) =>
@@ -47,7 +47,7 @@ it('sets each public variable in one style sheet and uses each one', () => {
   expect([...known].filter((name) => !used.has(name))).toEqual([]);
 });
 
-// A user writes `:root { --switch-radius: 6px }` in a file of their own. A rule outside each layer wins.
+// A user writes `:root { --control-radius: 6px }` in a file of their own. A rule outside each layer wins.
 it('keeps each public default in the base layer, so a style sheet of a user wins', () => {
   const known = new Set(publicDefaults.map(({ name }) => name));
   const loose = [tokens, ...own].flatMap(declarations)
@@ -120,11 +120,8 @@ it('gives links a readable colour in every theme', () => {
 
 it('uses square defaults and keeps the Modern radii independent of spacing', () => {
   const radii = publicDefaults.filter(({ name }) => name.endsWith('-radius'));
-  expect(radii.length).toBeGreaterThan(10);
-  for (const { name, value } of radii) {
-    expect(value, name).toBe(['--control-radius', '--surface-radius', '--composer-radius'].includes(name)
-      ? '0px' : 'initial');
-  }
+  expect(radii.map(({ name }) => name)).toEqual(['--control-radius', '--surface-radius']);
+  for (const { value } of radii) expect(value).toBe('0px');
   expect(modern).toContain('--control-radius: 0.5rem;');
   expect(modern).toContain('--surface-radius: 0.75rem;');
 });
@@ -132,7 +129,7 @@ it('uses square defaults and keeps the Modern radii independent of spacing', () 
 it('keeps the larger touch defaults and uses pointer-only sizing for list rows', () => {
   // User report: menu rows grew in a narrow window with a mouse. Their size follows the pointer only.
   const pointerOnly = publicDefaults.filter(({ within }) => within.includes('@variant pointer-fine'));
-  expect(pointerOnly.map(({ name }) => name)).toEqual(['--height-sm', '--height-md', '--height-lg', '--menu-padding']);
+  expect(pointerOnly.map(({ name }) => name)).toEqual(['--height-sm', '--height-md', '--height-lg']);
   expect([...mouse.keys()].sort()).toEqual(['--icon-action', '--icon-chip', '--icon-mark', '--icon-row']);
   expect([...names(tokens)].filter(name => name.includes('height') || name === '--touch-target'))
     .toEqual(['--height-sm', '--height-md', '--height-lg']);
@@ -180,24 +177,17 @@ it('gives the icon controls of every bar one size and one gap', () => {
   expect(ownGap).toEqual(['crop-tools']);
 });
 
-const slotRoles = new Map([
-  ['search-input', 'search'], ['color-picker', 'swatch-picker'],
-  ['color-editor', 'swatch-editor'], ['dictate-button', 'dictate'], ['save-indicator', 'save-status'],
-]);
-
 // Wrappers keep the slot of the control they render. Check the marker used by their own rule.
 const wrapperMarkers = new Map([
   ['level-slider', 'level-slider'], ['dictate-button', 'data-dictate'], ['save-indicator', 'data-save-status'],
   ['setting-info', 'data-setting-info'], ['sheet', 'data-side'],
 ]);
 
-function checkComponent(name: string, source: string, css = '') {
-  const role = slotRoles.get(name) ?? name;
+function checkComponent(name: string, source: string) {
   const marker = wrapperMarkers.get(name);
   if (marker ? !source.includes(marker) : !/(?:data-slot=|['"]data-slot['"]:\s*)['"][\w-]+['"]/.test(source)) {
     return 'missing component marker';
   }
-  if (!css.includes('var(--' + role + '-')) return 'missing component variable';
 }
 
 // The group of the example says what is a control. Icons only draw.
@@ -210,16 +200,16 @@ function control(file: string) {
   return name && controls.has(name) ? name : undefined;
 }
 
-it('checks shared bindings and requires a marker and local variables for other controls', () => {
+it('checks shared bindings and requires a marker and shared variables for other controls', () => {
   expect(checkComponent('sample', '<div />')).toBe('missing component marker');
-  expect(checkComponent('sample', '<div data-slot="sample" />')).toBe('missing component variable');
+  expect(checkComponent('sample', '<div data-slot="sample" />')).toBeUndefined();
   expect(controls.size).toBeGreaterThan(20);
   const wrong = sources.flatMap(({ file, source }) => {
     const name = control(file);
     if (!name) return [];
     if (!componentRoles(name).length) return [file + ' has no public variables'];
     if (sharedBindings.has(name)) return [];
-    const fault = checkComponent(role(name), source, ownSheets.get(file.replace(/tsx$/, 'css')));
+    const fault = checkComponent(role(name), source);
     return fault ? [file + ' ' + fault] : [];
   });
   expect(wrong).toEqual([]);
@@ -234,11 +224,7 @@ it('accounts for every component size at both phone widths', () => {
   const regular = sizes('@media (width < 40rem)');
   const small = sizes('@media (width < 22.5rem)');
   const fixed = new Set([
-    'small-action-size',
-    'choice-mark-size', 'range-thumb-size', 'range-track-size',
-    'avatar-small-size', 'avatar-size', 'avatar-large-size', 'toast-meter-size', 'status-mark-size',
-    'focus-width', 'focus-thin-width', 'diff-add-rail-width',
-    'selection-edge-width', 'file-bar-edge-width',
+    'small-action-size', 'choice-mark-size', 'status-mark-size', 'focus-width', 'focus-thin-width', 'selection-edge-width',
   ]);
   const dimensions = [...defaults].filter(([key, value]) => value !== 'initial' &&
     /(?:-(?:height|size|width)$|^icon-(?:action|row|mark|chip)$|^settings-close-icon$|^touch-target$)/.test(key));
@@ -252,24 +238,9 @@ it('accounts for every component size at both phone widths', () => {
   for (const block of [regular, small]) expect(block.has('touch-target')).toBe(false);
 });
 
-it('gives every named component a public theme control', () => {
-  const slots = new Set(sources.filter(({ file }) => file.endsWith('.tsx'))
-    .flatMap(({ source }) => Array.from(source.matchAll(/(?:data-slot=|['"]data-slot['"]:\s*)['"]([a-z-]+)['"]/g), ([, slot]) => slot)));
-  // The colours of every slot stand in the layer that a theme can revert.
-  const components = own.flatMap((css) => css.split('\n@layer component-colors {').slice(1).map((part) => part.slice(0, part.indexOf('\n}')))).join('\n');
-  const styled = new Set(Array.from(components.matchAll(/data-slot="([a-z-]+)"/g), ([, slot]) => slot));
-  expect([...slots].filter((slot) => !styled.has(slot))).toEqual([]);
-  expect([...styled].filter((slot) => !slots.has(slot))).toEqual([]);
-  const bindings = [...components.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
-  for (const slot of slots) {
-    const role = slotRoles.get(slot) ?? slot;
-    expect(bindings.some(([, selector, body]) =>
-      selector.includes('data-slot="' + slot + '"') && body.includes('var(--' + role + '-')), slot).toBe(true);
-  }
-  for (const [, selector, body] of bindings) {
-    if (!selector.includes('data-slot=')) continue;
-    expect(body, selector).toMatch(/var\(--[\w-]+, (?:var\(--[\w-]+, )?revert-layer\)/);
-  }
+it('uses the normal cascade for scoped slot styles', () => {
+  expect(appStyles).not.toContain('@layer component-colors');
+  expect(appStyles).not.toContain('revert-layer');
 });
 
 it('gives shared controls, navigation, composer and activity rows a minimum height by role', () => {
@@ -299,4 +270,9 @@ it('keeps focus, opacity, shadows and transitions on shared roles', () => {
 it('keeps the type catalog free of local sizes and tracking', () => {
   const catalog = readFileSync('src/typography.css', 'utf8').split('#vis-boot-recovery')[0];
   expect(catalog.match(/(?:text|leading|tracking)-\[-?[\d.]|(?:font-size|line-height|letter-spacing):\s*\d+px/g)).toBeNull();
+});
+
+it('keeps component and scene sheets free of independent theme defaults', () => {
+  const local = [...ownSheets].flatMap(([file, css]) => settings(css).map(({ name }) => file + ' ' + name));
+  expect(local).toEqual([]);
 });

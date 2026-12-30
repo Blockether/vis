@@ -23,8 +23,13 @@ async function checkFileTabs(page, device) {
     });
     assert.ok(reachable, device + '/file tab: 36 by 44 close target');
   }
-  for (const tokens of ['', '--space-sm: 12px;', '--tab-icon-row: 15px;']) {
-    const style = await page.addStyleTag({ content: `:root { ${tokens} }` });
+  for (const [tokens, leadWidth] of [
+    [':root {}'],
+    [':root { --space-sm: 12px; }'],
+    [':root { --icon-row: 15px; }', 15],
+    ['[role="tab"] { --icon-row: 15px; }', 15],
+  ]) {
+    const style = await page.addStyleTag({ content: tokens });
     const tabs = await page.getByRole('tablist', { name: 'Open files' }).locator('[data-button-group]').evaluateAll((items) =>
       items.map((item) => {
         const tab = item.getBoundingClientRect();
@@ -36,6 +41,7 @@ async function checkFileTabs(page, device) {
         const name = getComputedStyle(item.querySelector('[role="tab"]'));
         const paint = getComputedStyle(button);
         return {
+          lead: lead.width,
           left: lead.left - tab.left,
           right: end - cross.right,
           centre: (cross.top + cross.bottom - lead.top - lead.bottom) / 2,
@@ -47,7 +53,8 @@ async function checkFileTabs(page, device) {
         };
       }));
     assert.equal(tabs.length, 3);
-    for (const { left, right, centre, gap, seam, target, matchesTab } of tabs) {
+    for (const { lead, left, right, centre, gap, seam, target, matchesTab } of tabs) {
+      if (leadWidth) assert.ok(Math.abs(lead - leadWidth) < 0.1, `${device}/file tab ${tokens}: leading icon ${lead}, expected ${leadWidth}`);
       assert.ok(Math.abs(seam) < 0.1, `${device}/file tab ${tokens}: ${seam}px between two tabs`);
       assert.ok(Math.abs(centre) < 0.1 && Math.abs(gap) < 0.1, `${device}/file tab ${tokens}: cross off centre by ${centre}, gap ${gap}`);
       assert.ok(matchesTab, `${device}/file tab ${tokens}: colours of the cross`);

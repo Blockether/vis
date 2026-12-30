@@ -1,24 +1,8 @@
 @layer base {
   :root {
-    --model-picker-font: initial;
-    --model-picker-text: initial;
-    --model-picker-leading: initial;
-    --model-picker-weight: initial;
-    --model-picker-inset: initial;
-    --model-picker-gap: initial;
-    --provider-selected-background: initial;
-    --model-picker-icon-row: initial;
-    --model-picker-foreground: initial;
-    --model-picker-background: initial;
-    --model-picker-selected-foreground: initial;
-    --model-picker-selected-background: initial;
-    --layout-model-inset: var(--model-picker-inset, var(--layout-gutter));
-    --layout-model-gap: var(--model-picker-gap, var(--layout-md));
+    --layout-model-inset: var(--layout-gutter);
+    --layout-model-gap: var(--layout-md);
     --layout-model-height: var(--height-lg);
-  }
-
-  .picker-body {
-    --icon-row: var(--model-picker-icon-row, inherit);
   }
 }
 
@@ -41,7 +25,7 @@
     border-width: 0 0 1px;
 
     &:not(:focus-within) {
-      border-color: var(--search-border, var(--color-dialog-edge));
+      border-color: var(--color-dialog-edge);
     }
   }
 }
@@ -167,7 +151,7 @@
   }
 
   &[aria-pressed='true'] {
-    background: var(--provider-selected-background, color-mix(in oklab, var(--palette-fg) 14%, var(--color-panel)));
+    background: color-mix(in oklab, var(--palette-fg) 14%, var(--color-panel));
   }
 }
 
@@ -190,24 +174,12 @@
 
 /* The provider and model lists sit beside their own search and effort controls. */
 .picker-body {
-  font-family: var(--model-picker-font, inherit);
-  font-size: var(--model-picker-text, inherit);
-  line-height: var(--model-picker-leading, inherit);
-  font-weight: var(--model-picker-weight, inherit);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: inherit;
 }
 
 .picker-model {
-  font-weight: var(--model-picker-weight, var(--weight-strong));
-}
-
-@layer component-colors {
-  .picker-body {
-    color: var(--model-picker-foreground, revert-layer);
-    background-color: var(--model-picker-background, revert-layer);
-  }
-
-  .picker-model[aria-pressed="true"] {
-    color: var(--model-picker-selected-foreground, revert-layer);
-    background-color: var(--model-picker-selected-background, revert-layer);
-  }
+  font-weight: var(--weight-strong);
 }

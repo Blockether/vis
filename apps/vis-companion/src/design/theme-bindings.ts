@@ -18,6 +18,7 @@ export const sharedBindings = new Map<string, SharedBinding>([
   ['EmptyPane', direct],
   ['ErrorBoundary', direct],
   ['FormLabel', { kind: 'child', component: 'Text' }],
+  ['IconText', { kind: 'inherited', variables: prose }],
   ['JustifiedProse', { kind: 'inherited', variables: prose }],
   ['LinkedText', direct],
   ['LiveText', { kind: 'inherited', variables: [...prose, '--text-ui', '--leading-ui', '--palette-ai-bubble-fg'] }],
