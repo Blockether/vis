@@ -146,8 +146,27 @@ fn fresh_process_reopens_local_identity() {
     exercise(&std::env::current_exe().unwrap(), TURN_FIXTURE);
 }
 
+// Use the workspace toolchain in docs/dev/RUST.md. Leave VIS_BUILD_IDENTITY_ROOT
+// unset. Never export a passphrase. Build both test executables from the same checkout:
+//
+// cargo test --locked -p vis-gateway-server --features identity-bootstrap --lib --no-run
+// cargo test --locked -p vis-gateway-server --features identity-bootstrap,turn-fixture --lib --no-run
+//
+// Set A and B to the distinct absolute executable paths printed above, in order.
+// Use only trusted binaries you just built. Each invocation runs the other binary:
+//
+// VIS_TEST_REBUILT_GATEWAY_LIB="$B" "$A" --ignored rebuilt_process_reopens_local_identity
+// VIS_TEST_REBUILT_GATEWAY_LIB="$A" "$B" --ignored rebuilt_process_reopens_local_identity
+//
+// Expect one pass per invocation. The child must use the opposite turn-fixture setting,
+// reject a wrong passphrase and reopen both fixture identities without setup.
+// This does not test older releases or require a running gateway or live database.
+// Also run the ordinary and opt-in suites, including PTY and redirected input cases:
+//
+// cargo test --locked -p vis-gateway-server -- --test-threads=4
+// cargo test --locked -p vis-gateway-server --features identity-bootstrap --lib -- --test-threads=4
 #[test]
-#[ignore = "Requires a trusted second libtest build; see docs/dev/LOCAL-IDENTITY.md"]
+#[ignore = "Requires two trusted libtest builds; see instructions above"]
 fn rebuilt_process_reopens_local_identity() {
     let exe = PathBuf::from(std::env::var_os(REBUILT).unwrap());
     assert!(exe.is_absolute());
