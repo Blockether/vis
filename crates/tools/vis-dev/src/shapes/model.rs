@@ -120,7 +120,18 @@ impl Documents {
             .filter_map(|route| route.get("operations")?.as_object())
             .flat_map(Map::values);
         let names = operations.filter_map(|operation| operation.get("request_schema")?.as_str());
+        // The signed identity portal is not in the SDK route catalog.
+        let identity_chat = [
+            "space_room",
+            "space_share",
+            "space_write",
+            "space_open",
+            "space_session_ref",
+            "space_session_turn",
+            "space_session_interrupt",
+        ];
         names
+            .chain(identity_chat)
             .map(|name| match name.split_once(".json#") {
                 Some((file, pointer)) => At::new(file, pointer),
                 None => At::new(GATEWAY, "").child("$defs").child(name),

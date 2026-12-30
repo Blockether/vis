@@ -5,10 +5,8 @@ use super::*;
 use ring::rand::{SecureRandom, SystemRandom};
 
 // The entry sequence and membership changes share one SQLite writer. A role
-// change keeps the join boundary. Rejoining always replaces it. Members from
-// before history existed start at the current end, never an implicit backlog.
-pub(in crate::spaces) const SCHEMA: &str = "BEGIN IMMEDIATE;
-CREATE TABLE IF NOT EXISTS space_entry (
+// change keeps the join boundary. Rejoining always replaces it.
+pub(in crate::spaces) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS space_entry (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     space BLOB NOT NULL REFERENCES space(id),
     id BLOB NOT NULL UNIQUE CHECK(length(id)=16),
@@ -33,11 +31,7 @@ CREATE TRIGGER IF NOT EXISTS space_rejoin_window AFTER UPDATE ON space_member
 WHEN OLD.role IS NULL AND NEW.role IS NOT NULL BEGIN
     UPDATE space_window SET after_seq=(SELECT coalesce(max(seq),0) FROM space_entry WHERE space=NEW.space)
     WHERE space=NEW.space AND participant=NEW.participant;
-END;
-INSERT OR IGNORE INTO space_window
-    SELECT m.space,m.participant,(SELECT coalesce(max(seq),0) FROM space_entry WHERE space=m.space)
-    FROM space_member m;
-COMMIT;";
+END;";
 
 /// Random, not a sequence number or a grant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

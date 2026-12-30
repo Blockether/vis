@@ -5,7 +5,7 @@ use crate::{
     council::{self, Message, Purpose, ReadAnswer, ReadRequest},
     http::arguments,
     rules::Shape,
-    services::{ApiFuture, RouteRow},
+    services::{ApiFuture, RouteRow, Routing as RoutingPort},
     signal::Signal,
     store::{ModelPin, SessionFacts},
     tasks::announce,
@@ -465,7 +465,13 @@ async fn spawn_route(
     context: &ParentContext,
 ) -> Result<ModelPin, ApiError> {
     let sid = &parent.session.id;
-    let configured = configured_routes(gw, sid, BuiltIn::SubagentModels).await?;
+    let configured = configured_routes(
+        gw,
+        sid,
+        BuiltIn::SubagentModels,
+        gw.services().routing.as_ref(),
+    )
+    .await?;
     if let Some(first) = configured.and_then(|routes| routes.into_iter().next()) {
         return Ok(ModelPin {
             provider: first.provider,
@@ -1055,15 +1061,15 @@ async fn configured_routes(
     gw: &Gateway,
     sid: &str,
     setting: BuiltIn,
+    routing: &dyn RoutingPort,
 ) -> Result<Option<Vec<ModelPref>>, ApiError> {
     let setting = crate::routes::settings::effective_setting(gw, Some(sid), setting).await?;
     let wanted = Priority::of(&setting);
     if wanted.is_empty {
         return Ok(None);
     }
-    let routing = &gw.services().routing;
     let rows = routing.route_rows(sid, wanted.models()).await?;
-    scoped_routes(gw, &wanted, &rows, sid).await
+    resolve_scoped_routes(routing, &wanted, &rows, sid).await
 }
 
 /// The routes of a session in priority order. A provider that the router or the session's
@@ -1074,7 +1080,15 @@ pub(crate) async fn scoped_routes(
     rows: &[RouteRow],
     sid: &str,
 ) -> Result<Option<Vec<ModelPref>>, ApiError> {
-    let routing = &gw.services().routing;
+    resolve_scoped_routes(gw.services().routing.as_ref(), wanted, rows, sid).await
+}
+
+async fn resolve_scoped_routes(
+    routing: &dyn RoutingPort,
+    wanted: &Priority,
+    rows: &[RouteRow],
+    sid: &str,
+) -> Result<Option<Vec<ModelPref>>, ApiError> {
     let blocked = routing.project_blocked(sid).await?;
     let routes = ordered_routes(wanted.models(), rows, |provider, account| {
         !blocked.contains(provider)
@@ -1115,7 +1129,16 @@ impl Sticky {
 }
 
 pub async fn session_routes(gw: &Gateway, sid: &str) -> Result<Option<Sticky>, ApiError> {
-    sticky_routes(gw, sid, BuiltIn::ModelRouting, None).await
+    session_routes_with(gw, sid, gw.services().routing.as_ref()).await
+}
+
+/// Resolve the same settings against a host-supplied catalog, e.g. native-only shared turns.
+pub async fn session_routes_with(
+    gw: &Gateway,
+    sid: &str,
+    routing: &dyn RoutingPort,
+) -> Result<Option<Sticky>, ApiError> {
+    sticky_routes(gw, sid, BuiltIn::ModelRouting, None, routing).await
 }
 
 /// A session stays on the route and account it last ran on while they work. Only a pin
@@ -1126,12 +1149,12 @@ async fn sticky_routes(
     sid: &str,
     setting: BuiltIn,
     leader: Option<&str>,
+    routing: &dyn RoutingPort,
 ) -> Result<Option<Sticky>, ApiError> {
-    let Some(mut routes) = configured_routes(gw, sid, setting).await? else {
+    let Some(mut routes) = configured_routes(gw, sid, setting, routing).await? else {
         return Ok(None);
     };
     let store = &gw.services().store;
-    let routing = &gw.services().routing;
     let mut last = store.session_last_route(sid.into()).await?;
     if let Some(route) = &last {
         keep_first(&mut routes, route, |provider| {
@@ -1178,7 +1201,14 @@ fn keep_first(
 pub async fn subagent_routes(gw: &Gateway, sid: &str) -> Result<Option<Sticky>, ApiError> {
     let child = gw.services().store.agent_get(sid.into()).await?;
     let leader = child.as_ref().map(|row| row.leader_id.as_str());
-    sticky_routes(gw, sid, BuiltIn::SubagentModels, leader).await
+    sticky_routes(
+        gw,
+        sid,
+        BuiltIn::SubagentModels,
+        leader,
+        gw.services().routing.as_ref(),
+    )
+    .await
 }
 
 /// Why a child failed. `content` is the reply of its last turn, `None` without a turn.

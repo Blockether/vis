@@ -223,6 +223,19 @@ pub(super) fn local(name: &str, make: Make, door: Door) -> vis_tools::worker::ho
     })
 }
 
+/// Inspect built-in manifests without creating a worker or a scratch directory.
+pub(super) fn declares_provider(base: Option<&Path>, provider: &str) -> io::Result<bool> {
+    for (name, declaration, _) in PACKAGES {
+        if !base.is_some_and(|base| disabled(&base.join(name))) {
+            let declaration = super::Declaration::read(built(declaration())?)?;
+            if provider_declarations::declares(&declaration, provider) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Add the built-in packages to the global scope. A `.disabled` marker in
 /// the native store turns one off, as for an installed package.
 pub(super) fn select(source: &PackageScope<'_>, review: &mut Review) {

@@ -145,8 +145,8 @@ fn copy_turn(
     let id = new_id(db)?;
     let state = TurnStateId::new(new_id(db)?);
     let old_state = latest_turn(db, old)?.ok_or(Error::Invalid("Missing source turn"))?;
-    db.execute("INSERT INTO session_turn_soul(id,session_state_id,position,request_kind,created_at,checkpoint_pruned)
-        SELECT ?2,?3,?4,request_kind,min(created_at,?5-1),checkpoint_pruned FROM session_turn_soul WHERE id=?1",params![old,id,new_state.as_str(),position,now])?;
+    db.execute("INSERT INTO session_turn_soul(id,session_state_id,position,request_kind,from_space,created_at,checkpoint_pruned)
+        SELECT ?2,?3,?4,request_kind,from_space,min(created_at,?5-1),checkpoint_pruned FROM session_turn_soul WHERE id=?1",params![old,id,new_state.as_str(),position,now])?;
     let source = rows(
         db,
         "SELECT id FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY id",
@@ -310,7 +310,7 @@ impl SqliteStore {
         #[cfg(feature = "authority")]
         let gate = self.session_gate(sid)?;
         #[cfg(feature = "authority")]
-        let _change = crate::steering::changing(&gate)?;
+        let _change = crate::handoff::changing(&gate)?;
         if through.is_empty() {
             return Err(vis_store::Error::Invalid(
                 "persistance/missing-through-turn-id",

@@ -30,16 +30,21 @@ pub(crate) use project_files::separate;
 #[path = "project_sharing.rs"]
 pub(crate) mod sharing;
 
+#[cfg(test)]
+mod project_history_tests;
+
 /// A request may queue project work, never legacy Store or raw worker jobs.
 #[derive(Clone)]
 pub(crate) struct ProjectStore(NativeStore);
 
 #[derive(serde::Serialize)]
 pub(crate) struct SharedSession {
-    id: String,
+    #[serde(skip)]
+    pub(crate) epoch: vis_store_sqlite::handoff::SessionEpoch,
+    pub(crate) id: String,
     title: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    spaces: Vec<String>,
+    pub(crate) spaces: Vec<String>,
 }
 
 pub(crate) struct Requests<'a>(&'a mut Worker);
@@ -156,6 +161,7 @@ impl Requests<'_> {
     pub(crate) fn project_sessions(
         &self,
         project: &str,
+        main: &vis_store_sqlite::SqliteStore,
         rooms: &HashMap<String, String>,
     ) -> vis_store::Result<Vec<SharedSession>> {
         self.shareable(project)?;
@@ -165,12 +171,23 @@ impl Requests<'_> {
                 && row.archived_at.is_none()
                 && !self.internal(&row.id, row.external_id.as_deref())?
             {
+                let gate = vis_store_sqlite::handoff::SessionGate::open(main, &row.id)
+                    .map_err(|_| vis_store::Error::Closed)?;
+                let pin = gate.pin(main).map_err(|_| vis_store::Error::Closed)?;
+                let epoch = gate.capture(&pin);
+                let row = self
+                    .0
+                    .db
+                    .session_get(&row.id)?
+                    .filter(|s| s.project_id.as_deref() == Some(project) && s.archived_at.is_none())
+                    .ok_or(vis_store::Error::Closed)?;
                 let spaces = row
                     .space_ids
                     .iter()
                     .filter_map(|id| rooms.get(id).cloned())
                     .collect();
                 sessions.push(SharedSession {
+                    epoch,
                     id: row.id,
                     title: row.title,
                     spaces,
@@ -181,7 +198,7 @@ impl Requests<'_> {
     }
 
     /// The newest questions and final answers. Never tool calls, code,
-    /// reasoning, raw pastes or Council turns.
+    /// reasoning, raw pastes, Council turns or Space turns.
     pub(crate) fn project_history(
         &self,
         project: &str,
@@ -197,8 +214,7 @@ impl Requests<'_> {
         if self.internal(&row.id, row.external_id.as_deref())? {
             return Err(vis_store::Error::Closed);
         }
-        let window = self.0.db.session_turn_window(session, 20, None)?;
-        let ids: Vec<_> = window.turns.into_iter().map(|turn| turn.id).collect();
+        let ids = self.0.db.project_history_turn_ids(session, 20)?;
         let mut turns = self.0.db.session_read_turns(session, &ids)?;
         let steps = self.0.db.iterations_meta(&ids)?;
         let answered = |id: &String| {

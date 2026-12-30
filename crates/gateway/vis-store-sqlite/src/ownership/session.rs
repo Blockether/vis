@@ -8,21 +8,15 @@ use crate::{
     sessions::get_session,
     sql::{CREATE_SOUL, CREATE_STATE},
 };
-use rusqlite::{Connection, params};
-use vis_contract::content::Block;
-use vis_store::{NewSession, SessionRecord, TurnStatus};
+use rusqlite::{Connection, Params, Row, params};
+use vis_contract::{content::Block, space_sharing::SpaceTurnView, turns::TurnStatus as Status};
+use vis_store::{AggregateKind, NewSession, PriorOutcome, SessionRecord, TurnStatus};
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct HistoryMessage {
     pub turn_id: String,
     pub question: String,
     pub answer: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct TurnActivity {
-    pub turn_id: String,
-    pub status: TurnStatus,
 }
 
 const VISIBLE_USER_TURNS: &str = "FROM session_turn_soul q
@@ -34,29 +28,199 @@ const VISIBLE_USER_TURNS: &str = "FROM session_turn_soul q
       AND q.request_kind='user' AND m.council_entry_id IS NULL
       AND m.content IS NOT NULL";
 
+const VISIBLE_TURN_COLUMNS: &str = "q.id, substr(coalesce(m.display_content,m.content),1,4096),
+    CASE WHEN ts.status='done' AND length(cast(ts.content_json AS blob))<=262144
+         -- A last step without a model is a host command, not an answer.
+         AND (SELECT i.llm_actual_provider FROM session_turn_iteration i
+              WHERE i.session_turn_state_id=ts.id
+              ORDER BY i.position DESC LIMIT 1) IS NOT NULL
+         THEN ts.content_json END";
+const HISTORY_LIMIT: usize = 20;
+
+fn history_message(cells: &mut Cells<'_>) -> rusqlite::Result<HistoryMessage> {
+    let turn_id: String = cells.get()?;
+    let question = cells.get()?;
+    let answer = cells
+        .text()?
+        .and_then(|content| final_answer(&turn_id, content));
+    Ok(HistoryMessage {
+        turn_id,
+        question,
+        answer,
+    })
+}
+
 fn history_in(db: &Connection, id: &str) -> crate::Result<Vec<HistoryMessage>> {
     const HISTORY: &str = text!(
-        "SELECT q.id, substr(coalesce(m.display_content,m.content),1,4096),
-                CASE WHEN ts.status='done' AND length(cast(ts.content_json AS blob))<=262144
-                     -- A last step without a model is a host command, not an answer.
-                     AND (SELECT i.llm_actual_provider FROM session_turn_iteration i
-                          WHERE i.session_turn_state_id=ts.id
-                          ORDER BY i.position DESC LIMIT 1) IS NOT NULL
-                     THEN ts.content_json END ",
+        "SELECT ",
+        VISIBLE_TURN_COLUMNS,
+        " ",
         VISIBLE_USER_TURNS,
-        " ORDER BY q.position DESC LIMIT 20"
+        " ORDER BY q.position DESC LIMIT ?2"
     );
-    let mut messages = crate::rows(db, HISTORY, [id], |row| {
-        let turn_id: String = row.get(0)?;
-        let content: Option<String> = row.get(2)?;
-        Ok(HistoryMessage {
-            question: row.get(1)?,
-            answer: content.and_then(|content| final_answer(&turn_id, &content)),
-            turn_id,
-        })
+    let mut messages = crate::rows(db, HISTORY, params![id, HISTORY_LIMIT], |row| {
+        history_message(&mut Cells::new(row))
     })?;
     messages.reverse();
     Ok(messages)
+}
+
+/// Persisted Space provenance. Only the gateway can authorize its Direct turns.
+pub enum SharedHistorySource<'a> {
+    LaunchReceipt(&'a str),
+    QueuedSharing(&'a str),
+}
+
+fn visible_turns(
+    db: &Connection,
+    sql: &str,
+    params: impl Params,
+    limit: usize,
+    mut project: impl FnMut(&Row<'_>) -> rusqlite::Result<Option<SpaceTurnView>>,
+) -> crate::Result<Vec<SpaceTurnView>> {
+    let mut statement = db.prepare_cached(sql)?;
+    let mut rows = statement.query(params)?;
+    let mut turns = Vec::new();
+    // Hidden turns must not displace visible history or queue entries.
+    while turns.len() < limit {
+        let Some(row) = rows.next()? else { break };
+        if let Some(turn) = project(row)? {
+            turns.push(turn);
+        }
+    }
+    Ok(turns)
+}
+
+fn shared_history_in(
+    db: &Connection,
+    id: &str,
+    allows_direct: impl Fn(&str, SharedHistorySource<'_>) -> bool,
+) -> crate::Result<Vec<SpaceTurnView>> {
+    const HISTORY: &str = text!(
+        "SELECT ",
+        VISIBLE_TURN_COLUMNS,
+        ", q.from_space,
+         CASE WHEN q.from_space THEN (
+             SELECT CASE WHEN typeof(a.content)='text' THEN a.content END
+             FROM extension_aggregate a
+             WHERE a.extension_id=?2 AND a.kind=?3 AND a.aggregate_key=json_quote(q.id)
+               AND a.scope_key='turn-state:' || ts.id AND a.session_soul_id=?1
+         ) END, ts.status, ts.prior_outcome ",
+        VISIBLE_USER_TURNS,
+        " AND ts.id IS NOT NULL ORDER BY q.position DESC"
+    );
+    let launch = AggregateKind::LaunchedTurn;
+    let mut turns = visible_turns(
+        db,
+        HISTORY,
+        params![id, launch.owner(), launch.stored()],
+        HISTORY_LIMIT,
+        |row| {
+            let mut cells = Cells::new(row);
+            let turn_id: String = cells.get()?;
+            let question = cells.text()?;
+            let content = cells.text()?;
+            let from_space: bool = cells.get()?;
+            let receipt = cells.text()?;
+            // Chat owns mentions. Only Direct turns scoped to this reader belong here.
+            if from_space
+                && !receipt
+                    .is_some_and(|r| allows_direct(&turn_id, SharedHistorySource::LaunchReceipt(r)))
+            {
+                return Ok(None);
+            }
+            let answer = content.and_then(|content| final_answer(&turn_id, content));
+            let stored = crate::turn_status(&mut cells)?;
+            let outcome = cells.text()?.and_then(PriorOutcome::from_wire);
+            let status = match stored {
+                TurnStatus::Running => Status::Streaming,
+                TurnStatus::Done => Status::Completed,
+                TurnStatus::Error => Status::Failed,
+                TurnStatus::Interrupted if outcome == Some(PriorOutcome::Cancelled) => {
+                    Status::Cancelled
+                }
+                TurnStatus::Interrupted => Status::Interrupted,
+            };
+            Ok(Some(SpaceTurnView {
+                id: turn_id,
+                interruptible: None,
+                status,
+                question: question.unwrap_or_default().into(),
+                answer,
+            }))
+        },
+    )?;
+    // Keep the latest visible started turn even if the queue fills the window.
+    let queued = shared_queue(
+        db,
+        id,
+        HISTORY_LIMIT - usize::from(!turns.is_empty()),
+        allows_direct,
+    )?;
+    turns.truncate(HISTORY_LIMIT - queued.len());
+    turns.reverse();
+    turns.extend(queued);
+    Ok(turns)
+}
+
+/// Before launch, the gateway's persisted input is the source of provenance.
+fn shared_queue(
+    db: &Connection,
+    id: &str,
+    limit: usize,
+    allows_direct: impl Fn(&str, SharedHistorySource<'_>) -> bool,
+) -> crate::Result<Vec<SpaceTurnView>> {
+    const QUEUED: &str = "SELECT turn_id, substr(coalesce(json_extract(body,'$.turn.display_request'),
+                                                           json_extract(body,'$.turn.request')),1,4096),
+        json_type(body,'$.input') IS 'object'
+            AND coalesce(json_type(body,'$.input.sharing'),'null')='null',
+        CASE WHEN json_type(body,'$.input.sharing') IS 'object'
+             THEN json_extract(body,'$.input.sharing') END
+        FROM (SELECT p.turn_id, p.position, CASE WHEN json_valid(p.payload) THEN p.payload END AS body
+              FROM gateway_pending_turn p WHERE p.session_id=?1 AND p.kind='queued'
+                AND NOT EXISTS(SELECT 1 FROM session_turn_soul q WHERE q.id=p.turn_id))
+        WHERE json_extract(body,'$.turn.turn_id')=turn_id
+          AND json_extract(body,'$.turn.session_id')=?1
+          AND json_extract(body,'$.turn.request_kind')='user'
+          AND json_extract(body,'$.turn.council_entry_id') IS NULL
+          AND json_type(body,'$.turn.request')='text'
+          AND coalesce(json_type(body,'$.turn.display_request'),'null') IN ('text','null')
+        ORDER BY position, turn_id";
+    visible_turns(db, QUEUED, [id], limit, |row| {
+        let mut cells = Cells::new(row);
+        let id: String = cells.get()?;
+        let question = cells.text()?;
+        let owner: bool = cells.get()?;
+        let sharing = cells.text()?;
+        let direct = sharing
+            .is_some_and(|json| allows_direct(&id, SharedHistorySource::QueuedSharing(json)));
+        Ok((owner || direct)
+            .then(|| SpaceTurnView::new(id, Status::Queued, question.unwrap_or_default().into())))
+    })
+}
+
+/// Read ordinary owner turns and authorized Direct turns, including status, in one snapshot.
+/// The caller must validate current Read consent and authorize each Direct source.
+pub fn shared_history(
+    store: &SqliteStore,
+    id: &str,
+    allows_direct: impl Fn(&str, SharedHistorySource<'_>) -> bool,
+) -> vis_store::Result<Vec<SpaceTurnView>> {
+    store.read(|db| {
+        let active = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM session_soul s WHERE s.id=?1
+                AND s.archived_at IS NULL AND s.claimed_at IS NOT NULL
+                AND s.parent_state_id IS NULL AND s.external_id IS NULL
+                AND EXISTS(SELECT 1 FROM session_state st WHERE st.session_soul_id=s.id)
+                AND NOT EXISTS(SELECT 1 FROM session_agent a WHERE a.session_id=s.id))",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !active {
+            return Err(Error::Invalid("inactive shared session"));
+        }
+        shared_history_in(db, id, allows_direct)
+    })
 }
 
 /// Reads only the exact shape of an answer. Another block or key can hold internal work.
@@ -91,13 +255,6 @@ pub fn provision(store: &SqliteStore, subject: &str) -> vis_store::Result<String
         )?;
         Ok(id)
     })
-}
-
-/// A live ordinary session and its exact project. This is not a file grant.
-#[derive(Debug, PartialEq, Eq)]
-pub struct MainProject {
-    pub id: String,
-    pub root: String,
 }
 
 /// Host-pinned row and independently derived gateway/human label.
@@ -273,43 +430,6 @@ impl Binding {
         })
     }
 
-    /// The steering desk supplies the active leader binding and gates every handoff.
-    pub fn steering_history(
-        &self,
-        store: &SqliteStore,
-        id: &str,
-        personal: Option<PersonalPin<'_>>,
-    ) -> vis_store::Result<Vec<HistoryMessage>> {
-        store.read(|db| {
-            self.require_active_target(db, id, personal)?;
-            history_in(db, id)
-        })
-    }
-
-    /// Only the latest visible turn's identity and status, not its work or output.
-    pub fn steering_activity(
-        &self,
-        store: &SqliteStore,
-        id: &str,
-        personal: Option<PersonalPin<'_>>,
-    ) -> vis_store::Result<Option<TurnActivity>> {
-        store.read(|db| {
-            self.require_active_target(db, id, personal)?;
-            const ACTIVITY: &str = text!(
-                "SELECT ts.status, q.id ",
-                VISIBLE_USER_TURNS,
-                " ORDER BY q.position DESC LIMIT 1"
-            );
-            crate::one(db, ACTIVITY, [id], |row| {
-                let mut cells = Cells::new(row);
-                Ok(TurnActivity {
-                    status: crate::turn_status(&mut cells)?,
-                    turn_id: cells.get()?,
-                })
-            })
-        })
-    }
-
     fn require_active_target(
         &self,
         db: &Connection,
@@ -461,34 +581,6 @@ impl Binding {
                    AND s.parent_state_id IS NULL AND st.parent_state_id IS NULL
                    AND s.forked_from_session_id IS NULL AND NOT EXISTS (SELECT 1 FROM space_member m WHERE m.session_id=s.id)
                    AND s.imported_from IS NULL AND s.external_id IS NULL AND s.claimed_at IS NOT NULL";
-
-    /// Only the verified gateway owner can supply MAIN_OWNER. Never accept a
-    /// project selected by the browser or a stale root from an older state.
-    pub fn steering_main_project(
-        &self,
-        store: &SqliteStore,
-        id: &str,
-    ) -> vis_store::Result<MainProject> {
-        store.read(|db| {
-            let project = db.query_row(
-                "SELECT s.project_id, r.root FROM session_soul s
-                 JOIN session_state st ON st.session_soul_id=s.id
-                 JOIN session_root r ON r.id=st.root_id
-                 WHERE s.id=?1 AND s.imported_from IS NULL AND s.forked_from_session_id IS NULL
-                 AND st.version=(SELECT max(version) FROM session_state WHERE session_soul_id=s.id)
-                 AND st.parent_state_id IS NULL",
-                [id],
-                |row| {
-                    Ok(MainProject {
-                        id: row.get(0)?,
-                        root: row.get(1)?,
-                    })
-                },
-            )?;
-            self.main_in(db, &project.id, &project.root, id, false)?;
-            Ok(project)
-        })
-    }
 
     /// Return the current root only for a live private session of this binding.
     pub fn private_root(&self, store: &SqliteStore, id: &str) -> vis_store::Result<String> {
@@ -689,46 +781,8 @@ pub fn with_pinned_unlink<T>(
 mod tests {
     use super::*;
 
-    #[test]
-    fn steering_projection_requires_the_active_owner_binding() {
-        use vis_store::{NewTurn, SessionStore, TurnStore};
-
-        let store = SqliteStore::memory().unwrap();
-        let bind = |subject: &str| Binding {
-            row: provision(&store, subject).unwrap(),
-            subject: subject.into(),
-        };
-        let owner = bind("owner");
-        let other = bind("other");
-        let id = owner
-            .create(
-                &store,
-                &NewSession {
-                    root: "/test".into(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        assert_eq!(owner.steering_activity(&store, &id, None).unwrap(), None);
-        let turn_id = store
-            .turn_create(&NewTurn {
-                session_id: id.clone(),
-                user_request: Some("question".into()),
-                ..Default::default()
-            })
-            .unwrap();
-        assert_eq!(
-            owner.steering_activity(&store, &id, None).unwrap(),
-            Some(TurnActivity {
-                turn_id,
-                status: TurnStatus::Running
-            }),
-        );
-        assert!(other.steering_activity(&store, &id, None).is_err());
-        assert!(other.steering_history(&store, &id, None).is_err());
-        assert!(store.session_set_archived(&id, true).unwrap().is_some());
-        assert!(owner.steering_activity(&store, &id, None).is_err());
-        assert!(owner.steering_history(&store, &id, None).is_err());
+    fn shared_history(store: &SqliteStore, id: &str) -> vis_store::Result<Vec<SpaceTurnView>> {
+        super::shared_history(store, id, |_, _| false)
     }
 
     #[test]
@@ -769,14 +823,6 @@ mod tests {
             id
         };
         let id = session(None);
-        assert_eq!(
-            main.steering_main_project(&store, &id).unwrap(),
-            MainProject {
-                id: growth.clone(),
-                root: "/growth".into()
-            }
-        );
-        assert!(person.steering_main_project(&store, &id).is_err());
         assert!(main.private_root(&store, &id).is_err());
         let audit = session(Some("prompt-audit:1"));
         let child = session(None);
@@ -798,7 +844,6 @@ mod tests {
             Some((id.clone(), Some("Report review".into())))
         );
         for hidden in [&audit, &child] {
-            assert!(main.steering_main_project(&store, hidden).is_err());
             assert!(choice(&main, growth_pin, hidden).is_err());
             assert!(!main.is_council_choice(&store, growth_pin, hidden).unwrap());
         }
@@ -812,7 +857,6 @@ mod tests {
         };
         assert!(choice(&main, owned, &id).is_err());
         store.session_set_project(&id, Some(&other)).unwrap();
-        assert!(main.steering_main_project(&store, &id).is_err());
         assert!(choice(&main, growth_pin, &id).is_err());
     }
 
@@ -1058,6 +1102,285 @@ mod tests {
         assert!(owner.personal_history(&store, "mine", "/bob", &id).is_err());
         store.session_set_archived(&id, true).unwrap();
         assert!(history().is_err());
+    }
+
+    #[test]
+    fn shared_history_returns_only_display_questions_and_final_model_prose() {
+        use vis_store::{NewTurn, SessionStore, TurnStatus, TurnStore};
+        let store = SqliteStore::memory().unwrap();
+        let id = store
+            .session_create(&NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(shared_history(&store, &id).unwrap().is_empty());
+        let turn = store
+            .turn_create(&NewTurn {
+                session_id: id.clone(),
+                user_request: Some("internal prompt".into()),
+                display_request: Some("display question".into()),
+                status: Some(TurnStatus::Done),
+                ..Default::default()
+            })
+            .unwrap();
+        store
+            .write(|db| {
+                db.execute(
+                    "INSERT INTO session_turn_iteration(id,session_turn_state_id,position,status,code,created_at,llm_assistant_prose)
+                     SELECT 'shared',id,1,'done','internal code',1,'intermediate prose'
+                     FROM session_turn_state WHERE session_turn_soul_id=?1",
+                    [&turn],
+                )?;
+                db.execute(
+                    "UPDATE session_turn_state SET content_json=?2 WHERE session_turn_soul_id=?1",
+                    params![turn, r#"[{"id":"block_1","type":"prose","markdown":"final prose"}]"#],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let mut expected = SpaceTurnView {
+            id: turn.clone(),
+            interruptible: None,
+            status: Status::Completed,
+            question: "display question".into(),
+            answer: None,
+        };
+        assert_eq!(
+            shared_history(&store, &id).unwrap().as_slice(),
+            std::slice::from_ref(&expected)
+        );
+        store
+            .write(|db| {
+                db.execute(
+                    "UPDATE session_turn_iteration SET llm_actual_provider='p',llm_actual_model='m'
+                     WHERE id='shared'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        expected.answer = Some("final prose".into());
+        assert_eq!(shared_history(&store, &id).unwrap(), [expected]);
+
+        store
+            .turn_retry(&turn, Some(TurnStatus::Running), None, None)
+            .unwrap()
+            .unwrap();
+        let rows = shared_history(&store, &id).unwrap();
+        assert_eq!(rows[0].status, Status::Streaming);
+        assert_eq!(rows[0].answer, None);
+    }
+
+    #[test]
+    fn shared_history_only_exposes_authorized_direct_launches() {
+        use vis_store::{AggregateKey, NewAggregate, NewTurn, QueueUpdate, SessionStore};
+        let store = SqliteStore::memory().unwrap();
+        let sid = store
+            .session_create(&NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let cases = [
+            (None, "UNSELECTED", None),
+            (Some("mention"), "UNSELECTED", None),
+            (Some("mention"), r#"{"publish":null,"files":[]}"#, None),
+            (
+                Some("mention"),
+                r#"{"publish":"selected","files":[]}"#,
+                None,
+            ),
+            (Some("direct"), "direct answer", Some("direct answer")),
+        ];
+        for (index, (receipt, markdown, expected)) in cases.into_iter().enumerate() {
+            let turn = format!("shared-{index}");
+            let receipt = receipt.map(|content| NewAggregate {
+                kind: AggregateKind::LaunchedTurn,
+                key: AggregateKey::Text(turn.clone()),
+                index: None,
+                content: Some(content.into()),
+                session: Some(sid.clone()),
+                turn_state: None,
+            });
+            store
+                .claim_session_turn(
+                    &NewTurn {
+                        id: Some(turn.clone()),
+                        session_id: sid.clone(),
+                        user_request: Some("internal prompt".into()),
+                        display_request: Some("display question".into()),
+                        from_space: true,
+                        status: Some(TurnStatus::Running),
+                        ..Default::default()
+                    },
+                    &QueueUpdate::default(),
+                    receipt.as_ref(),
+                )
+                .unwrap();
+            let history = || {
+                super::shared_history(&store, &sid, |_, source| {
+                    matches!(source, SharedHistorySource::LaunchReceipt("direct"))
+                })
+                .unwrap()
+            };
+            let running = expected.map(|_| {
+                SpaceTurnView::new(turn.clone(), Status::Streaming, "display question".into())
+            });
+            assert_eq!(history().as_slice(), running.as_slice());
+            store
+                .write(|db| {
+                    db.execute(
+                        "INSERT INTO session_turn_iteration
+                         (id,session_turn_state_id,position,status,code,created_at,llm_actual_provider,llm_actual_model)
+                         SELECT ?2,id,1,'done','',1,'p','m'
+                         FROM session_turn_state WHERE session_turn_soul_id=?1",
+                        params![turn, format!("mention-{index}")],
+                    )?;
+                    let content = vis_codec::json::to_string(&[Block::Prose {
+                        id: "block_1".into(),
+                        markdown: markdown.into(),
+                    }])?;
+                    db.execute(
+                        "UPDATE session_turn_state SET status='done',content_json=?2
+                         WHERE session_turn_soul_id=?1",
+                        params![turn, content],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+            let rows = history();
+            if let Some(answer) = expected {
+                let [row] = rows.as_slice() else {
+                    panic!("expected one authorized Direct turn");
+                };
+                assert_eq!(row.id, turn);
+                assert_eq!(row.question, "display question");
+                assert_eq!(row.status, Status::Completed);
+                assert_eq!(row.answer.as_deref(), Some(answer));
+            } else {
+                assert!(rows.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn shared_history_bounds_the_queue_without_hiding_the_current_turn() {
+        use vis_store::{
+            NewTurn, PendingTurnInput, QueueStore, QueueUpdate, SessionStore, TurnStore,
+        };
+        let store = SqliteStore::memory().unwrap();
+        let sid = store
+            .session_create(&NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let running = store
+            .turn_create(&NewTurn {
+                session_id: sid.clone(),
+                user_request: Some("running question".into()),
+                status: Some(TurnStatus::Running),
+                ..Default::default()
+            })
+            .unwrap();
+        let pending =
+            |id: &str, request_kind: &str, session: &str, shared: bool| PendingTurnInput {
+                turn_id: id.into(),
+                payload: serde_json::json!({"turn":{
+                "turn_id": id,
+                "session_id": session,
+                "request_kind": request_kind,
+                "request": "raw",
+                "display_request": "ą".repeat(4100),
+                "attachment_previews": ["private attachment"]
+            },"input":{"request":"internal", "sharing": shared.then(|| serde_json::json!({}))}})
+                .to_string(),
+            };
+        let mut turns = vec![
+            pending("council", "council", &sid, false),
+            pending("foreign", "user", "another session", false),
+            pending(&running, "user", &sid, false),
+            PendingTurnInput {
+                turn_id: "malformed".into(),
+                payload: "not JSON".into(),
+            },
+        ];
+        turns.extend((0..25).map(|i| pending(&format!("hidden-{i}"), "user", &sid, true)));
+        turns.extend((0..25).map(|i| pending(&format!("queued-{i}"), "user", &sid, false)));
+        store
+            .replace_session_queue(
+                &sid,
+                &QueueUpdate {
+                    turns,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let rows = shared_history(&store, &sid).unwrap();
+        assert_eq!(rows.len(), 20);
+        assert_eq!(rows[0].id, running);
+        assert_eq!(rows[0].status, Status::Streaming);
+        assert_eq!(rows[0].question, "running question");
+        for (i, row) in rows[1..].iter().enumerate() {
+            assert_eq!(row.id, format!("queued-{i}"));
+            assert_eq!(row.status, Status::Queued);
+            assert_eq!(row.question, "ą".repeat(4096));
+            assert_eq!(row.answer, None);
+        }
+    }
+
+    #[test]
+    fn shared_history_requires_an_active_ordinary_session() {
+        use vis_store::SessionStore;
+        let store = SqliteStore::memory().unwrap();
+        let id = store
+            .session_create(&NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(shared_history(&store, "missing").is_err());
+        for input in [
+            NewSession {
+                root: "/work".into(),
+                external_id: Some("external".into()),
+                ..Default::default()
+            },
+            NewSession {
+                root: "/work".into(),
+                claimed: Some(false),
+                ..Default::default()
+            },
+            NewSession {
+                root: "/work".into(),
+                parent_session_id: Some(id.clone()),
+                ..Default::default()
+            },
+        ] {
+            let hidden = store.session_create(&input).unwrap();
+            assert!(shared_history(&store, &hidden).is_err());
+        }
+        let agent = store
+            .session_create(&NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        store
+            .write(|db| {
+                db.execute(
+                    "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,title,depth,
+                     inherited_turns,spawn_key,spawn_fingerprint,checkpoint,created_at)
+                     VALUES(?1,?2,?2,'team','check','Check',1,0,'k','f',X'',1)",
+                    [&agent, &id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(shared_history(&store, &agent).is_err());
+        store.session_set_archived(&id, true).unwrap();
+        assert!(shared_history(&store, &id).is_err());
     }
 
     #[test]

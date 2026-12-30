@@ -1,0 +1,101 @@
+{
+  "space_room": {
+    "space": "space:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "audience": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "space_sessions": {
+    "sessions": [
+      {
+        "session": "opaque-space-session",
+        "title": "Review",
+        "owner": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "mine": true,
+        "revision": "opaque-space-revision",
+        "send": true,
+        "attached": true,
+        "permissions": [
+          {
+            "human": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "state": "invited"
+          }
+        ]
+      }
+    ]
+  },
+  "space_share": {
+    "space": "space:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "audience": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "session": "opaque-space-session",
+    "revision": "opaque-space-revision",
+    "action": "invite",
+    "human": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "space_shared": {
+    "ok": true
+  },
+  "space_write": {
+    "space": "space:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "audience": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "text": "Please review this.",
+    "mentions": [],
+    "request": "00000000-0000-0000-0000-000000000001"
+  },
+  "space_posted": {
+    "id": 1
+  },
+  "space_message": {
+    "id": 2,
+    "sender": "Review",
+    "sent_at": 100,
+    "mine": false,
+    "text": "Reviewed.",
+    "mentions": [],
+    "session": "opaque-space-session",
+    "files": [
+      {
+        "name": "result.txt",
+        "size": 42,
+        "media_type": "text/plain"
+      }
+    ]
+  },
+  "space_session_ref": {
+    "space": "space:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "audience": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "session": "opaque-space-session",
+    "revision": "opaque-space-revision"
+  },
+  "space_session_interrupt": {
+    "space": "space:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "audience": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "session": "opaque-space-session",
+    "revision": "opaque-space-revision",
+    "turn": "opaque-turn"
+  },
+  "space_session_turn": {
+    "space": "space:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "audience": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "session": "opaque-space-session",
+    "revision": "opaque-space-revision",
+    "request": "00000000-0000-0000-0000-000000000001",
+    "text": "Check."
+  },
+  "space_turn": {
+    "id": "opaque-turn",
+    "status": "queued"
+  },
+  "space_session_history": {
+    "turns": [
+      {
+        "id": "opaque-turn",
+        "status": "streaming",
+        "question": "Check."
+      }
+    ]
+  },
+  "space_open": {
+    "space": "space:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "id": 2,
+    "index": 0
+  }
+}

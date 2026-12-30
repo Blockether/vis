@@ -4,6 +4,8 @@ pub(crate) mod authors;
 use crate::discovery::{has_live_owner, this_owner};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+#[cfg(any(test, all(unix, feature = "identity-bootstrap")))]
+use vis_contract::space_sharing::SpaceTurn;
 use vis_contract::{
     calls::StoredCall,
     content::Block,
@@ -22,10 +24,10 @@ use vis_contract::{
 use vis_engine::{
     driver::{Record, Run},
     goal::Goal,
-    queue::Turn,
+    queue::{SessionQueue, Turn},
     transcript::{Step, ToolResult},
 };
-use vis_gateway_core::turns::StateAnswer;
+use vis_gateway_core::turns::{DirectHistoryScope, StateAnswer};
 
 struct ReplayHistory {
     cursor: db::HistoryCursor,
@@ -150,8 +152,64 @@ fn running(db: &dyn db::Store, run: &db::AbandonedRun) -> db::Result<bool> {
     }))
 }
 
+#[cfg(test)]
+#[path = "tests/direct_receipt.rs"]
+mod direct_receipt_tests;
+
+/// Private metadata alongside the ordinary receipt fields, not part of the turn response.
+#[derive(Deserialize, Serialize)]
+struct SharedReceipt {
+    #[serde(flatten)]
+    turn: vis_contract::turns::Turn,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mention_message: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_fingerprint: Option<[u8; 32]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    direct_history: Option<DirectHistoryScope>,
+}
+
+#[derive(Clone, Copy)]
+enum ReceiptSource {
+    #[cfg(any(test, all(unix, feature = "identity-bootstrap")))]
+    Mention,
+    Direct([u8; 32]),
+}
+
+impl ReceiptSource {
+    fn matches(self, message: Option<i64>, fingerprint: Option<[u8; 32]>) -> bool {
+        match self {
+            #[cfg(any(test, all(unix, feature = "identity-bootstrap")))]
+            Self::Mention => message.is_some(),
+            Self::Direct(expected) => message.is_none() && fingerprint == Some(expected),
+        }
+    }
+}
+
+impl NativeStore {
+    /// Replay an ordinary receipt only if this direct submission has the same original text.
+    pub(crate) fn direct_turn_receipt(
+        &self,
+        sid: String,
+        key: String,
+        fingerprint: [u8; 32],
+    ) -> StoreFuture<'_, Option<vis_contract::turns::Turn>> {
+        self.read(move |r| read_receipt_matching(r.db, &sid, &key, true, Some(fingerprint)))
+    }
+}
+
 fn receipt(turn: &Turn, kind: db::AggregateKind<'static>) -> db::Result<db::NewAggregate<'static>> {
     let key = turn.presentation.idempotency_key.clone();
+    let wire = turn.wire();
+    let content = match turn.input.sharing.as_ref() {
+        Some(sharing) => vis_codec::json::to_string(&SharedReceipt {
+            turn: wire,
+            mention_message: sharing.message,
+            request_fingerprint: sharing.request_fingerprint(),
+            direct_history: sharing.direct_history_scope(),
+        })?,
+        None => vis_codec::json::to_string(&wire)?,
+    };
     Ok(db::NewAggregate {
         kind,
         key: db::AggregateKey::Text(turn.turn_id.clone()),
@@ -159,10 +217,188 @@ fn receipt(turn: &Turn, kind: db::AggregateKind<'static>) -> db::Result<db::NewA
             idempotency_key: Some(key),
             ..Default::default()
         }),
-        content: Some(vis_codec::json::to_string(&turn.wire())?),
+        content: Some(content),
         session: Some(turn.session_id.clone()),
         turn_state: None,
     })
+}
+
+/// Read a queue receipt in the target session.
+fn read_receipt(
+    db: &dyn db::Store,
+    sid: &str,
+    key: &str,
+    by_key: bool,
+) -> db::Result<Option<vis_contract::turns::Turn>> {
+    read_receipt_matching(db, sid, key, by_key, None)
+}
+
+fn read_receipt_matching(
+    db: &dyn db::Store,
+    sid: &str,
+    key: &str,
+    by_key: bool,
+    fingerprint: Option<[u8; 32]>,
+) -> db::Result<Option<vis_contract::turns::Turn>> {
+    lookup_receipt(
+        db,
+        db::AggregateScope::Session(sid),
+        key,
+        by_key,
+        fingerprint.map(ReceiptSource::Direct),
+    )
+}
+
+fn lookup_receipt(
+    db: &dyn db::Store,
+    scope: db::AggregateScope<'_>,
+    key: &str,
+    by_key: bool,
+    source: Option<ReceiptSource>,
+) -> db::Result<Option<vis_contract::turns::Turn>> {
+    let filter = |kind| db::AggregateFilter {
+        key: (!by_key).then_some(key),
+        scope,
+        index: by_key.then_some(db::IndexedBy::IdempotencyKey(key)),
+        ..db::AggregateFilter::of(kind)
+    };
+    for kind in [
+        db::AggregateKind::SentTurn,
+        db::AggregateKind::LaunchedTurn,
+        db::AggregateKind::RemovedSharedTurn,
+    ] {
+        let Some(row) = db.extension_aggregate_get(&filter(kind))? else {
+            continue;
+        };
+        let receipt = if let Some(source) = source {
+            row.content
+                .and_then(|content| serde_json::from_str::<SharedReceipt>(&content).ok())
+                .filter(|receipt| {
+                    source.matches(receipt.mention_message, receipt.request_fingerprint)
+                })
+                .ok_or(db::Error::Invalid(
+                    "The shared request does not match its saved receipt.",
+                ))?
+                .turn
+        } else {
+            let Some(turn) = row.content.and_then(|content| {
+                serde_json::from_str::<vis_contract::turns::Turn>(&content).ok()
+            }) else {
+                continue;
+            };
+            turn
+        };
+        if kind != db::AggregateKind::LaunchedTurn {
+            return Ok(Some(receipt));
+        }
+        if let Some(sid) = row.session.as_deref()
+            && let Some(stored) = db.session_turn(sid, receipt.turn_id.as_str())?
+        {
+            let stored = turn_wire(sid, stored);
+            return Ok(Some(crate::turns::with_queue_facts(stored, receipt)));
+        }
+        if source.is_some() {
+            return Err(db::Error::Invalid(
+                "The shared request receipt has no turn.",
+            ));
+        }
+    }
+    Ok(None)
+}
+
+/// Project the ordinary session after the caller validates current Read consent.
+#[cfg(all(unix, feature = "identity-bootstrap"))]
+pub(crate) fn shared_history(
+    db: &vis_store_sqlite::SqliteStore,
+    sid: &str,
+    scope: DirectHistoryScope,
+) -> Option<vis_contract::space_sharing::SpaceSessionHistory> {
+    use vis_gateway_core::turns::Sharing;
+    use vis_store_sqlite::ownership::session::{SharedHistorySource, shared_history};
+
+    let turns = shared_history(db, sid, |id, source| match source {
+        SharedHistorySource::LaunchReceipt(content) => {
+            serde_json::from_str::<SharedReceipt>(content).is_ok_and(|receipt| {
+                receipt.turn.session_id.as_str() == sid
+                    && receipt.turn.turn_id.as_str() == id
+                    && receipt.mention_message.is_none()
+                    && receipt.request_fingerprint.is_some()
+                    && receipt.direct_history == Some(scope)
+            })
+        }
+        SharedHistorySource::QueuedSharing(content) => serde_json::from_str::<Sharing>(content)
+            .is_ok_and(|sharing| {
+                sharing.message.is_none()
+                    && sharing.request_fingerprint().is_some()
+                    && sharing.direct_history_scope() == Some(scope)
+            }),
+    })
+    .ok()?;
+    Some(vis_contract::space_sharing::SpaceSessionHistory { turns })
+}
+
+/// Look up a mention by its gateway-derived key, independent of the current target token.
+#[cfg(any(test, all(unix, feature = "identity-bootstrap")))]
+pub(crate) fn shared_mention_status(
+    db: &vis_store_sqlite::SqliteStore,
+    key: &str,
+) -> Option<vis_contract::turns::TurnStatus> {
+    shared_submission_status(db, None, key, ReceiptSource::Mention).map(|turn| turn.status)
+}
+
+/// Look up a direct request without submitting or advancing a turn.
+#[cfg(any(test, all(unix, feature = "identity-bootstrap")))]
+pub(crate) fn shared_direct_status(
+    db: &vis_store_sqlite::SqliteStore,
+    sid: &str,
+    key: &str,
+    text: &str,
+) -> Option<SpaceTurn> {
+    let fingerprint = vis_codec::etag::sha256(text.as_bytes());
+    shared_submission_status(db, Some(sid), key, ReceiptSource::Direct(fingerprint))
+}
+
+#[cfg(any(test, all(unix, feature = "identity-bootstrap")))]
+fn shared_submission_status(
+    db: &dyn db::Store,
+    sid: Option<&str>,
+    key: &str,
+    source: ReceiptSource,
+) -> Option<SpaceTurn> {
+    let scope = sid.map_or(db::AggregateScope::Any, db::AggregateScope::Session);
+    let receipt = || {
+        lookup_receipt(db, scope, key, true, Some(source)).map(|row| {
+            row.map(|turn| SpaceTurn {
+                id: turn.turn_id.as_str().to_owned(),
+                status: turn.status,
+            })
+        })
+    };
+    if let Some(turn) = receipt().ok()? {
+        return Some(turn);
+    }
+    for row in db.list_pending_turns().ok()?.turns {
+        if row.kind != db::PendingKind::Queued || sid.is_some_and(|sid| row.session_id != sid) {
+            continue;
+        }
+        let Some(turn) = queued_turn(&row.payload) else {
+            continue;
+        };
+        if turn.turn_id == row.turn_id
+            && turn.session_id == row.session_id
+            && turn.presentation.idempotency_key.as_deref() == Some(key)
+            && turn.input.sharing.is_some_and(|sharing| {
+                source.matches(sharing.message, sharing.request_fingerprint())
+            })
+        {
+            return Some(SpaceTurn {
+                id: row.turn_id,
+                status: Status::Queued,
+            });
+        }
+    }
+    // Launch atomically replaces the queued row with a receipt.
+    receipt().ok().flatten()
 }
 
 /// The result as the model read it. Name each field: a field that is lost here changes the
@@ -580,11 +816,13 @@ impl NativeStore {
             let saved = cache.take(&sid).filter(|cached| {
                 cached.runtime_tool == runtime_tool && cached.source_key == source_key
             });
-            let slice = r.db.model_history_slice(
+            let mut slice = r.db.model_history_slice(
                 &sid,
                 &current,
                 saved.as_ref().map(|saved| &saved.cursor),
             )?;
+            // Space text is not part of the owner’s conversation, even if it looks like /goal.
+            slice.rows.retain(|row| !row.from_space);
             let mut history = saved
                 .filter(|_| slice.appended)
                 .map(|saved| saved.history)
@@ -746,12 +984,19 @@ impl NativeStore {
     pub(crate) fn save_queue(
         &self,
         sid: String,
-        turns: Vec<Turn>,
-        paused: Option<QueueHold>,
+        queue: &SessionQueue,
         launch: Option<restart::Checkpoint>,
         sent: Vec<Turn>,
         owner: db::PendingOwner,
+        settled: Option<&str>,
     ) -> StoreFuture<'_, Option<db::TurnRun>> {
+        let settled_shared = settled.map(str::to_owned);
+        let turns: Vec<_> = queue.queued().cloned().collect();
+        let removed_shared_receipts = queue
+            .removed_shared()
+            .map(|turn| receipt(turn, db::AggregateKind::RemovedSharedTurn))
+            .collect::<db::Result<_>>();
+        let paused = queue.hold();
         self.call(move |w| {
             let turns = turns
                 .into_iter()
@@ -804,6 +1049,8 @@ impl NativeStore {
                 turns,
                 sent_messages,
                 sent_receipts,
+                settled_shared,
+                removed_shared_receipts: removed_shared_receipts?,
                 sent_attachments,
                 owner,
                 hold: paused,
@@ -821,6 +1068,7 @@ impl NativeStore {
                         author_person_id: turn.input.author_person_id,
                         user_request: Some(turn.presentation.request),
                         display_request: turn.presentation.display_request,
+                        from_space: turn.input.sharing.is_some(),
                         request_kind: if turn.council_entry_id.is_some() {
                             RequestKind::Council
                         } else {
@@ -853,31 +1101,7 @@ impl NativeStore {
         key: String,
         by_key: bool,
     ) -> StoreFuture<'_, Option<vis_contract::turns::Turn>> {
-        self.read(move |r| {
-            let filter = |kind| db::AggregateFilter {
-                key: (!by_key).then_some(key.as_str()),
-                scope: db::AggregateScope::Session(&sid),
-                index: by_key.then_some(db::IndexedBy::IdempotencyKey(&key)),
-                ..db::AggregateFilter::of(kind)
-            };
-            for kind in [db::AggregateKind::SentTurn, db::AggregateKind::LaunchedTurn] {
-                let row = r.db.extension_aggregate_get(&filter(kind))?;
-                let content = row.and_then(|row| row.content);
-                let receipt = content.map(|content| serde_json::from_str(&content));
-                let Some(Ok(receipt)): Option<Result<vis_contract::turns::Turn, _>> = receipt
-                else {
-                    continue;
-                };
-                if kind == db::AggregateKind::SentTurn {
-                    return Ok(Some(receipt));
-                }
-                if let Some(stored) = r.db.session_turn(&sid, receipt.turn_id.as_str())? {
-                    let stored = turn_wire(&sid, stored);
-                    return Ok(Some(super::super::turns::with_queue_facts(stored, receipt)));
-                }
-            }
-            Ok(None)
-        })
+        self.read(move |r| read_receipt(r.db, &sid, &key, by_key))
     }
 
     /// Interrupt the running turns whose owner process is gone.
@@ -1439,6 +1663,97 @@ mod tests {
         );
     }
 
+    #[cfg(all(unix, feature = "identity-bootstrap"))]
+    #[test]
+    fn shared_history_follows_the_persisted_turn() {
+        use db::{QueueStore as _, SessionStore as _, TurnStore as _};
+        use vis_engine::queue::{Admission, SessionQueue};
+        use vis_gateway_core::turns::Submission;
+
+        let store = vis_store_sqlite::SqliteStore::memory().unwrap();
+        let sid = store
+            .session_create(&db::NewSession {
+                root: "/tmp".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let mut queue = SessionQueue::new(sid.clone());
+        for id in ["run", "queued"] {
+            queue
+                .submit(Admission {
+                    turn_id: id.into(),
+                    now: 1,
+                    previews: Default::default(),
+                    input: Submission {
+                        request: id.into(),
+                        display_request: Some(format!("display {id}")),
+                        idempotency_key: Some(format!("key-{id}")),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        }
+        let turn = queue.get("queued").unwrap();
+        let pending = db::QueueUpdate {
+            turns: vec![db::PendingTurnInput {
+                turn_id: turn.turn_id.clone(),
+                payload: vis_codec::json::to_string(&QueuedTurn {
+                    turn,
+                    input: &turn.input,
+                })
+                .unwrap(),
+            }],
+            ..Default::default()
+        };
+        store.replace_session_queue(&sid, &pending).unwrap();
+        let assert_history = |status| {
+            assert_eq!(
+                shared_history(&store, &sid, DirectHistoryScope([0; 32]))
+                    .unwrap()
+                    .turns,
+                [vis_contract::space_sharing::SpaceTurnView::new(
+                    turn.turn_id.clone(),
+                    status,
+                    "display queued".into(),
+                )]
+            );
+        };
+        assert_history(Status::Queued);
+
+        let receipt = receipt(turn, db::AggregateKind::LaunchedTurn).unwrap();
+        let run = store
+            .claim_recoverable_turn(
+                &db::NewTurn {
+                    id: Some(turn.turn_id.clone()),
+                    session_id: sid.clone(),
+                    status: Some(db::TurnStatus::Running),
+                    user_request: Some(turn.presentation.request.clone()),
+                    display_request: turn.presentation.display_request.clone(),
+                    ..Default::default()
+                },
+                &db::QueueUpdate::default(),
+                Some(&receipt),
+                None,
+            )
+            .unwrap();
+        assert_history(Status::Streaming);
+        assert!(
+            store
+                .turn_finish_run_and_forget(
+                    &turn.turn_id,
+                    &sid,
+                    &run.state_id,
+                    &db::FinishTurn {
+                        status: Some(db::TurnStatus::Done),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .0
+        );
+        assert_history(Status::Completed);
+    }
+
     #[test]
     fn queued_author_survives_private_storage_only() {
         use vis_engine::queue::{Admission, SessionQueue};
@@ -1586,6 +1901,76 @@ mod tests {
                 "run":{"head":1,"kind":"steps"},
                 "blocks":[{"id":format!("{tid}:1:0"),"index":0,"status":"done",
                     "code":"/check now","scope":"t1/i1/f1","tag":"user-slash"}]}])
+        );
+        drop(store);
+        worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_space_request_is_not_an_owner_command_in_saved_history() {
+        use vis_engine::transcript::text_message;
+        use vis_llm_providers::canonical::{MessageKind, Role};
+
+        let home = super::super::tests::Shadow::new();
+        let (store, opened, worker) =
+            NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let (sid, current) = store
+            .call(|w| {
+                let sid = w.db.session_create(&db::NewSession {
+                    root: "/replay-fixture".into(),
+                    ..Default::default()
+                })?;
+                let request = "/goal Check the build.";
+                for from_space in [false, true] {
+                    let id = w.db.turn_create(&db::NewTurn {
+                        session_id: sid.clone(),
+                        user_request: Some(request.into()),
+                        from_space,
+                        ..Default::default()
+                    })?;
+                    w.db.iteration_append(&db::NewIteration {
+                        turn_id: id.clone(),
+                        code: request.into(),
+                        ..Default::default()
+                    })?;
+                    w.db.turn_finish(
+                        &id,
+                        &db::FinishTurn {
+                            status: Some(db::TurnStatus::Done),
+                            content: Some(vec![Block::Prose {
+                                id: "answer".into(),
+                                markdown: if from_space {
+                                    "Space answer"
+                                } else {
+                                    "Owner answer"
+                                }
+                                .into(),
+                            }]),
+                            ..Default::default()
+                        },
+                    )?;
+                }
+                let goal =
+                    Goal::replace(None, "fixture".into(), "Check the build.", None, 1).unwrap();
+                w.db.session_compare_goal(&sid, 0, &goal.0, None)?;
+                let current = w.db.turn_create(&db::NewTurn {
+                    session_id: sid.clone(),
+                    ..Default::default()
+                })?;
+                Ok((sid, current))
+            })
+            .await
+            .unwrap();
+        assert_eq!(store.goal_turn(sid.clone()).await.unwrap(), Some(1));
+        let history = store
+            .model_history(sid, current, None, "fixture".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(history.messages.len(), 2);
+        assert_eq!(
+            history.messages[1],
+            text_message(Role::Assistant, "Owner answer").with_kind(MessageKind::AssistantResponse)
         );
         drop(store);
         worker.join().unwrap();

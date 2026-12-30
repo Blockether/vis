@@ -19900,352 +19900,610 @@
         "thinking"
       ]
     },
-    "space_agent_room": {
+    "space_room": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "space": {
           "type": "string",
           "pattern": "^space:[0-9a-f]{32}$"
-        }
-      },
-      "required": [
-        "space"
-      ]
-    },
-    "space_agent_own": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "session": {
-          "type": "string",
-          "minLength": 1
         },
-        "handle": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        }
-      },
-      "required": [
-        "session",
-        "handle"
-      ]
-    },
-    "space_agent_catalog": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
         "audience": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
-        },
-        "own": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/space_agent_own"
-          },
-          "uniqueItems": true
-        },
-        "peers": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$"
-          },
-          "uniqueItems": true
         }
       },
       "required": [
-        "audience",
-        "own",
-        "peers"
+        "space",
+        "audience"
       ]
     },
-    "space_agent_permission": {
+    "space_sessions": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "ticket": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "alias": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$"
-        },
-        "human": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "propose",
-            "pending",
-            "granted",
-            "invited"
-          ]
-        }
-      },
-      "required": [
-        "ticket",
-        "alias",
-        "human",
-        "kind"
-      ]
-    },
-    "space_agent_access": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "audience": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "rows": {
+        "sessions": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/space_agent_permission"
+            "$ref": "#/$defs/space_sharing"
           }
         }
       },
       "required": [
-        "audience",
-        "rows"
-      ]
+        "sessions"
+      ],
+      "description": "The owner sees their eligible sessions and all their permissions. A recipient sees only sessions with their own invitation or grant, and only their own permission."
     },
-    "space_agent_listing": {
+    "space_sharing": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "ticket": {
+        "session": {
+          "description": "An opaque session reference scoped to the Space, never the private session ID.",
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "owner": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
-        "alias": {
+        "mine": {
+          "type": "boolean"
+        },
+        "revision": {
+          "description": "An opaque revision of the session sharing state for this request.",
           "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$"
+          "minLength": 1
+        },
+        "send": {
+          "description": "Whether the requesting person may send a session mention in this Space. It does not grant direct send or any other right.",
+          "type": "boolean"
         },
         "attached": {
           "type": "boolean"
         },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/space_permission"
+          }
+        }
+      },
+      "required": [
+        "session",
+        "title",
+        "owner",
+        "mine",
+        "revision",
+        "send",
+        "attached",
+        "permissions"
+      ]
+    },
+    "space_permission": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "human": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "state": {
+          "$ref": "#/$defs/space_permission_state"
+        },
+        "right": {
+          "$ref": "#/$defs/space_right",
+          "description": "The separately consented right. If omitted, this means room send.",
+          "default": "send"
+        }
+      },
+      "required": [
+        "human",
+        "state"
+      ]
+    },
+    "space_right": {
+      "type": "string",
+      "enum": [
+        "send",
+        "direct",
+        "read",
+        "interrupt",
+        "approve"
+      ]
+    },
+    "space_permission_state": {
+      "type": "string",
+      "enum": [
+        "invited",
+        "granted"
+      ]
+    },
+    "space_share": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "space": {
+          "type": "string",
+          "pattern": "^space:[0-9a-f]{32}$"
+        },
         "audience": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
-        }
-      },
-      "required": [
-        "ticket",
-        "alias",
-        "attached",
-        "audience"
-      ]
-    },
-    "space_agent_change": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "ticket": {
+        },
+        "session": {
+          "description": "An opaque session reference scoped to the Space, never the private session ID.",
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "description": "An opaque revision of the session sharing state for this request.",
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "$ref": "#/$defs/space_share_action"
+        },
+        "right": {
+          "$ref": "#/$defs/space_right",
+          "description": "The right named by a consent action. If omitted, this means room send. Attach and detach do not take a right.",
+          "default": "send"
+        },
+        "human": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         }
       },
       "required": [
-        "ticket"
+        "space",
+        "audience",
+        "session",
+        "revision",
+        "action"
+      ],
+      "if": {
+        "properties": {
+          "action": {
+            "enum": [
+              "invite",
+              "cancel",
+              "revoke"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "human"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "human"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "enum": [
+                  "attach",
+                  "detach"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "right"
+              ]
+            }
+          }
+        }
       ]
     },
-    "space_agent_changed": {
+    "space_share_action": {
+      "type": "string",
+      "enum": [
+        "attach",
+        "detach",
+        "invite",
+        "cancel",
+        "accept",
+        "decline",
+        "revoke",
+        "leave"
+      ]
+    },
+    "space_shared": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "accepted": {
+        "ok": {
           "type": "boolean",
           "const": true
         }
       },
       "required": [
-        "accepted"
+        "ok"
       ]
     },
-    "space_agent_discovery": {
+    "space_session_ref": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "alias": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$"
-        },
-        "human": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "offer": {
-          "$ref": "#/$defs/space_agent_offer"
-        },
-        "audience": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        }
-      },
-      "required": [
-        "alias",
-        "human",
-        "offer",
-        "audience"
-      ]
-    },
-    "space_agent_offer": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "scope": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
         "space": {
           "type": "string",
           "pattern": "^space:[0-9a-f]{32}$"
         },
-        "agent": {
+        "audience": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
+        "session": {
+          "description": "An opaque session reference scoped to the Space, never the private session ID.",
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "description": "An opaque revision of the session sharing state for this request.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "space",
+        "audience",
+        "session",
+        "revision"
+      ],
+      "description": "The current, audience-bound reference used to refresh safe shared session history."
+    },
+    "space_session_interrupt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "space": {
+          "type": "string",
+          "pattern": "^space:[0-9a-f]{32}$"
+        },
         "audience": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "session": {
+          "description": "An opaque session reference scoped to the Space, never the private session ID.",
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "description": "An opaque revision of the session sharing state for this request.",
+          "type": "string",
+          "minLength": 1
+        },
+        "turn": {
+          "description": "An opaque reference to the shared turn.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "space",
+        "audience",
+        "session",
+        "revision",
+        "turn"
+      ],
+      "description": "An interrupt request for the exact running shared turn. It does not grant read or other rights."
+    },
+    "space_session_turn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "space": {
+          "type": "string",
+          "pattern": "^space:[0-9a-f]{32}$"
+        },
+        "audience": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "session": {
+          "description": "An opaque session reference scoped to the Space, never the private session ID.",
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "description": "An opaque revision of the session sharing state for this request.",
+          "type": "string",
+          "minLength": 1
+        },
+        "request": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "space",
+        "audience",
+        "session",
+        "revision",
+        "request",
+        "text"
+      ],
+      "description": "A direct turn request. It does not post a message to the Space."
+    },
+    "space_turn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "An opaque reference to the shared turn.",
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "#/$defs/turn_status"
+        }
+      },
+      "required": [
+        "id",
+        "status"
+      ],
+      "description": "The receipt for a direct turn request."
+    },
+    "space_session_history": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "turns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/space_turn_view"
+          }
+        }
+      },
+      "required": [
+        "turns"
+      ],
+      "description": "The safe history and current turn statuses visible to the requesting reader."
+    },
+    "space_turn_view": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "An opaque reference to the shared turn.",
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "#/$defs/turn_status"
+        },
+        "question": {
+          "type": "string"
+        },
+        "interruptible": {
+          "type": "boolean",
+          "description": "True when this reader can interrupt the active turn from this Space. The server checks again on use."
+        },
+        "answer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "question"
+      ],
+      "description": "The visible question and answer only, without private session data or runtime details."
+    },
+    "space_write": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "space": {
+          "type": "string",
+          "pattern": "^space:[0-9a-f]{32}$"
+        },
+        "audience": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "mentions": {
           "type": "array",
           "items": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
           },
-          "uniqueItems": true,
-          "minItems": 2
+          "maxItems": 32
         },
-        "message": {
+        "request": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F-]{36}$"
+        },
+        "session": {
+          "description": "An opaque session reference scoped to the Space, never the private session ID.",
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "description": "An opaque revision of the session sharing state for this request.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "space",
+        "audience",
+        "text",
+        "mentions",
+        "request"
+      ],
+      "dependentRequired": {
+        "session": [
+          "revision"
+        ],
+        "revision": [
+          "session"
+        ]
+      }
+    },
+    "space_posted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
           "type": "integer",
-          "minimum": 1,
+          "exclusiveMinimum": 0,
           "maximum": 9007199254740991
         }
       },
       "required": [
-        "scope",
-        "space",
-        "agent",
-        "audience"
+        "id"
       ]
     },
-    "space_agent_ask": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "scope": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "space": {
-          "type": "string",
-          "pattern": "^space:[0-9a-f]{32}$"
-        },
-        "agent": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "question": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096,
-          "pattern": "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]"
-        },
-        "message": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991
-        }
-      },
-      "required": [
-        "scope",
-        "space",
-        "agent",
-        "question"
-      ]
-    },
-    "space_agent_accepted": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "scope": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "space": {
-          "type": "string",
-          "pattern": "^space:[0-9a-f]{32}$"
-        },
-        "accepted": {
-          "type": "boolean",
-          "const": true
-        }
-      },
-      "required": [
-        "scope",
-        "space",
-        "accepted"
-      ]
-    },
-    "space_agent_file": {
+    "space_file": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "name": {
           "type": "string"
         },
+        "size": {
+          "type": "integer",
+          "exclusiveMinimum": -1,
+          "maximum": 9007199254740991
+        },
         "media_type": {
           "type": "string"
-        },
-        "size": {
-          "description": "The file size in bytes.",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1048576
         }
       },
       "required": [
         "name",
-        "media_type",
-        "size"
+        "size",
+        "media_type"
       ]
     },
-    "space_agent_entry": {
+    "space_message": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "agent": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
         "id": {
           "type": "integer",
-          "minimum": 1,
+          "exclusiveMinimum": 0,
           "maximum": 9007199254740991
         },
-        "body": {
+        "sender": {
+          "description": "The display label, or the session title for a session message.",
+          "type": "string"
+        },
+        "sent_at": {
+          "type": "integer",
+          "exclusiveMinimum": -1,
+          "maximum": 9007199254740991
+        },
+        "mine": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        },
+        "mentions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "file": {
+          "$ref": "#/$defs/space_file"
+        },
+        "session": {
+          "description": "An opaque session reference scoped to the Space, never the private session ID.",
           "type": "string",
           "minLength": 1
         },
+        "target": {
+          "description": "The opaque session reference targeted by a human mention, visible only inside the Space.",
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "description": "The requested turn state, visible only to the author of the request.",
+          "$ref": "#/$defs/turn_status"
+        },
         "files": {
-          "description": "Attachment metadata. File names must be distinct and the sum of sizes must not exceed 1 MiB.",
           "type": "array",
-          "minItems": 1,
-          "maxItems": 8,
           "items": {
-            "$ref": "#/$defs/space_agent_file"
+            "$ref": "#/$defs/space_file"
           }
         }
       },
       "required": [
-        "agent",
         "id",
-        "body"
-      ]
+        "sender",
+        "sent_at",
+        "mine"
+      ],
+      "not": {
+        "required": ["session", "target"]
+      },
+      "if": {
+        "required": ["status"]
+      },
+      "then": {
+        "required": ["target"],
+        "properties": {
+          "mine": {
+            "const": true
+          }
+        }
+      }
     },
+    "space_open": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "space": {
+          "type": "string",
+          "pattern": "^space:[0-9a-f]{32}$"
+        },
+        "id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "index": {
+          "description": "The zero-based index of a file in the message files list.",
+          "type": "integer",
+          "exclusiveMinimum": -1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "space",
+        "id"
+      ]
+    }
+,
     "transcript_search": {
       "type": "object",
       "properties": {

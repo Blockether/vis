@@ -16,7 +16,6 @@ struct Host {
     fail_commit: bool,
     owner: Option<IdentityId>,
     member: Option<IdentityId>,
-    admission: [u8; 32],
 }
 
 impl Journal for Host {
@@ -97,7 +96,6 @@ fn host(gateway: &History) -> Host {
         fail_commit: false,
         owner: None,
         member: None,
-        admission: [1; 32],
     }
 }
 

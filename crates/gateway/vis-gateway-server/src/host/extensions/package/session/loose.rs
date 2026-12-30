@@ -10,6 +10,7 @@ use crate::host::extensions::loose_review::{self, worker};
 use crate::server::Canonical;
 use std::collections::VecDeque;
 use vis_codec::{etag::sha256_hex, lock::Lock};
+use vis_config::{ConfigFiles, MemoryConfigFiles};
 use vis_contract::worker::{Capabilities, DISCOVER, Discover};
 use vis_tools::worker::HostResult;
 use vis_tools::worker::host::{CallbackCancel, HostCalls, HostFailure, HostRequest};
@@ -18,9 +19,48 @@ use vis_tools::worker::host::{CallbackCancel, HostCalls, HostFailure, HostReques
 struct Identity {
     runtime: String,
     release: String,
-    interpreter_identity: String,
+    interpreter_identity: InterpreterIdentity,
     file: PathBuf,
     source: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum InterpreterIdentity {
+    Packaged,
+    Bound(Arc<interpreter::WorkerIdentity>),
+    Unknown,
+}
+
+impl InterpreterIdentity {
+    fn of(runtime: &Package) -> Self {
+        if runtime.descriptor().interpreter.is_none() {
+            return Self::Packaged;
+        }
+        interpreter::worker_identity(runtime)
+            .filter(interpreter::WorkerIdentity::reusable)
+            .map_or(Self::Unknown, |identity| Self::Bound(Arc::new(identity)))
+    }
+
+    fn known(&self) -> bool {
+        !matches!(self, Self::Unknown)
+    }
+}
+
+impl Identity {
+    fn new(
+        runtime: &Package,
+        release: &str,
+        interpreter_identity: &InterpreterIdentity,
+        source: &scan::Source,
+    ) -> Self {
+        Self {
+            runtime: runtime.descriptor().id.clone(),
+            release: release.to_owned(),
+            interpreter_identity: interpreter_identity.clone(),
+            file: source.path.clone(),
+            source: sha256_hex(&source.bytes),
+        }
+    }
 }
 
 struct Cache {
@@ -278,6 +318,157 @@ fn validate(runtime: &str, entry: &str, declaration: Value) -> io::Result<Declar
     Ok(declaration)
 }
 
+async fn discovery_config(
+    home: &Path,
+    root: Option<&Path>,
+    realm: ConfigSources,
+) -> io::Result<Config> {
+    Config::read(
+        Arc::new(NativeConfigFiles::default()),
+        ConfigPaths {
+            home: text(home)?.into(),
+            root: root.map(text).transpose()?.map(str::to_owned),
+        },
+        realm,
+    )
+    .await
+    .map_err(io::Error::other)
+}
+
+/// The ordinary loader can skip unreadable config files. Cold admission must
+/// prove that an omitted glob did not merely fail to read.
+async fn cold_discovery_config(
+    home: &Path,
+    root: Option<&Path>,
+    realm: ConfigSources,
+) -> io::Result<Config> {
+    let paths = ConfigPaths {
+        home: text(home)?.into(),
+        root: crate::config::open_root(root.map(text).transpose()?.map(str::to_owned)),
+    };
+    let host = NativeConfigFiles::default();
+    let files = host.read(paths.clone()).await.map_err(io::Error::other)?;
+    let snapshot = crate::host::spawn_blocking(move || {
+        let mut complete = Ok(());
+        let overlay = paths.overlay_dir();
+        paths.each(|path| {
+            let parent = path.parent();
+            let global = parent == Some(Path::new(&paths.home));
+            if complete.is_err()
+                || (if global {
+                    !realm.global
+                } else {
+                    !realm.project
+                })
+                || (!global && files.overlay_alias && parent == overlay.as_deref())
+                || path.extension().is_some_and(|ext| ext == "json")
+            {
+                return;
+            }
+            complete = match fs::metadata(path) {
+                Ok(meta) if meta.is_file() => files
+                    .text
+                    .get(path.to_string_lossy().as_ref())
+                    .and_then(|text| host.parse(text))
+                    .map(|_| ())
+                    .ok_or_else(|| bad("An extension configuration file could not be read.")),
+                Ok(_) => Ok(()),
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+                {
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            };
+        });
+        complete?;
+        let snapshot = MemoryConfigFiles::default();
+        *snapshot.values.lock() = Arc::unwrap_or_clone(files);
+        Ok::<_, io::Error>((paths, snapshot))
+    })
+    .await
+    .map_err(io::Error::other)??;
+    let (paths, files) = snapshot;
+    Config::read(Arc::new(files), paths, realm)
+        .await
+        .map_err(io::Error::other)
+}
+
+fn discovery_layers(config: &Config) -> [Value; 4] {
+    [
+        vis_config::Tier::GlobalYaml,
+        vis_config::Tier::State,
+        vis_config::Tier::ProjectYaml,
+        vis_config::Tier::Overlay,
+    ]
+    .map(|tier| config.layer(tier).clone())
+}
+
+pub(super) async fn cached_declares_provider(
+    home: PathBuf,
+    user: PathBuf,
+    root: Option<PathBuf>,
+    realm: ConfigSources,
+    runtime: Arc<Package>,
+    provider: String,
+) -> io::Result<bool> {
+    let Some(discovery) = runtime.descriptor().discovery.clone() else {
+        return Ok(false);
+    };
+    let config = discovery_layers(&cold_discovery_config(&home, root.as_deref(), realm).await?);
+    let scan_home = home.clone();
+    let (sources, failed) = crate::host::spawn_blocking(move || {
+        scan::scan(
+            &scan_home,
+            &user,
+            root.as_deref(),
+            realm,
+            &config,
+            &discovery,
+        )
+    })
+    .await
+    .map_err(io::Error::other)??;
+    if !failed.is_empty() {
+        return Err(bad("The loose extension declaration scan is incomplete."));
+    }
+    if sources.is_empty() {
+        return Ok(false);
+    }
+    let runtime = interpreter::cached_scope(runtime, &home).await;
+    crate::host::spawn_blocking(move || {
+        let release = runtime.digest()?;
+        let interpreter_identity = InterpreterIdentity::of(&runtime);
+        if !interpreter_identity.known() {
+            return Err(bad(
+                "The interpreter identity for loose declarations is unknown.",
+            ));
+        }
+        let keys: Vec<_> = sources
+            .iter()
+            .map(|source| Identity::new(&runtime, &release, &interpreter_identity, source))
+            .collect();
+        CACHE.lock().declares_provider(&keys, &provider)
+    })
+    .await
+    .map_err(io::Error::other)?
+}
+
+impl Cache {
+    fn declares_provider(&self, keys: &[Identity], provider: &str) -> io::Result<bool> {
+        for key in keys {
+            let Some((_, declaration, _)) = self.declarations.iter().find(|row| row.0 == *key)
+            else {
+                return Err(bad("A loose extension declaration is not cached."));
+            };
+            if provider_declarations::declares(declaration, provider) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
 pub(super) async fn pick(
     home: &Path,
     user: &Path,
@@ -289,24 +480,9 @@ pub(super) async fn pick(
     let Some(discovery) = runtime.descriptor().discovery.clone() else {
         return Ok((vec![], vec![]));
     };
-    let config = Config::read(
-        Arc::new(NativeConfigFiles::default()),
-        ConfigPaths {
-            home: text(home)?.into(),
-            root: session_root.map(text).transpose()?.map(str::to_owned),
-        },
-        realm,
-    )
-    .await
-    .map_err(io::Error::other)?;
+    let config = discovery_config(home, session_root, realm).await?;
     let limits = hello_limits(&config.raw(), &runtime.descriptor().id);
-    let config = [
-        vis_config::Tier::GlobalYaml,
-        vis_config::Tier::State,
-        vis_config::Tier::ProjectYaml,
-        vis_config::Tier::Overlay,
-    ]
-    .map(|tier| config.layer(tier).clone());
+    let config = discovery_layers(&config);
     let (release, sources, mut failed, session_root) = {
         let (home, user, session_root, runtime) = (
             home.to_owned(),
@@ -336,16 +512,10 @@ pub(super) async fn pick(
     };
     let mut selected = BTreeMap::new();
     let epoch = CACHE.lock().epoch;
-    let interpreter_identity = interpreter::approval_version(runtime);
+    let interpreter_identity = InterpreterIdentity::of(runtime);
     let mut rows = Vec::new();
     for source in sources {
-        let key = Identity {
-            runtime: runtime.descriptor().id.clone(),
-            release: release.clone(),
-            interpreter_identity: interpreter_identity.clone(),
-            source: sha256_hex(&source.bytes),
-            file: source.path.clone(),
-        };
+        let key = Identity::new(runtime, &release, &interpreter_identity, &source);
         let snapshot = match staged(source, session_root.as_deref()) {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -353,12 +523,16 @@ pub(super) async fn pick(
                 continue;
             }
         };
-        let cached = CACHE
-            .lock()
-            .declarations
-            .iter()
-            .find(|row| row.0 == key)
-            .map(|row| row.1.clone());
+        let cached = if interpreter_identity.known() {
+            CACHE
+                .lock()
+                .declarations
+                .iter()
+                .find(|row| row.0 == key)
+                .map(|row| row.1.clone())
+        } else {
+            None
+        };
         rows.push((key, snapshot, cached));
     }
     // Each unknown file needs its own process. Read them at the same time.
@@ -387,8 +561,10 @@ pub(super) async fn pick(
                     continue;
                 }
             };
-            let size = vis_codec::json::to_vec(&value.json)?.len();
-            remember(epoch, key.clone(), value.clone(), size);
+            if interpreter_identity.known() {
+                let size = vis_codec::json::to_vec(&value.json)?.len();
+                remember(epoch, key.clone(), value.clone(), size);
+            }
             value
         };
         let name = snapshot.name().to_owned();

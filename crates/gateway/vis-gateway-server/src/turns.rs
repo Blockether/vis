@@ -31,8 +31,13 @@ mod delegation;
 pub(crate) mod guard;
 #[cfg(test)]
 mod guard_bench;
+mod sharing;
+#[cfg(test)]
+mod sharing_queue_tests;
 use delegation::{DelegationCheckpoint, delegation_history};
 pub(crate) use delegation::{Duty, council_request};
+#[cfg(test)]
+pub(crate) use sharing_queue_tests::assert_queued_sharing_completes;
 #[cfg(feature = "turn-fixture")]
 pub(crate) mod fixture;
 mod fold_audit;
@@ -156,6 +161,21 @@ fn turn_root<'a>(session: &str, root: &'a str) -> Option<&'a str> {
 }
 
 pub(crate) trait Factories: Send + Sync {
+    fn build_shared<'a>(
+        &'a self,
+        _: &'a SessionFacts,
+        _: &'a mut Turn,
+        _: CacheWarmer,
+    ) -> ApiFuture<'a, Execution> {
+        Box::pin(async {
+            Err(ApiError::new(
+                403,
+                "forbidden",
+                "Session sharing is unavailable.",
+            ))
+        })
+    }
+
     fn attach(&self, _gateway: &Arc<Gateway>) {}
     fn sweep_session_caches(&self) {}
     fn input_limit(&self, _: &canonical::Route, _: &driver::CallRequest) -> Option<i64> {
@@ -255,6 +275,29 @@ impl Observation {
     }
 }
 impl Session {
+    fn shared_settling(&self, target: Option<&str>) -> bool {
+        self.settling.is_some()
+            && target.is_some_and(|id| {
+                self.queue.running() == Some(id)
+                    && self
+                        .queue
+                        .get(id)
+                        .is_some_and(|turn| turn.input.sharing.is_some())
+            })
+    }
+
+    /// The driver sets `settling` under this lock before writing the terminal
+    /// record. Stop accepting interrupts there, not after publication.
+    fn interruptible(&self, space: &str) -> Option<&str> {
+        let (id, cancel) = self.live.as_ref()?;
+        if self.settling.is_some() || cancel.stopped() || self.queue.running() != Some(id.as_str())
+        {
+            return None;
+        }
+        let source = self.queue.get(id)?.input.sharing.as_ref()?;
+        (source.space == space).then_some(id.as_str())
+    }
+
     /// The session for a new message, after the previous turn ends completely.
     async fn lock_settled(state: &Mutex<Self>) -> tokio::sync::MutexGuard<'_, Self> {
         let mut slot = state.lock().await;
@@ -340,6 +383,12 @@ impl ActiveRun {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum Shutdown {
+    Park,
+    AwaitSettlement,
+}
+
 struct ActiveRun {
     project_epoch: u64,
     /// The owner row of the session. A removal of the person stops the run by it.
@@ -349,6 +398,8 @@ struct ActiveRun {
     run_id: String,
     cancel: Arc<Cancel>,
     landed: bool,
+    /// A shared turn reserved its terminal path and no longer accepts a forced park.
+    shutdown: Shutdown,
     inspection: injection::Run,
     /// The turn is in Council from its prompt until its last step.
     council: Option<CouncilRun>,
@@ -443,6 +494,10 @@ struct Inner {
     /// The sessions whose saved work the gateway before this one still has.
     held: watch::Sender<BTreeMap<String, vis_store::PendingOwner>>,
     titling: Arc<vis_engine::title::Titling>,
+    #[cfg(test)]
+    shared_completion: Lock<Option<Arc<sharing_queue_tests::SharedCompletion>>>,
+    #[cfg(test)]
+    refuse_queue_rewrite: AtomicBool,
 }
 #[derive(Clone)]
 pub(crate) struct NativeTurns(Arc<Inner>);
@@ -480,6 +535,10 @@ impl NativeTurns {
             blocks: Default::default(),
             held: Default::default(),
             titling: Arc::default(),
+            #[cfg(test)]
+            shared_completion: Default::default(),
+            #[cfg(test)]
+            refuse_queue_rewrite: AtomicBool::new(false),
         }));
         turns
             .0
@@ -856,7 +915,30 @@ impl NativeTurns {
         let this = self.clone();
         let sid = facts.session.id.clone();
         // Both normal launches and recovered turns pass through this boundary.
-        if let Some(gw) = self.gateway() {
+        let source = turn.input.sharing.clone();
+        if let Some(share) = &source {
+            // No session-owner tools, including unadvertised provider calls.
+            execution.tools = host_commands::execution().tools;
+            execution.request.tools = Arc::default();
+            execution.request.messages.clear();
+            // An explicit key prevents the driver from using the owner's root or session key.
+            execution.request.cache_key = Some(format!("vis-shared-{}", turn.turn_id));
+            execution.runtime_prompt = None;
+            execution.extension_command = None;
+            turn.input.attachments.clear();
+            execution.request.tool_choice = canonical::ToolChoice::None;
+            if let Some(gw) = self.gateway() {
+                execution.provider = guard::shared(
+                    execution.provider,
+                    Arc::downgrade(&gw),
+                    &sid,
+                    facts.project_epoch,
+                    share.clone(),
+                );
+            } else {
+                execution = host_commands::execution();
+            }
+        } else if let Some(gw) = self.gateway() {
             execution.provider = guard::guarded(
                 execution.provider,
                 Arc::downgrade(&gw),
@@ -867,8 +949,10 @@ impl NativeTurns {
         if facts.is_member() {
             execution.provider = guard::private(execution.provider);
         }
-        let warmer = self.warmer(&sid);
-        warmer.disarm();
+        let warmer = source.is_none().then(|| self.warmer(&sid));
+        if let Some(warmer) = &warmer {
+            warmer.disarm();
+        }
         let cancel = Arc::new(Cancel::default());
         {
             let mut runs = self.0.runs.lock();
@@ -885,6 +969,7 @@ impl NativeTurns {
                     run_id: run_id.clone(),
                     cancel: cancel.clone(),
                     landed: false,
+                    shutdown: Shutdown::Park,
                     inspection: Default::default(),
                     council: None,
                 },
@@ -910,7 +995,7 @@ impl NativeTurns {
                 {
                     cancel.stop();
                 }
-                if let Some(task) = slot.prediction.take() {
+                if source.is_none() && let Some(task) = slot.prediction.take() {
                     task.abort();
                 }
                 slot.live = Some((id.clone(), cancel.clone()));
@@ -918,10 +1003,13 @@ impl NativeTurns {
                 slot.observations.entry(id.clone()).or_default().selected = execution.route.clone();
             }
             // A failed read must not turn a child into a leader with its own history.
-            let child = this.child_row(&sid).await;
-            let mut context_failed = child.as_ref().err().copied();
+            let child = if source.is_none() { this.child_row(&sid).await } else { Ok(None) };
+            let mut context_failed = child.as_ref().err().copied().or_else(|| {
+                (source.is_some() && execution.route.is_none())
+                    .then_some("Shared session execution is unavailable.")
+            });
             let child = child.ok().flatten();
-            let logs = match this.gateway() {
+            let logs = match this.gateway().filter(|_| source.is_none()) {
                 Some(gw) => council_logs(&gw, &facts).await,
                 None => Vec::new(),
             };
@@ -933,12 +1021,12 @@ impl NativeTurns {
             let automated = turn.input.automation || leader.is_some_and(|id| {
                 this.0.runs.lock().active.get(id).is_some_and(|run| run.automation)
             });
-            let public_work = !automated
+            let public_work = source.is_none() && !automated
                 && vis_gateway_core::store::context::interactive(&facts.session.channel, false);
             let interactive = public_work && child.is_none();
             let runtime = execution.runtime_prompt.as_ref().map(|prompt| prompt.runtime.clone());
             let folds = execution.runtime_prompt.as_ref().map(|prompt| Arc::clone(&prompt.folds))
-                .or_else(|| execution.route.as_ref().map(|_| Arc::default()));
+                .or_else(|| execution.route.as_ref().filter(|_| source.is_none()).map(|_| Arc::default()));
             if let Some(folds) = &folds {
                 context_failed = context_failed.or(this.load_folds(&sid, folds).await.err());
             }
@@ -965,7 +1053,7 @@ impl NativeTurns {
                 base.messages = delegation_history(checkpoint, std::mem::take(&mut base.messages), standing.as_deref());
             }
             let duty = child.as_ref().map(Duty::from);
-            if context_failed.is_none() && execution.route.is_some() {
+            if source.is_none() && context_failed.is_none() && execution.route.is_some() {
                 let tool = runtime.as_ref().map(|runtime| runtime.tool_name.clone());
                 let loaded = this.0.store.model_history(sid.clone(), id.clone(), tool, execution.source_key.clone(), duty.clone()).await;
                 context_failed = loaded.as_ref().err().map(|_| "Cannot read conversation history. No request was sent to the model. Try again.");
@@ -1002,7 +1090,12 @@ impl NativeTurns {
                 let text = council_request(duty.as_ref(), entry_id, author, &turn.input.request);
                 base.messages.push(text_message(Role::User, text).with_kind(MessageKind::CouncilMessage));
             }
-            if task_entry.is_none() {
+            if let Some(source) = &source {
+                let guide = source.message.map_or(sharing::DIRECT, |_| sharing::GUIDE);
+                base.messages.push(text_message(Role::System, guide).with_kind(MessageKind::SystemInstruction));
+                let request = crate::store::turns::authors::framed(Some(&authors.initial), &turn.input.request);
+                base.messages.push(text_message(Role::User, request));
+            } else if task_entry.is_none() {
                 base.messages
                     .push(crate::store::turns::authors::initial(&authors.initial, &turn.input.request));
             }
@@ -1014,7 +1107,7 @@ impl NativeTurns {
             };
             turn.input.turn_features.get_or_insert_default().thinking_display.get_or_insert_with(|| thinking_display(interactive));
             let base = Arc::new(base);
-            let (cache_state, cache) = if execution.route.is_some() {
+            let (cache_state, cache) = if source.is_none() && execution.route.is_some() {
                 let (state_id, prior) = this.0.store.prompt_cache(sid.clone(), id.clone()).await.unwrap_or_default();
                 let cache = vis_engine::cache::Prefix { prior: prior.map(Arc::new), last: None };
                 (state_id, Some(cache))
@@ -1028,16 +1121,21 @@ impl NativeTurns {
             } else {
                 0.0
             };
-            let previous = this.0.store.session_utilization(sid.clone()).await;
-            let measured = match previous {
-                Ok(snapshot) => snapshot,
-                Err(error) => {
-                    store_warning("load session utilization", error);
-                    None
+            let measured = if source.is_some() {
+                None
+            } else {
+                match this.0.store.session_utilization(sid.clone()).await {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => {
+                        store_warning("load session utilization", error);
+                        None
+                    }
                 }
             };
             audit.start(measured.as_ref());
             let policy = TurnPolicy {
+                shared: source.is_some(),
+                selected: Lock::default(),
                 turn_id: turn.turn_id.clone(),
                 sample: Lock::default(),
                 accepts_audio: execution.accepts_audio,
@@ -1095,7 +1193,7 @@ impl NativeTurns {
             running.author = Some(authors.initial);
             this.0.events.set_running_turn(&sid, running);
             // A slash command, a Council turn and a resumed turn get no title.
-            let model_turn = turn.council_entry_id.is_none()
+            let model_turn = source.is_none() && turn.council_entry_id.is_none()
                 && execution.route.is_some()
                 && !vis_gateway_core::prompt::command_request(&turn.input.request);
             let predict = model_turn && child.is_none() && replay.is_none();
@@ -1126,7 +1224,7 @@ impl NativeTurns {
                 }
             };
             let is_resumed = replay.is_some();
-            let steps = match replay {
+            let steps = match replay.filter(|_| source.is_none()) {
                 Some(replay) => {
                     let run = Run {
                         session_id: sid.clone(),
@@ -1150,7 +1248,10 @@ impl NativeTurns {
                 Ports {
                     provider: &*execution.provider,
                     tools: &*execution.tools,
-                    journal: &this,
+                    journal: &TurnJournal {
+                        turns: &this,
+                        shared: source.is_some(),
+                    },
                     events: &this,
                     clock: &this,
                     policy: &policy,
@@ -1176,7 +1277,18 @@ impl NativeTurns {
                 &cancel,
             )
             .await;
-            warmer.disarm();
+            if let Some(warmer) = &warmer {
+                warmer.disarm();
+            }
+            if let (Some(source), Ok(RunResult::Terminal(value))) = (&source, &result)
+                && source.message.is_some()
+                && value.status == Settled::Completed
+                && !cancel.stopped()
+                && let Some(raw) = policy.selected.take()
+                && let Some(gw) = this.gateway()
+            {
+                sharing::publish(&gw, &sid, source, &raw).await;
+            }
             // Return a live worker before the queue can start the next turn.
             drop(execution.tools);
             drop(permit);
@@ -1228,7 +1340,8 @@ impl NativeTurns {
                     (Landing::Failed, 0, vec![])
                 }
             };
-            if landing != Landing::Suspended {
+            // Shared work does not answer or end the owner's Council wait.
+            if source.is_none() && landing != Landing::Suspended {
                 this.0.suspended.lock().remove(&sid);
                 let _ = this
                     .0
@@ -1241,10 +1354,10 @@ impl NativeTurns {
                     )
                     .await;
             }
-            if let Some(gw) = this.gateway() {
+            if let Some(gw) = this.gateway().filter(|_|source.is_none()) {
                 gw.team().end_watches(&sid);
             }
-            if child.is_none()
+            if source.is_none() && child.is_none()
                 && !this.draining()
                 && let Some(source) = match landing {
                     Landing::UserCancelled => Some("parent-cancel"),
@@ -1340,10 +1453,15 @@ impl NativeTurns {
         facts: &SessionFacts,
         mut turn: Turn,
     ) -> Result<(Turn, Execution), ApiError> {
-        if goals::local_only(&turn) {
+        if let Some(shared) = &turn.input.sharing
+            && !shared.current()
+        {
             return Ok((turn, host_commands::execution()));
         }
-        if let Some(gateway) = self.gateway() {
+        if turn.input.sharing.is_none() && goals::local_only(&turn) {
+            return Ok((turn, host_commands::execution()));
+        }
+        if let Some(gateway) = self.gateway().filter(|_| turn.input.sharing.is_none()) {
             if host_commands::accepts(&turn) {
                 return Ok((turn, host_commands::execution()));
             }
@@ -1357,9 +1475,11 @@ impl NativeTurns {
             // The first turn after the login shell reads its keys.
             gateway.services().providers.ready().await;
         }
-        self.apply_priority(facts, &mut turn).await?;
+        if turn.input.sharing.is_none() {
+            self.apply_priority(facts, &mut turn).await?;
+        }
         // The turn keeps these values to its end: another one changes the prefix in the cache.
-        if let Some(gateway) = self.gateway() {
+        if let Some(gateway) = self.gateway().filter(|_| turn.input.sharing.is_none()) {
             let sid = &facts.session.id;
             let settings = vis_gateway_core::response_settings(&gateway, sid).await;
             turn.input.take_settings(settings.unwrap_or_else(|error| {
@@ -1367,11 +1487,24 @@ impl NativeTurns {
                 ResponseSettings::unreadable()
             }));
         }
-        let execution = self
-            .0
-            .factories
-            .build(facts, &turn, self.warmer(&facts.session.id))
-            .await?;
+        let factories = &self.0.factories;
+        if turn.input.sharing.is_some() {
+            let mut prepared = turn.clone();
+            return match factories
+                .build_shared(facts, &mut prepared, CacheWarmer::default())
+                .await
+            {
+                Ok(execution) => Ok((prepared, execution)),
+                Err(error) => {
+                    glog!(session = facts.session.id; "Cannot prepare shared turn: {}", error.message());
+                    // Commit the original turn and its failure through normal settlement.
+                    // A shared launch without a route never calls the provider.
+                    Ok((turn, host_commands::execution()))
+                }
+            };
+        }
+        let warmer = self.warmer(&facts.session.id);
+        let execution = factories.build(facts, &turn, warmer).await?;
         Ok((turn, execution))
     }
 
@@ -1410,7 +1543,7 @@ impl NativeTurns {
         if launch.is_some() && !restart::has_seat(facts) {
             return Err(member_removed());
         }
-        if launch.is_some() && !self.draining() {
+        if launch.is_some_and(|turn| turn.input.sharing.is_none()) && !self.draining() {
             self.follow_leader_root(sid).await?;
         }
         let current = if launch.is_some() {
@@ -1430,9 +1563,25 @@ impl NativeTurns {
                     && !goals::local_only(turn)
                     && !host_commands::accepts(turn))
         });
+        let settled = slot.queue.running().filter(|id| {
+            queue.running() != Some(*id)
+                && slot
+                    .queue
+                    .get(id)
+                    .is_some_and(|t| t.input.sharing.is_some())
+        });
         let execution = match launch.cloned() {
             Some(turn) if !waits && !self.draining() => {
-                Some(self.prepare_execution(facts, turn).await?)
+                match self.prepare_execution(facts, turn).await {
+                    Ok(execution) => Some(execution),
+                    Err(error) if settled.is_some() => {
+                        // Save the shared settlement even when its successor cannot start.
+                        // Deferral leaves the successor queued without claiming a run.
+                        glog!(session = sid; "Cannot prepare the next turn: {error:?}");
+                        None
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             _ => None,
         };
@@ -1449,7 +1598,7 @@ impl NativeTurns {
                 crate::store::restart::Checkpoint::initial(turn, exec.route.clone())
             });
         let claim = self
-            .commit_queue(sid, &queue, checkpoint, Vec::new())
+            .commit_queue(sid, &queue, checkpoint, Vec::new(), settled)
             .await?;
         let started = if let Some((claim, (mut turn, exec))) = claim.zip(execution) {
             turn.position = u64::try_from(claim.position).ok();
@@ -1480,13 +1629,20 @@ impl NativeTurns {
         queue: &SessionQueue,
         launch: Option<crate::store::restart::Checkpoint>,
         sent: Vec<Turn>,
+        settled: Option<&str>,
     ) -> Result<Option<vis_store::TurnRun>, ApiError> {
-        let queued: Vec<_> = queue.queued().cloned().collect();
-        let rows: Vec<_> = queued.iter().map(Turn::wire).collect();
+        #[cfg(test)]
+        if launch.is_none()
+            && settled.is_none()
+            && self.0.refuse_queue_rewrite.load(Ordering::SeqCst)
+        {
+            return Err(queue_unavailable());
+        }
+        let rows = queue.queued().map(Turn::wire).collect();
         let claim = self
             .0
             .store
-            .save_queue(sid.into(), queued, queue.hold(), launch, sent, self.0.owner)
+            .save_queue(sid.into(), queue, launch, sent, self.0.owner, settled)
             .await?;
         self.0.events.set_queue(sid, rows, queue.hold());
         Ok(claim)
@@ -1799,6 +1955,14 @@ impl Turns for NativeTurns {
             .blocks
             .lock()
             .remove(&(sid.into(), activation.into()));
+    }
+
+    fn interruptible<'a>(&'a self, sid: &'a str, space: &'a str) -> ApiFuture<'a, Option<String>> {
+        Box::pin(async move {
+            let state = self.0.sessions.lock().get(sid).map(|s| s.state.clone());
+            let Some(state) = state else { return Ok(None) };
+            Ok(state.lock().await.interruptible(space).map(str::to_owned))
+        })
     }
 
     fn active_activation(&self, sid: &str, activation: &str) -> bool {
@@ -2246,6 +2410,55 @@ impl NativeTurns {
         }
     }
 
+    async fn previous_submission(
+        &self,
+        sid: &str,
+        queue: &SessionQueue,
+        input: &Submission,
+    ) -> Result<Option<Response>, ApiError> {
+        let Some(key) = &input.idempotency_key else {
+            return Ok(None);
+        };
+        let existing = queue.by_submit_key(key);
+        let direct = input
+            .sharing
+            .as_ref()
+            .and_then(|origin| origin.request_fingerprint());
+        if let Some(turn) = existing
+            && (direct.is_none() || !is_settled(turn.status))
+        {
+            if direct.is_some()
+                && turn
+                    .input
+                    .sharing
+                    .as_ref()
+                    .and_then(|source| source.request_fingerprint())
+                    != direct
+            {
+                return Err(member_removed());
+            }
+            return Ok(Some(self.submission_replay(sid, 200, turn.wire())));
+        }
+        // The settled cache drops input. Verify the original request in the stored receipt.
+        let receipt = if let Some(fingerprint) = direct {
+            let receipt = self
+                .0
+                .store
+                .direct_turn_receipt(sid.to_owned(), key.clone(), fingerprint)
+                .await?;
+            if existing.is_some() && receipt.is_none() {
+                return Err(member_removed());
+            }
+            receipt
+        } else {
+            self.0
+                .store
+                .turn_receipt(sid.to_owned(), key.clone(), true)
+                .await?
+        };
+        Ok(receipt.map(|turn| self.submission_replay(sid, 200, turn)))
+    }
+
     fn submission_replay(
         &self,
         sid: &str,
@@ -2322,29 +2535,33 @@ impl NativeTurns {
             Operation::Submit(mut input) => {
                 input.automation = query.automation;
                 input.author_person_id = query.author_person_id;
-                goals::refuse_control(&input.request)?;
+                if let Some(shared) = &input.sharing {
+                    if !shared.current()
+                        || input.author_person_id.is_none()
+                        || self.0.store.agent_get(sid.clone()).await?.is_some()
+                    {
+                        return Err(member_removed());
+                    }
+                } else {
+                    goals::refuse_control(&input.request)?;
+                }
                 // A value in the request reaches neither the store nor the prompt.
-                if let Some(gateway) = self.gateway() {
+                if input.sharing.is_some() {
+                    let gateway = self.gateway().ok_or_else(queue_unavailable)?;
+                    input.request = gateway.secrets_mask_shared(&sid, &input.request).await?;
+                } else if let Some(gateway) = self.gateway() {
                     input.request = gateway
                         .secrets_mask(&sid, &input.request, Origin::Request)
                         .await?;
                 }
-                if let Some(key) = &input.idempotency_key {
-                    if let Some(turn) = queue.by_submit_key(key) {
-                        return Ok(self.submission_replay(&sid, 200, turn.wire()));
-                    }
-                    if let Some(receipt) = self
-                        .0
-                        .store
-                        .turn_receipt(sid.clone(), key.clone(), true)
-                        .await?
-                    {
-                        return Ok(self.submission_replay(&sid, 200, receipt));
-                    }
+                if let Some(reply) = self.previous_submission(&sid, &queue, &input).await? {
+                    return Ok(reply);
                 }
                 let is_by_member = session.is_member()
                     && input.author_person_id.as_deref() == session.session.owner_id.as_deref();
-                if is_by_member && queue.queued().count() >= MEMBER_QUEUE {
+                if (is_by_member || input.sharing.is_some())
+                    && queue.queued().count() >= MEMBER_QUEUE
+                {
                     return Err(ApiError::new(
                         429,
                         "member/queue-limit",
@@ -2357,20 +2574,56 @@ impl NativeTurns {
                 let mut previews = queue::request_previews(&input.request);
                 previews.attachments = queue::attachment_previews(
                     &input.attachments,
-                    named_files(&input.request, &session),
+                    if input.sharing.is_none() {
+                        named_files(&input.request, &session)
+                    } else {
+                        Default::default()
+                    },
                 );
-                let accepted = queue.submit(Admission {
-                    turn_id,
-                    now,
-                    input: *input,
-                    previews,
-                })?;
+                let origin = input.sharing.clone();
+                let submit = || {
+                    queue.submit(Admission {
+                        turn_id,
+                        now,
+                        input: *input,
+                        previews,
+                    })
+                };
+                let accepted = if let Some(origin) = origin {
+                    origin.hand_over(submit).ok_or_else(member_removed)??
+                } else {
+                    submit()?
+                };
                 status = accepted.http_status();
                 if accepted.is_replay {
                     return Ok(self.submission_replay(&sid, status, accepted.turn.wire()));
                 }
                 effects = accepted.effects;
                 Reply::Turn(Box::new(accepted.turn.wire()))
+            }
+            Operation::Interrupt(origin) => {
+                // The caller must name the exact active turn. Never advance the
+                // owner stop fence or remove unrelated queued work.
+                let Some((_, cancel)) = &slot.live else {
+                    return Err(member_removed());
+                };
+                if slot.interruptible(&origin.space) != Some(tid.as_str()) {
+                    return Err(member_removed());
+                }
+                let cancel = cancel.clone();
+                let result = origin
+                    .hand_over(|| {
+                        let result = slot.queue.cancel_exact(&tid, now)?;
+                        cancel.stop();
+                        Ok::<_, QueueError>(result)
+                    })
+                    .ok_or_else(member_removed)?
+                    .map_err(|error| error.api_error(&tid))?;
+                // No queued row changed. A second store write cannot undo the signal.
+                return Ok(Response::json(
+                    result.http_status,
+                    &Reply::Cancel(result.response),
+                ));
             }
             op @ (Operation::Cancel
             | Operation::CancelCurrent(_)
@@ -2413,6 +2666,9 @@ impl NativeTurns {
                     }
                     r => r.map_err(|e| e.api_error(&actual))?,
                 };
+                if slot.shared_settling(result.turn_to_signal.as_deref()) {
+                    return Ok(Response::json(200, &TurnCancel::no_running_turn()));
+                }
                 signal = result.turn_to_signal;
                 effects.events = result.events;
                 status = result.http_status;
@@ -2537,7 +2793,13 @@ enum Reply {
     Sent(QueueSendNow),
 }
 
-impl driver::Journal for NativeTurns {
+/// Carry the launch's isolation boundary to the journal.
+struct TurnJournal<'a> {
+    turns: &'a NativeTurns,
+    shared: bool,
+}
+
+impl driver::Journal for TurnJournal<'_> {
     fn stores_generated_images(&self) -> bool {
         true
     }
@@ -2547,7 +2809,19 @@ impl driver::Journal for NativeTurns {
         run: &'a Arc<Run>,
         record: Record,
     ) -> BoxFuture<'a, Result<(), RunError>> {
-        Box::pin(self.save(run, record))
+        Box::pin(self.turns.save(run, record, self.shared))
+    }
+}
+
+// Store tests write owner records without launching a turn.
+#[cfg(test)]
+impl driver::Journal for NativeTurns {
+    fn write<'a>(
+        &'a self,
+        run: &'a Arc<Run>,
+        record: Record,
+    ) -> BoxFuture<'a, Result<(), RunError>> {
+        Box::pin(self.save(run, record, false))
     }
 }
 
@@ -2571,7 +2845,7 @@ fn with_side_costs(
 }
 
 impl NativeTurns {
-    async fn save(&self, run: &Arc<Run>, record: Record) -> Result<(), RunError> {
+    async fn save(&self, run: &Arc<Run>, record: Record, shared: bool) -> Result<(), RunError> {
         let (health, side, user_input) = self.take_observed(run, &record).await;
         let step = match &record {
             Record::Step(step) => Some(step),
@@ -2582,15 +2856,27 @@ impl NativeTurns {
         for price in side.iter().filter_map(|side| side.cost) {
             cost.get_or_insert_default().add(price);
         }
-        let warmer = self.0.warmers.lock().get(&run.session_id).cloned();
+        let warmer = if !shared && step.is_some_and(|step| step.usage.is_some()) {
+            self.0.warmers.lock().get(&run.session_id).cloned()
+        } else {
+            None
+        };
         let warms = warmer
             .as_ref()
-            .filter(|_| step.is_some_and(|step| step.usage.is_some()))
             .map(CacheWarmer::take_costs)
             .unwrap_or_default();
         let health = with_side_costs(health, &warms, &side);
-        let suspended = matches!(&record, Record::End { outcome, .. }
-            if outcome.status == Settled::Suspended);
+        let suspended = !shared
+            && matches!(&record, Record::End { outcome, .. }
+                if outcome.status == Settled::Suspended);
+        #[cfg(test)]
+        let pause = if shared
+            && matches!(&record, Record::End { outcome, .. } if outcome.status == Settled::Completed)
+        {
+            self.0.shared_completion.take()
+        } else {
+            None
+        };
         let selected = self.cancelled_route(run, &record).await;
         let result = self
             .0
@@ -2616,6 +2902,11 @@ impl NativeTurns {
                 ));
             }
         };
+        #[cfg(test)]
+        if let Some(pause) = pause {
+            pause.stored.notify_one();
+            pause.resume.notified().await;
+        }
         let files = position.filter(|_| !attachments.is_empty());
         if let Some(position) = files {
             self.keep_files(run, position, attachments).await;
@@ -2940,6 +3231,8 @@ impl RuntimePrompt {
 }
 
 struct TurnPolicy {
+    shared: bool,
+    selected: Lock<Option<String>>,
     turn_id: String,
     sample: Lock<Option<vis_engine::title::ThreadSample>>,
     accepts_audio: Box<dyn Fn(&str) -> bool + Send + Sync>,
@@ -3034,6 +3327,30 @@ impl TurnPolicy {
         }
         if let Some(tokens) = reply.usage.as_ref() {
             let route = reply.route.as_ref().or(request.route.as_ref());
+            let tier = route.and_then(|route| {
+                vis_llm_providers::presets::CodexTier::requested(
+                    &route.provider,
+                    request.extra_body.as_ref(),
+                    request.features().codex_fast_mode.as_ref(),
+                )
+            });
+            if self.shared {
+                // Price reported usage with the serving tier, without sampling owner health.
+                if tier.is_some() {
+                    let health = usage::StepHealth {
+                        tier,
+                        ..Default::default()
+                    };
+                    self.state
+                        .lock()
+                        .await
+                        .observations
+                        .entry(request.run.turn_id.clone())
+                        .or_default()
+                        .request_health = Some(health);
+                }
+                return;
+            }
             let budget = self.context_budget(request, route);
             let before_fold = self.before_fold_input();
             self.record_pressure(request, budget, tokens.input).await;
@@ -3059,18 +3376,11 @@ impl TurnPolicy {
             }
             self.audit
                 .settle(&mut saved, Some(tokens), budget.auto_compress_above, cache);
-            let tier = route.and_then(|route| {
-                vis_llm_providers::presets::CodexTier::requested(
-                    &route.provider,
-                    request.extra_body.as_ref(),
-                    request.features().codex_fast_mode.as_ref(),
-                )
-            });
             slot.observations
                 .entry(request.run.turn_id.clone())
                 .or_default()
                 .request_health = Some(usage::StepHealth { saved, cache, tier });
-        } else {
+        } else if !self.shared {
             // Do not attribute this batch to a later, unrelated provider sample.
             let mut saved = StoredHealth::default();
             let budget =
@@ -3242,10 +3552,19 @@ impl driver::Policy for TurnPolicy {
     }
 
     fn mask<'a>(&'a self, session: &'a str, text: &'a str) -> BoxFuture<'a, String> {
+        const HIDDEN: &str = "[output hidden: the stored secrets could not be read]";
         let Some(gateway) = self.host.gateway() else {
-            return Box::pin(std::future::ready(text.to_owned()));
+            return Box::pin(std::future::ready(
+                if self.shared { HIDDEN } else { text }.to_owned(),
+            ));
         };
         Box::pin(async move {
+            if self.shared {
+                return gateway
+                    .secrets_mask_shared(session, text)
+                    .await
+                    .unwrap_or_else(|_| HIDDEN.to_owned());
+            }
             // A store that fails must not let a value through.
             let stored = gateway.secrets_mask(session, text, Origin::Tool).await;
             stored.unwrap_or_else(|_| fallback_mask(&gateway, session, text))
@@ -3257,6 +3576,17 @@ impl driver::Policy for TurnPolicy {
         run: &Run,
         turn: &Turn,
     ) -> Result<Option<vis_engine::reducer::Outcome>, RunError> {
+        if let Some(shared) = &turn.input.sharing {
+            if !shared.current() || self.child || self.context_failed.is_some() {
+                return Ok(Some(vis_engine::reducer::Outcome {
+                    status: Settled::Failed,
+                    content: vec![],
+                    error: Some("Space access or session context is unavailable.".into()),
+                    iteration_count: 0,
+                }));
+            }
+            return Ok(None);
+        }
         let command = self.extension_command.lock().take();
         if let Some(command) = command {
             return host_commands::run_extension(self, run, turn, command)
@@ -3341,6 +3671,9 @@ impl driver::Policy for TurnPolicy {
         request: &driver::CallRequest,
         reply: &canonical::FinalResponse,
     ) {
+        if self.shared {
+            self.selected.set(sharing::answer(reply));
+        }
         self.sample
             .set(vis_engine::title::ThreadSample::from_reply(request, reply));
         self.record_measurement(request, reply).await;
@@ -3418,6 +3751,9 @@ impl driver::Policy for TurnPolicy {
         &self,
         mut request: driver::CallRequest,
     ) -> Result<driver::CallRequest, RunError> {
+        if self.shared {
+            return Ok(request);
+        }
         // Only accepted requests with bound thinking retain the reminder in this turn.
         let count = request.request.messages.len();
         self.project_pressure(&mut request);
@@ -3446,6 +3782,9 @@ impl driver::Policy for TurnPolicy {
         provider: &dyn driver::Provider,
         request: &driver::CallRequest,
     ) -> Result<bool, RunError> {
+        if self.shared {
+            return Ok(false);
+        }
         if self.view_revision.lock().is_none() {
             return Err(RunError::Store("Cannot read app notes.".into()));
         }
@@ -3473,6 +3812,9 @@ impl driver::Policy for TurnPolicy {
         request: &driver::CallRequest,
         limit: Option<u64>,
     ) -> Result<bool, RunError> {
+        if self.shared {
+            return Ok(false);
+        }
         self.compact_refused(provider, request, limit).await
     }
 
@@ -3524,6 +3866,9 @@ impl driver::Policy for TurnPolicy {
     }
 
     async fn answer_gate(&self, _candidate: &[Block]) -> AnswerGate {
+        if self.shared {
+            return AnswerGate::Accept;
+        }
         if self.interactive
             && !self.child
             && self.host.gateway().is_some_and(|gw| {
@@ -3579,7 +3924,22 @@ impl driver::Policy for TurnPolicy {
 
     async fn iteration_settled(&self, _run: &Run) {
         self.audit.clear_replay();
-        self.shell_update(true).await;
+        if !self.shared {
+            self.shell_update(true).await;
+        }
+    }
+
+    async fn begin_settlement(&self, run: &Run) {
+        let mut slot = self.state.lock().await;
+        if slot.live.as_ref().is_some_and(|(id, _)| *id == run.turn_id)
+            && let Some(active) = self.host.0.runs.lock().active.get_mut(&run.session_id)
+            && active.run_id == run.run_id
+        {
+            // Reserve against both Interrupt (slot) and force-park (runs). A stop
+            // already signalled stays set for the driver to observe.
+            slot.settling.get_or_insert_with(Default::default);
+            active.shutdown = Shutdown::AwaitSettlement;
+        }
     }
 
     fn confirmed(&self, iteration: u64, _: usize, wire: &canonical::CanonicalRequest) {
@@ -3593,6 +3953,9 @@ impl driver::Policy for TurnPolicy {
     }
 
     async fn live_context(&self, _: &Run, index: u64) -> Result<Option<Message>, RunError> {
+        if self.shared {
+            return Ok(None);
+        }
         let checked_at = std::time::Instant::now();
         if self
             .view_revision
@@ -3627,6 +3990,9 @@ impl driver::Policy for TurnPolicy {
     }
 
     async fn input(&self, run: &Run, index: u64) -> Vec<Message> {
+        if self.shared {
+            return Vec::new();
+        }
         // A failed read has no revision, and then `compact_before_send` ends the turn.
         let Ok(context) = self.live_context(run, index).await else {
             return Vec::new();
@@ -3653,7 +4019,7 @@ impl driver::Policy for TurnPolicy {
         if delivery.is_empty()
             || self
                 .host
-                .commit_queue(&run.session_id, &queue, None, sent)
+                .commit_queue(&run.session_id, &queue, None, sent, None)
                 .await
                 .is_err()
         {
@@ -4126,6 +4492,7 @@ mod tests {
                 run_id: run.run_id.clone(),
                 cancel: Arc::new(Cancel::default()),
                 landed: false,
+                shutdown: Shutdown::Park,
                 inspection: Default::default(),
                 council: None,
             },

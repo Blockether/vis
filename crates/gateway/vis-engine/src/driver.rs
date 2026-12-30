@@ -309,6 +309,8 @@ pub trait Policy {
     fn confirmed(&self, _iteration: u64, _attempt: usize, _wire: &CanonicalRequest) {}
     /// Refresh facts after every saved step, even when there is no next request.
     async fn iteration_settled(&self, _run: &Run) {}
+    /// Close the shared interrupt window before the final cancellation check.
+    async fn begin_settlement(&self, _run: &Run) {}
     /// Update goal accounting and exact utilization after an accepted reply, before tool work.
     /// `request` is the exact prepared request the provider accepted: replay images and
     /// pressure are on it. The logical projection stays in the driver for replay and delegation.
@@ -552,7 +554,12 @@ pub async fn run_turn<P: Policy>(
         driver.drive().await?
     };
     if let RunResult::Terminal(outcome) = &mut result {
-        if cancel.draining.load(Ordering::SeqCst) && outcome.status == Status::Cancelled {
+        if driver.plan.turn.input.sharing.is_some() {
+            driver.ports.policy.begin_settlement(&driver.run).await;
+            if cancel.stopped() {
+                *outcome = driver.state.cancel();
+            }
+        } else if cancel.draining.load(Ordering::SeqCst) && outcome.status == Status::Cancelled {
             return driver.park(false).await;
         }
         driver.finish(outcome).await?;
@@ -748,7 +755,12 @@ impl<P: Policy> Driver<'_, P> {
                     halt.error,
                 )));
             }
-            if self.ports.policy.park_requested() {
+            let park = self.ports.policy.park_requested();
+            // A shared grant cannot survive a restart. Honor the interrupt instead.
+            if park && self.plan.turn.input.sharing.is_some() {
+                return Ok(RunResult::Terminal(self.state.cancel()));
+            }
+            if park {
                 return self.park(true).await;
             }
             let Some(claim) = self.cancel.race(self.ports.policy.claim_iteration()).await else {

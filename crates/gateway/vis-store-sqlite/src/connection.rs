@@ -13,7 +13,7 @@ use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// The generation of the vendored `schema.sql`. Raise it with each change of a table or of a saved
 /// record. A store of another generation does not open.
-pub const GENERATION: i64 = 58;
+pub const GENERATION: i64 = 60;
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 static NEXT_POOL: AtomicU64 = AtomicU64::new(1);
 static POOLS: Mutex<BTreeMap<PathBuf, Weak<Pool>>> = Mutex::new(BTreeMap::new());
@@ -31,8 +31,8 @@ pub struct SchemaError {
 }
 
 impl SchemaError {
-    fn mismatch(stored: Option<i64>) -> Error {
-        let kind = if stored.is_some_and(|value| value > GENERATION) {
+    pub(crate) fn mismatch(stored: Option<i64>, generation: i64) -> Error {
+        let kind = if stored.is_some_and(|value| value > generation) {
             "persistance/newer-schema"
         } else {
             "persistance/older-schema"
@@ -41,7 +41,7 @@ impl SchemaError {
             kind: kind.into(),
             user_error: true,
             stored_generation: stored,
-            generation: stored.map(|_| GENERATION),
+            generation: stored.map(|_| generation),
         })
     }
 
@@ -154,7 +154,7 @@ struct Pool {
     writer: Mutex<Connection>,
     revisions: Mutex<Revisions>,
     #[cfg(feature = "authority")]
-    spaces: Mutex<BTreeMap<String, Weak<crate::steering::SpaceGate>>>,
+    spaces: Mutex<BTreeMap<String, Weak<crate::handoff::SpaceGate>>>,
     #[cfg(feature = "authority")]
     session_gates: Mutex<BTreeMap<String, Weak<Mutex<u64>>>>,
     #[cfg(feature = "authority")]
@@ -204,7 +204,7 @@ impl SqliteStore {
         if let (Ok(old), Ok(current)) = (Identity::read(&dir.join("vis.db")), Identity::read(&file))
             && old == current
         {
-            return Err(SchemaError::mismatch(None));
+            return Err(SchemaError::mismatch(None, GENERATION));
         }
         let mut pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
         pools.retain(|_, pool| pool.strong_count() > 0);
@@ -347,13 +347,13 @@ impl SqliteStore {
     // Independent handles of the same store must drain the same Space.
     // Never hold the map while waiting for an active handoff or a DB writer.
     #[cfg(feature = "authority")]
-    pub(crate) fn space_gate(&self, id: &str) -> Result<Arc<crate::steering::SpaceGate>> {
+    pub(crate) fn space_gate(&self, id: &str) -> Result<Arc<crate::handoff::SpaceGate>> {
         let mut spaces = self.pool()?.spaces.lock().map_err(|_| Error::Closed)?;
         if let Some(gate) = spaces.get(id).and_then(Weak::upgrade) {
             return Ok(gate);
         }
         spaces.retain(|_, g| g.strong_count() > 0);
-        let gate = Arc::new(crate::steering::SpaceGate::default());
+        let gate = Arc::new(crate::handoff::SpaceGate::default());
         spaces.insert(id.to_owned(), Arc::downgrade(&gate));
         Ok(gate)
     }
@@ -376,7 +376,7 @@ impl SqliteStore {
     pub(crate) fn session_tree(&self) -> Result<&std::sync::RwLock<()>> {
         Ok(&self.pool()?.session_tree)
     }
-    /// Only sessions with a steering ledger need a durable-in-process mark.
+    /// An in-process assignment mark for a session handoff.
     /// A dropped pool or invalidated assignment must never reuse the old value.
     #[cfg(feature = "authority")]
     pub fn steering_assignment(&self, id: &str) -> Result<u64> {
@@ -742,7 +742,7 @@ fn install(conn: &mut Connection) -> Result<()> {
         if stored == GENERATION {
             Ok(())
         } else {
-            Err(SchemaError::mismatch(Some(stored)))
+            Err(SchemaError::mismatch(Some(stored), GENERATION))
         }
     })
 }

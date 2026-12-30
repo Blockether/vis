@@ -729,6 +729,79 @@ fn a_fatal_result_keeps_the_calls_that_never_ran() {
     );
 }
 
+#[test]
+fn a_shared_interrupt_during_the_last_saved_step_wins_over_completion() {
+    struct Barrier<'a>(&'a Cancel);
+    impl Policy for Barrier<'_> {
+        async fn iteration_settled(&self, _: &Run) {
+            self.0.stop();
+        }
+    }
+    let mut shared = plan();
+    shared.turn.input.sharing =
+        Some(serde_json::from_str(r#"{"space":"room","message":1}"#).unwrap());
+    let stop = Cancel::default();
+    let host = Scripted::new(vec![reply("The answer.")]);
+    let result = run_ready(run_turn(host.ports(&Barrier(&stop)), shared, &stop)).unwrap();
+    assert!(stop.stopped());
+    let RunResult::Terminal(outcome) = result else {
+        panic!("expected a terminal turn")
+    };
+    assert_eq!(outcome.status, Status::Cancelled);
+    assert!(host.records.lock().iter().any(
+        |entry| matches!(entry, Record::End { outcome, .. } if outcome.status == Status::Cancelled)
+    ));
+}
+
+#[test]
+fn a_shared_turn_settles_as_cancelled_at_the_clean_shutdown_boundary() {
+    struct Shutdown<'a>(Option<&'a Cancel>);
+    impl Policy for Shutdown<'_> {
+        fn park_requested(&self) -> bool {
+            // Interrupt arrives after the driver's last cancellation check.
+            if let Some(cancel) = self.0 {
+                cancel.stop();
+            }
+            true
+        }
+    }
+
+    for interrupt in [true, false] {
+        let mut shared = plan();
+        shared.turn.input.sharing =
+            Some(serde_json::from_str(r#"{"space":"room","message":1}"#).unwrap());
+        let stop = Cancel::default();
+        let host = Scripted::new(vec![]);
+        let policy = Shutdown(interrupt.then_some(&stop));
+        let result = run_ready(run_turn(host.ports(&policy), shared, &stop)).unwrap();
+        assert_eq!(terminal(result).status, Status::Cancelled);
+        let records = host.records.lock();
+        assert!(records.iter().any(
+            |entry| matches!(entry, Record::End { outcome, .. } if outcome.status == Status::Cancelled)
+        ));
+        assert!(
+            !records
+                .iter()
+                .any(|entry| matches!(entry, Record::Park { .. }))
+        );
+    }
+
+    let host = Scripted::new(vec![]);
+    let result = run_ready(run_turn(
+        host.ports(&Shutdown(None)),
+        plan(),
+        &Cancel::default(),
+    ))
+    .unwrap();
+    assert_eq!(
+        result,
+        RunResult::Parked {
+            iterations: 0,
+            clean: true,
+        }
+    );
+}
+
 /// The provider bills a complete reply, so its step stays.
 #[test]
 fn a_stop_after_the_reply_keeps_its_calls_and_usage() {

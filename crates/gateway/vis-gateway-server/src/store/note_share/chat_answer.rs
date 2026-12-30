@@ -1,10 +1,14 @@
 //! What each chat call answers.
 use serde::Serialize;
+use vis_contract::space_sharing::{SpaceFile, SpaceMessage as Message, SpaceSessions};
 use vis_store_sqlite::spaces::chat;
 
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(crate) enum Answer {
+    Sessions(SpaceSessions),
+    SessionStatus(vis_contract::space_sharing::SpaceTurn),
+    SessionHistory(vis_contract::space_sharing::SpaceSessionHistory),
     Pins { sessions: Vec<String> },
     Access(Access),
     Granted { ok: bool },
@@ -61,48 +65,33 @@ pub(crate) struct History {
     pub people: Vec<Participant>,
     pub audience: String,
 }
-
-#[derive(Serialize)]
-pub(crate) struct Message {
-    id: i64,
-    sender: String,
-    sent_at: i64,
-    mine: bool,
-    #[serde(flatten)]
-    words: Option<Words>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    file: Option<FileFacts>,
-}
-
-/// A message without text has no mentions.
-#[derive(Serialize)]
-struct Words {
-    text: String,
-    mentions: Vec<String>,
-}
-
-#[derive(Serialize)]
-struct FileFacts {
-    name: String,
-    size: i64,
-    media_type: String,
-}
-
-impl From<chat::Message> for Message {
-    fn from(row: chat::Message) -> Self {
-        let mentions = row.mentions;
-        Self {
-            id: row.id,
-            sender: row.sender,
-            sent_at: row.sent_at,
-            mine: row.mine,
-            words: row.text.map(|text| Words { text, mentions }),
-            file: row.file.map(|file| FileFacts {
-                name: file.name,
-                size: file.size,
-                media_type: file.media_type,
-            }),
-        }
+pub(super) fn message(row: chat::Message) -> Message {
+    let (mine, session) = match row.author {
+        chat::Author::Human { mine } => (mine, None),
+        chat::Author::Session { id } => (false, Some(id)),
+    };
+    let mut files: Vec<_> = row
+        .files
+        .into_iter()
+        .map(|file| SpaceFile {
+            name: file.name,
+            size: file.size,
+            media_type: file.media_type,
+        })
+        .collect();
+    let file = if session.is_none() { files.pop() } else { None };
+    Message {
+        target: row.target,
+        status: None,
+        id: row.id,
+        sender: row.sender,
+        sent_at: row.sent_at,
+        mine,
+        session,
+        mentions: row.text.as_ref().map(|_| row.mentions),
+        text: row.text,
+        file,
+        files: (!files.is_empty()).then_some(files),
     }
 }
 

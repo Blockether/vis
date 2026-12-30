@@ -284,9 +284,9 @@ fn create_with_owner<'a>(
     let id = input.id.clone().map_or_else(|| new_id(db), Ok)?;
     let parent = latest_state(db, &input.session_id)?.ok_or(Error::Invalid("session-not-found"))?;
     let state = new_id(db)?;
-    crate::execute_cached(db, "INSERT INTO session_turn_soul(id,session_state_id,position,request_kind,created_at)
-        VALUES (?1,?2,(SELECT coalesce(max(position)+1,1) FROM session_turn_soul WHERE session_state_id=?2),?3,?4)",
-        params![id,parent.as_str(),input.request_kind.wire(),now])?;
+    crate::execute_cached(db, "INSERT INTO session_turn_soul(id,session_state_id,position,request_kind,from_space,created_at)
+        VALUES (?1,?2,(SELECT coalesce(max(position)+1,1) FROM session_turn_soul WHERE session_state_id=?2),?3,?4,?5)",
+        params![id,parent.as_str(),input.request_kind.wire(),input.from_space,now])?;
     crate::messages::start(db, &id, input, now)?;
     crate::execute_cached(
         db,
@@ -347,7 +347,7 @@ impl SqliteStore {
             self.session_gate(&sid)?
         };
         #[cfg(feature = "authority")]
-        let _change = crate::steering::changing(&gate)?;
+        let _change = crate::handoff::changing(&gate)?;
         self.write(|db| {
             let Some(parent)=latest_turn(db,id)? else{return Ok(None)};
             let state=TurnStateId::new(new_id(db)?);
@@ -433,11 +433,13 @@ impl SqliteStore {
 }
 
 const IS_LOCAL_COMMAND: &str = text!(
+    "NOT q.from_space AND ",
     REQUEST,
     " LIKE '/%' AND EXISTS(SELECT 1 FROM session_turn_iteration i WHERE i.session_turn_state_id=ts.id
         AND i.llm_actual_provider IS NULL AND i.code LIKE '/%')"
 );
 pub(crate) const HISTORY: Columns<TurnHistory> = columns!(TurnHistory {
+    from_space: "q.from_space",
     request_kind: "q.request_kind" => request_kind,
     council: "(SELECT council_entry_id FROM session_message WHERE turn_id=q.id AND position=1),
         (SELECT author_session_id FROM session_message WHERE turn_id=q.id AND position=1)" => council_author,
@@ -472,19 +474,26 @@ pub(crate) fn turn_history_on(db: &Connection, id: &str) -> Result<Vec<TurnHisto
     Ok(result)
 }
 
+const TURNS_WITH_STATE: &str =
+    "FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
+    WHERE EXISTS (SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id)";
+
 fn read_window(row: &Row<'_>) -> rusqlite::Result<(i64, i64, Option<String>)> {
     Ok((row.get(0)?, row.get(1)?, row.get(2)?))
 }
 
-/// The newest turn with a run, from the nearest state of the chain that has one.
-const TAIL: &str = text!(
+const TAIL_START: &str = text!(
     CHAIN,
     ", tails AS (
-    SELECT depth,(SELECT q.id FROM session_turn_soul q WHERE q.session_state_id=c.id
+    SELECT depth,(SELECT q.id FROM session_turn_soul q WHERE q.session_state_id=c.id"
+);
+const TAIL_END: &str = "
       AND EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=q.id)
       ORDER BY q.position DESC LIMIT 1) AS id FROM chain c
-    ), tail AS (SELECT id FROM tails WHERE id IS NOT NULL ORDER BY depth LIMIT 1)"
-);
+    ), tail AS (SELECT id FROM tails WHERE id IS NOT NULL ORDER BY depth LIMIT 1)";
+/// The newest turn with a run, from the nearest state of the chain that has one.
+const TAIL: &str = text!(TAIL_START, TAIL_END);
+const OWNER_TAIL: &str = text!(TAIL_START, " AND NOT q.from_space", TAIL_END);
 const TAIL_FROM: &str = "FROM tail JOIN session_turn_soul q ON q.id=tail.id ";
 const CONTEXT: Columns<ContextTail> = columns!(ContextTail {
     position: "q.position",
@@ -495,9 +504,9 @@ const CONTEXT: Columns<ContextTail> = columns!(ContextTail {
 const CONTEXT_TAIL: Select<ContextTail> = select!(TAIL => CONTEXT, TAIL_FROM, TURN_JOIN);
 const ROUTE: Columns<(Option<TurnRoute>,)> =
     columns!(("ts.llm_root_provider,ts.llm_root_account,ts.llm_root_model" => route));
-/// The route of the newest turn, when it started after the last model choice.
+/// The route of the newest owner turn, when it started after the last model choice.
 const ROUTE_TAIL: Select<(Option<TurnRoute>,)> = select!(
-    TAIL => ROUTE,
+    OWNER_TAIL => ROUTE,
     TAIL_FROM,
     TURN_JOIN,
     " WHERE q.created_at > coalesce((SELECT llm_pref_at FROM session_soul WHERE id=?1),0)"
@@ -646,8 +655,8 @@ impl TurnStore for SqliteStore {
         self.finish_turn(id, Some(state), finish)
     }
 
-    /// Finish a turn run and, in the same transaction, remove its pending row
-    /// and its saved model steps. A failed removal does not undo the finish; it
+    /// Finish a run and remove its saved steps. A shared turn keeps the pending row
+    /// until queue settlement; other runs remove it now. Cleanup failure
     /// is returned as the second value.
     fn turn_finish_run_and_forget(
         &self,
@@ -660,7 +669,11 @@ impl TurnStore for SqliteStore {
         let written = self.finish_turn_with(id, Some(state), finish, &mut |db| {
             db.execute_batch("SAVEPOINT forget")?;
             let removed = db
-                .execute("DELETE FROM gateway_pending_turn WHERE turn_id=?1", [id])
+                .execute(
+                    "DELETE FROM gateway_pending_turn WHERE turn_id=?1
+                    AND NOT EXISTS (SELECT 1 FROM session_turn_soul WHERE id=?1 AND from_space)",
+                    [id],
+                )
                 .map_err(Error::from)
                 .and_then(|_| {
                     crate::aggregates::delete(db, &AggregateFilter::parked_steps(sid, state))
@@ -751,21 +764,18 @@ impl TurnStore for SqliteStore {
         limit: i64,
         offset: Option<i64>,
     ) -> vis_store::Result<TurnWindow> {
-        const ELIGIBLE: &str =
-            "FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
-            WHERE EXISTS (SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id)";
         const FROM_START: &str = text!(
             CHAIN,
-            ", ordered AS (SELECT q.id,row_number() OVER (", ORDER, ")-1 ordinal ", ELIGIBLE, "),
+            ", ordered AS (SELECT q.id,row_number() OVER (", ORDER, ")-1 ordinal ", TURNS_WITH_STATE, "),
             total(n) AS (SELECT count(*) FROM ordered),bounds(n,start) AS (SELECT n,min(max(0,?3),n) FROM total)
             SELECT n,start,id FROM bounds LEFT JOIN ordered ON ordinal>=start AND ordinal<start+max(0,?2) ORDER BY ordinal"
         );
         const FROM_END: &str = text!(
             CHAIN,
             ", total(n) AS (SELECT count(*) ",
-            ELIGIBLE,
+            TURNS_WITH_STATE,
             "),page AS (SELECT q.id,c.depth,q.position,q.created_at ",
-            ELIGIBLE,
+            TURNS_WITH_STATE,
             " ORDER BY c.depth,q.position DESC,q.created_at DESC LIMIT max(0,?2))
             SELECT n,max(0,n-max(0,?2)),page.id FROM total LEFT JOIN page ON true
             ORDER BY page.depth DESC,page.position,page.created_at"
@@ -788,6 +798,17 @@ impl TurnStore for SqliteStore {
                     .collect(),
             })
         })
+    }
+
+    fn project_history_turn_ids(&self, id: &str, limit: i64) -> vis_store::Result<Vec<String>> {
+        const PROJECT_HISTORY: &str = text!(
+            CHAIN,
+            ", page AS (SELECT q.id,c.depth,q.position,q.created_at ",
+            TURNS_WITH_STATE,
+            " AND NOT q.from_space ORDER BY c.depth,q.position DESC,q.created_at DESC LIMIT max(0,?2))
+            SELECT id FROM page ORDER BY depth DESC,position,created_at"
+        );
+        self.read(|db| rows(db, PROJECT_HISTORY, params![id, limit], |row| row.get(0)))
     }
 
     fn turn_history(&self, id: &str) -> vis_store::Result<Vec<TurnHistory>> {

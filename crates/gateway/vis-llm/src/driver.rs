@@ -257,7 +257,13 @@ pub trait Observer: Send + Sync {
 impl Observer for () {}
 
 #[derive(Clone)]
-pub struct ModelDriver(Arc<Driver>, Option<Arc<warm::Binding>>);
+pub struct ModelDriver(Arc<Driver>, Option<Arc<warm::Binding>>, CredentialMode);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CredentialMode {
+    Standard,
+    ModelOnly,
+}
 
 impl core::fmt::Debug for ModelDriver {
     fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -406,7 +412,7 @@ impl ModelDriverBuilder {
 
     /// Share the driver. After this step the options cannot change.
     pub fn build(self) -> ModelDriver {
-        ModelDriver(Arc::new(self.0), None)
+        ModelDriver(Arc::new(self.0), None, CredentialMode::Standard)
     }
 }
 
@@ -446,6 +452,11 @@ impl ModelDriver {
             descriptions: Arc::default(),
             calibration: Arc::default(),
         })
+    }
+
+    /// Reuse native inference and stored credentials without owner callbacks or cache warming.
+    pub fn model_only(&self) -> Self {
+        Self(self.0.clone(), None, CredentialMode::ModelOnly)
     }
 
     /// Overlay reviewed providers without sharing their health or credential state with the
@@ -868,8 +879,17 @@ impl ProviderStream for Frames {
 impl Provider for ModelDriver {
     fn request(
         &self,
-        call: CallRequest,
+        mut call: CallRequest,
     ) -> BoxFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+        if self.2 == CredentialMode::ModelOnly {
+            call.extra_body = None;
+            call.standing_context = None;
+            call.history = None;
+            call.cache = None;
+            let request = call.request_mut();
+            request.tools = Arc::default();
+            request.tool_choice = vis_llm_providers::canonical::ToolChoice::None;
+        }
         let driver = self.clone();
         Box::pin(async move {
             let slot = Arc::new(Slot {
@@ -1665,12 +1685,14 @@ impl ModelDriver {
         rejected: Option<&str>,
         headers_ms: u64,
     ) -> Result<Resolved, Failed> {
-        let valid = before(
-            &*self.0.timer,
-            headers_ms,
-            self.0.credentials.resolve_account(id, account, rejected),
-        )
-        .await;
+        let credentials = &self.0.credentials;
+        let resolve = match self.2 {
+            CredentialMode::Standard => credentials.resolve_account(id, account, rejected),
+            CredentialMode::ModelOnly => {
+                credentials.resolve_model_only_account(id, account, rejected)
+            }
+        };
+        let valid = before(&*self.0.timer, headers_ms, resolve).await;
         match valid {
             Ok(Ok(resolved)) => Ok(resolved),
             Ok(Err(CredentialError::ReauthenticationRequired)) => Err(self.failed(
@@ -1797,7 +1819,13 @@ impl ModelDriver {
             let display = features.thinking_display;
             let controls = reasoning::controls(id, style, model, level, effort, display);
             let mut facts = def.facts(style, resolved);
-            if !def.project
+            if self.2 == CredentialMode::ModelOnly {
+                // Free-form provider overrides can declare provider-side tools.
+                facts.extra_body.clear();
+                facts.stateless_items = true;
+            }
+            if self.2 == CredentialMode::Standard
+                && !def.project
                 && style == ApiStyle::Messages
                 && features.refusal_fallback != Some(false)
             {
@@ -1856,7 +1884,10 @@ impl ModelDriver {
             if needs_preflight && call.request.max_tokens.is_none() {
                 request.max_tokens = model.output_tokens(style, prediction.tokens);
             }
-            if id == "opencode-go" && !call.run.session_id.is_empty() {
+            if self.2 == CredentialMode::Standard
+                && id == "opencode-go"
+                && !call.run.session_id.is_empty()
+            {
                 facts
                     .headers
                     .insert(Header::OpencodeSession, thread.clone());
@@ -2184,7 +2215,8 @@ impl ModelDriver {
             ApiStyle::Chat => chat::build_request_with_history(request, facts, chat_history),
             ApiStyle::Messages => {
                 let (mut wire, body) = messages::prepare_request(request, facts);
-                let has_threads = facts.provider == "anthropic"
+                let has_threads = self.2 == CredentialMode::Standard
+                    && facts.provider == "anthropic"
                     && facts.anthropic_identity.is_none()
                     && !session_id.is_empty();
                 if let Some(past) = has_threads.then(|| body.past()).flatten() {

@@ -29,6 +29,17 @@ pub(crate) fn busy_refusals() -> u64 {
     BUSY.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+pub(crate) enum RegistryAccess {
+    Busy,
+    Refused,
+}
+
+impl From<Invalid> for RegistryAccess {
+    fn from(_: Invalid) -> Self {
+        Self::Refused
+    }
+}
+
 struct State<R> {
     db: Credentials,
     registry: R,
@@ -157,10 +168,7 @@ impl Interactive<'_> {
     }
 
     pub(crate) fn current(&self) -> bool {
-        let Ok(wall) = super::millis(std::time::SystemTime::now()) else {
-            return false;
-        };
-        super::credentials::ticks().is_ok_and(|now| self.credential.current(false, wall, now))
+        self.credential.access_current()
     }
 }
 
@@ -191,18 +199,23 @@ impl<R: Approved> Authority<R> {
         }
     }
 
-    // Contention, re-entry and poison deny rather than bypass serialization.
     fn lock(&self) -> Result<MutexGuard<'_, State<R>>, Invalid> {
+        self.try_lock().map_err(|_| Invalid)
+    }
+
+    // Contention, re-entry and poison never bypass serialization.
+    fn try_lock(&self) -> Result<MutexGuard<'_, State<R>>, RegistryAccess> {
+        let busy = || {
+            BUSY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            RegistryAccess::Busy
+        };
         #[cfg(test)]
         if self.1.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-            BUSY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            return Err(Invalid);
+            return Err(busy());
         }
-        self.0.try_lock().map_err(|error| {
-            if matches!(error, std::sync::TryLockError::WouldBlock) {
-                BUSY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            }
-            Invalid
+        self.0.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => busy(),
+            std::sync::TryLockError::Poisoned(_) => RegistryAccess::Refused,
         })
     }
 
@@ -332,7 +345,7 @@ impl<R: Approved> Authority<R> {
         })
     }
 
-    /// Steering must check both admissions under the same lock as the login.
+    /// Read live admission state under the same lock as the login.
     pub(crate) fn interactive_registry<T>(
         &self,
         credential: &Credential,
@@ -340,53 +353,27 @@ impl<R: Approved> Authority<R> {
         parties: &Parties<'_>,
         operation: impl FnOnce(&Interactive<'_>, &R) -> Result<T, Invalid>,
     ) -> Result<T, Invalid> {
-        let state = self.lock()?;
+        self.try_interactive_registry(credential, target, parties, operation)
+            .map_err(|_| Invalid)
+    }
+
+    /// Busy means the operation was never entered. Refusal is final.
+    pub(crate) fn try_interactive_registry<T>(
+        &self,
+        credential: &Credential,
+        target: Target,
+        parties: &Parties<'_>,
+        operation: impl FnOnce(&Interactive<'_>, &R) -> Result<T, Invalid>,
+    ) -> Result<T, RegistryAccess> {
+        let state = self.try_lock()?;
         credential.validate(&state.db, target, parties, &state.registry)?;
         let proof = Interactive { target, credential };
         if target.client_purpose != super::enrollment::ClientPurpose::Interactive
             || !proof.current()
         {
-            return Err(Invalid);
+            return Err(RegistryAccess::Refused);
         }
-        operation(&proof, &state.registry)
-    }
-
-    /// Validate both devices under one login lock. Recheck both clocks at handoff.
-    pub(crate) fn steering_clients<T>(
-        &self,
-        actor: &Client<'_, R>,
-        sender: Option<&Client<'_, R>>,
-        operation: impl FnOnce(&dyn Fn() -> bool, &R) -> Result<T, Invalid>,
-    ) -> Result<T, Invalid> {
-        let state = self.lock()?;
-        let clients = [Some(actor), sender];
-        for client in clients.into_iter().flatten() {
-            if !std::ptr::eq(self, client.authority)
-                || client.target.gateway != actor.target.gateway
-                || client.target.client_purpose != super::enrollment::ClientPurpose::Interactive
-            {
-                return Err(Invalid);
-            }
-            client.credential.validate(
-                &state.db,
-                client.target,
-                client.parties,
-                &state.registry,
-            )?;
-        }
-        let current = || {
-            clients.into_iter().flatten().all(|client| {
-                Interactive {
-                    target: client.target,
-                    credential: client.credential,
-                }
-                .current()
-            })
-        };
-        if !current() {
-            return Err(Invalid);
-        }
-        operation(&current, &state.registry)
+        operation(&proof, &state.registry).map_err(RegistryAccess::from)
     }
 
     /// Read the live registry for a step that precedes any login.
@@ -394,7 +381,15 @@ impl<R: Approved> Authority<R> {
         &self,
         operation: impl FnOnce(&R) -> Result<T, Invalid>,
     ) -> Result<T, Invalid> {
-        operation(&self.lock()?.registry)
+        self.try_registry(operation).map_err(|_| Invalid)
+    }
+
+    /// Distinguish an unopened registry read from a refusal.
+    pub(crate) fn try_registry<T>(
+        &self,
+        operation: impl FnOnce(&R) -> Result<T, Invalid>,
+    ) -> Result<T, RegistryAccess> {
+        operation(&self.try_lock()?.registry).map_err(RegistryAccess::from)
     }
 
     /// Let one coming use of the lock find it busy. Returns whether the last

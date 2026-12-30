@@ -18,6 +18,9 @@ fn invalid(message: &'static str) -> ApiError {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Submission {
+    /// Verified Space origin, never read from a turn request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sharing: Option<super::Sharing>,
     /// Private queue metadata. The host sets it from the login, never from a body.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author_person_id: Option<String>,

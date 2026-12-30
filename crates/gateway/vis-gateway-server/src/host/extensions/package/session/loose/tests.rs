@@ -2,6 +2,162 @@ use super::{super::services::contracts::broken_part, *};
 use vis_contract::{event::NoticeLevel, sessions::Reach};
 use vis_tools::worker::host::discover_installed;
 
+#[test]
+fn cold_provider_lookup_requires_the_exact_cached_source() {
+    let mut key = Identity {
+        runtime: "fixture".into(),
+        release: "release".into(),
+        interpreter_identity: InterpreterIdentity::Packaged,
+        file: "fixture.py".into(),
+        source: "original".into(),
+    };
+    let declaration = manifest::declared(json!({
+        "providers": [{"id": "other", "label": "Other"}]
+    }));
+    let cache = Cache {
+        epoch: 0,
+        declarations: VecDeque::from([(key.clone(), declaration, 0)]),
+        bytes: 0,
+    };
+    assert!(
+        !cache
+            .declares_provider(std::slice::from_ref(&key), "native")
+            .unwrap()
+    );
+    assert!(
+        cache
+            .declares_provider(std::slice::from_ref(&key), "other")
+            .unwrap()
+    );
+    key.source = "changed".into();
+    assert!(cache.declares_provider(&[key], "native").is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cold_provider_lookup_reuses_a_cached_interpreter_without_probing() {
+    let base = env::temp_dir()
+        .canonical()
+        .unwrap()
+        .join(crate::server::NativeRandom.uuid().unwrap());
+    fs::create_dir(&base).unwrap();
+    let scratch = Scratch(base);
+    let home = scratch.0.join("home");
+    let project = scratch.0.join("project");
+    let package_dir = scratch.0.join("package");
+    let executable = scratch.0.join("python");
+    let probe_log = executable.with_extension("probes");
+    let reply = json!({
+        "implementation": "cpython", "version": [3, 12, 1], "gil": true,
+        "executable": executable, "prefix": scratch.0, "base_prefix": scratch.0
+    });
+    vis_testkit::write_program(
+        &executable,
+        format!("#!/bin/sh\nprintf x >> \"$0.probes\"\n/bin/cat <<'EOF'\n{reply}\nEOF\n"),
+    )
+    .unwrap();
+    let raw = json!({"runtime_settings": {"python": {"interpreter": executable}}});
+    source(&home, "config.yml", raw.to_string());
+    source(
+        &package_dir,
+        "vis-runtime.json",
+        br#"{
+            "descriptor_version":3,"id":"python","display_name":"Python","version":"1.0.0",
+            "language":"python","protocols":{"session":2,"extension":1},
+            "roles":["session","extension"],
+            "interpreter":{"token":"python","min_version":"3.12"},
+            "commands":{"session":["${python}"],"extension":["${python}"],"package":["${python}"]},
+            "discovery":{"include":["*.py"]},
+            "session":{"tool":{"name":"py3","source_parameter":"code","description":"Run code"},
+                "state":{"format_id":"test-data","format_version":1},
+                "prompts":{"core":"Run code","capabilities":"Print results"}}
+        }"#,
+    );
+    let package = Arc::new(
+        Package::read_at(&package_dir, vis_contract::package::Target::host().unwrap()).unwrap(),
+    );
+    let file = project.join(".vis/extensions/cached.py");
+    source(
+        file.parent().unwrap(),
+        "cached.py",
+        "raise AssertionError()\n",
+    );
+    let realm = ConfigSources {
+        global: false,
+        project: true,
+    };
+    let cold = |provider: &str| {
+        cached_declares_provider(
+            home.clone(),
+            scratch.0.clone(),
+            Some(project.clone()),
+            realm,
+            package.clone(),
+            provider.to_owned(),
+        )
+    };
+    assert!(cold("native").await.is_err());
+    assert!(!probe_log.exists());
+    let bound = interpreter::bind(package.as_ref().clone(), &raw).unwrap();
+    let (sources, failed) = scan::scan(
+        &home,
+        &scratch.0,
+        Some(&project),
+        realm,
+        &[const { Value::Null }; 4],
+        package.descriptor().discovery.as_ref().unwrap(),
+    )
+    .unwrap();
+    assert!(failed.is_empty());
+    assert_eq!(sources.len(), 1);
+    let identity = InterpreterIdentity::of(&bound);
+    assert!(identity.known());
+    let key = Identity::new(&bound, &bound.digest().unwrap(), &identity, &sources[0]);
+    let epoch = CACHE.lock().epoch;
+    remember(
+        epoch,
+        key,
+        manifest::declared(json!({"providers":[{"id":"other","label":"Other"}]})),
+        0,
+    );
+    assert!(!cold("native").await.unwrap());
+    assert!(cold("other").await.unwrap());
+
+    let unknown =
+        json!({"runtime_settings": {"python": {"interpreter": scratch.0.join("unknown")}}});
+    source(&home, "config.yml", unknown.to_string());
+    assert!(cold("native").await.is_err());
+    source(&home, "config.yml", raw.to_string());
+    fs::write(&file, "changed").unwrap();
+    assert!(cold("native").await.is_err());
+    fs::write(&file, &sources[0].bytes).unwrap();
+    fs::write(&executable, "changed interpreter").unwrap();
+    assert!(cold("native").await.is_err());
+    assert_eq!(fs::read(probe_log).unwrap(), b"x");
+}
+
+#[tokio::test]
+async fn cold_provider_lookup_rejects_unreadable_glob_configuration() {
+    let base = env::temp_dir()
+        .canonical()
+        .unwrap()
+        .join(crate::server::NativeRandom.uuid().unwrap());
+    fs::create_dir(&base).unwrap();
+    let scratch = Scratch(base);
+    let project = scratch.0.join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("vis.yml"), [0xff]).unwrap();
+    let realm = ConfigSources {
+        global: false,
+        project: true,
+    };
+    assert!(
+        cold_discovery_config(&scratch.0, Some(&project), realm)
+            .await
+            .is_err()
+    );
+}
+
 fn path(name: &str) -> PathBuf {
     PathBuf::from(env::var_os(name).unwrap_or_else(|| panic!("Set {name}.")))
 }

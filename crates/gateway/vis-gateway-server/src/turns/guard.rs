@@ -13,7 +13,8 @@ use serde_json::Value;
 use vis_engine::driver::{CallRequest, InputObserver, Provider, ProviderFrame, ProviderStream};
 use vis_engine::provider_failure::Failure;
 use vis_gateway_core::Gateway;
-use vis_gateway_core::secrets::{Origin, SecretRow, Secrets};
+use vis_gateway_core::secrets::{Origin, SecretRow, Secrets, TransientMask};
+use vis_gateway_core::turns::Sharing;
 use vis_llm_providers::canonical::{
     CanonicalRequest, Check, Content, FailureCode, StreamEvent, StreamFailure,
 };
@@ -23,8 +24,7 @@ use vis_llm_providers::ports::BoxFuture;
 pub(crate) struct Guarded {
     inner: Arc<dyn Provider>,
     gateway: Weak<Gateway>,
-    sid: String,
-    epoch: u64,
+    handover: Handover,
     sampling: bool,
 }
 
@@ -35,7 +35,18 @@ pub(crate) fn guarded(
     sid: &str,
     epoch: u64,
 ) -> Arc<dyn Provider> {
-    wrap(provider, gateway, sid, epoch, false)
+    wrap(provider, gateway, sid, epoch, false, None)
+}
+
+/// The session's normal provider, gated by the Space message's live authority.
+pub(super) fn shared(
+    provider: Arc<dyn Provider>,
+    gateway: Weak<Gateway>,
+    sid: &str,
+    epoch: u64,
+    sharing: Sharing,
+) -> Arc<dyn Provider> {
+    wrap(provider, gateway, sid, epoch, false, Some(sharing))
 }
 
 /// The server supplies all text of a sampling request, including the system prompt.
@@ -45,7 +56,7 @@ pub(crate) fn sampling(
     sid: &str,
     epoch: u64,
 ) -> Arc<dyn Provider> {
-    wrap(provider, gateway, sid, epoch, true)
+    wrap(provider, gateway, sid, epoch, true, None)
 }
 
 fn wrap(
@@ -54,13 +65,17 @@ fn wrap(
     sid: &str,
     epoch: u64,
     sampling: bool,
+    sharing: Option<Sharing>,
 ) -> Arc<dyn Provider> {
     Arc::new(Guarded {
-        epoch,
         sampling,
         inner: provider,
         gateway,
-        sid: sid.to_owned(),
+        handover: Handover {
+            sid: sid.to_owned(),
+            epoch,
+            sharing,
+        },
     })
 }
 
@@ -74,34 +89,62 @@ impl Provider for Guarded {
                 .gateway
                 .upgrade()
                 .ok_or_else(vis_injection_guard::unavailable)?;
-            let revision = mask(&gw, &self.sid, &mut call).await?;
-            call.inspect(gw.services().turns.as_ref(), &self.sid, self.sampling)
+            let sid = &self.handover.sid;
+            let shared = self.handover.sharing.is_some();
+            let revision = mask(&gw, sid, &mut call, shared).await?;
+            call.inspect(gw.services().turns.as_ref(), sid, self.sampling)
                 .await?;
             // A secret can arrive while the inspection waits.
             if gw.secrets().lock().revision() != revision {
-                mask(&gw, &self.sid, &mut call).await?;
+                mask(&gw, sid, &mut call, shared).await?;
             }
-            let mut request = while_current(&self.sid, self.epoch, || self.inner.request(call))
-                .ok_or_else(project_changed)?;
-            let inner = poll_fn(|cx| {
-                while_current(&self.sid, self.epoch, || request.as_mut().poll(cx))
-                    .unwrap_or_else(|| Poll::Ready(Err(project_changed())))
+            let mut request = self.handover.run(|| self.inner.request(call))?;
+            let inner = poll_fn(|cx| match self.handover.run(|| request.as_mut().poll(cx)) {
+                Ok(poll) => poll,
+                Err(failure) => Poll::Ready(Err(failure)),
             })
             .await?;
-            let stream: Stream = Box::pin(ProjectStream {
+            let stream: Stream = Box::pin(GuardedStream {
                 inner: Some(inner),
-                sid: self.sid.clone(),
-                epoch: self.epoch,
+                handover: self.handover.clone(),
             });
             Ok(stream)
         })
     }
 }
 
-/// Serialize each synchronous handover with a project change. Pending work
-/// leaves the lock before the executor waits for its next wakeup.
-fn while_current<T>(sid: &str, epoch: u64, work: impl FnOnce() -> T) -> Option<T> {
-    crate::host::hand_over(|| crate::host::project_work::accepts(sid, epoch).then(work))
+#[derive(Clone)]
+struct Handover {
+    sid: String,
+    epoch: u64,
+    sharing: Option<Sharing>,
+}
+
+impl Handover {
+    /// Pending work leaves the lock before the executor waits for its next wakeup.
+    fn run<T>(&self, work: impl FnOnce() -> T) -> Result<T, StreamFailure> {
+        let current_project = || {
+            crate::host::project_work::accepts(&self.sid, self.epoch)
+                .then(work)
+                .ok_or_else(project_changed)
+        };
+        match &self.sharing {
+            // Sharing already holds the project handover lock.
+            Some(sharing) => sharing
+                .hand_over(current_project)
+                .ok_or_else(sharing_revoked)?,
+            None => crate::host::hand_over(current_project),
+        }
+    }
+}
+
+fn sharing_revoked() -> StreamFailure {
+    StreamFailure {
+        code: Some("sharing-revoked".into()),
+        message: "The session is no longer shared for this request.".into(),
+        status: None,
+        reached_output: false,
+    }
 }
 
 fn project_changed() -> StreamFailure {
@@ -114,19 +157,16 @@ fn project_changed() -> StreamFailure {
 }
 
 /// The driver only starts its transport when the stream is polled.
-struct ProjectStream {
+struct GuardedStream {
     inner: Option<Stream>,
-    sid: String,
-    epoch: u64,
+    handover: Handover,
 }
 
-impl ProviderStream for ProjectStream {
+impl ProviderStream for GuardedStream {
     fn observe_input(self: Pin<&mut Self>, observer: InputObserver) {
         let this = self.get_mut();
         if let Some(inner) = &mut this.inner {
-            let _ = while_current(&this.sid, this.epoch, || {
-                inner.as_mut().observe_input(observer)
-            });
+            let _ = this.handover.run(|| inner.as_mut().observe_input(observer));
         }
     }
 
@@ -135,16 +175,16 @@ impl ProviderStream for ProjectStream {
         let Some(inner) = &mut this.inner else {
             return Poll::Ready(None);
         };
-        match while_current(&this.sid, this.epoch, || inner.as_mut().poll_frame(cx)) {
-            Some(Poll::Ready(None)) => {
+        match this.handover.run(|| inner.as_mut().poll_frame(cx)) {
+            Ok(Poll::Ready(None)) => {
                 this.inner = None;
                 Poll::Ready(None)
             }
-            Some(frame) => frame,
-            None => {
+            Ok(frame) => frame,
+            Err(failure) => {
                 // Drop pending transport work outside the handover lock.
                 this.inner = None;
-                Poll::Ready(Some(ProviderFrame::Failure(project_changed())))
+                Poll::Ready(Some(ProviderFrame::Failure(failure)))
             }
         }
     }
@@ -224,12 +264,32 @@ fn quiet(frame: ProviderFrame) -> ProviderFrame {
     }
 }
 
-/// Mask `call` in place and return the revision of the secrets. New secrets are stored
-/// after the call leaves. Without the stored secrets nothing leaves.
-async fn mask(gw: &Arc<Gateway>, sid: &str, call: &mut CallRequest) -> Result<u64, StreamFailure> {
+/// Mask `call` in place and return the revision of the secrets. Only an owner-context
+/// call can store new secrets. Without the stored secrets nothing leaves.
+async fn mask(
+    gw: &Arc<Gateway>,
+    sid: &str,
+    call: &mut CallRequest,
+    shared: bool,
+) -> Result<u64, StreamFailure> {
     let now = i64::try_from(gw.ports().clock.wall_ms()).unwrap_or(i64::MAX);
     let work = |secrets: &mut Secrets| {
-        let found = mask_call(secrets, sid, call, now, gw.secrets_redact());
+        let found = if shared {
+            let mut transient = secrets.transient_mask(sid);
+            let mut mask = Mask {
+                source: MaskSource::Space(&mut transient),
+                sid,
+                now,
+                is_first: true,
+                found: Vec::new(),
+            };
+            guard_call(&mut mask, call);
+            mask.is_first = false;
+            guard_call(&mut mask, call);
+            Vec::new()
+        } else {
+            mask_call(secrets, sid, call, now, gw.secrets_redact())
+        };
         (found, secrets.revision())
     };
     let (found, revision) = gw.with_secrets(sid, work).await.map_err(|error| {
@@ -263,7 +323,7 @@ fn mask_call(
         return Vec::new();
     }
     let mut mask = Mask {
-        secrets,
+        source: MaskSource::Session(secrets),
         sid,
         now,
         is_first: true,
@@ -279,9 +339,14 @@ fn mask_call(
     mask.found
 }
 
+enum MaskSource<'a> {
+    Session(&'a mut Secrets),
+    Space(&'a mut TransientMask),
+}
+
 /// The secrets of one session, for one request.
 struct Mask<'a> {
-    secrets: &'a mut Secrets,
+    source: MaskSource<'a>,
     sid: &'a str,
     now: i64,
     /// The first pass also looks for new secrets.
@@ -292,12 +357,15 @@ struct Mask<'a> {
 impl Mask<'_> {
     /// The masked text, when it is not the same.
     fn hide(&mut self, text: &str) -> Option<String> {
-        let masked = if self.is_first {
-            let masked = self.secrets.guard(self.sid, text, self.now);
-            self.found.extend(masked.found);
-            masked.text
-        } else {
-            self.secrets.cover_known(self.sid, text)
+        let masked = match &mut self.source {
+            MaskSource::Session(secrets) if self.is_first => {
+                let masked = secrets.guard(self.sid, text, self.now);
+                self.found.extend(masked.found);
+                masked.text
+            }
+            MaskSource::Session(secrets) => secrets.cover_known(self.sid, text),
+            MaskSource::Space(mask) if self.is_first => mask.guard(text),
+            MaskSource::Space(mask) => mask.cover_known(text),
         };
         (masked != text).then_some(masked)
     }
@@ -305,7 +373,10 @@ impl Mask<'_> {
     /// Names the secrets of the first pass. A message that it kept needs no other look
     /// until they change.
     fn rules(&self) -> Option<NonZeroU64> {
-        self.secrets.stamp(self.sid).filter(|_| self.is_first)
+        match &self.source {
+            MaskSource::Session(secrets) if self.is_first => secrets.stamp(self.sid),
+            MaskSource::Session(_) | MaskSource::Space(_) => None,
+        }
     }
 }
 
@@ -463,9 +534,20 @@ mod tests {
         }
         let gateway = without_a_store();
         let call = call_with(CanonicalRequest::default());
-        let provider = guarded(Arc::new(Closed), Arc::downgrade(&gateway), "sid", 0);
-        let refusal = provider.request(call).await.err().unwrap();
-        assert_eq!(refusal.known(), Some(FailureCode::SecretsUnavailable));
+        let (_, sharing) = grant();
+        for provider in [
+            guarded(Arc::new(Closed), Arc::downgrade(&gateway), "sid", 0),
+            shared(
+                Arc::new(Closed),
+                Arc::downgrade(&gateway),
+                "sid",
+                0,
+                sharing,
+            ),
+        ] {
+            let refusal = provider.request(call.clone()).await.err().unwrap();
+            assert_eq!(refusal.known(), Some(FailureCode::SecretsUnavailable));
+        }
     }
 
     use super::*;
@@ -522,7 +604,7 @@ mod tests {
 
     /// What the provider gets for these tool results.
     async fn sent(results: &[&str], is_found_elsewhere: bool) -> String {
-        dispatch(results, is_found_elsewhere, false).await
+        dispatch(results, is_found_elsewhere, false, None).await
     }
 
     struct Deferred(bool);
@@ -553,6 +635,119 @@ mod tests {
 
     fn close(sid: &str) {
         drop(crate::host::project_work::Fence::close(vec![sid.to_owned()]).unwrap());
+    }
+
+    struct Grant(Lock<bool>);
+
+    impl vis_gateway_core::turns::Handoff for Grant {
+        fn guarded(&self, work: &mut dyn FnMut()) {
+            crate::host::hand_over(|| {
+                let live = self.0.lock();
+                if *live {
+                    work();
+                }
+            });
+        }
+
+        fn publish(
+            &self,
+            _: String,
+            _: Vec<vis_gateway_core::turns::CopyFile>,
+        ) -> vis_codec::future::BoxFuture<'_, ()> {
+            panic!("a provider guard must not publish");
+        }
+    }
+
+    fn grant() -> (Arc<Grant>, Sharing) {
+        let grant = Arc::new(Grant(Lock::new(true)));
+        let sharing = Sharing::new("space".into(), 1, grant.clone());
+        (grant, sharing)
+    }
+
+    #[tokio::test]
+    async fn restored_sharing_cannot_create_a_provider_request() {
+        let gateway = gateway_with_jail(Arc::new(Finds::default()));
+        let sharing = serde_json::from_str(r#"{"space":"space","message":1}"#).unwrap();
+        let sent = Arc::new(Sent::default());
+        let provider = shared(
+            sent.clone(),
+            Arc::downgrade(&gateway),
+            "restored",
+            0,
+            sharing,
+        );
+        let failure = provider
+            .request(call_with(CanonicalRequest::default()))
+            .await
+            .err();
+        assert_eq!(failure, Some(sharing_revoked()));
+        assert!(sent.0.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn revoking_sharing_rejects_a_pending_provider_future() {
+        let gateway = gateway_with_jail(Arc::new(Finds::default()));
+        let (grant, sharing) = grant();
+        let provider = shared(
+            Arc::new(Deferred(true)),
+            Arc::downgrade(&gateway),
+            "shared-future",
+            0,
+            sharing,
+        );
+        let mut future = provider.request(call_with(CanonicalRequest::default()));
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        assert!(future.as_mut().poll(&mut cx).is_pending());
+        grant.0.set(false);
+        let Poll::Ready(Err(failure)) = future.as_mut().poll(&mut cx) else {
+            panic!("a revoked shared provider future was polled again");
+        };
+        assert_eq!(failure, sharing_revoked());
+    }
+
+    #[tokio::test]
+    async fn revoking_sharing_rejects_initial_and_pending_provider_streams() {
+        let gateway = gateway_with_jail(Arc::new(Finds::default()));
+        for poll_before_revocation in [false, true] {
+            let (grant, sharing) = grant();
+            let provider = shared(
+                Arc::new(Deferred(false)),
+                Arc::downgrade(&gateway),
+                "shared-stream",
+                0,
+                sharing,
+            );
+            let mut stream = provider
+                .request(call_with(CanonicalRequest::default()))
+                .await
+                .unwrap();
+            let mut cx = Context::from_waker(std::task::Waker::noop());
+            if poll_before_revocation {
+                assert!(stream.as_mut().poll_frame(&mut cx).is_pending());
+            }
+            grant.0.set(false);
+            assert_eq!(
+                stream.as_mut().poll_frame(&mut cx),
+                Poll::Ready(Some(ProviderFrame::Failure(sharing_revoked())))
+            );
+            assert_eq!(stream.as_mut().poll_frame(&mut cx), Poll::Ready(None));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_live_grant_does_not_bypass_a_project_change() {
+        let gateway = gateway_with_jail(Arc::new(Finds::default()));
+        let (_, sharing) = grant();
+        let sid = "shared-project-change";
+        let sent = Arc::new(Sent::default());
+        let provider = shared(sent.clone(), Arc::downgrade(&gateway), sid, 0, sharing);
+        close(sid);
+        let failure = provider
+            .request(call_with(CanonicalRequest::default()))
+            .await
+            .err();
+        assert_eq!(failure, Some(project_changed()));
+        assert!(sent.0.lock().is_empty());
     }
 
     #[tokio::test]
@@ -596,9 +791,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_project_change_rejects_the_old_provider() {
-        assert!(dispatch(&["private"], false, true).await.is_empty());
+        assert!(dispatch(&["private"], false, true, None).await.is_empty());
         assert!(
-            dispatch(&["private"], false, false)
+            dispatch(&["private"], false, false, None)
                 .await
                 .contains("private")
         );
@@ -621,7 +816,12 @@ mod tests {
         ))
     }
 
-    async fn dispatch(results: &[&str], is_found_elsewhere: bool, stale: bool) -> String {
+    async fn dispatch(
+        results: &[&str],
+        is_found_elsewhere: bool,
+        stale: bool,
+        sharing: Option<Sharing>,
+    ) -> String {
         let turns = Arc::new(Finds::default());
         let gateway = gateway_with_jail(turns.clone());
         if is_found_elsewhere {
@@ -641,12 +841,12 @@ mod tests {
         };
         let sent = Arc::new(Sent::default());
         let sid = if stale { "stale-provider" } else { "sid" };
-        let provider = guarded(
-            sent.clone(),
-            Arc::downgrade(&gateway),
-            sid,
-            crate::host::project_work::generation(sid),
-        );
+        let epoch = crate::host::project_work::generation(sid);
+        let weak = Arc::downgrade(&gateway);
+        let provider = match sharing {
+            Some(sharing) => shared(sent.clone(), weak, sid, epoch, sharing),
+            None => guarded(sent.clone(), weak, sid, epoch),
+        };
         if stale {
             drop(crate::host::project_work::Fence::close(vec![sid.to_owned()]).unwrap());
         }
@@ -667,6 +867,46 @@ mod tests {
             assert!(text.contains("it is [secret:"), "{text}");
             assert!(!text.contains("Tr0ub4dor"), "{text}");
         }
+    }
+
+    #[tokio::test]
+    async fn shared_provider_checks_do_not_change_the_owner_vault() {
+        let gateway = gateway_with_jail(Arc::new(Finds::default()));
+        let sid = "shared-only-masking";
+        gateway.secrets_load(sid).await.unwrap();
+        let revision = gateway.secrets().lock().revision();
+        for current in [false, true] {
+            let (grant, sharing) = grant();
+            grant.0.set(current);
+            gateway.set_secrets_redact(!current);
+            let sent = Arc::new(Sent::default());
+            let provider = shared(sent.clone(), Arc::downgrade(&gateway), sid, 0, sharing);
+            let message = |text: &str| {
+                Message::new(Role::User, vec![Content::Text { text: text.into() }.into()])
+            };
+            let request = CanonicalRequest {
+                messages: vec![message("it is Tr0ub4dor&3x"), message(FOUND)],
+                ..CanonicalRequest::default()
+            };
+            drop(provider.request(call_with(request)).await);
+            let text = sent.0.lock().clone();
+            assert_eq!(text.is_empty(), !current);
+            if current {
+                assert!(text.contains("it is [secret hidden]"), "{text}");
+                assert!(text.contains("DB_PASSWORD=[secret hidden]"), "{text}");
+            }
+            assert!(!text.contains("Tr0ub4dor"), "{text}");
+            assert_eq!(gateway.secrets().lock().revision(), revision);
+            assert!(gateway.secrets().lock().list(sid).is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_shared_request_is_inspected_and_masked_again() {
+        let (_, sharing) = grant();
+        let text = dispatch(&["it is Tr0ub4dor&3x"], true, false, Some(sharing)).await;
+        assert!(text.contains("it is [secret:"), "{text}");
+        assert!(!text.contains("Tr0ub4dor"), "{text}");
     }
 
     use serde_json::json;
@@ -743,7 +983,7 @@ mod tests {
 
     fn first(secrets: &mut Secrets) -> Mask<'_> {
         Mask {
-            secrets,
+            source: MaskSource::Session(secrets),
             sid: "sid",
             now: 1,
             is_first: true,

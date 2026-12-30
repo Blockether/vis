@@ -1,6 +1,4 @@
 use super::*;
-mod bootstrap;
-mod steering;
 use crate::client_proof::session::{Members, Sessions, provision as pin_owner};
 use crate::client_proof::{
     authority::{Authority, Client, Membership},
@@ -23,37 +21,6 @@ impl Members for Pins {
     }
 }
 
-impl crate::client_proof::session::steering::Admissions for Host {
-    fn active_people(&self) -> Result<Vec<(IdentityId, Role)>, Invalid> {
-        if self.offline {
-            return Err(Invalid);
-        }
-        self.owner
-            .into_iter()
-            .chain(self.member)
-            .map(|id| Ok((id, self.role(id)?)))
-            .collect()
-    }
-    fn admission(
-        &self,
-        gateway: IdentityId,
-        human: IdentityId,
-    ) -> Result<(crate::client_proof::roster::Person, bool), Invalid> {
-        if gateway != self.gateway {
-            return Err(Invalid);
-        }
-        let role = self.role(human)?;
-        let admission = if role == Role::Owner {
-            [0; 32]
-        } else {
-            self.admission
-        };
-        Ok((
-            crate::client_proof::roster::Person { role, admission },
-            false,
-        ))
-    }
-}
 impl Membership for Host {
     fn forget(&mut self, person: IdentityId) {
         assert_eq!(self.member.take(), Some(person));
@@ -96,28 +63,6 @@ fn enroll_owner(db: &mut Credentials, registry: &mut Host, alice: &Parties<'_>) 
 
 #[tokio::test]
 async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restart() {
-    // Workspace reservations survive moves and fixture teardown. Do not mix
-    // another test gateway's retained directory handles with this one.
-    const CHILD: &str = "VIS_TEST_STEERING_GATEWAY";
-    if std::env::var_os(CHILD).is_none() {
-        let thread = std::thread::current();
-        let name = thread.name().unwrap();
-        assert!(name.ends_with(
-            "::owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restart"
-        ));
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", name])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        let log = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && log.contains("1 passed"),
-            "{log}{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        return;
-    }
     let (_, dir) = crate::host::runtime::scratch::create("vis-removal-").unwrap();
     std::fs::write(dir.join("host-slot"), empty_seal()).unwrap();
     let gateway = history(Kind::Gateway, 1, 2);
@@ -251,55 +196,6 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         assert_eq!(row.payload, entry.payload);
         sid
     });
-    use crate::client_proof::session::steering::{Current, Origin, Right, Scope};
-    let generation = std::cell::Cell::new(1);
-    let policy = |scope: Scope<'_>| {
-        assert_eq!(scope.owner, a.human);
-        assert_eq!(scope.sender, b.human);
-        assert_eq!(scope.session, alice_id);
-        if let Origin::Space(space) = scope.origin {
-            assert!(!space.as_str().is_empty());
-        }
-        Some(Current {
-            epoch: std::num::NonZeroU64::new(generation.get())?,
-        })
-    };
-    let base = dir.canonicalize().unwrap().join("member-projects");
-    let policy = crate::client_proof::session::steering::delivery::Host::new(&policy, &base);
-    let mut desk = steering::exercise(
-        &sessions,
-        [
-            admin(),
-            user(),
-            Client {
-                authority: &auth,
-                credential: &second,
-                target: p,
-                parties: &phone,
-            },
-        ],
-        [&alice_id, &bob_id],
-        &dir,
-        &policy,
-        &generation,
-    )
-    .await;
-    Box::pin(bootstrap::exercise(
-        &sessions,
-        &admin(),
-        &user(),
-        &policy,
-        &alice_id,
-        &dir,
-        std::num::NonZeroU64::new(generation.get()).unwrap(),
-    ))
-    .await;
-    // The stream interruption case explicitly logged out the second device.
-    assert!(auth.dispatch(&second, p, &phone, || Ok(|| Ok(()))).is_err());
-    let second = restart::login(&auth, &phone, 7, 0, None);
-    steering::share(&mut desk, &admin(), &user(), Origin::Direct, &Right::SHARED);
-    desk.check(&user(), &alice_id, &Origin::Direct, Right::Read)
-        .unwrap();
     let bob_turn = format!("queued-{bob_id}");
     assert!(
         sessions
@@ -360,12 +256,7 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         );
         assert!(auth.issue(t, party, None).is_err());
     }
-    assert!(
-        desk.check(&user(), &alice_id, &Origin::Direct, Right::Read)
-            .is_err()
-    );
     auth.dispatch(&owner, a, &alice, || Ok(|| Ok(()))).unwrap();
-    drop(desk);
     drop(store);
     drop(auth);
 

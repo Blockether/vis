@@ -1,7 +1,7 @@
 //! Host-owned Council databases, outside project and session storage.
 use crate::{Error, Result};
 use rusqlite::{Connection, OpenFlags};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(crate) fn open(directory: &Path, file: &'static str) -> Result<Connection> {
     connect(directory, file, OpenFlags::SQLITE_OPEN_CREATE)
@@ -13,6 +13,16 @@ pub(crate) fn existing(directory: &Path, file: &'static str) -> Result<Connectio
 }
 
 fn connect(directory: &Path, file: &'static str, mode: OpenFlags) -> Result<Connection> {
+    let db = open_path(
+        &path(directory, file)?,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | mode,
+    )?;
+    configure(&db)?;
+    db.pragma_update(None, "journal_mode", "DELETE")?;
+    Ok(db)
+}
+
+pub(crate) fn path(directory: &Path, file: &'static str) -> Result<PathBuf> {
     if !directory.is_absolute() || !directory.symlink_metadata()?.is_dir() {
         return Err(Error::Invalid("Expected a private Council directory"));
     }
@@ -20,17 +30,23 @@ fn connect(directory: &Path, file: &'static str, mode: OpenFlags) -> Result<Conn
     if std::os::unix::fs::PermissionsExt::mode(&directory.metadata()?.permissions()) & 0o077 != 0 {
         return Err(Error::Invalid("Council directory must be private"));
     }
-    let db = Connection::open_with_flags(
-        directory.join(file),
-        OpenFlags::SQLITE_OPEN_READ_WRITE | mode | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )?;
+    Ok(directory.join(file))
+}
+
+pub(crate) fn open_path(path: &Path, mode: OpenFlags) -> Result<Connection> {
+    Ok(Connection::open_with_flags(
+        path,
+        mode | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?)
+}
+
+pub(crate) fn configure(db: &Connection) -> Result<()> {
     db.execute_batch(
         "PRAGMA trusted_schema=OFF;
-            PRAGMA foreign_keys=ON;
-            PRAGMA journal_mode=DELETE;
-            PRAGMA synchronous=FULL;",
+         PRAGMA foreign_keys=ON;
+         PRAGMA synchronous=FULL;",
     )?;
-    Ok(db)
+    Ok(())
 }
 
 #[cfg(test)]

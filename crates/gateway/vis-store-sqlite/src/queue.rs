@@ -78,7 +78,21 @@ fn put_sent(db: &Connection, sid: &str, queue: &QueueUpdate, at: i64) -> Result<
     Ok(())
 }
 fn replace_on(db: &Connection, sid: &str, queue: &QueueUpdate, at: i64) -> Result<()> {
+    if let Some(id) = &queue.settled_shared {
+        // Never allow a late writer to replace a successor's accepted queue.
+        if crate::execute_cached(db,
+            "DELETE FROM gateway_pending_turn WHERE session_id=?1 AND turn_id=?2 AND kind='parked'
+             AND owner_pid IS ?3 AND owner_started_at IS ?4
+             AND EXISTS (SELECT 1 FROM session_turn_soul WHERE id=?2 AND from_space)
+             AND (SELECT status FROM session_turn_state WHERE session_turn_soul_id=?2 ORDER BY version DESC LIMIT 1) <> 'running'",
+            params![sid,id,queue.owner.owner_pid,queue.owner.owner_started_at])? != 1 {
+            return Err(crate::Error::Invalid("Lost shared turn ownership."));
+        }
+    }
     put_sent(db, sid, queue, at)?;
+    for receipt in &queue.removed_shared_receipts {
+        aggregates::put(db, receipt)?;
+    }
     crate::execute_cached(
         db,
         "DELETE FROM gateway_pending_turn WHERE session_id=?1 AND kind='queued'",
@@ -204,10 +218,12 @@ fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &TurnStateId) -> 
     if !is_current_turn(db, sid, tid)? {
         return Ok(true);
     }
+    // A shared turn can be settled, but cannot take control of the owner queue.
     if one(
         db,
-        "SELECT 1 FROM gateway_pending_turn WHERE session_id=?1 AND kind='queued' LIMIT 1",
-        [sid],
+        "SELECT 1 FROM gateway_pending_turn p JOIN session_turn_soul q ON q.id=?2
+         WHERE p.session_id=?1 AND p.kind='queued' AND NOT q.from_space LIMIT 1",
+        [sid, tid],
         |r| r.get::<_, i64>(0),
     )?
     .is_some()
@@ -232,7 +248,7 @@ fn parked_on(db: &Connection, id: &str) -> Result<Option<PendingTurn>> {
 }
 
 fn abandon_on(db: &Connection, row: &PendingTurn, state: Option<&TurnStateId>) -> Result<bool> {
-    // BEGIN IMMEDIATE keeps takeover and retry out until the queue is held.
+    // BEGIN IMMEDIATE keeps takeover and retry out until abandonment is committed.
     if parked_on(db, &row.turn_id)?.as_ref() != Some(row)
         || crate::turns::latest_turn(db, &row.turn_id)?.as_ref() != state
     {
@@ -336,7 +352,7 @@ pub(crate) fn claim_private_on(db: &Connection, expected: &PendingTurn) -> Resul
 }
 
 impl QueueStore for SqliteStore {
-    /// Replace queued rows, the queue hold, and sent receipts in one write.
+    /// Replace queued rows, the queue hold, and receipts in one write.
     fn replace_session_queue(&self, sid: &str, queue: &QueueUpdate) -> vis_store::Result<()> {
         self.write(|db| replace_on(db, sid, queue, now_ms()))
     }
@@ -409,7 +425,7 @@ impl QueueStore for SqliteStore {
         self.write(|db| abandon_on(db, row, state))
     }
 
-    /// Interrupt the latest run left by a dead gateway and hold its queue.
+    /// Interrupt the latest run left by a dead gateway. Only owner work can hold the queue.
     fn interrupt_abandoned_run(
         &self,
         sid: &str,

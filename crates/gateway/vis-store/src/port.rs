@@ -194,8 +194,8 @@ pub trait TurnStore {
     fn turn_create(&self, input: &NewTurn) -> Result<String>;
     fn turn_finish(&self, id: &str, finish: &FinishTurn) -> Result<bool>;
     fn turn_finish_run(&self, id: &str, state: &TurnStateId, finish: &FinishTurn) -> Result<bool>;
-    /// Finish a turn run and, in the same transaction, remove its pending row
-    /// and its saved model steps. A failed removal does not undo the finish; it
+    /// Finish a run and remove its saved steps. A shared turn keeps the pending row
+    /// until queue settlement; other runs remove it now. Cleanup failure
     /// is returned as the second value.
     fn turn_finish_run_and_forget(
         &self,
@@ -214,6 +214,8 @@ pub trait TurnStore {
     fn session_turn(&self, id: &str, turn: &str) -> Result<Option<Turn>>;
     fn session_read_turns(&self, id: &str, turns: &[String]) -> Result<BTreeMap<String, Turn>>;
     fn session_turn_window(&self, id: &str, limit: i64, offset: Option<i64>) -> Result<TurnWindow>;
+    /// Newest non-Space turn IDs in transcript order, for project readers.
+    fn project_history_turn_ids(&self, id: &str, limit: i64) -> Result<Vec<String>>;
     fn turn_history(&self, id: &str) -> Result<Vec<TurnHistory>>;
     fn session_context_tail(&self, sid: &str) -> Result<Option<ContextTail>>;
     /// The route of the newest turn that started after the last model choice. No account is the

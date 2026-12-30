@@ -1,3 +1,4 @@
+use crate::driver::CredentialMode;
 use crate::native::accounts::{self, Account};
 use crate::native::host::{CopilotKeychain, NativeTime, OAuthClient, ProviderConfig, configured};
 use crate::{Configured, CredentialError, Credentials, Definition, Resolved, json_request};
@@ -733,7 +734,13 @@ impl NativeCredentials {
             .replace(Some((now.saturating_add(60_000), token.clone())));
         token
     }
-    async fn copilot(&self, id: &str, primary: bool, rejected: Option<&str>) -> Result<Resolved> {
+    async fn copilot(
+        &self,
+        id: &str,
+        primary: bool,
+        rejected: Option<&str>,
+        mode: CredentialMode,
+    ) -> Result<Resolved> {
         let gate = self.gate("copilot", id);
         let _gate = gate.lock().await;
         let saved = read(&self.path("github-copilot", id))
@@ -746,6 +753,7 @@ impl NativeCredentials {
             (None, None) if !primary => None,
             (None, None) => match env_key("github-copilot") {
                 Some(key) => Some(key),
+                None if mode == CredentialMode::ModelOnly => None,
                 None => self.keychain_token().await,
             },
             (None, Some(_)) => None,
@@ -822,6 +830,7 @@ impl NativeCredentials {
         entry: &ConfiguredProvider,
         account: &str,
         resolved: &Resolved,
+        mode: CredentialMode,
     ) -> Result<String> {
         if let Some(project) = &entry.options.cloud_project {
             return Ok(project.clone());
@@ -854,6 +863,9 @@ impl NativeCredentials {
         }
         let project = match cloud_code::parse_project(&v).map_err(unavailable)? {
             cloud_code::Project::Ready(project) => project,
+            cloud_code::Project::Onboard(_) if mode == CredentialMode::ModelOnly => {
+                return Err(CredentialError::Unavailable);
+            }
             cloud_code::Project::Onboard(tier) => {
                 let mut project = None;
                 for attempt in 0..cloud_code::ONBOARD_ATTEMPTS {
@@ -894,6 +906,7 @@ impl NativeCredentials {
         account: &str,
         primary: bool,
         rejected: Option<&str>,
+        mode: CredentialMode,
     ) -> Result<Resolved> {
         login::ready().await;
         let entry = self.entry(id);
@@ -905,8 +918,11 @@ impl NativeCredentials {
             if !trust_builtin(&entry) {
                 return Err(CredentialError::Missing);
             }
-            self.saved(id, account, false, rejected).await?
+            self.saved(id, account, false, rejected, mode).await?
         } else if let Some(argv) = entry.api_key_command.as_deref() {
+            if mode == CredentialMode::ModelOnly {
+                return Err(CredentialError::Missing);
+            }
             Resolved {
                 credential: Some(self.command_key(id, argv, rejected).await?),
                 ..Resolved::default()
@@ -925,10 +941,11 @@ impl NativeCredentials {
         } else if !trust_builtin(&entry) {
             return Err(CredentialError::Missing);
         } else {
-            self.saved(id, account, true, rejected).await?
+            self.saved(id, account, true, rejected, mode).await?
         };
         if def.style.unwrap_or(def.preset_or_custom().style) == ApiStyle::CloudCode {
-            resolved.cloud_project = Some(self.cloud_project(&entry, account, &resolved).await?);
+            resolved.cloud_project =
+                Some(self.cloud_project(&entry, account, &resolved, mode).await?);
         }
         Ok(resolved)
     }
@@ -939,10 +956,11 @@ impl NativeCredentials {
         account: &str,
         primary: bool,
         rejected: Option<&str>,
+        mode: CredentialMode,
     ) -> Result<Resolved> {
         if let Some(a) = adapter(id) {
             if a == OAuth::Copilot {
-                return self.copilot(account, primary, rejected).await;
+                return self.copilot(account, primary, rejected, mode).await;
             }
             let t = self.oauth(id, a, &self.path(id, account), rejected).await?;
             return Ok(Resolved {
@@ -994,12 +1012,24 @@ impl NativeCredentials {
         account: Option<&str>,
         rejected: Option<&str>,
     ) -> Result<Resolved> {
+        self.resolve_account_with(provider, account, rejected, CredentialMode::Standard)
+            .await
+    }
+
+    async fn resolve_account_with(
+        &self,
+        provider: &str,
+        account: Option<&str>,
+        rejected: Option<&str>,
+        mode: CredentialMode,
+    ) -> Result<Resolved> {
         let id = self.account_id(provider, account)?;
         let primary = self
             .ordered_accounts(provider)
             .first()
             .is_some_and(|a| a.id == id);
-        self.resolve_entry(provider, &id, primary, rejected).await
+        self.resolve_entry(provider, &id, primary, rejected, mode)
+            .await
     }
     /// The key in the auth file of `id`, if the provider keeps one there.
     fn saved_key(&self, id: &str, account: &str) -> Result<Option<String>> {
@@ -1029,6 +1059,14 @@ impl Credentials for NativeCredentials {
         rejected: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Resolved>> {
         Box::pin(self.resolve_account_of(provider, account, rejected))
+    }
+    fn resolve_model_only_account<'a>(
+        &'a self,
+        provider: &'a str,
+        account: Option<&'a str>,
+        rejected: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Resolved>> {
+        Box::pin(self.resolve_account_with(provider, account, rejected, CredentialMode::ModelOnly))
     }
 }
 

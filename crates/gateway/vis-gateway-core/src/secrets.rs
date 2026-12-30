@@ -15,6 +15,7 @@ use vis_contract::{
     secrets::SecretInfo,
     sessions::Reach,
 };
+pub use vis_secrets_masking::TransientMask;
 use vis_secrets_masking::{InsertError, Vault, marker_names};
 
 use crate::Gateway;
@@ -532,6 +533,14 @@ impl Secrets {
         self.masked(session, text, now, false)
     }
 
+    /// Mask Space text in isolation, regardless of the owner's masking setting.
+    /// Copy even retired values: they must stay covered without being restorable.
+    pub fn transient_mask(&self, session: &str) -> TransientMask {
+        self.sessions
+            .get(session)
+            .map_or_else(Vault::transient_empty, |entry| entry.vault.transient())
+    }
+
     /// Names what [`Secrets::guard`] hides now in `session`, as [`Vault::stamp`].
     pub fn stamp(&self, session: &str) -> Option<NonZeroU64> {
         self.sessions.get(session).map(|entry| entry.vault.stamp())
@@ -830,6 +839,18 @@ impl Gateway {
         };
         self.secrets_announce(session, masked.found, origin).await?;
         Ok(masked.text)
+    }
+
+    /// Mask Space text without storing findings or publishing secret notices.
+    pub async fn secrets_mask_shared(
+        &self,
+        session: &str,
+        text: &str,
+    ) -> Result<String, StoreError> {
+        let mut mask = self
+            .with_secrets(session, |secrets| secrets.transient_mask(session))
+            .await?;
+        Ok(mask.mask(text))
     }
 
     /// Store new secrets and publish `secrets.stored` for them.

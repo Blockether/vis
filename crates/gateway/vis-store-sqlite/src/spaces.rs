@@ -6,12 +6,30 @@ pub mod council;
 pub mod direct;
 #[cfg(feature = "authority")]
 pub mod membership;
+#[cfg(feature = "authority")]
+pub mod sharing;
 
-use crate::{Error, Result};
+use crate::{Error, Result, SchemaError, private, sql::EMPTY};
 use ring::rand::{SecureRandom, SystemRandom};
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use std::path::Path;
 use vis_codec::id::SharedSpaceId;
+
+const FILE: &str = "council-spaces.sqlite";
+/// Raise for any change of the stored Council Spaces shape.
+const GENERATION: i64 = 1;
+const USER_VERSION: &str = "user_version";
+
+fn needs_install(db: &Connection) -> Result<bool> {
+    let stored = db.pragma_query_value(None, USER_VERSION, |row| row.get::<_, i64>(0))?;
+    if stored == GENERATION {
+        return Ok(false);
+    }
+    if stored == 0 && db.query_row(EMPTY, [], |row| row.get(0))? {
+        return Ok(true);
+    }
+    Err(SchemaError::mismatch(Some(stored), GENERATION))
+}
 
 #[derive(Debug)]
 pub struct Spaces {
@@ -37,21 +55,43 @@ impl Spaces {
         {
             return Err(Error::Invalid("Invalid Council gateway"));
         }
-        let db = crate::private::open(directory, "council-spaces.sqlite")?;
-        db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS space (
-            id BLOB PRIMARY KEY CHECK(length(id)=16), gateway TEXT NOT NULL
-        ) STRICT;
-         PRAGMA secure_delete=ON;",
+        let path = private::path(directory, FILE)?;
+        // An existing store is checked before a writable connection or journal pragma.
+        match path.symlink_metadata() {
+            Ok(_) => {
+                let probe = private::open_path(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                needs_install(&probe)?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        let mut db = private::open_path(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
         )?;
-        db.execute_batch(chat::SCHEMA)?;
-        db.execute_batch(direct::SCHEMA)?;
+        private::configure(&db)?;
+        db.pragma_update(None, "secure_delete", true)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Recheck under the write lock in case another opener initialized the file.
+        let install = needs_install(&tx)?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS space (
+                id BLOB PRIMARY KEY CHECK(length(id)=16), gateway TEXT NOT NULL
+            ) STRICT;",
+        )?;
+        tx.execute_batch(chat::SCHEMA)?;
+        tx.execute_batch(direct::SCHEMA)?;
         #[cfg(feature = "authority")]
         {
-            db.execute_batch(membership::SCHEMA)?;
-            db.execute_batch(membership::history::SCHEMA)?;
-            db.execute_batch(council::SCHEMA)?;
+            tx.execute_batch(membership::SCHEMA)?;
+            tx.execute_batch(membership::history::SCHEMA)?;
+            tx.execute_batch(council::SCHEMA)?;
         }
+        if install {
+            tx.pragma_update(None, USER_VERSION, GENERATION)?;
+        }
+        tx.commit()?;
+        db.pragma_update(None, "journal_mode", "DELETE")?;
         Ok(Self {
             db,
             gateway: gateway.into(),
@@ -75,6 +115,18 @@ impl Spaces {
         Ok(SharedSpaceId::from_bytes(bytes))
     }
 
+    /// The current local membership epoch, including departures. An epoch is not a grant.
+    pub fn chat_membership_epoch(&self, space: &SharedSpaceId) -> Result<u64> {
+        if let Some(epoch) = self.direct_membership_epoch(space)? {
+            return Ok(epoch);
+        }
+        #[cfg(feature = "authority")]
+        if let Some(epoch) = self.project_membership_epoch(space)? {
+            return Ok(epoch);
+        }
+        Err(Error::Invalid("Unknown chat space"))
+    }
+
     pub fn ids(&self) -> Result<Vec<SharedSpaceId>> {
         let mut query = self
             .db
@@ -90,6 +142,57 @@ impl Spaces {
 mod tests {
     use super::*;
     use crate::private::tests::Directory;
+
+    #[test]
+    fn fresh_database_records_its_generation_and_reopens() {
+        let dir = Directory::new();
+        let spaces = Spaces::open(&dir.0, "home").unwrap();
+        let space = spaces.create().unwrap();
+        assert_eq!(
+            spaces
+                .db
+                .pragma_query_value(None, USER_VERSION, |row| row.get::<_, i64>(0))
+                .unwrap(),
+            GENERATION
+        );
+        drop(spaces);
+        assert_eq!(
+            Spaces::open(&dir.0, "home").unwrap().ids().unwrap(),
+            [space]
+        );
+    }
+
+    #[test]
+    fn newer_database_is_not_initialized() {
+        let dir = Directory::new();
+        let path = dir.0.join(FILE);
+        let db = Connection::open(&path).unwrap();
+        db.pragma_update(None, USER_VERSION, GENERATION + 1)
+            .unwrap();
+        drop(db);
+        let original = std::fs::read(&path).unwrap();
+        assert!(matches!(
+            Spaces::open(&dir.0, "home"),
+            Err(Error::Schema(error)) if error.stored_generation == Some(GENERATION + 1)
+                && error.generation == Some(GENERATION)
+                && error.kind == "persistance/newer-schema"
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn invalid_sqlite_is_not_a_generation_error() {
+        let dir = Directory::new();
+        let path = dir.0.join(FILE);
+        let original = b"not a SQLite database";
+        std::fs::write(&path, original).unwrap();
+        assert!(matches!(
+            Spaces::open(&dir.0, "home"),
+            Err(Error::Sqlite(error)) if error.sqlite_error_code()
+                == Some(rusqlite::ErrorCode::NotADatabase)
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
 
     #[test]
     fn direct_rooms_are_durable_ordered_and_gateway_local() {
@@ -171,6 +274,100 @@ mod tests {
         assert_eq!(current.grants.len(), 1);
         assert_eq!(current.grants[0].admission, next);
         assert_ne!(current.grants[0].nonce, rejoined.grants[0].nonce);
+    }
+
+    #[test]
+    fn direct_membership_epoch_tracks_changes_even_when_grants_return_to_the_same() {
+        let dir = Directory::new();
+        let open = || Spaces::open(&dir.0, "home").unwrap();
+        let mut home = open();
+        let (owner, bob, carol, admission, next) = ([1; 32], [2; 32], [3; 32], [4; 32], [5; 32]);
+        home.direct_grant("local", &owner, &bob, &admission)
+            .unwrap();
+        let original = home.direct_rooms().unwrap();
+        let space = &original.first().unwrap().space;
+        let epoch = home.chat_membership_epoch(space).unwrap();
+        assert_eq!(epoch, 1);
+
+        home.direct_grant("local", &owner, &carol, &admission)
+            .unwrap();
+        home.direct_revoke("local", &owner, &carol, &admission)
+            .unwrap();
+        home = open();
+        assert_eq!(home.direct_rooms().unwrap(), original);
+        assert_eq!(home.chat_membership_epoch(space).unwrap(), epoch + 2);
+
+        home.direct_grant("local", &owner, &bob, &admission)
+            .unwrap();
+        home.direct_revoke("local", &owner, &carol, &admission)
+            .unwrap();
+        assert_eq!(home.chat_membership_epoch(space).unwrap(), epoch + 2);
+
+        home.direct_grant("local", &owner, &bob, &next).unwrap();
+        home.direct_revoke("local", &owner, &bob, &admission)
+            .unwrap();
+        assert_eq!(home.chat_membership_epoch(space).unwrap(), epoch + 3);
+        home.direct_revoke("local", &owner, &bob, &next).unwrap();
+        assert!(home.direct_rooms().unwrap().is_empty());
+        assert_eq!(home.chat_membership_epoch(space).unwrap(), epoch + 4);
+        assert!(
+            Spaces::open(&dir.0, "other")
+                .unwrap()
+                .chat_membership_epoch(space)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn direct_membership_rolls_back_if_the_epoch_cannot_advance() {
+        let dir = Directory::new();
+        let mut home = Spaces::open(&dir.0, "home").unwrap();
+        let (owner, bob, carol, admission) = ([1; 32], [2; 32], [3; 32], [4; 32]);
+        home.direct_grant("local", &owner, &bob, &admission)
+            .unwrap();
+        let original = home.direct_rooms().unwrap();
+        let space = &original.first().unwrap().space;
+        let epoch = home.chat_membership_epoch(space).unwrap();
+        home.db
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_epoch BEFORE INSERT ON space_direct_epoch
+                 BEGIN SELECT RAISE(ABORT, 'fail epoch'); END;",
+            )
+            .unwrap();
+        assert!(
+            home.direct_grant("local", &owner, &carol, &admission)
+                .is_err()
+        );
+        assert!(
+            home.direct_revoke("local", &owner, &bob, &admission)
+                .is_err()
+        );
+        assert_eq!(home.direct_rooms().unwrap(), original);
+        assert_eq!(home.chat_membership_epoch(space).unwrap(), epoch);
+    }
+
+    #[test]
+    fn direct_room_without_epoch_starts_at_zero() {
+        let dir = Directory::new();
+        let open = || Spaces::open(&dir.0, "home").unwrap();
+        let mut home = open();
+        let (owner, bob, admission) = ([1; 32], [2; 32], [3; 32]);
+        home.direct_grant("local", &owner, &bob, &admission)
+            .unwrap();
+        let original = home.direct_rooms().unwrap();
+        let space = &original.first().unwrap().space;
+        home.db
+            .execute_batch("DROP TABLE space_direct_epoch")
+            .unwrap();
+        home = open();
+        assert_eq!(home.direct_rooms().unwrap(), original);
+        assert_eq!(home.chat_membership_epoch(space).unwrap(), 0);
+        home.direct_grant("local", &owner, &bob, &admission)
+            .unwrap();
+        assert_eq!(home.chat_membership_epoch(space).unwrap(), 0);
+        home.direct_revoke("local", &owner, &bob, &admission)
+            .unwrap();
+        assert_eq!(home.chat_membership_epoch(space).unwrap(), 1);
     }
 
     #[test]

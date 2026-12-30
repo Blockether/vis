@@ -345,6 +345,7 @@ CREATE TABLE session_turn_soul (
   position               INTEGER NOT NULL CHECK (position >= 1),
   request_kind           TEXT NOT NULL DEFAULT 'user'
                          CHECK (request_kind IN ('user', 'council')),
+  from_space             INTEGER NOT NULL DEFAULT 0 CHECK (from_space IN (0, 1)),
   created_at             INTEGER NOT NULL,
   -- 1: the runtime checkpoint of the turn is gone.
   checkpoint_pruned      INTEGER NOT NULL DEFAULT 0 CHECK (checkpoint_pruned IN (0, 1)),

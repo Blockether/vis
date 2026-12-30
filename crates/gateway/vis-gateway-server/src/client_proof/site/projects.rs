@@ -54,6 +54,7 @@ pub(crate) enum FileReply {
 
 #[derive(Clone)]
 struct Share {
+    opening: Arc<()>,
     pin: Pin,
     files: Option<Arc<u64>>,
 }
@@ -92,16 +93,58 @@ impl FilePermit {
     }
 }
 
-/// A withdrawal closes the entry first, also when the store then keeps the right. So a
-/// read that copied its pin before must ask again before its result leaves.
-fn is_open(shares: &Shares, key: &(IdentityId, String)) -> vis_store::Result<()> {
-    let is_open = shares.lock().contains_key(key);
-    is_open.then_some(()).ok_or(vis_store::Error::Closed)
+/// A delayed page belongs to this login and this opening of the project.
+pub(crate) struct ProjectPermit {
+    caller: Caller,
+    shares: Shares,
+    entries: Vec<Opening>,
+}
+struct Opening {
+    key: (IdentityId, String),
+    opening: Arc<()>,
+    epoch: u64,
+}
+
+impl ProjectPermit {
+    pub(crate) fn deliver<T>(
+        &self,
+        release: impl FnOnce(&Roster, Option<&str>, &dyn Fn() -> bool) -> Option<T>,
+    ) -> Option<T> {
+        let caller = &self.caller;
+        let parties = caller.people.parties(caller.target).ok()?;
+        caller
+            .authority
+            .interactive_registry(
+                &caller.credential,
+                caller.target,
+                &parties,
+                |proof, roster| {
+                    crate::host::hand_over(|| {
+                        let held = self.shares.lock();
+                        for entry in &self.entries {
+                            let share = held.get(&entry.key).ok_or(Invalid)?;
+                            if !Arc::ptr_eq(&share.opening, &entry.opening)
+                                || file_epoch(&entry.key.1) != Some(entry.epoch)
+                            {
+                                return Err(Invalid);
+                            }
+                        }
+                        let project = match self.entries.as_slice() {
+                            [entry] => Some(entry.key.1.as_str()),
+                            _ => None,
+                        };
+                        release(roster, project, &|| proof.current()).ok_or(Invalid)
+                    })
+                },
+            )
+            .ok()
+    }
 }
 
 /// Handles for deferred requests.
 #[derive(Clone)]
 pub(crate) struct Projects {
+    pub(crate) gateway: std::sync::Weak<vis_gateway_core::Gateway>,
     pub(super) store: ProjectStore,
     /// Every change holds this lock until its pin is recorded.
     pub(super) admin: Arc<Mutex<ProjectAdmin>>,
@@ -150,6 +193,7 @@ impl Projects {
         let active = store.call(|requests| requests.projects()).await;
         let active = active.map_err(|_| Invalid)?;
         Ok(Self {
+            gateway: std::sync::Weak::new(),
             at_start: Arc::new(active.into_iter().map(|(id, _)| id).collect()),
             store,
             admin: Arc::new(Mutex::new(admin)),
@@ -291,9 +335,14 @@ impl Projects {
 
     fn opened(&self, human: HumanId, project: String, pin: Pin) {
         let key = (human.id(), project);
-        self.shares
-            .lock()
-            .insert(key.clone(), Share { pin, files: None });
+        self.shares.lock().insert(
+            key.clone(),
+            Share {
+                opening: Arc::new(()),
+                pin,
+                files: None,
+            },
+        );
         self.stuck.lock().remove(&key);
     }
 
@@ -487,7 +536,10 @@ impl Projects {
     }
 
     /// Projects that this person can read now.
-    pub(crate) async fn shared(&self, caller: Caller) -> Result<Vec<(String, String)>, Invalid> {
+    pub(crate) async fn shared(
+        &self,
+        caller: Caller,
+    ) -> Result<(Vec<(String, String)>, ProjectPermit), Invalid> {
         self.ready(&caller.authority).await?;
         let human = caller.target.human;
         let pins: Vec<_> = self
@@ -495,25 +547,37 @@ impl Projects {
             .lock()
             .iter()
             .filter(|((id, _), _)| *id == human)
-            .map(|((_, project), pin)| (project.clone(), pin.pin.clone()))
+            .filter_map(|((_, project), share)| {
+                Some((project.clone(), share.clone(), file_epoch(project)?))
+            })
             .collect();
         let shares = self.shares.clone();
         self.store
             .call(move |mut requests| {
                 let names: HashMap<_, _> = requests.projects()?.into_iter().collect();
                 let mut open = Vec::new();
-                for (project, pin) in pins {
+                let mut entries = Vec::new();
+                for (project, share, epoch) in pins {
                     let Some(name) = names.get(&project) else {
                         continue;
                     };
-                    if caller.check(&mut requests, &project, &pin).is_ok() {
+                    if caller.check(&mut requests, &project, &share.pin).is_ok() {
+                        entries.push(Opening {
+                            key: (human, project.clone()),
+                            epoch,
+                            opening: share.opening,
+                        });
                         open.push((project, name.clone()));
                     }
                 }
-                // All together and last: a share can end while the others are checked.
-                let held = shares.lock();
-                open.retain(|(project, _)| held.contains_key(&(human, project.clone())));
-                Ok(open)
+                Ok((
+                    open,
+                    ProjectPermit {
+                        caller,
+                        shares,
+                        entries,
+                    },
+                ))
             })
             .await
             .map_err(|_| Invalid)
@@ -526,24 +590,37 @@ impl Projects {
         caller: Caller,
         project: String,
         read: impl FnOnce(&Requests<'_>, &str) -> vis_store::Result<T> + Send + 'static,
-    ) -> Result<T, Invalid> {
+    ) -> Result<(T, ProjectPermit), Invalid> {
         self.ready(&caller.authority).await?;
         let key = (caller.target.human, project);
-        let pin = self
-            .shares
-            .lock()
-            .get(&key)
-            .map(|share| share.pin.clone())
-            .ok_or(Invalid)?;
+        let epoch = file_epoch(&key.1).ok_or(Invalid)?;
+        let share = self.shares.lock().get(&key).cloned().ok_or(Invalid)?;
         let shares = self.shares.clone();
         self.store
             .call(move |mut requests| {
                 let project = &key.1;
-                caller.check(&mut requests, project, &pin)?;
+                caller.check(&mut requests, project, &share.pin)?;
                 let value = read(&requests, project)?;
-                caller.check(&mut requests, project, &pin)?;
-                is_open(&shares, &key)?;
-                Ok(value)
+                caller.check(&mut requests, project, &share.pin)?;
+                if !shares
+                    .lock()
+                    .get(&key)
+                    .is_some_and(|s| Arc::ptr_eq(&s.opening, &share.opening))
+                {
+                    return Err(vis_store::Error::Closed);
+                }
+                Ok((
+                    value,
+                    ProjectPermit {
+                        caller,
+                        shares,
+                        entries: vec![Opening {
+                            key,
+                            opening: share.opening,
+                            epoch,
+                        }],
+                    },
+                ))
             })
             .await
             .map_err(|_| Invalid)

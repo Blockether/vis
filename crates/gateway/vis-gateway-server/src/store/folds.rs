@@ -460,7 +460,8 @@ fn goal_turn(
     };
     let goal = Goal(goal);
     let is_set_by = |row: &&db::TurnHistory| {
-        row.council.is_none()
+        !row.from_space
+            && row.council.is_none()
             && row
                 .user_request
                 .as_deref()

@@ -72,6 +72,9 @@ pub struct NewTurn {
     /// Set from trusted admission, never from a serialized client turn.
     #[serde(skip)]
     pub author_person_id: Option<String>,
+    /// A Space handoff, set only from trusted admission, not a client request.
+    #[serde(skip)]
+    pub from_space: bool,
     pub id: Option<String>,
     pub session_id: String,
     pub user_request: Option<String>,
@@ -252,6 +255,8 @@ pub struct TurnWindow {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct TurnHistory {
     #[serde(skip)]
+    pub from_space: bool,
+    #[serde(skip)]
     pub request_kind: RequestKind,
     /// The Council entry that started the turn, and the session that wrote it.
     #[serde(skip)]
@@ -271,11 +276,12 @@ pub struct TurnHistory {
 }
 
 impl TurnHistory {
-    /// The model does not see a local command. It sees each goal command: in older turns
-    /// these also ended a goal.
+    /// Space turns never enter model replay. Local commands are hidden except goal commands,
+    /// which can also end a goal.
     pub fn is_hidden_from_model(&self) -> bool {
         let command = self.user_request.as_deref().unwrap_or_default();
-        self.is_local_command && command.split_whitespace().next() != Some("/goal")
+        self.from_space
+            || (self.is_local_command && command.split_whitespace().next() != Some("/goal"))
     }
 }
 

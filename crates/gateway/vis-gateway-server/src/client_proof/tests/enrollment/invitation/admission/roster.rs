@@ -371,18 +371,34 @@ fn the_exact_removed_pair_returns_only_with_a_new_approval() {
     drop(live);
     let live = base.open();
     assert_eq!(live.roster.person(bob.human).unwrap(), latest);
-    // A real restored roster must reject the old seat even for the same key pair.
-    use crate::client_proof::session::{personal_label, steering::Admissions};
-    let store = vis_store_sqlite::SqliteStore::open(base.0.join("steering")).unwrap();
-    let seat = |admission| {
-        let label = personal_label(bob.gateway, bob.human, admission);
-        let row = vis_store_sqlite::ownership::session::provision(&store, &label).unwrap();
-        live.roster
-            .verified_seat(&store, bob.gateway, bob.human, row)
+    // A real restored roster must reject owner rows from any older admission.
+    use crate::{
+        client_proof::session::personal_label, identity_files::bootstrap::personal::Membership,
     };
-    assert!(seat(None).unwrap().is_none());
-    assert!(seat(Some(fresh.admission)).unwrap().is_none());
-    assert!(seat(Some(latest.admission)).unwrap().is_some());
+    use vis_store_sqlite::{
+        SqliteStore,
+        ownership::session::{self, Binding},
+    };
+    let store = SqliteStore::open(base.0.join("sessions")).unwrap();
+    let subject = Membership {
+        role: latest.role,
+        admission: latest.admission,
+        returning: live.roster.returning(bob.human),
+    }
+    .label(bob.gateway, bob.human);
+    let bound = |admission| {
+        let label = personal_label(bob.gateway, bob.human, admission);
+        let row = session::provision(&store, &label).unwrap();
+        Binding {
+            row,
+            subject: subject.clone(),
+        }
+        .bound(&store)
+        .unwrap()
+    };
+    assert!(!bound(None));
+    assert!(!bound(Some(fresh.admission)));
+    assert!(bound(Some(latest.admission)));
     assert!(live.roster.returning(bob.human));
 }
 

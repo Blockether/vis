@@ -29,6 +29,8 @@ pub mod credentials;
 #[cfg(feature = "authority")]
 pub mod federation;
 mod forks;
+#[cfg(feature = "authority")]
+pub mod handoff;
 mod history;
 mod iterations;
 mod maintenance;
@@ -53,8 +55,6 @@ mod settings;
 mod snapshot;
 mod snapshot_restore;
 pub mod spaces;
-#[cfg(feature = "authority")]
-pub mod steering;
 mod steps;
 mod tasks;
 mod turns;

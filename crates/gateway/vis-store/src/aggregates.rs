@@ -8,6 +8,8 @@ pub enum AggregateKind<'a> {
     State(&'a str),
     /// A message that the queue gave to a running turn.
     SentTurn,
+    /// A shared turn that was removed from the queue before it started.
+    RemovedSharedTurn,
     /// A turn that a gateway process runs.
     LaunchedTurn,
     /// A model step that a restart replays.
@@ -20,7 +22,9 @@ impl<'a> AggregateKind<'a> {
     pub const fn owner(self) -> &'a str {
         match self {
             Self::State(extension) => extension,
-            Self::SentTurn | Self::LaunchedTurn => "com.blockether.vis.internal.gateway.state",
+            Self::SentTurn | Self::LaunchedTurn | Self::RemovedSharedTurn => {
+                "com.blockether.vis.internal.gateway.state"
+            }
             Self::ParkedStep => "com.blockether.vis.internal.gateway.restart",
             Self::VoiceAdmission | Self::DictationCounts => {
                 "com.blockether.vis.internal.gateway.voice"
@@ -33,6 +37,7 @@ impl<'a> AggregateKind<'a> {
         match self {
             Self::State(_) => "\"py-state\"",
             Self::SentTurn => "\"sent-turn\"",
+            Self::RemovedSharedTurn => "\"removed-shared-turn\"",
             Self::LaunchedTurn => "\"rust-launched-turn\"",
             Self::ParkedStep => "\"rust-model-step\"",
             Self::VoiceAdmission => "\"admission\"",
@@ -200,6 +205,7 @@ mod tests {
         for (kind, text) in [
             (AggregateKind::State("example"), "py-state"),
             (AggregateKind::SentTurn, "sent-turn"),
+            (AggregateKind::RemovedSharedTurn, "removed-shared-turn"),
             (AggregateKind::LaunchedTurn, "rust-launched-turn"),
             (AggregateKind::ParkedStep, "rust-model-step"),
             (AggregateKind::VoiceAdmission, "admission"),

@@ -29,8 +29,6 @@ mod session_peer;
 mod session_prompt;
 pub(super) mod setting_owner;
 mod skills;
-#[cfg(feature = "identity-bootstrap")]
-pub(crate) mod space_agents;
 pub(crate) mod store_cleanup;
 
 #[cfg(windows)]
@@ -607,6 +605,50 @@ impl Installed {
         Ok(input)
     }
 
+    /// A shared turn may use an existing provider catalog as data, but cannot load it.
+    /// Cold admission uses static and exact cached declarations, never interpreter probes.
+    pub(super) async fn shared_uses_native_provider(
+        &self,
+        facts: &SessionFacts,
+        provider: &str,
+    ) -> Result<bool, ApiError> {
+        let runtime = &facts.session.runtime_id;
+        let Some(package) = self.package(runtime).filter(|package| can_run(package)) else {
+            return Ok(true);
+        };
+        if facts.is_member() || self.resources.is_none() {
+            return Ok(true);
+        }
+        let sid = &facts.session.id;
+        let saved = self
+            .store
+            .settings_read(vis_gateway_core::store::SettingOwner::Session(sid.clone()))
+            .await?;
+        let sources = ConfigSources::from_saved(saved.get(vis_config::SESSION_SOURCES));
+        let root = facts.root.as_ref().map(PathBuf::from);
+        let root = root.map(|root| root.canonicalize().unwrap_or(root));
+        if let Some(catalog) =
+            self.extension_scopes
+                .admitted(sid, root.as_deref(), sources, package.root())
+        {
+            return Ok(!catalog
+                .workers
+                .provider_ids()
+                .any(|id| id.trim() == provider));
+        }
+        Ok(matches!(
+            super::extensions::Installed::cold_declares_provider(
+                self.home.clone(),
+                root,
+                sources,
+                package,
+                provider,
+            )
+            .await,
+            Ok(false)
+        ))
+    }
+
     pub(super) async fn session_extension_names(
         &self,
         facts: &SessionFacts,
@@ -742,14 +784,6 @@ impl Installed {
         let (lease, prior) = project_work::hand_over(|| {
             check_project_generation(facts).map(|()| self.retained.checkout(&facts.session.id))
         })?;
-        #[cfg(feature = "identity-bootstrap")]
-        let worker_query = if turn.is_some_and(|t| t.input.automation)
-            || !vis_gateway_core::store::context::interactive(&facts.session.channel, false)
-        {
-            None
-        } else {
-            self.worker_query(facts, &lease).await
-        };
         // A block run without a turn uses the kept worker too. Each run saves the state.
         let sources = base.sources;
         let extends = package.descriptor().roles.contains(&Role::Extension);
@@ -797,8 +831,6 @@ impl Installed {
             resources: resources.clone(),
             tool_name,
             worker: Mutex::new(None),
-            #[cfg(feature = "identity-bootstrap")]
-            worker_query,
             lease,
             prior: Lock::new(prior),
             gateway,
@@ -1314,8 +1346,6 @@ pub(super) struct LazyWorker {
     resources: PathBuf,
     tool_name: String,
     worker: Mutex<Option<retained::Worker>>,
-    #[cfg(feature = "identity-bootstrap")]
-    worker_query: Option<space_agents::WorkerQuery>,
     lease: retained::Lease,
     prior: Lock<Option<retained::Entry>>,
     gateway: Weak<vis_gateway_core::Gateway>,
@@ -2385,8 +2415,6 @@ impl LazyWorker {
                 ),
             child,
         );
-        #[cfg(feature = "identity-bootstrap")]
-        let interactive = child.is_none() && council.as_ref().is_ok_and(|c| !c.is_child);
         if let Ok(council) = council {
             let pending = self
                 .store
@@ -2403,24 +2431,8 @@ impl LazyWorker {
             },
             session_facts::clock(ToolClock(Instant::now()).wall_ms()),
         );
-        // Shared origins belong only to this private call, never to public facts.
         let facts = data.public_facts();
-        let context = data.runtime();
-        #[cfg(feature = "identity-bootstrap")]
-        let projection = if interactive
-            && let Some(query) = &self.worker_query
-            && let Some(host) = self.host.upgrade()
-            && let Some(directory) = host.retained.worker_directory()
-        {
-            Some(space_agents::Projection(query.clone(), directory))
-        } else {
-            None
-        };
-        let configure = worker.configure_context(
-            context,
-            #[cfg(feature = "identity-bootstrap")]
-            projection,
-        );
+        let configure = worker.configure_context(data.runtime());
         if !self.live_turn {
             return configure.await;
         }
@@ -2855,12 +2867,7 @@ impl LazyWorker {
             .ok_or_else(|| io::Error::other("Session peer did not start."))?;
         peer.bind(self, bindings, declarations, has_shell)?;
         let context = self.session_context.lock().clone();
-        peer.configure(
-            context.runtime(),
-            #[cfg(feature = "identity-bootstrap")]
-            None,
-        )
-        .await?;
+        peer.configure(context.runtime()).await?;
         let live = session_peer::live::Live::start(peer, self).await?;
         if let Some(saved) = &mut continuity {
             saved.context.clone_from(&self.session_context.lock());

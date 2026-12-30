@@ -50,20 +50,27 @@ use crate::{
 };
 use serde::Deserialize;
 use std::{io, path::PathBuf, sync::Arc};
-use vis_contract::{env::Var, foreign, provider::Pricing, turns::TurnFeatures};
+use vis_contract::{
+    env::Var,
+    foreign,
+    provider::Pricing,
+    sessions::{ModelPref, TurnRoute},
+    turns::TurnFeatures,
+};
 use vis_engine::{
     driver::{Invocation, Tools},
     queue::Turn,
     transcript::ToolResult,
 };
 use vis_gateway_core::{
+    ApiError,
     ports::Clock,
-    services::{ApiFuture, Configuration, ProviderRoutes, Services},
-    store::SessionFacts,
+    services::{ApiFuture, Configuration, ProviderRoutes, RouteRow, Routing, Services},
+    store::{SessionFacts, Store as _},
 };
 use vis_llm::native::NativeHttp;
 use vis_llm_providers::{
-    canonical::{CanonicalRequest, Route},
+    canonical::{CanonicalRequest, Route, ToolChoice},
     ports::{BoxFuture, HttpPort},
 };
 
@@ -196,6 +203,7 @@ pub(crate) async fn join(
         callbacks: callbacks.clone(),
         provider: Arc::new(providers.driver),
         routes: providers.routes.clone(),
+        store: store.clone(),
         gateway: vis_codec::lock::Lock::default(),
         #[cfg(any(
             all(
@@ -296,6 +304,7 @@ struct NativeExecution {
     callbacks: Arc<crate::push::NativeCallbacks>,
     provider: Arc<vis_llm::ModelDriver>,
     routes: Arc<dyn ProviderRoutes>,
+    store: Arc<NativeStore>,
     /// Set by `attach`; masks the secrets in MCP sampling requests.
     gateway: vis_codec::lock::Lock<std::sync::Weak<vis_gateway_core::Gateway>>,
     #[cfg(any(
@@ -408,6 +417,65 @@ impl Factories for NativeExecution {
 
     fn stopped(&self) {
         self.provider.save_calibration();
+    }
+
+    fn build_shared<'a>(
+        &'a self,
+        facts: &'a SessionFacts,
+        turn: &'a mut Turn,
+        _warmer: vis_llm::cache_warmer::CacheWarmer,
+    ) -> ApiFuture<'a, Execution> {
+        Box::pin(async move {
+            // Do not call the ordinary factory, even to determine the route. It may
+            // start extension workers before it returns any tool definitions.
+            let chosen = self.shared_model(facts).await?;
+            let route = Route {
+                provider: chosen.provider,
+                model: chosen.model,
+            };
+            if self.provider.refusal(&route).is_some() {
+                return Err(shared_model_unavailable());
+            }
+            #[cfg(any(
+                all(
+                    any(target_os = "macos", target_os = "linux"),
+                    any(target_arch = "aarch64", target_arch = "x86_64")
+                ),
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+            ))]
+            if !self
+                .runtime
+                .shared_uses_native_provider(facts, &route.provider)
+                .await?
+            {
+                return Err(shared_model_unavailable());
+            }
+            turn.input.provider = Some(route.provider.clone());
+            turn.input.model = Some(route.model.clone());
+            turn.input.turn_features = Some(TurnFeatures {
+                is_model_chosen: Some(true),
+                pin_account: chosen.account,
+                provider_fallback: Some(false),
+                refusal_fallback: Some(false),
+                vision_fallback_describe: Some(false),
+                ..TurnFeatures::default()
+            });
+            Ok(Execution {
+                extension_command: None,
+                accepts_audio: Box::new(|_| false),
+                provider: Arc::new(self.provider.model_only()),
+                tools: Arc::new(Unavailable),
+                request: CanonicalRequest {
+                    stream: true,
+                    tool_choice: ToolChoice::None,
+                    ..Default::default()
+                },
+                route: Some(route),
+                source_key: String::new(),
+                language: None,
+                runtime_prompt: None,
+            })
+        })
     }
 
     fn build<'a>(
@@ -552,6 +620,159 @@ impl Factories for NativeExecution {
     }
 }
 
+impl NativeExecution {
+    async fn shared_model(&self, facts: &SessionFacts) -> Result<ModelPref, ApiError> {
+        let session = &facts.session;
+        let gateway = self.gateway.lock().upgrade();
+        if session.model_pref.is_none()
+            && let Some(gateway) = gateway
+        {
+            let routing = SharedRouting {
+                execution: self,
+                facts,
+                state: gateway.services().routing.as_ref(),
+            };
+            if let Some(priority) =
+                vis_gateway_core::agents::session_routes_with(&gateway, &session.id, &routing)
+                    .await?
+                && let Some(first) = priority.priority().into_iter().next()
+            {
+                return Ok(first);
+            }
+        }
+        let last = self.store.session_last_route(session.id.clone()).await?;
+        if let Some(chosen) = shared_saved_model(session.model_pref.as_ref(), last) {
+            Ok(chosen)
+        } else if let Some((provider, model)) =
+            session.provider.as_ref().zip(session.model.as_ref())
+        {
+            Ok(ModelPref::new(provider.clone(), model.clone()))
+        } else if let Some(pin) = self.routes.session_default(facts).await? {
+            Ok(ModelPref::new(pin.provider, pin.model))
+        } else {
+            let provider = &self.provider;
+            vis_llm_providers::router::selections(
+                &provider.fleet(),
+                &provider.config().default_models,
+            )
+            .0
+            .map(|pick| ModelPref::new(pick.provider, pick.model))
+            .ok_or_else(shared_model_unavailable)
+        }
+    }
+}
+
+/// The ordinary project catalog can start extension workers. Only read base driver rows here.
+struct SharedRouting<'a> {
+    execution: &'a NativeExecution,
+    facts: &'a SessionFacts,
+    state: &'a dyn Routing,
+}
+
+impl Routing for SharedRouting<'_> {
+    fn route_rows<'a>(
+        &'a self,
+        _: &'a str,
+        wanted: &'a [ModelPref],
+    ) -> ApiFuture<'a, Vec<RouteRow>> {
+        Box::pin(async move {
+            let driver = &self.execution.provider;
+            let candidates: Vec<_> = driver.with_rows(|fleet| {
+                fleet
+                    .iter()
+                    .filter_map(|row| {
+                        let preset = vis_llm_providers::presets::preset(&row.id).copied();
+                        let models: Vec<_> = wanted
+                            .iter()
+                            .filter(|pin| pin.provider == row.id)
+                            .filter(|pin| {
+                                row.models.iter().any(|model| {
+                                    model.name == pin.model
+                                        && vis_llm_providers::catalog::offered(preset, model)
+                                })
+                            })
+                            .map(|pin| pin.model.clone())
+                            .collect();
+                        (!models.is_empty()).then(|| RouteRow {
+                            provider: row.id.clone(),
+                            models,
+                            is_usable: row.shared.is_some()
+                                || driver
+                                    .probe_status(&row.id)
+                                    .is_none_or(|status| status.is_usable()),
+                        })
+                    })
+                    .collect()
+            });
+            let mut rows = Vec::new();
+            for row in candidates {
+                #[cfg(any(
+                    all(
+                        any(target_os = "macos", target_os = "linux"),
+                        any(target_arch = "aarch64", target_arch = "x86_64")
+                    ),
+                    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+                ))]
+                if !self
+                    .execution
+                    .runtime
+                    .shared_uses_native_provider(self.facts, &row.provider)
+                    .await?
+                {
+                    continue;
+                }
+                rows.push(row);
+            }
+            Ok(rows)
+        })
+    }
+
+    fn route_available(&self, provider: &str) -> bool {
+        self.state.route_available(provider)
+    }
+
+    fn account_available(&self, provider: &str, account: &str) -> bool {
+        self.state.account_available(provider, account)
+    }
+
+    fn primary_account(&self, provider: &str) -> Option<String> {
+        self.state.primary_account(provider)
+    }
+
+    fn project_blocked<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> ApiFuture<'a, std::collections::BTreeSet<String>> {
+        self.state.project_blocked(&self.facts.session.id)
+    }
+}
+
+fn shared_saved_model(pin: Option<&ModelPref>, last: Option<TurnRoute>) -> Option<ModelPref> {
+    if let Some(pin) = pin {
+        let mut chosen = pin.clone();
+        if chosen.account.is_none() {
+            chosen.account = last
+                .filter(|last| last.provider == pin.provider && last.model == pin.model)
+                .and_then(|last| last.account);
+        }
+        Some(chosen)
+    } else {
+        last.map(|last| ModelPref {
+            provider: last.provider,
+            model: last.model,
+            account: last.account,
+        })
+    }
+}
+
+fn shared_model_unavailable() -> ApiError {
+    ApiError::new(
+        503,
+        "no-provider",
+        "The session model is not available for shared turns.",
+    )
+}
+
 struct Unavailable;
 impl Tools for Unavailable {
     fn preflight(&self, _: &Invocation) -> Option<String> {
@@ -571,6 +792,180 @@ impl Tools for Unavailable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn first_shared_turn_uses_its_projects_model_order_without_extension_routing() {
+        use crate::server::NativeRandom;
+        use vis_engine::queue::{Admission, SessionQueue};
+        use vis_gateway_core::{
+            Config, Gateway, Ports,
+            ports::{Random, Readiness},
+            services::Probe,
+            store::NewSession,
+            testing::{CountedIds, InlineSpawner, ManualClock},
+            turns::Submission,
+        };
+        use vis_llm::native::{
+            HostHooks, NativeOptions, ProjectProviderRow, ProviderConfig,
+            native_providers_with_http,
+        };
+        use vis_llm_providers::ports::{HttpRequest, HttpResponse, PortError};
+
+        struct Cold;
+        impl HostHooks for Cold {
+            fn project_fleet<'a>(
+                &'a self,
+                _: &'a str,
+                _: Probe,
+            ) -> ApiFuture<'a, Vec<ProjectProviderRow>> {
+                panic!("Shared routing must not inspect extension providers")
+            }
+        }
+        impl HttpPort for Cold {
+            fn send(&self, _: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
+                panic!("Selecting a shared model must not send requests")
+            }
+        }
+
+        let home =
+            std::env::temp_dir().join(format!("vis-shared-route-{}", NativeRandom.uuid().unwrap()));
+        let root = home.join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("vis.yml"),
+            "toggles:\n  model_routing:\n    mode: custom\n    preset: balanced\n    custom: [{provider: fixture, model: preferred}]\n",
+        )
+        .unwrap();
+        let (store, opened, worker) = NativeStore::start(":memory:".into(), home.clone()).unwrap();
+        assert_eq!(opened.await.unwrap(), Ok(()));
+        let facts = store
+            .session_create(NewSession {
+                root: Some(root.to_string_lossy().into_owned()),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .facts;
+        assert!(facts.session.model_pref.is_none());
+        let mut turn = SessionQueue::new(facts.session.id.clone())
+            .submit(Admission {
+                turn_id: "turn".into(),
+                now: 1,
+                input: Submission {
+                    request: "Question".into(),
+                    ..Default::default()
+                },
+                previews: Default::default(),
+            })
+            .unwrap()
+            .turn;
+        let configuration = Configuration {
+            files: Arc::new(NativeConfigFiles::default()),
+            paths: vis_config::ConfigPaths {
+                home: home.to_string_lossy().into_owned(),
+                root: None,
+            },
+            ..Default::default()
+        };
+        let store = Arc::new(store);
+        let mut options = NativeOptions::new(home.clone());
+        options.hooks = Arc::new(Cold);
+        let http = Arc::new(Cold);
+        let providers = native_providers_with_http(
+            ProviderConfig {
+                providers: vec![vis_contract::config::ConfiguredProvider {
+                    id: "fixture".into(),
+                    base_url: Some("http://127.0.0.1:1".into()),
+                    models: ["default", "preferred"]
+                        .map(|name| vis_contract::config::ConfiguredModel {
+                            name: name.into(),
+                            ..Default::default()
+                        })
+                        .to_vec(),
+                    ..Default::default()
+                }],
+                default_models: vis_contract::config::DefaultModels {
+                    default_provider: Some("fixture".into()),
+                    default_model: Some("default".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            options,
+            http.clone(),
+        );
+        let gw = Arc::new(Gateway::with_services(
+            Config::default(),
+            Ports {
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
+            },
+            Readiness::Ready,
+            Services {
+                store: store.clone(),
+                routing: providers.routing,
+                configuration: configuration.clone(),
+                ..Default::default()
+            },
+        ));
+        let execution = NativeExecution {
+            callbacks: Arc::new(crate::push::NativeCallbacks::new(http)),
+            provider: Arc::new(providers.driver),
+            routes: providers.routes,
+            store: store.clone(),
+            gateway: vis_codec::lock::Lock::new(Arc::downgrade(&gw)),
+            #[cfg(any(
+                all(
+                    any(target_os = "macos", target_os = "linux"),
+                    any(target_arch = "aarch64", target_arch = "x86_64")
+                ),
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+            ))]
+            runtime: Arc::new(
+                runtime::Installed::discover(home.clone(), configuration, store.as_ref().clone())
+                    .await,
+            ),
+        };
+        let prepared = execution
+            .build_shared(&facts, &mut turn, Default::default())
+            .await;
+        drop((execution, gw, store));
+        worker.join().unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+        assert_eq!(prepared.unwrap().route.unwrap().model, "preferred");
+        let features = turn.input.turn_features.unwrap();
+        assert_eq!(features.provider_fallback, Some(false));
+        assert_eq!(features.model_priority, None);
+    }
+
+    #[test]
+    fn shared_model_keeps_the_account_only_for_the_selected_model() {
+        let pin = ModelPref::new("provider".into(), "selected".into());
+        let last = TurnRoute {
+            provider: pin.provider.clone(),
+            model: pin.model.clone(),
+            account: Some("last-account".into()),
+        };
+        let chosen = shared_saved_model(Some(&pin), Some(last.clone())).unwrap();
+        assert_eq!(chosen.account, last.account);
+        assert_eq!(shared_saved_model(None, Some(last.clone())), Some(chosen));
+
+        let other = TurnRoute {
+            model: "other".into(),
+            ..last.clone()
+        };
+        assert_eq!(
+            shared_saved_model(Some(&pin), Some(other)),
+            Some(pin.clone())
+        );
+
+        let pinned = ModelPref {
+            account: Some("explicit-account".into()),
+            ..pin
+        };
+        assert_eq!(shared_saved_model(Some(&pinned), Some(last)), Some(pinned));
+    }
 
     #[test]
     fn blocking_task_starts_before_wait_and_returns_its_value() {

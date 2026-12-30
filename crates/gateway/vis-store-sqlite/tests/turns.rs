@@ -1163,6 +1163,66 @@ fn council_turn_names_the_author_session_title() {
     assert!(history[0].council.is_none());
 }
 
+#[test]
+fn session_route_ignores_space_turns() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let owner = turn(&db, &sid, "owner request");
+    let owner_cost = TurnCost {
+        provider: Some("owner-provider".into()),
+        model: Some("owner-model".into()),
+        ..Default::default()
+    };
+    assert!(
+        db.turn_finish(
+            &owner,
+            &FinishTurn {
+                status: Some(TurnStatus::Done),
+                cost: Some(owner_cost),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    );
+    let expected = Some(TurnRoute {
+        provider: "owner-provider".into(),
+        account: None,
+        model: "owner-model".into(),
+    });
+    assert_eq!(db.session_route(&sid).unwrap(), expected);
+
+    let space_cost = TurnCost {
+        provider: Some("space-provider".into()),
+        model: Some("space-model".into()),
+        ..Default::default()
+    };
+    for (status, cost) in [
+        (TurnStatus::Error, None),
+        (TurnStatus::Done, Some(space_cost)),
+    ] {
+        let shared = db
+            .turn_create(&NewTurn {
+                session_id: sid.clone(),
+                user_request: Some("space request".into()),
+                from_space: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(
+            db.turn_finish(
+                &shared,
+                &FinishTurn {
+                    status: Some(status),
+                    cost,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        );
+        assert_eq!(db.session_route(&sid).unwrap(), expected);
+    }
+}
+
 /// A turn route sticks only after the last model choice. A fork keeps the choice and the route.
 #[test]
 fn session_route_follows_the_last_model_choice_and_survives_a_fork() {

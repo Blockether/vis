@@ -186,6 +186,28 @@ pub struct Vault {
     /// Secrets that masking found since the last [`Vault::take_found`].
     found: Vec<Found>,
     stamp: Stamp,
+    anonymous: bool,
+}
+
+/// A short-lived mask. New findings get no name and cannot be restored.
+#[derive(Debug)]
+pub struct TransientMask(Vault);
+
+impl TransientMask {
+    /// Mask raw text, escaping literal markers.
+    pub fn mask(&mut self, text: &str) -> String {
+        self.0.mask(text)
+    }
+
+    /// Mask again, leaving markers intact.
+    pub fn guard(&mut self, text: &str) -> String {
+        self.0.guard(text)
+    }
+
+    /// Cover repetitions of any secret seen so far without finding new ones.
+    pub fn cover_known(&mut self, text: &str) -> String {
+        self.0.cover_known(text)
+    }
 }
 
 /// A secret that [`Vault::mask`] or [`Vault::guard`] found and named.
@@ -210,6 +232,27 @@ impl Vault {
     /// An empty vault that masks secrets only.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Copy the masking rules and their known values, without modifying this vault.
+    pub fn transient(&self) -> TransientMask {
+        TransientMask(Self {
+            policy: self.policy,
+            values: self.values.clone(),
+            names: self.names.clone(),
+            repeats: self.repeats.clone(),
+            shorts: self.shorts.clone(),
+            anonymous: true,
+            ..Self::default()
+        })
+    }
+
+    /// An isolated secret mask without any known values.
+    pub fn transient_empty() -> TransientMask {
+        TransientMask(Self {
+            anonymous: true,
+            ..Self::default()
+        })
     }
 
     /// This vault with `policy`, for example `Policy { pii: true }` to mask personal data.
@@ -343,9 +386,9 @@ impl Vault {
 
     fn mask_with(&mut self, text: &str, escape: bool) -> String {
         let findings = scan_with(text, self.policy);
-        let before = self.values.len();
+        let before = self.stamp();
         let out = self.render(text, &findings, escape);
-        if self.values.len() == before {
+        if self.stamp() == before {
             return out;
         }
         // A new secret can also appear before the place where a rule found it.
@@ -472,6 +515,10 @@ impl Vault {
     /// Name and keep `value`, which `finding` found in `text`, unless it is known.
     fn found_new(&mut self, text: &str, finding: &Finding, value: &str) {
         if self.names.contains_key(value) {
+            return;
+        }
+        if self.anonymous {
+            self.hide(value);
             return;
         }
         let name = self.new_name(field_before(text, finding.start), finding.kind);

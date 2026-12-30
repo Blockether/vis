@@ -326,6 +326,13 @@ impl Credential {
             .ok_or(Invalid)
     }
 
+    pub(crate) fn access_current(&self) -> bool {
+        let Ok(wall) = millis(SystemTime::now()) else {
+            return false;
+        };
+        ticks().is_ok_and(|now| self.current(false, wall, now))
+    }
+
     pub(super) fn current(&self, refresh: bool, wall: u64, now: u64) -> bool {
         let deadline = if refresh {
             self.refresh_until_at

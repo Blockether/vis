@@ -3068,90 +3068,170 @@ export interface SessionRead {
 /** Where a search found its words. */
 export type SearchSide = 'request' | 'reply' | 'thinking';
 
-export interface SpaceAgentRoom {
+export interface SpaceRoom {
   space: string;
+  audience: string;
 }
 
-export interface SpaceAgentOwn {
+/** The owner sees their eligible sessions and all their permissions. */
+export interface SpaceSessions {
+  sessions: SpaceSharing[];
+}
+
+export interface SpaceSharing {
+  /** An opaque session reference scoped to the Space, never the private session ID. */
   session: string;
-  handle: string;
-}
-
-export interface SpaceAgentCatalog {
-  audience: string;
-  own: SpaceAgentOwn[];
-  peers: string[];
-}
-
-export interface SpaceAgentPermission {
-  ticket: string;
-  alias: string;
-  human: string;
-  kind: 'propose' | 'pending' | 'granted' | 'invited';
-}
-
-export interface SpaceAgentAccess {
-  audience: string;
-  rows: SpaceAgentPermission[];
-}
-
-export interface SpaceAgentListing {
-  ticket: string;
-  alias: string;
+  title: string;
+  owner: string;
+  mine: boolean;
+  /** An opaque revision of the session sharing state for this request. */
+  revision: string;
+  /** Whether the requesting person may send a session mention in this Space. */
+  send: boolean;
   attached: boolean;
-  audience: string;
+  permissions: SpacePermission[];
 }
 
-export interface SpaceAgentChange {
-  ticket: string;
-}
-
-export interface SpaceAgentChanged {
-  accepted: true;
-}
-
-export interface SpaceAgentDiscovery {
-  alias: string;
+export interface SpacePermission {
   human: string;
-  offer: SpaceAgentOffer;
+  state: SpacePermissionState;
+  /** The separately consented right. */
+  right?: SpaceRight;
+}
+
+export type SpaceRight = 'send' | 'direct' | 'read' | 'interrupt' | 'approve';
+
+export type SpacePermissionState = 'invited' | 'granted';
+
+export interface SpaceShare {
+  space: string;
   audience: string;
+  /** An opaque session reference scoped to the Space, never the private session ID. */
+  session: string;
+  /** An opaque revision of the session sharing state for this request. */
+  revision: string;
+  action: SpaceShareAction;
+  /** The right named by a consent action. */
+  right?: SpaceRight;
+  human?: string;
 }
 
-export interface SpaceAgentOffer {
-  scope: string;
-  space: string;
-  agent: string;
-  audience: string[];
-  message?: number;
+export type SpaceShareAction =
+  | 'attach'
+  | 'detach'
+  | 'invite'
+  | 'cancel'
+  | 'accept'
+  | 'decline'
+  | 'revoke'
+  | 'leave';
+
+export interface SpaceShared {
+  ok: true;
 }
 
-export interface SpaceAgentAsk {
-  scope: string;
+/** The current, audience-bound reference used to refresh safe shared session history. */
+export interface SpaceSessionRef {
   space: string;
-  agent: string;
+  audience: string;
+  /** An opaque session reference scoped to the Space, never the private session ID. */
+  session: string;
+  /** An opaque revision of the session sharing state for this request. */
+  revision: string;
+}
+
+/** An interrupt request for the exact running shared turn. */
+export interface SpaceSessionInterrupt {
+  space: string;
+  audience: string;
+  /** An opaque session reference scoped to the Space, never the private session ID. */
+  session: string;
+  /** An opaque revision of the session sharing state for this request. */
+  revision: string;
+  /** An opaque reference to the shared turn. */
+  turn: string;
+}
+
+/** A direct turn request. */
+export interface SpaceSessionTurn {
+  space: string;
+  audience: string;
+  /** An opaque session reference scoped to the Space, never the private session ID. */
+  session: string;
+  /** An opaque revision of the session sharing state for this request. */
+  revision: string;
+  request: string;
+  text: string;
+}
+
+/** The receipt for a direct turn request. */
+export interface SpaceTurn {
+  /** An opaque reference to the shared turn. */
+  id: string;
+  status: TurnStatus;
+}
+
+/** The safe history and current turn statuses visible to the requesting reader. */
+export interface SpaceSessionHistory {
+  turns: SpaceTurnView[];
+}
+
+/** The visible question and answer only, without private session data or runtime details. */
+export interface SpaceTurnView {
+  /** An opaque reference to the shared turn. */
+  id: string;
+  status: TurnStatus;
   question: string;
-  message?: number;
+  /** True when this reader can interrupt the active turn from this Space. */
+  interruptible?: boolean;
+  answer?: string;
 }
 
-export interface SpaceAgentAccepted {
-  scope: string;
+export interface SpaceWrite {
   space: string;
-  accepted: true;
+  audience: string;
+  text: string;
+  mentions: string[];
+  request: string;
+  /** An opaque session reference scoped to the Space, never the private session ID. */
+  session?: string;
+  /** An opaque revision of the session sharing state for this request. */
+  revision?: string;
 }
 
-export interface SpaceAgentFile {
-  name: string;
-  media_type: string;
-  /** The file size in bytes. */
-  size: number;
-}
-
-export interface SpaceAgentEntry {
-  agent: string;
+export interface SpacePosted {
   id: number;
-  body: string;
-  /** Attachment metadata. */
-  files?: SpaceAgentFile[];
+}
+
+export interface SpaceFile {
+  name: string;
+  size: number;
+  media_type: string;
+}
+
+export interface SpaceMessage {
+  id: number;
+  /** The display label, or the session title for a session message. */
+  sender: string;
+  sent_at: number;
+  mine: boolean;
+  text?: string;
+  mentions?: string[];
+  file?: SpaceFile;
+  /** An opaque session reference scoped to the Space, never the private session ID. */
+  session?: string;
+  /** The opaque session reference targeted by a human mention, visible only inside the Space. */
+  target?: string;
+  /** The requested turn state, visible only to the author of the request. */
+  status?: TurnStatus;
+  files?: SpaceFile[];
+}
+
+export interface SpaceOpen {
+  space: string;
+  id: number;
+  /** The zero-based index of a file in the message files list. */
+  index?: number;
 }
 
 export interface TranscriptSearch {

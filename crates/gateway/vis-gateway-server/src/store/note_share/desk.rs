@@ -51,6 +51,8 @@ impl Members for Row<'_> {
 struct Link {
     seat: Seat,
     connection: Option<Connection>,
+    /// In-process assignment marks captured when the owner selected the anchors.
+    assignments: BTreeMap<String, u64>,
     /// One reviewed file that waits for the member's confirmation.
     pending: Option<Pending>,
     /// One text of the owner that waits for the confirmation.
@@ -126,17 +128,7 @@ fn reader<'a>(main: &'a SqliteStore, owner: HumanId, row: &'a Row<'_>) -> Assign
 pub(crate) mod chat;
 #[path = "chat_answer.rs"]
 pub(crate) mod chat_answer;
-#[path = "chat_steering.rs"]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Private MSG-06 adapter has no runtime entry point"
-    )
-)]
-pub(crate) mod chat_steering;
 pub(crate) struct Desk {
-    steering: chat_steering::Fences,
     chat: chat::Chat,
     host: Genesis,
     owner: HumanId,
@@ -164,7 +156,6 @@ impl Desk {
     ) -> Result<Self> {
         let mut desk = Self {
             chat: Default::default(),
-            steering: Default::default(),
             host,
             owner,
             main,
@@ -212,12 +203,24 @@ impl Desk {
                 }
             }
             row.selected = current;
+            // Sharing grants are boot-bound; a restored link starts with fresh marks.
+            let assignments = row
+                .selected
+                .iter()
+                .map(|anchor| {
+                    Ok((
+                        anchor.session.clone(),
+                        desk.main.steering_assignment(&anchor.session)?,
+                    ))
+                })
+                .collect::<Result<_>>()?;
             let connection = Connection::restore(&row, seat.person, owner);
             desk.links.insert(
                 row.session,
                 Link {
                     seat,
                     connection: Some(connection),
+                    assignments,
                     pending: None,
                     outgoing: None,
                 },
@@ -246,6 +249,7 @@ impl Desk {
         let link = self.links.entry(session.clone()).or_insert(Link {
             seat,
             connection: None,
+            assignments: BTreeMap::new(),
             pending: None,
             outgoing: None,
         });
@@ -276,7 +280,7 @@ impl Desk {
         {
             return Err(Error::Closed);
         }
-        if matches!(action, Action::Manage(_)) {
+        if matches!(action, Action::Manage(_) | Action::Replace(..)) {
             self.settle()?;
         }
         let changes = matches!(action, Action::Decide(..) | Action::Replace(..));
@@ -556,14 +560,7 @@ impl Desk {
     /// Drop every link of a removed person.
     pub(crate) fn forget(&mut self, person: IdentityId) -> Result<()> {
         self.chat.invalidate();
-        self.steering.forget(person);
-        self.links.retain(|session, link| {
-            if link.seat.person.id() != person {
-                return true;
-            }
-            self.steering.retire(session);
-            false
-        });
+        self.links.retain(|_, link| link.seat.person.id() != person);
         self.spaces
             .delete_links_of(person.as_bytes())
             .map_err(|_| Error::Closed)
@@ -590,9 +587,22 @@ impl Desk {
                 continue;
             };
             let used = linked(Some(connection));
-            connection.keep_approved(&approvals(&self.main, &used, false)?);
+            let mut current = approvals(&self.main, &used, false)?;
+            for id in &used {
+                if current.0.contains_key(id)
+                    && link.assignments.get(id) != Some(&self.main.steering_assignment(id)?)
+                {
+                    current.0.remove(id);
+                }
+            }
+            connection.keep_approved(&current);
+            link.assignments.retain(|id, _| {
+                connection
+                    .destinations()
+                    .iter()
+                    .any(|(selected, _)| id == selected)
+            });
             if connection.destinations().len() != used.len() {
-                self.steering.retire(id);
                 self.chat.invalidate();
                 changed.push(id.clone());
             }
@@ -600,6 +610,7 @@ impl Desk {
         for id in changed {
             self.save(&id)?;
         }
+        // Retirement advances only the affected room membership epochs.
         self.spaces
             .retire_sessions(&self.host, &live(&self.links))
             .map_err(|_| Error::Closed)
@@ -612,11 +623,23 @@ impl Desk {
         action: Action<'_>,
     ) -> Result<Reply> {
         let link = self.links.get_mut(session).ok_or(Error::Closed)?;
-        if matches!(action, Action::Replace(..) | Action::Decide(..)) {
-            self.steering.retire(session);
+        let changes = matches!(action, Action::Replace(..) | Action::Decide(..));
+        if changes {
             self.chat.invalidate();
         }
         let projects = approvals(&self.main, &linked(link.connection.as_ref()), true)?;
+        let mut assignments = BTreeMap::new();
+        if let Action::Decide(_, Some(ids)) | Action::Replace(_, ids) = action
+            && ids.len() <= CHOICES
+        {
+            // Capture before the pinned request: a change after selection must
+            // never be mistaken for the assignment the owner selected.
+            for id in ids {
+                if projects.0.contains_key(id) && !link.assignments.contains_key(id) {
+                    assignments.insert(id.clone(), self.main.steering_assignment(id)?);
+                }
+            }
+        }
         let (author, owner) = rows(&self.host, self.owner, &link.seat);
         let participants = Participants {
             host: &self.host,
@@ -624,7 +647,13 @@ impl Desk {
             reader: reader(&self.main, self.owner, &owner),
             projects: &projects,
         };
-        participants.request(&mut self.spaces, &mut link.connection, client, action)
+        let reply = participants.request(&mut self.spaces, &mut link.connection, client, action)?;
+        if changes {
+            link.assignments.append(&mut assignments);
+            let selected = linked(link.connection.as_ref());
+            link.assignments.retain(|id, _| selected.contains(id));
+        }
+        Ok(reply)
     }
 }
 

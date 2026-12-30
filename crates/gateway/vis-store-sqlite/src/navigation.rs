@@ -131,7 +131,7 @@ impl SqliteStore {
                 self.invalidate_assignment(&sid)?;
             }
             let gate = self.session_gate(&sid)?;
-            drop(crate::steering::changing(&gate)?);
+            drop(crate::handoff::changing(&gate)?);
         }
         Ok(())
     }
@@ -259,7 +259,7 @@ impl NavigationStore for SqliteStore {
         #[cfg(feature = "authority")]
         {
             let gate = self.session_gate(sid)?;
-            drop(crate::steering::changing(&gate)?);
+            drop(crate::handoff::changing(&gate)?);
         }
         self.write(|db| {
             #[cfg(feature = "authority")]
@@ -288,7 +288,7 @@ impl NavigationStore for SqliteStore {
         self.write(|db| {
             if adopt {
                 #[cfg(feature="authority")]
-                for id in ids{let gate=self.session_gate(id)?;drop(crate::steering::changing(&gate)?);}
+                for id in ids{let gate=self.session_gate(id)?;drop(crate::handoff::changing(&gate)?);}
                 for id in ids {
                     db.execute("UPDATE session_soul SET project_id=?1,project_position=(SELECT coalesce(max(project_position)+1,0)
                         FROM session_soul WHERE project_id=?1) WHERE id=?2 AND project_id IS NULL
@@ -352,15 +352,29 @@ impl NavigationStore for SqliteStore {
             .map(str::trim);
         let color = input.color.map(SpaceColor::wire);
         #[cfg(feature = "authority")]
-        let gate = self.space_gate(id)?;
+        let gate = input.archived.map(|_| self.space_gate(id)).transpose()?;
         #[cfg(feature = "authority")]
-        let _change = gate.changing()?;
+        let mut pin = gate.as_ref().map(|gate| gate.pin()).transpose()?;
         self.write(|db| {
+            #[cfg(feature = "authority")]
+            let changes_archive = match input.archived {
+                Some(archived) => db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM space WHERE id=?1 AND (archived_at IS NOT NULL)<>?2)",
+                    params![id, archived],
+                    |row| row.get::<_, bool>(0),
+                )?,
+                None => false,
+            };
             db.execute(
                 "UPDATE space SET name=coalesce(?2,name),color=coalesce(?3,color),
-                archived_at=CASE WHEN ?4 IS NULL THEN archived_at WHEN ?4 THEN ?5 END WHERE id=?1",
+                archived_at=CASE WHEN ?4 IS NULL THEN archived_at WHEN ?4 THEN coalesce(archived_at,?5) END
+                WHERE id=?1",
                 params![id, name, color, input.archived, now_ms()],
             )?;
+            #[cfg(feature = "authority")]
+            if changes_archive && let Some(pin) = &mut pin {
+                pin.retire();
+            }
             SPACE_BY_ID.one(db, [id])
         })
     }
@@ -369,8 +383,15 @@ impl NavigationStore for SqliteStore {
         #[cfg(feature = "authority")]
         let gate = self.space_gate(id)?;
         #[cfg(feature = "authority")]
-        let _change = gate.changing()?;
-        self.write(|db| Ok(db.execute("DELETE FROM space WHERE id=?1", [id])? != 0))
+        let mut pin = gate.pin()?;
+        self.write(|db| {
+            let deleted = db.execute("DELETE FROM space WHERE id=?1", [id])? != 0;
+            #[cfg(feature = "authority")]
+            if deleted {
+                pin.retire();
+            }
+            Ok(deleted)
+        })
     }
 
     fn space_add_session(&self, id: &str, sid: &str) -> vis_store::Result<bool> {
@@ -382,7 +403,7 @@ impl NavigationStore for SqliteStore {
         #[cfg(feature = "authority")]
         let gate = self.session_gate(sid)?;
         #[cfg(feature = "authority")]
-        let _change = crate::steering::changing(&gate)?;
+        let _change = crate::handoff::changing(&gate)?;
         self.write(|db| add_to_group(db, id, sid))
     }
 
@@ -395,7 +416,7 @@ impl NavigationStore for SqliteStore {
         #[cfg(feature = "authority")]
         let gate = self.session_gate(sid)?;
         #[cfg(feature = "authority")]
-        let _change = crate::steering::changing(&gate)?;
+        let _change = crate::handoff::changing(&gate)?;
         self.write(|db| {
             Ok(db.execute(
                 "DELETE FROM space_member WHERE space_id=?1 AND session_id=?2",
@@ -469,5 +490,69 @@ impl NavigationStore for SqliteStore {
         }
         self.write(|db| one(db,"INSERT INTO session_read_mark VALUES(?1,?2,?3,?4) ON CONFLICT(reader_id,session_id)
             DO UPDATE SET seen_answers=max(seen_answers,excluded.seen_answers),seen_at=excluded.seen_at RETURNING seen_answers",params![reader,id,seen.max(0),now_ms()],|r|r.get(0)))
+    }
+}
+
+#[cfg(all(test, feature = "authority"))]
+mod tests {
+    use super::*;
+    use crate::handoff::SpaceLease;
+
+    #[test]
+    fn cosmetic_space_patch_preserves_the_live_lease() {
+        let db = SqliteStore::memory().unwrap();
+        let id = db.space_create(None, "Room", None).unwrap().id;
+        let lease = SpaceLease::capture(&db, &id).unwrap();
+
+        let space = db
+            .space_update(
+                &id,
+                &SpacePatch {
+                    color: Some(SpaceColor::Blue),
+                    ..SpacePatch::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(space.color, SpaceColor::Blue);
+        assert!(lease.pin().is_ok());
+    }
+
+    #[test]
+    fn only_space_archive_transitions_retire_leases() {
+        let db = SqliteStore::memory().unwrap();
+        let id = db.space_create(None, "Room", None).unwrap().id;
+        let set_archived = |archived| {
+            db.space_update(
+                &id,
+                &SpacePatch {
+                    archived: Some(archived),
+                    ..SpacePatch::default()
+                },
+            )
+            .unwrap()
+            .unwrap()
+        };
+
+        let active = SpaceLease::capture(&db, &id).unwrap();
+        assert_eq!(set_archived(false).archived_at, None);
+        assert!(active.pin().is_ok());
+
+        let archived_at = set_archived(true).archived_at;
+        assert!(archived_at.is_some());
+        assert!(active.retired());
+        let archived = SpaceLease::capture(&db, &id).unwrap();
+        assert_eq!(set_archived(true).archived_at, archived_at);
+        assert!(archived.pin().is_ok());
+
+        assert_eq!(set_archived(false).archived_at, None);
+        assert!(archived.retired());
+        let restored = SpaceLease::capture(&db, &id).unwrap();
+        assert!(db.space_delete(&id).unwrap());
+        assert!(restored.retired());
+        let deleted = SpaceLease::capture(&db, &id).unwrap();
+        assert!(!db.space_delete(&id).unwrap());
+        assert!(deleted.pin().is_ok());
     }
 }

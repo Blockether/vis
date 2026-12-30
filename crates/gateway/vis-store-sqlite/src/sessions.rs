@@ -408,7 +408,7 @@ impl SessionStore for SqliteStore {
                 SELECT s.id FROM tree t JOIN session_state st ON st.session_soul_id=t.id JOIN session_soul s ON s.parent_state_id=st.id)
                 SELECT t.id,t.id<>?1 AND a.session_id IS NULL FROM tree t LEFT JOIN session_agent a ON a.session_id=t.id",[id],|r| Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?)))?;
             #[cfg(feature="authority")]
-            for (child,_) in &tree {self.invalidate_assignment(child)?;let gate=self.session_gate(child)?;drop(crate::steering::changing(&gate)?);}
+            for (child,_) in &tree {self.invalidate_assignment(child)?;let gate=self.session_gate(child)?;drop(crate::handoff::changing(&gate)?);}
             let leader=one(db,"SELECT leader_id FROM session_agent WHERE session_id=?1",[id],|r|r.get::<_,String>(0))?;
             crate::execute_cached(db, "DELETE FROM session_soul WHERE id=?1",[id])?;
             // Subagents below the root have their leader in the tree. Only the root can leave one.
@@ -430,7 +430,7 @@ impl SessionStore for SqliteStore {
         #[cfg(feature = "authority")]
         let gate = self.session_gate(id)?;
         #[cfg(feature = "authority")]
-        let _change = crate::steering::changing(&gate)?;
+        let _change = crate::handoff::changing(&gate)?;
         if input.root.is_empty() {
             return Err(vis_store::Error::Invalid("persistance/missing-root"));
         }
@@ -545,7 +545,7 @@ impl SessionStore for SqliteStore {
         #[cfg(feature = "authority")]
         let gate = self.session_gate(id)?;
         #[cfg(feature = "authority")]
-        let _change = crate::steering::changing(&gate)?;
+        let _change = crate::handoff::changing(&gate)?;
         let account = provider.and(account);
         self.write_session_metadata(id, |db| {
             crate::execute_cached(db,
@@ -579,17 +579,29 @@ impl SessionStore for SqliteStore {
         #[cfg(feature = "authority")]
         let gate = self.session_gate(id)?;
         #[cfg(feature = "authority")]
-        let _change = crate::steering::changing(&gate)?;
+        let _change = crate::handoff::changing(&gate)?;
 
         self.write_session_metadata(id, |db| {
-            Ok(one(
+            #[cfg(feature = "authority")]
+            let changed = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_soul WHERE id=?1 AND (archived_at IS NOT NULL)<>?2)",
+                params![id, enabled],
+                |r| r.get::<_, bool>(0),
+            )?;
+            let archived = one(
                 db,
                 "UPDATE session_soul SET archived_at=CASE WHEN ?2 THEN coalesce(archived_at,?3) END
             WHERE id=?1 RETURNING archived_at",
                 params![id, enabled, now_ms()],
                 |r| r.get(0),
             )?
-            .flatten())
+            .flatten();
+            // Restoring a session must not revive grants from before archival.
+            #[cfg(feature = "authority")]
+            if changed {
+                self.invalidate_assignment(id)?;
+            }
+            Ok(archived)
         })
     }
 

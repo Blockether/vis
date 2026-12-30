@@ -5,7 +5,7 @@ use super::{
     projects::{Caller, Known, Projects},
 };
 use crate::{
-    client_proof::authority::Client,
+    client_proof::authority::{Client, RegistryAccess},
     client_proof::roster::Roster,
     identity_files::bootstrap::personal::Files,
     store::project_admin::{
@@ -15,6 +15,7 @@ use crate::{
     },
 };
 use std::{
+    borrow::Borrow,
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -184,20 +185,47 @@ impl Council {
         + Send
         + 'static,
     ) -> Result<T, Invalid> {
+        self.run_admission(caller, other, (), move |desk, requests, client, ()| {
+            work(desk, requests, client).map(Ok)
+        })
+        .await?
+        .map_err(|()| Invalid)
+    }
+
+    /// Return the unconsumed input on Busy. Work may return it only when its
+    /// own admission gate did not open; failures after admission are final.
+    pub(crate) async fn run_admission<S: Send + 'static, T: Send + 'static>(
+        &self,
+        caller: impl Borrow<Caller> + Send + 'static,
+        other: Option<IdentityId>,
+        input: S,
+        work: impl FnOnce(
+            &mut Desk,
+            &mut Requests<'_>,
+            &Client<'_, Roster>,
+            S,
+        ) -> vis_store::Result<Result<T, S>>
+        + Send
+        + 'static,
+    ) -> Result<Result<T, S>, Invalid> {
         let desk = self.desk.lock().clone().ok_or(Invalid)?;
         self.projects
             .store
             .call(move |mut requests| {
-                let closed = |_| Error::Closed;
+                let caller: &Caller = caller.borrow();
                 let me = caller.target.human;
-                caller
-                    .authority
-                    .registry(|roster| {
-                        roster.person(me)?;
-                        other.map_or(Ok(()), |id| roster.person(id).map(|_| ()))
-                    })
-                    .map_err(closed)?;
-                let parties = caller.people.parties(caller.target).map_err(closed)?;
+                match caller.authority.try_registry(|roster| {
+                    roster.person(me)?;
+                    other.map_or(Ok(()), |id| roster.person(id).map(|_| ()))
+                }) {
+                    Ok(()) => {}
+                    Err(RegistryAccess::Busy) => return Ok(Err(input)),
+                    Err(RegistryAccess::Refused) => return Err(Error::Closed),
+                }
+                let parties = caller
+                    .people
+                    .parties(caller.target)
+                    .map_err(|_| Error::Closed)?;
                 let client = Client {
                     authority: &caller.authority,
                     credential: &caller.credential,
@@ -205,17 +233,44 @@ impl Council {
                     parties: &parties,
                 };
                 let mut desk = desk.lock().map_err(|_| Error::Closed)?;
-                work(&mut desk, &mut requests, &client)
+                work(&mut desk, &mut requests, &client, input)
             })
             .await
             .map_err(|_| Invalid)
+    }
+
+    pub(crate) fn delivery_desk(&self) -> Result<std::sync::Weak<Mutex<Desk>>, Invalid> {
+        Ok(Arc::downgrade(self.desk.lock().as_ref().ok_or(Invalid)?))
+    }
+
+    pub(crate) async fn submit(
+        &self,
+        question: desk::chat::sharing::Question,
+        caller: Arc<Caller>,
+        permit: Arc<Mutex<desk::chat::Permit>>,
+    ) -> Result<
+        (
+            Arc<desk::chat::sharing::Sender>,
+            Option<vis_contract::space_sharing::SpaceTurn>,
+        ),
+        desk::chat::sharing::SubmitError,
+    > {
+        let desk = self.delivery_desk()?;
+        question
+            .submit(desk, self.projects.gateway.clone(), caller, permit)
+            .await
+    }
+
+    pub(crate) fn history_pin(&self, session: String) -> vis_store::Result<desk::chat::HistoryPin> {
+        let desk = self.desk.lock().clone().ok_or(Error::Closed)?;
+        desk.lock().map_err(|_| Error::Closed)?.history_pin(session)
     }
 
     pub(crate) fn shared_rooms(
         &self,
         authority: &crate::client_proof::authority::Authority<Roster>,
         me: IdentityId,
-    ) -> vis_store::Result<HashMap<String, String>> {
+    ) -> vis_store::Result<desk::chat::ProjectRooms> {
         let desk = self.desk.lock().clone().ok_or(Error::Closed)?;
         let desk = desk.lock().map_err(|_| Error::Closed)?;
         authority

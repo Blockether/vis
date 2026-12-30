@@ -65,6 +65,56 @@ fn queue_replace_keeps_parked_rows_and_does_not_restore_claimed_turn() {
 }
 
 #[test]
+fn removed_shared_receipts_commit_or_roll_back_with_the_queue() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let pending = PendingTurnInput {
+        turn_id: "removed".into(),
+        payload: "true".into(),
+    };
+    db.replace_session_queue(
+        &sid,
+        &QueueUpdate {
+            turns: vec![pending.clone()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let update = QueueUpdate {
+        removed_shared_receipts: vec![NewAggregate {
+            kind: AggregateKind::RemovedSharedTurn,
+            key: AggregateKey::Text(pending.turn_id.clone()),
+            index: None,
+            content: None,
+            session: Some(sid.clone()),
+            turn_state: None,
+        }],
+        ..Default::default()
+    };
+    let filter = AggregateFilter {
+        key: Some(&pending.turn_id),
+        scope: AggregateScope::Session(&sid),
+        ..AggregateFilter::of(AggregateKind::RemovedSharedTurn)
+    };
+    let next = NewTurn {
+        id: Some("next".into()),
+        session_id: sid.clone(),
+        ..Default::default()
+    };
+    // The wrong checkpoint fails after replacing the queue and writing the receipt.
+    assert!(
+        db.claim_recoverable_turn(&next, &update, None, Some(&pending))
+            .is_err()
+    );
+    assert!(db.queued_turn(&sid, &pending.turn_id).unwrap().is_some());
+    assert!(db.extension_aggregate_get(&filter).unwrap().is_none());
+
+    db.replace_session_queue(&sid, &update).unwrap();
+    assert!(db.queued_turn(&sid, &pending.turn_id).unwrap().is_none());
+    assert!(db.extension_aggregate_get(&filter).unwrap().is_some());
+}
+
+#[test]
 fn each_session_counts_its_own_tasks() {
     let db = SqliteStore::memory().unwrap();
     let (sid, other) = (session(&db), session(&db));
@@ -301,6 +351,66 @@ fn interrupting_the_current_run_still_holds_queued_work() {
     let hold = pending.holds[&sid];
     assert_eq!(hold.reason, QueuePauseReason::TurnInterrupted);
     assert_eq!(hold.generation, 1);
+}
+
+#[test]
+fn a_completed_shared_turn_holds_the_queue_until_its_owner_commits() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let turn = NewTurn {
+        id: Some("shared".into()),
+        session_id: sid.clone(),
+        from_space: true,
+        ..Default::default()
+    };
+    let mut queue = QueueUpdate {
+        owner: PendingOwner {
+            owner_pid: Some(1),
+            owner_started_at: Some(2),
+        },
+        ..Default::default()
+    };
+    let checkpoint = PendingTurnInput {
+        turn_id: "shared".into(),
+        payload: "false".into(),
+    };
+    let run = db
+        .claim_recoverable_turn(&turn, &queue, None, Some(&checkpoint))
+        .unwrap();
+    queue.settled_shared = Some("shared".into());
+    assert!(db.replace_session_queue(&sid, &queue).is_err());
+    let end = FinishTurn {
+        status: Some(TurnStatus::Done),
+        ..Default::default()
+    };
+    assert!(
+        db.turn_finish_run_and_forget("shared", &sid, &run.state_id, &end)
+            .unwrap()
+            .0
+    );
+    assert_eq!(db.parked_run("shared").unwrap().unwrap().owner, queue.owner);
+    let mut next = QueueUpdate {
+        owner: PendingOwner {
+            owner_pid: Some(1),
+            owner_started_at: Some(3),
+        },
+        settled_shared: queue.settled_shared.clone(),
+        ..Default::default()
+    };
+    assert!(db.replace_session_queue(&sid, &next).is_err());
+    db.replace_session_queue(&sid, &queue).unwrap();
+    assert!(db.parked_run("shared").unwrap().is_none());
+    next.settled_shared = None;
+    next.turns.push(PendingTurnInput {
+        turn_id: "next".into(),
+        payload: "false".into(),
+    });
+    db.replace_session_queue(&sid, &next).unwrap();
+    assert!(db.replace_session_queue(&sid, &queue).is_err());
+    assert_eq!(
+        db.queued_turn(&sid, "next").unwrap().unwrap().owner,
+        next.owner
+    );
 }
 
 #[test]

@@ -1,157 +1,213 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import type { AgentDirectory, AgentRoster, AgentSession, SendDecision, SendPermission } from '../lib/space-agent-directory';
-import type { ChatParticipant } from '../lib/identity-chat';
+import { useEffect, useRef, useState } from 'react';
+import { changeSessionSharing, permissionRight, type SharedSession, type SessionShareAction, type SpaceAudience } from '../lib/identity-chat';
+import type { SpacePermission, SpaceRight } from '../lib/wire.generated';
 import { DropdownChevronIcon } from './icons';
+import { PrivateSpaceSession } from './PrivateSpaceSession';
 import { Button } from './ui/button';
+import { Select } from './ui/select';
 
-function unconfirmed(): never { throw new Error('Unconfirmed agent change'); }
+const rightLabels: Record<SpaceRight, string> = {
+  send: 'Send', direct: 'Direct', read: 'Read', interrupt: 'Interrupt', approve: 'Approve',
+};
+const rights: readonly SpaceRight[] = ['send', 'direct', 'read', 'interrupt', 'approve'];
+const rightOptions = rights.map(value => ({ value, label: rightLabels[value] }));
+
+function PersonRights({ person, title, pending, permissions, initialRight = 'send', update }: {
+  person: string;
+  initialRight?: SpaceRight;
+  title: string;
+  pending: boolean;
+  permissions: SpacePermission[];
+  update: (action: 'invite' | 'cancel' | 'revoke', right: SpaceRight) => void;
+}) {
+  const [right, setRight] = useState(initialRight);
+  const permission = permissions.find(entry => permissionRight(entry) === right);
+  const label = rightLabels[right];
+  const summary = permissions.map(entry => `${rightLabels[permissionRight(entry)]} ${entry.state}`).join(' · ');
+  const verb = permission?.state === 'granted' ? `Revoke ${label}` : permission?.state === 'invited' ? `Cancel ${label} invite` : `Invite ${label}`;
+  return <div className="flex flex-wrap items-center gap-(--layout-sm) pt-(--layout-sm)">
+    <div className="min-w-0 grow basis-36">
+      <bdi className="block truncate" title={person}>{person}</bdi>
+      <p className="type-label-compact text-dialog-hint">{summary || 'No rights granted or invited'}</p>
+    </div>
+    <Select aria-label={`Right for ${person} to ${title}`} value={right} options={rightOptions} disabled={pending}
+      onValueChange={value => { const selected = rights.find(choice => choice === value); if (selected) setRight(selected); }} />
+    <Button variant={permission ? 'ghost' : 'outline'} disabled={pending} aria-label={`${verb} for ${person} to ${title}`}
+      onClick={() => update(permission?.state === 'granted' ? 'revoke' : permission?.state === 'invited' ? 'cancel' : 'invite', right)}>{verb}</Button>
+  </div>;
+}
 
 type Row = { id: string; title?: string | null };
 export type Shortcuts = { load: (signal: AbortSignal) => Promise<Row[]>; open: (id: string) => void };
 
-type Panel = { rows: Row[]; roster?: AgentRoster; permissions: readonly SendPermission[]; listings: readonly AgentSession[] };
-
-export function SpaceShortcuts({ source, directory, roster, name, people, reviewing, onAccessChange }: {
-  source: Shortcuts;
-  directory?: AgentDirectory;
-  roster?: AgentRoster;
-  name?: string;
-  people?: ChatParticipant[];
-  reviewing: boolean;
-  onAccessChange?: () => void;
+export function SpaceShortcuts({ source, space, members, paused, sessions, failed, catalogEpoch, onOpen, onChange, onRefusal }: {
+  source?: Shortcuts;
+  space: string;
+  members?: SpaceAudience;
+  paused: boolean;
+  sessions?: SharedSession[];
+  failed: boolean;
+  catalogEpoch: number;
+  onOpen: () => void;
+  onChange: (signal: AbortSignal) => () => void;
+  onRefusal: () => void;
 }) {
-  const review = useRef<((value: AgentRoster | undefined) => void) | null>(null);
-  useEffect(() => {
-    if (!reviewing) {
-      review.current?.(roster);
-      review.current = null;
-    }
-  }, [reviewing, roster]);
-  const [panel, setPanel] = useState<Panel>();
-  const [failed, setFailed] = useState(false);
-  const [pending, setPending] = useState(false);
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => {
-    request.current?.abort();
-    review.current?.(undefined);
-    review.current = null;
-  }, []);
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button variant="outline" aria-expanded={open && Boolean(members) && !paused} disabled={!members || paused} onClick={() => {
+      if (!open) onOpen();
+      setOpen(!open);
+    }}>
+      <span className="flex items-center gap-(--layout-xs)">Sessions<DropdownChevronIcon className={open ? 'size-(--vis-icon-mark)! rotate-180' : 'size-(--vis-icon-mark)!'} /></span>
+    </Button>
+    {open && members && <SessionSharing key={JSON.stringify([space, members.audience, catalogEpoch])} {...{ source, space, members, paused, sessions, failed, onChange, onRefusal }} />}
+  </>;
+}
 
-  async function refresh(change?: AgentSession, decision?: { row: SendPermission; action: SendDecision }) {
-    if (request.current) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    request.current = controller;
+type PrivateAccess = { session: string; revision: string; owner: string; viewer: string; direct: boolean; read: boolean; interrupt: boolean };
+
+function privateAccess(item: SharedSession, members: SpaceAudience): PrivateAccess | undefined {
+  const owner = members.people.find(person => person.id === item.owner);
+  if (!owner || owner.mine || item.mine || !item.attached) return;
+  const me = members.people.find(person => person.mine)?.id;
+  if (!me || !item.permissions.every(permission => permission.human === me)) return;
+  const granted = (right: SpaceRight) => item.permissions.some(entry => permissionRight(entry) === right && entry.state === 'granted');
+  const direct = granted('direct');
+  const read = granted('read');
+  if (direct || read) return { session: item.session, revision: item.revision, owner: owner.id, viewer: me, direct, read, interrupt: granted('interrupt') };
+}
+
+function sameAccess(a?: PrivateAccess, b?: PrivateAccess) {
+  return a && b && a.session === b.session && a.revision === b.revision && a.owner === b.owner && a.viewer === b.viewer &&
+    a.direct === b.direct && a.read === b.read && a.interrupt === b.interrupt;
+}
+
+function SessionSharing({ source, space, members, paused, sessions, failed, onChange, onRefusal }: {
+  source?: Shortcuts;
+  space: string;
+  members: SpaceAudience;
+  paused: boolean;
+  sessions?: SharedSession[];
+  failed: boolean;
+  onChange: (signal: AbortSignal) => () => void;
+  onRefusal: () => void;
+}) {
+  const [selection, select] = useState<PrivateAccess>();
+  if (selection && sessions && !sessions.some(item => sameAccess(selection, privateAccess(item, members)))) select(undefined);
+  const [pending, setPending] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState<{ retry?: { session: string; owner: string; human: string; right: SpaceRight } }>();
+  const [rows, setRows] = useState<Row[]>();
+  const [shortcutsFailed, setShortcutsFailed] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (!source) return;
+    const abort = new AbortController();
+    void source.load(abort.signal).then(result => {
+      if (!abort.signal.aborted) setRows(result);
+    }, () => { if (!abort.signal.aborted) setShortcutsFailed(true); });
+    return () => abort.abort();
+  }, [source]);
+
+  async function change(item: SharedSession, action: SessionShareAction, right?: SpaceRight, human?: string) {
+    if (request.current || !sessions?.includes(item)) return;
+    const abort = new AbortController();
+    request.current = abort;
     setPending(true);
-    setFailed(false);
+    setUnconfirmed(undefined);
+    const finish = onChange(abort.signal);
     try {
-      let confirmed = reviewing ? await new Promise<AgentRoster | undefined>(resolve => { review.current = resolve; }) : roster;
-      signal.throwIfAborted();
-      if (decision) {
-        if (!roster || roster !== panel?.roster || directory?.current() !== roster) unconfirmed();
-        await decision.row.decide(decision.action, signal);
-        signal.throwIfAborted();
-      }
-      if (change) {
-        if (!roster || roster !== panel?.roster || directory?.current() !== roster) unconfirmed();
-        try {
-          await change.change(signal);
-        } catch {
-          // A successful change can itself retire the one-use exchange.
-          if (directory?.current() === roster) unconfirmed();
-        }
-        signal.throwIfAborted();
-        const latest = directory?.current();
-        if (!latest || latest.space !== roster.space || latest.audience !== roster.audience) unconfirmed();
-        confirmed = latest;
-      }
-      const rows = change && panel && confirmed === panel.roster ? panel.rows : await source.load(signal);
-      signal.throwIfAborted();
-      const listings = await confirmed?.list(signal) ?? [];
-      signal.throwIfAborted();
-      if (confirmed && directory?.current() !== confirmed) unconfirmed();
-      if (change && !listings.some(item => item.session === change.session && item.alias === change.alias && item.attached !== change.attached)) {
-        unconfirmed();
-      }
-      const permissions = await confirmed?.access?.(signal) ?? [];
-      signal.throwIfAborted();
-      if (confirmed && directory?.current() !== confirmed) unconfirmed();
-      setPanel({ rows, listings, permissions, roster: confirmed });
-      if (decision && onAccessChange) {
-        setPanel(undefined);
-        onAccessChange();
-      }
+      await changeSessionSharing({ space, audience: members.audience, session: item.session,
+        revision: item.revision, action, ...(right && right !== 'send' ? { right } : {}),
+        ...(human ? { human } : {}) }, abort.signal);
     } catch {
-      if (!signal.aborted) {
-        setPanel(undefined);
-        setFailed(true);
+      if (!abort.signal.aborted) {
+        const retry = right && human ? { session: item.session, owner: item.owner, human, right } : undefined;
+        setUnconfirmed({ retry });
       }
     }
     request.current = null;
-    if (!signal.aborted) setPending(false);
+    finish();
+    if (!abort.signal.aborted) setPending(false);
   }
 
-  const reread = useEffectEvent(() => {
-    if (panel && roster && panel.roster !== roster && !pending) void refresh();
-  });
-  useEffect(() => {
-    // A login renewal or a slow catalog can finish after the panel opens.
-    if (panel && roster && panel.roster !== roster && !pending) queueMicrotask(() => reread());
-  }, [panel, roster, pending]);
+  const me = members.people.find(person => person.mine)?.id;
+  const others = members.people.filter(person => !person.mine);
+  function action(item: SharedSession, name: SessionShareAction, label: string, text: string, right?: SpaceRight) {
+    return <Button variant={name === 'attach' || name === 'invite' || name === 'accept' ? 'outline' : 'ghost'}
+      disabled={pending} aria-label={label} onClick={() => void change(item, name, right)}>{text}</Button>;
+  }
 
-  const available = roster && panel?.roster === roster && name;
-  const listings = new Map(available ? panel?.listings.map(item => [item.session, item]) : []);
-  return <>
-    <Button variant="outline" aria-expanded={!!panel} disabled={pending}
-      onClick={() => panel ? setPanel(undefined) : void refresh()}>
-      <span className="flex items-center gap-(--layout-xs)">My sessions<DropdownChevronIcon className={panel ? 'size-(--vis-icon-mark)! rotate-180' : 'size-(--vis-icon-mark)!'} /></span>
-    </Button>
-    {failed && <p className="order-last w-full" role="alert">Could not confirm agent access. Reopen My sessions to check.</p>}
-    {panel && <section aria-label="Session agents" className="order-last max-h-[35dvh] w-full overflow-y-auto border-t border-edge pt-(--layout-sm)">
-      <p className="type-label-compact text-dialog-hint pb-(--layout-xs)">{listings.size
-        ? 'Invite someone first. Once they accept Send, attach your agent. Session history stays private.'
-        : 'Only you can open your sessions.'}</p>
-      {available && panel.permissions.length > 0 && <div className="border-b border-edge py-(--layout-sm)">
-        <p className="type-navigation-section">Send access</p>
-        <p className="type-label-compact text-dialog-hint">Send lets a person ask an attached agent questions. It does not share session history.</p>
-        {panel.permissions.map(row => {
-          const person = people?.find(p => !p.mine && p.id === row.human);
-          if (!person || people?.some(p => p.id !== person.id && p.name === person.name)) return null;
-          const invited = row.kind === 'invited';
-          const label = invited ? `@${person.name}/${row.alias}` : `@${name}/${row.alias} · ${person.name}`;
-          const button = (action: SendDecision, text: string) => <Button variant={action === 'invite' || action === 'accept' ? 'outline' : 'ghost'}
-            disabled={pending} aria-label={`${text} Send for ${label}`} onClick={() => void refresh(undefined, { row, action })}>{text}</Button>;
-          return <div key={`${row.human}/${row.alias}/${row.kind}`} className="flex flex-wrap items-center gap-(--layout-sm) pt-(--layout-sm)">
-            <bdi className="min-w-0">{label}</bdi>
-            <div className="ml-auto flex items-center gap-(--layout-sm)">
-              {invited ? <>{button('accept', 'Accept')}{button('decline', 'Decline')}</> : row.kind === 'pending'
-                ? button('cancel', 'Cancel invite') : row.kind === 'granted' ? button('revoke', 'Revoke') : button('invite', 'Invite')}
-            </div>
-          </div>;
+  function panel(access: PrivateAccess, title: string, paused = false) {
+    return <PrivateSpaceSession {...access} {...{ space, title, paused, onRefusal }} audience={members.audience} />;
+  }
+
+  // Keep the selected panel's state during a failed check, but no catalog row or
+  // private content. An authoritative roster or a refusal still drops access.
+  const listed = sessions ?? (selection ? [selection] : []);
+  return <section hidden={paused} aria-label="Session sharing" className="order-last max-h-[45dvh] w-full overflow-y-auto overscroll-contain border-t border-edge pt-(--layout-sm) [&_button[data-shaped]:focus-visible]:ring-inset">
+    <h4 className="type-navigation-section">Share in this Space</h4>
+    <p className="type-label-compact text-dialog-hint">Attach an existing session, then invite people to each right separately. Send allows room mentions. Direct allows private messages. Read shows session questions, final answers, and turn status, without tools or files. Interrupt can stop a running turn you can see. Approve actions are not available here yet.</p>
+    {unconfirmed && <p role="alert">Could not confirm the change. Check the current access before trying again.</p>}
+    {failed ? <p role="alert">Could not load session access. Refresh chat to try again.</p> : !sessions
+      ? <p role="status">Checking session access…</p> : !sessions.length && <p>No sessions available to share here.</p>}
+    {listed.map(item => {
+      if (!('permissions' in item)) {
+        return <div key={item.session} hidden>{null}{panel(item, '', true)}</div>;
+      }
+      const title = item.title || 'Untitled session';
+      const owner = members.people.find(person => person.id === item.owner);
+      if (!owner || item.mine !== owner.mine) return null;
+      const own = item.permissions.filter(permission => permission.human === me);
+      if (!item.mine && (!item.attached || !own.length || own.length !== item.permissions.length)) return null;
+      const access = privateAccess(item, members);
+      const privateOpen = Boolean(sameAccess(selection, access));
+      return <div key={item.session} className="border-b border-edge py-(--layout-sm) last:border-0">
+        <div className="flex flex-wrap items-center gap-(--layout-sm)">
+          <div className="min-w-0 grow basis-1/2">
+            <bdi className="block truncate" title={title}>{title}</bdi>
+            <p className="type-label-compact text-dialog-hint"><bdi>{owner.mine ? 'You' : owner.name}</bdi> · {item.attached ? 'Attached' : 'Not attached'}</p>
+          </div>
+          {item.mine && (item.attached ? action(item, 'detach', `Detach ${title}`, 'Detach') : action(item, 'attach', `Attach ${title}`, 'Attach'))}
+          {access && <Button variant="outline" aria-expanded={privateOpen} disabled={pending}
+            aria-label={`${privateOpen ? 'Close' : 'Open'} private session ${title}`} onClick={() => {
+              select(privateOpen ? undefined : access);
+            }}>{privateOpen ? 'Close private session' : 'Open private session'}</Button>}
+        </div>
+        {access && privateOpen && panel(access, title, pending)}
+        {!item.mine && <ul aria-label={`Rights for ${title}`} className="pb-(--layout-sm)">
+          {own.map(entry => {
+            const right = permissionRight(entry);
+            const label = rightLabels[right];
+            return <li key={right} className="flex flex-wrap items-center gap-(--layout-sm) pt-(--layout-sm)">
+              <p className="type-label-compact min-w-0 grow">{label} {entry.state}</p>
+              {entry.state === 'invited' ? <>
+                {action(item, 'accept', `Accept ${label} for ${title}`, `Accept ${label}`, right)}
+                {action(item, 'decline', `Decline ${label} for ${title}`, 'Decline', right)}
+              </> : action(item, 'leave', `Leave ${label} for ${title}`, 'Leave', right)}
+            </li>;
+          })}
+        </ul>}
+        {item.mine && item.attached && others.map(person => {
+          const label = others.some(other => other.id !== person.id && other.name === person.name) ? `${person.name} · ${person.id}` : person.name;
+          const retry = unconfirmed?.retry;
+          const initialRight = retry && retry.session === item.session && retry.owner === item.owner && retry.human === person.id ? retry.right : undefined;
+          return <PersonRights key={person.id} person={label} title={title} pending={pending} initialRight={initialRight}
+            permissions={item.permissions.filter(entry => entry.human === person.id)}
+            update={(name, right) => void change(item, name, right, person.id)} />;
         })}
-      </div>}
-      {!panel.rows.length && <p>No sessions yet.</p>}
-      {panel.rows.map(({ id, title }) => {
+      </div>;
+    })}
+    {!paused && source && <div className="border-t border-edge py-(--layout-sm)">
+      <h4 className="type-navigation-section">Private shortcuts</h4>
+      {shortcutsFailed ? <p role="alert">Could not load private shortcuts.</p> : !rows ? <p role="status">Loading shortcuts…</p> : !rows.length && <p>No shortcuts yet.</p>}
+      {rows?.map(({ id, title }) => {
         const label = title || `Untitled · ${id.slice(0, 8)}`;
-        const item = listings.get(id);
-        const action = item?.attached ? 'Detach' : 'Attach';
-        const needsSend = roster?.access && !item?.attached && !panel.permissions.some(row =>
-          row.kind === 'granted' && row.alias === item?.alias);
-        return <div key={id} className="flex flex-wrap items-center gap-(--layout-sm) border-b border-edge py-(--layout-sm) last:border-0">
-          <div className="min-w-0 grow basis-1/2 max-sm:basis-full narrow-pane:basis-full">
-            <bdi className="block truncate" title={label}>{label}</bdi>
-            {item && <div className="type-label-compact flex flex-wrap items-baseline gap-x-(--layout-sm)">
-              <bdi className={item.attached ? 'text-accent-ink' : 'text-dialog-hint'}>@{name}/{item.alias}</bdi>
-              {item.attached && <span className="type-navigation-section text-dialog-hint">Attached</span>}
-            </div>}
-          </div>
-          <div className="ml-auto flex items-center gap-(--layout-sm)">
-            <Button variant="ghost" aria-label={`Open ${label}`} onClick={() => source.open(id)}>Open</Button>
-            {item && <Button variant={item.attached ? 'ghost' : 'outline'} aria-label={`${action} ${label}`} disabled={pending || needsSend}
-              onClick={() => void refresh(item)}>{action}</Button>}
-          </div>
+        return <div key={id} className="flex flex-wrap items-center gap-(--layout-sm)">
+          <bdi className="min-w-0 grow truncate" title={label}>{label}</bdi>
+          <Button variant="ghost" aria-label={`Open ${label}`} onClick={() => source.open(id)}>Open</Button>
         </div>;
       })}
-    </section>}
-  </>;
+    </div>}
+  </section>;
 }

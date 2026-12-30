@@ -161,18 +161,18 @@ fn setting(key: &str, raw: &Value) -> io::Result<Option<PathBuf>> {
 
 /// A shared executable may back several environments or change version in place.
 #[derive(Debug, Eq, PartialEq)]
-pub(super) struct WorkerIdentity {
+pub(in crate::host) struct WorkerIdentity {
     interpreter: Arc<SystemInterpreter>,
     stamp: Option<ProbeStamp>,
 }
 
 impl WorkerIdentity {
-    pub(super) fn reusable(&self) -> bool {
+    pub(in crate::host) fn reusable(&self) -> bool {
         self.stamp.is_some()
     }
 }
 
-pub(super) fn worker_identity(package: &Package) -> Option<WorkerIdentity> {
+pub(in crate::host) fn worker_identity(package: &Package) -> Option<WorkerIdentity> {
     let interpreter = package.interpreter()?.clone();
     let stamp = match package.python() {
         Some(info) => decode(&info.probe_json, IMPLEMENTATION)
@@ -330,6 +330,43 @@ pub(in crate::host) async fn bind_scope(
     bind_session(package, home, None).await
 }
 
+/// Recover an existing host Python binding without waiting for PATH or running a probe.
+/// Other unbound runtimes have no selection that can be proven here.
+pub(in crate::host) async fn cached_scope(package: Arc<Package>, home: &Path) -> Arc<Package> {
+    let Some(spec) = package.descriptor().interpreter.as_ref().filter(|spec| {
+        package.interpreter().is_none() && package.descriptor().id == SYSTEM && spec.token == SYSTEM
+    }) else {
+        return package;
+    };
+    let Some(minimum) = spec.minimum() else {
+        return package;
+    };
+    let Ok(raw) = machine_config(home).await else {
+        return package;
+    };
+    let Ok(configured) = setting(SYSTEM, &raw) else {
+        return package;
+    };
+    let cached = crate::host::spawn_blocking(move || {
+        let cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+        cached_python(
+            &cache,
+            &Key {
+                minimum,
+                configured,
+            },
+        )
+        .cloned()
+    })
+    .await;
+    match cached {
+        Ok(Some(interpreter)) => {
+            Arc::new(Arc::unwrap_or_clone(package).with_interpreter(interpreter))
+        }
+        _ => package,
+    }
+}
+
 pub(super) async fn bind_session(
     package: Arc<Package>,
     home: &Path,
@@ -421,9 +458,7 @@ fn resolve(
         .map_err(unavailable);
     }
     let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((stamp, interpreter)) = cache.get(&key)
-        && ProbeStamp::read(&stamp.binary.path, true).as_ref() == Some(stamp)
-    {
+    if let Some(interpreter) = cached_python(&cache, &key) {
         return Ok(Arc::clone(interpreter));
     }
     cache.remove(&key);
@@ -446,6 +481,11 @@ fn resolve(
         cache.insert(key, (stamp, Arc::clone(&interpreter)));
     }
     Ok(interpreter)
+}
+
+fn cached_python<'a>(cache: &'a InterpreterCache, key: &Key) -> Option<&'a Arc<SystemInterpreter>> {
+    let (stamp, interpreter) = cache.get(key)?;
+    (ProbeStamp::read(&stamp.binary.path, true).as_ref() == Some(stamp)).then_some(interpreter)
 }
 
 fn candidates(

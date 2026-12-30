@@ -36,7 +36,7 @@ impl SqliteStore {
         #[cfg(feature = "authority")]
         let gate = self.session_gate(session)?;
         #[cfg(feature = "authority")]
-        let _change = crate::steering::changing(&gate)?;
+        let _change = crate::handoff::changing(&gate)?;
         self.write_session_metadata(session, |db| {
             let Some(state) = one(db, crate::sql::LATEST_STATE, [session], |r| r.get::<_, String>(0))? else {
                 return Ok(());

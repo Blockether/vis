@@ -467,6 +467,7 @@ impl Drop for Home {
 /// Keeps the sessions whose host resources were released, and can hold the end of a child.
 #[derive(Default)]
 pub(super) struct Host {
+    pub(super) sampled: AtomicBool,
     pub(super) released: Lock<Vec<String>>,
     /// The next `OwnerEnded` waits for `end`.
     pub(super) hold_end: AtomicBool,
@@ -479,6 +480,11 @@ impl vis_gateway_core::services::SessionHost for Host {
     }
 }
 impl vis_gateway_core::services::ShellHost for Host {
+    fn sample_shells<'a>(&'a self, _: &'a str) -> vis_gateway_core::ports::BoxFuture<'a, ()> {
+        self.sampled.store(true, Ordering::SeqCst);
+        Box::pin(async {})
+    }
+
     fn work<'a>(
         &'a self,
         _: String,
@@ -1239,6 +1245,7 @@ fn check_tool_fields(automation: bool) {
                         project_epoch: 0,
                         owner: None,
                         automation: true,
+                        shutdown: Shutdown::Park,
                         turn_id: "team".into(),
                         run_id: "run".into(),
                         cancel: Arc::new(Cancel::default()),
@@ -3733,9 +3740,11 @@ fn a_message_waits_until_the_old_gateway_gives_up_the_session() {
             at: 1,
             ..Default::default()
         };
+        let mut previous = SessionQueue::new(sid.clone());
+        previous.restore(turns, Some(hold));
         let saved = h
             .store
-            .save_queue(sid.clone(), turns, Some(hold), None, vec![], owner_of(&old))
+            .save_queue(sid.clone(), &previous, None, vec![], owner_of(&old), None)
             .await;
         old.kill().unwrap();
         old.wait().unwrap();

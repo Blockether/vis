@@ -79,8 +79,11 @@ struct Replay {
 impl ModelDriver {
     /// Keep a refreshable cache alive for this session. The host runs the local timer task.
     pub fn warming(&self, warmer: CacheWarmer, spawn: fn(BoxFuture<'static, ()>)) -> Self {
+        if self.2 == CredentialMode::ModelOnly {
+            return self.clone();
+        }
         let binding = Binding { warmer, spawn };
-        Self(self.0.clone(), Some(Arc::new(binding)))
+        Self(self.0.clone(), Some(Arc::new(binding)), self.2)
     }
 
     pub(super) fn warm_generation(&self) -> Option<u64> {
@@ -103,7 +106,7 @@ impl ModelDriver {
         };
         let plan = Plan { ttl, savings, from };
         // The task must not keep the session warmer alive.
-        let driver = Self(self.0.clone(), None);
+        let driver = Self(self.0.clone(), None, self.2);
         let replay = Arc::new(replay);
         if let Some(task) = binding.warmer.schedule(
             generation,

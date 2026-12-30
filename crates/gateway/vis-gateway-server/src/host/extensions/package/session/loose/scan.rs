@@ -13,6 +13,8 @@ use vis_contract::{
 };
 
 const MAX_SOURCES: usize = 256;
+// Keep one extra path to report overflow and preserve the ordinary glob width.
+const MAX_PATHS: usize = MAX_SOURCES + 1;
 const MAX_BYTES: usize = 32 * DISCOVER_BYTES;
 
 pub(super) struct Source {
@@ -23,36 +25,34 @@ pub(super) struct Source {
     pub project: bool,
 }
 
-fn children(path: &Path, keep: impl Fn(&Path) -> bool) -> BTreeSet<PathBuf> {
+fn source_limit() -> io::Error {
+    bad("The loose extension sources exceed their limit.")
+}
+
+fn children(
+    path: &Path,
+    keep: impl Fn(&Path) -> io::Result<bool>,
+) -> io::Result<(BTreeSet<PathBuf>, bool)> {
+    let rows = match fs::read_dir(path) {
+        Ok(rows) => rows,
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok((BTreeSet::new(), false));
+        }
+        Err(error) => return Err(error),
+    };
     let mut files = BTreeSet::new();
-    for child in fs::read_dir(path)
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-    {
-        let file = child.path();
-        if keep(&file) {
+    let mut truncated = false;
+    for child in rows {
+        let file = child?.path();
+        if keep(&file)? {
             files.insert(file);
-            if files.len() > MAX_SOURCES + 1 {
+            if files.len() > MAX_PATHS {
                 files.pop_last();
+                truncated = true;
             }
         }
     }
-    files
-}
-
-/// A missing directory has no extensions. One that Vis cannot read fails the load:
-/// its hooks must not disappear in silence.
-fn readable(path: &Path) -> io::Result<()> {
-    match fs::read_dir(path) {
-        Err(error) if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            Err(io::Error::other(format!(
-                "Cannot read the extension directory {}: {error}",
-                path.display()
-            )))
-        }
-        _ => Ok(()),
-    }
+    Ok((files, truncated))
 }
 
 fn matches(discovery: &Discovery, path: &Path, implicit: bool) -> bool {
@@ -61,13 +61,14 @@ fn matches(discovery: &Discovery, path: &Path, implicit: bool) -> bool {
         .is_some_and(|name| (!implicit || !name.starts_with('.')) && discovery.matches_name(name))
 }
 
-fn expand_glob(path: &Path) -> io::Result<Vec<PathBuf>> {
+fn expand_glob(path: &Path) -> io::Result<(Vec<PathBuf>, bool)> {
     if !path.is_absolute() || text(path)?.chars().count() > 4096 {
         return Err(bad(
             "Use an absolute extension glob of at most 4096 characters.",
         ));
     }
     let mut paths = vec![PathBuf::from("/")];
+    let mut truncated = false;
     for component in path.components() {
         let Component::Normal(segment) = component else {
             match component {
@@ -85,46 +86,76 @@ fn expand_glob(path: &Path) -> io::Result<Vec<PathBuf>> {
             .to_str()
             .ok_or_else(|| bad("Use UTF-8 extension paths."))?;
         if !segment.contains(['*', '?', '[']) {
-            paths.iter_mut().for_each(|path| path.push(segment));
-            paths.retain(|path| path.exists());
+            let mut existing = Vec::new();
+            for mut path in paths {
+                path.push(segment);
+                if metadata(&path)?.is_some() {
+                    existing.push(path);
+                }
+            }
+            paths = existing;
             continue;
         }
         if segment.contains("**") {
             return Err(bad("Name each directory level in an extension glob."));
         }
         let glob = vis_tools::PathGlob::new(segment).map_err(|_| bad("Invalid extension glob."))?;
-        paths = paths
-            .iter()
-            .flat_map(|path| {
-                children(path, |candidate| {
-                    candidate
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| {
-                            (segment.starts_with('.') || !name.starts_with('.'))
-                                && glob.matches(name)
-                        })
-                })
-            })
-            .take(MAX_SOURCES + 1)
-            .collect();
+        let mut expanded = Vec::new();
+        for path in paths {
+            let (matches, overflow) = children(&path, |candidate| {
+                Ok(candidate
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| {
+                        (segment.starts_with('.') || !name.starts_with('.')) && glob.matches(name)
+                    }))
+            })?;
+            truncated |= overflow;
+            expanded.extend(matches);
+            if expanded.len() > MAX_PATHS {
+                expanded.sort_unstable();
+                expanded.truncate(MAX_PATHS);
+                truncated = true;
+            }
+        }
+        paths = expanded;
     }
-    Ok(paths)
+    Ok((paths, truncated))
 }
 
-fn directory_entry(discovery: &Discovery, root: &Path) -> Option<PathBuf> {
-    let root = root.canonical().ok()?;
-    discovery
-        .directory_entries
-        .iter()
-        .flatten()
-        .find_map(|path| {
-            let file = root.join(path);
-            (matches(discovery, &file, false)
-                && file.is_file()
-                && file.canonical().is_ok_and(|resolved| resolved == file))
-            .then_some(file)
-        })
+fn metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
+    match fs::metadata(path) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn directory_entry(discovery: &Discovery, root: &Path) -> io::Result<Option<PathBuf>> {
+    let root = root.canonical()?;
+    for path in discovery.directory_entries.iter().flatten() {
+        let file = root.join(path);
+        if matches(discovery, &file, false)
+            && metadata(&file)?.is_some_and(|meta| meta.is_file())
+            && file.canonical()? == file
+        {
+            return Ok(Some(file));
+        }
+    }
+    Ok(None)
+}
+
+fn glob_source(discovery: &Discovery, path: PathBuf) -> io::Result<Option<PathBuf>> {
+    let Some(meta) = metadata(&path)? else {
+        return Ok(None);
+    };
+    if meta.is_dir() {
+        directory_entry(discovery, &path)
+    } else {
+        Ok(matches(discovery, &path, false).then_some(path))
+    }
 }
 
 /// A declaration whose source can name many files.
@@ -207,14 +238,13 @@ pub(super) fn scan(
         if !reads(realm, layer) {
             continue;
         }
-        readable(&directory)?;
-        candidates.extend(
+        // The extra implicit path reports overflow at the source limit below.
+        let (paths, _) =
             children(&directory, |path| {
-                !path.is_dir() && matches(discovery, path, true)
-            })
-            .into_iter()
-            .map(|path| (project, path)),
-        );
+                Ok(matches(discovery, path, true)
+                    && !metadata(path)?.is_some_and(|meta| meta.is_dir()))
+            })?;
+        candidates.extend(paths.into_iter().map(|path| (project, path)));
         let globs = match (project, root_dir) {
             (true, Some(root)) => globs(
                 config,
@@ -232,19 +262,20 @@ pub(super) fn scan(
         };
         for pattern in globs {
             match pattern.and_then(|path| expand_glob(&path)) {
-                Ok(paths) => expanded.extend(
-                    paths
-                        .into_iter()
-                        .filter_map(|path| {
-                            if path.is_dir() {
-                                directory_entry(discovery, &path)
-                            } else {
-                                matches(discovery, &path, false).then_some(path)
+                Ok((paths, truncated)) => {
+                    if truncated {
+                        failed.push(LoadFailure::new(None, None, &source_limit()));
+                    }
+                    for path in paths {
+                        if let Some(path) = glob_source(discovery, path)? {
+                            if expanded.len() == MAX_PATHS {
+                                failed.push(LoadFailure::new(None, Some(path), &source_limit()));
+                                break;
                             }
-                        })
-                        .take((MAX_SOURCES + 1usize).saturating_sub(expanded.len()))
-                        .map(|path| (project, path)),
-                ),
+                            expanded.push((project, path));
+                        }
+                    }
+                }
                 Err(error) => failed.push(LoadFailure::new(None, None, &error)),
             }
         }
@@ -254,11 +285,7 @@ pub(super) fn scan(
     let mut total = 0;
     for (project, path) in candidates.into_iter().chain(expanded) {
         if seen.len() == MAX_SOURCES || total >= MAX_BYTES {
-            failed.push(LoadFailure::new(
-                None,
-                Some(path),
-                &bad("The loose extension sources exceed their limit."),
-            ));
+            failed.push(LoadFailure::new(None, Some(path), &source_limit()));
             break;
         }
         if !seen.insert((project, path.clone())) {
@@ -269,11 +296,7 @@ pub(super) fn scan(
                 total += source.bytes.len();
                 inputs.push(source);
             }
-            Ok(_) => failed.push(LoadFailure::new(
-                None,
-                Some(path),
-                &bad("The loose extension sources exceed their limit."),
-            )),
+            Ok(_) => failed.push(LoadFailure::new(None, Some(path), &source_limit())),
             Err(error) => failed.push(LoadFailure::new(None, Some(path), &error)),
         }
     }
@@ -283,6 +306,140 @@ pub(super) fn scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_glob_is_scanned_even_without_an_extension_directory() {
+        let base = env::temp_dir()
+            .canonical()
+            .unwrap()
+            .join(crate::server::NativeRandom.uuid().unwrap());
+        fs::create_dir(&base).unwrap();
+        let scratch = Scratch(base);
+        let (home, user, root) = (
+            scratch.0.join("home"),
+            scratch.0.join("user"),
+            scratch.0.join("project"),
+        );
+        for dir in [&home, &user, &root.join("code")] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(root.join("code/fixture.py"), "raise AssertionError()\n").unwrap();
+        let discovery: Discovery = serde_json::from_value(json!({"include": ["*.py"]})).unwrap();
+        let config = [
+            Value::Null,
+            Value::Null,
+            json!({"extensions": {"fixture": {"source": "code/*.py"}}}),
+            Value::Null,
+        ];
+        let realm = ConfigSources {
+            global: false,
+            project: true,
+        };
+        let (sources, failed) =
+            scan(&home, &user, Some(&root), realm, &config, &discovery).unwrap();
+        assert!(failed.is_empty());
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].path, root.join("code/fixture.py"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_glob_keeps_the_first_257_branches_and_reports_truncation() {
+        let base = env::temp_dir()
+            .canonical()
+            .unwrap()
+            .join(crate::server::NativeRandom.uuid().unwrap());
+        let scratch = Scratch(base);
+        let (home, user, root) = (
+            scratch.0.join("home"),
+            scratch.0.join("user"),
+            scratch.0.join("project"),
+        );
+        for dir in [&home, &user] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        for i in (0..257).rev() {
+            fs::create_dir_all(root.join(format!("code/branch-{i:03}"))).unwrap();
+        }
+        let fixture = root.join("code/branch-256/fixture.py");
+        fs::write(&fixture, "pass\n").unwrap();
+        let discovery: Discovery = serde_json::from_value(json!({"include": ["*.py"]})).unwrap();
+        let config = [
+            Value::Null,
+            Value::Null,
+            json!({"extensions": {"fixture": {"source": "code/branch-*/fixture.py"}}}),
+            Value::Null,
+        ];
+        let run = || {
+            let realm = ConfigSources {
+                global: false,
+                project: true,
+            };
+            scan(&home, &user, Some(&root), realm, &config, &discovery).unwrap()
+        };
+        let (sources, failed) = run();
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].path, fixture);
+
+        fs::create_dir(root.join("code/branch-257")).unwrap();
+        fs::write(root.join("code/branch-257/fixture.py"), "pass\n").unwrap();
+        let (sources, failed) = run();
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].path, fixture);
+        assert_eq!(failed.len(), 1);
+        assert_eq!(
+            failed[0].error,
+            "The loose extension sources exceed their limit."
+        );
+    }
+
+    #[test]
+    fn implicit_scan_keeps_the_first_256_sources_and_reports_the_257th() {
+        let scratch = Scratch(env::temp_dir().canonical().unwrap().join(format!(
+            "vis-scan-{}",
+            crate::server::NativeRandom.uuid().unwrap()
+        )));
+        let (home, user, root) = (
+            scratch.0.join("home"),
+            scratch.0.join("user"),
+            scratch.0.join("project"),
+        );
+        let local = root.join(".vis/extensions");
+        for dir in [&home, &user, &local] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let expected: Vec<_> = (0..257)
+            .map(|i| local.join(format!("fixture-{i:03}.py")))
+            .collect();
+        for path in expected.iter().rev() {
+            fs::write(path, "pass\n").unwrap();
+        }
+        let discovery: Discovery = serde_json::from_value(json!({"include": ["*.py"]})).unwrap();
+        let config = [Value::Null, Value::Null, Value::Null, Value::Null];
+        let realm = ConfigSources {
+            global: false,
+            project: true,
+        };
+        let (sources, failed) =
+            scan(&home, &user, Some(&root), realm, &config, &discovery).unwrap();
+        assert_eq!(
+            sources
+                .into_iter()
+                .map(|source| source.path)
+                .collect::<Vec<_>>(),
+            expected[..256]
+        );
+        assert_eq!(
+            failed,
+            [LoadFailure {
+                extension: None,
+                file: Some(expected[256].clone()),
+                error: "The loose extension sources exceed their limit.".into(),
+            }]
+        );
+    }
 
     #[test]
     fn a_source_that_does_not_load_keeps_its_file_and_reason() {

@@ -70,7 +70,7 @@ pub mod sessions;
 pub mod settings;
 pub mod shell;
 pub mod snapshot;
-pub mod space_agent;
+pub mod space_sharing;
 pub mod steps;
 pub mod strict;
 pub mod task;

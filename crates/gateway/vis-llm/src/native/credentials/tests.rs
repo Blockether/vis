@@ -149,6 +149,67 @@ async fn copilot_caches_a_fake_keychain_hit_or_miss_without_saving_it() {
     }
 }
 
+#[tokio::test]
+async fn model_only_credentials_use_the_saved_key_but_never_run_a_key_command() {
+    let home = tempfile::tempdir().unwrap();
+    let marker = home.path().join("ran-key-command");
+    let credentials = NativeCredentials::new(
+        home.path().to_path_buf(),
+        BTreeMap::new(),
+        None,
+        None,
+        Arc::new(crate::native::NativeHttp::default()),
+        Arc::new(NativeTime::new(Duration::ZERO)),
+    );
+    let mut entry = ConfiguredProvider {
+        id: "model-only-test".into(),
+        api_key: Some("fixture-key".into()),
+        ..ConfiguredProvider::default()
+    };
+    credentials.configure(ProviderConfig {
+        providers: vec![entry.clone()],
+        ..ProviderConfig::default()
+    });
+    assert_eq!(
+        credentials
+            .resolve_model_only_account(&entry.id, None, None)
+            .await
+            .unwrap()
+            .credential
+            .as_deref(),
+        Some("fixture-key")
+    );
+    entry.api_key_command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "touch \"$1\"; printf fixture-key".into(),
+        "key-command".into(),
+        marker.to_string_lossy().into_owned(),
+    ]);
+    let id = entry.id.clone();
+    credentials.configure(ProviderConfig {
+        providers: vec![entry],
+        ..ProviderConfig::default()
+    });
+    assert!(matches!(
+        credentials
+            .resolve_model_only_account(&id, None, None)
+            .await,
+        Err(CredentialError::Missing)
+    ));
+    assert!(!marker.exists());
+    assert_eq!(
+        credentials
+            .resolve(&id, None)
+            .await
+            .unwrap()
+            .credential
+            .as_deref(),
+        Some("fixture-key")
+    );
+    assert!(marker.exists());
+}
+
 #[test]
 fn an_environment_key_wins_over_the_saved_file() {
     let saved = || Ok(Some("saved".to_owned()));

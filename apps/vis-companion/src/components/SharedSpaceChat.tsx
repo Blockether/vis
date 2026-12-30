@@ -1,12 +1,9 @@
-import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { linkSignals } from '../lib/gateway';
 import {
-  openSharedFile, SpaceChatRefused, SpaceChatUnavailable, spaceHistory, withdrawSharedFile, writeSpaceMessage,
-  type SharedFile, type SharedSpace, type SpaceAudience, type SpaceMessage, type SpaceWrite,
+  openSharedFile, permissionRight, SpaceChatRefused, SpaceChatUnavailable, spaceHistory, spaceSessions, withdrawSharedFile, writeSpaceMessage,
+  type SharedFile, type SharedSession, type SharedSpace, type SpaceAudience, type SpaceMessage, type SpaceWrite,
 } from '../lib/identity-chat';
-import { SpaceAgents, type AgentDirectory, type AgentRoster } from '../lib/space-agent-directory';
-import { useAgentCatalog } from '../lib/space-agent-catalog';
-import { choices, useRoster, type AgentChoice } from '../lib/space-agent-choices';
-import { SpaceAgentQuestion } from './SpaceAgentQuestion';
 import { randomUuid } from '../lib/uuid';
 import { RefreshIcon } from './icons';
 import { AttachmentFileActions } from './AttachmentFileActions';
@@ -16,6 +13,7 @@ import { SharedTranscriptMessage } from './ChatContent';
 import { transcriptColumnClass } from './transcript-column';
 import { TRANSCRIPT_SCROLLER_CLASS } from './transcript-layout';
 import { audienceClass, composerClass } from './space-composer';
+import { spaceTurnStatusLabel } from './space-turn-status';
 import { Textarea } from './ui/textarea';
 
 const CHAT_REFRESH_MS = 10_000;
@@ -23,12 +21,11 @@ const MESSAGE_LIMIT = 4_096;
 const MENTION_LIMIT = 32;
 type History = SpaceAudience & { generation: number; messages: SpaceMessage[]; more: boolean };
 
-export function SpaceConversation({ space, through, shortcuts, agents, checking = false, retryAccess, generation = 0 }: {
+export function SpaceConversation({ space, through, shortcuts, checking = false, retryAccess, generation = 0 }: {
   space: SharedSpace;
   through?: number;
   checking?: boolean;
   shortcuts?: Shortcuts;
-  agents?: AgentDirectory;
   retryAccess?: () => void;
   generation?: number;
 }) {
@@ -38,11 +35,42 @@ export function SpaceConversation({ space, through, shortcuts, agents, checking 
   const history = pageSet?.generation === generation ? pageSet : undefined;
   if (pageSet && !history) setHistory(undefined);
   const [stale, setStale] = useState(false);
-  const host = useContext(SpaceAgents);
-  const [catalogRevision, setCatalogRevision] = useState(0);
-  const catalog = useAgentCatalog(space.id, agents || host || checking || stale ? undefined : history?.audience, catalogRevision);
-  const directory = agents ?? host ?? catalog;
-  const roster = useRoster(directory, space.id, stale || checking ? undefined : history?.audience);
+  const members = stale || checking ? undefined : history;
+  const [wantSessions, setWantSessions] = useState(false);
+  const [sessionCheck, setSessionCheck] = useState(0);
+  // A fast login renewal can batch a refusal with its fresh catalog.
+  const [catalogEpoch, setCatalogEpoch] = useState(0);
+  const [sessionRead, setSessionRead] = useState<{ space: string; audience: string; generation: number; check: number; rows?: SharedSession[] }>();
+  const audience = checking ? undefined : history?.audience;
+  const catalogScope = useMemo(() => ({ space: space.id, audience, generation, catalogEpoch }),
+    [space.id, audience, generation, catalogEpoch]);
+  const pinnedCatalog = useRef<typeof catalogScope>(undefined);
+  useLayoutEffect(() => {
+    pinnedCatalog.current = catalogScope;
+    return () => { pinnedCatalog.current = undefined; };
+  }, [catalogScope]);
+  const [changingCatalog, setChangingCatalog] = useState<typeof catalogScope>();
+  const changingSessions = changingCatalog === catalogScope;
+  const currentSessions = !changingSessions && members && sessionRead?.space === space.id && sessionRead.audience === members.audience &&
+    sessionRead.generation === generation && sessionRead.check === sessionCheck ? sessionRead : undefined;
+  useEffect(() => {
+    if (!wantSessions || !members || changingSessions) return;
+    const request = new AbortController();
+    const scope = { space: space.id, audience: members.audience, generation, check: sessionCheck };
+    void spaceSessions(space.id, scope.audience, request.signal, () => {
+      if (!request.signal.aborted) {
+        setSessionRead(undefined);
+        setCatalogEpoch(epoch => epoch + 1);
+      }
+    }).then(rows => {
+      if (!request.signal.aborted) setSessionRead({ ...scope, rows });
+    }, error => {
+      if (request.signal.aborted) return;
+      setSessionRead(scope);
+      if (!(error instanceof SpaceChatUnavailable)) setCatalogEpoch(epoch => epoch + 1);
+    });
+    return () => request.abort();
+  }, [wantSessions, members, space.id, sessionCheck, generation, changingSessions]);
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useEffect(() => {
@@ -76,6 +104,8 @@ export function SpaceConversation({ space, through, shortcuts, agents, checking 
           renewed = true;
           if (!abort.signal.aborted) {
             setHistory(undefined);
+            setSessionRead(undefined);
+            setCatalogEpoch(epoch => epoch + 1);
             setLoading(false);
           }
         });
@@ -89,14 +119,24 @@ export function SpaceConversation({ space, through, shortcuts, agents, checking 
           count = 0;
           continue;
         }
-        // Apply withdrawals now, even when the next page never arrives.
-        const withdrawn = new Set(page.messages.filter(message => !message.file && message.text === undefined)
-          .map(message => message.id));
+        // Remove outdated file previews even when the next page never arrives.
+        const updated = new Map(page.messages.map(message => [message.id, message]));
         setHistory(previous => {
           if (!previous || previous.audience !== page.audience) return undefined;
-          if (!previous.messages.some(message => message.file && withdrawn.has(message.id))) return previous;
-          return { ...previous, messages: previous.messages.map(message =>
-            withdrawn.has(message.id) ? { ...message, file: undefined } : message) };
+          let removed = false;
+          const messages = previous.messages.map(message => {
+            const next = updated.get(message.id);
+            if (!next) return message;
+            const file = next.file ? message.file : undefined;
+            const files = message.files?.length === next.files?.length && message.files?.every((entry, index) => {
+              const fresh = next.files?.[index];
+              return fresh !== undefined && entry.name === fresh.name && entry.size === fresh.size && entry.media_type === fresh.media_type;
+            }) ? message.files : undefined;
+            if (file === message.file && files === message.files) return message;
+            removed = true;
+            return { ...message, file, files };
+          });
+          return removed ? { ...previous, messages } : previous;
         });
         if (members && members.audience !== page.audience) {
           members = undefined;
@@ -119,7 +159,14 @@ export function SpaceConversation({ space, through, shortcuts, agents, checking 
       if (!abort.signal.aborted) {
         const unavailable = error instanceof SpaceChatUnavailable;
         setStale(unavailable);
-        if (!unavailable) setHistory(undefined);
+        setSessionRead(undefined);
+        if (unavailable) {
+          // Invalidate any catalog request that raced the failed history read.
+          setSessionCheck(value => value + 1);
+        } else {
+          setHistory(undefined);
+          setCatalogEpoch(epoch => epoch + 1);
+        }
       }
     }
     if (!abort.signal.aborted) { read.current = null; setLoading(false); }
@@ -148,7 +195,6 @@ export function SpaceConversation({ space, through, shortcuts, agents, checking 
 
   function requestHistory(nextPage = false) {
     if (nextPage) follow.current = false;
-    else setCatalogRevision(value => value + 1);
     void reload(nextPage);
   }
 
@@ -156,6 +202,8 @@ export function SpaceConversation({ space, through, shortcuts, agents, checking 
     read.current?.abort();
     read.current = null;
     setHistory(undefined);
+    setSessionRead(undefined);
+    setCatalogEpoch(epoch => epoch + 1);
     setLoading(false);
   }, []);
 
@@ -191,11 +239,20 @@ export function SpaceConversation({ space, through, shortcuts, agents, checking 
   return <section aria-label={checking ? 'Chat' : `Chat in ${space.name}`} className="flex min-h-0 min-w-0 flex-1 flex-col gap-(--layout-sm) wrap-anywhere">
     <div className="flex shrink-0 flex-wrap items-center gap-(--layout-sm) border-b border-edge pb-(--layout-sm)">
       <h3 ref={heading} tabIndex={-1} className="type-navigation-title min-w-0 flex-1 truncate" title={space.name}><bdi>{checking ? 'Chat' : space.name}</bdi></h3>
-      {shortcuts && (checking ? <Button variant="outline" disabled>My sessions</Button>
-        : <SpaceShortcuts key={generation} source={shortcuts} directory={directory} roster={roster} reviewing={!history && loading}
-            onAccessChange={catalog && directory === catalog ? () => setCatalogRevision(value => value + 1) : undefined}
-            people={history?.people} name={history?.people.find(person => person.mine)?.name} />)}
-      <Button variant="ghost" size="icon" aria-label="Refresh chat" title="Refresh chat" disabled={!checking && loading}
+      <SpaceShortcuts key={generation} source={shortcuts} space={space.id} members={checking ? undefined : history} paused={stale} catalogEpoch={catalogEpoch}
+        sessions={currentSessions?.rows} failed={Boolean(currentSessions && !currentSessions.rows)} onRefusal={deny}
+        onOpen={() => { setWantSessions(true); setSessionCheck(value => value + 1); }}
+        onChange={signal => {
+          // A lost response does not imply the server kept the previous permissions.
+          setChangingCatalog(catalogScope);
+          setSessionCheck(value => value + 1);
+          return () => {
+            if (pinnedCatalog.current !== catalogScope) return;
+            setChangingCatalog(undefined);
+            if (!signal.aborted && !read.current) void reload();
+          };
+        }} />
+      <Button variant="ghost" size="icon" className="min-w-(--vis-touch-target) mouse:min-w-0" aria-label="Refresh chat" title="Refresh chat" disabled={!checking && loading}
         onClick={checking ? retryAccess : () => requestHistory()}><RefreshIcon isBusy={!checking && loading} /></Button>
     </div>
     {unconfirmed && <div role="alert">
@@ -213,8 +270,9 @@ export function SpaceConversation({ space, through, shortcuts, agents, checking 
           <MessageRow onRefusal={deny} stale={stale} key={message.id} space={space.id} message={message} onWithdraw={withdraw} />)}</ol>}
       {!checking && history?.more && <Button variant="outline" disabled={loading} onClick={() => requestHistory(true)}>Load more messages</Button>}
     </div>
-    {space.publish && <MessageComposer roster={roster}
-      renewOffer={catalog && directory === catalog ? () => setCatalogRevision(value => value + 1) : undefined} key={space.id} space={space.id} members={stale || checking ? undefined : history}
+    {space.publish && <MessageComposer key={space.id} space={space.id} members={members}
+      sessions={currentSessions?.rows} sessionUnavailable={Boolean(currentSessions && !currentSessions.rows)}
+      onMention={() => setWantSessions(true)}
       loading={loading} onRefusal={deny} refresh={id => {
         if (id !== undefined) follow.current = true;
         else setHistory(undefined);
@@ -224,7 +282,31 @@ export function SpaceConversation({ space, through, shortcuts, agents, checking 
   </section>;
 }
 
-type Mention = SpaceAudience['people'][number] & { at: number };
+type PersonChoice = SpaceAudience['people'][number];
+type SessionChoice = Pick<SharedSession, 'session' | 'revision'> & { name: string };
+type Choice = PersonChoice | SessionChoice;
+type Mention = Choice & { at: number };
+
+function sessionChoices(sessions: SharedSession[] | undefined, people: PersonChoice[]): SessionChoice[] {
+  const me = people.find(person => person.mine)?.id;
+  const choices = (sessions ?? []).flatMap(({ session, revision, owner, title, attached, send, mine, permissions }) => {
+    const person = people.find(candidate => candidate.id === owner);
+    if (!person || person.mine !== mine || !attached || !send ||
+      (!mine && !permissions.some(permission => permission.human === me &&
+        permissionRight(permission) === 'send' && permission.state === 'granted'))) return [];
+    const ownerName = person.name.replace(/[^\p{L}\p{M}\p{N}_.'’-]+/gu, ' ').trim();
+    const titleName = title.replace(/[@/\s]+/gu, ' ').trim();
+    const name = `${ownerName || 'Person'}/${titleName || 'Untitled session'}`;
+    return [{ name, session, revision }];
+  });
+  const used = new Set<string>();
+  return choices.map(choice => {
+    let name = choice.name;
+    for (let count = 2; used.has(name.toLowerCase()); count++) name = `${choice.name} (${count})`;
+    used.add(name.toLowerCase());
+    return { ...choice, name };
+  });
+}
 
 function continuesName(tail: string) {
   return /^(?:[\p{L}\p{M}\p{N}_@-]|[.'’+][\p{L}\p{M}\p{N}_])/u.test(tail);
@@ -243,16 +325,16 @@ function hasMention(text: string, name: string) {
   return false;
 }
 
-function MessageComposer({ space, members, roster, renewOffer, loading, refresh, onRefusal }: {
-  renewOffer?: () => void;
-  roster?: AgentRoster;
+function MessageComposer({ space, members, sessions, sessionUnavailable, onMention, loading, refresh, onRefusal }: {
+  sessions?: SharedSession[];
+  sessionUnavailable: boolean;
+  onMention: () => void;
   onRefusal: () => void;
   space: string;
   members?: SpaceAudience;
   loading: boolean;
   refresh: (through?: number) => void;
 }) {
-  const [choice, setChoice] = useState<AgentChoice>();
   const [draft, setDraft] = useState('');
   const [selected, setSelected] = useState<Mention[]>([]);
   const undo = useRef<{ text: string; selected: Mention[] }[]>([]);
@@ -263,6 +345,7 @@ function MessageComposer({ space, members, roster, renewOffer, loading, refresh,
   const [activeIndex, setActiveIndex] = useState(0);
   const [reviewed, setReviewed] = useState<string>();
   const [refused, setRefused] = useState(false);
+  const refusedMention = useRef<SpaceWrite | undefined>(undefined);
   const [pending, setPending] = useState<SpaceWrite>();
   const [sending, setSending] = useState(false);
   const active = useRef<AbortController | null>(null);
@@ -273,11 +356,13 @@ function MessageComposer({ space, members, roster, renewOffer, loading, refresh,
     participants.some(other => other.id !== person.id && other.name === person.name)
       ? { ...person, name: `${person.name} · ${person.id}` } : person);
   const changed = Boolean(audience && reviewed && audience !== reviewed);
-  const mentions = [...new Set(selected.map(person => person.id))];
+  const mentions = [...new Set(selected.flatMap(person => 'id' in person ? [person.id] : []))];
+  const targets = selected.filter((item): item is SessionChoice & { at: number } => 'session' in item);
+  const target = targets[0];
   const query = caret === undefined ? undefined : /(?:^|[^\p{L}\p{M}\p{N}_@])@([^@\r\n]*)$/u.exec(draft.slice(0, caret))?.[1];
-  const agents = choices(roster, members);
+  const shared = sessionChoices(sessions, participants);
   const suggestions = query === undefined || changed || refused || pending || sending ? [] :
-    [...others, ...agents].filter(person => person.name.toLowerCase().includes(query.toLowerCase()));
+    [...others, ...shared].filter(person => person.name.toLowerCase().includes(query.toLowerCase()));
   const index = activeIndex < suggestions.length ? activeIndex : 0;
   const count = [...draft].length;
 
@@ -326,23 +411,19 @@ function MessageComposer({ space, members, roster, renewOffer, loading, refresh,
     if (picked) next.push(picked);
     setSelected(restored ?? next);
     setDraft(text);
+    if (text.includes('@')) onMention();
     setReviewed(held => held ?? audience);
     setCaret(position);
     setActiveIndex(0);
   }
 
-  function choose(person: SpaceAudience['people'][number] | AgentChoice) {
+  function choose(person: Choice) {
     if (query === undefined || caret === undefined) return;
-    if ('address' in person) {
-      setCaret(undefined);
-      setChoice(person);
-      return;
-    }
     const start = caret - query.length;
     const prefix = draft.slice(0, start) + person.name;
     // Only consume text past the caret when the full mention already exists.
     let end = -1;
-    for (const candidates of [selected.filter(item => item.at === start - 1), [person], others]) {
+    for (const candidates of [selected.filter(item => item.at === start - 1), [person], [...others, ...shared]]) {
       for (const { name } of candidates) {
         const after = start + name.length;
         if (after >= caret && draft.slice(start, after).toLowerCase() === name.toLowerCase()
@@ -364,11 +445,15 @@ function MessageComposer({ space, members, roster, renewOffer, loading, refresh,
   useEffect(() => {
     if (suggestions.length) document.getElementById(`${pickerId}-${index}`)?.scrollIntoView?.({ block: 'nearest' });
   }, [pickerId, index, suggestions.length]);
-  const invalidMention = selected.some(person => !others.some(other => other.id === person.id && other.name === person.name));
-  // Keep the address private even when its owner is no longer in the roster.
-  const unresolvedAgent = !pending && (/(?:^|[^\p{L}\p{M}\p{N}_@])@[^\s@/]+(?:[ \t]+[\p{L}\p{M}\p{N}_.'’-]+)*\//u.test(draft) || participants.some(person =>
-    draft.toLowerCase().includes(`@${person.name.toLowerCase()}/`)));
-  const canSend = Boolean(!unresolvedAgent && !invalidMention && mentions.length <= MENTION_LIMIT && audience && !loading && !changed && !refused && !sending && draft.trim() && count <= MESSAGE_LIMIT);
+  const invalidMention = selected.some(person => 'id' in person && !others.some(other => other.id === person.id && other.name === person.name));
+  const invalidSession = target && !shared.some(item => item.session === target.session && item.revision === target.revision && item.name === target.name);
+  // A typed or pasted address must never quietly become an ordinary message.
+  const plainDraft = [...targets].sort((a, b) => b.at - a.at).reduce((text, item) =>
+    `${text.slice(0, item.at)} ${text.slice(item.at + item.name.length + 1)}`, draft);
+  const unselectedSession = /(?:^|[^\p{L}\p{M}\p{N}_@])@[^\s@/]+(?:[ \t]+[\p{L}\p{M}\p{N}_.'’-]+)*\//u.test(plainDraft) || participants.some(person =>
+    plainDraft.toLowerCase().includes(`@${person.name.toLowerCase()}/`));
+  const canSend = Boolean(!unselectedSession && !invalidSession && targets.length <= 1 && !invalidMention && mentions.length <= MENTION_LIMIT &&
+    audience && !loading && !changed && !refused && !sending && draft.trim() && count <= MESSAGE_LIMIT);
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -378,6 +463,7 @@ function MessageComposer({ space, members, roster, renewOffer, loading, refresh,
     undo.current.length = 0;
     redo.current.length = 0;
     setReviewed(undefined);
+    refusedMention.current = undefined;
     setPending(undefined);
     setCaret(undefined);
     setRefused(false);
@@ -386,7 +472,13 @@ function MessageComposer({ space, members, roster, renewOffer, loading, refresh,
   async function send() {
     if (!canSend || !audience || active.current || (pending && pending.audience !== audience)) return;
     if (mentions.length > MENTION_LIMIT || mentions.some(id => !others.some(person => person.id === id))) return;
-    const body = pending ?? { space, text: draft, mentions, audience, request: randomUuid() };
+    const previous = refusedMention.current;
+    const sameMention = target && previous && previous.space === space && previous.audience === audience &&
+      previous.session === target.session && previous.revision === target.revision && previous.text === draft &&
+      previous.mentions.length === mentions.length && previous.mentions.every((id, index) => id === mentions[index]);
+    const body = pending ?? (sameMention ? previous : { space, text: draft, mentions, audience, request: randomUuid(),
+      ...(target ? { session: target.session, revision: target.revision } : {}) });
+    refusedMention.current = undefined;
     const abort = new AbortController();
     active.current = abort;
     setSending(true);
@@ -398,6 +490,8 @@ function MessageComposer({ space, members, roster, renewOffer, loading, refresh,
     } catch (error) {
       if (abort.signal.aborted) return;
       if (!pending && error instanceof SpaceChatRefused) {
+        // The message can be recorded before the session queue refuses the turn.
+        if (body.session) refusedMention.current = body;
         setRefused(true);
         refresh();
       } else {
@@ -409,24 +503,18 @@ function MessageComposer({ space, members, roster, renewOffer, loading, refresh,
     setSending(false);
   }
 
-  if (choice) return <SpaceAgentQuestion choice={choice} current={choice.roster === roster &&
-    agents.some(item => item.address === choice.address && item.name === choice.name)} close={used => {
-      if (used) renewOffer?.();
-      setChoice(undefined);
-      requestAnimationFrame(() => editor.current?.focus());
-    }} />;
   if (!members && !draft && !pending) return null;
   return <form className={composerClass}
     onSubmit={event => { event.preventDefault(); void send(); }}>
     <div className="relative min-w-0">
-      {!!suggestions.length && <div id={pickerId} role="listbox" aria-label="Mention someone"
+      {!!suggestions.length && <div id={pickerId} role="listbox" aria-label="Mention a person or session"
         className="absolute inset-x-0 bottom-full z-10 flex max-h-[30dvh] flex-col overflow-y-auto border border-edge bg-ink">
-        {suggestions.map((person, at) => <Button key={'address' in person ? person.address.pin.binding.agent : person.id} id={`${pickerId}-${at}`} type="button"
-          role="option" aria-label={'address' in person ? `${person.name} · Agent` : person.name} tabIndex={-1} aria-selected={at === index} variant="ghost"
-          className="shrink-0 justify-start aria-selected:bg-hover" onMouseDown={event => event.preventDefault()}
-          onClick={() => choose(person)}><bdi className="truncate">{person.name}</bdi>{'address' in person && <span className="type-navigation-section ml-auto text-dialog-hint">Agent</span>}</Button>)}
+        {suggestions.map((person, at) => <Button key={'session' in person ? `session:${person.session}` : `person:${person.id}`} id={`${pickerId}-${at}`} type="button"
+          role="option" aria-label={'session' in person ? `${person.name} · Session` : person.name} tabIndex={-1} aria-selected={at === index} variant="ghost"
+          className="min-h-(--vis-touch-target) shrink-0 justify-start aria-selected:bg-hover mouse:min-h-(--layout-button-height)" onMouseDown={event => event.preventDefault()}
+          onClick={() => choose(person)}><bdi className="truncate">{person.name}</bdi>{'session' in person && <span className="type-navigation-section ml-auto text-dialog-hint">Session</span>}</Button>)}
       </div>}
-      <Textarea ref={editor} aria-label="Message" placeholder={agents.length ? 'Write a message · @ for people and agents' : 'Write a message · @ to mention'} autoGrow dir="auto" value={draft}
+      <Textarea ref={editor} aria-label="Message" placeholder="Write a message · @ to mention" autoGrow dir="auto" value={draft}
         aria-autocomplete="list" aria-controls={suggestions.length ? pickerId : undefined}
         aria-activedescendant={suggestions.length ? `${pickerId}-${index}` : undefined}
         disabled={sending || Boolean(pending)} onChange={({ currentTarget, nativeEvent }) => {
@@ -455,7 +543,10 @@ function MessageComposer({ space, members, roster, renewOffer, loading, refresh,
           event.stopPropagation();
         }} />
     </div>
-    {unresolvedAgent && !suggestions.length && <p className={audienceClass} role="status">Choose an agent from the @ menu or remove the agent address.</p>}
+    {unselectedSession && !suggestions.length && <p className={audienceClass} role="status">Choose a session from the @ menu or remove the session address.</p>}
+    {targets.length > 1 && <p role="alert">Mention only one session per message.</p>}
+    {invalidSession && sessions && !loading && <p role="alert">Choose the session again or remove the outdated mention.</p>}
+    {target && sessionUnavailable && <p role="alert">Could not confirm session access. Refresh chat to try again.</p>}
     {mentions.length > MENTION_LIMIT && <p role="alert">Up to {MENTION_LIMIT} mentions per message.</p>}
     <p className={audienceClass}>{members ? <>
       Visible to everyone in this Space{others.length ? ': ' : '.'}
@@ -465,7 +556,7 @@ function MessageComposer({ space, members, roster, renewOffer, loading, refresh,
     {count > MESSAGE_LIMIT && <p role="alert">Messages can be up to {MESSAGE_LIMIT.toLocaleString()} characters.</p>}
     {pending && !sending ? <p role="alert">Message delivery is unknown. {changed
       ? 'The audience changed, so this message cannot be retried.'
-      : 'Retrying uses the same request.'}</p> : (changed || refused) && <p role="alert">
+      : invalidSession ? 'This session is no longer available for retry.' : 'Retrying uses the same request.'}</p> : (changed || refused) && <p role="alert">
       {changed ? 'The audience changed. Review who can see your message.' : 'The message was refused. Review the audience before trying again.'}
     </p>}
     {members && invalidMention && !changed && !refused && !pending &&
@@ -492,6 +583,10 @@ function MessageRow({ space, message, onWithdraw, stale, onRefusal }: {
   const author = <><bdi>{message.sender}</bdi>{message.mine && <span> You</span>}</>;
   const text = message.text ?? '';
   const names = message.mentions ?? [];
+  // chat/open identifies session files by index. Invalidate the whole list on change,
+  // even when React batches removal and replacement into a single commit.
+  const files = message.files;
+  const fileListKey = JSON.stringify(files?.map(file => [file.name, file.size, file.media_type]));
   // Markdown may hide names in link destinations or change the label itself.
   // Keep the original Markdown and show verified recipients separately in that case.
   const labels = names.filter(name => !hasMention(text, name) || /[<[*_~`&\\$]/u.test(text));
@@ -500,21 +595,44 @@ function MessageRow({ space, message, onWithdraw, stale, onRefusal }: {
       <span className="sr-only">Mentions: </span>
       {labels.map(name => <bdi key={name}>@{name}</bdi>)}
     </p>}
-    {message.file ? !stale && <ChatFile {...{ space, onWithdraw, onRefusal }} id={message.id} file={message.file} mine={message.mine} /> :
-      message.text === undefined && <p>File withdrawn</p>}
+    {message.target !== undefined && <p className="flex flex-wrap gap-x-(--layout-sm) type-turn-meta text-dialog-hint">
+      <span>To shared session</span>
+      {message.mine && message.status !== undefined && <span role="status">
+        <span aria-hidden="true">· </span><span className="sr-only">Turn status: </span><span>{spaceTurnStatusLabel[message.status]}</span>
+      </span>}
+    </p>}
+    {message.file && !stale && <ChatFile {...{ space, onWithdraw, onRefusal }} id={message.id} file={message.file} mine={message.mine} />}
+    {!stale && files && <Fragment key={fileListKey}>
+      {files.map((file, index) => <ChatFile key={file.name}
+        {...{ space, onWithdraw, onRefusal, file, index }} id={message.id} mine={false} />)}
+    </Fragment>}
+    {!message.file && !message.files?.length && message.text === undefined && !message.session && <p>File withdrawn</p>}
   </SharedTranscriptMessage></li>;
 }
 
-function ChatFile({ space, id, file, mine, onWithdraw, onRefusal }: {
+function ChatFile({ space, id, index, file, mine, onWithdraw, onRefusal }: {
   onRefusal: () => void;
   space: string;
   id: number;
+  index?: number;
   file: SharedFile;
   mine: boolean;
   onWithdraw: (id: number) => Promise<void>;
 }) {
   const [withdrawal, setWithdrawal] = useState<'confirm' | 'pending'>();
-  const read = useCallback((signal: AbortSignal) => openSharedFile(space, id, file.size, signal, onRefusal), [space, id, file.size, onRefusal]);
+  const fileLifetime = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const lifetime = new AbortController();
+    fileLifetime.current = lifetime;
+    // Stop reads in the commit that hides the file, not in passive effect cleanup.
+    return () => { lifetime.abort(); fileLifetime.current = null; };
+  }, []);
+  const read = useCallback((signal: AbortSignal) => {
+    const lifetime = fileLifetime.current;
+    if (!lifetime) return Promise.reject(new DOMException('File is no longer visible', 'AbortError'));
+    const linked = linkSignals([lifetime.signal, signal]);
+    return openSharedFile(space, id, file.size, linked.signal, onRefusal, index).finally(linked.release);
+  }, [space, id, file.size, onRefusal, index]);
 
   async function withdraw() {
     if (withdrawal === 'pending') return;

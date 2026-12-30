@@ -22,6 +22,7 @@ pub(in crate::host) mod loose;
 mod native_packages;
 mod nested;
 mod pool;
+mod provider_declarations;
 mod providers;
 pub(in crate::host) mod services;
 pub(in crate::host) mod setting_owner;

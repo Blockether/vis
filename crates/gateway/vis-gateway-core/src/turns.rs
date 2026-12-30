@@ -12,6 +12,8 @@ use vis_contract::{
 };
 
 mod message;
+mod sharing;
+pub use sharing::{CopyFile, DirectHistoryScope, Handoff, Sharing};
 pub mod slashes;
 
 pub use message::{Previews, QueueEdit, Submission};
@@ -27,6 +29,8 @@ pub enum Operation {
     Cancel,
     /// Cancel the running turn. With an idempotency key, only the turn that it started.
     CancelCurrent(Option<String>),
+    /// Stop one running turn under an explicit shared-session grant.
+    Interrupt(Sharing),
     /// Cancel a child after the team controller checks its parent.
     CancelActiveChild,
     Edit(Box<QueueEdit>),
@@ -103,6 +107,14 @@ pub enum Inspection {
 }
 
 pub trait Turns: Send + Sync {
+    /// A hint for a reader with Interrupt. Never authority to stop a turn.
+    fn interruptible<'a>(
+        &'a self,
+        _sid: &'a str,
+        _space: &'a str,
+    ) -> ApiFuture<'a, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
     /// Stop all work in the sessions of a removed person and free their processes.
     fn end_member(&self, _owner: String) -> ApiFuture<'_, ()> {
         Box::pin(async { Ok(()) })

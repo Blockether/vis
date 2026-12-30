@@ -117,6 +117,16 @@ pub trait Credentials: Send + Sync {
     ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         self.resolve(provider, rejected)
     }
+
+    /// Inference without calling credential programs or extension workers.
+    fn resolve_model_only_account<'a>(
+        &'a self,
+        _provider: &'a str,
+        _account: Option<&'a str>,
+        _rejected: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
+        Box::pin(async { Err(CredentialError::Unavailable) })
+    }
 }
 
 impl Definition {

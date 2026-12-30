@@ -7473,90 +7473,6 @@ class SdkShellRequest(TypedDict):
     timeout: NotRequired[float | None]
 
 
-class SpaceAgentAccepted(TypedDict):
-    scope: str
-    space: str
-    accepted: Literal[True]
-
-
-class SpaceAgentPermission(TypedDict):
-    ticket: str
-    alias: str
-    human: str
-    kind: Literal["propose", "pending", "granted", "invited"]
-
-
-class SpaceAgentAccess(TypedDict):
-    audience: str
-    rows: list[SpaceAgentPermission]
-
-
-class SpaceAgentAsk(TypedDict):
-    scope: str
-    space: str
-    agent: str
-    question: str
-    message: NotRequired[int]
-
-
-class SpaceAgentOwn(TypedDict):
-    session: str
-    handle: str
-
-
-class SpaceAgentCatalog(TypedDict):
-    audience: str
-    own: list[SpaceAgentOwn]
-    peers: list[str]
-
-
-class SpaceAgentChange(TypedDict):
-    ticket: str
-
-
-class SpaceAgentChanged(TypedDict):
-    accepted: Literal[True]
-
-
-class SpaceAgentOffer(TypedDict):
-    scope: str
-    space: str
-    agent: str
-    audience: list[str]
-    message: NotRequired[int]
-
-
-class SpaceAgentDiscovery(TypedDict):
-    alias: str
-    human: str
-    offer: SpaceAgentOffer
-    audience: str
-
-
-class SpaceAgentFile(TypedDict):
-    name: str
-    media_type: str
-    size: int
-
-
-class SpaceAgentEntry(TypedDict):
-    agent: str
-    id: int
-    body: str
-    files: NotRequired[list[SpaceAgentFile]]
-
-
-class SpaceAgentListing(TypedDict):
-    ticket: str
-    alias: str
-    attached: bool
-    audience: str
-
-
-class SpaceAgentRoom(TypedDict):
-    space: str
-
-
 class SubscriptionReady(TypedDict):
     """The payload of subscription.ready: the fields after type and session_id."""
 
@@ -7570,6 +7486,168 @@ class SubscriptionReady(TypedDict):
     tasks_seq: NotRequired[int]
     type: Literal["subscription.ready"]
     session_id: str
+
+
+class SpaceRoom(TypedDict):
+    space: str
+    audience: str
+
+
+SpacePermissionState: TypeAlias = Literal["invited", "granted"]
+
+
+SpaceRight: TypeAlias = Literal["send", "direct", "read", "interrupt", "approve"]
+
+
+class SpacePermission(TypedDict):
+    human: str
+    state: SpacePermissionState
+    right: NotRequired[SpaceRight]
+
+
+class SpaceSharing(TypedDict):
+    session: str
+    title: str
+    owner: str
+    mine: bool
+    revision: str
+    send: bool
+    attached: bool
+    permissions: list[SpacePermission]
+
+
+class SpaceSessions(TypedDict):
+    """The owner sees their eligible sessions and all their permissions. A recipient
+    sees only sessions with their own invitation or grant, and only their own
+    permission.
+    """
+
+    sessions: list[SpaceSharing]
+
+
+SpaceShareAction: TypeAlias = Literal[
+    "attach",
+    "detach",
+    "invite",
+    "cancel",
+    "accept",
+    "decline",
+    "revoke",
+    "leave",
+]
+
+
+class SpaceShare(TypedDict):
+    space: str
+    audience: str
+    session: str
+    revision: str
+    action: SpaceShareAction
+    right: NotRequired[SpaceRight]
+    human: NotRequired[str]
+
+
+class SpaceShared(TypedDict):
+    ok: Literal[True]
+
+
+class SpaceWrite(TypedDict):
+    space: str
+    audience: str
+    text: str
+    mentions: list[str]
+    request: str
+    session: NotRequired[str]
+    revision: NotRequired[str]
+
+
+class SpacePosted(TypedDict):
+    id: int
+
+
+class SpaceFile(TypedDict):
+    name: str
+    size: int
+    media_type: str
+
+
+class SpaceMessage(TypedDict):
+    id: int
+    sender: str
+    sent_at: int
+    mine: bool
+    text: NotRequired[str]
+    mentions: NotRequired[list[str]]
+    file: NotRequired[SpaceFile]
+    session: NotRequired[str]
+    target: NotRequired[str]
+    status: NotRequired[TurnStatus]
+    files: NotRequired[list[SpaceFile]]
+
+
+class SpaceOpen(TypedDict):
+    space: str
+    id: int
+    index: NotRequired[int]
+
+
+class SpaceSessionRef(TypedDict):
+    """The current, audience-bound reference used to refresh safe shared session
+    history.
+    """
+
+    space: str
+    audience: str
+    session: str
+    revision: str
+
+
+class SpaceSessionTurn(TypedDict):
+    """A direct turn request. It does not post a message to the Space."""
+
+    space: str
+    audience: str
+    session: str
+    revision: str
+    request: str
+    text: str
+
+
+class SpaceSessionInterrupt(TypedDict):
+    """An interrupt request for the exact running shared turn. It does not grant read
+    or other rights.
+    """
+
+    space: str
+    audience: str
+    session: str
+    revision: str
+    turn: str
+
+
+class SpaceTurn(TypedDict):
+    """The receipt for a direct turn request."""
+
+    id: str
+    status: TurnStatus
+
+
+class SpaceTurnView(TypedDict):
+    """The visible question and answer only, without private session data or runtime
+    details.
+    """
+
+    id: str
+    status: TurnStatus
+    question: str
+    interruptible: NotRequired[bool]
+    answer: NotRequired[str]
+
+
+class SpaceSessionHistory(TypedDict):
+    """The safe history and current turn statuses visible to the requesting reader."""
+
+    turns: list[SpaceTurnView]
 
 
 ExtensionHandler: TypeAlias = str

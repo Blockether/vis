@@ -151,7 +151,7 @@ impl TurnPolicy {
 
     /// Only the provider knows the final route, prepared prompt and counter.
     pub(super) fn projection(&self, run: &Run) -> Option<driver::InputObserver> {
-        if !self.awaiting_measurement() {
+        if self.shared || !self.awaiting_measurement() {
             return None;
         }
         let store = self.host.0.store.clone();
@@ -238,7 +238,7 @@ impl TurnPolicy {
         measured: u64,
     ) {
         let revision = self.revision();
-        if measured == 0 || self.measured.get().sent_revision != revision {
+        if self.shared || measured == 0 || self.measured.get().sent_revision != revision {
             return;
         }
         let measurement = Utilization {

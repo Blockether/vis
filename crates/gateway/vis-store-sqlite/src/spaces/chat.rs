@@ -1,30 +1,29 @@
-//! Durable space chat messages. The gateway authenticates live admissions and space
-//! membership on every call; these rows constrain them to the reviewed audience.
+//! Durable Space chat for people and shared sessions. The gateway authenticates
+//! current membership; these rows constrain reads to the reviewed admissions.
 
-#[cfg(feature = "authority")]
-pub mod agent;
+mod session;
+pub use session::{SessionPost, validate_files};
 
 use super::Spaces;
 use crate::{Error, Result};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use vis_codec::id::SharedSpaceId;
 
-pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS space_private_pin (
+pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS space_chat (
+    space BLOB NOT NULL REFERENCES space(id),
+    id INTEGER NOT NULL CHECK(id>0),
+    request_key BLOB NOT NULL UNIQUE CHECK(length(request_key)=32),
+    person BLOB CHECK(length(person)=32),
+    session TEXT CHECK(length(session)>0),
+    sender TEXT NOT NULL, sent_at INTEGER NOT NULL,
+    CHECK((person IS NOT NULL) != (session IS NOT NULL)),
+    PRIMARY KEY(space, id)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS space_private_pin (
     space BLOB NOT NULL REFERENCES space(id) ON DELETE CASCADE,
     author BLOB NOT NULL CHECK(length(author)=32),
     session TEXT NOT NULL,
     PRIMARY KEY(space, author, session)
-) STRICT, WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS space_chat (
-    space BLOB NOT NULL REFERENCES space(id),
-    id INTEGER NOT NULL CHECK(id>0),
-    request_key BLOB NOT NULL UNIQUE CHECK(length(request_key)=32),
-    author BLOB NOT NULL CHECK(length(author)=32),
-    sender TEXT NOT NULL, sent_at INTEGER NOT NULL,
-    name TEXT, media_type TEXT, bytes BLOB,
-    CHECK((name IS NULL AND media_type IS NULL AND bytes IS NULL)
-        OR (name IS NOT NULL AND media_type IS NOT NULL AND bytes IS NOT NULL)),
-    PRIMARY KEY(space, id)
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS space_chat_audience (
     space BLOB NOT NULL,
@@ -40,9 +39,19 @@ CREATE TABLE IF NOT EXISTS space_chat_text (
     mentions TEXT NOT NULL,
     PRIMARY KEY(space, message),
     FOREIGN KEY(space, message) REFERENCES space_chat(space, id)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS space_chat_file (
+    space BLOB NOT NULL,
+    message INTEGER NOT NULL,
+    position INTEGER NOT NULL CHECK(position>=0),
+    name TEXT NOT NULL,
+    media_type TEXT NOT NULL,
+    bytes BLOB NOT NULL,
+    PRIMARY KEY(space, message, position),
+    FOREIGN KEY(space, message) REFERENCES space_chat(space, id)
 ) STRICT, WITHOUT ROWID;";
 
-/// The exact reviewed admissions. Include the author's stamp for author reads.
+/// The exact reviewed admissions. Include a human author's stamp for author reads.
 pub type Audience = Vec<[u8; 32]>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -71,33 +80,66 @@ pub struct TextPost {
     pub sent_at: i64,
     pub text: String,
     pub mentions: Vec<String>,
+    /// Opaque destination token, already checked by the gateway.
+    pub target: Option<String>,
+    /// Opaque grant revision paired with the target. Not part of chat history.
+    pub revision: Option<String>,
 }
 
 #[derive(Clone, Copy)]
 struct Append<'a> {
     key: &'a [u8; 32],
-    author: &'a [u8; 32],
     sender: &'a str,
     audience: &'a [[u8; 32]],
     sent_at: i64,
-    content: Content<'a>,
+    text: Option<Text<'a>>,
+    files: &'a [File],
 }
 
 #[derive(Clone, Copy)]
-enum Content<'a> {
-    File(&'a File),
-    Text(&'a str, &'a [String]),
+struct Text<'a> {
+    body: &'a str,
+    mentions: &'a [String],
+    target: Option<Target<'a>>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct Target<'a> {
+    token: &'a str,
+    revision: &'a str,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum StoredMentions<M, T> {
+    Plain(M),
+    Targeted { mentions: M, target: T, revision: T },
+}
+
+type ReadMentions = StoredMentions<Vec<String>, String>;
+
+#[derive(Clone, Copy)]
+enum Origin<'a> {
+    Human(&'a [u8; 32]),
+    Session(&'a str),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Author {
+    Human { mine: bool },
+    Session { id: String },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Message {
     pub id: i64,
+    pub author: Author,
     pub sender: String,
-    pub mine: bool,
     pub sent_at: i64,
-    pub file: Option<Metadata>,
+    pub files: Vec<Metadata>,
     pub text: Option<String>,
     pub mentions: Vec<String>,
+    pub target: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -122,12 +164,177 @@ fn receipt(
         .query_row(
             "SELECT m.id FROM space_chat m JOIN space s ON s.id=m.space
              JOIN space_chat_audience a ON a.space=m.space AND a.message=m.id
-             WHERE s.gateway=?1 AND m.space=?2 AND m.author=?3 AND a.stamp=?3
+             WHERE s.gateway=?1 AND m.space=?2 AND m.person=?3 AND a.stamp=?3
                  AND m.request_key=?4",
             params![gateway, space, author, key],
             |row| row.get(0),
         )
         .optional()?)
+}
+
+fn check_human_retry(db: &Connection, space: &[u8; 16], id: i64, post: Append<'_>) -> Result<()> {
+    let stored = db
+        .query_row(
+            "SELECT body,mentions FROM space_chat_text WHERE space=?1 AND message=?2",
+            params![space, id],
+            |row| Ok((row.get::<_, String>(0)?, read_mentions(row, 1)?)),
+        )
+        .optional()?;
+    let Some((
+        body,
+        Some(StoredMentions::Targeted {
+            mentions,
+            target,
+            revision,
+        }),
+    )) = stored
+    else {
+        return if post.text.and_then(|text| text.target).is_none() {
+            Ok(())
+        } else {
+            Err(denied())
+        };
+    };
+    let target = Target {
+        token: &target,
+        revision: &revision,
+    };
+    if !post.text.is_some_and(|text| {
+        text.target == Some(target) && text.body == body && text.mentions == mentions
+    }) {
+        return Err(denied());
+    }
+    let mut audience = post.audience.to_vec();
+    audience.sort_unstable();
+    let stored_audience = db
+        .prepare(
+            "SELECT stamp FROM space_chat_audience WHERE space=?1 AND message=?2 ORDER BY stamp",
+        )?
+        .query_map(params![space, id], |row| row.get(0))?
+        .collect::<rusqlite::Result<Audience>>()?;
+    if audience == stored_audience {
+        Ok(())
+    } else {
+        Err(denied())
+    }
+}
+
+fn append(
+    db: &Transaction<'_>,
+    gateway: &str,
+    space: &[u8; 16],
+    origin: Origin<'_>,
+    post: Append<'_>,
+) -> Result<i64> {
+    let (person, session) = match origin {
+        Origin::Human(person) => (Some(person), None),
+        Origin::Session(session) => (None, Some(session)),
+    };
+    let id = db
+        .query_row(
+            "INSERT INTO space_chat(space,id,request_key,person,session,sender,sent_at)
+             SELECT id,(SELECT COALESCE(MAX(id),0)+1 FROM space_chat WHERE space=?2),
+                 ?3,?4,?5,?6,?7 FROM space WHERE gateway=?1 AND id=?2
+             RETURNING id",
+            params![
+                gateway,
+                space,
+                post.key,
+                person,
+                session,
+                post.sender,
+                post.sent_at
+            ],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(denied)?;
+    if let Some(Text {
+        body,
+        mentions,
+        target,
+    }) = post.text
+    {
+        let mentions = match target {
+            Some(target) => StoredMentions::Targeted {
+                mentions,
+                target: target.token,
+                revision: target.revision,
+            },
+            None => StoredMentions::Plain(mentions),
+        };
+        db.execute(
+            "INSERT INTO space_chat_text(space,message,body,mentions) VALUES (?1,?2,?3,?4)",
+            params![space, id, body, vis_codec::json::to_string(&mentions)?],
+        )?;
+    }
+    if !post.files.is_empty() {
+        let mut insert = db.prepare(
+            "INSERT INTO space_chat_file(space,message,position,name,media_type,bytes)
+             VALUES (?1,?2,?3,?4,?5,?6)",
+        )?;
+        for (index, file) in post.files.iter().enumerate() {
+            insert.execute(params![
+                space,
+                id,
+                index,
+                file.name,
+                file.media_type,
+                file.bytes
+            ])?;
+        }
+    }
+    let mut insert =
+        db.prepare("INSERT INTO space_chat_audience(space,message,stamp) VALUES (?1,?2,?3)")?;
+    for stamp in post.audience {
+        insert.execute(params![space, id, stamp])?;
+    }
+    Ok(id)
+}
+
+fn read_message(row: &Row<'_>) -> rusqlite::Result<Message> {
+    let author = match row.get::<_, Option<String>>(2)? {
+        Some(id) => Author::Session { id },
+        None => Author::Human { mine: row.get(3)? },
+    };
+    let (mentions, target) = match read_mentions(row, 6)? {
+        Some(StoredMentions::Targeted {
+            mentions, target, ..
+        }) => (mentions, Some(target)),
+        Some(StoredMentions::Plain(mentions)) => (mentions, None),
+        None => (Vec::new(), None),
+    };
+    Ok(Message {
+        id: row.get(0)?,
+        author,
+        sender: row.get(1)?,
+        sent_at: row.get(4)?,
+        files: Vec::new(),
+        text: row.get(5)?,
+        mentions,
+        target,
+    })
+}
+
+fn read_mentions(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<ReadMentions>> {
+    row.get::<_, Option<String>>(index)?
+        .map(|json| serde_json::from_str(&json))
+        .transpose()
+        .map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                index,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })
+}
+
+fn read_file(row: &Row<'_>) -> rusqlite::Result<File> {
+    Ok(File {
+        name: row.get(0)?,
+        media_type: row.get(1)?,
+        bytes: row.get(2)?,
+    })
 }
 
 impl Spaces {
@@ -153,8 +360,8 @@ impl Spaces {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Look up the accepted retry for the caller's current author stamp, even after withdrawal.
-    /// The caller must first check current space access.
+    /// Look up an accepted human retry, even after withdrawal. The caller checks
+    /// current Space access before deriving this exact admission stamp.
     pub fn chat_receipt(
         &self,
         space: &SharedSpaceId,
@@ -167,178 +374,160 @@ impl Spaces {
     /// Append to a space of this gateway. The first use of a retry key wins,
     /// including after withdrawal.
     pub fn chat_post(&mut self, space: &SharedSpaceId, post: &Post) -> Result<i64> {
-        self.chat_append(
+        self.chat_append_human(
             space,
+            &post.author,
             Append {
                 key: &post.key,
-                author: &post.author,
                 sender: &post.sender,
                 audience: &post.audience,
                 sent_at: post.sent_at,
-                content: Content::File(&post.file),
+                text: None,
+                files: std::slice::from_ref(&post.file),
             },
         )
     }
 
-    /// Append text with the same sequence and retry keys as files.
+    /// Append text with the same sequence and retry keys as files. A targeted
+    /// retry must match its original destination, grant revision, body, mentions, and audience.
     pub fn chat_write(&mut self, space: &SharedSpaceId, post: &TextPost) -> Result<i64> {
-        self.chat_append(
+        let target = match (post.target.as_deref(), post.revision.as_deref()) {
+            (None, None) => None,
+            (Some(token), Some(revision)) => Some(Target { token, revision }),
+            _ => return Err(denied()),
+        };
+        self.chat_append_human(
             space,
+            &post.author,
             Append {
                 key: &post.key,
-                author: &post.author,
                 sender: &post.sender,
                 audience: &post.audience,
                 sent_at: post.sent_at,
-                content: Content::Text(&post.text, &post.mentions),
+                text: Some(Text {
+                    body: &post.text,
+                    mentions: &post.mentions,
+                    target,
+                }),
+                files: &[],
             },
         )
     }
 
-    fn chat_append(&mut self, space: &SharedSpaceId, post: Append<'_>) -> Result<i64> {
+    fn chat_append_human(
+        &mut self,
+        space: &SharedSpaceId,
+        person: &[u8; 32],
+        post: Append<'_>,
+    ) -> Result<i64> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let space = space.to_bytes();
-        if let Some(id) = receipt(&tx, &self.gateway, &space, post.author, post.key)? {
-            tx.commit()?;
-            return Ok(id);
-        }
-        if !post.audience.contains(post.author) {
-            return Err(denied());
-        }
-        let (name, media_type, bytes) = match post.content {
-            Content::File(file) => (
-                Some(file.name.as_str()),
-                Some(file.media_type.as_str()),
-                Some(file.bytes.as_slice()),
-            ),
-            Content::Text(..) => (None, None, None),
-        };
-        let id = tx
-            .query_row(
-                "INSERT INTO space_chat(space,id,request_key,author,sender,sent_at,name,media_type,bytes)
-                 SELECT id,(SELECT COALESCE(MAX(id),0)+1 FROM space_chat WHERE space=?2),
-                     ?3,?4,?5,?6,?7,?8,?9 FROM space WHERE gateway=?1 AND id=?2
-                 RETURNING id",
-                params![
-                    self.gateway, space, post.key, post.author, post.sender, post.sent_at,
-                    name, media_type, bytes,
-                ],
-                |row| row.get(0),
-            )
-            .optional()?
-            .ok_or_else(denied)?;
-        if let Content::Text(body, mentions) = post.content {
-            tx.execute(
-                "INSERT INTO space_chat_text(space,message,body,mentions) VALUES (?1,?2,?3,?4)",
-                params![space, id, body, vis_codec::json::to_string(mentions)?],
-            )?;
-        }
-        {
-            let mut insert = tx.prepare(
-                "INSERT INTO space_chat_audience(space,message,stamp) VALUES (?1,?2,?3)",
-            )?;
-            for stamp in post.audience {
-                insert.execute(params![space, id, stamp])?;
+        let id = if let Some(id) = receipt(&tx, &self.gateway, &space, person, post.key)? {
+            check_human_retry(&tx, &space, id, post)?;
+            id
+        } else {
+            if !post.audience.contains(person) {
+                return Err(denied());
             }
-        }
+            append(&tx, &self.gateway, &space, Origin::Human(person), post)?
+        };
         tx.commit()?;
         Ok(id)
     }
 
     /// Return up to 51 visible messages, including withdrawal traces, in append order.
+    /// Use only a stamp resolved from current membership by the gateway.
     pub fn chat_history(
         &mut self,
         space: &SharedSpaceId,
         viewer: &[u8; 32],
         after: i64,
     ) -> Result<Vec<Message>> {
-        let mut query = self.db.prepare(
-            "SELECT m.id,m.sender,m.author=?3,m.sent_at,m.name,m.media_type,length(m.bytes),
-                    t.body,t.mentions
-             FROM space_chat_audience a JOIN space_chat m ON m.space=a.space AND m.id=a.message
-             JOIN space s ON s.id=a.space
-             LEFT JOIN space_chat_text t ON t.space=m.space AND t.message=m.id
-             WHERE s.gateway=?1 AND a.space=?2 AND a.stamp=?3 AND a.message>?4
-             ORDER BY a.message LIMIT 51",
-        )?;
-        let rows = query.query_map(
-            params![self.gateway, space.to_bytes(), viewer, after],
-            |row| {
-                let file = match row.get::<_, Option<String>>(4)? {
-                    Some(name) => Some(Metadata {
-                        name,
-                        media_type: row.get(5)?,
-                        size: row.get(6)?,
-                    }),
-                    None => None,
-                };
-                let mentions = row
-                    .get::<_, Option<String>>(8)?
-                    .map(|json| serde_json::from_str(&json))
-                    .transpose()
-                    .map_err(|error| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            8,
-                            rusqlite::types::Type::Text,
-                            Box::new(error),
-                        )
+        let space = space.to_bytes();
+        let tx = self.db.transaction()?;
+        let mut messages = {
+            let mut query = tx.prepare(
+                "SELECT m.id,m.sender,m.session,m.person=?3,m.sent_at,t.body,t.mentions
+                 FROM space_chat_audience a JOIN space_chat m ON m.space=a.space AND m.id=a.message
+                 JOIN space s ON s.id=a.space
+                 LEFT JOIN space_chat_text t ON t.space=m.space AND t.message=m.id
+                 WHERE s.gateway=?1 AND a.space=?2 AND a.stamp=?3 AND a.message>?4
+                 ORDER BY a.message LIMIT 51",
+            )?;
+            query
+                .query_map(params![self.gateway, space, viewer, after], read_message)?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        {
+            let mut query = tx.prepare(
+                "SELECT name,media_type,length(bytes) FROM space_chat_file
+                 WHERE space=?1 AND message=?2 ORDER BY position",
+            )?;
+            for message in &mut messages {
+                message.files = query
+                    .query_map(params![space, message.id], |row| {
+                        Ok(Metadata {
+                            name: row.get(0)?,
+                            media_type: row.get(1)?,
+                            size: row.get(2)?,
+                        })
                     })?
-                    .unwrap_or_default();
-                Ok(Message {
-                    id: row.get(0)?,
-                    sender: row.get(1)?,
-                    mine: row.get(2)?,
-                    sent_at: row.get(3)?,
-                    file,
-                    text: row.get(7)?,
-                    mentions,
-                })
-            },
-        )?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+                    .collect::<rusqlite::Result<_>>()?;
+            }
+        }
+        tx.commit()?;
+        Ok(messages)
     }
 
-    /// Read only a live file granted to this exact admission.
-    pub fn chat_open(&mut self, space: &SharedSpaceId, viewer: &[u8; 32], id: i64) -> Result<File> {
+    /// Read one published file for the viewer's exact current admission.
+    pub fn chat_open(
+        &mut self,
+        space: &SharedSpaceId,
+        viewer: &[u8; 32],
+        id: i64,
+        index: usize,
+    ) -> Result<File> {
         self.db
             .query_row(
-                "SELECT m.name,m.media_type,m.bytes FROM space_chat m
-                 JOIN space s ON s.id=m.space
-                 JOIN space_chat_audience a ON a.space=m.space AND a.message=m.id
-                 WHERE s.gateway=?1 AND m.space=?2 AND a.stamp=?3 AND m.id=?4
-                     AND m.bytes IS NOT NULL",
-                params![self.gateway, space.to_bytes(), viewer, id],
-                |row| {
-                    Ok(File {
-                        name: row.get(0)?,
-                        media_type: row.get(1)?,
-                        bytes: row.get(2)?,
-                    })
-                },
+                "SELECT f.name,f.media_type,f.bytes FROM space_chat_file f
+                 JOIN space s ON s.id=f.space
+                 JOIN space_chat_audience a ON a.space=f.space AND a.message=f.message
+                 WHERE s.gateway=?1 AND f.space=?2 AND a.stamp=?3 AND f.message=?4 AND f.position=?5",
+                params![self.gateway, space.to_bytes(), viewer, id, index],
+                read_file,
             )
             .optional()?
             .ok_or_else(denied)
     }
 
-    /// Clear the file atomically, retaining only the trace and the original grant.
+    /// Clear a human file atomically, retaining only the trace and original grant.
     pub fn chat_withdraw(
         &mut self,
         space: &SharedSpaceId,
         author: &[u8; 32],
         id: i64,
     ) -> Result<()> {
-        if self.db.execute(
-            "UPDATE space_chat SET name=NULL,media_type=NULL,bytes=NULL
-             WHERE space=?2 AND author=?3 AND id=?4
-               AND EXISTS(SELECT 1 FROM space WHERE gateway=?1 AND id=?2)
-               AND NOT EXISTS(SELECT 1 FROM space_chat_text WHERE space=?2 AND message=?4)",
-            params![self.gateway, space.to_bytes(), author, id],
-        )? == 0
-        {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let space = space.to_bytes();
+        let owns_file: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM space_chat m JOIN space s ON s.id=m.space
+             WHERE s.gateway=?1 AND m.space=?2 AND m.person=?3 AND m.id=?4
+                 AND NOT EXISTS(SELECT 1 FROM space_chat_text WHERE space=?2 AND message=?4))",
+            params![self.gateway, space, author, id],
+            |row| row.get(0),
+        )?;
+        if !owns_file {
             return Err(denied());
         }
+        tx.execute(
+            "DELETE FROM space_chat_file WHERE space=?1 AND message=?2",
+            params![space, id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 }

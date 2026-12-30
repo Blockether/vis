@@ -48,11 +48,18 @@ impl NativeTurns {
         }
         let forced = {
             let mut runs = self.0.runs.lock();
-            let forced = runs.running();
-            runs.force_park |= forced != 0;
-            for run in runs.active.values() {
+            let mut forced = runs.claims;
+            for run in runs
+                .active
+                .values()
+                .filter(|run| run.shutdown == Shutdown::Park)
+            {
                 run.cancel.force_park();
+                forced = forced.saturating_add(1);
             }
+            // A shared terminal path remains live, including guarded publication.
+            // It still counts toward the grace wait, but has nothing to park.
+            runs.force_park |= forced != 0;
             forced
         };
         let running = self.wait_until_idle(grace).await;
@@ -259,11 +266,16 @@ impl NativeTurns {
                     continue;
                 }
                 let facts = turn_facts(&facts, &turn).unwrap_or(facts);
-                let mut execution = self
-                    .0
-                    .factories
-                    .build(&facts, &turn, self.warmer(&sid))
-                    .await?;
+                // A stored Space address is provenance, not a live grant. Never
+                // rebuild the owner's provider or tools for a recovered request.
+                let mut execution = if turn.input.sharing.is_some() {
+                    host_commands::execution()
+                } else {
+                    self.0
+                        .factories
+                        .build(&facts, &turn, self.warmer(&sid))
+                        .await?
+                };
                 execution.route = recovered.checkpoint.route;
                 self.launch(
                     facts,

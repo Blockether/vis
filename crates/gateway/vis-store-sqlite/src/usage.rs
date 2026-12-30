@@ -50,7 +50,7 @@ const COST: &str = "coalesce(sum(i.cost_usd),0) + (
 const CHILD_TURNS:&str="SELECT s.id FROM children c CROSS JOIN session_state st ON st.session_soul_id=c.id CROSS JOIN session_turn_soul q ON q.session_state_id=st.id
     CROSS JOIN session_turn_state s ON s.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)";
 
-// Seek the newest measured turn on each branch, then its last positive iteration.
+// Seek the newest measured owner turn on each branch, then its last positive iteration.
 const LAST_MEASUREMENT: &str = "WITH RECURSIVE walk(next_state_id,hit) AS (
             SELECT (SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1),NULL
             UNION ALL SELECT st.parent_state_id,(
@@ -58,7 +58,9 @@ const LAST_MEASUREMENT: &str = "WITH RECURSIVE walk(next_state_id,hit) AS (
                 WHERE i.input_tokens>0 AND i.session_turn_state_id=(
                     SELECT s.id FROM session_turn_state s WHERE s.session_turn_soul_id=(
                         SELECT c.turn_id FROM session_turn_contribution c INDEXED BY idx_turn_measured
-                        WHERE c.measured_branch=st.id AND (?2 IS NULL OR c.turn_id<>?2)
+                        CROSS JOIN session_turn_soul q ON q.id=c.turn_id
+                        WHERE c.measured_branch=st.id AND NOT q.from_space
+                          AND (?2 IS NULL OR c.turn_id<>?2)
                         ORDER BY c.position DESC LIMIT 1)
                     ORDER BY s.version DESC LIMIT 1)
                 ORDER BY i.position DESC LIMIT 1)
@@ -74,7 +76,7 @@ fn is_failed(cells: &mut Cells<'_>) -> rusqlite::Result<bool> {
     Ok(latest_turn_status(cells)? == Some(TurnStatus::Error))
 }
 
-/// The number of the call at a turn position and step of a branch, and whether a later one exists.
+/// The ordinal of an owner call and whether a later owner turn or call exists.
 const AROUND: Columns<(u64, bool)> = columns!((
     "count(i.id) FILTER (WHERE (-c.depth,q.position,i.position) <= (-m.depth,?3,?4))",
     "max((-c.depth,q.position,coalesce(i.position,0)) > (-m.depth,?3,?4))",
@@ -86,7 +88,7 @@ pub(crate) const CALLS_AROUND: Select<(u64, bool)> = select!(
      CROSS JOIN session_turn_soul q ON q.session_state_id=c.id ",
     TURN_JOIN,
     " LEFT JOIN session_turn_iteration i ON i.session_turn_state_id=ts.id
-     WHERE m.id=?2 AND (st.parent_state_id IS NOT NULL OR q.created_at>=st.created_at)"
+     WHERE m.id=?2 AND NOT q.from_space AND (st.parent_state_id IS NOT NULL OR q.created_at>=st.created_at)"
 );
 
 /// The last measured call, and the branch of its turn.
@@ -382,6 +384,81 @@ mod tests {
         let health = usage.health.unwrap();
         assert_eq!(health.roots, Some(vec![HealthRoot::new("/linked".into())]));
         assert_eq!(health.cache_warms, Some(vec![warm]));
+    }
+
+    #[test]
+    fn space_calls_do_not_measure_owner_context_but_count_in_usage() {
+        let store = SqliteStore::memory().unwrap();
+        let sid = store
+            .session_create(&NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let measured = |from_space, input, limit| {
+            let turn = store
+                .turn_create(&NewTurn {
+                    session_id: sid.clone(),
+                    from_space,
+                    status: Some(TurnStatus::Running),
+                    ..Default::default()
+                })
+                .unwrap();
+            store
+                .iteration_append(&NewIteration {
+                    turn_id: turn.clone(),
+                    tokens: Some(Tokens {
+                        input: Some(input),
+                        ..Default::default()
+                    }),
+                    request_health: Some(StoredHealth {
+                        model_input_limit: Some(limit),
+                        ..Default::default()
+                    }),
+                    cost_usd: Some(0.125),
+                    ..Default::default()
+                })
+                .unwrap();
+            turn
+        };
+        measured(true, 23, 1000);
+        assert_eq!(store.session_last_measurement(&sid).unwrap(), None);
+        let space_only = store.session_usage(&sid, false).unwrap().unwrap();
+        assert_eq!(space_only.input_tokens, 23);
+        assert!(space_only.health.is_none());
+
+        let owner = measured(false, 12, 100);
+        let shared = measured(true, 45, 2000);
+        let usage = store.session_usage(&sid, false).unwrap().unwrap();
+        assert_eq!(usage.turn_count, 3);
+        assert_eq!(usage.iteration_count, 3);
+        assert_eq!(usage.input_tokens, 80);
+        assert!((usage.cost_usd - 0.375).abs() < f64::EPSILON);
+        let health = usage.health.unwrap();
+        assert_eq!(health.last_request_tokens, 12);
+        assert_eq!(health.model_input_limit, Some(100));
+        assert_eq!(health.call, 1);
+        assert!(!health.stale);
+
+        let (tokens, measurement) = store.session_last_measurement(&sid).unwrap().unwrap();
+        assert_eq!(tokens, 12);
+        assert_eq!(measurement.model_input_limit, Some(100));
+        assert_eq!(
+            store
+                .previous_session_request_usage(&sid, None)
+                .unwrap()
+                .unwrap()
+                .last_request_turn_id,
+            owner
+        );
+        assert_eq!(
+            store
+                .turn_latest_request_usage(&shared)
+                .unwrap()
+                .unwrap()
+                .input_tokens,
+            45
+        );
     }
 
     #[test]

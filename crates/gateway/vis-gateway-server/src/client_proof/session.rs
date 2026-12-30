@@ -1,20 +1,14 @@
 //! Private host only. The host serializes membership changes with dispatch,
 //! approves the root and runtime separately, and never accepts row IDs from peers.
 pub mod settings;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Private admission only until project isolation and authenticated routing are verified"
-    )
-)]
-pub(crate) mod steering;
 use super::{
     IdentityId, Invalid,
     authority::Authority,
     credentials::{Approved, Credential},
-    enrollment::{ClientPurpose, Parties, Target},
+    enrollment::{ClientPurpose, Parties, Registry, Target},
+    roster::{Person, Roster},
 };
+use vis_gateway_core::membership::Role;
 use vis_store::{NewSession, SessionRecord};
 use vis_store_sqlite::{
     SqliteStore,
@@ -23,6 +17,25 @@ use vis_store_sqlite::{
         browse::{Page, Query},
     },
 };
+
+/// Read the live Space roster under the authority's login lock.
+pub(crate) trait Admissions: Approved {
+    fn active_people(&self) -> Result<Vec<(IdentityId, Role)>, Invalid>;
+    fn admission(&self, gateway: IdentityId, human: IdentityId) -> Result<(Person, bool), Invalid>;
+}
+
+impl Admissions for Roster {
+    fn active_people(&self) -> Result<Vec<(IdentityId, Role)>, Invalid> {
+        Ok(self.people())
+    }
+
+    fn admission(&self, gateway: IdentityId, human: IdentityId) -> Result<(Person, bool), Invalid> {
+        if self.gateway() != gateway {
+            return Err(Invalid);
+        }
+        Ok((self.person(human)?, self.returning(human)))
+    }
+}
 
 pub(crate) fn label(gateway: IdentityId, human: IdentityId) -> String {
     let mut bytes = b"vis:session-owner\0".to_vec();

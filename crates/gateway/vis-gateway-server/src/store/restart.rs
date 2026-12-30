@@ -763,6 +763,145 @@ mod tests {
         worker.join().unwrap();
     }
 
+    struct IgnoreHandoff;
+
+    impl vis_gateway_core::turns::Handoff for IgnoreHandoff {
+        fn guarded(&self, work: &mut dyn FnMut()) {
+            work();
+        }
+
+        fn publish(
+            &self,
+            _: String,
+            _: Vec<vis_gateway_core::turns::CopyFile>,
+        ) -> vis_codec::future::BoxFuture<'_, ()> {
+            Box::pin(std::future::ready(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn an_expired_shared_turn_does_not_hold_owner_work() {
+        check_expired_turn_queue(true).await;
+    }
+
+    #[tokio::test]
+    async fn an_expired_owner_turn_still_holds_owner_work() {
+        check_expired_turn_queue(false).await;
+    }
+
+    async fn check_expired_turn_queue(shared: bool) {
+        use vis_engine::queue::{Admission, SessionQueue};
+        use vis_gateway_core::turns::Sharing;
+
+        let home = super::super::tests::Shadow::new();
+        let path = home.0.join("db").to_string_lossy().into_owned();
+        let (store, opened, worker) = NativeStore::start(path.clone(), home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let sid = store
+            .call(|w| {
+                w.db.session_create(&db::NewSession {
+                    root: "/work".into(),
+                    ..Default::default()
+                })
+            })
+            .await
+            .unwrap();
+        let owner = db::PendingOwner {
+            owner_pid: Some(i64::from(std::process::id())),
+            owner_started_at: None,
+        };
+        let mut queue = SessionQueue::new(sid.clone());
+        let active = queue
+            .submit(Admission {
+                turn_id: "active".into(),
+                now: 1,
+                input: Submission {
+                    request: "First request".into(),
+                    sharing: shared.then(|| {
+                        Sharing::new("space".into(), 1, std::sync::Arc::new(IgnoreHandoff))
+                    }),
+                    ..Default::default()
+                },
+                previews: Default::default(),
+            })
+            .unwrap()
+            .turn;
+        let claim = store
+            .save_queue(
+                sid.clone(),
+                &queue,
+                Some(Checkpoint::initial(&active, None)),
+                Vec::new(),
+                owner,
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let queued = queue
+            .submit(Admission {
+                turn_id: "owner-next".into(),
+                now: 2,
+                input: Submission {
+                    request: "Next request".into(),
+                    ..Default::default()
+                },
+                previews: Default::default(),
+            })
+            .unwrap()
+            .turn;
+        assert_eq!(queued.status, Status::Queued);
+        store
+            .save_queue(sid.clone(), &queue, None, Vec::new(), owner, None)
+            .await
+            .unwrap();
+        store.disown_pending_turns().await.unwrap();
+        drop(store);
+        worker.join().unwrap();
+
+        let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
+        opened.await.unwrap().unwrap();
+        let row = store
+            .pending_turns()
+            .await
+            .unwrap()
+            .turns
+            .into_iter()
+            .find(|row| row.kind == db::PendingKind::Parked)
+            .unwrap();
+        assert!(
+            store
+                .resume_turn(row, owner, Some(2))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let run = Run {
+            session_id: sid.clone(),
+            turn_id: active.turn_id,
+            run_id: claim.state_id.into_string(),
+        };
+        assert_eq!(
+            settled(&store, &run).await.0,
+            Some(db::TurnStatus::Interrupted)
+        );
+        let (turns, hold) = store.load_queue(sid.clone()).await.unwrap();
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].turn_id, queued.turn_id);
+        assert_eq!(
+            hold.as_ref().map(|hold| hold.reason),
+            (!shared).then_some(vis_contract::turns::QueuePauseReason::TurnInterrupted)
+        );
+        let mut restored = SessionQueue::new(sid);
+        restored.restore(turns, hold);
+        assert_eq!(
+            restored.drain_idle(2).launch,
+            shared.then_some(queued.turn_id)
+        );
+        drop(store);
+        worker.join().unwrap();
+    }
+
     #[tokio::test]
     async fn an_expired_row_that_another_owner_took_is_left_alone() {
         check_takeover(false, Some(2)).await;

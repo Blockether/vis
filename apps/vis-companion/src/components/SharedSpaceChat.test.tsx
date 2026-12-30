@@ -55,7 +55,7 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); });
 
-function gateway(chat: (call: GatewayCall) => unknown) {
+function gateway(chat: (call: GatewayCall) => unknown, sharing = false) {
   return mockGateway({
     identitySigner: new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])),
     identityChat: call => {
@@ -63,6 +63,7 @@ function gateway(chat: (call: GatewayCall) => unknown) {
       expect(call.headers.get('authorization')).toBe(credential);
       expect(call.headers.get('content-type')).toBe('application/json');
       expect(call.init).toMatchObject({ credentials: 'omit', redirect: 'error', mode: 'same-origin', cache: 'no-store' });
+      if (!sharing && call.params.action === 'sessions') return { sessions: [] };
       return chat(call);
     },
     transcript: { offset: 0, total: 1, turns: [{ turn_id: 'failed-turn', status: 'failed', attachments: [
@@ -71,261 +72,799 @@ function gateway(chat: (call: GatewayCall) => unknown) {
   });
 }
 
-it('keeps My sessions visible but disabled while checking access', () => {
+it('keeps Sessions visible but disabled while checking access', () => {
   const load = vi.fn();
   render(<SpaceConversation space={scope} checking shortcuts={{ load, open: vi.fn() }} />);
-  expect(screen.getByRole('button', { name: 'My sessions' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Sessions' })).toBeDisabled();
   expect(screen.queryByRole('region', { name: 'Private shortcuts' })).toBeNull();
   expect(load).not.toHaveBeenCalled();
 });
 
-const agentRoom = { ...scope, id: `space:${'a'.repeat(32)}` };
-it('refreshes agent choices on Send acceptance and login rotation without replaying the decision', async () => {
-  vi.stubEnv('VITE_VIS_SPACE_AGENTS', '1');
-  const audience = '1'.repeat(64);
-  const human = '2'.repeat(64);
-  const handle = '3'.repeat(64);
-  const row = { human, alias: 'Planner', ticket: '4'.repeat(64), kind: 'invited' };
-  const offer = { space: agentRoom.id, scope: '5'.repeat(64), agent: '6'.repeat(64), audience: [human, handle] };
-  const history = { ...chatPage([]), audience, people: [{ id: human, name: 'Alice', mine: false }, people[1]] };
-  gateway(() => history);
-  const ordinary = fetch;
-  const calls: string[] = [];
-  let granted = false;
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(input);
-    if (!path.startsWith('/v1/identity/agents/')) return ordinary(input, init);
-    const action = path.slice(path.lastIndexOf('/') + 1);
-    calls.push(action);
-    if (action === 'catalog') return Response.json({ audience, own: [], peers: granted ? [handle] : [] });
-    if (action === 'access') return Response.json({ audience, rows: granted ? [] : [row] });
-    if (action === 'accept') {
-      granted = true;
-      return Response.json({ accepted: true });
-    }
-    if (action === 'discover') {
-      offer.scope = String(calls.filter(item => item === 'discover').length).repeat(64);
-      return Response.json({ audience, alias: row.alias, human, offer });
-    }
-    if (action === 'ask') {
-      expect(init?.body).toBe(JSON.stringify({ scope: offer.scope, space: offer.space, agent: offer.agent,
-        question: calls.filter(item => item === 'ask').length === 1 ? 'First' : 'Second' }));
-      return Response.json({ space: offer.space, scope: offer.scope, accepted: true });
-    }
-    throw new Error('Unplanned action');
-  });
-  render(<SpaceConversation space={agentRoom} shortcuts={{ load: async () => [], open: vi.fn() }} />);
-  await vi.waitFor(() => expect(calls).toContain('catalog'));
-  click('My sessions');
-  fireEvent.click(await screen.findByRole('button', { name: 'Accept Send for @Alice/Planner' }));
-  await vi.waitFor(() => expect(calls).toContain('discover'));
-  const editor = screen.getByRole('textbox', { name: 'Message' });
-  fireEvent.change(editor, { target: { value: '@Alice/' } });
-  expect(await screen.findByRole('option', { name: 'Alice/Planner · Agent' })).toBeVisible();
-  offered = `Vis-Identity ${'ab'.repeat(32)}.${'cd'.repeat(64)}`;
-  await act(async () => { await (await import('../lib/identity-transport')).identityLogin(credential, true); });
-  await vi.waitFor(() => expect(calls.filter(action => action === 'discover')).toHaveLength(2));
-  for (const question of ['First', 'Second']) {
-    const message = screen.getByRole('textbox', { name: 'Message' });
-    fireEvent.change(message, { target: { value: question === 'First' ? '@Alice/P' : '@Alice/Pl' } });
-    fireEvent.click(await screen.findByRole('option', { name: 'Alice/Planner · Agent' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Question for @Alice/Planner' }), { target: { value: question } });
-    click('Send question');
-    await screen.findByText('Question accepted.');
-    click('Back to chat');
-  }
-  expect(calls.filter(action => action === 'ask')).toHaveLength(2);
-  expect(calls.filter(action => action === 'accept')).toHaveLength(1);
-});
+const sharingPeople = [
+  { id: 'a'.repeat(64), name: 'Alice', mine: false },
+  { id: 'b'.repeat(64), name: 'Bob', mine: true },
+];
+const planner = {
+  session: 'opaque-planner', title: 'Planner', owner: sharingPeople[0].id,
+  mine: false, attached: true, send: true, revision: 'revision-one',
+  permissions: [{ human: sharingPeople[1].id, state: 'granted' }],
+};
 
-function agentHost() {
-  const binding = { space: agentRoom.id, scope: '1'.repeat(64), agent: '2'.repeat(64), audience: ['3'.repeat(64), '4'.repeat(64)] };
-  const pin = { role: 'member', binding, frame: binding } as const;
-  const ask = vi.fn(async () => ({ scope: binding.scope, space: binding.space, accepted: true }));
-  const listeners = new Set<() => void>();
-  let valid = true;
-  const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
-  const channel = { current: () => valid ? pin : null, subscribe, ask, read: vi.fn() };
-  let attached = false;
-  const change = vi.fn(async () => { attached = !attached; });
-  const list = vi.fn(async () => [{ session, alias: 'Research', attached, change }]);
-  const roster = { space: agentRoom.id, audience: 'reviewed', list,
-    agents: [{ person: 'alice', alias: 'Planner', channel, pin }] };
-  const agents = { current: () => valid ? roster : null, subscribe };
-  return { agents, ask, list, change, binding, revoke() { valid = false; listeners.forEach(fn => fn()); } };
+function sharingPage(messages: object[] = []) {
+  return { ...chatPage(messages), people: sharingPeople };
 }
 
-it('finishes loading member sessions before asking for agent access', async () => {
-  const host = agentHost();
-  gateway(() => chatPage([]));
-  const load = async () => {
-    await new Promise(resolve => setTimeout(resolve, 40));
-    expect(host.list).not.toHaveBeenCalled();
-    return [{ id: session, title: 'Private draft' }];
-  };
-  render(<SpaceConversation space={agentRoom} agents={host.agents} shortcuts={{ load, open: vi.fn() }} />);
-  click('My sessions');
-  expect(await screen.findByRole('button', { name: 'Attach Private draft' })).toBeVisible();
-  expect(host.list).toHaveBeenCalledOnce();
-});
-
-it('attaches and detaches only the reviewed agent and never publishes the private title', async () => {
-  const host = agentHost();
-  const server = gateway(() => chatPage([]));
+it('shares an existing session without sending its private shortcut ID', async () => {
+  let attached = false;
+  let permission: 'invited' | 'granted' | undefined;
+  let revision = 'revision-one';
+  const server = gateway(({ params, body }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') {
+      expect(body).toEqual({ space: scope.id, audience: 'reviewed' });
+      return { sessions: [{ ...planner, title: 'Draft', owner: sharingPeople[1].id, mine: true,
+        attached, send: false, revision, permissions: permission ? [{ human: sharingPeople[0].id, state: permission }] : [] }] };
+    }
+    if (params.action === 'session-share') {
+      expect(body).toMatchObject({ space: scope.id, audience: 'reviewed', revision, session: planner.session });
+      if (typeof body === 'object' && body !== null && 'action' in body) {
+        switch (body.action) {
+          case 'attach': attached = true; break;
+          case 'invite': expect(body).toMatchObject({ human: sharingPeople[0].id }); permission = 'invited'; break;
+          case 'cancel': permission = undefined; break;
+          case 'detach': attached = false; break;
+          default: throw new Error('Unexpected change');
+        }
+      }
+      revision += '-next';
+      return { ok: true };
+    }
+    throw new Error('Unexpected request');
+  }, true);
   const open = vi.fn();
-  render(<SpaceConversation space={agentRoom} agents={host.agents} shortcuts={{ load: async () => [{ id: session, title: 'Private draft' }], open }} />);
-  click('My sessions');
-  fireEvent.click(await screen.findByRole('button', { name: 'Attach Private draft' }));
-  expect(screen.getByText('@Bob/Research')).toBeVisible();
-  await screen.findByRole('button', { name: 'Detach Private draft' });
-  click('Open Private draft');
+  render(<SpaceConversation space={scope} shortcuts={{ load: async () => [{ id: session, title: 'Draft' }], open }} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Open Draft' }));
   expect(open).toHaveBeenCalledWith(session);
-  click('Detach Private draft');
-  await screen.findByRole('button', { name: 'Attach Private draft' });
-  expect(host.change).toHaveBeenCalledTimes(2);
-  expect(server.to('identityChat').map(c => c.params.action)).toEqual(['history']);
-});
-
-it('updates an open My sessions panel when the directory arrives late', async () => {
-  gateway(() => chatPage([]));
-  const host = agentHost();
-  const shortcuts = { load: async () => [{ id: session, title: 'Private draft' }], open: vi.fn() };
-  const view = render(<SpaceConversation space={agentRoom} shortcuts={shortcuts} />);
-  click('My sessions');
-  await screen.findByRole('button', { name: 'Open Private draft' });
-  expect(host.list).not.toHaveBeenCalled();
-  view.rerender(<SpaceConversation space={agentRoom} agents={host.agents} shortcuts={shortcuts} />);
-  expect(await screen.findByRole('button', { name: 'Attach Private draft' })).toBeVisible();
-  expect(host.list).toHaveBeenCalledOnce();
-  expect(host.change).not.toHaveBeenCalled();
-});
-
-it('accepts Send explicitly without attaching or posting to chat', async () => {
-  const host = agentHost();
-  const original = host.agents.current();
-  const decide = vi.fn(async () => {});
-  const access = vi.fn(async () => [{ alias: 'Planner', human: 'alice', kind: 'invited' as const, decide }]);
-  if (!original) throw new Error('Missing host');
-  const roster = { ...original, access };
-  const agents = { ...host.agents, current: () => roster };
-  const server = gateway(() => chatPage([]));
-  render(<SpaceConversation space={agentRoom} agents={agents} shortcuts={{ load: async () => [], open: vi.fn() }} />);
-  click('My sessions');
-  const accept = await screen.findByRole('button', { name: 'Accept Send for @Alice/Planner' });
-  expect(decide).not.toHaveBeenCalled();
-  fireEvent.click(accept);
-  await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('accept', expect.any(AbortSignal)));
-  expect(host.change).not.toHaveBeenCalled();
-  expect(server.to('identityChat').map(c => c.params.action)).toEqual(['history']);
-});
-
-it('never upgrades a private pin without an authenticated host', async () => {
-  const server = gateway(({ params }) => params.action === 'history' ? chatPage([]) : { sessions: [session] });
-  render(<SpaceConversation space={agentRoom} shortcuts={{ load: async () => [{ id: session, title: 'Private draft' }], open: vi.fn() }} />);
-  click('My sessions');
-  await screen.findByRole('button', { name: 'Open Private draft' });
-  expect(screen.queryByRole('button', { name: /^(Attach|Detach) / })).toBeNull();
-  expect(server.to('identityChat').map(c => c.params.action)).toEqual(['history']);
-});
-
-it('keeps the whole draft private after choosing an agent mid-message', async () => {
-  gateway(() => chatPage([]));
-  render(<SpaceConversation space={agentRoom} agents={agentHost().agents} />);
-  const editor = await screen.findByRole('textbox', { name: 'Message' });
-  const draft = '@Alice/Planner private question';
-  fireEvent.change(editor, { target: { value: draft, selectionStart: 14, selectionEnd: 14 } });
-  fireEvent.click(screen.getByRole('option', { name: 'Alice/Planner · Agent' }));
-  click('Back to chat');
-  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(draft);
-  expect(button('Send message')).toBeDisabled();
-});
-
-it('checks the new roster after attachment without replaying the change', async () => {
-  const { spaceAgentDirectory } = await import('../lib/space-agent-directory');
-  const audience = '1'.repeat(64);
-  gateway(() => ({ ...chatPage([]), audience }));
-  const listeners = new Set<() => void>();
-  const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
-  const actions: string[] = [];
-  let attached = false;
-  const exchange = async (action: string) => {
-    actions.push(action);
-    if (action === 'attach') {
-      attached = true;
-      current = replacement;
-      listeners.forEach(fn => fn());
-      return Response.json({ accepted: true });
-    }
-    return Response.json({ ticket: '2'.repeat(64), alias: 'Research', audience, attached });
-  };
-  const create = () => spaceAgentDirectory({ login: () => credential, space: agentRoom.id, audience,
-    own: new Map([[session, exchange]]), peers: [], subscribe: () => () => {} }, new AbortController().signal);
-  const replacement = (await create()).current();
-  let current = (await create()).current();
-  const agents = { current: () => current, subscribe };
-  render(<SpaceConversation space={agentRoom} agents={agents} shortcuts={{ load: async () => [{ id: session, title: 'Private draft' }], open: vi.fn() }} />);
-  click('My sessions');
-  fireEvent.click(await screen.findByRole('button', { name: 'Attach Private draft' }));
-  expect(await screen.findByRole('button', { name: 'Detach Private draft' })).toBeVisible();
-  expect(actions).toEqual(['list', 'attach', 'list']);
-});
-
-async function selectPlanner() {
-  const host = agentHost();
-  const server = gateway(() => chatPage([]));
-  render(<SpaceConversation space={agentRoom} agents={host.agents} />);
-  const editor = await screen.findByRole('textbox', { name: 'Message' });
-  fireEvent.change(editor, { target: { value: '@Alice/' } });
-  fireEvent.click(screen.getByRole('option', { name: 'Alice/Planner · Agent' }));
-  fireEvent.change(screen.getByRole('textbox', { name: 'Question for @Alice/Planner' }), { target: { value: 'Plan it' } });
-  return { host, server };
-}
-
-it('keeps chat drafts separate from agent questions and never sends an unselected address', async () => {
-  const host = agentHost();
-  const server = gateway(() => chatPage([]));
-  render(<SpaceConversation space={agentRoom} agents={host.agents} />);
-  const editor = await screen.findByRole('textbox', { name: 'Message' });
-  fireEvent.change(editor, { target: { value: 'Notes @Alice/Planner' } });
-  expect(button('Send message')).toBeDisabled();
-  fireEvent.keyDown(editor, { key: 'Enter' });
-  const question = screen.getByRole('textbox', { name: 'Question for @Alice/Planner' });
-  expect(question).toHaveValue('');
-  fireEvent.change(question, { target: { value: 'Only for the agent' } });
-  click('Back to chat');
-  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Notes @Alice/Planner');
-  expect(host.ask).not.toHaveBeenCalled();
-  expect(server.to('identityChat').map(c => c.params.action)).toEqual(['history']);
-});
-
-it('keeps an agent address private after its owner leaves the Space', async () => {
-  const server = gateway(() => ({ ...chatPage([]), people: people.filter(p => p.mine) }));
-  render(<SpaceConversation space={agentRoom} />);
-  const editor = await screen.findByRole('textbox', { name: 'Message' });
-  for (const draft of ['(@Alice/Planner confidential)', 'Ask @Alice Smith/Planner confidential']) {
-    fireEvent.change(editor, { target: { value: draft } });
-    expect(button('Send message')).toBeDisabled();
+  for (const action of ['Attach Draft', 'Invite Send for Alice to Draft', 'Cancel Send invite for Alice to Draft', 'Detach Draft']) {
+    await vi.waitFor(() => expect(button(action)).toBeEnabled());
+    click(action);
   }
-  expect(server.to('identityChat').map(c => c.params.action)).toEqual(['history']);
+  await screen.findByRole('button', { name: 'Attach Draft' });
+  expect(server.to('identityChat').filter(call => call.params.action === 'session-share')).toHaveLength(4);
+  expect(JSON.stringify(server.to('identityChat').map(call => call.body))).not.toContain(session);
 });
 
-it('addresses an explicitly selected agent through MSG-06, never human chat', async () => {
-  const { host, server } = await selectPlanner();
-  click('Send question');
-  await screen.findByText('Question accepted.');
-  const { scope: token, space, agent } = host.binding;
-  expect(host.ask).toHaveBeenCalledWith({ scope: token, space, agent, question: 'Plan it' }, expect.anything());
-  expect(host.ask).toHaveBeenCalledOnce();
-  expect(server.to('identityChat').every(c => c.params.action === 'history')).toBe(true);
+it('keeps the selected Read right after an unconfirmed invite and retries with the refreshed revision', async () => {
+  const initial = { ...planner, title: 'Draft', owner: sharingPeople[1].id, mine: true, send: false, permissions: [] };
+  let attempts = 0;
+  let releaseCatalog = (_: object) => {};
+  const refreshed = new Promise<object>(resolve => { releaseCatalog = resolve; });
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') {
+      if (attempts === 0) return { sessions: [initial] };
+      if (attempts === 1) return refreshed;
+      return { sessions: [{ ...initial, revision: 'revision-three',
+        permissions: [{ human: sharingPeople[0].id, right: 'read', state: 'invited' }] }] };
+    }
+    if (params.action === 'session-share') return attempts++ === 0 ? reply(503) : { ok: true };
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  fireEvent.click(await screen.findByRole('combobox', { name: 'Right for Alice to Draft' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Read' }));
+  const invite = 'Invite Read for Alice to Draft';
+  click(invite);
+  await screen.findByText('Could not confirm the change. Check the current access before trying again.');
+  await screen.findByText('Checking session access…');
+  expect(screen.queryByRole('button', { name: invite })).toBeNull();
+  await act(async () => releaseCatalog({ sessions: [{ ...initial, revision: 'revision-two' }] }));
+  expect(attempts).toBe(1);
+  click(invite);
+  await screen.findByText('Read invited');
+  expect(server.to('identityChat').filter(call => call.params.action === 'session-share').map(call => call.body)).toEqual(
+    ['revision-one', 'revision-two'].map(revision => ({ space: scope.id, audience: 'reviewed', session: planner.session,
+      action: 'invite', human: sharingPeople[0].id, right: 'read', revision })),
+  );
 });
 
-it('never downgrades a revoked agent question to a public message', async () => {
-  const { host, server } = await selectPlanner();
-  act(host.revoke);
-  expect(button('Send question')).toBeDisabled();
-  expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
-  expect(host.ask).not.toHaveBeenCalled();
-  expect(server.to('identityChat').every(c => c.params.action === 'history')).toBe(true);
+it('accepts Send explicitly, then sends a structured mention with the ordinary composer', async () => {
+  let granted = false;
+  let written = false;
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage(written ? [{ ...older, sender: 'Planner', session: planner.session, text: 'Ready.' }] : []);
+    if (params.action === 'sessions') return { sessions: [{ ...planner, send: granted,
+      permissions: [{ human: sharingPeople[1].id, state: granted ? 'granted' : 'invited' }] }] };
+    if (params.action === 'session-share') { granted = true; return { ok: true }; }
+    if (params.action === 'write') { written = true; return { id: older.id }; }
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  const editor = await screen.findByRole('textbox', { name: 'Message' });
+  fireEvent.change(editor, { target: { value: '@Alice/Planner ready?' } });
+  expect(button('Send message')).toBeDisabled();
+  click('Sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Accept Send for Planner' }));
+  await screen.findByRole('button', { name: 'Leave Send for Planner' });
+  expect(server.to('identityChat').find(call => call.params.action === 'session-share')?.body)
+    .toEqual({ space: scope.id, audience: 'reviewed', session: planner.session, revision: planner.revision, action: 'accept' });
+  click('Sessions');
+  fireEvent.change(editor, { target: { value: '@Alice/Pl' } });
+  fireEvent.click(await screen.findByRole('option', { name: 'Alice/Planner · Session' }));
+  expect(editor).toHaveValue('@Alice/Planner ');
+  fireEvent.change(editor, { target: { value: '@Alice/Planner ready?' } });
+  click('Send message');
+  expect(await screen.findByText('Ready.')).toBeVisible();
+  expect(screen.getByText('Planner')).toBeVisible();
+  expect(server.to('identityChat').find(call => call.params.action === 'write')?.body)
+    .toMatchObject({ text: '@Alice/Planner ready?', mentions: [], session: planner.session, revision: planner.revision });
+});
+
+it('invalidates mention suggestions when leaving Send even if closing Sessions aborts the response', async () => {
+  const another = { ...planner, session: 'opaque-notes', title: 'Notes' };
+  let committed = false;
+  let mutation: AbortSignal | undefined;
+  const server = gateway(({ params, init }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') return { sessions: committed ? [another] : [planner, another] };
+    if (params.action === 'session-share') {
+      mutation = init.signal ?? undefined;
+      committed = true;
+      return new Promise(() => {});
+    }
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  const leave = await screen.findByRole('button', { name: 'Leave Send for Planner' });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: '@Alice/' } });
+  await screen.findByRole('option', { name: 'Alice/Planner · Session' });
+  const reads = server.to('identityChat').filter(call => call.params.action === 'sessions').length;
+
+  fireEvent.click(leave);
+  expect(screen.queryByRole('option', { name: 'Alice/Planner · Session' })).toBeNull();
+  await vi.waitFor(() => expect(mutation?.aborted).toBe(false));
+  click('Refresh chat');
+  await vi.waitFor(() => expect(button('Refresh chat')).toBeEnabled());
+  expect(server.to('identityChat').filter(call => call.params.action === 'sessions')).toHaveLength(reads);
+
+  click('Sessions');
+  expect(mutation?.aborted).toBe(true);
+  expect(screen.queryByRole('option', { name: 'Alice/Planner · Session' })).toBeNull();
+  await screen.findByRole('option', { name: 'Alice/Notes · Session' });
+  expect(screen.queryByRole('option', { name: 'Alice/Planner · Session' })).toBeNull();
+});
+
+it.each(['headers', 'body'])('offers an explicit retry when a session mention stalls at %s', async stalled => {
+  let writes = 0;
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') return { sessions: [planner] };
+    if (params.action === 'write') {
+      if (++writes > 1) return { id: sender.id };
+      return stalled === 'headers' ? new Promise<Response>(() => {}) : Object.assign(reply(200), { text: () => new Promise<string>(() => {}) });
+    }
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  const editor = await screen.findByRole('textbox', { name: 'Message' });
+  fireEvent.change(editor, { target: { value: '@Alice/Pl' } });
+  fireEvent.click(await screen.findByRole('option', { name: 'Alice/Planner · Session' }));
+  fireEvent.change(editor, { target: { value: '@Alice/Planner ready?' } });
+  vi.useFakeTimers();
+  try {
+    click('Send message');
+    await act(async () => { await vi.advanceTimersByTimeAsync(29_999); });
+    expect(button('Sending…')).toBeDisabled();
+    expect(writes).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(button('Retry message')).toBeEnabled();
+    expect(writes).toBe(1);
+    const calls = () => server.to('identityChat').filter(call => call.params.action === 'write');
+    expect(calls()[0]?.init.signal?.aborted).toBe(true);
+    click('Retry message');
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(calls().map(call => call.body)).toEqual([calls()[0]?.body, calls()[0]?.body]);
+    expect(editor).toHaveValue('');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(['unchanged', 'text', 'audience', 'session', 'revision'] as const)(
+  'retries a refused session mention with the same request only if unchanged (%s)', async change => {
+    let writes = 0;
+    const server = gateway(({ params }) => {
+      if (params.action === 'history') return { ...sharingPage(),
+        audience: writes && change === 'audience' ? 'new-audience' : 'reviewed' };
+      if (params.action === 'sessions') return { sessions: [{ ...planner,
+        session: writes && change === 'session' ? 'other-planner' : planner.session,
+        revision: writes && change === 'revision' ? 'revision-two' : planner.revision }] };
+      // A full queue can refuse the turn even though the chat message was recorded.
+      if (params.action === 'write') return ++writes === 1 ? reply(403) : { id: sender.id };
+      throw new Error('Unexpected request');
+    }, true);
+    render(<SpaceConversation space={scope} />);
+    const editor = await screen.findByRole('textbox', { name: 'Message' });
+    const choosePlanner = async () => {
+      fireEvent.change(editor, { target: { value: '@Alice/Pl' } });
+      fireEvent.click(await screen.findByRole('option', { name: 'Alice/Planner · Session' }));
+    };
+    await choosePlanner();
+    fireEvent.change(editor, { target: { value: '@Alice/Planner ready?' } });
+    click('Send message');
+    await screen.findByRole('button', { name: 'Use this audience' });
+    await act(async () => {});
+    expect(button('Send message')).toBeDisabled();
+    expect(writes).toBe(1);
+    click('Use this audience');
+    if (change === 'session' || change === 'revision') {
+      await screen.findByText('Choose the session again or remove the outdated mention.');
+      expect(button('Send message')).toBeDisabled();
+      await choosePlanner();
+      fireEvent.change(editor, { target: { value: '@Alice/Planner ready?' } });
+    }
+    if (change === 'text') fireEvent.change(editor, { target: { value: '@Alice/Planner later?' } });
+    expect(button('Send message')).toBeEnabled();
+    click('Send message');
+    await act(async () => {});
+    const calls = server.to('identityChat').filter(call => call.params.action === 'write');
+    expect(calls).toHaveLength(2);
+    const [first, retry] = calls.map(call => call.body as import('../lib/identity-chat').SpaceWrite);
+    expect(retry).toEqual({ ...first,
+      text: change === 'text' ? '@Alice/Planner later?' : first.text,
+      audience: change === 'audience' ? 'new-audience' : first.audience,
+      session: change === 'session' ? 'other-planner' : first.session,
+      revision: change === 'revision' ? 'revision-two' : first.revision,
+      request: expect.stringMatching(/^[\da-f-]{36}$/),
+    });
+    if (change === 'unchanged') expect(retry.request).toBe(first.request);
+    else expect(retry.request).not.toBe(first.request);
+    expect(editor).toHaveValue('');
+  },
+);
+
+it('keeps Direct, Read, Interrupt and Approve independent of room Send', async () => {
+  let accepted = false;
+  let completed = false;
+  let revoked = false;
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') return { sessions: [{ ...planner, send: false,
+      permissions: [
+        { human: sharingPeople[1].id, right: 'direct', state: accepted ? 'granted' : 'invited' },
+        ...(!revoked ? [{ human: sharingPeople[1].id, right: 'read', state: 'granted' }] : []),
+        { human: sharingPeople[1].id, right: 'interrupt', state: 'invited' },
+        { human: sharingPeople[1].id, right: 'approve', state: 'invited' },
+      ], revision: revoked ? 'revoked-read' : accepted ? 'accepted-direct' : planner.revision }] };
+    if (params.action === 'session-share') { accepted = true; return { ok: true }; }
+    if (params.action === 'session-turn') return { id: 'opaque-turn', status: 'queued' };
+    if (params.action === 'session-history') return { turns: completed ? [
+      { id: 'opaque-turn', status: 'completed', question: 'Private prompt', answer: 'Private answer' },
+    ] : [{ id: 'previous-turn', status: 'streaming', question: 'Earlier private turn' }] };
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  expect(await screen.findByRole('button', { name: 'Accept Interrupt for Planner' })).toBeVisible();
+  expect(button('Accept Approve for Planner')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Accept Send for Planner' })).toBeNull();
+  fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
+  expect(screen.queryByRole('textbox', { name: 'Private message' })).toBeNull();
+  await screen.findByText('Running');
+  expect(screen.queryByRole('button', { name: 'Interrupt turn' })).toBeNull();
+  click('Accept Direct for Planner');
+  const changes = () => server.to('identityChat').filter(call => call.params.action === 'session-share');
+  await screen.findByRole('button', { name: 'Leave Direct for Planner' });
+  expect(changes()[0]?.body).toMatchObject({ action: 'accept', right: 'direct' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
+  const privateEditor = await screen.findByRole('textbox', { name: 'Private message' });
+  fireEvent.change(privateEditor, { target: { value: 'Private prompt' } });
+  await vi.waitFor(() => expect(button('Send privately')).toBeEnabled());
+  click('Send privately');
+  expect(await screen.findByText('Private turn: Queued')).toBeVisible();
+  const [send] = server.to('identityChat').filter(call => call.params.action === 'session-turn');
+  expect(send?.body).toEqual({ space: scope.id, audience: 'reviewed', session: planner.session,
+    revision: 'accepted-direct', request: expect.stringMatching(/^[0-9a-f-]{36}$/), text: 'Private prompt' });
+  expect(server.to('identityChat').filter(call => call.params.action === 'write')).toHaveLength(0);
+  const transcript = screen.getByRole('region', { name: 'Transcript' });
+  expect(transcript).not.toHaveTextContent('Private prompt');
+  completed = true;
+  fireEvent.click(await screen.findByRole('button', { name: 'Refresh private history' }));
+  expect(await screen.findByText('Private answer')).toBeVisible();
+  expect(transcript).not.toHaveTextContent('Private answer');
+  revoked = true;
+  click('Refresh chat');
+  await vi.waitFor(() => expect(screen.queryByText('Private answer')).toBeNull());
+  fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
+  expect(screen.getByRole('textbox', { name: 'Private message' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Refresh private history' })).toBeNull();
+});
+
+it('checks the Direct receipt when Read history omits a cancelled queued turn', async () => {
+  let phase: 'before-send' | 'queued' | 'cancelled' = 'before-send';
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') return { sessions: [{ ...planner, send: false, permissions: [
+      { human: sharingPeople[1].id, right: 'direct', state: 'granted' },
+      { human: sharingPeople[1].id, right: 'read', state: 'granted' },
+    ] }] };
+    if (params.action === 'session-turn') {
+      phase = 'queued';
+      return { id: 'opaque-turn', status: 'queued' };
+    }
+    if (params.action === 'session-status') return { id: 'opaque-turn', status: phase === 'cancelled' ? 'cancelled' : 'queued' };
+    if (params.action === 'session-history') return { turns: [
+      { id: 'previous-turn', status: 'streaming', question: 'Earlier private turn' },
+      ...(phase === 'queued' ? [{ id: 'opaque-turn', status: 'queued', question: 'Private prompt' }] : []),
+    ] };
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
+  const editor = await screen.findByRole('textbox', { name: 'Private message' });
+  await screen.findByText('Earlier private turn');
+  fireEvent.change(editor, { target: { value: 'Private prompt' } });
+  click('Send privately');
+  await screen.findByText('Private turn: Queued');
+
+  const calls = (action: string) => server.to('identityChat').filter(call => call.params.action === action);
+  async function refreshHistory() {
+    click('Refresh private history');
+    await vi.waitFor(() => expect(button('Refresh private history')).toBeEnabled());
+  }
+  await refreshHistory();
+  expect(screen.getByText('Private prompt')).toBeVisible();
+  expect(calls('session-status')).toHaveLength(0);
+
+  phase = 'cancelled';
+  await refreshHistory();
+  expect(screen.queryByText('Private prompt')).toBeNull();
+  expect(screen.getByText('Private turn: Cancelled')).toBeVisible();
+  expect(screen.queryByText('Private turn: Queued')).toBeNull();
+  expect(calls('session-status').map(call => call.body)).toEqual([calls('session-turn')[0]?.body]);
+
+  await refreshHistory();
+  expect(screen.getByText('Private turn: Cancelled')).toBeVisible();
+  expect(calls('session-status')).toHaveLength(1);
+  expect(calls('session-turn')).toHaveLength(1);
+});
+
+it('keeps owner work read-only even with Interrupt', async () => {
+  gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') return { sessions: [{ ...planner, send: false,
+      permissions: ['read', 'interrupt'].map(right => ({ human: sharingPeople[1].id, right, state: 'granted' })) }] };
+    if (params.action === 'session-history') return { turns: [
+      { id: 'owner-turn', status: 'streaming', question: 'Owner request' },
+    ] };
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
+  expect(await screen.findByText('Owner request')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Interrupt turn' })).toBeNull();
+});
+
+it('interrupts a known running private turn without Direct or room Send', async () => {
+  let interrupted = false;
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') return { sessions: [{ ...planner, send: false, permissions: [
+      { human: sharingPeople[1].id, right: 'read', state: 'granted' },
+      { human: sharingPeople[1].id, right: 'interrupt', state: 'granted' },
+    ] }] };
+    if (params.action === 'session-history') return { turns: [
+      { id: 'opaque-ended', status: 'completed', question: 'Ended' },
+      { id: 'opaque-queued', status: 'queued', question: 'Queued turn' },
+      { id: 'opaque-running', interruptible: !interrupted, status: interrupted ? 'interrupted' : 'streaming', question: 'Active private turn' },
+    ] };
+    if (params.action === 'session-interrupt') { interrupted = true; return { ok: true }; }
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
+  const interrupt = await screen.findByRole('button', { name: 'Interrupt turn' });
+  expect(screen.queryByRole('textbox', { name: 'Private message' })).toBeNull();
+  expect(screen.queryByText('opaque-running')).toBeNull();
+  expect(within(interrupt.closest('li')!).getByText('Active private turn')).toBeVisible();
+  fireEvent.click(interrupt);
+  await screen.findByText('Interrupt requested.');
+  expect(interrupt).toBeDisabled();
+  expect(server.to('identityChat').filter(call => call.params.action === 'session-interrupt').map(call => call.body))
+    .toEqual([{ space: scope.id, audience: 'reviewed', session: planner.session, revision: planner.revision, turn: 'opaque-running' }]);
+  click('Refresh private history');
+  await screen.findByText('Interrupted');
+  expect(screen.queryByRole('button', { name: 'Interrupt turn' })).toBeNull();
+});
+
+it('invites Approve without granting any other right', async () => {
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') return { sessions: [{ ...planner, title: 'Draft', owner: sharingPeople[1].id,
+      mine: true, send: false, permissions: [] }] };
+    if (params.action === 'session-share') return { ok: true };
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  fireEvent.click(await screen.findByRole('combobox', { name: 'Right for Alice to Draft' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Approve' }));
+  click('Invite Approve for Alice to Draft');
+  await vi.waitFor(() => expect(server.to('identityChat').filter(call => call.params.action === 'session-share'))
+    .toMatchObject([{ body: { action: 'invite', right: 'approve', human: sharingPeople[0].id } }]));
+});
+
+it.each([429, 503])('retries Direct after HTTP %s without changing its UUID or text', async status => {
+  let attempts = 0;
+  let offline = false;
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') return offline ? reply(503) : { sessions: [{ ...planner, send: false,
+      permissions: [{ human: sharingPeople[1].id, right: 'direct', state: 'granted' }] }] };
+    if (params.action === 'session-turn') return attempts++ === 0 ? reply(status) : { id: 'opaque-turn', status: 'queued' };
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
+  const draft = screen.getByRole('textbox', { name: 'Private message' });
+  fireEvent.change(draft, { target: { value: 'Private prompt' } });
+  click('Send privately');
+  await screen.findByRole('button', { name: 'Retry private message' });
+  expect(draft).toHaveAttribute('readonly');
+  if (status === 429) expect(screen.getByText(/^The private turn queue is full/)).toBeVisible();
+  offline = true;
+  click('Refresh chat');
+  await screen.findByText(/Could not load session access/);
+  expect(screen.queryByRole('textbox', { name: 'Private message' })).toBeNull();
+  expect(attempts).toBe(1);
+  offline = false;
+  click('Refresh chat');
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry private message' }));
+  await screen.findByText('Private turn: Queued');
+  const [first, second] = server.to('identityChat').filter(call => call.params.action === 'session-turn');
+  expect(first?.body).toMatchObject({ text: 'Private prompt' });
+  expect(second?.body).toEqual(first?.body);
+  expect(server.to('identityChat').filter(call => call.params.action === 'session-history')).toHaveLength(0);
+});
+
+it.each(['same access', 'new revision', 'revoked'])('revalidates a Direct retry after accepting an unrelated invitation: %s', async access => {
+  const human = sharingPeople[1].id;
+  const original = { ...planner, send: false, permissions: [{ human, right: 'direct', state: 'granted' }] };
+  const other = { ...planner, session: 'opaque-other', title: 'Other draft' };
+  let attempts = 0;
+  let accepting = false;
+  let accepted = false;
+  let releaseAcceptance = (_: object) => {};
+  let releaseCatalog = (_: object) => {};
+  const acceptance = new Promise<object>(resolve => { releaseAcceptance = resolve; });
+  const refreshed = new Promise<object>(resolve => { releaseCatalog = resolve; });
+  const server = gateway(async ({ params }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') return accepted ? refreshed : { sessions: [original, {
+      ...other, send: false, permissions: [{ human, state: 'invited' }],
+    }] };
+    if (params.action === 'session-share') {
+      accepting = true;
+      const result = await acceptance;
+      accepted = true;
+      return result;
+    }
+    if (params.action === 'session-turn') return attempts++ === 0 ? reply(503) : { id: 'opaque-turn', status: 'queued' };
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Private message' }), { target: { value: 'Private prompt' } });
+  click('Send privately');
+  await screen.findByRole('button', { name: 'Retry private message' });
+
+  click('Accept Send for Other draft');
+  await vi.waitFor(() => expect(accepting).toBe(true));
+  expect(screen.queryByRole('textbox', { name: 'Private message' })).toBeNull();
+  await act(async () => releaseAcceptance({ ok: true }));
+  await screen.findByText('Checking session access…');
+  expect(screen.queryByRole('button', { name: 'Retry private message' })).toBeNull();
+  await act(async () => releaseCatalog({ sessions: [
+    ...(access === 'revoked' ? [] : [{ ...original, revision: access === 'new revision' ? 'revision-two' : original.revision }]),
+    other,
+  ] }));
+  await screen.findByRole('button', { name: 'Leave Send for Other draft' });
+  expect(attempts).toBe(1);
+  if (access === 'same access') {
+    expect(screen.getByRole('textbox', { name: 'Private message' })).toHaveValue('Private prompt');
+    click('Retry private message');
+    await screen.findByText('Private turn: Queued');
+    const [first, retry] = server.to('identityChat').filter(call => call.params.action === 'session-turn');
+    expect(first?.body).toMatchObject({ text: 'Private prompt' });
+    expect(retry?.body).toEqual(first?.body);
+  } else {
+    expect(screen.queryByRole('button', { name: 'Retry private message' })).toBeNull();
+    if (access === 'new revision') {
+      click('Open private session Planner');
+      expect(screen.getByRole('textbox', { name: 'Private message' })).toHaveValue('');
+    } else expect(screen.queryByRole('button', { name: 'Open private session Planner' })).toBeNull();
+  }
+});
+
+it.each(['same access', 'new revision', 'new owner', 'refusal'])('revalidates a Direct retry after a chat history outage: %s', async recovery => {
+  let history: 'ok' | 'offline' | 'refused' = 'ok';
+  let attempts = 0;
+  let catalogPending = false;
+  let release = (_: object) => {};
+  const fresh = new Promise<object>(resolve => { release = resolve; });
+  const newOwner = { id: 'c'.repeat(64), name: 'Carol', mine: false };
+  const catalog = { sessions: [{ ...planner, send: false,
+    permissions: [{ human: sharingPeople[1].id, right: 'direct', state: 'granted' }] }] };
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') {
+      if (history === 'offline') return reply(503);
+      if (history === 'refused') return reply(403);
+      return { ...sharingPage(), people: [...sharingPeople, newOwner] };
+    }
+    if (params.action === 'sessions') return catalogPending ? fresh : catalog;
+    if (params.action === 'session-turn') return attempts++ === 0 ? reply(503) : { id: 'opaque-turn', status: 'queued' };
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Private message' }), { target: { value: 'Private prompt' } });
+  click('Send privately');
+  await screen.findByRole('button', { name: 'Retry private message' });
+
+  history = 'offline';
+  click('Refresh chat');
+  await screen.findByText('Could not refresh chat.');
+  expect(screen.queryByRole('region', { name: 'Session sharing' })).toBeNull();
+  expect(screen.queryByRole('textbox', { name: 'Private message' })).toBeNull();
+
+  if (recovery === 'refusal') {
+    history = 'refused';
+    click('Refresh chat');
+    await screen.findByText('Could not load this chat.');
+  }
+  history = 'ok';
+  catalogPending = true;
+  click('Refresh chat');
+  await screen.findByText('Checking session access…');
+  expect(screen.queryByRole('button', { name: 'Retry private message' })).toBeNull();
+  expect(attempts).toBe(1);
+  await act(async () => release({ sessions: catalog.sessions.map(item => ({ ...item,
+    revision: recovery === 'new revision' ? 'revision-two' : item.revision,
+    owner: recovery === 'new owner' ? newOwner.id : item.owner,
+  })) }));
+
+  if (recovery === 'same access') {
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry private message' }));
+    await screen.findByText('Private turn: Queued');
+    const [first, second] = server.to('identityChat').filter(call => call.params.action === 'session-turn');
+    expect(first?.body).toMatchObject({ text: 'Private prompt' });
+    expect(second?.body).toEqual(first?.body);
+  } else {
+    fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
+    expect(screen.getByRole('textbox', { name: 'Private message' })).toHaveValue('');
+    expect(screen.queryByRole('button', { name: 'Retry private message' })).toBeNull();
+    expect(attempts).toBe(1);
+  }
+});
+
+it.each(['restored', 'revoked', 'refused then restored'])('handles accepted Direct during a catalog outage: %s', async recovery => {
+  let catalog: 'ok' | 'offline' | 'empty' | 'refused' = 'ok';
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') {
+      if (catalog === 'offline') return reply(503);
+      if (catalog === 'refused') { catalog = 'ok'; return reply(401); }
+      return { sessions: catalog === 'empty' ? [] : [{ ...planner, send: false,
+        permissions: [{ human: sharingPeople[1].id, right: 'direct', state: 'granted' }] }] };
+    }
+    if (params.action === 'session-turn') return { id: 'opaque-turn', status: 'queued' };
+    if (params.action === 'session-status') return { id: 'opaque-turn', status: 'completed' };
+    throw new Error('Unexpected request');
+  }, true);
+  const calls = (action: string) => server.to('identityChat').filter(call => call.params.action === action);
+  render(<SpaceConversation space={scope} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Private message' }), { target: { value: 'Private prompt' } });
+  click('Send privately');
+  await screen.findByText('Private turn: Queued');
+  catalog = 'offline';
+  click('Refresh chat');
+  await screen.findByText(/Could not load session access/);
+  expect(screen.queryByText('Planner')).toBeNull();
+  expect(screen.queryByText('Private turn: Queued')).toBeNull();
+  expect(screen.queryByRole('textbox', { name: 'Private message' })).toBeNull();
+  catalog = recovery === 'restored' ? 'ok' : recovery === 'revoked' ? 'empty' : 'refused';
+  click('Refresh chat');
+  if (recovery === 'restored') {
+    expect(await screen.findByText('Private turn: Completed')).toBeVisible();
+    expect(calls('session-status').map(call => call.body)).toEqual([calls('session-turn')[0]?.body]);
+  } else {
+    if (recovery === 'revoked') expect(await screen.findByText('No sessions available to share here.')).toBeVisible();
+    else {
+      await vi.waitFor(() => expect(calls('sessions').length).toBeGreaterThanOrEqual(3));
+      await screen.findByText(/Could not load session access/);
+      click('Refresh chat');
+      fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
+    }
+    expect(screen.queryByText('Private turn: Queued')).toBeNull();
+    expect(calls('session-status')).toHaveLength(0);
+  }
+  expect(calls('session-turn')).toHaveLength(1);
+  expect(calls('session-history')).toHaveLength(0);
+});
+
+it('does not republish stale private history after a catalog outage', async () => {
+  let offline = false;
+  let recovered = false;
+  let release = (_: object) => {};
+  const fresh = new Promise<object>(resolve => { release = resolve; });
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') return offline ? reply(503) : { sessions: [{ ...planner, send: false,
+      permissions: [{ human: sharingPeople[1].id, right: 'read', state: 'granted' }] }] };
+    if (params.action === 'session-history') return recovered ? fresh : { turns: [
+      { id: 'opaque-turn', status: 'completed', question: 'Previous private text' },
+    ] };
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
+  await screen.findByText('Previous private text');
+  offline = true;
+  click('Refresh chat');
+  await screen.findByText(/Could not load session access/);
+  expect(screen.queryByText('Previous private text')).toBeNull();
+  offline = false;
+  recovered = true;
+  click('Refresh chat');
+  await screen.findByRole('region', { name: 'Private session Planner' });
+  expect(screen.queryByText('Previous private text')).toBeNull();
+  await vi.waitFor(() => expect(server.to('identityChat').filter(call => call.params.action === 'session-history')).toHaveLength(2));
+  await act(async () => release({ turns: [] }));
+  expect(await screen.findByText('No turns are visible with Read access.')).toBeVisible();
+});
+
+it('interrupts only the exact running turn with Interrupt and clears history on refusal', async () => {
+  let revoked = false;
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') return { sessions: [{ ...planner, send: false,
+      permissions: ['read', 'interrupt'].map(right => ({ human: sharingPeople[1].id, right, state: 'granted' })) }] };
+    if (params.action === 'session-history') return revoked ? reply(403) : { turns: [
+      { id: 'running-turn', status: 'streaming', interruptible: true, question: 'Active private turn' },
+      { id: 'queued-turn', status: 'queued', question: 'Queued private turn' },
+    ] };
+    if (params.action === 'session-interrupt') return { ok: true };
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  await screen.findByRole('textbox', { name: 'Message' });
+  click('Sessions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Open private session Planner' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Interrupt turn' }));
+  expect(await screen.findByText('Interrupt requested.')).toBeVisible();
+  expect(server.to('identityChat').filter(call => call.params.action === 'session-interrupt')).toMatchObject([
+    { body: { space: scope.id, audience: 'reviewed', revision: planner.revision, session: planner.session, turn: 'running-turn' } },
+  ]);
+  expect(button('Interrupt turn')).toBeDisabled();
+  revoked = true;
+  click('Refresh private history');
+  await vi.waitFor(() => {
+    expect(screen.queryByRole('list', { name: 'Private history' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Private session Planner' })).toBeNull();
+  });
+});
+
+it('blocks a stale session mention until it is explicitly selected again', async () => {
+  let revision = planner.revision;
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage();
+    if (params.action === 'sessions') return { sessions: [{ ...planner, revision }] };
+    throw new Error('Unexpected request');
+  }, true);
+  render(<SpaceConversation space={scope} />);
+  const editor = await screen.findByRole('textbox', { name: 'Message' });
+  fireEvent.change(editor, { target: { value: '@Alice/P' } });
+  fireEvent.click(await screen.findByRole('option', { name: 'Alice/Planner · Session' }));
+  fireEvent.change(editor, { target: { value: '@Alice/Planner private draft' } });
+  expect(button('Send message')).toBeEnabled();
+  revision = 'revision-two';
+  click('Refresh chat');
+  await screen.findByText('Choose the session again or remove the outdated mention.');
+  expect(editor).toHaveValue('@Alice/Planner private draft');
+  expect(button('Send message')).toBeDisabled();
+  expect(server.to('identityChat').some(call => call.params.action === 'write')).toBe(false);
+});
+
+it('refreshes status on an own session mention without changing its author or exposing the opaque target', async () => {
+  let status = 'queued';
+  gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage([
+      { ...older, text: '@Alice/Planner are you there?', target: planner.session },
+      { ...sender, text: '@Alice/Planner ready?', target: planner.session, status },
+      { ...sender, id: 3, sender: 'Planner', mine: false, text: 'Ready.', session: planner.session },
+    ]);
+    throw new Error('Unexpected request');
+  });
+  render(<SpaceConversation space={scope} />);
+  expect(await screen.findAllByText('To shared session')).toHaveLength(2);
+  const [other, ours, answer] = screen.getAllByRole('listitem');
+  expect(ours).toHaveTextContent('Bob You');
+  expect(within(ours).getByText('Queued')).toBeVisible();
+  expect(other).not.toHaveTextContent('Queued');
+  expect(answer).not.toHaveTextContent('To shared session');
+  expect(screen.queryByText(planner.session)).toBeNull();
+  status = 'completed';
+  click('Refresh chat');
+  expect(await screen.findByText('Completed')).toBeVisible();
+  expect(screen.queryByText('Queued')).toBeNull();
+});
+
+it('opens an indexed file from a session reply without offering human withdrawal', async () => {
+  const second = { ...file, name: 'result.txt', size: 5 };
+  const server = gateway(({ params }) => {
+    if (params.action === 'history') return sharingPage([{ ...sender, sender: 'Planner', session: planner.session, files: [file, second] }]);
+    if (params.action === 'open') return { data: btoa('hello') };
+    throw new Error('Unexpected request');
+  });
+  render(<SpaceConversation space={scope} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Preview result.txt' }));
+  expect(await screen.findByText('hello')).toBeVisible();
+  expect(server.to('identityChat').find(call => call.params.action === 'open')?.body)
+    .toEqual({ space: scope.id, id: sender.id, index: 1 });
+  expect(screen.queryByRole('button', { name: 'Withdraw…' })).toBeNull();
+});
+
+it.each([true, false])('discards late indexed downloads when a file list changes (keep first: %s)', async keepFirst => {
+  const second = { ...file, name: 'result.txt', size: 5 };
+  let files = [file, second];
+  const pending: { signal: AbortSignal | null | undefined; finish: (value: object) => void }[] = [];
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  gateway(({ params, init }) => {
+    if (params.action === 'history') return sharingPage([{ ...sender, sender: 'Planner', session: planner.session, files, text: 'Result' }]);
+    if (params.action === 'open') return new Promise(resolve => pending.push({ signal: init.signal, finish: resolve }));
+    throw new Error('Unexpected request');
+  });
+  render(<SpaceConversation space={scope} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Download memo.txt' }));
+  click('Download result.txt');
+  await vi.waitFor(() => expect(pending).toHaveLength(2));
+
+  files = keepFirst ? [file] : [];
+  await act(async () => click('Refresh chat'));
+  expect(screen.queryByRole('button', { name: 'Download result.txt' })).toBeNull();
+  if (keepFirst) expect(button('Download memo.txt')).toBeEnabled();
+  else expect(screen.queryByRole('button', { name: 'Download memo.txt' })).toBeNull();
+  expect(pending.map(request => request.signal?.aborted)).toEqual([true, true]);
+  await act(async () => {
+    pending[0].finish({ data: btoa('<b>hi</b>') });
+    pending[1].finish({ data: btoa('hello') });
+  });
+  expect(download).not.toHaveBeenCalled();
 });
 
 async function openShare(sid = session) {
@@ -597,6 +1136,7 @@ it('confirms withdrawal, keeps the trace, and discards a late open response', as
   render(<RoomList />);
   fireEvent.click(await screen.findByRole('button', { name: 'Team room' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Download memo.txt' }));
+  await vi.waitFor(() => expect(opened?.aborted).toBe(false));
   click('Withdraw…');
   expect(screen.getByText(/Previously downloaded copies remain/)).toBeVisible();
   expect(server.to('identityChat').some(call => call.params.action === 'withdraw')).toBe(false);

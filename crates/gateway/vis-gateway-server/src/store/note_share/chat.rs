@@ -1,10 +1,11 @@
 //! Person-to-person files on joined Spaces. A review keeps no copy of private bytes.
 use super::{
+    super::invitation::login_busy,
     Desk,
     chat_answer::{self as answer, Answer},
 };
 use crate::client_proof::{
-    authority::{Client, busy_refusals},
+    authority::{Client, RegistryAccess},
     credentials::Login,
     roster::Roster,
 };
@@ -19,8 +20,14 @@ use vis_codec::{id::SharedSpaceId, lock::Lock};
 use vis_crypto::{IdentityId, jws::Invalid};
 use vis_gateway_core::membership::Role;
 use vis_store::{AttachmentStore, Error, NavigationStore, Result, SessionStore};
-use vis_store_sqlite::spaces::chat::{File, Post};
+use vis_store_sqlite::spaces::{
+    chat::{File, Post},
+    sharing::Right,
+};
 
+#[path = "chat/sharing.rs"]
+pub(crate) mod sharing;
+use vis_contract::space_sharing::{SpaceRoom, SpaceShare, SpaceWrite};
 type Stamp = [u8; 32];
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -37,18 +44,45 @@ pub(crate) struct Pins {
     session: Option<String>,
     attached: Option<bool>,
 }
+/// Input kept until the admission lock opens and the operation starts.
+pub(crate) struct PreparedChat {
+    action: Action,
+    rooms: Option<PreparedRooms>,
+}
+
+struct PreparedRooms {
+    wanted: Option<String>,
+    links: Vec<Room>,
+    version: Arc<Lock<u64>>,
+    at: u64,
+}
+
 pub(crate) enum Action {
     Pins(Pins),
     List,
     Access(Local),
     Grant(Grant, bool),
-    Write(Write),
+    Write(SpaceWrite),
+    SessionInterrupt(vis_contract::space_sharing::SpaceSessionInterrupt),
+    SessionStatus(vis_contract::space_sharing::SpaceSessionTurn),
+    SessionTurn(vis_contract::space_sharing::SpaceSessionTurn),
+    SessionHistory(vis_contract::space_sharing::SpaceSessionRef),
+    Sessions(SpaceRoom),
+    SessionShare(SpaceShare),
     Review(Source),
     Send(Stamp),
     History(String, i64),
-    Open(String, i64),
+    Open(String, i64, usize),
     Withdraw(String, i64),
 }
+impl Action {
+    // Match the portal's bounded admission retry policy.
+    fn retries_admission(&self) -> bool {
+        matches!(self, Self::SessionTurn(_))
+            || matches!(self, Self::Write(input) if input.session.is_some() && input.revision.is_some())
+    }
+}
+
 struct Review {
     person: IdentityId,
     at: Instant,
@@ -61,6 +95,7 @@ struct Review {
 }
 #[derive(Default)]
 pub(super) struct Chat {
+    sharing: sharing::Links,
     reviews: BTreeMap<Stamp, Review>,
     access_epoch: Option<Stamp>,
     pub(super) version: Arc<Lock<u64>>,
@@ -72,6 +107,7 @@ impl Chat {
     }
 }
 pub(crate) struct Permit {
+    pub(crate) question: Option<sharing::Question>,
     main: vis_store_sqlite::SqliteStore,
     rooms: Vec<Channel>,
     version: Arc<Lock<u64>>,
@@ -79,16 +115,34 @@ pub(crate) struct Permit {
     people: Vec<(IdentityId, Stamp)>,
 }
 impl Permit {
-    pub(crate) fn deliver<T>(&self, roster: &Roster, value: T) -> std::result::Result<T, Invalid> {
+    pub(crate) fn deliver<T>(
+        &self,
+        roster: &Roster,
+        release: impl FnOnce() -> std::result::Result<T, Invalid>,
+    ) -> std::result::Result<T, Invalid> {
         for (person, admission) in &self.people {
             if roster.person(*person)?.admission != *admission {
                 return Err(Invalid);
             }
         }
         crate::host::hand_over(|| {
-            (self.rooms.iter().all(|room| room.live(&self.main)) && *self.version.lock() == self.at)
-                .then_some(value)
-                .ok_or(Invalid)
+            let sessions: Vec<_> = self
+                .rooms
+                .iter()
+                .filter_map(|room| room.link.as_ref())
+                .flat_map(|link| link.sessions(&self.main))
+                .collect();
+            vis_store_sqlite::handoff::with_session_pins(&sessions, |_| {
+                if !self.rooms.iter().all(|room| room.live(&self.main)) {
+                    return Err(Invalid);
+                }
+                let version = self.version.lock();
+                if *version != self.at {
+                    return Err(Invalid);
+                }
+                release()
+            })
+            .map_err(|_| Invalid)?
         })
     }
 }
@@ -105,18 +159,48 @@ pub(super) fn digest(fields: &[&[u8]]) -> Stamp {
 fn hex(bytes: &[u8]) -> String {
     crate::client_proof::portal::hex(bytes)
 }
+struct Anchor {
+    session: String,
+    project_epoch: u64,
+    assignment: u64,
+    approval: super::Approval,
+}
+
+impl Anchor {
+    fn new(id: &str, approval: &super::Approval, assignment: u64) -> Self {
+        Self {
+            session: id.to_owned(),
+            project_epoch: project_work::generation(id),
+            assignment,
+            approval: approval.clone(),
+        }
+    }
+}
+
 pub(super) struct Room {
     pub(super) personal: vis_store_sqlite::SqliteStore,
     pub(super) member: vis_store_sqlite::ownership::session::Binding,
     pub(super) project: String,
     pub(super) root: String,
     pub(super) session: String,
-    pub(super) linked: Vec<(String, u64, super::Approval)>,
+    member_assignment: u64,
+    linked: Vec<Anchor>,
     pub(super) space: SharedSpaceId,
     pub(super) people: [IdentityId; 2],
     pub(super) generations: [u64; 2],
 }
 impl Room {
+    fn sessions<'a>(
+        &'a self,
+        main: &'a vis_store_sqlite::SqliteStore,
+    ) -> impl Iterator<Item = (&'a vis_store_sqlite::SqliteStore, &'a str)> {
+        std::iter::once((&self.personal, self.session.as_str())).chain(
+            self.linked
+                .iter()
+                .map(move |anchor| (main, anchor.session.as_str())),
+        )
+    }
+
     pub(super) fn live(&self, main: &vis_store_sqlite::SqliteStore) -> bool {
         use vis_store_sqlite::ownership::session::{CouncilProject, PersonalPin};
         let pin = CouncilProject::Personal(PersonalPin {
@@ -127,6 +211,10 @@ impl Room {
             .member
             .is_council_choice(&self.personal, pin, &self.session)
             .unwrap_or(false)
+            || !self
+                .personal
+                .steering_assignment(&self.session)
+                .is_ok_and(|mark| mark == self.member_assignment)
         {
             return false;
         }
@@ -134,11 +222,16 @@ impl Room {
             row: super::MAIN_OWNER.into(),
             subject: String::new(),
         };
-        self.linked.iter().any(|(id, epoch, approval)| {
-            project_work::accepts(id, *epoch)
+        // An anchor must still be a live choice from the prepared room.
+        // Archiving then restoring a session changes its assignment mark.
+        self.linked.iter().any(|anchor| {
+            project_work::accepts(&anchor.session, anchor.project_epoch)
                 && owner
-                    .is_council_choice(main, approval.pin(), id)
+                    .is_council_choice(main, anchor.approval.pin(), &anchor.session)
                     .unwrap_or(false)
+                && main
+                    .steering_assignment(&anchor.session)
+                    .is_ok_and(|mark| mark == anchor.assignment)
         })
     }
     fn stamps(&self, roster: &Roster) -> std::result::Result<[Stamp; 2], Invalid> {
@@ -177,14 +270,34 @@ impl Desk {
             project: seat.project.clone(),
             root: seat.root.clone(),
             session: seat.session.clone(),
+            member_assignment: seat.store.steering_assignment(&seat.session)?,
             linked: connection
                 .selected_projects()
-                .map(|(id, p)| (id.to_owned(), project_work::generation(id), p.clone()))
-                .collect(),
+                .map(|(id, approval)| {
+                    let assignment = *link.assignments.get(id).ok_or(Error::Closed)?;
+                    Ok(Anchor::new(id, approval, assignment))
+                })
+                .collect::<Result<_>>()?,
             space: space.clone(),
             people: [self.owner.id(), link.seat.person.id()],
             generations: [g[2], g[0]],
         })
+    }
+    pub(super) fn change_direct(
+        &mut self,
+        local: &str,
+        owner: &Stamp,
+        person: IdentityId,
+        admission: &Stamp,
+        allow: bool,
+    ) -> vis_store_sqlite::Result<()> {
+        if allow {
+            self.spaces
+                .direct_grant(local, owner, person.as_bytes(), admission)
+        } else {
+            self.spaces
+                .direct_revoke(local, owner, person.as_bytes(), admission)
+        }
     }
     fn check_session(&self, row: &str, sid: &str) -> Result<Option<String>> {
         if !self.main.session_is_owned(sid, row)? {
@@ -240,16 +353,104 @@ impl Desk {
             bytes,
         })
     }
+    pub(crate) fn prepare_chat(
+        &mut self,
+        client: &Client<'_, impl super::Approved>,
+        action: Action,
+    ) -> Result<PreparedChat> {
+        self.chat
+            .reviews
+            .retain(|_, r| r.at.elapsed() < Duration::from_secs(300));
+        // Retryable writes prepare their rooms inside the retry boundary. No
+        // write callback runs until both this and the admission check pass.
+        let rooms = if action.retries_admission() {
+            None
+        } else {
+            Some(
+                self.prepare_chat_rooms(client, &action)
+                    .map_err(|_| Error::Closed)?,
+            )
+        };
+        Ok(PreparedChat { action, rooms })
+    }
+
+    fn prepare_chat_rooms(
+        &mut self,
+        client: &Client<'_, impl super::Approved>,
+        action: &Action,
+    ) -> Result<PreparedRooms, RegistryAccess> {
+        let me = client.target.human;
+        let mut links = Vec::new();
+        let wanted = match action {
+            Action::List | Action::Access(_) | Action::Grant(_, _) => None,
+            Action::Pins(input) => Some(&input.space),
+            Action::SessionInterrupt(input) => Some(&input.space),
+            Action::SessionStatus(input) | Action::SessionTurn(input) => Some(&input.space),
+            Action::SessionHistory(input) => Some(&input.space),
+            Action::Sessions(input) => Some(&input.space),
+            Action::SessionShare(input) => Some(&input.space),
+            Action::Write(input) => Some(&input.space),
+            Action::Review(source) => Some(&source.space),
+            Action::Send(key) => self.chat.reviews.get(key).map(|r| &r.source.space),
+            Action::History(id, _) | Action::Withdraw(id, _) | Action::Open(id, _, _) => Some(id),
+        };
+        let wanted = wanted.cloned();
+        let reads = matches!(
+            action,
+            Action::List | Action::Access(_) | Action::History(..)
+        );
+        let keys: Vec<_> = self
+            .links()
+            .filter(|(_, person)| me == self.owner.id() || me == person.id())
+            .filter(|(sid, _)| {
+                wanted
+                    .as_ref()
+                    .is_none_or(|id| self.space(sid).as_ref().ok() == Some(id))
+            })
+            .map(|(sid, _)| sid.to_owned())
+            .collect();
+        for key in keys {
+            match self.room(client, &key) {
+                Ok(room) => links.push(room),
+                Err(error) if login_busy(&error) => {
+                    if action.retries_admission() {
+                        return Err(RegistryAccess::Busy);
+                    }
+                    // A partial answer would make a busy room look closed.
+                    if reads {
+                        return Err(RegistryAccess::Refused);
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        Ok(PreparedRooms {
+            wanted,
+            links,
+            version: self.chat.version.clone(),
+            at: *self.chat.version.lock(),
+        })
+    }
+
+    fn prepare_chat_admission(
+        &mut self,
+        client: &Client<'_, impl super::Approved>,
+        waiting: &mut PreparedChat,
+    ) -> Result<(), RegistryAccess> {
+        if waiting.rooms.is_none() {
+            waiting.rooms = Some(self.prepare_chat_rooms(client, &waiting.action)?);
+        }
+        Ok(())
+    }
+
     pub(crate) fn chat(
         &mut self,
         client: &Client<'_, Roster>,
         row: &str,
         names: &BTreeMap<Stamp, String>,
-        action: Action,
-    ) -> Result<(Answer, Permit)> {
-        self.chat
-            .reviews
-            .retain(|_, r| r.at.elapsed() < Duration::from_secs(300));
+        prepared: &mut Option<PreparedChat>,
+    ) -> std::result::Result<(Answer, Permit), RegistryAccess> {
+        self.prepare_chat_admission(client, prepared.as_mut().ok_or(RegistryAccess::Refused)?)?;
         let me = client.target.human;
         let label = |id: &IdentityId| {
             format!(
@@ -268,41 +469,20 @@ impl Desk {
                 })
                 .collect()
         };
-        let mut links = Vec::new();
-        let wanted = match &action {
-            Action::List | Action::Access(_) | Action::Grant(_, _) => None,
-            Action::Pins(input) => Some(&input.space),
-            Action::Write(input) => Some(&input.space),
-            Action::Review(source) => Some(&source.space),
-            Action::Send(key) => self.chat.reviews.get(key).map(|r| &r.source.space),
-            Action::History(id, _) | Action::Withdraw(id, _) | Action::Open(id, _) => Some(id),
-        };
-        let wanted = wanted.cloned();
-        let reads = matches!(
-            action,
-            Action::List | Action::Access(_) | Action::History(..)
-        );
-        let keys: Vec<_> = self
-            .links()
-            .filter(|(_, person)| me == self.owner.id() || me == person.id())
-            .filter(|(sid, _)| {
-                wanted
-                    .as_ref()
-                    .is_none_or(|id| self.space(sid).as_ref().ok() == Some(id))
-            })
-            .map(|(sid, _)| sid.to_owned())
-            .collect();
-        for key in keys {
-            let seen = busy_refusals();
-            match self.room(client, &key) {
-                Ok(room) => links.push(room),
-                // A busy login lock says nothing about the room. An answer
-                // without the room would look like a chat that ended.
-                Err(_) if reads && busy_refusals() != seen => return Err(Error::Closed),
-                Err(_) => {}
+        let mut work = |roster: &Roster| {
+            // Busy never enters this callback and leaves the input intact.
+            let PreparedChat { action, rooms } = prepared.take().ok_or(Invalid)?;
+            let PreparedRooms {
+                wanted,
+                links,
+                version,
+                at,
+            } = rooms.ok_or(Invalid)?;
+            if !links.is_empty()
+                && (!Arc::ptr_eq(&version, &self.chat.version) || at != *version.lock())
+            {
+                return Err(Invalid);
             }
-        }
-        let work = |roster: &Roster| {
             let role = roster.person(me)?.role;
             let publish = role != Role::Guest;
             let mut people = Vec::new();
@@ -410,6 +590,7 @@ impl Desk {
                 return Ok((
                     value,
                     Permit {
+                        question: None,
                         main: self.main.share(),
                         rooms: Vec::new(),
                         version: self.chat.version.clone(),
@@ -440,6 +621,7 @@ impl Desk {
                     people.push((id, roster.person(id)?.admission));
                 }
             }
+            let mut question = None;
             let value = if let Some((_, id)) = receipt {
                 Answer::Posted { id }
             } else if matches!(action, Action::List) {
@@ -480,6 +662,7 @@ impl Desk {
                 let author = room.author(me)?;
                 let space = &room.space;
                 let closed = |_| Invalid;
+                let status_only = matches!(&action, Action::SessionStatus(_));
                 match action {
                     Action::List | Action::Access(_) | Action::Grant(_, _) => return Err(Invalid),
                     Action::Pins(input) => {
@@ -497,6 +680,109 @@ impl Desk {
                             .map_err(|_| Invalid)?;
                         sessions.retain(|sid| self.check_session(row, sid).is_ok());
                         Answer::Pins { sessions }
+                    }
+                    Action::SessionInterrupt(input) => {
+                        if !publish
+                            || input.audience != audience_id
+                            || input.turn.is_empty()
+                            || input.turn.len() > 128
+                        {
+                            return Err(Invalid);
+                        }
+                        let address = crate::host::hand_over(|| {
+                            self.shared_access(
+                                room,
+                                me,
+                                &input.session,
+                                &input.revision,
+                                Right::Interrupt,
+                            )
+                        })?;
+                        question = Some(sharing::Question {
+                            address,
+                            text: String::new(),
+                            kind: sharing::Kind::Interrupt(input.turn),
+                            author: row.to_owned(),
+                        });
+                        Answer::Granted { ok: true }
+                    }
+                    Action::SessionStatus(input) | Action::SessionTurn(input) => {
+                        if !publish
+                            || input.audience != audience_id
+                            || input.text.trim().is_empty()
+                            || input.text.chars().count() > 4096
+                            || !vis_codec::id::is_uuid(&input.request)
+                        {
+                            return Err(Invalid);
+                        }
+                        let address = crate::host::hand_over(|| {
+                            self.shared_access(
+                                room,
+                                me,
+                                &input.session,
+                                &input.revision,
+                                Right::Direct,
+                            )
+                        })?;
+                        let request = input.request.to_ascii_lowercase();
+                        let (kind, answer) = if status_only {
+                            (
+                                sharing::Kind::Receipt,
+                                Answer::SessionStatus(self.direct_status(
+                                    &address,
+                                    room,
+                                    me,
+                                    &request,
+                                    &input.text,
+                                )?),
+                            )
+                        } else {
+                            (sharing::Kind::Direct(request), Answer::Granted { ok: true })
+                        };
+                        question = Some(sharing::Question {
+                            address,
+                            text: input.text,
+                            kind,
+                            author: row.to_owned(),
+                        });
+                        answer
+                    }
+                    Action::SessionHistory(input) => {
+                        if !publish || input.audience != audience_id {
+                            return Err(Invalid);
+                        }
+                        crate::host::hand_over(|| {
+                            let address = self.shared_access(
+                                room,
+                                me,
+                                &input.session,
+                                &input.revision,
+                                Right::Read,
+                            )?;
+                            let history = self.shared_history(&address)?;
+                            question = Some(sharing::Question {
+                                address,
+                                text: String::new(),
+                                kind: sharing::Kind::Receipt,
+                                author: row.to_owned(),
+                            });
+                            Ok(Answer::SessionHistory(history))
+                        })?
+                    }
+                    Action::Sessions(input) => {
+                        if input.audience != audience_id || !publish {
+                            return Err(Invalid);
+                        }
+                        Answer::Sessions(crate::host::hand_over(|| {
+                            self.shared_sessions(room, me, row)
+                        })?)
+                    }
+                    Action::SessionShare(change) => {
+                        if !publish {
+                            return Err(Invalid);
+                        }
+                        crate::host::hand_over(|| self.change_session(room, me, row, change))?;
+                        Answer::Granted { ok: true }
                     }
                     Action::Write(input) => {
                         if !publish
@@ -525,6 +811,11 @@ impl Desk {
                             }
                             mentions.push(name);
                         }
+                        let target = match (input.session, input.revision) {
+                            (None, None) => None,
+                            (Some(session), Some(revision)) => Some((session, revision)),
+                            _ => return Err(Invalid),
+                        };
                         let post = vis_store_sqlite::spaces::chat::TextPost {
                             key: digest(&[b"chat-text", &author, input.request.as_bytes()]),
                             author,
@@ -532,6 +823,8 @@ impl Desk {
                             audience,
                             sent_at: i64::try_from(crate::server::wall_ms())
                                 .map_err(|_| Invalid)?,
+                            revision: target.as_ref().map(|(_, revision)| revision.clone()),
+                            target: target.as_ref().map(|(session, _)| session.clone()),
                             text: input.text,
                             mentions,
                         };
@@ -539,7 +832,23 @@ impl Desk {
                             if !room.live(&self.main) {
                                 return Err(Invalid);
                             }
-                            self.spaces.chat_write(space, &post).map_err(closed)
+                            let Some((session, revision)) = target else {
+                                return self.spaces.chat_write(space, &post).map_err(closed);
+                            };
+                            let address =
+                                self.shared_access(room, me, &session, &revision, Right::Send)?;
+                            // The original target, authorization revision and content must
+                            // match. An explicit retry may finish a rejected admission;
+                            // SessionQueue serializes retries under the same turn key.
+                            let message = self.spaces.chat_write(space, &post).map_err(closed)?;
+                            let kind = sharing::Kind::Mention(message);
+                            question = Some(sharing::Question {
+                                address,
+                                text: post.text,
+                                kind,
+                                author: row.to_owned(),
+                            });
+                            Ok(message)
                         })?;
                         Answer::Posted { id }
                     }
@@ -550,21 +859,40 @@ impl Desk {
                             .map_err(closed)?;
                         let more = rows.len() > 50;
                         Answer::History(answer::History {
-                            messages: rows.into_iter().take(50).map(Into::into).collect(),
+                            messages: crate::host::hand_over(|| {
+                                rows.into_iter()
+                                    .take(50)
+                                    .map(|row| {
+                                        let mut message = answer::message(row);
+                                        if message.mine
+                                            && let Some(target) = message.target.as_deref()
+                                        {
+                                            message.status =
+                                                self.own_status(room, message.id, target);
+                                        }
+                                        message
+                                    })
+                                    .collect()
+                            }),
                             more,
                             people: participants(room),
                             audience: audience_id,
                         })
                     }
-                    Action::Open(_, id) => {
-                        let file = self.spaces.chat_open(space, &author, id).map_err(closed)?;
+                    Action::Open(_, id, index) => {
+                        let file = self
+                            .spaces
+                            .chat_open(space, &author, id, index)
+                            .map_err(closed)?;
                         Answer::Opened {
                             data: vis_contract::base64::base64_encode(&file.bytes),
                         }
                     }
                     Action::Withdraw(_, id) => {
                         self.chat.invalidate();
-                        self.withdraw_file(space, &author, id).map_err(closed)?;
+                        self.spaces
+                            .chat_withdraw(space, &author, id)
+                            .map_err(closed)?;
                         Answer::Withdrawn { withdrawn: true }
                     }
                     Action::Review(source) => {
@@ -646,6 +974,7 @@ impl Desk {
             Ok((
                 value,
                 Permit {
+                    question,
                     main: self.main.share(),
                     rooms,
                     version: self.chat.version.clone(),
@@ -654,15 +983,12 @@ impl Desk {
                 },
             ))
         };
-        client
-            .authority
-            .interactive_registry(
-                client.credential,
-                client.target,
-                client.parties,
-                |_, roster| work(roster),
-            )
-            .map_err(|_| Error::Closed)
+        client.authority.try_interactive_registry(
+            client.credential,
+            client.target,
+            client.parties,
+            |_, roster| work(roster),
+        )
     }
 }
 fn file_hash(file: &File) -> Stamp {
@@ -683,15 +1009,6 @@ pub(crate) struct Grant {
     local: String,
     person: String,
     admission: String,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Write {
-    space: String,
-    text: String,
-    mentions: Vec<String>,
-    audience: String,
-    request: String,
 }
 
 /// The private Space names a chat, never a set of readable sessions.
@@ -726,23 +1043,137 @@ impl Channel {
             .ok_or(Invalid)
     }
 }
+pub(crate) struct HistoryPin {
+    main: vis_store_sqlite::SqliteStore,
+    session: String,
+    epoch: vis_store_sqlite::handoff::SessionEpoch,
+}
+impl HistoryPin {
+    pub(crate) fn deliver<T>(
+        &self,
+        project: &str,
+        release: impl FnOnce() -> Option<T>,
+    ) -> Option<T> {
+        let gate = vis_store_sqlite::handoff::SessionGate::open(&self.main, &self.session).ok()?;
+        let pin = gate.pin(&self.main).ok()?;
+        if !gate.current(&pin, &self.epoch) {
+            return None;
+        }
+        let row = self.main.session_get(&self.session).ok()??;
+        if row.project_id.as_deref() != Some(project) || row.archived_at.is_some() {
+            return None;
+        }
+        release()
+    }
+}
+impl Desk {
+    pub(crate) fn history_pin(&self, session: String) -> Result<HistoryPin> {
+        let gate = vis_store_sqlite::handoff::SessionGate::open(&self.main, &session)
+            .map_err(|_| Error::Closed)?;
+        let pin = gate.pin(&self.main).map_err(|_| Error::Closed)?;
+        Ok(HistoryPin {
+            main: self.main.share(),
+            session,
+            epoch: gate.capture(&pin),
+        })
+    }
+}
+pub(crate) struct ProjectRooms {
+    main: vis_store_sqlite::SqliteStore,
+    pub(crate) ids: std::collections::HashMap<String, String>,
+    people: std::collections::HashMap<IdentityId, Stamp>,
+    leases: BTreeMap<String, vis_store_sqlite::handoff::SpaceLease>,
+    version: Arc<Lock<u64>>,
+    at: u64,
+}
+impl ProjectRooms {
+    pub(crate) fn main(&self) -> &vis_store_sqlite::SqliteStore {
+        &self.main
+    }
+    /// Inside the login and project grant handoff. Pin Spaces before session rows.
+    pub(crate) fn deliver<T>(
+        &self,
+        roster: &Roster,
+        project: &str,
+        issued: &[crate::store::project_admin::SharedSession],
+        release: impl FnOnce() -> Option<T>,
+    ) -> Option<T> {
+        for (person, admission) in &self.people {
+            if roster.person(*person).ok()?.admission != *admission {
+                return None;
+            }
+        }
+        let _spaces = self
+            .leases
+            .values()
+            .map(vis_store_sqlite::handoff::SpaceLease::pin)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .ok()?;
+        let sessions: Vec<_> = issued.iter().map(|s| (&self.main, s.id.as_str())).collect();
+        vis_store_sqlite::handoff::with_session_pins(&sessions, |pins| {
+            if issued.iter().any(|session| !pins.current(&session.epoch)) {
+                return None;
+            }
+            let version = self.version.lock();
+            if *version != self.at
+                || self
+                    .leases
+                    .keys()
+                    .any(|id| local_name(&self.main, id).is_none())
+            {
+                return None;
+            }
+            for saved in issued {
+                let row = self.main.session_get(&saved.id).ok()??;
+                if row.project_id.as_deref() != Some(project)
+                    || row.archived_at.is_some()
+                    || !row
+                        .space_ids
+                        .iter()
+                        .filter_map(|s| self.ids.get(s))
+                        .eq(&saved.spaces)
+                {
+                    return None;
+                }
+            }
+            release()
+        })
+        .ok()?
+    }
+}
 impl Desk {
     /// Only reveal the public room ID, and only to a current participant.
     pub(crate) fn shared_rooms(
         &self,
         roster: &Roster,
         me: IdentityId,
-    ) -> std::result::Result<std::collections::HashMap<String, String>, Invalid> {
-        Ok(self
-            .direct(roster, me, None)?
-            .into_iter()
-            .filter_map(|room| Some((room.local?, room.space.as_str().to_owned())))
-            .collect())
+    ) -> std::result::Result<ProjectRooms, Invalid> {
+        let mut ids = std::collections::HashMap::new();
+        let mut leases = BTreeMap::new();
+        let mut people = std::collections::HashMap::new();
+        for channel in self.direct(roster, me, None)? {
+            let id = channel.local.ok_or(Invalid)?;
+            for person in channel.people {
+                people.insert(person, roster.person(person)?.admission);
+            }
+            let lease = vis_store_sqlite::handoff::SpaceLease::capture(&self.main, &id)
+                .map_err(|_| Invalid)?;
+            ids.insert(id.clone(), channel.space.as_str().to_owned());
+            leases.insert(id, lease);
+        }
+        Ok(ProjectRooms {
+            main: self.main.share(),
+            ids,
+            people,
+            leases,
+            version: self.chat.version.clone(),
+            at: *self.chat.version.lock(),
+        })
     }
 
     pub(super) fn direct(
         &self,
-        roster: &impl crate::client_proof::session::steering::Admissions,
+        roster: &impl crate::client_proof::session::Admissions,
         me: IdentityId,
         wanted: Option<&String>,
     ) -> std::result::Result<Vec<Channel>, Invalid> {
@@ -797,5 +1228,154 @@ impl Desk {
             });
         }
         Ok(channels)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[path = "council_anchor_tests.rs"]
+    mod council_anchor_tests;
+
+    use super::*;
+    use crate::client_proof::tests::{pair, verified_genesis};
+    use vis_crypto::genesis::Kind;
+    use vis_store::{NewProject, NewSession};
+    use vis_store_sqlite::{
+        SqliteStore,
+        ownership::session::{Binding, provision},
+    };
+
+    pub(super) struct CouncilFixture {
+        pub main: SqliteStore,
+        personal: SqliteStore,
+        member: Binding,
+        project: String,
+        session: String,
+        main_project: String,
+        people: [IdentityId; 2],
+    }
+
+    impl CouncilFixture {
+        pub(super) fn new(people: [IdentityId; 2]) -> Self {
+            Self::for_subject(people, "council-member")
+        }
+
+        fn for_subject(people: [IdentityId; 2], subject: &str) -> Self {
+            let main = SqliteStore::memory().unwrap();
+            let personal = SqliteStore::memory().unwrap();
+            let member_row = provision(&personal, subject).unwrap();
+            let root = "/personal";
+            let project = personal
+                .project_create(&NewProject {
+                    name: "Personal".into(),
+                    root: Some(root.into()),
+                    owner_id: Some(member_row.clone()),
+                    ..Default::default()
+                })
+                .unwrap()
+                .id;
+            let member = || Binding {
+                row: member_row.clone(),
+                subject: subject.into(),
+            };
+            let session = member()
+                .create_personal(&personal, &project, root, || true)
+                .unwrap();
+            let main_root = "/growth";
+            let main_project = main
+                .project_create(&NewProject {
+                    name: "Growth".into(),
+                    root: Some(main_root.into()),
+                    ..Default::default()
+                })
+                .unwrap()
+                .id;
+            Self {
+                main,
+                personal,
+                member: member(),
+                project,
+                session,
+                main_project,
+                people,
+            }
+        }
+
+        pub(super) fn main_session(&self) -> String {
+            self.named_session(None)
+        }
+
+        fn named_session(&self, title: Option<&str>) -> String {
+            let id = self
+                .main
+                .session_create(&NewSession {
+                    root: "/growth".into(),
+                    title: title.map(str::to_owned),
+                    claimed: Some(true),
+                    ..Default::default()
+                })
+                .unwrap();
+            self.main
+                .session_set_project(&id, Some(&self.main_project))
+                .unwrap();
+            id
+        }
+
+        pub(super) fn capture(&self, space: SharedSpaceId, anchors: &[&str]) -> Room {
+            Room {
+                personal: self.personal.share(),
+                member: Binding {
+                    row: self.member.row.clone(),
+                    subject: self.member.subject.clone(),
+                },
+                project: self.project.clone(),
+                root: "/personal".into(),
+                session: self.session.clone(),
+                member_assignment: self.personal.steering_assignment(&self.session).unwrap(),
+                linked: anchors
+                    .iter()
+                    .map(|id| {
+                        Anchor::new(
+                            id,
+                            &super::super::Approval {
+                                project: self.main_project.clone(),
+                                root: "/growth".into(),
+                                main: true,
+                                generation: std::num::NonZeroU64::MIN,
+                            },
+                            self.main.steering_assignment(id).unwrap(),
+                        )
+                    })
+                    .collect(),
+                space,
+                people: self.people,
+                generations: [0; 2],
+            }
+        }
+    }
+
+    #[test]
+    fn council_room_rejects_an_anchor_archived_and_restored_before_delivery() {
+        let owner = verified_genesis(Kind::Human, pair(3), pair(4)).id();
+        let person = verified_genesis(Kind::Human, pair(5), pair(6)).id();
+        let fixture = CouncilFixture::new([owner, person]);
+        let anchor = fixture.main_session();
+        let other = fixture.main_session();
+        let capture =
+            |anchors: &[&str]| fixture.capture(SharedSpaceId::from_bytes([1; 16]), anchors);
+        let (main, personal, session) = (&fixture.main, &fixture.personal, &fixture.session);
+        let prepared = capture(&[&anchor]);
+        let redundant = capture(&[&anchor, &other]);
+        assert!(prepared.live(main));
+        main.session_set_archived(&anchor, true).unwrap();
+        main.session_set_archived(&anchor, false).unwrap();
+        assert!(!prepared.live(main));
+        assert!(redundant.live(main));
+        let fresh = capture(&[&anchor]);
+        assert!(fresh.live(main));
+        personal.session_set_archived(session, true).unwrap();
+        personal.session_set_archived(session, false).unwrap();
+        assert!(!fresh.live(main));
+        assert!(capture(&[&anchor]).live(main));
     }
 }

@@ -14,6 +14,10 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS space_direct_room (
     space BLOB NOT NULL UNIQUE REFERENCES space(id),
     PRIMARY KEY(gateway,local,owner)
 ) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS space_direct_epoch (
+    space BLOB PRIMARY KEY REFERENCES space_direct_room(space),
+    epoch INTEGER NOT NULL CHECK(epoch>0)
+) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS space_direct_grant (
     space BLOB NOT NULL REFERENCES space_direct_room(space),
     person BLOB NOT NULL CHECK(length(person)=32),
@@ -43,7 +47,30 @@ struct ExistingRoom {
     admission: Option<[u8; 32]>,
 }
 
+fn advance_epoch(tx: &rusqlite::Transaction<'_>, space: [u8; 16]) -> Result<()> {
+    tx.execute(
+        "INSERT INTO space_direct_epoch(space,epoch) VALUES (?1,1)
+         ON CONFLICT(space) DO UPDATE SET epoch=space_direct_epoch.epoch+1",
+        [space],
+    )?;
+    Ok(())
+}
+
 impl Spaces {
+    // A room with no recorded epoch starts at zero.
+    pub(super) fn direct_membership_epoch(&self, space: &SharedSpaceId) -> Result<Option<u64>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT coalesce(e.epoch,0) FROM space_direct_room r
+                 LEFT JOIN space_direct_epoch e ON e.space=r.space
+                 WHERE r.space=?1 AND r.gateway=?2",
+                params![space.to_bytes(), self.gateway],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// Return rooms with grants, ordered by local ID and owner admission.
     pub fn direct_rooms(&self) -> Result<Vec<DirectRoom>> {
         let mut query = self.db.prepare(
@@ -127,6 +154,7 @@ impl Spaces {
              ON CONFLICT(space,person) DO UPDATE SET admission=excluded.admission,nonce=excluded.nonce",
             params![space, person, admission, nonce],
         )?;
+        advance_epoch(&tx, space)?;
         tx.commit()?;
         Ok(())
     }
@@ -139,12 +167,22 @@ impl Spaces {
         person: &[u8; 32],
         admission: &[u8; 32],
     ) -> Result<()> {
-        self.db.execute(
-            "DELETE FROM space_direct_grant WHERE person=?4 AND admission=?5 AND space=(
-                SELECT space FROM space_direct_room WHERE gateway=?1 AND local=?2 AND owner=?3
-             )",
-            params![self.gateway, local, owner, person, admission],
-        )?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let deleted = tx
+            .query_row(
+                "DELETE FROM space_direct_grant WHERE person=?4 AND admission=?5 AND space=(
+                    SELECT space FROM space_direct_room WHERE gateway=?1 AND local=?2 AND owner=?3
+                 ) RETURNING space",
+                params![self.gateway, local, owner, person, admission],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(space) = deleted {
+            advance_epoch(&tx, space)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 }

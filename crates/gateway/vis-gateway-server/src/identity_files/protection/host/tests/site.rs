@@ -1,4 +1,5 @@
 //! Owner claim against the real installation record, ledgers and anchors.
+mod sharing;
 use super::*;
 use crate::client_proof::{site::Site, tests::pair};
 use crate::identity_files::bootstrap::verify_genesis;
@@ -2289,7 +2290,40 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
         .unwrap();
     let who = &access["people"][0];
     let withdraw = json!({"local":linked,"person":who["id"],"admission":who["admission"]});
+    let prepared_sessions = |login: &str| {
+        crate::server::identity::prepared_body(
+            hyper::Request::post("/v1/identity/projects/sessions")
+                .header("host", "vis.test")
+                .header("content-type", "application/json")
+                .header("authorization", login)
+                .body(http_body_util::Full::new(hyper::body::Bytes::from(
+                    page.to_string(),
+                )))
+                .unwrap(),
+        )
+    };
+    assert!(!prepared_sessions(&member).await.await.is_empty());
+    let retired_room = prepared_sessions(&member).await;
+    let mut previous_room = Some(prepared_sessions(&member).await);
     post("chat/unshare", &auth, withdraw).await.unwrap();
+    assert!(
+        retired_room.await.is_empty(),
+        "withdrawn Space link escaped"
+    );
+    for op in ["chat/share", "chat/unshare"] {
+        let access = post("chat/access", &auth, json!({"local":linked}))
+            .await
+            .unwrap();
+        let who = &access["people"][0];
+        let update = json!({"local":linked,"person":who["id"],"admission":who["admission"]});
+        post(op, &auth, update).await.unwrap();
+        if op == "chat/share" {
+            assert!(
+                previous_room.take().unwrap().await.is_empty(),
+                "old Space link revived"
+            );
+        }
+    }
     assert_eq!(
         post("projects/sessions", &bob_auth, page.clone())
             .await
@@ -2321,6 +2355,41 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
             .is_none()
     );
 
+    let prepared_history = || {
+        crate::server::identity::prepared_body(
+            hyper::Request::post("/v1/identity/projects/history")
+                .header("host", "vis.test")
+                .header("content-type", "application/json")
+                .header("authorization", &member)
+                .body(http_body_util::Full::new(hyper::body::Bytes::from(
+                    read(&chat).to_string(),
+                )))
+                .unwrap(),
+        )
+    };
+    assert!(!prepared_history().await.await.is_empty());
+    let pending = prepared_history().await;
+    let old = prepared_history().await;
+    let old_sessions = prepared_sessions(&member).await;
+    let move_to = async |project: String| {
+        let session = chat.clone();
+        store
+            .call(move |mut requests| requests.db().session_set_project(&session, Some(&project)))
+            .await
+            .unwrap();
+    };
+    move_to(private.clone()).await;
+    assert!(
+        pending.await.is_empty(),
+        "history escaped after project change"
+    );
+    move_to(shared.clone()).await;
+    assert!(old.await.is_empty(), "moving back revived prepared history");
+    assert!(
+        old_sessions.await.is_empty(),
+        "moving back revived prepared titles"
+    );
+    assert!(!prepared_history().await.await.is_empty());
     // Archiving pauses an open share: closed while archived, open again afterwards.
     for archived in [true, false] {
         let id = shared.clone();
@@ -2514,6 +2583,34 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
             .await
             .is_none()
     );
+    let project_list = |login: &str| {
+        crate::server::identity::prepared_body(
+            hyper::Request::post("/v1/identity/projects")
+                .header("host", "vis.test")
+                .header("content-type", "application/json")
+                .header("authorization", login)
+                .body(http_body_util::Full::new(hyper::body::Bytes::from_static(
+                    b"{}",
+                )))
+                .unwrap(),
+        )
+    };
+    let old_projects = project_list(&member).await;
+    let old_page = prepared_sessions(&member).await;
+    post("projects/withdraw", &auth, to(&bob, &shared))
+        .await
+        .unwrap();
+    post("projects/share", &auth, to(&bob, &shared))
+        .await
+        .unwrap();
+    assert!(
+        old_projects.await.is_empty(),
+        "previous project list revived"
+    );
+    assert!(
+        old_page.await.is_empty(),
+        "previous project approval revived"
+    );
     post("projects/withdraw", &auth, to(&bob, &shared))
         .await
         .unwrap();
@@ -2527,6 +2624,13 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
             .is_none()
     );
     assert_eq!(post("projects", &bob_auth, json!({})).await.unwrap(), none);
+
+    let owner_list = project_list(&owner).await;
+    post("logout", &auth, json!({})).await.unwrap();
+    assert!(
+        owner_list.await.is_empty(),
+        "owner list escaped after logout"
+    );
 
     // A withdrawn share does not come back with a restart.
     crate::server::identity::close();

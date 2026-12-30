@@ -79,8 +79,11 @@ pub struct QueueUpdate {
     pub hold: Option<QueueHold>,
     pub owner: PendingOwner,
     pub sent_receipts: Vec<NewAggregate<'static>>,
+    pub removed_shared_receipts: Vec<NewAggregate<'static>>,
     pub sent_attachments: Vec<SentAttachments>,
     pub claimed_turn_id: Option<String>,
+    /// Release this shared turn's queue ownership after its publication attempt.
+    pub settled_shared: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

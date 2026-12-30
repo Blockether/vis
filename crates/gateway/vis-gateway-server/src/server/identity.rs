@@ -1,8 +1,9 @@
 //! HTTP entry of an activated gateway. An ordinary installation never installs
 //! a portal, so these paths stay unknown there.
 use super::{Body, HttpRequest, HttpResponse, WireBody};
-use crate::client_proof::authority::busy_refusals;
-use crate::client_proof::portal::{Bearer, Entrant, Portal, Reply};
+use crate::client_proof::authority::{RegistryAccess, busy_refusals};
+use crate::client_proof::portal::{Bearer, ChatResponse, Entrant, Portal, Reply};
+use crate::store::project_admin::note_share::desk::chat::sharing::QueueRefusal;
 use crate::{
     client_proof::site::{council::Places, projects::Projects},
     store::{NativeStore, project_admin::Prepared},
@@ -178,16 +179,17 @@ pub(super) async fn attach(
         .finish(store.clone())
         .await
         .map_err(|_| io::Error::other("Cannot open project sharing"))?;
-    let projects = Projects::start(projects, admin)
+    let mut projects = Projects::start(projects, admin)
         .await
         .map_err(|_| io::Error::other("Cannot read the projects for sharing"))?;
+    let gateway = Arc::downgrade(gateway);
+    projects.gateway = gateway.clone();
     if let Some(portal) = PORTAL.lock().as_mut() {
         portal
             .attach(projects, places)
             .map_err(|_| io::Error::other("Cannot delete the saved shares of archived projects"))?;
         portal.reach(addresses);
-        let gateway = std::sync::Arc::downgrade(gateway);
-        portal.on_removal(std::sync::Arc::new(move |owner, stopped| {
+        portal.on_removal(Arc::new(move |owner, stopped| {
             Box::pin(stop_work(gateway.clone(), owner, stopped))
         }));
     }
@@ -482,26 +484,35 @@ impl Login {
 /// holds no lock and no thread. A chat read may drop links that are stale, and
 /// a second pass finds nothing left to drop. No attempt starts after `ANSWER`.
 async fn read_again<T, F: Future<Output = Option<T>>>(attempt: impl Fn() -> F) -> Option<T> {
+    retry_login(attempt).await.ok()
+}
+
+async fn retry_login<T, F: Future<Output = Option<T>>>(
+    attempt: impl Fn() -> F,
+) -> Result<T, RegistryAccess> {
     let end = tokio::time::Instant::now() + ANSWER;
     loop {
         let seen = busy_refusals();
         if let Some(value) = attempt().await {
-            return Some(value);
+            return Ok(value);
         }
         if busy_refusals() == seen {
-            return None;
+            return Err(RegistryAccess::Refused);
         }
         tokio::time::sleep(AGAIN).await;
         if tokio::time::Instant::now() >= end {
-            return None;
+            return Err(RegistryAccess::Busy);
         }
     }
 }
 
 /// Give the bytes away only at a poll whose own check passes. A busy login lock
 /// delays that poll. A paused reader reserves nothing. It may return after any
-/// time, because only a check at that moment releases the bytes.
-fn released(bytes: Vec<u8>, check: impl Fn() -> bool + Send + Unpin + 'static) -> Body {
+/// time. The handoff can take the pending bytes under its own fences.
+fn released(
+    bytes: Vec<u8>,
+    handoff: impl Fn(&mut Option<Vec<u8>>) -> Option<Vec<u8>> + Send + Unpin + 'static,
+) -> Body {
     // Starts at the first busy check, so a slow reader keeps its full time.
     let mut end = None;
     let mut pending = Some(bytes);
@@ -512,8 +523,8 @@ fn released(bytes: Vec<u8>, check: impl Fn() -> bool + Send + Unpin + 'static) -
                 std::task::ready!(timer.as_mut().poll(cx));
             }
             let seen = busy_refusals();
-            if check() {
-                return Poll::Ready(pending.take());
+            if let Some(bytes) = handoff(&mut pending) {
+                return Poll::Ready(Some(bytes));
             }
             let now = tokio::time::Instant::now();
             if busy_refusals() == seen || now + AGAIN >= *end.get_or_insert(now + ANSWER) {
@@ -606,26 +617,67 @@ where
     // These only read, so they may start again. A change runs at most once.
     let reads = matches!(
         operation,
-        "session" | "chat/list" | "chat/history" | "chat/access"
+        "session"
+            | "chat/list"
+            | "chat/history"
+            | "chat/access"
+            | "chat/sessions"
+            | "chat/session-status"
+            | "chat/session-history"
     );
     let text = |value: serde_json::Value| value.to_string().into_bytes();
-    let attempt = || {
+    let prepare = || {
         let bearer = login();
-        let result = PORTAL
+        let reply = PORTAL
             .lock()
-            .as_mut()
-            .map(|portal| portal.call(operation, bearer, &body));
-        // The portal is released here. Later work never holds it.
-        async move {
-            Some(match result?.ok()? {
-                Reply::Ready(value) => Body::Bytes(text(value)),
-                Reply::Chat(work) => {
-                    let (bytes, approval) = work.await.ok()?;
-                    released(bytes, move || approval.deliver(()).is_some())
+            .as_mut()?
+            .call(operation, bearer, &body)
+            .ok()?;
+        Some(reply)
+    };
+    let attempt = || {
+        async {
+            // Chat writes start only when the returned future is polled. Recheck a busy
+            // login before that boundary, never retry a write or hold the portal while waiting.
+            let reply = if matches!(
+                operation,
+                "chat/write" | "chat/session-turn" | "chat/session-interrupt"
+            ) {
+                match retry_login(|| std::future::ready(prepare())).await {
+                    Ok(reply) => reply,
+                    Err(RegistryAccess::Refused) => return None,
+                    Err(RegistryAccess::Busy) => {
+                        return Some((hyper::StatusCode::SERVICE_UNAVAILABLE, Body::Empty));
+                    }
                 }
+            } else {
+                prepare()?
+            };
+            let body = match reply {
+                Reply::Ready(value) => Body::Bytes(text(value)),
+                Reply::Chat(work) => match work.await.ok()? {
+                    ChatResponse::Delivered(bytes, approval) => released(bytes, move |pending| {
+                        approval.deliver(|| pending.take()).flatten()
+                    }),
+                    ChatResponse::AdmissionBusy => {
+                        return Some((hyper::StatusCode::SERVICE_UNAVAILABLE, Body::Empty));
+                    }
+                    ChatResponse::QueueRefused(refusal, approval) => {
+                        // Do not reveal queue state if the Direct grant stopped
+                        // being current during submission.
+                        read_again(|| async { approval.deliver(|| ()) }).await?;
+                        let status = match refusal {
+                            QueueRefusal::Full => hyper::StatusCode::TOO_MANY_REQUESTS,
+                            QueueRefusal::Unavailable => hyper::StatusCode::SERVICE_UNAVAILABLE,
+                        };
+                        return Some((status, Body::Empty));
+                    }
+                },
                 Reply::File(work) => {
                     let (value, approval) = work.await.ok()?;
-                    released(text(value), move || approval.deliver(()).is_some())
+                    released(text(value), move |pending| {
+                        approval.deliver(()).and_then(|()| pending.take())
+                    })
                 }
                 // A closed connection must not stop a change halfway.
                 Reply::Later(work) => {
@@ -635,7 +687,8 @@ where
                     }));
                     Body::Bytes(text(finished.await.ok()?.ok()?))
                 }
-            })
+            };
+            Some((hyper::StatusCode::OK, body))
         }
     };
     let answer = if reads {
@@ -643,11 +696,12 @@ where
     } else {
         attempt().await
     };
-    let Some(body) = answer else {
+    let Some((status, body)) = answer else {
         return denied();
     };
     let work_ms = started.elapsed().as_millis();
     HttpResponse::builder()
+        .status(status)
         .header(Header::CacheControl.name(), "no-store")
         .header(Header::ContentType.name(), "application/json")
         .header(Header::WorkMs.name(), work_ms.to_string())
@@ -711,6 +765,27 @@ pub(crate) async fn probe(
     )
 }
 
+/// Serve a fixture socket through the ordinary HTTP connection handler.
+#[cfg(test)]
+pub(crate) async fn serve_test_connection(
+    socket: tokio::net::TcpStream,
+    peer: std::net::SocketAddr,
+    gateway: Arc<vis_gateway_core::Gateway>,
+) {
+    let (requested, stop) = tokio::sync::watch::channel(false);
+    super::connection(
+        socket,
+        peer,
+        gateway,
+        None,
+        stop,
+        requested,
+        Default::default(),
+        true,
+    )
+    .await;
+}
+
 /// Send a picker request through the regular HTTP listener, not the identity probe.
 #[cfg(test)]
 pub(crate) async fn probe_picker(
@@ -718,27 +793,14 @@ pub(crate) async fn probe_picker(
     request: HttpRequest<http_body_util::Full<hyper::body::Bytes>>,
 ) -> (u16, Vec<u8>) {
     use hyper_util::rt::TokioIo;
-    use tokio::{
-        net::{TcpListener, TcpStream},
-        sync::watch,
-    };
+    use tokio::net::{TcpListener, TcpStream};
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client = TcpStream::connect(listener.local_addr().unwrap())
         .await
         .unwrap();
     let (socket, peer) = listener.accept().await.unwrap();
-    let (requested, stop) = watch::channel(false);
-    let server = tokio::spawn(super::connection(
-        socket,
-        peer,
-        gateway,
-        None,
-        stop,
-        requested.clone(),
-        Default::default(),
-        true,
-    ));
+    let server = tokio::spawn(serve_test_connection(socket, peer, gateway));
     let (mut client, connection) = hyper::client::conn::http1::handshake(TokioIo::new(client))
         .await
         .unwrap();

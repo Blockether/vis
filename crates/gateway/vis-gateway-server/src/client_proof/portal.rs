@@ -3,14 +3,9 @@
 mod chat;
 mod council;
 pub(crate) mod pages;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Private Space agent transport has no registered endpoint"
-    )
-)]
-pub(crate) mod steering;
+
+pub(crate) use chat::Response as ChatResponse;
+
 use super::{
     Invalid, Kind,
     credentials::Credential,
@@ -76,8 +71,8 @@ pub(crate) type Later = vis_codec::future::BoxFuture<'static, Result<Value, Inva
 
 pub(crate) enum Reply {
     Ready(Value),
-    /// The answer as JSON text, and the check that comes before its delivery.
-    Chat(vis_codec::future::BoxFuture<'static, Result<(Vec<u8>, chat::Delivery), Invalid>>),
+    /// An authorized chat result and the check that comes before delivery.
+    Chat(vis_codec::future::BoxFuture<'static, Result<ChatResponse, Invalid>>),
     Later(Later),
     File(vis_codec::future::BoxFuture<'static, Result<(Value, FilePermit), Invalid>>),
 }
@@ -533,11 +528,6 @@ impl<I: Installation> Site<I> {
         self.open_shares()?;
         // Lists the people only for the live owner.
         let people = self.people(target, &caller.credential).ok();
-        let rows = |list: Vec<(String, String)>| -> Vec<Value> {
-            list.into_iter()
-                .map(|(id, name)| json!({"id": id, "name": name}))
-                .collect()
-        };
         match action {
             "" => {
                 empty(body)?;
@@ -549,50 +539,81 @@ impl<I: Installation> Site<I> {
                 } else {
                     None
                 };
-                Ok(Reply::Later(Box::pin(async move {
-                    if people.is_none() {
+                if people.is_none() {
+                    return Ok(Reply::Chat(Box::pin(async move {
                         let human = caller.target.human;
-                        let shared = projects.shared(caller).await?;
-                        let list: Vec<_> = shared
-                            .into_iter()
-                            .map(|(id, name)| {
-                                if projects.has_files(human, &id) {
-                                    json!({"id": id, "name": name, "files": true})
-                                } else {
-                                    json!({"id": id, "name": name})
-                                }
-                            })
-                            .collect();
+                        let (shared, permit) = projects.shared(caller).await?;
+                        #[derive(serde::Serialize)]
+                        struct SharedProject {
+                            id: String,
+                            name: String,
+                            #[serde(skip_serializing_if = "Option::is_none")]
+                            files: Option<bool>,
+                        }
                         #[derive(serde::Serialize)]
                         struct SharedProjects {
-                            projects: Vec<Value>,
+                            projects: Vec<SharedProject>,
                             #[serde(skip_serializing_if = "Option::is_none")]
                             owner: Option<String>,
                         }
-                        let owner = sharer.filter(|_| !list.is_empty());
-                        return serde_json::to_value(SharedProjects {
+                        let owner = sharer.filter(|_| !shared.is_empty());
+                        let list = shared
+                            .into_iter()
+                            .map(|(id, name)| SharedProject {
+                                files: projects.has_files(human, &id).then_some(true),
+                                id,
+                                name,
+                            })
+                            .collect();
+                        let bytes = vis_codec::json::to_vec(&SharedProjects {
                             projects: list,
                             owner,
                         })
-                        .map_err(|_| Invalid);
+                        .map_err(|_| Invalid)?;
+                        Ok(chat::Response::project(bytes, permit, chat::Page::Projects))
+                    })));
+                }
+                Ok(Reply::Chat(Box::pin(async move {
+                    #[derive(serde::Serialize)]
+                    struct Project {
+                        id: String,
+                        name: String,
+                    }
+                    #[derive(serde::Serialize)]
+                    struct ShareRow {
+                        human: String,
+                        project: String,
+                        #[serde(skip_serializing_if = "Option::is_none")]
+                        files: Option<bool>,
+                    }
+                    #[derive(serde::Serialize)]
+                    struct Listing {
+                        projects: Vec<Project>,
+                        shares: Vec<ShareRow>,
                     }
                     projects.ready(&caller.authority).await?;
-                    let list = rows(projects.all().await?);
-                    // After the last wait: a delete can fail while this list waits.
+                    let list = projects
+                        .all()
+                        .await?
+                        .into_iter()
+                        .map(|(id, name)| Project { id, name })
+                        .collect();
                     projects.check_records()?;
-                    let shares: Vec<_> = projects
+                    let shares = projects
                         .shares()
                         .into_iter()
-                        .map(|(id, project)| {
-                            let human = hex(id.as_bytes());
-                            if projects.has_files(id, &project) {
-                                json!({"human": human, "project": project, "files": true})
-                            } else {
-                                json!({"human": human, "project": project})
-                            }
+                        .map(|(id, project)| ShareRow {
+                            human: hex(id.as_bytes()),
+                            files: projects.has_files(id, &project).then_some(true),
+                            project,
                         })
                         .collect();
-                    Ok(json!({"projects": list, "shares": shares}))
+                    let bytes = vis_codec::json::to_vec(&Listing {
+                        projects: list,
+                        shares,
+                    })
+                    .map_err(|_| Invalid)?;
+                    Ok(chat::Response::owner_projects(bytes, caller))
                 })))
             }
             "/share" => {
@@ -643,29 +664,51 @@ impl<I: Installation> Site<I> {
                 let OpenProject { project } = read(body)?;
                 let council = self.council()?;
                 let authority = caller.authority.clone();
-                Ok(Reply::Later(Box::pin(async move {
-                    let sessions = projects
+                Ok(Reply::Chat(Box::pin(async move {
+                    let ((sessions, rooms), permit) = projects
                         .read(caller, project, move |requests, id| {
                             let rooms = council.shared_rooms(&authority, target.human)?;
-                            requests.project_sessions(id, &rooms)
+                            let sessions =
+                                requests.project_sessions(id, rooms.main(), &rooms.ids)?;
+                            Ok((sessions, rooms))
                         })
                         .await?;
                     #[derive(serde::Serialize)]
-                    struct Page {
-                        sessions: Vec<crate::store::project_admin::SharedSession>,
+                    struct Page<'a> {
+                        sessions: &'a [crate::store::project_admin::SharedSession],
                     }
-                    serde_json::to_value(Page { sessions }).map_err(|_| Invalid)
+                    let bytes = vis_codec::json::to_vec(&Page {
+                        sessions: &sessions,
+                    })
+                    .map_err(|_| Invalid)?;
+                    Ok(chat::Response::project(
+                        bytes,
+                        permit,
+                        chat::Page::Sessions(rooms, sessions),
+                    ))
                 })))
             }
             "/history" => {
                 let OpenShared { project, session } = read(body)?;
-                Ok(Reply::Later(Box::pin(async move {
-                    let list = projects
+                let council = self.council()?;
+                Ok(Reply::Chat(Box::pin(async move {
+                    let ((list, pin), permit) = projects
                         .read(caller, project, move |requests, id| {
-                            requests.project_history(id, &session)
+                            let pin = council.history_pin(session.clone())?;
+                            Ok((requests.project_history(id, &session)?, pin))
                         })
                         .await?;
-                    Ok(json!({"messages": list}))
+                    #[derive(serde::Serialize)]
+                    struct History {
+                        messages: Vec<crate::store::project_admin::SharedMessage>,
+                    }
+                    let bytes = vis_codec::json::to_vec(&History { messages: list })
+                        .map_err(|_| Invalid)?;
+                    Ok(chat::Response::project(
+                        bytes,
+                        permit,
+                        chat::Page::History(pin),
+                    ))
                 })))
             }
             "/files/search" | "/files/suggest" | "/files/preview" | "/files/download" => {

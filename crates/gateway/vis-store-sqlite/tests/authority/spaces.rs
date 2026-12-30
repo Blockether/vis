@@ -61,6 +61,53 @@ fn a_session_without_a_live_link_leaves_the_roster() {
 }
 
 #[test]
+fn project_membership_epoch_keeps_departures_without_changing_other_generations() {
+    fixture("epoch", |path| {
+        let owner = party(1, Kind::Human).0.human_id().unwrap();
+        let host = party(9, Kind::Gateway).0;
+        let owner_address = Address::person(owner);
+        let session = |name| {
+            Address::verified(Participant::Session(host.session(name).unwrap()), &host).unwrap()
+        };
+        let a = session("a");
+        let b = session("b");
+        let mut db = Spaces::open(path, "home").unwrap();
+        let space = db.create_owned(owner).unwrap();
+        let member = |db: &Spaces, address: &Address| db.membership(&space, address).unwrap();
+        let actor = |db: &Spaces| member(db, &owner_address).unwrap();
+        assert_eq!(db.chat_membership_epoch(&space).unwrap(), 1);
+        db.change(&actor(&db), Join(&a, Member)).unwrap();
+        let epoch = db.chat_membership_epoch(&space).unwrap();
+        let original = (
+            actor(&db).generation(),
+            member(&db, &a).unwrap().generation(),
+        );
+
+        db.change(&actor(&db), Join(&b, Member)).unwrap();
+        db.change(&actor(&db), Remove(&b)).unwrap();
+        assert!(member(&db, &b).is_none());
+        assert_eq!(
+            (
+                actor(&db).generation(),
+                member(&db, &a).unwrap().generation()
+            ),
+            original
+        );
+        assert_eq!(db.chat_membership_epoch(&space).unwrap(), epoch + 2);
+
+        db.retire_sessions(&host, &[]).unwrap();
+        assert!(member(&db, &a).is_none());
+        assert_eq!(db.chat_membership_epoch(&space).unwrap(), epoch + 3);
+        assert!(
+            Spaces::open(path, "other")
+                .unwrap()
+                .chat_membership_epoch(&space)
+                .is_err()
+        );
+    });
+}
+
+#[test]
 fn only_the_owner_can_select_a_session_and_only_on_its_host() {
     fixture("owner", |path| {
         let owner = party(1, Kind::Human).0.human_id().unwrap();

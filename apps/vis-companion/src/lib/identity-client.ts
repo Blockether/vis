@@ -15,6 +15,7 @@ const ownerLink = /^vis:\/\/owner\/([0-9a-f]{64})#([0-9a-f]{64})$/;
 
 type ReceiveTime = (time: GatewayTime | null) => void;
 export type Call = (operation: string, body: object, receiveTime?: ReceiveTime) => Promise<unknown>;
+export type OnRefused = (operation: string, body: object) => void;
 
 export function toHex(bytes: ArrayLike<number>): string {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
@@ -343,7 +344,7 @@ export function sharedLogin(module: WebAssembly.Module, refused: string | null =
 }
 
 /** Calls that renew the login when it gets old. Council tickets end with their login. */
-export async function signIn(module: WebAssembly.Module, signal: AbortSignal): Promise<Call> {
+export async function signIn(module: WebAssembly.Module, signal: AbortSignal, onRefused?: OnRefused): Promise<Call> {
   await sharedLogin(module);
   signal.throwIfAborted();
   return async (operation, body, receiveTime) => {
@@ -352,7 +353,9 @@ export async function signIn(module: WebAssembly.Module, signal: AbortSignal): P
     try {
       return await send(operation, body, signal, bearer, receiveTime);
     } catch (error) {
-      if (!(error instanceof Refused) || await isIdentityLoginLive(bearer, signal).catch(() => true)) throw error;
+      if (!(error instanceof Refused)) throw error;
+      onRefused?.(operation, body);
+      if (await isIdentityLoginLive(bearer, signal).catch(() => true)) throw error;
       // A restarted gateway forgot the login. Another tab can still hold it.
       const next = await sharedLogin(module, bearer);
       if (next === bearer) throw error;

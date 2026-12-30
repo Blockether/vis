@@ -209,6 +209,16 @@ fn sessions(
 }
 
 impl Spaces {
+    pub(super) fn project_membership_epoch(&self, space: &SharedSpaceId) -> Result<Option<u64>> {
+        // Departures still advance the epoch, even if the current roster is unchanged.
+        Ok(self.db.query_row(
+            "SELECT max(m.generation) FROM space_member m JOIN space s ON s.id=m.space
+             WHERE m.space=?1 AND s.gateway=?2",
+            params![space.to_bytes(), self.gateway],
+            |row| row.get(0),
+        )?)
+    }
+
     /// A new space and its sole owner commit together. Existing IDs cannot be claimed.
     pub fn create_owned(&mut self, owner: HumanId) -> Result<SharedSpaceId> {
         let tx = self

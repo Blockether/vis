@@ -67,7 +67,7 @@ fn repack_guard(table: &str, trigger: &str) -> &'static str {
 const GUARDED: [(&str, &str); 5] = [
     (
         "session_turn_soul",
-        "id,session_state_id,position,created_at",
+        "id,session_state_id,position,created_at,from_space",
     ),
     (
         "session_message",
@@ -204,7 +204,9 @@ impl SqliteStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{NewTurn, turns::create_on};
+    use crate::{FinishTurn, NewTurn, turns::create_on};
+    use vis_contract::content::Block;
+    use vis_store::{RestoreSnapshot, TurnStore};
 
     pub(crate) fn seed(store: &SqliteStore) {
         store
@@ -283,6 +285,125 @@ mod tests {
             .filter_map(|r| r.user_request.as_deref())
             .collect();
         assert_eq!(seen, requests[..3]);
+    }
+
+    #[test]
+    fn a_space_request_is_not_classified_as_a_local_command() {
+        let store = SqliteStore::memory().unwrap();
+        seed(&store);
+        let request = "/goal Check the build.";
+        for from_space in [false, true] {
+            let id = store
+                .turn_create(&NewTurn {
+                    session_id: "session".into(),
+                    user_request: Some(request.into()),
+                    from_space,
+                    ..Default::default()
+                })
+                .unwrap();
+            store
+                .iteration_append(&NewIteration {
+                    turn_id: id,
+                    code: request.into(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        let rows = store.turn_history("session").unwrap();
+        assert!(rows[0].is_local_command);
+        assert!(rows[1].from_space);
+        assert!(!rows[1].is_local_command);
+    }
+
+    #[test]
+    fn space_turn_stays_in_transcript_but_never_replays() {
+        let store = SqliteStore::memory().unwrap();
+        seed(&store);
+        append(&store, 1..=2);
+        let warm = store
+            .model_history_slice("session", "turn-2", None)
+            .unwrap();
+        let request = "/goal change the build";
+        let shared = store
+            .turn_create(&NewTurn {
+                session_id: "session".into(),
+                user_request: Some(request.into()),
+                from_space: true,
+                ..Default::default()
+            })
+            .unwrap();
+        let answer = Block::Prose {
+            id: "answer".into(),
+            markdown: "A reply for the Space".into(),
+        };
+        store
+            .iteration_append(&NewIteration {
+                turn_id: shared.clone(),
+                assistant_prose: Some("A Space step".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(
+            store
+                .turn_finish(
+                    &shared,
+                    &FinishTurn {
+                        status: Some(TurnStatus::Done),
+                        content: Some(vec![answer.clone()]),
+                        ..Default::default()
+                    }
+                )
+                .unwrap()
+        );
+        append(&store, 4..=4);
+        let transcript = store.session_turn("session", &shared).unwrap().unwrap();
+        assert_eq!(transcript.user_request.as_deref(), Some(request));
+        assert_eq!(transcript.content, [answer]);
+        for cursor in [warm.cursor.as_ref(), None] {
+            let history = store
+                .model_history_slice("session", "turn-4", cursor)
+                .unwrap();
+            assert_eq!(history.appended, cursor.is_some());
+            assert!(history.iterations.is_empty());
+            let seen: Vec<_> = history
+                .rows
+                .iter()
+                .map(|row| row.session_turn_id.as_str())
+                .collect();
+            if cursor.is_some() {
+                assert_eq!(seen, ["turn-2"]);
+            } else {
+                assert_eq!(seen, ["turn-1", "turn-2"]);
+            }
+        }
+
+        let fork = store
+            .session_fork_with_state("session", "turn-4", "/fork", &mut |_, _| Ok(()))
+            .unwrap()
+            .unwrap();
+        let snapshot = store.snapshot_tree("session", 1024).unwrap().unwrap();
+        let (restored, _) = store
+            .restore_snapshot(
+                snapshot,
+                &RestoreSnapshot {
+                    root: "/restored".into(),
+                    space_id: None,
+                    key: None,
+                    sha256: "fixture".into(),
+                    is_atif: false,
+                },
+            )
+            .unwrap();
+        for sid in [fork, restored] {
+            let rows = store.turn_history(&sid).unwrap();
+            assert_eq!(rows[2].user_request.as_deref(), Some(request));
+            assert!(rows[2].from_space);
+            let history = store
+                .model_history_slice(&sid, &rows[3].session_turn_id, None)
+                .unwrap();
+            assert_eq!(history.rows.len(), 2);
+            assert!(history.iterations.is_empty());
+        }
     }
 
     #[test]
