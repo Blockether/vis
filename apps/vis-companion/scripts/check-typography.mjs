@@ -164,6 +164,8 @@ async function checkModels(page) {
   }));
   assert.ok(foot.length >= 5, 'The foot shows the action, the level and its hint');
   assert.deepEqual([...new Set(foot)], ['12px 18px 700']);
+  // User request: the model names are bold at every width.
+  assert.equal(await model.locator('.picker-name > span').first().evaluate((node) => getComputedStyle(node).fontWeight), '700');
   // Reported: focus drew a thick second border inside the search, outside Modern only.
   for (const theme of ['blockether-light', 'modern-dark']) {
     await page.goto(server.resolvedUrls.local[0] + 'look.html?scene=ModelPicker&state=balanced&theme=' + theme);

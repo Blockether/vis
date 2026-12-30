@@ -119,6 +119,9 @@
   line-height: var(--vis-model-picker-leading, inherit);
   font-weight: var(--vis-model-picker-weight, inherit);
 }
+.picker-model {
+  font-weight: var(--vis-model-picker-weight, var(--vis-weight-strong));
+}
 
 /* The digest uses a shared collapsible trigger with its own default size. */
 @layer utilities {

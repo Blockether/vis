@@ -365,6 +365,11 @@
     margin: 0;
     border-width: 0 0 1px;
 
+    /* Lower than the other fields of a phone: it has no frame. */
+    @variant max-sm {
+      --layout-compact-height: var(--vis-search-height, --spacing(7.5));
+    }
+
     &:not(:focus-within) {
       border-color: var(--vis-search-border, var(--color-dialog-edge));
     }

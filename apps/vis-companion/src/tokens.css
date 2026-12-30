@@ -617,6 +617,7 @@
       --vis-icon-row: var(--phone-icon-row);
       --vis-icon-mark: var(--phone-icon-mark);
       --vis-icon-chip: var(--phone-icon-chip);
+      --vis-slider-height: --spacing(7);
       --vis-settings-picker-width: --spacing(44);
       --vis-picker-inset: var(--vis-space-sm);
       --vis-settings-gap: --spacing(1.5);

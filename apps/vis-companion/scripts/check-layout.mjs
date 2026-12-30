@@ -426,7 +426,7 @@ async function checkModels(page, width, touch) {
   const isTablet = touch && width >= 640;
   const row = isTablet ? 44 : mouse ? 28 : 36;
   const provider = width >= 640 ? 48 : row;
-  const slider = isTablet ? 44 : mouse ? 32 : 36;
+  const slider = isTablet ? 44 : mouse ? 32 : 28;
   assert.deepEqual(initial, [row + 'px', '12px', '12px', provider, slider + 1, slider]);
   await override(page, `
     --vis-model-picker-row-height: 45px; --vis-model-picker-inset: 8px; --vis-model-picker-gap: 9px;

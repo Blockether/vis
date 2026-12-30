@@ -821,7 +821,7 @@ function PanelRow({
         <span className="min-w-0 truncate" title={isBlocked ? `${pin}: open settings` : pin}>
           <Marked text={modelName(model)} needle={query} />
         </span>
-        {aside && <span className="truncate type-caption text-muted">{aside}</span>}
+        {aside && <span className="truncate type-caption emphasis-regular text-muted">{aside}</span>}
       </span>
       <InputMarks inputs={inputs} className="text-muted" />
     </ButtonBase>
@@ -861,7 +861,7 @@ function ModelRow({
       aria-pressed={isActive}
       onClick={onPick}
     >
-      <Text variant="option" title={pin} className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+      <Text variant="option" title={pin} className="min-w-0 flex-1 emphasis-strong [overflow-wrap:anywhere]">
         <Marked text={modelName(model)} needle={query} />
       </Text>
       {aside && (
