@@ -112,7 +112,7 @@ async function showVoiceDownload(container: HTMLElement) {
   // The draft of an earlier state would refuse the start.
   fireEvent.change(editor, { target: { value: '' } });
   fireEvent.click(start);
-  await waitFor(() => { if (!container.querySelector('[data-voice-download=voice]')) throw new Error('No download'); });
+  await waitFor(() => { if (!container.querySelector('[data-status-line=download-voice]')) throw new Error('No download'); });
   fireEvent.change(editor, { target: { value: 'I can still write while it downloads.' } });
 }
 
@@ -120,7 +120,7 @@ async function showVoiceDownload(container: HTMLElement) {
 async function showVoiceFailure(container: HTMLElement) {
   const { fireEvent, within } = await import('@testing-library/react');
   fireEvent.click(await within(container).findByRole('button', { name: 'Dictate message' }));
-  const isMicrophoneNotice = (button: HTMLElement) => !button.closest('[data-voice-download]');
+  const isMicrophoneNotice = (button: HTMLElement) => !button.closest('[data-status-line]');
   const dismiss = await within(container).findAllByRole('button', { name: 'Dismiss notice' }, { timeout: 5000 });
   dismiss.filter(isMicrophoneNotice).forEach((button) => fireEvent.click(button));
 }

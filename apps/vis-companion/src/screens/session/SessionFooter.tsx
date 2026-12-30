@@ -12,7 +12,8 @@ import { QueueFlight } from '../../lib/queue-flight';
 import { speechOutput } from '../../lib/speech';
 import { liveVoicePanel } from './live-voice-panel';
 import { ComposerCard } from './ComposerCard';
-import { VoiceDownloadRow } from './VoiceDownloadRow';
+import { StatusLines } from '../../components/StatusLines';
+import { voiceDownloadLines } from './voice-download-lines';
 import type { SessionViewModel } from './model';
 import { runningTurnIteration, runningTurnPhase } from './turn-phase';
 
@@ -168,7 +169,7 @@ function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: 
             }}
           />
         )}
-        <VoiceDownloadRow model={model} />
+        <StatusLines lines={voiceDownloadLines(model)} />
         <ComposerCard model={model} />
       </div>
     </>

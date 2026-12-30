@@ -2,6 +2,7 @@
 
 ## Rules
 - Controls: `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
+- Progress or a failure above the composer: add a line to `StatusLines` in `SessionFooter.tsx`. Never a new row component.
 - Use shared corner roles. Keep square defaults outside Modern. No pills.
 - Public style variables: `src/tokens.css` only, named `--vis-<role>`, with a touch and a mouse value.
   Colours: `--vis-color-<role>` in `src/lib/themes.generated.css`. The gateway accepts the same names.
