@@ -1075,7 +1075,10 @@ mod tests {
         let audience = [alice, bob];
         let incarnation = [3; 32];
         let original = direct_history_scope("space-a", &alice, &audience, &incarnation, 1);
-        assert!(original == direct_history_scope("space-a", &alice, &audience, &incarnation, 1));
+        assert_eq!(
+            original,
+            direct_history_scope("space-a", &alice, &audience, &incarnation, 1)
+        );
         for changed in [
             direct_history_scope("space-b", &alice, &audience, &incarnation, 1),
             direct_history_scope("space-a", &bob, &audience, &incarnation, 1),
@@ -1083,7 +1086,7 @@ mod tests {
             direct_history_scope("space-a", &alice, &audience, &[4; 32], 1),
             direct_history_scope("space-a", &alice, &audience, &incarnation, 2),
         ] {
-            assert!(original != changed);
+            assert_ne!(original, changed);
         }
     }
 

@@ -24,7 +24,7 @@ def test_record_matches_the_contract_without_private_fields(name):
 
 
 def test_status_is_only_for_the_sender_of_a_session_mention():
-    row = dict(id=1, sender="Member", sent_at=0, mine=True, text="Question")
+    row = {"id": 1, "sender": "Member", "sent_at": 0, "mine": True, "text": "Question"}
     mention = dict(row, target="session", status="queued")
     assert _valid("space_message", mention)
     assert not _valid("space_message", dict(mention, mine=False))
@@ -109,7 +109,10 @@ def test_interrupt_names_the_exact_turn():
     body = _ROWS["space_session_interrupt"]
     assert not _valid("space_session_interrupt", dict(body, turn=""))
     assert not _valid("space_session_interrupt", dict(body, reason="stop"))
-    assert not _valid("space_session_interrupt", {key: value for key, value in body.items() if key != "turn"})
+    assert not _valid(
+        "space_session_interrupt",
+        {key: value for key, value in body.items() if key != "turn"},
+    )
 
 
 def test_the_disconnected_space_agent_protocol_is_gone():
