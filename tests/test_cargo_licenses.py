@@ -73,7 +73,7 @@ class CargoLicenses(unittest.TestCase):
 
     def test_notify_exception_is_exact(self):
         for version, expected in [
-            ("8.2.2", None),
+            ("8.2.2", "rejected"),
             ("8.2.3", "rejected"),
             ("9.0.0-rc.8", "rejected"),
             ("9.0.0", "rejected"),
