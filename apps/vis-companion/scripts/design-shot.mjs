@@ -51,6 +51,16 @@ async function check(page) {
   assert.deepEqual(await typography.locator('[data-variable]').evaluateAll(nodes => nodes.map(n => n.dataset.variable)),
     steps.flatMap(name => ['--vis-text-' + name, '--vis-leading-' + name]));
   await typeVariables.click();
+  const spacing = page.locator('#spacing');
+  const sizes = ['XS', 'SM', 'MD', 'LG', 'XL', 'XXL'];
+  assert.deepEqual(await spacing.locator('[data-preview] dt').allTextContents(), sizes);
+  const bars = spacing.locator('[data-preview] [aria-hidden=true]');
+  assert.deepEqual(await bars.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().width)), [4, 8, 12, 16, 20, 24]);
+  const spacingVariables = spacing.getByRole('button', { name: 'Variables' });
+  await spacingVariables.click();
+  assert.deepEqual(await spacing.locator('[data-variable]').evaluateAll(nodes => nodes.map(n => n.dataset.variable)),
+    sizes.map(size => '--vis-space-' + size.toLowerCase()));
+  await spacingVariables.click();
   const screens = sections.filter(item => item.id.startsWith('screen-')).map(item => item.id.slice(7));
   assert.deepEqual(screens.sort(), ['ImageViewer', 'ModelPicker', 'SessionArchived', 'SessionFooter', 'Sessions', 'Settings', 'Tasks'],
     'Only current Companion screens and dialogs belong in the catalogue');

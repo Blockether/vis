@@ -15,8 +15,9 @@ const scale = [
 ].map(role => ({ role, name: role.slice('type-'.length) }));
 const scaleVariables = scale.flatMap(({ name }) => ['--vis-text-' + name, '--vis-leading-' + name]);
 
+const spacing = ['xs', 'sm', 'md', 'lg', 'xl', 'xxl'].map(size => '--vis-space-' + size);
+
 export function Foundations() {
-  const spacing = roles('space');
   return <>
     <Example id="palette" title="Colours" summary="Nine colours define each theme. The remaining roles follow the palette." variables={roles('color')}>
       <div className="grid w-full grid-cols-3 gap-(--layout-sm) lg:grid-cols-9">
@@ -35,15 +36,16 @@ export function Foundations() {
         </div>)}
       </dl>
     </Example>
-    <Example id="spacing" title="Spacing" summary="Use the scale for gaps and insets. Keep touch targets independent." variables={spacing}>
-      <div className="grid w-full gap-x-(--layout-xxl) gap-y-(--layout-xs) md:grid-cols-2">
-        {spacing.map(name => <div className="flex min-w-0 items-center gap-(--layout-sm)" key={name}>
-          <div className="w-(--layout-hero) shrink-0">
-            <div className="h-(--layout-sm) bg-accent" style={{ width: 'var(' + name + ')' }} />
-          </div>
-          <code>{name.slice('--vis-space-'.length)}</code>
+    <Example id="spacing" title="Spacing" summary="Gaps and insets." variables={spacing}>
+      <dl className="grid w-full gap-(--layout-md)">
+        {spacing.map(name => <div key={name} className="flex items-center gap-(--layout-md)">
+          <dt className="w-20 shrink-0 emphasis-strong">{name.slice('--vis-space-'.length).toUpperCase()}</dt>
+          <dd className="flex min-w-0 flex-1 items-center justify-between">
+            <span aria-hidden="true" className="h-(--layout-sm) bg-accent" style={{ width: 'var(' + name + ')' }} />
+            <code className="text-dialog-hint">{name}</code>
+          </dd>
         </div>)}
-      </div>
+      </dl>
     </Example>
     <Example id="layout" title="Layout" summary="Control height follows the pointer and viewport. The same row can have a larger touch area." variables={names.filter(name => /height|width|gap|target|radius|inset|margin|padding|edge/.test(name))}>
       {['control-height', 'compact-height', 'touch-target', 'row-height', 'header-height'].map(role =>
