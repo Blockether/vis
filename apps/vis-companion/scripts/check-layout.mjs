@@ -423,15 +423,16 @@ async function checkModels(page, width, touch) {
   });
   const initial = await read();
   // Reported: a provider was too tight and a model too loose at one shared height.
-  const row = touch ? 44 : mouse ? 28 : 36;
+  const isTablet = touch && width >= 640;
+  const row = isTablet ? 44 : mouse ? 28 : 36;
   const provider = width >= 640 ? 48 : row;
-  const slider = touch ? 44 : mouse ? 32 : 36;
+  const slider = isTablet ? 44 : mouse ? 32 : 36;
   assert.deepEqual(initial, [row + 'px', '12px', '12px', provider, slider + 1, slider]);
   await override(page, `
     --vis-model-picker-row-height: 45px; --vis-model-picker-inset: 8px; --vis-model-picker-gap: 9px;
     --vis-provider-row-height: 51px; --vis-slider-height: 40px;
   `, async () => {
-    assert.deepEqual(await read(), ['45px', '9px', '8px', 51, touch ? 45 : 41, touch ? 44 : 40]);
+    assert.deepEqual(await read(), ['45px', '9px', '8px', 51, isTablet ? 45 : 41, isTablet ? 44 : 40]);
   });
   assert.deepEqual(await read(), initial);
 }

@@ -106,6 +106,7 @@ touch conversation also uses the phone step.
 Below 640px the chip and small label steps are 10px and the meta step is 11px. Their line heights stay.
 
 These are CSS pixels at the default root size. Keep 44px of vertical reach for touch.
+The model picker is the exception: its rows and sliders are 36px on a phone.
 Reserve space between rows for the invisible part. In Application, Theme, Mode and
 Diagnostics share `--vis-application-row-height` (28px) at every viewport size.
 Search settings shares it when the appearance controls are visible.

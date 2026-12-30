@@ -282,9 +282,8 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         label="Model"
         at={at}
         onKeyDown={moveThroughModels}
-        // A fixed height: a switch of provider moves no row. A phone has taller rows, so
-        // it needs more.
-        className="h-[min(25rem,70dvh)] max-sm:h-[min(27rem,70dvh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
+        // A fixed height: a switch of provider moves no row.
+        className="h-[min(25rem,70dvh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
       >
         {/* Above both columns: it searches every provider. */}
         <SearchInput

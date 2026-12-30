@@ -98,14 +98,20 @@
     --layout-picker-gap: var(--vis-picker-gap, var(--layout-compact));
     --layout-model-inset: var(--vis-model-picker-inset, var(--layout-gutter));
     --layout-model-gap: var(--vis-model-picker-gap, var(--layout-md));
-    --layout-model-height: max(var(--layout-stacked-min), var(--vis-model-picker-row-height));
+    /* User request: 44px rows made the model picker too tall on a phone, so its rows keep their
+       own height there. A touch tablet keeps the full target. */
+    --layout-picker-min: 0px;
+    @variant sm {
+      --layout-picker-min: var(--layout-stacked-min);
+    }
+    --layout-model-height: max(var(--layout-picker-min), var(--vis-model-picker-row-height));
     /* The search, the logos and the plus of the model picker share one indent. A phone shows no
        names, so a wider indent centres the logos. With names it is the indent of the slider. */
     --layout-provider-inset: calc(var(--layout-search-margin) + var(--layout-model-inset) + var(--layout-pixel));
     @variant sm {
       --layout-provider-inset: var(--layout-gutter);
     }
-    --layout-slider-height: max(var(--layout-stacked-min), var(--vis-slider-height));
+    --layout-slider-height: max(var(--layout-picker-min), var(--vis-slider-height));
 
     /* A compact field can extend its touch target beyond the visible frame. */
     --layout-control-min: calc(var(--vis-touch-target) - --spacing(3));
@@ -356,12 +362,12 @@
 }
 
 /* The search spans the panel, so its glass stands over the logos. The line below it is its only
-   edge and shows the focus. It takes the space that its margins had. */
+   edge and shows the focus. */
 @utility picker-search {
   &.search-band[data-slot] {
     --layout-rail-inset: var(--layout-provider-inset);
     --layout-rail-gap: var(--layout-model-gap);
-    height: calc(var(--layout-compact-height) + 2 * var(--layout-search-margin) + var(--layout-pixel));
+    height: calc(var(--layout-compact-height) + var(--layout-pixel));
     margin: 0;
     padding-inline-end: var(--layout-gutter);
     border-width: 0 0 1px;
@@ -519,7 +525,7 @@
   gap: var(--layout-model-gap);
   min-width: 0;
   --provider-height: var(--layout-model-height);
-  min-height: max(var(--layout-stacked-min), var(--vis-provider-row-height, var(--provider-height)));
+  min-height: max(var(--layout-picker-min), var(--vis-provider-row-height, var(--provider-height)));
   /* The logos stand over the plus. On a phone they are centred in the column. */
   padding-inline: var(--layout-provider-inset);
   text-align: left;

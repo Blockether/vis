@@ -58,12 +58,14 @@ async function checkPicker(page, base, touch) {
     assert.ok(Math.abs(sizes.glass) < 1, label);
     if (width >= 640) assert.ok(Math.abs(sizes.indent) < 1 && Math.abs(sizes.query) < 1 && sizes.cut === 0, label);
     assert.deepEqual(sizes.tick, [2, true], label);
-    // The search has no margin: its 8px above and below and its line are part of it.
-    assert.equal(sizes.search, expectedScale(width, mouse).compact + 17, label);
+    // Reported: the search was too tall. It is a compact field and the line below it.
+    assert.equal(sizes.search, expectedScale(width, mouse).compact + 1, label);
     assert.ok(sizes.inset >= 11 && sizes.overflow === 0, label);
     assert.ok(sizes.readable && sizes.marks === 5, label);
     assert.ok(sizes.visible >= sizes.targets[0] * 2, label);
-    if (touch) assert.ok(sizes.targets.every((size) => size >= 44), label);
+    if (touch && width >= 640) assert.ok(sizes.targets.every((size) => size >= 44), label);
+    // Reported: 44px rows were too tall on a phone.
+    if (width < 640) assert.deepEqual(sizes.targets, [36, 36, 37, 36], label);
     await search.press('ArrowDown');
     assert.ok(await panel.locator('.picker-model').first().evaluate((el) => el === document.activeElement), label);
     await page.keyboard.press('ArrowUp');
