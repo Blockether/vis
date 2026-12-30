@@ -2374,3 +2374,34 @@ it('makes a paragraph of the words after a blank line and omits trailing blank r
   const lines = view.container.querySelectorAll('.type-request p');
   expect(Array.from(lines, line => line.textContent)).toEqual(['One', 'Two']);
 });
+
+describe('cancelled transcript', () => {
+  const note = 'Checking the file links.';
+  function cancelled(markdown: string) {
+    return render(<AssistantMessage whole turn={{
+      turn_id: 'stop', status: 'cancelled',
+      ...storyTrace([
+        { run: { head: 1, kind: 'steps' }, thinking: 'Earlier thought.' },
+        { run: { head: 2, kind: 'steps' }, status: 'cancelled', thinking: 'Last thought.', assistant_prose: note },
+      ]),
+      content: [{ type: 'prose', id: 'partial', markdown }],
+    }} />);
+  }
+
+  it('folds a repeated closing note into the previous digest', async () => {
+    const view = cancelled(note);
+    expect(view.container.textContent).not.toContain(note);
+    const buttons = view.container.querySelectorAll('[data-step-digest]');
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(view.container.textContent).toContain(note));
+    expect(view.container.textContent).toContain('Last thought.');
+    expect(view.container.textContent?.split(note)).toHaveLength(2);
+  });
+
+  it('keeps a distinct partial answer and uses transcript type for the stop line', () => {
+    const view = cancelled('Partial result.');
+    expect(view.getByText('Partial result.')).toBeVisible();
+    expect(view.container.querySelector('.type-transcript [aria-hidden=true]')?.textContent).toBe('Cancelled by user.');
+  });
+});

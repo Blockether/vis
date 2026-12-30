@@ -153,7 +153,7 @@ describe('a queued message delivered into the turn', () => {
     fireEvent.click(digests[digests.length - 1]);
     const text = container.textContent ?? '';
     expect(text.indexOf('Also check the lint config.')).toBeLessThan(text.indexOf('Checking the lint config too.'));
-    expect(text.indexOf('Also check the lint config.')).toBeLessThan(text.lastIndexOf('THINKING'));
+    expect(text.indexOf('Also check the lint config.')).toBeLessThan(text.lastIndexOf('Thinking'));
     expect(text.indexOf('I read the test.')).toBeLessThan(text.indexOf('Also check the lint'));
   });
 

@@ -331,3 +331,18 @@ it('names concurrent calls in the digest without a running mark', () => {
   expect(digest.querySelector('svg.animate-spin, [data-running-count]')).toBeNull();
   expect(digest.querySelector('.shimmer-text')).toBeVisible();
 });
+
+it('opens Thinking in a tab before the first tool call has code or Activity', () => {
+  const turn = start();
+  const thinking = 'Checking the gateway.';
+  turn.steps[0].thinking = thinking;
+  const preparing = withBlock(turn, { code: '' });
+  const view = renderOpenSteps(trace(preparing));
+  expect(screen.getAllByRole('tab')).toHaveLength(1);
+  expect(screen.getByRole('tab', { name: 'Thinking', selected: true })).toBeVisible();
+  expect(screen.getByText(thinking, { selector: 'p' })).toBeVisible();
+  view.rerender(trace(activityEvent(turn, snapshot('running'))));
+  expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
+  fireEvent.click(screen.getByRole('tab', { name: 'Thinking' }));
+  expect(screen.getByText(thinking, { selector: 'p' })).toBeVisible();
+});

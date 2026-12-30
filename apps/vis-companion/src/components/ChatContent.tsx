@@ -60,7 +60,6 @@ import {
 import { isForkNotice, isLeaderCancelNotice } from '../lib/transcript-outline';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 import { digestCaption } from '../lib/digest-caption';
-import { useLiveText } from '../lib/use-live-text';
 import { LiveText } from './LiveText';
 import { ShareToCouncil } from './ShareToCouncil';
 import { AlertIcon, CircleCheckIcon, CircleXIcon, NewSpaceIcon, CodeIcon, ThinkingLevelIcon, ArrowOutIcon, LoadingIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
@@ -1003,20 +1002,13 @@ function isPaintSkipped(box: Element): boolean {
 
 const ThinkingBand = memo(function ThinkingBand({
   children,
-  railed = false,
-  live = false,
   searchPart,
 }: {
   searchPart?: string;
   children: string;
-  /** The reasoning can still grow. */
-  live?: boolean;
-  /** Align this band with the code and Activity surfaces inside a trace. */
-  railed?: boolean;
 }) {
   const normalized = normalizeReasoning(children);
   const bodyRef = useRef<HTMLDivElement>(null);
-  useLiveText(bodyRef, { live });
   const [isExpandRequested, setExpandRequested] = useState(false);
   useHoldChunk(isExpandRequested);
   const [hiddenRows, setHiddenRows] = useState(0);
@@ -1056,7 +1048,7 @@ const ThinkingBand = memo(function ThinkingBand({
     <section
       data-search-side="thinking"
       data-search-parts={searchPart}
-      className={`min-w-0 border-l border-edge-strong px-(--layout-md) py-(--layout-hairline) type-thinking text-dialog-hint ${railed ? 'relative z-0' : 'my-(--layout-sm) first:mt-0'}`}
+      className="min-w-0 border-l border-edge-strong px-(--layout-md) py-(--layout-hairline) type-thinking text-dialog-hint my-(--layout-sm) first:mt-0"
     >
       {/* The `+N more` tally rides AFTER the chevron, never inside the label span: at its
           own smaller step it stretched that span's line box, and the centred row then set
@@ -1938,7 +1930,7 @@ function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean, live
     { id: 'results', label: 'Code', available: code || results || failed, icon: <CodeIcon /> },
   ] as const;
   const tabs = choices.filter((choice) => choice.available);
-  const tabbed = tabs.length > 1 || code || results || failed;
+  const tabbed = tabs.some((tab) => tab.id !== 'activity');
   // Only Code shows an error, so a failed step opens there.
   return { tabs, tabbed, results, preferCode: failed || (pending && !activity && results) };
 }
@@ -1994,7 +1986,6 @@ function DigestPanels({ chunks, hasRun, thinking, live, onLeave, onShown, childr
             <Markdown compact hardBreaks justifyHardBreaks searchText>{normalizeReasoning(thinking)}</Markdown>
           </LiveText>
         )}
-        {thinking && panel === 'single' && <ThinkingBand railed live={live}>{thinking}</ThinkingBand>}
         {children(panel)}
       </div>
     </Tabs>
