@@ -3,14 +3,13 @@ import { SidebarIcon } from '../components/icons';
 import { Button } from '../components/ui/button';
 import { iconSize } from '../components/ui/classes';
 import { SearchInput } from '../components/ui/search-input';
-import { Select } from '../components/ui/select';
-import { THEMES, type ThemeChoice } from '../lib/themes.generated';
+import { paintThemePref } from '../lib/theme';
+import { AppearancePickers } from '../screens/settings/AppearanceRows';
 import { Controls } from './Controls';
 import { Screens } from './Screens';
 import { AttachedControls, Directory, Foundations } from './Foundations';
 import { Surfaces } from './Surfaces';
 
-const themes = THEMES.map(theme => ({ value: theme.id, label: theme.label }));
 const custom = import.meta.glob<ComponentType>('./*.example.tsx', { eager: true, import: 'default' });
 
 type Entry = { id: string; label: string; group: string; keywords: string };
@@ -29,10 +28,11 @@ function Navigation({ entries, current, close }: { entries: Entry[]; current: st
       {!filtered.length && <p className="p-(--layout-md) text-dialog-hint">No matching sections</p>}
       {filtered.map(({ group, label, id }, index) => <div key={id}>
         {group !== filtered[index - 1]?.group && (
-          <h2 className="border-y border-edge text-accent-ink px-(--layout-lg) py-(--layout-sm) type-control-detail emphasis-strong"
+          <h2 className="border-y border-edge px-(--layout-lg) py-(--layout-sm) type-control-detail emphasis-strong"
             style={{
               borderTopColor: 'var(--color-edge-strong)',
-              backgroundColor: 'color-mix(in oklab, var(--color-accent-surface), var(--color-accent-ink) 8%)',
+              backgroundColor: 'color-mix(in oklab, var(--color-ink), var(--color-fg) 6%)',
+              color: 'color-mix(in oklab, var(--color-ink), var(--color-fg) 80%)',
             }}>{group}</h2>
         )}
         <a href={'#' + id} ref={current === id ? active : undefined} onClick={close}
@@ -45,16 +45,15 @@ function Navigation({ entries, current, close }: { entries: Entry[]; current: st
   </>;
 }
 
-export function Design({ initial }: { initial: ThemeChoice }) {
-  const [theme, setTheme] = useState(initial.id);
+export function Design({ initial }: { initial: string }) {
+  const [theme, setTheme] = useState(initial);
   const [expanded, setExpanded] = useState(false);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [current, setCurrent] = useState('');
   const main = useRef<HTMLElement>(null);
 
   useLayoutEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.dataset.style = theme.startsWith('modern-') ? 'modern' : 'classic';
+    paintThemePref(theme);
     const url = new URL(location.href);
     url.searchParams.set('theme', theme);
     history.replaceState(null, '', url);
@@ -90,12 +89,14 @@ export function Design({ initial }: { initial: ThemeChoice }) {
 
   return <div className="fixed inset-0 flex flex-col bg-ink face-app type-control-detail text-white"
     onKeyDown={event => { if (event.key === 'Escape') setExpanded(false); }}>
-    <header className="flex shrink-0 items-center gap-(--layout-md) border-b border-edge edge-start edge-end py-(--layout-md)">
+    <header className="flex shrink-0 flex-wrap items-center gap-(--layout-md) border-b border-edge edge-start edge-end py-(--layout-md)">
       <Button variant="ghost" size="icon" aria-label="Design navigation" aria-expanded={expanded}
         className="md:hidden" onClick={() => setExpanded(!expanded)}><SidebarIcon className={iconSize.action} /></Button>
       <img className="hidden size-(--layout-xxl) sm:block" src="/vis-logo.png" alt="Vis" />
       <h1 className="mr-auto type-control-title emphasis-heading">Design system</h1>
-      <div className="w-44 max-w-1/2"><Select aria-label="Theme" value={theme} options={themes} onValueChange={setTheme} /></div>
+      <div className="ml-auto flex w-full min-w-0 items-center justify-end gap-(--layout-sm) sm:w-auto [&>.picker-height]:min-w-0 [&>.picker-height]:w-(--layout-settings-picker-width)">
+        <AppearancePickers header theme={theme} status="idle" onTheme={setTheme} />
+      </div>
     </header>
     <div className="relative flex min-h-0 flex-1">
       <aside className={(expanded ? 'flex' : 'hidden') + ' absolute inset-0 z-10 flex-col border-r border-edge bg-ink md:static md:flex md:w-60 md:shrink-0'}>

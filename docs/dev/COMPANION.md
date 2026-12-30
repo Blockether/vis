@@ -25,7 +25,8 @@
 
 Open [the design system](http://127.0.0.1:15274/) on the dev machine. It uses Companion's
 stylesheet and React controls. Search the left navigation by component, slot, variable or screen
-state. On a phone the sidebar icon opens navigation. Switch the theme in the header.
+state. On a phone the sidebar icon opens navigation. The header shares the Settings pickers.
+Mode comes first and the theme family stays on the right.
 Use Variables to inspect theme values and copy CSS references. Script shows the highlighted TSX and copies the original source.
 Press the same control again to return to the example. Variant tabs keep the current input.
 An unset override shows `initial`. The control supplies the fallback.
@@ -235,8 +236,8 @@ The icon size and the hit target are independent.
   Use `revert-layer` to restore the palette and state. Icon buttons keep their bare faces.
   Only the shared palette uses the gateway prefix `--vis-color-*`.
 - Run `npm run test:layout` for component isolation, nested icons, hit targets and reset.
-  Tokyo shares Day across Moon, Night and Storm. Remember the dark choice in Light mode.
-  Keep all families in every mode. Match the first frame in `index.html` to the catalog.
+  Use the families in `appearance.ts`. Hide Mode for E-Ink. Keep gateway branding bases out of the picker.
+  Match the first frame in `index.html` to the catalog.
 
 ```css
 :root {

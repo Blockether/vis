@@ -21,38 +21,47 @@ export function GeneralRow({ label, hint, status, children, compact }: { compact
   );
 }
 
-export function AppearanceRows({ theme, status, onTheme }: {
+type AppearanceProps = {
   theme: string;
   status: SaveStatus;
   onTheme: (theme: string) => void;
-}) {
+};
+
+export function AppearancePickers({ theme, status, onTheme, header = false }: AppearanceProps & { header?: boolean }) {
   const { family, mode } = themeSelection(theme) ?? { family: defaultFamily, mode: 'Auto' };
   const modes = themeModes(family);
   const saving = status === 'saving';
+  const familyPicker = (
+    <Select aria-label="Theme" className={`${pickerFrame} type-appearance`}
+      options={families.map((item) => ({
+        value: item[mode] ?? item.Light,
+        label: item.label,
+        content: <span className="type-picker-value emphasis-strong">{item.label}</span>,
+        menuContent: <span className="type-appearance">{item.label}</span>,
+      }))}
+      value={theme} disabled={saving} onValueChange={onTheme} />
+  );
+  const modePicker = modes.length > 1 && (
+    <ToggleGroup variant="picker" type="single" aria-label="Mode" value={mode} disabled={saving}
+      onValueChange={(next) => {
+        const selected = modes.find((item) => item.mode === next);
+        if (selected && selected.mode !== mode) onTheme(selected.pref);
+      }}>
+      {modes.map(({ mode: item }) => <ToggleGroupItem key={item} value={item}>{item}</ToggleGroupItem>)}
+    </ToggleGroup>
+  );
+  if (header) return <>{modePicker}{familyPicker}</>;
+  return <>
+    <GeneralRow compact label="Theme" status={status}>{familyPicker}</GeneralRow>
+    {modePicker && <GeneralRow compact label="Mode">{modePicker}</GeneralRow>}
+  </>;
+}
+
+export function AppearanceRows(props: AppearanceProps) {
   return (
     <div className="@container/appearance">
       <div className="appearance-choices flex flex-wrap items-center justify-between gap-x-(--layout-xxl) gap-y-(--layout-xs) px-(--layout-gutter) pb-(--layout-sm)">
-        <GeneralRow compact label="Theme" status={status}>
-          <Select aria-label="Theme" className={`${pickerFrame} type-appearance`}
-            options={families.map((item) => ({
-              value: item[mode] ?? item.Light,
-              label: item.label,
-              content: <span className="type-picker-value emphasis-strong">{item.label}</span>,
-              menuContent: <span className="type-appearance">{item.label}</span>,
-            }))}
-            value={theme} disabled={saving} onValueChange={onTheme} />
-        </GeneralRow>
-        {modes.length > 1 && (
-          <GeneralRow compact label="Mode">
-            <ToggleGroup variant="picker" type="single" aria-label="Mode" value={mode} disabled={saving}
-              onValueChange={(next) => {
-                const selected = modes.find((item) => item.mode === next);
-                if (selected && selected.mode !== mode) onTheme(selected.pref);
-              }}>
-              {modes.map(({ mode: item }) => <ToggleGroupItem key={item} value={item}>{item}</ToggleGroupItem>)}
-            </ToggleGroup>
-          </GeneralRow>
-        )}
+        <AppearancePickers {...props} />
       </div>
       <FontPreview />
     </div>

@@ -44,6 +44,36 @@ async function check(page) {
         && parseFloat(css.borderTopWidth) > 0 && css.borderTopColor !== css.borderBottomColor
         && node.style.borderTopColor === 'var(--color-edge-strong)';
     })));
+  const header = page.locator('header').first();
+  const initialMode = await header.getByRole('radio', { checked: true }).innerText();
+  const themePicker = header.getByRole('combobox', { name: 'Theme' });
+  await themePicker.click();
+  const menu = page.getByRole('listbox', { name: 'Theme' });
+  await menu.waitFor();
+  assert.deepEqual(await menu.getByRole('option').allTextContents(),
+    ['Modern', 'Blockether', 'Tokyo', 'Solarized', 'E-Ink', 'High Contrast']);
+  await menu.getByRole('option', { name: 'Tokyo', exact: true }).click();
+  const mode = header.getByRole('radiogroup', { name: 'Mode' });
+  assert(await themePicker.evaluate(node => {
+    const header = node.closest('header');
+    return header.querySelector('[role="radiogroup"]').getBoundingClientRect().right < node.getBoundingClientRect().left
+      && node.getBoundingClientRect().right >= header.getBoundingClientRect().right - 32
+      && header.scrollWidth === header.clientWidth;
+  }));
+  const pickerRight = () => themePicker.evaluate(node => node.getBoundingClientRect().right);
+  const right = await pickerRight();
+  await mode.getByRole('radio', { name: 'Auto' }).click();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.locator('html[data-theme="tokyonight-moon"]').waitFor({ state: 'attached' });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.locator('html[data-theme="tokyonight-day"]').waitFor({ state: 'attached' });
+  await themePicker.click();
+  await menu.getByRole('option', { name: 'E-Ink', exact: true }).click();
+  assert.equal(await mode.count(), 0);
+  assert.equal(await pickerRight(), right);
+  await themePicker.click();
+  await menu.getByRole('option', { name: 'Blockether', exact: true }).click();
+  await mode.getByRole('radio', { name: initialMode }).click();
   const checkbox = page.locator('#checkbox');
   assert.deepEqual(await checkbox.getByRole('tab').allTextContents(), ['row', 'bare', 'icon']);
   await checkbox.getByRole('tab', { name: 'bare' }).click();
@@ -166,7 +196,12 @@ try {
       await page.waitForSelector(values.scene ? 'body[data-scene-ready]' : 'body[data-design-ready]');
       await page.evaluate(() => document.fonts.ready);
       assert.equal(await page.locator('vite-error-overlay').count(), 0, 'Vite reported a build error');
-      if (!values.scene) assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+      if (!values.scene) {
+        assert.equal(new URL(page.url()).searchParams.get('theme'), theme, 'Choose a Settings theme preference');
+        if (!(await page.locator('header').first().getByRole('radio', { name: 'Auto', checked: true }).count())) {
+          assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+        }
+      }
       if (values.check) {
         await check(page);
         console.log('Checked', device, theme);

@@ -1,11 +1,13 @@
 import { createRoot } from 'react-dom/client';
-import { DEFAULT_THEME, THEMES } from '../lib/themes.generated';
+import { normalizeThemePref } from '../lib/storage';
+import { followSystemTheme, paintThemePref } from '../lib/theme';
 import { SCENES } from '../look/registry';
 import '../index.css';
 
 const params = new URLSearchParams(location.search);
-const theme = THEMES.find(item => item.id === params.get('theme')) ?? DEFAULT_THEME;
-document.documentElement.dataset.theme = theme.id;
+const theme = normalizeThemePref(params.get('theme'));
+paintThemePref(theme);
+followSystemTheme();
 const host = document.getElementById('root')!;
 const scene = params.get('scene');
 if (scene) {
