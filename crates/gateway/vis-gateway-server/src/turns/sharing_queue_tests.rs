@@ -249,7 +249,7 @@ async fn start_shared_with(
     .await
 }
 
-#[cfg(feature = "identity-bootstrap")]
+#[cfg(all(unix, feature = "identity-bootstrap"))]
 pub(crate) async fn assert_queued_sharing_completes(
     sharing: Sharing,
     before_launch: impl FnOnce(),

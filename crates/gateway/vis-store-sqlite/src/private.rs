@@ -4,18 +4,9 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn open(directory: &Path, file: &'static str) -> Result<Connection> {
-    connect(directory, file, OpenFlags::SQLITE_OPEN_CREATE)
-}
-
-#[cfg(feature = "authority")]
-pub(crate) fn existing(directory: &Path, file: &'static str) -> Result<Connection> {
-    connect(directory, file, OpenFlags::empty())
-}
-
-fn connect(directory: &Path, file: &'static str, mode: OpenFlags) -> Result<Connection> {
     let db = open_path(
         &path(directory, file)?,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | mode,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
     )?;
     configure(&db)?;
     db.pragma_update(None, "journal_mode", "DELETE")?;

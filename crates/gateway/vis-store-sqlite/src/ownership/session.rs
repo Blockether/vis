@@ -71,6 +71,13 @@ pub enum SharedHistorySource<'a> {
     QueuedSharing(&'a str),
 }
 
+impl std::fmt::Debug for SharedHistorySource<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedHistorySource")
+            .finish_non_exhaustive()
+    }
+}
+
 fn visible_turns(
     db: &Connection,
     sql: &str,

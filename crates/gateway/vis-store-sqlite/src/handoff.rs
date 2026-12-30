@@ -40,6 +40,12 @@ impl SessionGate {
 }
 pub struct SessionPins<'a>(Vec<(&'a SessionGate, MutexGuard<'a, u64>)>);
 
+impl std::fmt::Debug for SessionPins<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionPins").finish_non_exhaustive()
+    }
+}
+
 impl SessionPins<'_> {
     pub fn current(&self, saved: &SessionEpoch) -> bool {
         self.0
