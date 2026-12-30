@@ -126,14 +126,14 @@ it('previews every fitting target and drops the preview when a group opens', () 
   expect(screen.getByLabelText('Operation groups')).toHaveTextContent(names.join(', '));
 });
 
-it('keeps a mixed Shell group distinct from a Git group', () => {
+it('names both tools in a mixed group and keeps a distinct Git group', () => {
   const base = activityFrom(groupingCases[0].projection);
   const rows = ['git status', 'npm run lint'].map((command, sequence) => ({
     ...base.rows[0], id: command, sequence, operation: 'bash', presenter: 'shell' as const,
     presentation: { headline: 'Shell', summary: '', content: [{ type: 'shell' as const, command: [command], output: [] }] },
   }));
   const view = render(<ActivityPanel inline activity={{ ...base, rows }} />);
-  expect(screen.getByRole('button', { name: /^Shell/ })).toHaveTextContent('Checking Git status, Linting code');
+  expect(screen.getByRole('button', { name: /^Git \+ npm/ })).toHaveTextContent('Checking Git status, Linting code');
   expect(view.container.querySelector('.activity-icon .lucide-square-terminal')).toBeTruthy();
   const log = { ...rows[1], presentation: { ...rows[1].presentation, content: [{ type: 'shell' as const, command: ['git log -1'], output: [] }] } };
   view.rerender(<ActivityPanel inline activity={{ ...base, rows: [rows[0], log] }} />);
@@ -142,6 +142,16 @@ it('keeps a mixed Shell group distinct from a Git group', () => {
   expect(view.container.querySelector('.activity-icon .lucide-git-branch')).toBeTruthy();
   fireEvent.click(group);
   expect(screen.getByTitle('git log -1')).toHaveTextContent('Reading commit history');
+});
+
+it('keeps Shell when a mixed group includes an unknown program', () => {
+  const base = activityFrom(groupingCases[0].projection);
+  const rows = ['npm test', 'spel open'].map((command, sequence) => ({
+    ...base.rows[0], id: command, sequence, operation: 'bash', presenter: 'shell' as const,
+    presentation: { headline: 'Shell', summary: '', content: [{ type: 'shell' as const, command: [command], output: [] }] },
+  }));
+  render(<ActivityPanel inline activity={{ ...base, rows }} />);
+  expect(screen.getByRole('button', { name: /^Shell/ })).toHaveTextContent('Running tests, spel open');
 });
 
 it('describes searches without regex syntax, query counts or separator dots', () => {

@@ -70,20 +70,29 @@ fn program_label(program: &str, args: &[String]) -> Option<String> {
     if name == "git" {
         return git_label(args);
     }
-    if !matches!(
+    if matches!(
         name,
-        "gh" | "npm"
-            | "npx"
-            | "cargo"
-            | "rg"
-            | "ripgrep"
-            | "python"
-            | "python3"
-            | "cua-driver"
-            | "vis"
+        "Google Chrome" | "google-chrome" | "chrome" | "chromium" | "Chromium"
     ) {
+        let browser = if name.eq_ignore_ascii_case("chromium") {
+            "chromium"
+        } else {
+            "chrome"
+        };
+        for arg in args {
+            match arg.split('=').next()? {
+                "--headless" | "--disable-gpu" | "--no-first-run" => {}
+                "--user-data-dir" | "--window-size" if arg.contains('=') => {}
+                "--screenshot" => return Some(format!("{browser} --screenshot")),
+                _ => break,
+            }
+        }
+        return Some(browser.into());
+    }
+    if name.contains(' ') {
         return None;
     }
+    let mut allowed = public_subcommands(name)?;
     let mut words = args.iter().map(String::as_str);
     let mut label = name.to_owned();
     while let Some(word) = words.next() {
@@ -96,9 +105,13 @@ fn program_label(program: &str, args: &[String]) -> Option<String> {
             ("npm", "-s" | "--silent")
             | ("npx", "-y" | "--yes")
             | ("cargo", "-q" | "--quiet" | "+stable" | "+nightly" | "+beta") => {}
-            _ if public_subcommand(&label, word) => {
+            _ if allowed.split_ascii_whitespace().any(|known| word == known) => {
                 label.push(' ');
                 label.push_str(word);
+                let Some(next) = public_subcommands(&label) else {
+                    break;
+                };
+                allowed = next;
             }
             _ => break,
         }
@@ -106,8 +119,8 @@ fn program_label(program: &str, args: &[String]) -> Option<String> {
     (label != name).then_some(label)
 }
 
-fn public_subcommand(command: &str, word: &str) -> bool {
-    let allowed = match command {
+fn public_subcommands(command: &str) -> Option<&'static str> {
+    Some(match command {
         "gh" => "api pr issue run workflow release repo search",
         "gh run" => "list view watch rerun cancel download",
         "gh pr" => "list view create checks diff merge checkout",
@@ -115,7 +128,7 @@ fn public_subcommand(command: &str, word: &str) -> bool {
         "gh workflow" => "list view run",
         "gh search" => "code repos issues prs",
         "cargo" => "build b test t check clippy fmt run r doc clean install update tree nextest",
-        "cargo fmt" => "--check",
+        "cargo fmt" | "ruff format" => "--check",
         "cargo nextest" | "npx vitest" => "run",
         "npm" => "run run-script ci install i test t start init publish audit update",
         "npm run" | "npm run-script" => concat!(
@@ -127,14 +140,27 @@ fn public_subcommand(command: &str, word: &str) -> bool {
         "npx tsc" => "--noEmit",
         "cua-driver" => "call",
         "cua-driver call" => "get_window_state click",
-        "vis" => "web",
+        "vis" => "web sessions --help",
+        "vis sessions" => "search --help",
+        "vis web" | "vis sessions search" => "--help",
+        "xcrun" => "simctl",
+        "xcrun simctl" => "boot bootstatus shutdown list spawn",
+        "appium" => "driver server",
+        "appium driver" => "list",
+        "claude" => "-p --print",
+        "open" => "-a",
+        "defaults" => "read write",
+        "brew" => "update upgrade install info",
+        "ruff" => "check format",
+        "uv" => "venv pip run sync",
+        "uv pip" => "install",
+        "uv run" => "pytest",
         "npx playwright" => "test",
         "rg" | "ripgrep" => "--files",
         "python" | "python3" => "-m",
         "python -m" | "python3 -m" => "pytest unittest pip",
-        _ => return false,
-    };
-    allowed.split_ascii_whitespace().any(|known| word == known)
+        _ => return None,
+    })
 }
 
 fn git_label(args: &[String]) -> Option<String> {
@@ -299,6 +325,49 @@ mod tests {
                 "cua-driver call click",
             ),
             ("vis", &["web", "private"], "vis web"),
+            ("xcrun", &["simctl", "boot", "private"], "xcrun simctl boot"),
+            ("xcrun", &["simctl", "private"], "xcrun simctl"),
+            ("uv", &["pip", "install", "private"], "uv pip install"),
+            (
+                "ruff",
+                &["format", "--check", "private"],
+                "ruff format --check",
+            ),
+            (
+                "appium",
+                &["driver", "list", "private"],
+                "appium driver list",
+            ),
+            ("claude", &["-p", "private"], "claude -p"),
+            ("open", &["-a", "private"], "open -a"),
+            ("sleep", &["private"], "sleep"),
+            ("vis", &["--help", "private"], "vis --help"),
+            (
+                "vis",
+                &["sessions", "search", "--help"],
+                "vis sessions search --help",
+            ),
+            (
+                "vis",
+                &["sessions", "search", "private"],
+                "vis sessions search",
+            ),
+            (
+                "/Applications/Google Chrome",
+                &["--headless", "--screenshot=private", "private"],
+                "chrome --screenshot",
+            ),
+            (
+                "chromium",
+                &["--screenshot", "private"],
+                "chromium --screenshot",
+            ),
+            (
+                "chrome",
+                &["--user-data-dir=private", "--screenshot=private"],
+                "chrome --screenshot",
+            ),
+            ("chrome", &["--unknown", "--screenshot=private"], "chrome"),
             ("npm", &["install", "test"], "npm install"),
             (
                 "npm.cmd",

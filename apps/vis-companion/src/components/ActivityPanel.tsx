@@ -53,7 +53,7 @@ import {
 } from '../lib/activity';
 import { fileName } from '../lib/session-file';
 import { rootRelativePath } from '../lib/path';
-import { AppIcon, ArrowOutIcon, GitHubMark, LoadingIcon, ImageIcon, PackageIcon, PencilIcon, SearchIcon, SelectToolIcon } from './icons';
+import { AppIcon, ArrowOutIcon, CameraIcon, DeviceIcon, GitHubMark, LoadingIcon, ImageIcon, PackageIcon, PencilIcon, SearchIcon, SelectToolIcon } from './icons';
 import { ReviewPathContext, useOpenPath } from '../lib/open-path';
 import { useSessionRoots } from '../lib/session-roots';
 import { type ActivityCostPart, ActivityAttachmentContext, activityStatePart, activityCostParts } from './activity-parts';
@@ -101,7 +101,7 @@ function TallyMark({ icon }: { icon: NonNullable<ActivityCostPart['icon']> }) {
     case 'observation': return <AppIcon name="files" />;
     case 'verification': return <AppIcon name="checklist" />;
     case 'external': return <AppIcon name="globe" />;
-    default: return <ShellMark icon={icon} className={iconSize.text} />;
+    default: return <ShellMark icon={icon} className={iconSize.row} />;
   }
 }
 
@@ -967,7 +967,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
     tone, caption, captionIsOutcome, aside, shell,
     groupedShell, lead, linkedSummary, commandError, delta, duration,
     named,
-    inlineMark: named && groupedShell && groupLabel === shellLabels.terminal ? named.icon : undefined,
+    inlineMark: named && groupedShell && groupLabel !== shellLabels[named.icon] ? named.icon : undefined,
     children, hasChildren, Headline, diffs, patch, outcome,
     touched, object, showsOutcome, showsFiles, openable, argumentOnly, labelGivesWay,
   };
@@ -1059,16 +1059,22 @@ function LanguageLogo({ language, className = iconSize.text }: { language: strin
 const shellMarks = {
   git: 'branch', files: 'files', search: 'search', read: 'book', terminal: 'terminal',
   process: 'activity', network: 'globe', build: 'tools', image: 'image', vis: 'app',
+  time: 'clock', checks: 'checklist', text: 'code', environment: 'settings', mac: 'app',
+  tools: 'tools', database: 'database', agent: 'chat', compare: 'review', media: 'image',
+  script: 'code', browser: 'globe',
 } as const;
 
 function ShellMark({ icon, className }: { icon: ShellIcon; className: string }) {
   switch (icon) {
     case 'github': return <GitHubMark className={className} />;
     case 'desktop': return <SelectToolIcon className={className} />;
+    case 'screenshot': return <CameraIcon className={className} />;
+    case 'mobile': case 'simulator': return <DeviceIcon className={className} />;
     case 'npm': return <PackageIcon className={className} />;
     case 'cargo': return <LanguageLogo language="rs" className={className} />;
     case 'node': return <LanguageLogo language="js" className={className} />;
     case 'python': return <LanguageLogo language="py" className={className} />;
+    case 'clojure': return <LanguageLogo language="clj" className={className} />;
     default: return <AppIcon name={shellMarks[icon]} className={className} />;
   }
 }
@@ -1737,13 +1743,29 @@ function OperationIcon({ group }: { group: OperationGroup }) {
   const size = `${iconSize.row} ${tone}`;
   if (isTestRun(row)) return <AppIcon name="checklist" className={size} />;
   if (row.presenter === 'shell') {
-    const icon = group.label === shellLabels.terminal ? 'terminal' : shellCaption(row).icon;
-    return <ShellMark icon={icon} className={size} />;
+    const icon = shellCaption(row).icon;
+    return <ShellMark icon={group.label === shellLabels[icon] ? icon : 'terminal'} className={size} />;
   }
   if (row.operation === 'grep') return <SearchIcon className={size} />;
   if (row.operation === 'attach') return <ImageIcon className={size} />;
   if (row.signal === 'mutation') return <PencilIcon className={size} />;
   return <AppIcon name={row.signal === 'observation' ? 'files' : 'activity'} className={size} />;
+}
+
+function shellGroupLabel(rows: ActivityRow[]) {
+  if (rows.length === 1) return shellLabels[shellCaption(rows[0]).icon];
+  const icons = new Set<ShellIcon>();
+  for (const row of rows) {
+    if (row.presenter !== 'shell') return shellLabels.terminal;
+    const icon = shellCaption(row).icon;
+    if (icon === 'terminal') return shellLabels.terminal;
+    icons.add(icon);
+  }
+  const [first, second] = icons;
+  if (!second) return shellLabels[first];
+  return icons.size === 2
+    ? `${shellLabels[first]} + ${shellLabels[second]}`
+    : `${shellLabels[first]}, ${shellLabels[second]}…`;
 }
 
 function ActivityThread({ activity }: { activity: ActivityProjection }) {
@@ -1753,9 +1775,7 @@ function ActivityThread({ activity }: { activity: ActivityProjection }) {
       {groups.map((group) => {
         const first = group.rows[0];
         if (first.presenter !== 'shell') return <ActivityGroup key={group.id} group={group} />;
-        const icon = shellCaption(first).icon;
-        const same = group.rows.every(row => row.presenter === 'shell' && shellCaption(row).icon === icon);
-        const label = shellLabels[same ? icon : 'terminal'];
+        const label = shellGroupLabel(group.rows);
         return <ActivityGroup key={group.id} group={{ ...group, label }} />;
       })}
     </ol>

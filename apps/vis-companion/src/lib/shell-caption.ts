@@ -56,12 +56,31 @@ const gitTitles = {
 type GitAction = keyof typeof gitTitles;
 export const shellLabels = {
   terminal: 'Shell', git: 'Git', github: 'GitHub', cargo: 'Cargo', npm: 'npm', node: 'Node.js',
-  python: 'Python', search: 'Search', files: 'Files', read: 'Read', network: 'HTTP',
+  python: 'Python', search: 'Search', files: 'Files', read: 'Read', network: 'Network',
   process: 'Processes', build: 'Build', image: 'Images', desktop: 'Desktop', vis: 'Vis',
+  simulator: 'Simulator', mobile: 'Mobile', mac: 'macOS', clojure: 'Clojure',
+  text: 'Text', time: 'Time', checks: 'Checks', environment: 'Environment', tools: 'Tools',
+  database: 'SQLite', agent: 'Claude', compare: 'Diff', media: 'Media', script: 'Scripts',
+  browser: 'Browser', screenshot: 'Screenshot',
 };
 export type ShellIcon = keyof typeof shellLabels;
 type Action = { icon: ShellIcon; title: string; file?: string; query?: string };
 type ShellCaption = Action & { command: string };
+
+// Skip one substitution, including quoted parentheses. Stop on nested shell syntax.
+function substitutionEnd(text: string, start: number) {
+  let quote = '';
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\' && quote !== "'") i++;
+    else if (quote) {
+      if (c === quote) quote = '';
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === ')') return i;
+    else if (c === '(' || c === '`' || c === '#' || c === '<') break;
+  }
+  return -1;
+}
 
 // Read simple commands only. Quoted commit messages, comments and heredoc
 // bodies cannot introduce another action. Never expand shell expressions.
@@ -84,6 +103,12 @@ function* commands(text: string) {
     } else if (c === '"' || c === "'") {
       quote = c;
       quoted = true;
+    } else if (c === '(' && word.endsWith('$')) {
+      // Skip a simple substitution as one opaque argument. Do not parse its contents as steps.
+      const end = substitutionEnd(text, i + 1);
+      if (end < 0) break;
+      word += '()';
+      i = end;
     } else if ((c === '#' && !word && !quoted) || c === '`' || c === '(' || (c === '<' && text[i + 1] === '<')) {
       break;
     } else if (/\s|[;&|]/.test(c)) {
@@ -105,15 +130,47 @@ function* commands(text: string) {
 }
 
 function* programs(text: string) {
+  let loop = false;
   for (const words of commands(text)) {
     let i = 0;
+    if (words[0] === 'for' || words[0] === 'while' && words[1] === 'true') {
+      loop = true;
+      continue;
+    }
+    if (loop) {
+      if (words[0] !== 'do') break;
+      loop = false;
+      i++;
+    }
     while (/^(?:env|command|exec|[A-Za-z_]\w*=.*)$/.test(words[i])) {
-      if (words[i] === 'command' && words[i + 1]?.startsWith('-')) break;
+      if (words[i] === 'env' && !words[i + 1]) break;
+      if (['command', 'env'].includes(words[i]) && words[i + 1]?.startsWith('-')) break;
       i++;
     }
     if (i === words.length || ['cd', 'set', 'export'].includes(words[i])) continue;
+    if (['.', 'source'].includes(words[i]) && words[i + 1]?.endsWith('/bin/activate')) continue;
+    if (words[i] === 'done') break;
     const name = words[i].replace(/^.*[/\\]/, '').replace(/\.(exe|cmd)$/i, '');
     yield { name: /^python3\.\d+$/.test(name) ? 'python3' : name, args: words.slice(i + 1) };
+  }
+}
+
+// Keep a standalone guard or progress message, but prefer the work it introduces.
+function mainProgram(rest: ReturnType<typeof programs>) {
+  let fallback;
+  for (;;) {
+    const program = rest.next().value;
+    if (!program) return fallback;
+    const { name, args } = program;
+    // Removing only the temporary Git index prepares the following operation.
+    if (name === 'rm' && args.length === 2 && args[0] === '-f' && args[1] === '$GIT_INDEX_FILE') {
+      const next = rest.next().value;
+      return next?.name === 'git' ? next : program;
+    }
+    if (name === 'echo' || name === 'printf') fallback ??= program;
+    else if (['test', '[', '[[', 'umask', 'trap', 'sleep'].includes(name)) fallback = program;
+    else if (name === 'uv' && (args[0] === 'venv' || args[0] === 'pip' && args[1] === 'install')) fallback = program;
+    else return program;
   }
 }
 
@@ -250,12 +307,83 @@ function npxTitle(args: string[]) {
   return 'Running npx';
 }
 
+const simulatorTasks = {
+  list: 'Listing simulators', boot: 'Starting a simulator', bootstatus: 'Checking simulator startup',
+  shutdown: 'Stopping a simulator', spawn: 'Running a simulator command',
+};
+
+const brewTasks = {
+  update: 'Updating Homebrew', upgrade: 'Upgrading packages',
+  info: 'Checking package details', install: 'Installing packages',
+};
+
+function pythonTool(name: string, args: string[]): string {
+  if (name === 'ruff') {
+    if (args[0] === 'check') return 'Linting Python';
+    if (args[0] === 'format') return args.includes('--check') ? 'Checking Python formatting' : 'Formatting Python';
+    return 'Running Ruff';
+  }
+  if (args[0] === 'venv') return 'Creating a Python environment';
+  if (args[0] === 'sync') return 'Syncing Python dependencies';
+  if (args[0] === 'pip' && args[1] === 'install') return 'Installing Python dependencies';
+  if (args[0] === 'run' && args[1] === 'pytest') return 'Running Python tests';
+  return 'Running uv';
+}
+
+function waitTitle(delay: string) {
+  if (!/^\d{1,6}(?:\.\d{1,3})?[smhd]?$/.test(delay)) return 'Waiting';
+  return 'Waiting ' + delay + (/\d$/.test(delay) ? 's' : '');
+}
+
 function programAction(name: string, args: string[]): Action {
   switch (name) {
+    case 'echo': case 'printf': return { icon: 'text', title: 'Printing text' };
+    case 'tr': case 'awk': return { icon: 'text', title: 'Transforming text' };
+    case 'sleep': return { icon: 'time', title: waitTitle(args[0]) };
+    case 'date': return { icon: 'time', title: 'Checking the date and time' };
+    case 'if': return { icon: 'checks', title: 'Checking a condition' };
+    case 'shasum': return { icon: 'checks', title: 'Computing checksums' };
+    case 'test': case '[': case '[[':
+      return { icon: 'checks', title: /^-[defLrswx]$/.test(args[0]) ? 'Checking a file' : 'Checking a condition' };
+    case 'which': case 'command':
+      if (name === 'which' || ['-v', '-V'].includes(args[0])) return { icon: 'tools', title: 'Locating a program' };
+      break;
+    case 'env': return { icon: 'environment', title: 'Inspecting the environment' };
+    case 'uv': case 'ruff': return { icon: 'python', title: pythonTool(name, args) };
+    case 'bb': return { icon: 'clojure', title: 'Running Babashka script' };
+    case 'claude': return { icon: 'agent', title: ['-p', '--print'].includes(args[0]) ? 'Asking Claude' : 'Running Claude Code' };
+    case 'brew': return { icon: 'tools', title: lookup(brewTasks, args[0]) ?? 'Running Homebrew' };
+    case 'appium': return { icon: 'mobile', title: args[0] === 'driver' && args[1] === 'list' ? 'Listing Appium drivers' : 'Running Appium' };
+    case 'safaridriver': return { icon: 'mobile', title: 'Starting SafariDriver' };
+    case 'xcrun':
+      if (args[0] === 'simctl') return { icon: 'simulator', title: lookup(simulatorTasks, args[1]) ?? 'Managing simulators' };
+      return { icon: 'tools', title: 'Running Xcode tools' };
+    case 'osascript': return { icon: 'mac', title: args.includes('JavaScript') ? 'Running macOS JavaScript' : 'Running AppleScript' };
+    case 'open': return { icon: 'mac', title: args[0] === '-a' ? 'Opening an app' : 'Opening a file or link' };
+    case 'defaults': return { icon: 'mac', title: args[0] === 'read' ? 'Reading preferences' : 'Managing preferences' };
+    case 'sqlite3': return { icon: 'database', title: 'Using SQLite' };
+    case 'ffmpeg': return { icon: 'media', title: 'Processing media' };
+    case 'stat': return { icon: 'files', title: 'Checking file details' };
+    case 'du': return { icon: 'files', title: 'Checking disk usage' };
+    case 'diff': return { icon: 'compare', title: 'Comparing files' };
+    case 'dig': return { icon: 'network', title: 'Looking up DNS records' };
+    case 'tailscale': return { icon: 'network', title: 'Running Tailscale' };
+    case 'bash': case 'sh':
+      if (args[0]?.endsWith('.sh')) return { icon: 'script', title: 'Running a shell script', file: args[0] };
+      break;
     case 'gh': return { icon: 'github', title: githubTitle(args) };
     case 'cargo': return { icon: 'cargo', title: cargoTitle(args) };
     case 'rustfmt': return { icon: 'cargo', title: args.includes('--check') ? 'Checking Rust formatting' : 'Formatting Rust code' };
-    case 'vis': if (args[0] === 'web') return { icon: 'vis', title: 'Running Vis web' }; break;
+    case 'vis':
+      if (args[0] === '--help' || (args.includes('--help') && !args.includes('--'))) return { icon: 'vis', title: 'Reading Vis help' };
+      if (args[0] === 'web') return { icon: 'vis', title: 'Running Vis web' };
+      if (args[0] === 'sessions' && args[1] === 'search') return { icon: 'vis', title: 'Searching Vis sessions' };
+      break;
+    case 'Google Chrome': case 'google-chrome': case 'chrome': case 'chromium': case 'Chromium':
+      if (args.some(arg => arg === '--screenshot' || arg.startsWith('--screenshot='))) {
+        return { icon: 'screenshot', title: 'Taking a screenshot' };
+      }
+      return { icon: 'browser', title: name.toLowerCase() === 'chromium' ? 'Running Chromium' : 'Running Chrome' };
     case 'cua-driver':
       if (args[0] === 'call' && args[1] === 'get_window_state') return { icon: 'desktop', title: 'Inspecting a window' };
       if (args[0] === 'call' && args[1] === 'click') return { icon: 'desktop', title: 'Clicking in a window' };
@@ -266,13 +394,14 @@ function programAction(name: string, args: string[]): Action {
     case 'rg': case 'ripgrep': return search(args, true);
     case 'ls': case 'tree': case 'find': return { icon: 'files', title: 'Listing files' };
     case 'cat': case 'head': case 'tail': return { icon: 'read', title: 'Reading files' };
-    case 'sed': if (args[0] === '-n') return { icon: 'read', title: 'Reading files' }; break;
+    case 'sed': return args[0] === '-n' ? { icon: 'read', title: 'Reading files' } : { icon: 'text', title: 'Transforming text' };
     case 'wc': if (args[0] === '-l') return { icon: 'read', title: 'Counting lines' }; break;
     case 'rm': return { icon: 'files', title: 'Removing files' };
     case 'mv': return { icon: 'files', title: 'Moving files' };
     case 'cp': return { icon: 'files', title: 'Copying files' };
     case 'mkdir': return { icon: 'files', title: 'Creating directories' };
-    case 'ps': return { icon: 'process', title: 'Checking processes' };
+    case 'ps': case 'pgrep': return { icon: 'process', title: 'Checking processes' };
+    case 'pkill': case 'kill': return { icon: 'process', title: 'Signalling processes' };
     case 'sips': return { icon: 'image', title: 'Processing images' };
     case 'dev-web': return { icon: 'build', title: 'Building Companion' };
     case 'curl': return { icon: 'network', title: args.some(arg => /^-[a-zA-Z]*I[a-zA-Z]*$|^--head$/.test(arg))
@@ -292,8 +421,16 @@ function programAction(name: string, args: string[]): Action {
 
 export function shellAction(command: string): Action {
   if (command === 'git') return { icon: 'git', title: gitTitles.unknown };
+  if (/^while\s+(?::|true)\s*(?:;|\n)\s*do\s+\w+=\$\(git\s+diff(?:\s|\))/.test(command)) {
+    return { icon: 'git', title: 'Watching for changes' };
+  }
   const rest = programs(command);
-  const first = rest.next().value;
+  const first = mainProgram(rest);
+  // A read assigned to a variable can be the only identifiable task in a compound script.
+  if (!first || ['{', '[', '[[', 'test'].includes(first.name)) {
+    const read = /^[a-zA-Z_]\w*=\$\(git\s+(log|diff|status|ls-files)(?=\s|\))/.exec(command);
+    if (read) return { icon: 'git', title: gitCommands[read[1] as keyof typeof gitCommands] };
+  }
   if (!first) return { icon: 'terminal', title: 'Shell command' };
   const { name, args } = first;
   if (name === 'npm') {

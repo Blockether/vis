@@ -51,7 +51,8 @@ it('names Git commands and keeps their original arguments in the terminal', () =
     },
   }));
   paintActivity({ activity });
-  fireEvent.click(screen.getByRole('button', { name: /^Shell/ }));
+  // The preview already counts hidden operations. The heading names the tools.
+  fireEvent.click(screen.getByRole('button', { name: /^Processes, Network…/ }));
   for (const [index, command] of commands.entries()) {
     const label = screen.getByTitle(command.join(' '));
     expect(label).toBeVisible();

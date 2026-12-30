@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { StepTrace } from './ChatContent';
+import { iconSize } from './ui/classes';
 import runtimeBlock from '../../../../contract/fixtures/runtime-block.json';
 import { renderOpenSteps } from './trace-harness';
 import type { ActivityProjection, StepBlock } from '../lib/wire.generated';
@@ -222,6 +223,12 @@ describe('execution grouping', () => {
     ['rg -n needle src', 'Search needle', '.lucide-search'],
     ['ripgrep needle src', 'Search needle', '.lucide-search'],
     ['git -C repo grep -n needle', 'Search needle', '.lucide-search'],
+    ['git status --short', 'Checking changed files', '.lucide-git-branch'],
+    ['xcrun simctl list devices', 'Listing simulators', '.lucide-monitor-smartphone'],
+    ['sqlite3 demo.db', 'Using SQLite', '.lucide-database'],
+    ['google-chrome --headless --screenshot', 'Taking a screenshot', '.lucide-camera'],
+    ['sleep 2; echo done', 'Waiting 2s', '.lucide-clock'],
+    ['for f in docs/*; do grep -n needle "$f"; done', 'Search needle', '.lucide-search'],
     ['cargo build -p app', 'Building Rust project', '[data-language-logo=rs]'],
     ['npm run test:layout', 'Testing layout', '.lucide-package'],
     ['npx vite build', 'Building with Vite', '.lucide-package'],
@@ -244,8 +251,8 @@ describe('execution grouping', () => {
     const digest = view.container.querySelector('[data-step-digest]')!;
     expect(digest).toHaveAttribute('title', title);
     expect(digest.querySelector(':scope > svg:not(.lucide-chevron-right)')).toBeNull();
-    expect(digest.querySelector('[data-count-pair] ' + mark)).toBeTruthy();
-    expect(view.container.querySelector('.activity-icon ' + mark)).toBeTruthy();
+    expect(digest.querySelector('[data-count-pair] ' + mark)).toHaveClass(iconSize.row);
+    expect(view.container.querySelector('.activity-icon ' + mark)).toHaveClass(iconSize.row);
     if (command.startsWith('spel')) return;
     const label = view.getByTitle(command);
     if (title.startsWith('Search ')) expect(label.querySelector('code')).toHaveTextContent('needle');
