@@ -251,7 +251,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
           const selected = task.id === currentId;
           return (
             <div key={task.id} aria-current={selected || undefined}
-              className={`relative flex session-row-height shrink-0 items-center gap-(--layout-gap) px-(--layout-gutter) after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:border-b after:border-edge ${choosing && selected ? 'bg-hover' : ''}`}>
+              className={`relative flex min-h-(--layout-compact-height) shrink-0 items-center gap-(--layout-gap) px-(--layout-gutter) after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:border-b after:border-edge ${choosing && selected ? 'bg-hover' : ''}`}>
               <Button variant="plain" nativeClick title={name} aria-expanded={!choosing}
                 className="flex min-w-0 flex-1 items-center gap-(--layout-gap) self-stretch text-left type-navigation-copy emphasis-strong hover:text-accent-ink"
                 onClick={() => {
@@ -271,8 +271,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
                   <span aria-hidden data-stop-rule className="h-(--vis-icon-row) w-px shrink-0 bg-edge-strong" />
                 </>
               )}
-              <span className="inline-flex shrink-0 items-center justify-end min-w-[9ch] gap-(--layout-compact) whitespace-nowrap type-trace-caption figures-table text-dialog-hint">
-                <span aria-hidden className={`size-(--vis-status-mark-size) shrink-0 ${ended ? 'bg-muted' : stopping ? 'bg-warn' : 'bg-ok'}`} />
+              <span className="inline-flex shrink-0 justify-end min-w-[7ch] whitespace-nowrap type-trace-caption figures-table text-dialog-hint">
                 {elapsed(task.started_at, endedAt ?? clock)}
               </span>
               {ended && <span className="text-dialog-hint">ended</span>}

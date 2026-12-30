@@ -336,7 +336,7 @@ it('explains why a background REPL has no terminal output', async () => {
   expect(panel()).not.toHaveTextContent('No output yet.');
 });
 
-it('keeps a leading chevron on every process and groups status with elapsed time', async () => {
+it('keeps a leading chevron on every process', async () => {
   await mount([row('t1', 'First'), row('t2', 'Second')]);
   openPanel();
   await act(async () => key('Enter'));
@@ -348,7 +348,6 @@ it('keeps a leading chevron on every process and groups status with elapsed time
   expect(rows).toHaveLength(2);
   for (const button of rows) {
     expect(button.firstElementChild?.tagName).toBe('svg');
-    expect(button.parentElement?.querySelector('.bg-ok')).toBeInTheDocument();
   }
 });
 
