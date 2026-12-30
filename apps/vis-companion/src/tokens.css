@@ -577,9 +577,11 @@
     /* === Bars === */
     --vis-header-height: --spacing(11);
 
-    /* A narrow window with a mouse still has short list rows. */
+    /* A narrow window with a mouse still has short list and menu rows. */
     @variant pointer-fine {
       --vis-row-height: --spacing(9);
+      --vis-menu-row-height: --spacing(6);
+      --vis-menu-padding: --spacing(0.5);
     }
 
     @variant mouse {
@@ -589,8 +591,6 @@
       --vis-item-small-height: --spacing(8);
       --vis-disclosure-height: --spacing(6);
       --vis-action-row-height: --spacing(7);
-      --vis-menu-row-height: --spacing(6);
-      --vis-menu-padding: --spacing(0.5);
       --vis-model-picker-row-height: --spacing(7);
       --vis-slider-height: --spacing(8);
       --vis-icon-action: --spacing(4);

@@ -104,10 +104,11 @@ it('uses square defaults and keeps the Modern radii independent of spacing', () 
 });
 
 it('keeps the larger touch defaults and uses pointer-only sizing for list rows', () => {
-  expect([...fine.keys()]).toEqual(['--vis-row-height']);
+  // User report: menu rows grew in a narrow window with a mouse. Their size follows the pointer only.
+  expect([...fine.keys()].sort()).toEqual(['--vis-menu-padding', '--vis-menu-row-height', '--vis-row-height']);
   expect([...mouse.keys()].sort()).toEqual([
     'action-row-height', 'compact-height', 'control-height', 'disclosure-height', 'header-height', 'icon-action', 'icon-chip',
-    'icon-mark', 'icon-row', 'inline-button-height', 'item-small-height', 'menu-padding', 'menu-row-height',
+    'icon-mark', 'icon-row', 'inline-button-height', 'item-small-height',
     'model-picker-row-height', 'slider-height', 'touch-target',
   ].map((role) => `--vis-${role}`));
   for (const [name, value] of [...mouse, ...fine]) expect(touch.get(name), name).toBeGreaterThanOrEqual(value);

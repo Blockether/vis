@@ -137,7 +137,17 @@ export async function checkSidebars(browser, base) {
         }, touch);
         assert.deepEqual(metrics, { scrollbar: 'none', vertical: 'hidden', bar: header, tabs: [header], rows: [rowHeight, rowHeight], labels: true, icons: [action, action, mark, row], missed: [] },
           'Session sidebar at ' + width);
+        // User report: no hole above the search, and the menu shows its last row.
+        assert.equal(await panel.evaluate((node) => node.querySelector('.search-band').getBoundingClientRect().top
+          - node.querySelector('header').getBoundingClientRect().bottom), touch ? width < 360 ? 18 : width < 640 ? 16 : 12 : 8, 'Gap above the file search at ' + width);
         if ([320, 390, 768, 1280].includes(width)) {
+          await panel.getByRole('button', { name: 'Group actions', exact: true }).click();
+          const menu = page.getByRole('menu', { name: 'Group actions' });
+          assert.deepEqual(await menu.evaluate((node) => [
+            node.querySelector('[role=menuitem]').offsetHeight, node.scrollHeight - node.clientHeight,
+          ]), [touch ? 44 : 24, 0], 'Group menu at ' + width);
+          await page.keyboard.press('Escape');
+          await menu.waitFor({ state: 'detached' });
           for (const [name, selector] of [
             ['Review', '.pane-header'],
             ['Tasks', '[role=region][aria-label=Tasks] > div:first-child'],

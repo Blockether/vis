@@ -32,8 +32,6 @@ import {
 import { Popover, PopoverContent } from './popover';
 import { panelLimit, useAnchoredLayer, visibleFrame } from './use-anchored-layer';
 
-const MENU_HEIGHT = 320;
-
 export type DropdownMenuEntry = {
   id: string;
   label: string;
@@ -208,7 +206,7 @@ function DropdownSub({ level, ...props }: Omit<Parameters<typeof DropdownPanel>[
       const beside = roomRight >= width + 4 || roomLeft >= width + 4;
       const left = beside ? roomRight >= width + 4 ? box.right + 4 : box.left - width - 4 : box.left;
       node.style.left = `${Math.max(margin, Math.min(left, innerWidth - width - margin))}px`;
-      node.style.maxHeight = `${panelLimit(frame.height, MENU_HEIGHT)}px`;
+      node.style.maxHeight = `${panelLimit(frame.height, window.innerHeight)}px`;
       node.style.top = `${Math.max(frame.top + margin, Math.min(box.top, frame.bottom - node.offsetHeight - margin))}px`;
     };
     place();
@@ -239,7 +237,7 @@ type DropdownMenuWithItemsProps = {
   /** `end` ends the panel under the trigger's right edge. */
   align?: 'start' | 'end';
   items: readonly DropdownMenuEntry[];
-  /** A long command list can use the available height up to the viewport limit. */
+  /** Wider, with taller rows, for a long command list. */
   spacious?: boolean;
   disabled?: boolean;
   onSelect: (id: string) => void;
@@ -290,7 +288,7 @@ function DropdownMenuWithItems({
     layerRef: layer,
     panelRef: panel,
     triggerRef: trigger,
-    maxHeight: spacious ? window.innerHeight : MENU_HEIGHT,
+    maxHeight: window.innerHeight,
     isTriggerWide: false,
     align,
     onOpen: (menu) => (menu.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? menu).focus({ preventScroll: true }),

@@ -832,6 +832,18 @@
     overflow: visible;
     margin-block-end: var(--layout-header-reach);
   }
+  /* A mouse needs no reserved space below tabs, also in a narrow window. */
+  @variant pointer-fine {
+    .sidebar-header, .file-tab-bar {
+      --layout-header-reach: 0px;
+    }
+  }
+  /* The reserved space is already the gap above a search. Add only the reach of its buttons. */
+  @variant pointer-coarse {
+    .sidebar-header + * > .search-band {
+      margin-top: var(--layout-input-reach);
+    }
+  }
   [data-session-header] [data-slot='button'].icon-control::after,
   :is(.sidebar-header, .file-tab-bar) .icon-control::after,
   [data-session-title] h1 button::after,

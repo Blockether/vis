@@ -108,10 +108,10 @@ async function checkSurfaces(page, base, touch) {
         await page.keyboard.press('ArrowRight');
         await page.getByRole('menu', { name: 'Projects' }).waitFor();
         await assertFits(context + ' submenu');
-        assert.ok(await panel.evaluate((node) => node.offsetHeight <= Math.min(320, Math.ceil(innerHeight * 0.7))));
+        assert.ok(await panel.evaluate((node) => node.offsetHeight <= Math.ceil(innerHeight * 0.7)));
       }
       const row = panel.locator('[role=option], [role=menuitem]').first();
-      assert.equal(await row.evaluate((el) => el.offsetHeight), touch ? 44 : mouse ? 24 : 32, context);
+      assert.equal(await row.evaluate((el) => el.offsetHeight), touch ? 44 : 24, context);
       await page.keyboard.press('End');
       assert.ok(await panel.evaluate((node) => {
         const active = document.activeElement.getBoundingClientRect();

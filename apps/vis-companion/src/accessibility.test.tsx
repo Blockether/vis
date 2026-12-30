@@ -70,7 +70,8 @@ it('gives stacked menu rows the same touch floor as lists and keeps compact poin
   const tokens = read('src/tokens.css').split('@variant pointer-fine')[0];
   expect(tokens).toContain('--vis-row-height: --spacing(11);');
   expect(layout).toContain('--layout-row: var(--vis-row-height);');
-  // Keep the 32px compact menu in narrow mouse windows. Adjacent touch targets cannot overlap.
+  // A mouse gets the same compact menu at every width. Adjacent touch targets cannot overlap.
+  expect(read('src/tokens.css')).toMatch(/@variant pointer-fine \{[^}]*--vis-menu-row-height: --spacing\(6\);/);
   expect(tokens).toContain('--vis-menu-row-height: --spacing(8);');
   expect(layout).toContain('--layout-stacked-min: var(--vis-touch-target);');
   expect(layout).toContain('--layout-menu-row: max(var(--layout-stacked-min), var(--vis-menu-row-height));');
