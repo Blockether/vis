@@ -267,6 +267,17 @@ test('npm rejects a missing platform optional and a peer installed below its con
   ]);
 });
 
+test('web recognizes only the two shared plugin theme inputs', () => {
+  const { root, write } = fixture();
+  write('package-lock.json', {});
+  mkdirSync(join(root, 'out'));
+  mkdirSync(join(root, 'public'), { recursive: true });
+  const other = 'app:../../plugins/sdk/other.ts';
+  const modules = ['app:../../plugins/sdk/theme.ts', 'app:../../plugins/sdk/theme.generated.ts', other];
+  const record = { modules, files: {}, npmLockSha256: digest(join(root, 'package-lock.json')) };
+  assert.deepEqual(checkWeb(root, join(root, 'out'), {}, [record]), [`${other}: unknown web input provenance`]);
+});
+
 test('web refuses a substitution at a known public path even if both copies match', () => {
   const { root, write } = fixture();
   write('public/sw.js', 'replacement');

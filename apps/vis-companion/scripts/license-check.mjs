@@ -207,6 +207,7 @@ export function checkWeb(root, out, packages, records) {
   const expected = new Map();
   const owners = new Set();
   const contract = resolve(root, '../../contract');
+  const themeInputs = new Set(['theme.ts', 'theme.generated.ts'].map(name => resolve(root, '../../plugins/sdk', name)));
   for (const record of records) {
     const lock = join(root, 'package-lock.json');
     if (!existsSync(lock) || record.npmLockSha256 !== digest(lock)) issues.push('Web evidence does not match the npm lock digest');
@@ -226,6 +227,7 @@ export function checkWeb(root, out, packages, records) {
       }
       // CommonJS proxies and Vite queries refer back to the same module.
       const path = id.startsWith('app:') ? resolve(root, id.slice(4)) : id;
+      if (themeInputs.has(path)) continue;
       if (isAbsolute(path) && inside(contract, path) && /^(engine|schema)\/[^/]+\.json$/.test(posix(relative(contract, path)))) continue;
       const rel = isAbsolute(path) && inside(root, path) ? posix(relative(root, path)) : id;
       const owner = rel.match(/^((?:node_modules\/(?:@[\w.-]+\/)?[\w.-]+\/)*node_modules\/(?:@[\w.-]+\/)?[\w.-]+)\//)?.[1];
