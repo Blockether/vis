@@ -6,14 +6,6 @@ cd "$ROOT"
 
 mac_outline=-Cllvm-args=-machine-outliner-reruns=4
 
-# Keep the old source names in release panic messages, not in compiler diagnostics.
-release_source_paths() {
-    printf '%s' '--remap-path-scope=macro'
-    for domain in core llm inference tools guest store host test; do
-        printf ' --remap-path-prefix=crates/%s=crates' "$domain"
-    done
-}
-
 release_std() {
     case "${VIS_RELEASE_STD:-auto}" in
         auto)
@@ -91,7 +83,7 @@ case "$std" in
             case "$stable_target" in
                 aarch64-apple-darwin)
                     if [ -z "${CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS:-}" ]; then
-                        CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="$mac_outline $(release_source_paths)"
+                        CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS=$mac_outline
                         export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS
                     fi ;;
                 aarch64-unknown-linux-gnu)

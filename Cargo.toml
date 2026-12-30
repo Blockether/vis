@@ -212,6 +212,8 @@ codegen-units = 1
 # A language tool panic ends one call. The panic hook aborts on any other panic.
 panic = "unwind"
 strip = "symbols"
+# A program shows no folder of the computer that built it, such as the home of the user.
+trim-paths = "object"
 
 [profile.dev]
 debug = "line-tables-only"
@@ -389,6 +391,8 @@ codegen-units = 256
 incremental = true
 strip = false
 debug = "line-tables-only"
+# A profiler finds the source of each line by its full path.
+trim-paths = "none"
 
 [profile.ffi]
 inherits = "release"
