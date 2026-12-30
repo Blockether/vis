@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { LoadMore } from '@/components/Button/Button';
 import { Text } from '@/components/Text/Text';
-import { NavigatorSkeleton } from '@/components/SessionList/SessionList';
+import { NavigatorSkeleton } from '@/components/NavigatorSkeleton/NavigatorSkeleton';
 import { SearchHeading, SearchResultRows } from '@/components/SearchResultRows/SearchResultRows';
 import { OpenSessionHits } from '@/components/OpenSessionHits/OpenSessionHits';
 import { SessionSearchDialog } from '@/components/SessionSearchDialog/SessionSearchDialog';

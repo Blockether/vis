@@ -6,7 +6,7 @@ import { afterEach, expect, it } from 'vitest';
 import type { GatewayClient } from '@/lib/gateway';
 import type { SessionFileRead } from '@/lib/session-file';
 import { FileBody } from '@/scenes/FileView/FileView';
-import { TextBody } from '@/components/TextArtifact/TextArtifact';
+import { TextBody } from '@/components/TextBody/TextBody';
 
 afterEach(cleanup);
 

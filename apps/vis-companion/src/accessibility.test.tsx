@@ -4,7 +4,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
-import { ConversationComposerFrame } from '@/components/ConversationComposer/ConversationComposer';
+import { ConversationComposer } from '@/components/ConversationComposer/ConversationComposer';
 import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
 import { Popover, PopoverContent } from '@/components/Popover/Popover';
 import { stampViewport } from './lib/host';
@@ -84,8 +84,8 @@ it('gives the search row, the project options and the machine switch the reach o
   expect(trigger('src/components/SearchInput/SearchInput.tsx', 'function SearchTrigger')).toContain('cn(searchRow,');
   expect(appStyles.split('@utility picker-height')[1].slice(0, 700)).toContain('height: var(--layout-compact-height)');
   expect(appStyles).toContain('--layout-compact-min: var(--layout-touch-target);');
-  expect(trigger('src/components/SessionNavigator/SessionNavigator.tsx', 'label="Project list options"')).toContain('project-row-height');
-  expect(trigger('src/components/SessionNavigator/SessionNavigator.tsx', 'MACHINE_TAB_CLASS =')).toContain('session-row-height');
+  expect(trigger('src/components/ProjectsHeader/ProjectsHeader.tsx', 'label="Project list options"')).toContain('project-row-height');
+  expect(trigger('src/components/MachineSwitcher/MachineSwitcher.tsx', 'MACHINE_TAB_CLASS =')).toContain('session-row-height');
 });
 
 // User decision: on a phone the composer and the bands above it reach both edges, without a frame.
@@ -102,7 +102,7 @@ it('frames the composer and its bands only from the sm width up', () => {
     expect(frame, file).toEqual(expect.arrayContaining(['border-b', 'border-edge', 'sm:border', 'sm:border-field-edge']));
     expect(frame, file).not.toContain('border');
   }
-  const { container } = render(<ConversationComposerFrame />);
+  const { container } = render(<ConversationComposer />);
   const card = container.querySelector('[data-composer-card]');
   expect(card).toHaveClass('sm:border', 'sm:border-field-edge');
   expect(card).not.toHaveClass('border');

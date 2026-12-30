@@ -1,5 +1,5 @@
 import { createElement, useCallback, useEffect, useMemo } from 'react';
-import { TurnAgents, type LeaderLane } from '@/components/AgentTeam/AgentTeam';
+import { AgentTeam, type LeaderLane } from '@/components/AgentTeam/AgentTeam';
 import {
   agentsByTurn,
   currentTurn,
@@ -166,7 +166,7 @@ export function useSessionTeam({
   const teamFor = useCallback(
     (turnId: string | undefined, leader?: LeaderLane) => {
       const members = turnId && !docked.has(turnId) ? teams.get(turnId) : undefined;
-      return members ? createElement(TurnAgents, {
+      return members ? createElement(AgentTeam, {
         agents: members,
         onOpen: onOpenSession,
         leader,

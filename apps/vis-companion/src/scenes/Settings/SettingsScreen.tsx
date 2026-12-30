@@ -63,9 +63,9 @@ import { machineSections } from './machine-sections';
 import { MachineSettings, type MachineSection } from './MachineSettings';
 import { searchMachine } from './machine-settings-model';
 import { machineLabel } from '@/lib/fleet';
-import { SettingsBandsOpen } from '@/components/SettingsLayout/settings-layout-context';
-import { ConnectionPanel } from '@/components/SettingsLayout/SettingsLayout';
-import { SettingsPage } from '@/components/SettingsLayout/settings-page';
+import { SettingsBandsOpen } from '@/lib/ui/settings-layout-context';
+import { ConnectionPanel } from '@/components/ConnectionPanel/ConnectionPanel';
+import { SettingsPage } from '@/lib/ui/settings-page';
 import { PeopleSettings, type PeopleRole } from './PeopleSettings';
 
 type Page = 'application' | 'browser' | 'people' | MachineSection;

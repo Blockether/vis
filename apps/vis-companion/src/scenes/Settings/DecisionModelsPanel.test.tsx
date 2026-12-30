@@ -10,7 +10,7 @@ import type { DecisionModel, Setting } from '@/lib/wire.generated';
 import { DecisionModelsPanel } from './DecisionModelsPanel';
 import { MachineSettings } from './MachineSettings';
 import { searchMachine } from './machine-settings-model';
-import { SettingsSection } from '@/components/SettingsLayout/SettingsLayout';
+import { SettingsSection } from '@/components/SettingsSection/SettingsSection';
 
 const cold: DecisionModel = {
   model_ref: 'd3-edge', revision: 'abc', installed: false, residency: 'cold',

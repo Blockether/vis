@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 
 import * as shell from './App';
-import * as appNodes from '@/components/AppNodes/AppNodes';
+import * as diffNode from '@/components/DiffNodeView/DiffNodeView';
 import * as globalApps from '@/scenes/GlobalApps/GlobalApps';
 
 // User report: each change to the app shell reloaded the whole desktop app and closed
@@ -17,7 +17,7 @@ it.each([
   ['app shell', shell],
   // User report: a review diff edit closed the panel when the update reached the shell.
   ['global apps', globalApps],
-  ['review diff', appNodes],
+  ['review diff', diffNode],
 ])('exports only components from %s so changes refresh in place', (_name, module) => {
   expect(notComponents(module)).toEqual([]);
 });

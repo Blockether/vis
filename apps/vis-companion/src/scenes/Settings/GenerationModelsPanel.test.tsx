@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { GenerationModels } from '@/lib/wire.generated';
 import { searchMachine } from './machine-settings-model';
 import { GenerationModelsPanel } from './GenerationModelsPanel';
-import { SettingsSection } from '@/components/SettingsLayout/SettingsLayout';
+import { SettingsSection } from '@/components/SettingsSection/SettingsSection';
 
 afterEach(cleanup);
 

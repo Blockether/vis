@@ -6,7 +6,7 @@ import { providerReport, routerProvider } from '@/test-wire';
 import { GatewayClient } from '@/lib/gateway';
 import type { GatewayConn } from '@/lib/types';
 import type { ProviderResetOutcome } from '@/lib/wire.generated';
-import { ProviderRows } from '@/components/ProviderAuth/ProviderAuth';
+import { ProviderRows } from '@/components/ProviderRows/ProviderRows';
 import { useProviderAuth, useProviderFleet } from '@/hooks/useProviderAuth';
 import { ProviderLimitReset } from './ProviderLimitReset';
 

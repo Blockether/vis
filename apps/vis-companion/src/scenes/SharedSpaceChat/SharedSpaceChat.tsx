@@ -16,7 +16,7 @@ import { SharedTranscriptMessage, TurnPhaseLine } from '@/scenes/ChatContent/Cha
 import { ConversationTranscript } from '@/components/ConversationTranscript/ConversationTranscript';
 import { useListTranscript } from './use-list-transcript';
 import { ConversationHeader, ConversationLayout, ConversationSidebarToggle } from '@/components/ConversationLayout/ConversationLayout';
-import { ComposerSendButton, ConversationComposerActions, ConversationComposerBody, ConversationComposerFrame } from '@/components/ConversationComposer/ConversationComposer';
+import { ConversationComposerSend, ConversationComposerActions, ConversationComposerBody, ConversationComposer } from '@/components/ConversationComposer/ConversationComposer';
 import { spaceTurnStatusLabel } from '@/scenes/PrivateSpaceSession/space-turn-status';
 import { ComposerEditor } from '@/components/ComposerEditor/ComposerEditor';
 import type { ComposerEditorElement } from '@/components/ComposerEditor/composer-box';
@@ -640,7 +640,7 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
         }} />
       {pending && <Button type="button" variant="ghost" disabled={sending} onClick={clearDraft}>Discard retry</Button>}
       <div className="min-w-0 flex-1" />
-      <ComposerSendButton type="submit" disabled={!canSend} label={label} title={label} />
+      <ConversationComposerSend type="submit" disabled={!canSend} label={label} title={label} />
     </ConversationComposerActions>
   );
   const review = (changed || refused || pending) && !sending && <>
@@ -661,7 +661,7 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
       event.stopPropagation();
       void uploads.picker.commands.addBrowserFiles(Array.from(event.dataTransfer.files));
     }} onSubmit={event => { event.preventDefault(); void send(); }}>
-    <ConversationComposerFrame>
+    <ConversationComposer>
       <ConversationComposerBody editor={editorField} actions={actions}>
         {unselectedSession && !suggestions.length && <p className={audienceClass} role="status">Choose a session from the @ menu or remove the session address.</p>}
         {targets.length > 1 && <p role="alert">Mention only one session per message.</p>}
@@ -679,7 +679,7 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
         {members && invalidMention && !changed && !refused && !pending &&
           <p role="alert">Remove outdated mentions before sending to this audience.</p>}
       </ConversationComposerBody>
-    </ConversationComposerFrame>
+    </ConversationComposer>
   </form>, allowMention, review);
 }
 

@@ -1,0 +1,79 @@
+@layer base {
+  .sidebar-header {
+    --icon-action: var(--header-icon-action, var(--panel-icon-action, inherit));
+    --icon-row: var(--header-icon-row, var(--panel-icon-row, inherit));
+    --icon-mark: var(--header-icon-mark, var(--panel-icon-mark, inherit));
+  }
+}
+
+/* The tab strip is the panel header. Its divider is painted inside the bar. */
+.sidebar-header, .file-tab-bar {
+  --layout-compact-height: var(--layout-header);
+  min-height: var(--layout-header);
+}
+
+/* Draw the smaller mark inside the full action box so tab spacing and hit areas stay fixed. */
+:is(.sidebar-header, .file-tab-bar) [role='tab'] + * svg.lucide-x {
+  padding: max(0px, calc((var(--icon-action) - var(--icon-mark)) / 2));
+}
+
+/* Compact labels depend on the space left by the split and menu controls. */
+.sidebar-header [role='tablist'] {
+  container-type: inline-size;
+  overflow-y: hidden;
+}
+
+@media (width < 40rem), (pointer: coarse) {
+  .sidebar-header, .file-tab-bar {
+    --layout-header-reach: max(0px, calc(var(--layout-touch-target) - var(--layout-header)));
+    position: relative;
+    z-index: 1;
+    overflow: visible;
+    margin-block-end: var(--layout-header-reach);
+  }
+
+  @variant pointer-fine {
+    /* A mouse needs no reserved space below tabs, also in a narrow window. */
+    .sidebar-header, .file-tab-bar {
+      --layout-header-reach: 0px;
+    }
+  }
+
+  @variant pointer-coarse {
+    /* The reserved space is already the gap above a search. Add only the reach of its buttons. */
+    .sidebar-header + * > .search-band {
+      margin-top: var(--layout-input-reach);
+    }
+  }
+
+  :is(.sidebar-header, .file-tab-bar) .icon-control::after {
+    top: calc(50% + (var(--layout-header-reach) + var(--layout-pixel)) / 2);
+  }
+
+  /* The horizontally scrollable tab list clips targets outside its box. */
+  :is(.sidebar-header, .file-tab-bar) [role='tablist'] {
+    padding-bottom: var(--layout-header-reach);
+    margin-bottom: calc(-1 * var(--layout-header-reach));
+  }
+
+  /* Compact sidebar tabs can have only an icon and a close button. */
+  .sidebar-header [role='tab'] + button::after {
+    width: 100%;
+  }
+
+  :is(.sidebar-header, .file-tab-bar) [role='tab'] {
+    position: relative;
+  }
+
+  :is(.sidebar-header, .file-tab-bar) [role='tab']::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 calc(-1 * var(--layout-header-reach));
+  }
+
+  :is(.sidebar-header, .file-tab-bar) [role='tab'] + button::after {
+    bottom: calc(-1 * var(--layout-header-reach));
+  }
+}
+
+:is(.sidebar-header, .file-tab-bar) [role="tab"] { @apply text-scale-ui; }

@@ -10,7 +10,7 @@ import { artifactMedia, attachmentBytes } from '@/lib/artifacts';
 import { keepKeyboard } from '@/lib/keyboard';
 import { MicIcon } from '@/components/Icons/Icons';
 import { ExpandableImage } from '@/components/ImageViewer/ImageViewer';
-import { ClipVideo } from '@/components/Media/Media';
+import { ClipVideo } from '@/components/ClipVideo/ClipVideo';
 import { Button, CloseButton } from '@/components/Button/Button';
 
 export type ComposerPayloadCommands = {

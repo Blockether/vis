@@ -2,8 +2,10 @@
 
 ## Rules
 - `apps/vis-companion/src/components/<Name>/<Name>.tsx`: everything that takes its data by props. One folder for each.
+  The file exports `<Name>`, alone or with its parts, such as `Tabs` and `TabList`. Any other component gets its own folder.
+  `Icons` is the one set of many.
   Its tests and private helpers live beside it. Import `@/components/Button/Button`; there are no index files.
-  Its `<Name>.example.tsx` puts it in the design system. `npm run lint` and each build stop when one is missing.
+  Its `<Name>.example.tsx` puts it in the design system. `npm run lint` and each build stop when a folder breaks one of these rules.
 - `<Name>/<Name>.css` holds all style of one component or scene: its public variables with their defaults, its private
   `--layout-*` names, its slot colours and its rules. List the file in `src/components.css`; never import CSS from a `.tsx`.
   What two folders use stays shared: `tokens.css` (scales, heights, effects), `layout.css` (edges, rows, touch reach),

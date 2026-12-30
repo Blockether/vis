@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Component lint: each folder of `src/components/` is one component, and the design system shows it.
+// The component may have parts in its file, such as `Tabs` and `TabList`. Another component has its own folder.
 // Its style sheet stands beside it, and `src/components.css` names each sheet.
 //
 // A component takes its data by props, so the page can draw it alone. What talks to a
@@ -12,6 +13,8 @@ import { parseModule, walk } from './syntax.ts';
 const TEST = /\.test\.tsx?$|harness\.tsx?$/;
 /** React elsewhere: the shell of the app, the two other pages, and what only tests load. */
 const SHELL = /^src\/(?:App|main|transcript-export|design\/\w+|app-harness|test-[\w-]+)\.tsx$/;
+/** One file of small drawings. A folder for each of them helps nobody. */
+const SET = 'Icons';
 /** These reach a gateway. A component may use their types. */
 const GATEWAY = /^src\/lib\/(?:gateway|subscriptions|clients|identity-(?:chat|client|council|people|transport))\.ts$/;
 
@@ -45,7 +48,7 @@ export function componentFaults(root = app): string[] {
       faults.push(`${folder}: ${name}.tsx is missing.`);
       continue;
     }
-    faults.push(...example(folder, name));
+    faults.push(...owner(folder, name), ...example(folder, name));
     for (const file of files(folder + '/**/*.{ts,tsx}')) if (!TEST.test(file)) faults.push(...border(file));
   }
   return faults;
@@ -62,6 +65,14 @@ export function componentFaults(root = app): string[] {
     if (listed.join() !== [...new Set(listed)].sort().join()) found.push('src/components.css: Keep the list sorted, each sheet once.');
     for (const file of listed) if (!present.includes(file)) found.push(`src/components.css: ${file} is missing.`);
     return found;
+  }
+
+  /** `Tabs.tsx` exports `Tabs`, or only parts of that name, such as `CollapsibleTrigger`. */
+  function owner(folder: string, name: string): string[] {
+    const file = `${folder}/${name}.tsx`;
+    const own = exportedNames(parse(file)).filter(item => /^[A-Z]\w*[a-z]/.test(item));
+    if (name === SET || own.includes(name) || (own.length && own.every(item => item.startsWith(name)))) return [];
+    return [`${file}: Export ${name}. A file of other components needs a folder for each of them.`];
   }
 
   function example(folder: string, name: string): string[] {
@@ -114,6 +125,17 @@ function text(node: ESTree.Node | null | undefined): string | undefined {
 function tagName(name: ESTree.JSXElementName): string {
   if (name.type === 'JSXMemberExpression') return tagName(name.object);
   return name.type === 'JSXIdentifier' ? name.name : '';
+}
+
+/** The values that a module exports. A type is no component. */
+function exportedNames(program: ESTree.Program): string[] {
+  return program.body.flatMap(node => {
+    if (node.type !== 'ExportNamedDeclaration' || node.exportKind === 'type') return [];
+    const { declaration } = node;
+    if (declaration?.type === 'FunctionDeclaration' || declaration?.type === 'ClassDeclaration') return declaration.id ? [declaration.id.name] : [];
+    if (declaration?.type === 'VariableDeclaration') return declaration.declarations.flatMap(({ id }) => id.type === 'Identifier' ? [id.name] : []);
+    return node.specifiers.flatMap(({ exported }) => exported.type === 'Identifier' ? [exported.name] : []);
+  });
 }
 
 /** The module whose code `node` loads. An import of types alone loads none. */

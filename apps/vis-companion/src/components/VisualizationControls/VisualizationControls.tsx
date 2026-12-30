@@ -1,7 +1,7 @@
 import type { VisualPick } from '@/lib/visualization-selection';
 import { useEffect, useRef, useState } from 'react';
 import type { VisualControls, VisualEdit, VisualField } from '@/lib/visualization-settings';
-import { SettingsItemList } from '@/components/SettingsSection/SettingsSection';
+import { SettingsItemList } from '@/components/SettingsItemList/SettingsItemList';
 import { keepKeyboard } from '@/lib/keyboard';
 import { PreviewBarIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';

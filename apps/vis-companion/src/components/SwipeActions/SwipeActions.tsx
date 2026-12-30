@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { DIALOG_SELECTOR } from '@/lib/ui/layers';
 import { flushSync } from 'react-dom';
-import { CONTEXT_TRIGGER } from '@/components/SessionNavigator/SessionNavigator';
+import { CONTEXT_TRIGGER } from '@/lib/ui/navigator-style';
 import { LIST_EDGE_END } from '@/lib/ui/navigator-style';
 import { DotsIcon } from '@/components/Icons/Icons';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/DropdownMenu/DropdownMenu';

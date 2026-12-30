@@ -18,8 +18,9 @@ import { SettingMachine } from './setting-context';
 import { hostOf } from '@/lib/endpoints';
 import { onWake } from '@/lib/wake';
 import { ScopedSettingsShell } from '@/components/ScopedSettingsShell/ScopedSettingsShell';
-import { SettingsBandsOpen } from '@/components/SettingsLayout/settings-layout-context';
-import { SettingsLoading, SettingsPanel } from '@/components/SettingsLayout/SettingsLayout';
+import { SettingsBandsOpen } from '@/lib/ui/settings-layout-context';
+import { SettingsLoading } from '@/components/SettingsLoading/SettingsLoading';
+import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
 
 type ScopedSettingsProps = {
   client: GatewayClient;

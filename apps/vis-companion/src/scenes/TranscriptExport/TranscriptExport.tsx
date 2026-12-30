@@ -4,12 +4,12 @@ import { flushSync } from 'react-dom';
 import { agentStep, LEADER_STEP } from '@/components/PathStep/agent-path';
 import { PathStep, type AgentStep } from '@/components/PathStep/PathStep';
 import { agentsByTurn, storedLeaderLane } from '@/components/AgentTeam/agent-team';
-import { TurnAgents } from '@/components/AgentTeam/AgentTeam';
-import { SessionStatsPanel } from '@/components/SessionList/SessionList';
+import { AgentTeam } from '@/components/AgentTeam/AgentTeam';
+import { SessionStatsPanel } from '@/components/SessionStatsPanel/SessionStatsPanel';
 import { TRANSCRIPT_SCROLLER_CLASS } from '@/lib/ui/transcript-layout';
 import { StoredTurnRow } from '@/scenes/TranscriptRows/TranscriptRows';
 import { transcriptColumnClass } from '@/lib/ui/transcript-column';
-import { SyntaxCodeBlock } from '@/components/CodeBlock/CodeBlock';
+import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock/SyntaxCodeBlock';
 import { ChevronIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
@@ -226,7 +226,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
                 sid={session.id}
                 team={
                   teams.has(turn.turn_id) ? (
-                    <TurnAgents
+                    <AgentTeam
                       agents={teams.get(turn.turn_id)!}
                       onOpen={(sid) => onOpen(sid, scrollRef.current?.scrollTop ?? 0)}
                       leader={storedLeaderLane(turn)}

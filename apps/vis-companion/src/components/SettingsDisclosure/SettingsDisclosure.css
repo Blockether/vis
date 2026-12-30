@@ -1,0 +1,6 @@
+/* Keep the gap inside the measured body so it closes with the fields. */
+@utility settings-expanded {
+  &:not(:empty) {
+    padding-top: var(--layout-sm);
+  }
+}

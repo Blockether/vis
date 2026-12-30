@@ -26,3 +26,17 @@ export function sessionStatusTone(status: string): string {
     default: return 'text-dialog-hint';
   }
 }
+
+// A right-click opens the same menu. Keep the trigger for touch and keyboard focus.
+export const CONTEXT_TRIGGER = 'mouse:not-focus-visible:sr-only mouse:not-focus-visible:pointer-events-none';
+
+/** Machine and project headers align their identity and disclosure marks. */
+export const LIST_MARK = 'grid size-(--icon-row) shrink-0 place-items-center';
+
+/** A mark a pointer sees only while it is over its header (`group/header`), or focused in it. */
+export const HOVER_MARK =
+  'mouse:opacity-0 mouse:group-hover/header:opacity-100 mouse:group-focus-within/header:opacity-100';
+
+/** Keep compact project and group counts on one line beside the name. */
+export const HEADER_COUNTS =
+  'flex shrink-0 items-center justify-end gap-(--layout-xs) whitespace-nowrap face-app type-navigation-badge text-dialog-hint mouse:gap-(--layout-gap)';

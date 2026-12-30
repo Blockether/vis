@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Example, Row } from '@/design/Example';
 import type { AgentsAgent } from '@/lib/wire.generated';
-import { TurnAgents } from './AgentTeam';
+import { AgentTeam } from './AgentTeam';
 import { TeamView } from './team-view';
 
 export const group = 'Transcript';
@@ -27,16 +27,16 @@ export default function AgentTeamExample() {
   return (
     <Example component="AgentTeam" summary="The subagents of one turn: a line with the counts and the time, then one row for each agent.">
       <Row label="in a turn">
-        <TeamView.Provider value="mix"><TurnAgents agents={agents} clock={clock} leader={leader} onOpen={open} /></TeamView.Provider>
+        <TeamView.Provider value="mix"><AgentTeam agents={agents} clock={clock} leader={leader} onOpen={open} /></TeamView.Provider>
       </Row>
       <Row label="open rows">
         <div className="w-full min-w-0 border border-edge type-team">
-          <TeamView.Provider value="mix"><TurnAgents agents={agents} placement="dock" onOpen={open} /></TeamView.Provider>
+          <TeamView.Provider value="mix"><AgentTeam agents={agents} placement="dock" onOpen={open} /></TeamView.Provider>
         </div>
       </Row>
-      <Row label="in an export"><div className="w-full min-w-0"><TurnAgents agents={agents} clock={clock} leader={leader} onOpen={open} /></div></Row>
+      <Row label="in an export"><div className="w-full min-w-0"><AgentTeam agents={agents} clock={clock} leader={leader} onOpen={open} /></div></Row>
       <Row label="timeline">
-        <div className="w-full min-w-0 face-app type-team"><TurnAgents agents={agents} placement="dock" isTimeline leader={leader} onOpen={open} /></div>
+        <div className="w-full min-w-0 face-app type-team"><AgentTeam agents={agents} placement="dock" isTimeline leader={leader} onOpen={open} /></div>
       </Row>
       <p role="status" className="type-ui text-dialog-hint">{opened ? `Opened: ${opened}` : 'Press the arrow of an agent to open its session.'}</p>
     </Example>

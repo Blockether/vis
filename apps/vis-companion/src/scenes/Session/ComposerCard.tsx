@@ -6,10 +6,10 @@ import { ComposerResponseControls } from '@/components/ComposerResponseControls/
 import { ComposerSuggestions } from '@/components/ComposerSuggestions/ComposerSuggestions';
 import { NativeRecorder } from '@/components/NativeRecorder/NativeRecorder';
 import {
-  ComposerSendButton,
+  ConversationComposerSend,
   ConversationComposerActions,
   ConversationComposerBody,
-  ConversationComposerFrame,
+  ConversationComposer,
 } from '@/components/ConversationComposer/ConversationComposer';
 import { StopIcon } from '@/components/Icons/Icons';
 import { downloadArtifact } from '@/lib/artifact-share';
@@ -150,7 +150,7 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
             </Button>
           </div>
         )}
-        <ComposerSendButton
+        <ConversationComposerSend
           onSend={() => void send()}
           onHold={running ? () => void send({ isNow: true }) : undefined}
           // Read the live draft even if a native keyboard edit has not reached React yet.
@@ -178,7 +178,7 @@ export function ComposerCard({ model }: { model: SessionViewModel }) {
         screen. Its own ground sets it apart from the transcript. The completion lists join its top edge.
         A press that misses a control keeps the draft focused: a closing keyboard moves the
         composer and nothing is sent. */}
-      <ConversationComposerFrame>
+      <ConversationComposer>
         <ComposerSuggestions
           kind="files"
           items={fileMatches}
@@ -206,7 +206,7 @@ export function ComposerCard({ model }: { model: SessionViewModel }) {
 
           <ConversationComposerBody editor={<DraftEditor model={model} />} actions={<ComposerActions model={model} />} />
         </div>
-      </ConversationComposerFrame>
+      </ConversationComposer>
     </>
   );
 }

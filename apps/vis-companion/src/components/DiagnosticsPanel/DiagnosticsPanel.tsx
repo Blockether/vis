@@ -7,7 +7,7 @@ import { PERF_BUILD, perfActive, reloadWithStoredPerf, setPerfEnabled } from '@/
 import { Alert } from '@/components/Alert/Alert';
 import { Button } from '@/components/Button/Button';
 import { Text } from '@/components/Text/Text';
-import { SettingsPanel } from '@/components/SettingsLayout/SettingsLayout';
+import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
 
 function DiagnosticFact({ label, value }: { label: string; value: string }) {
   return (

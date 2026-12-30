@@ -54,7 +54,7 @@ import { getGatewayNotify } from '@/lib/storage';
 import { Alert } from '@/components/Alert/Alert';
 import { Button } from '@/components/Button/Button';
 import { Switch } from '@/components/Switch/Switch';
-import { SettingsPanel } from '@/components/SettingsLayout/SettingsLayout';
+import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
 
 /**
  * Native push ON THIS GATEWAY: whether it can push at all, and whether THIS

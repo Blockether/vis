@@ -34,11 +34,12 @@ import {
 import { SessionEventsContext } from '@/lib/session-events';
 import type { IterationAttachment, ViewEachCopy, ViewShortcut } from '@/lib/wire.generated';
 import { type ViewReorderAction } from '@/lib/view';
-import type { AppNodeActions } from '@/components/AppNodes/AppNodes';
-import { ActionStatus } from '@/components/ReviewDraft/ReviewDraft';
+import type { AppNodeActions } from '@/lib/ui/app-node-actions';
+import { ActionStatus } from '@/components/ActionStatus/ActionStatus';
 import { ReviewMemoryContext, ReviewPrefsContext, useReviewScroll, useVisitState } from '@/lib/review-memory';
 import { LiveViewPanel, RunDialog } from '@/scenes/LiveView/LiveView';
-import { AppBandMenu, AppLogPanel } from '@/components/AppLog/AppLog';
+import { AppBandMenu } from '@/components/AppBandMenu/AppBandMenu';
+import { AppLogPanel } from '@/components/AppLogPanel/AppLogPanel';
 import { AppIcon, ChevronIcon } from '@/components/Icons/Icons';
 import { BandSlotContext } from '@/lib/ui/band-slot';
 import { DialogContent, DialogHeader, Dialog, DialogPaneHeader } from '@/components/Dialog/Dialog';

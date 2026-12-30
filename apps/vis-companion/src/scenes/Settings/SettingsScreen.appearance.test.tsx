@@ -145,7 +145,8 @@ it('updates the inline transcript and switches presets in Application', async ()
   const tests = screen.getByText('Tests').closest('[data-activity-row]')!;
   expect(tests).toHaveTextContent('12 passed');
   expect(tests.querySelector('button')).toBeNull();
-  const settingsCss = readFileSync('src/components/SettingsLayout/SettingsLayout.css', 'utf8');
+  const settingsCss = ['components/ScopedSettingsShell/ScopedSettingsShell', 'scenes/Settings/Settings']
+    .map(sheet => readFileSync(`src/${sheet}.css`, 'utf8')).join('\n');
   const style = document.createElement('style');
   style.textContent = '[role="tab"] { padding-inline: 0; border-bottom: 1px solid; } ' +
     settingsCss.replaceAll('var(--layout-gutter)', '12px');

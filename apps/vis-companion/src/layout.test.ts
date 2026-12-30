@@ -67,7 +67,7 @@ function cornerStyle(line: string) {
 }
 
 it('reserves the same height before and after a session row enters the viewport', () => {
-  const list = readFileSync('src/components/SessionList/SessionList.tsx', 'utf8');
+  const list = readFileSync('src/components/SessionRow/SessionRow.tsx', 'utf8');
   expect(list).toContain('session-row-height');
   expect(list).toContain('[contain-intrinsic-height:auto_var(--layout-session-row)]');
 });
@@ -103,8 +103,8 @@ it('gives every corner a radius role of its component', () => {
 it('uses shared spacing inside expanded settings', () => {
   const missing: string[] = [];
   for (const { file, source } of sources) {
-    const settings = /^src\/(?:scenes\/Settings|components\/Settings\w+)\//.test(file);
-    if (!settings && !['src/scenes/Machines/Machines.tsx', 'src/components/ProviderAuth/ProviderAuth.tsx'].includes(file)) continue;
+    const settings = /^src\/(?:scenes\/Settings|components\/(?:Settings\w+|\w*Provider\w*))\//.test(file);
+    if (!settings && file !== 'src/scenes/Machines/Machines.tsx') continue;
     // Engine lists can mount directly without a collapse animation.
     const bodies = /<(?:CollapsibleContent\b|SettingsItemList\s+className=)[^>]*>/g;
     for (const [tag] of source.matchAll(bodies)) {
@@ -214,5 +214,5 @@ it('keeps the header height apart from the footer rows', () => {
 });
 
 it('lets the active style control corners inside Settings', () => {
-  expect(readFileSync('src/components/SettingsLayout/SettingsLayout.css', 'utf8')).not.toMatch(/border-radius\s*:/);
+  expect(readFileSync('src/components/ScopedSettingsShell/ScopedSettingsShell.css', 'utf8')).not.toMatch(/border-radius\s*:/);
 });

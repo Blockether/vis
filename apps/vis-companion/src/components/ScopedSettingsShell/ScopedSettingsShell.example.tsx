@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button } from '@/components/Button/Button';
-import { SettingsPanel } from '@/components/SettingsLayout/SettingsLayout';
+import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
 import { Switch } from '@/components/Switch/Switch';
 import { Text } from '@/components/Text/Text';
 import { Example } from '@/design/Example';

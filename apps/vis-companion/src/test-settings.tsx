@@ -1,6 +1,6 @@
 import { render, type RenderOptions } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
-import { SettingsBandsOpen } from '@/components/SettingsLayout/settings-layout-context';
+import { SettingsBandsOpen } from '@/lib/ui/settings-layout-context';
 
 /** Settings opens with every band folded. */
 function OpenBands({ children }: { children: ReactNode }) {

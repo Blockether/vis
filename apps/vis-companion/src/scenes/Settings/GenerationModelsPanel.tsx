@@ -5,7 +5,8 @@ import { Text } from '@/components/Text/Text';
 import type { GatewayClient } from '@/lib/gateway';
 import type { GenerationModels } from '@/lib/wire.generated';
 import { GenerationIcon, RefreshIcon } from '@/components/Icons/Icons';
-import { ModelDisclosure, SettingsItemList } from '@/components/SettingsSection/SettingsSection';
+import { ModelDisclosure } from '@/components/ModelDisclosure/ModelDisclosure';
+import { SettingsItemList } from '@/components/SettingsItemList/SettingsItemList';
 
 type Client = Pick<GatewayClient, 'generationModels'>;
 

@@ -25,7 +25,7 @@ import { distance, midpoint, wheelFactor, type Point, type Size } from '@/lib/zo
 import type { LiveNodeOf } from '@/lib/live-view';
 import type { ViewCanvasPattern, ViewThread } from '@/lib/wire.generated';
 import { CanvasArrowLabels, CanvasArrows } from '@/components/CanvasArrows/CanvasArrows';
-import type { AppNodeActions } from '@/components/AppNodes/AppNodes';
+import type { AppNodeActions } from '@/lib/ui/app-node-actions';
 import { CanvasItem, type CanvasTalkState, type CanvasToneMark } from '@/components/CanvasItem/CanvasItem';
 import { CanvasThreads } from '@/components/CanvasThreads/CanvasThreads';
 import { AppIcon, MinusIcon, PlusIcon } from '@/components/Icons/Icons';

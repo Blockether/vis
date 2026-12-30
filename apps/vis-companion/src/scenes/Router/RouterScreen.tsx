@@ -20,16 +20,16 @@ import { ProviderMark } from '@/components/ProviderMark/ProviderMark';
 import { modelName } from '@/lib/model-name';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 import { layoutViewport } from '@/lib/viewport-metrics';
-import { ProviderSummary } from '@/components/ProviderAuth/ProviderAuth';
+import { ProviderSummary } from '@/components/ProviderSummary/ProviderSummary';
 import {
   defaultFirstProviders,
   isProviderAuthed,
   isProviderAvailable,
   providerAuthState,
   providerStatusLine,
-} from '@/components/ProviderAuth/provider-auth';
+} from '@/lib/provider-auth';
 import { useProviderFleet } from '@/hooks/useProviderAuth';
-import { isQuotaSpent } from '@/components/ProviderAuth/provider-limits';
+import { isQuotaSpent } from '@/lib/provider-limits';
 import { useClock } from '@/lib/clock';
 import { levelName } from '@/lib/level-name';
 import { formatPin, pinText, pinnableAccounts } from '@/lib/provider-accounts';

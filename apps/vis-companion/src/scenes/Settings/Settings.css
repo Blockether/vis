@@ -25,3 +25,75 @@
     border-color: var(--preview-border, revert-layer);
   }
 }
+
+@utility settings-content {
+  --layout-diagnostics-row: var(--layout-application-row);
+  --layout-row: var(--layout-project-row);
+  --layout-section: var(--settings-gap, var(--layout-sm));
+}
+
+.settings-content :is(h3, h4, h5, h6)[data-slot="text"]:is(.type-group, .type-subhead, .type-section) {
+  @apply text-scale-ui;
+}
+
+.settings-content [data-slot="text"]:is(.type-description, .type-description-compact):not([data-transcript-preview] *) {
+  @apply text-scale-body;
+}
+
+[data-transcript-preview] :is([data-assistant-footer], [data-message-actions], [data-slot="copy-button"]) {
+  display: none;
+}
+
+[data-transcript-preview] .transcript-column {
+  --bleed-start: var(--layout-gutter);
+  --bleed-end: var(--layout-gutter);
+  padding: 0 var(--layout-gutter) var(--layout-gutter);
+}
+
+[data-transcript-preview] [data-transcript-message][data-search-side="request"] {
+  margin-block: 0;
+}
+
+/* Reserve space for each touch target outside its visible frame. */
+@media (pointer: coarse) {
+  .appearance-choice {
+    min-height: var(--layout-touch-target);
+  }
+  .appearance-choices {
+    row-gap: 0;
+    padding-block-end: var(--layout-hairline);
+  }
+}
+
+.appearance-choice > .picker-height {
+  width: var(--layout-settings-picker-width);
+  min-width: 0;
+}
+
+/* The navigation rail can leave the same space as a phone. */
+@container appearance (width < 32rem) {
+  .appearance-choices {
+    display: grid;
+    grid-template-columns: minmax(max-content, 1fr) minmax(0, var(--layout-settings-picker-width));
+    column-gap: var(--layout-sm);
+  }
+  .appearance-choice {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+  }
+  .appearance-choice > .picker-height {
+    width: 100%;
+  }
+}
+
+@media (width < 40rem) {
+  .settings-view .settings-content {
+    padding-block-start: var(--layout-hairline);
+  }
+  @media (pointer: fine) {
+    .appearance-choices {
+      padding-block-start: var(--layout-compact);
+    }
+  }
+}

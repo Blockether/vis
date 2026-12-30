@@ -35,7 +35,7 @@ const SUBTITLE_EXTENSIONS = new Set(['vtt', 'srt']);
 
 // Markdown and plain text are documents the app READS ITSELF. An iframe would
 // paint a `.md` artifact as its own source — hashes, pipes and all — so these
-// media types are routed to `TextArtifact` instead of to a sandboxed frame.
+// media types are routed to `TextFrame` instead of to a sandboxed frame.
 const TEXT_MEDIA = new Set([
   'text/markdown',
   'text/x-markdown',

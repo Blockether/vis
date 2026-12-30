@@ -2,14 +2,12 @@ import { RangeSlider } from '@/components/RangeSlider/RangeSlider';
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { useSessionActive } from '@/lib/session-active';
 import { viewFlexChildClass } from '@/lib/view-layout';
-import {
-  ViewCollapsible,
-  ViewFlex,
-  ViewGrid,
-  ViewHeading,
-  ViewParagraph,
-  ViewSection,
-} from '@/components/ViewLayout/ViewLayout';
+import { ViewCollapsible } from '@/components/ViewCollapsible/ViewCollapsible';
+import { ViewFlex } from '@/components/ViewFlex/ViewFlex';
+import { ViewGrid } from '@/components/ViewGrid/ViewGrid';
+import { ViewHeading } from '@/components/ViewHeading/ViewHeading';
+import { ViewParagraph } from '@/components/ViewParagraph/ViewParagraph';
+import { ViewSection } from '@/components/ViewSection/ViewSection';
 import { Alert } from '@/components/Alert/Alert';
 import { Button } from '@/components/Button/Button';
 import { NativeDateTimeField } from '@/components/Calendar/Calendar';

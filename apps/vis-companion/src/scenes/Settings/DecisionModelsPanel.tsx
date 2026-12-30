@@ -10,7 +10,8 @@ import type { DecisionModel } from '@/lib/wire.generated';
 import { LicenceNotice } from '@/components/LicenceNotice/LicenceNotice';
 import { matchesEngineModel } from './engine-model-search';
 import { DecisionIcon, DownloadIcon, LoadingIcon, PlayIcon, TestModelIcon } from '@/components/Icons/Icons';
-import { ModelDisclosure, SettingsItemList } from '@/components/SettingsSection/SettingsSection';
+import { ModelDisclosure } from '@/components/ModelDisclosure/ModelDisclosure';
+import { SettingsItemList } from '@/components/SettingsItemList/SettingsItemList';
 
 const RESIDENCY_POLL_MS = 5_000;
 

@@ -5,7 +5,7 @@ import { randomUuid } from '@/lib/uuid';
 import type { SpaceSessionRef, SpaceSessionTurn, SpaceTurn, SpaceTurnView } from '@/lib/wire.generated';
 import { ComposerEditor } from '@/components/ComposerEditor/ComposerEditor';
 import type { ComposerEditorElement } from '@/components/ComposerEditor/composer-box';
-import { ComposerSendButton, ConversationComposerActions, ConversationComposerBody, ConversationComposerFrame } from '@/components/ConversationComposer/ConversationComposer';
+import { ConversationComposerSend, ConversationComposerActions, ConversationComposerBody, ConversationComposer } from '@/components/ConversationComposer/ConversationComposer';
 import { spaceTurnStatusLabel } from './space-turn-status';
 import { Button } from '@/components/Button/Button';
 
@@ -301,7 +301,7 @@ function PrivateSession({ space, audience, session, revision, title, direct, rea
     {interrupted && interrupted === running && <p role="status">Interrupt requested.</p>}
     {failure === 'interrupt' && <p role="alert">Could not confirm the interruption.</p>}
     {direct && <form className="min-w-0 wrap-anywhere" onSubmit={event => { event.preventDefault(); void send(); }}>
-      <ConversationComposerFrame>
+      <ConversationComposer>
         <ConversationComposerBody editor={
           <ComposerEditor editorRef={editor} aria-label="Private message" placeholder="Write a private message"
             dir="auto" className="text-dialog-foreground" disabled={busy === 'send' || Boolean(retry)}
@@ -315,7 +315,7 @@ function PrivateSession({ space, audience, session, revision, title, direct, rea
               setRetry(undefined); setDraft('');
             }}>Discard retry</Button>}
             <div className="min-w-0 flex-1" />
-            <ComposerSendButton type="submit" label={label} title={label} disabled={Boolean(busy) || checkingStatus || !text || tooLong} />
+            <ConversationComposerSend type="submit" label={label} title={label} disabled={Boolean(busy) || checkingStatus || !text || tooLong} />
           </ConversationComposerActions>
         }>
           {!read && <p className="type-label-compact text-dialog-hint">Read access is required to see replies.</p>}
@@ -325,7 +325,7 @@ function PrivateSession({ space, audience, session, revision, title, direct, rea
           {statusUnknown ? <p role="alert">Could not refresh private turn status.</p> :
              status && <p role="status">Private turn: {spaceTurnStatusLabel[status]}</p>}
         </ConversationComposerBody>
-      </ConversationComposerFrame>
+      </ConversationComposer>
     </form>}
   </section>;
 }

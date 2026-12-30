@@ -6,7 +6,7 @@ import type { GatewayClient } from '@/lib/gateway';
 import { keyed } from '@/lib/keyed';
 import { type FileMention, TurnFilesContext } from '@/lib/turn-files';
 import { ActivityDiff } from '@/components/ActivityDiff/ActivityDiff';
-import { SyntaxCodeBlock } from '@/components/CodeBlock/CodeBlock';
+import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock/SyntaxCodeBlock';
 import { FileTypeIcon } from '@/components/Icons/Icons';
 import { Markdown } from '@/components/Markdown/Markdown';
 

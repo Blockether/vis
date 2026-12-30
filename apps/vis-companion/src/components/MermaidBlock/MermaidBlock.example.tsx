@@ -1,4 +1,4 @@
-import { SyntaxCodeBlock } from '@/components/CodeBlock/CodeBlock';
+import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock/SyntaxCodeBlock';
 import { Example, Row } from '@/design/Example';
 import { MermaidBlock } from './MermaidBlock';
 

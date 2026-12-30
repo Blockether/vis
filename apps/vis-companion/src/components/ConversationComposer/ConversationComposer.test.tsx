@@ -2,20 +2,20 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import {
-  ComposerSendButton,
+  ConversationComposerSend,
   ConversationComposerActions,
   ConversationComposerBody,
-  ConversationComposerFrame,
+  ConversationComposer,
 } from './ConversationComposer';
 
 it('keeps focus on the draft when the card or send control is pressed', () => {
   const { container } = render(
-    <ConversationComposerFrame>
+    <ConversationComposer>
       <ConversationComposerBody
         editor={<textarea aria-label="Message" />}
-        actions={<ConversationComposerActions><ComposerSendButton label="Send" onSend={() => {}} /></ConversationComposerActions>}
+        actions={<ConversationComposerActions><ConversationComposerSend label="Send" onSend={() => {}} /></ConversationComposerActions>}
       />
-    </ConversationComposerFrame>,
+    </ConversationComposer>,
   );
   const draft = screen.getByRole('textbox', { name: 'Message' });
   const card = container.querySelector('[data-composer-card]')!;
@@ -28,7 +28,7 @@ it('uses the surrounding form for submit and respects the disabled state', () =>
   const submit = vi.fn();
   const form = (disabled: boolean) => (
     <form onSubmit={event => { event.preventDefault(); submit(); }}>
-      <ComposerSendButton type="submit" label="Send" disabled={disabled} />
+      <ConversationComposerSend type="submit" label="Send" disabled={disabled} />
     </form>
   );
   const { rerender } = render(form(true));
@@ -44,7 +44,7 @@ it('holds to send now without also queueing on release', () => {
   try {
     const queue = vi.fn();
     const sendNow = vi.fn();
-    render(<ComposerSendButton label="Queue message" onSend={queue} onHold={sendNow} />);
+    render(<ConversationComposerSend label="Queue message" onSend={queue} onHold={sendNow} />);
     const button = screen.getByRole('button', { name: 'Queue message' });
     const finger = (type: string) => Object.assign(new MouseEvent(type, { bubbles: true }), { pointerType: 'touch' });
     fireEvent(button, finger('pointerdown'));

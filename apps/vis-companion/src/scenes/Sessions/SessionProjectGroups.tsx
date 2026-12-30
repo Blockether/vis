@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SessionRow, type SessionListActions, type SessionRowDeletion } from '@/components/SessionList/SessionList';
-import { CONTEXT_TRIGGER, HeaderActions, HOVER_MARK, LIST_MARK, Pager } from '@/components/SessionNavigator/SessionNavigator';
+import { SessionRow, type SessionListActions, type SessionRowDeletion } from '@/components/SessionRow/SessionRow';
+import { CONTEXT_TRIGGER, HOVER_MARK, LIST_MARK } from '@/lib/ui/navigator-style';
+import { HeaderActions } from '@/components/SectionHeader/SectionHeader';
+import { Pager } from '@/components/Pager/Pager';
 import { ScopedSettingsScreen } from '@/scenes/Settings/ScopedSettingsScreen';
 import { ChevronIcon, DotsIcon } from '@/components/Icons/Icons';
 import { CollapsibleContent } from '@/components/Collapsible/Collapsible';

@@ -7,7 +7,7 @@ import type { VisualPick } from '@/lib/visualization-selection';
 import { Button } from '@/components/Button/Button';
 import { CloseIcon } from '@/components/Icons/Icons';
 import { iconSize } from '@/lib/ui/classes';
-import { DraftEditor } from '@/components/ReviewDraft/ReviewDraft';
+import { DraftEditor } from '@/components/DraftEditor/DraftEditor';
 import { Popover, PopoverContent } from '@/components/Popover/Popover';
 
 export function VisualizationComment({ pick, members, unselect, frame, box, change, close }: {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { archiveRefusal } from '@/lib/archive-refusal';
-import type { SessionRowCommands } from '@/components/SessionList/SessionList';
+import type { SessionRowCommands } from '@/components/SessionRow/SessionRow';
 import { MENU_WIDTH } from '@/lib/ui/menu-sizes';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 import { notifySpaceChange, onSpaceChange } from '@/lib/space-changes';

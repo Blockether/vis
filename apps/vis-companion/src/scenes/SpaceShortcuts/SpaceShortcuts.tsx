@@ -1,4 +1,6 @@
-import { ConversationSidebar, ConversationTabs, ResizablePanel } from '@/components/ConversationPanel/ConversationPanel';
+import { ConversationSidebar } from '@/components/ConversationSidebar/ConversationSidebar';
+import { ConversationTabs } from '@/components/ConversationTabs/ConversationTabs';
+import { ResizablePanel } from '@/components/ResizablePanel/ResizablePanel';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { changeSessionSharing, permissionRight, type SharedSession, type SessionShareAction, type SpaceAudience } from '@/lib/identity-chat';
 import type { SpacePermission, SpaceRight } from '@/lib/wire.generated';

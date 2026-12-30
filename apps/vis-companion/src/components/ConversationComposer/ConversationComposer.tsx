@@ -7,7 +7,7 @@ import { Button } from '@/components/Button/Button';
 
 type DivProps = ComponentPropsWithoutRef<'div'>;
 
-export function ConversationComposerFrame({ className, onMouseDown, ...props }: DivProps) {
+export function ConversationComposer({ className, onMouseDown, ...props }: DivProps) {
   return (
     <div
       {...props}
@@ -52,7 +52,7 @@ type ComposerSendProps = {
   | { type: 'submit'; onSend?: never; onHold?: never }
 );
 
-export function ComposerSendButton({ type = BUTTON_TYPE, label, title, disabled, className, onSend, onHold }: ComposerSendProps) {
+export function ConversationComposerSend({ type = BUTTON_TYPE, label, title, disabled, className, onSend, onHold }: ComposerSendProps) {
   const press = useHoldPress(() => onSend?.(), onHold);
   return (
     <Button

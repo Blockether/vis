@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ProviderAuth, ProviderFleet, ProviderMessage, ThinkingSetting } from '@/components/ProviderAuth/provider-auth';
+import type { ProviderAuth, ProviderFleet, ProviderMessage, ThinkingSetting } from '@/lib/provider-auth';
 import { onRouterRefresh, type GatewayClient } from '@/lib/gateway';
 import { clientAuthFlow, watchAuth, type AuthWatch } from '@/lib/oauth';
 import type { AuthFlow } from '@/lib/types';

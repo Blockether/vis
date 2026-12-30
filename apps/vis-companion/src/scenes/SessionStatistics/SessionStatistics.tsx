@@ -4,7 +4,7 @@ import type { GatewayClient } from '@/lib/gateway';
 import type { Session } from '@/lib/wire.generated';
 import type { SessionUsageTotals } from '@/lib/wire.generated';
 import { AppIcon } from '@/components/Icons/Icons';
-import { SessionStatsPanel } from '@/components/SessionList/SessionList';
+import { SessionStatsPanel } from '@/components/SessionStatsPanel/SessionStatsPanel';
 import { Button, ButtonBase } from '@/components/Button/Button';
 import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
 import { SearchInput } from '@/components/SearchInput/SearchInput';

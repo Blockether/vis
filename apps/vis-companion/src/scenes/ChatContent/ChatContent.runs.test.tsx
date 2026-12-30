@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import runs from '../../../../../contract/fixtures/trace-runs.json';
 import { useTranscriptFold } from '@/lib/transcript-fold';
-import { TurnAgents } from '@/components/AgentTeam/AgentTeam';
+import { AgentTeam } from '@/components/AgentTeam/AgentTeam';
 import { StepTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
 import { storySteps, type StoryStep } from '@/test-data/steps';
@@ -187,7 +187,7 @@ describe('gateway runs', () => {
   it('folds steps and Team without dropping space held by the other fold', () => {
     const view = render(<div data-keeps-reading-position><div role="feed">
       <StepTrace whole steps={storySteps([{ id: 'one', blocks: [{ code: 'check()' }] }])} />
-      <TurnAgents agents={[{ session_id: 'a', team_id: 'one', parent_id: 'lead', leader_id: 'lead',
+      <AgentTeam agents={[{ session_id: 'a', team_id: 'one', parent_id: 'lead', leader_id: 'lead',
         status: 'completed', task: 'Review', title: 'Review', iterations_used: 1 }]} onOpen={vi.fn()} />
     </div></div>);
     const feed = view.getByRole('feed');

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import type { AppNodeActions } from '@/components/AppNodes/AppNodes';
-import { ToneMark } from '@/components/ViewTone/ViewTone';
+import type { AppNodeActions } from '@/lib/ui/app-node-actions';
+import { ToneMark } from '@/components/ToneMark/ToneMark';
 import { Example, Row } from '@/design/Example';
 import { liveViewFromWire } from '@/lib/live-view';
 import type { ViewCanvasCard, ViewCanvasPattern, ViewThread, ViewTone } from '@/lib/wire.generated';

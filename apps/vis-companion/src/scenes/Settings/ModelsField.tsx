@@ -6,7 +6,7 @@ import { AgentIcon, ChevronIcon, SubagentsIcon } from '@/components/Icons/Icons'
 import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
 import { Item } from '@/components/Item/Item';
 import { Text } from '@/components/Text/Text';
-import { isProviderAuthed } from '@/components/ProviderAuth/provider-auth';
+import { isProviderAuthed } from '@/lib/provider-auth';
 import { useProviderFleet } from '@/hooks/useProviderAuth';
 import type { GatewayClient } from '@/lib/gateway';
 import {
@@ -22,7 +22,7 @@ import presetsJson from '../../../../../contract/engine/model-presets.json';
 import { ProviderRouterDialog } from '@/scenes/Router/RouterScreen';
 import { profiles } from '@/components/ModelPriorityEditor/priority-profiles';
 import { ModelPriorityEditor } from '@/components/ModelPriorityEditor/ModelPriorityEditor';
-import { SettingsDisclosure } from '@/components/SettingsSection/SettingsSection';
+import { SettingsDisclosure } from '@/components/SettingsDisclosure/SettingsDisclosure';
 import { SettingMachine } from './setting-context';
 import { SettingTag } from './SettingField';
 

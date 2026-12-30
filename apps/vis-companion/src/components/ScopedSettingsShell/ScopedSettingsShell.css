@@ -1,0 +1,140 @@
+@layer base {
+  :root {
+    --settings-gap: initial;
+    --settings-picker-width: initial;
+    /* Keep a component on its enclosing scale until it has an explicit size. */
+    --settings-close-icon: initial;
+    --settings-icon-action: initial;
+    --settings-icon-row: initial;
+    --settings-icon-mark: initial;
+    --settings-search-icon-row: initial;
+    --settings-search-icon-mark: initial;
+    --settings-search-icon-action: initial;
+    --settings-search-background: initial;
+    --settings-search-border: initial;
+    --layout-settings-picker-width: var(--settings-picker-width, --spacing(44));
+  }
+
+  @media (width < 40rem) {
+    :root {
+      --settings-picker-width: --spacing(44);
+      --settings-gap: --spacing(1.5);
+    }
+  }
+
+  @media (width < 22.5rem) {
+    :root {
+      --settings-picker-width: --spacing(40);
+      --settings-gap: --spacing(1);
+    }
+  }
+
+  .settings-view {
+    --icon-action: var(--settings-icon-action, inherit);
+    --icon-row: var(--settings-icon-row, inherit);
+    --icon-mark: var(--settings-icon-mark, inherit);
+  }
+
+  .settings-view .search-band:not([data-transcript-preview] *) {
+    --icon-row: var(--settings-search-icon-row, var(--search-icon-row, inherit));
+    --icon-mark: var(--settings-search-icon-mark, var(--search-icon-mark, inherit));
+    --icon-action: var(--settings-search-icon-action, var(--search-icon-action, inherit));
+  }
+}
+
+@utility settings-view {
+  --layout-application-row: var(--layout-control-height);
+
+  & [data-slot="select-trigger"] {
+    --layout-settings-picker-gap: var(--picker-gap, var(--layout-gap));
+  }
+
+  & nav {
+    --layout-gap: var(--layout-icon-gap);
+    --layout-field: var(--layout-project-row);
+  }
+}
+
+.settings-view [data-slot="item-choice-cell"][aria-pressed="false"] > [data-slot="text"]:is(.type-description, .type-description-compact), .settings-view :is([data-slot="select-trigger"], [data-slot="input"], [data-slot="commit-input"]):not([data-transcript-preview] *) {
+  @apply text-scale-body emphasis-regular text-setting-value;
+}
+
+.settings-view [data-slot="item-choice-cell"][aria-pressed="true"] > [data-slot="text"]:is(.type-description, .type-description-compact) {
+  @apply text-scale-body;
+}
+
+.settings-view [data-slot="select-trigger"] .type-appearance {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.settings-view > [data-slot="dialog-header"] [data-slot="text"].type-label { @apply text-scale-message; }
+:is(.settings-view, .project-list, [data-slot="sidebar-search"]) .type-navigation-section { @apply text-scale-message; }
+:is(.settings-view nav, .project-list, [data-slot="sidebar-search"]) .type-navigation-detail { @apply text-scale-body; }
+
+.settings-view [data-slot="text"]:not([data-transcript-preview] *):is(.type-label, .type-label-compact, .type-section, .type-head, .type-heading, .type-subhead) {
+  @apply text-scale-title;
+}
+
+@layer component-colors {
+  .settings-view .search-band:not([data-transcript-preview] *) {
+    background-color: var(--settings-search-background, var(--search-background, revert-layer));
+    border-color: var(--settings-search-border, var(--search-border, revert-layer));
+  }
+}
+
+/* Shared controls keep their normal style outside the settings dialogs. */
+.settings-view :is([data-slot="select-trigger"], [data-slot="alert"], [data-slot="item-choice"], button, textarea):not(.picker-height, [data-transcript-preview] *),
+.settings-view .divide-y > :not(.settings-expanded, [data-transcript-preview] *) {
+  border-width: 0;
+}
+
+.settings-view :is([data-slot="item"], [data-slot="item-choice"], [data-slot="item-choice-cell"]):not([data-transcript-preview] *) {
+  min-height: var(--layout-row);
+  padding-block: 0;
+}
+
+.settings-view [data-slot="select-trigger"]:not([data-transcript-preview] *) {
+  column-gap: var(--layout-settings-picker-gap);
+  background: transparent;
+}
+
+.settings-view [data-slot="select-trigger"]:not([data-transcript-preview] *):focus-visible {
+  text-decoration: underline;
+}
+
+.settings-view [role="tab"]:not([data-transcript-preview] *) {
+  padding-inline: var(--layout-gutter);
+}
+
+.settings-view .flex:has(> [data-setting-info]) {
+  column-gap: var(--layout-xs);
+}
+
+.settings-view nav .session-row-height {
+  min-height: var(--layout-project-row);
+}
+
+.settings-view nav .settings-expanded:not(:empty) {
+  margin-block: var(--layout-xs);
+}
+
+.settings-view > [data-slot="dialog-header"] {
+  border-bottom-color: color-mix(in srgb, var(--palette-fg) 22%, var(--palette-surface));
+}
+
+.settings-view > [data-slot="dialog-header"] [data-slot="close-button"] svg {
+  width: var(--settings-close-icon, var(--icon-action));
+  height: var(--settings-close-icon, var(--icon-action));
+}
+
+.settings-view .settings-expanded:not(:empty) {
+  padding-block: var(--layout-lg);
+  padding-inline-start: var(--layout-md);
+  background-color: color-mix(in srgb, var(--palette-fg) 3%, var(--palette-surface));
+  border-block: var(--layout-pixel) solid var(--color-edge-strong);
+}
+
+.settings-view .settings-expanded :where(section, div).bg-panel:not(.settings-expanded, .sticky, [data-transcript-preview] *) {
+  background-color: transparent;
+}

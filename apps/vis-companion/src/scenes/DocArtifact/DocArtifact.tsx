@@ -24,7 +24,7 @@ import { CodeArtifact } from '@/scenes/CodeArtifact/CodeArtifact';
 import { PdfReader } from '@/components/PdfReader/PdfReader';
 import { Visualization, VisualizationPreview } from '@/components/Visualization/Visualization';
 import { TableDocument } from '@/components/TableDocument/TableDocument';
-import { TextFrame } from '@/components/TextArtifact/TextArtifact';
+import { TextFrame } from '@/components/TextFrame/TextFrame';
 import { ZipArchive } from '@/components/ZipArchive/ZipArchive';
 import { ChevronIcon } from '@/components/Icons/Icons';
 import { useFileActions } from '@/lib/file-actions';

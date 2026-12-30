@@ -11,7 +11,7 @@ vi.mock('@capacitor/preferences');
 vi.mock('@capacitor/core');
 vi.mock('@capacitor/push-notifications', () => ({ PushNotifications: {} }));
 
-import { SettingsNested } from '@/components/SettingsLayout/settings-layout-context';
+import { SettingsNested } from '@/lib/ui/settings-layout-context';
 import { NotificationsPanel } from './NotificationSettings';
 import { getGatewayNotify } from '@/lib/storage';
 import type { GatewayClient } from '@/lib/gateway';

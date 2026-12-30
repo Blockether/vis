@@ -2,7 +2,7 @@ import { useChunkDisclosure } from '@/lib/chunk-hold';
 // @vitest-environment jsdom
 import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TurnAgents } from '@/components/AgentTeam/AgentTeam';
+import { AgentTeam } from '@/components/AgentTeam/AgentTeam';
 import { AssistantMessage, TranscriptChunk } from './ChatContent';
 import type { HeldTurn } from '@/lib/types';
 import { storyTrace } from '@/test-data/steps';
@@ -691,7 +691,7 @@ describe('the turn beside the one being read is never skipped', () => {
     };
     const { container, getByRole } = render(
       <TranscriptChunk live={false}>
-        <TurnAgents agents={[member, { ...member, session_id: 'b' }]} onOpen={vi.fn()} />
+        <AgentTeam agents={[member, { ...member, session_id: 'b' }]} onOpen={vi.fn()} />
       </TranscriptChunk>,
     );
     const chunk = container.firstElementChild as HTMLElement;

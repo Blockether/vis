@@ -1,5 +1,5 @@
 // Check the design system in the running dev server. Never start a second Vite.
-// `node scripts/check-design.mjs CodeBlock Media` checks only these sections.
+// `node scripts/check-design.mjs Button SessionRow` checks only these sections.
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -356,8 +356,8 @@ async function check(page) {
   assert.equal(await page.locator('header').first().evaluate(header => header.getBoundingClientRect().top), 0,
     'Section links must keep the navigation and theme picker in view');
   // A loading row that is taller than a session moves the list when the sessions arrive.
-  const rowHeight = selector => page.locator(`[data-component="SessionList"] ${selector}`).first().evaluate(row => row.offsetHeight);
-  assert.equal(await rowHeight('[data-skeleton-row]'), await rowHeight('[data-session-row]'), 'A loading row and a session row have one height');
+  const rowHeight = (component, selector) => page.locator(`[data-component="${component}"] ${selector}`).first().evaluate(row => row.offsetHeight);
+  assert.equal(await rowHeight('NavigatorSkeleton', '[data-skeleton-row]'), await rowHeight('SessionRow', '[data-session-row]'), 'A loading row and a session row have one height');
   const button = page.locator('#button');
   const save = button.getByRole('button', { name: 'Save', exact: true });
   await save.focus();

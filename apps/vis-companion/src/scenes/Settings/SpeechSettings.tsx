@@ -26,7 +26,10 @@ import {
   type DeviceVoice,
 } from '@/lib/speech-voices';
 import { onWake } from '@/lib/wake';
-import { SettingsChoiceDisclosure, SettingsChoiceGroup, SettingsDisclosure, SettingsItemList } from '@/components/SettingsSection/SettingsSection';
+import { SettingsChoiceDisclosure } from '@/components/SettingsChoiceDisclosure/SettingsChoiceDisclosure';
+import { SettingsChoiceGroup } from '@/components/SettingsChoiceGroup/SettingsChoiceGroup';
+import { SettingsDisclosure } from '@/components/SettingsDisclosure/SettingsDisclosure';
+import { SettingsItemList } from '@/components/SettingsItemList/SettingsItemList';
 import { Alert } from '@/components/Alert/Alert';
 import { Button } from '@/components/Button/Button';
 import { CollapsibleContent } from '@/components/Collapsible/Collapsible';

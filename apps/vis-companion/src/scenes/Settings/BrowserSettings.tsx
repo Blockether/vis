@@ -4,7 +4,7 @@ import { Switch } from '@/components/Switch/Switch';
 import { Text } from '@/components/Text/Text';
 import { useBrowserPreferences } from '@/lib/browser-preferences';
 import { GeneralRow } from './AppearanceRows';
-import { SettingsPanel } from '@/components/SettingsLayout/SettingsLayout';
+import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
 import { engines, rows, matches } from './browser-rows';
 
 const zoomLevels = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];

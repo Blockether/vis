@@ -12,7 +12,7 @@ import type { EventOf, SseEvent, HeldTurn, HeldBlock } from '@/lib/types';
 import { AgentDock } from '@/components/AgentDock/AgentDock';
 import { stageGraph, stageLayout } from './team-stages';
 import { TeamArrows, TeamView as TeamViewContext } from './team-view';
-import { TurnAgents } from './AgentTeam';
+import { AgentTeam } from './AgentTeam';
 import {
   agentStatus,
   agentTime,
@@ -63,7 +63,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstub
 it('folds a running agent note like a finished reply', () => {
   const agent = { ...child, id: 'a1', title: 'Review', note: 'Checking routes' };
   renderOpen(<TeamViewContext.Provider value="mix">
-    <TurnAgents {...props} agents={[agent]} />
+    <AgentTeam {...props} agents={[agent]} />
   </TeamViewContext.Provider>);
   expect(screen.queryByText('Checking routes')).toBeNull();
   const toggle = screen.getByRole('button', { name: /Review/, expanded: false });
@@ -92,7 +92,7 @@ it('previews a finished reply without opening its session and skips empty result
   const onOpen = vi.fn();
   const agent = { ...child, id: 'a1', title: 'Review', role: 'research' as const, status: 'completed' as const, result: 'Checks **passed**.' };
   renderOpen(<TeamViewContext.Provider value="mix">
-    <TurnAgents agents={[agent, { ...child, id: 'a2', session_id: 'second' }]} onOpen={onOpen} />
+    <AgentTeam agents={[agent, { ...child, id: 'a2', session_id: 'second' }]} onOpen={onOpen} />
   </TeamViewContext.Provider>);
   const toggle = screen.getByRole('button', { name: /A1\s*research\s*Review/ });
   const icon = within(toggle).getByRole('img', { name: 'research' });
@@ -127,7 +127,7 @@ it('links a stage to its row and all prerequisites on hover, click and focus', (
     ...child, session_id: String(i), id: 'a' + (i + 3), after, created_at: T0 + i,
   }));
   const { container } = renderOpen(<TeamViewContext.Provider value="mix">
-    <TurnAgents {...props} agents={agents} />
+    <AgentTeam {...props} agents={agents} />
   </TeamViewContext.Provider>);
   fireEvent.click(screen.getByRole('button', { name: 'Graph', expanded: false }));
   const map = screen.getByRole('group', { name: 'Team stages' });
@@ -201,7 +201,7 @@ it('draws shared inputs once across five stages', () => {
     ...child, session_id: String(i), id: 'a' + (i + 1), after: after.map(k => 'a' + k), created_at: T0 + i,
   }));
   renderOpen(<TeamViewContext.Provider value="mix">
-    <TurnAgents {...props} agents={agents} />
+    <AgentTeam {...props} agents={agents} />
   </TeamViewContext.Provider>);
   fireEvent.click(screen.getByRole('button', { name: 'Graph', expanded: false }));
   const map = screen.getByRole('group', { name: 'Team stages' });
@@ -228,7 +228,7 @@ it('points from each dependent agent to its prerequisites', () => {
   }));
   const { container } = renderOpen(
     <TeamViewContext.Provider value="mix">
-      <TeamArrows.Provider value="horizontal"><TurnAgents {...props} agents={agents} /></TeamArrows.Provider>
+      <TeamArrows.Provider value="horizontal"><AgentTeam {...props} agents={agents} /></TeamArrows.Provider>
     </TeamViewContext.Provider>
   );
   expect(container.querySelector('[data-edge]')).toBeNull();
@@ -248,7 +248,7 @@ it('holds the team header at the end of the transcript and separates counts from
   const { container } = render(
     <div data-keeps-reading-position><div role="feed">
       <TeamViewContext.Provider value="mix">
-        <TurnAgents {...props} agents={[child]} clock={{ turn_id: 'turn-1', worked_ms: 5000 }} />
+        <AgentTeam {...props} agents={[child]} clock={{ turn_id: 'turn-1', worked_ms: 5000 }} />
       </TeamViewContext.Provider>
     </div></div>
   );
@@ -277,7 +277,7 @@ it('holds the team header at the end of the transcript and separates counts from
 it('shows the live leader note and leaves the final answer to the transcript', () => {
   const team = (end?: number) => (
     <TeamViewContext.Provider value="mix">
-      <TurnAgents {...props} clock={{ turn_id: 'turn-1', worked_ms: 75000 }} agents={[{ ...child, status: 'completed', finished_at: T0 + 500 }]}
+      <AgentTeam {...props} clock={{ turn_id: 'turn-1', worked_ms: 75000 }} agents={[{ ...child, status: 'completed', finished_at: T0 + 500 }]}
         leader={{ start: T0, waits: [], end, note: 'Review complete.' }} />
     </TeamViewContext.Provider>
   );
@@ -450,7 +450,7 @@ describe('agent rows', () => {
       matches: query.includes('min-width: 640px'), media: query, addEventListener: () => {}, removeEventListener: () => {},
     }));
     const onOpen = vi.fn();
-    renderOpen(<TurnAgents {...props} onOpen={onOpen} agents={[
+    renderOpen(<AgentTeam {...props} onOpen={onOpen} agents={[
       { ...child, note: 'Reading the routes' },
       { ...child, session_id: 'done', status: 'completed', finished_at: T0 + 9_000 },
     ]} />);
@@ -471,8 +471,8 @@ describe('agent rows', () => {
       matches: query.includes('min-width: 640px'), media: query, addEventListener: () => {}, removeEventListener: () => {},
     }));
     render(<>
-      <TurnAgents {...props} placement="dock" agents={[{ ...child, session_id: 'a', role: 'verify' }]} />
-      <TurnAgents {...props} placement="dock" agents={[{ ...child, session_id: 'i', team_id: 'turn-2', role: 'implement' }]} />
+      <AgentTeam {...props} placement="dock" agents={[{ ...child, session_id: 'a', role: 'verify' }]} />
+      <AgentTeam {...props} placement="dock" agents={[{ ...child, session_id: 'i', team_id: 'turn-2', role: 'implement' }]} />
     </>);
     const widths = ['a', 'i'].map((sid) =>
       document.querySelector(`[data-agent-row="${sid}"]`)!.closest<HTMLElement>('[style]')!.style.getPropertyValue('--role'));
@@ -485,7 +485,7 @@ describe('agent rows', () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query.includes('min-width: 640px'), media: query, addEventListener: () => {}, removeEventListener: () => {},
     }));
-    render(<TurnAgents {...props} placement="dock" agents={[child]} />);
+    render(<AgentTeam {...props} placement="dock" agents={[child]} />);
     const row = document.querySelector('[data-agent-row="child"]') as HTMLElement;
     expect(row.firstElementChild?.textContent).toBe('—');
   });
@@ -497,7 +497,7 @@ describe('agent rows', () => {
       matches: query.includes('min-width: 640px'), media: query, addEventListener: () => {}, removeEventListener: () => {},
     }));
     const leader = { start: T0 - 10_000, end: T0 + 20_000, waits: [{ start: T0, end: T0 + 12_000 }], note: 'Both reviews pass.' };
-    renderOpen(<TurnAgents {...props} leader={leader} agents={[
+    renderOpen(<AgentTeam {...props} leader={leader} agents={[
       { ...child, title: 'Companion review', role: 'verify' as const, status: 'completed', finished_at: T0 + 9_000, result: 'All **12** keys pass' },
       { ...child, session_id: 'tui', title: 'TUI review', role: 'verify' as const, status: 'completed', finished_at: T0 + 15_000 },
     ]} />);
@@ -515,7 +515,7 @@ describe('agent rows', () => {
       { ...child, title: 'Companion review', status: 'completed' as const, finished_at: T0 + 9_000 },
       { ...child, session_id: 'tui', title: 'TUI review', status: 'running' as const },
     ];
-    const { unmount } = renderOpen(<TurnAgents {...props} agents={agents.map((agent) => ({ ...agent, status: 'completed' as const, finished_at: T0 + 9_000 }))} />);
+    const { unmount } = renderOpen(<AgentTeam {...props} agents={agents.map((agent) => ({ ...agent, status: 'completed' as const, finished_at: T0 + 9_000 }))} />);
     fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
     expect(within(screen.getByRole('list', { name: 'Timeline' })).getAllByRole('listitem')).toHaveLength(2);
     unmount();
@@ -536,7 +536,7 @@ describe('agent rows', () => {
     expect(agentUpdate({ ...child, status: 'cancelled', note: 'Old note' })).toBeUndefined();
     expect(agentUpdate({ ...child, status: 'failed', result: 'Read 41 of 60 files' })).toBe('Read 41 of 60 files');
     expect(agentUpdate({ ...child, status: 'failed' })).toBeUndefined();
-    renderOpen(<TurnAgents {...props} agents={[{ ...child, ...asks, note: 'The bug is in tokenize' }]} />);
+    renderOpen(<AgentTeam {...props} agents={[{ ...child, ...asks, note: 'The bug is in tokenize' }]} />);
     expect(rowTexts()[0]).toMatch(/^—ContractThe bug is in tokenize/);
     expect(screen.queryByText(/old API/)).not.toBeInTheDocument();
   });
@@ -544,7 +544,7 @@ describe('agent rows', () => {
   it('shows no command under an agent that has no note yet', () => {
     const agent = { ...child, status: 'running' as const, activity: 'head -60 a.rs' };
     const tree = (row: AgentsAgent) => <TeamViewContext.Provider value="mix">
-      <TurnAgents {...props} agents={[row]} />
+      <AgentTeam {...props} agents={[row]} />
     </TeamViewContext.Provider>;
     const view = renderOpen(tree(agent));
     expect(view.container).not.toHaveTextContent('head -60');
@@ -554,7 +554,7 @@ describe('agent rows', () => {
   });
 
   it('keeps the spawn order whatever the status', () => {
-    renderOpen(<TurnAgents {...props} agents={[
+    renderOpen(<AgentTeam {...props} agents={[
       { ...child, session_id: 'late', created_at: T0 + 5, pending_input: true },
       { ...child, session_id: 'early', created_at: T0 + 1, status: 'completed' },
     ]} />);
@@ -565,7 +565,7 @@ describe('agent rows', () => {
   // other form. Its row has no control for it.
   it('shows an agent with an open form as running, with no control for its question', () => {
     const onOpen = vi.fn();
-    renderOpen(<TurnAgents {...props} onOpen={onOpen} agents={[
+    renderOpen(<AgentTeam {...props} onOpen={onOpen} agents={[
       { ...child, pending_input: true },
       { ...child, session_id: 'asks', question: 'Keep the old API?' },
     ]} />);
@@ -581,7 +581,7 @@ describe('agent rows', () => {
     const first = { ...child, session_id: 'first', id: 'a1', status: 'completed' as const };
     const second = { ...child, session_id: 'second', id: 'a2', title: 'Implement' };
     const third = { ...child, session_id: 'third', id: 'a3', title: 'Verify', status: 'waiting' as const, after: ['a1', 'a2'] };
-    renderOpen(<TurnAgents {...props} onOpen={onOpen} agents={[first, second, third]} />);
+    renderOpen(<AgentTeam {...props} onOpen={onOpen} agents={[first, second, third]} />);
     const row = screen.getByRole('button', { name: /^—Verify/ });
     expect(row).toBeDisabled();
     fireEvent.click(row);
@@ -593,7 +593,7 @@ describe('agent rows', () => {
   // User report 2026-11-03: a row opened a sheet with an Open button before the agent session.
   it('opens the session of an agent from its row, with no sheet between', () => {
     const onOpen = vi.fn();
-    renderOpen(<TurnAgents {...props} onOpen={onOpen} agents={[child, { ...child, session_id: 'second', title: 'Second' }]} />);
+    renderOpen(<AgentTeam {...props} onOpen={onOpen} agents={[child, { ...child, session_id: 'second', title: 'Second' }]} />);
     fireEvent.click(screen.getByRole('button', { name: /^—Second/ }));
     expect(onOpen).toHaveBeenCalledExactlyOnceWith('second');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -609,7 +609,7 @@ describe('agent row notes', () => {
 
   // User report: TEAM notes showed raw text, not rendered Markdown.
   it('renders the inline Markdown of a note in its row', () => {
-    renderOpen(<TurnAgents {...props} agents={[{ ...child, note: '**Fixing** the `parser`' }]} />);
+    renderOpen(<AgentTeam {...props} agents={[{ ...child, note: '**Fixing** the `parser`' }]} />);
     expect(screen.getByText('Fixing').tagName).toBe('STRONG');
     expect(screen.getByText('parser').tagName).toBe('CODE');
     expect(rowTexts()[0]).not.toContain('**');
@@ -634,7 +634,7 @@ describe('team line', () => {
   // User request 2026-11-19: a team in the transcript starts folded to its team line.
   it('folds a team of the transcript to its line, and opens it from the line or from Timeline', () => {
     const agents = [child, { ...child, session_id: 'b' }].map((agent) => ({ ...agent, status: 'completed' as const, finished_at: T0 + 9_000 }));
-    render(<TurnAgents {...props} agents={agents} />);
+    render(<AgentTeam {...props} agents={agents} />);
     const fold = screen.getByRole('button', { name: /^team/, expanded: false });
     expect(rowTexts()).toEqual([]);
     fireEvent.click(fold);
@@ -652,18 +652,18 @@ describe('team line', () => {
   // User request: an ended team has no status dots; each row shows its status. A failure stays as words.
   it('drops the dots once the team ended and names its failures', () => {
     const ended = (status: AgentsAgent['status'], n: number) => ({ ...child, session_id: `e${n}`, status, finished_at: T0 + 9_000 });
-    const { unmount } = render(<TurnAgents {...props} agents={[ended('completed', 1), ended('completed', 2)]} />);
+    const { unmount } = render(<AgentTeam {...props} agents={[ended('completed', 1), ended('completed', 2)]} />);
     const line = () => screen.getByRole('region', { name: 'Subagents' }).querySelector('[data-team-line]')!;
     expect(line().querySelector('[data-team-dots]')).toBeNull();
     expect(line()).toHaveTextContent(/^team$/);
     unmount();
-    render(<TurnAgents {...props} agents={[ended('completed', 1), ended('failed', 2)]} />);
+    render(<AgentTeam {...props} agents={[ended('completed', 1), ended('failed', 2)]} />);
     expect(line()).toHaveTextContent(/^team1 failed$/);
   });
 
   it('ticks the team time on the team line while an agent runs', () => {
     vi.useFakeTimers({ now: T0 + 200_000 });
-    renderOpen(<TurnAgents {...props} agents={[{ ...child, role: 'research' }]} clock={{ turn_id: 'turn-1', worked_ms: 0, busy_started_at: T0 }} />);
+    renderOpen(<AgentTeam {...props} agents={[{ ...child, role: 'research' }]} clock={{ turn_id: 'turn-1', worked_ms: 0, busy_started_at: T0 }} />);
     const line = () => screen.getByRole('region', { name: 'Subagents' }).querySelector('[data-team-line]');
     expect(line()).toHaveTextContent(/^team3m 20s$/);
     act(() => { vi.advanceTimersByTime(2000); });
@@ -674,7 +674,7 @@ describe('team line', () => {
   // User request 2026-11-21: the team line shows a status dot for each agent, three at most, then `+N more`.
   it('shows three status dots on the team line and counts the other agents', () => {
     const statuses = ['completed', 'running', 'failed', 'running', 'waiting'] as const;
-    render(<TurnAgents {...props} agents={statuses.map((status, n) => ({ ...child, session_id: `s${n}`, title: `Task ${n + 1}`, status, created_at: T0 + n }))} />);
+    render(<AgentTeam {...props} agents={statuses.map((status, n) => ({ ...child, session_id: `s${n}`, title: `Task ${n + 1}`, status, created_at: T0 + n }))} />);
     const line = screen.getByRole('region', { name: 'Subagents' }).querySelector('[data-team-line]')!;
     expect(within(line as HTMLElement).getByRole('img')).toHaveAccessibleName('Task 1 done, Task 2 running, Task 3 failed, Task 4 running, Task 5 waiting');
     expect(line.querySelectorAll('[role="img"] > span')).toHaveLength(3);
@@ -724,7 +724,7 @@ describe('teams', () => {
 // ROLE, STATUS and then TIME stand on the right.
 it('lays out a phone row as title left, then role, status and time on the right', () => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
-  renderOpen(<TurnAgents {...props} agents={[{ ...child, title: 'Isolate votes', role: 'implement', status: 'completed', finished_at: T0 + 9_000 }]} />);
+  renderOpen(<AgentTeam {...props} agents={[{ ...child, title: 'Isolate votes', role: 'implement', status: 'completed', finished_at: T0 + 9_000 }]} />);
   const row = document.querySelector('[data-agent-row="child"]') as HTMLElement;
   expect(row).toHaveClass('grid-cols-[minmax(0,1fr)_auto_auto]');
   const title = screen.getByText('Isolate votes').closest('[class*="order-"]') as HTMLElement;
@@ -755,7 +755,7 @@ describe('leader row', () => {
 
   it.each([true, false])('puts the leader of a stored turn first, with its wait, answer, time and status (wide: %s)', (isWide) => {
     wide(isWide);
-    renderOpen(<TurnAgents {...props} agents={team} leader={storedLeaderLane(turn('done'))} />);
+    renderOpen(<AgentTeam {...props} agents={team} leader={storedLeaderLane(turn('done'))} />);
     const rows = tableRows();
     expect(rows).toHaveLength(3);
     expect(rows[0]).toMatch(/^leaderBoth reviews pass\.30s \(waited 12s\)done$/);
@@ -785,14 +785,14 @@ describe('leader row', () => {
     expect(leader?.waits).toEqual([
       { start: 1794213410289 - 36, end: 1794213410289 },
     ]);
-    renderOpen(<TurnAgents {...props} agents={team} leader={leader} />);
+    renderOpen(<AgentTeam {...props} agents={team} leader={leader} />);
     expect(tableRows()[0]).toBe('leaderBoth subagents finished, and each replied with the text it was given:12s (waited 0s)done');
   });
 
   // User request 2026-12-02: a leader row with only its time and status repeats the session.
   it.each([true, false])('shows a leader without a note only in the timeline (wide: %s)', (isWide) => {
     wide(isWide);
-    renderOpen(<TurnAgents {...props} agents={team} leader={leaderLane(T0 - 10_000, T0 + 20_000)} />);
+    renderOpen(<AgentTeam {...props} agents={team} leader={leaderLane(T0 - 10_000, T0 + 20_000)} />);
     expect(document.querySelector('[data-leader-row]')).toBeNull();
     expect(tableRows()).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
@@ -812,7 +812,7 @@ describe('leader row', () => {
   ])('marks the leader of a stored %s turn (prior outcome %s) as %s', (status, prior, word) => {
     wide(true);
     const stored = { ...turn(status), prior_outcome: prior } as unknown as HeldTurn;
-    renderOpen(<TurnAgents {...props} agents={team} leader={storedLeaderLane(stored)} />);
+    renderOpen(<AgentTeam {...props} agents={team} leader={storedLeaderLane(stored)} />);
     expect(document.querySelector('[data-leader-row]')).toHaveTextContent(new RegExp(`30s \\(waited 12s\\)${word}$`));
   });
 
@@ -835,7 +835,7 @@ describe('leader row', () => {
   // Issue #460: a team of a later turn keeps the task ids of its children, so the keys match a5 and a6.
   it('keys the lanes of a later team by the task ids of its children', () => {
     wide(true);
-    renderOpen(<TurnAgents {...props} isTimeline agents={[5, 6].map((n) => ({ ...child, session_id: `i${n}`, id: `a${n}`, status: 'completed' as const, finished_at: T0 + n * 1_000 }))} />);
+    renderOpen(<AgentTeam {...props} isTimeline agents={[5, 6].map((n) => ({ ...child, session_id: `i${n}`, id: `a${n}`, status: 'completed' as const, finished_at: T0 + n * 1_000 }))} />);
     const lanes = within(screen.getByRole('list', { name: 'Timeline' })).getAllByRole('listitem').map((lane) => lane.textContent?.split(' ')[0]);
     expect(lanes).toEqual(['A5', 'A6']);
   });
@@ -875,12 +875,12 @@ function streamHub(rememberAgents = vi.fn()) {
 
 function TeamView({ client, sid, stored }: { client: GatewayClient; sid: string; stored?: AgentsAgent[] }) {
   const team = useAgentTeam(client, sid, stored);
-  return <TurnAgents agents={team.agents} onOpen={vi.fn()} placement="dock" />;
+  return <AgentTeam agents={team.agents} onOpen={vi.fn()} placement="dock" />;
 }
 
 function ClockView({ client, sid }: { client: GatewayClient; sid: string }) {
   const team = useAgentTeam(client, sid);
-  return <TurnAgents agents={team.agents} clock={team.clocks.get('turn-1')} onOpen={vi.fn()} />;
+  return <AgentTeam agents={team.agents} clock={team.clocks.get('turn-1')} onOpen={vi.fn()} />;
 }
 
 function Team({ hub = null, ...props }: { client: GatewayClient; sid: string; stored?: AgentsAgent[]; hub?: SessionSubscriptionHub | null }) {

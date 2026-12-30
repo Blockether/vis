@@ -1,5 +1,5 @@
 import { useState, type ComponentProps } from 'react';
-import type { AppNodeActions } from '@/components/AppNodes/AppNodes';
+import type { AppNodeActions } from '@/lib/ui/app-node-actions';
 import { Button } from '@/components/Button/Button';
 import { Example } from '@/design/Example';
 import { liveViewFromWire } from '@/lib/live-view';

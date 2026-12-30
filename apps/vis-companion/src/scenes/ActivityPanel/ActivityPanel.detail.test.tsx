@@ -1,0 +1,124 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, expect, it } from 'vitest';
+import { SHARED_CODE_PROJECTION, SHARED_DETAIL_PROJECTION, SHARED_DETAIL_VIEW } from '@/test-data/rich-activity';
+import { activityFrom } from '@/test-wire';
+import { applyLivePatch, liveViewFromWire } from '@/lib/live-view';
+import { ActivityPanel } from '@/scenes/ActivityPanel/ActivityPanel';
+import { LiveViewPanel } from '@/scenes/LiveView/LiveView';
+import { validCodeLines } from '@/lib/view-detail';
+
+afterEach(cleanup);
+
+it('puts a quiet trail before a regular-weight headline on a section and a presentation', () => {
+  const activity = activityFrom(SHARED_DETAIL_PROJECTION);
+  activity.rows[0].presentation!.trail = ['runtime'];
+  const { container } = render(<ActivityPanel activity={activity} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+  fireEvent.click(screen.getByRole('button', { name: /runtime ›\s*Run Rust tests/ }));
+  const trails = [...container.querySelectorAll('[data-activity-trail]')];
+  expect(trails.map((node) => node.textContent?.trim())).toEqual(['runtime ›', 'runtime › run_turn ›']);
+  for (const node of trails) {
+    expect(node).toHaveClass('text-dialog-hint', 'truncate');
+    expect(node.parentElement).toHaveClass('emphasis-regular');
+    expect(node.nextElementSibling).toHaveClass('shrink-0');
+  }
+  expect(trails[1].nextElementSibling).toHaveTextContent('restores its committed files');
+});
+
+it('uses identical component DOM in Activity and Live View for the same wire blocks', () => {
+  const activity = activityFrom(SHARED_DETAIL_PROJECTION);
+  const lint = activityFrom(SHARED_CODE_PROJECTION);
+  activity.rows.push({ ...lint.rows[0], sequence: 2 });
+  const { container } = render(<>
+    <ActivityPanel activity={activity} />
+    <LiveViewPanel view={SHARED_DETAIL_VIEW} isSettled />
+  </>);
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+  fireEvent.click(screen.getByRole('button', { name: /Run Rust tests/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Lint Rust/ }));
+  const axis = container.querySelector<HTMLElement>('[data-activity-axis]')!;
+  fireEvent.click(within(axis).getByRole('button', { name: /restores its committed files/ }));
+  fireEvent.click(within(axis).getByRole('button', { name: /unused variable sid/ }));
+  for (const detail of ['tally', 'compare', 'steps', 'badges', 'code']) {
+    const nodes = [...container.querySelectorAll(`[data-view-${detail}]`)];
+    expect(nodes).toHaveLength(2);
+    expect(nodes[0].outerHTML).toBe(nodes[1].outerHTML);
+  }
+});
+
+it('keeps bounded tally, compare and code details through live updates', () => {
+  const view = liveViewFromWire({ id: 'updates', title: 'Updates', nodes: [
+    { id: 'tally', type: 'tally', total: 3, segments: [{ label: 'passed', count: 1, tone: 'ok' }] },
+    { id: 'compare', type: 'compare', rows: [{ label: 'actual', text: '1' }] },
+    { id: 'code', type: 'code', text: 'a\nb' },
+  ] })!;
+  const received = applyLivePatch(view, { patch: { seq: 1, ops: [
+    { op: 'set', node_id: 'tally', segments: [{ label: 'passed', count: 2, tone: 'ok' }] },
+    { op: 'set', node_id: 'compare', rows: [{ label: 'actual', text: '2', tone: 'error' }] },
+    { op: 'set', node_id: 'code', start_line: 8, marks: [9] },
+  ] } });
+  expect(received.nodes).toMatchObject([
+    { type: 'tally', total: 3, segments: [{ count: 2 }] },
+    { type: 'compare', rows: [{ text: '2', tone: 'error' }] },
+    { type: 'code', start_line: 8, marks: [9] },
+  ]);
+  expect(applyLivePatch(received, { patch: { seq: 2, ops: [
+    { op: 'set', node_id: 'tally', total: 1 },
+    { op: 'set', node_id: 'compare', rows: [] },
+    { op: 'set', node_id: 'code', marks: [9, 9] },
+  ] } }).nodes).toEqual(received.nodes);
+});
+
+it.each([
+  [{ text: 'a\nb', start_line: 10, marks: [10, 11] }, true],
+  [{ text: 'a\nb', start_line: 10, marks: [12] }, false],
+  [{ text: 'a\nb', start_line: 10, marks: [9] }, false],
+])('validates code marks in %j', (code, expected) => {
+  expect(validCodeLines(code)).toBe(expected);
+});
+
+it('shows the first tally before disclosure and retains only later tallies inside it', () => {
+  const activity = activityFrom(SHARED_DETAIL_PROJECTION);
+  activity.rows[0].presentation!.content.push({
+    type: 'tally', segments: [{ label: 'retried', count: 1, tone: 'warn' }],
+  });
+  const { container } = render(<ActivityPanel activity={activity} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+  const toggle = screen.getByRole('button', { name: /Run Rust tests/, expanded: false });
+  expect(screen.getByText('42 / 44')).toBeVisible();
+  expect(screen.queryByText(/retried/)).not.toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(screen.getAllByText('42 / 44')).toHaveLength(1);
+  expect(screen.getByText(/retried/)).toBeVisible();
+  expect(container.querySelectorAll('[data-view-tally]')).toHaveLength(2);
+});
+
+it('lets long rich titles wrap and says the counts once, in the tally', () => {
+  const activity = activityFrom(SHARED_DETAIL_PROJECTION);
+  const row = activity.rows[0];
+  row.duration_ms = 14825;
+  row.presentation!.aside = 'cargo test';
+  render(<ActivityPanel activity={activity} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+  const headline = screen.getByText('Run Rust tests');
+  const heading = screen.getByRole('heading', { name: /Run Rust tests/ });
+  expect(headline).not.toHaveClass('truncate');
+  expect(headline).toHaveClass('[overflow-wrap:anywhere]');
+  // Regression, user report: the summary repeated the counts of the tally under it.
+  expect(heading).not.toHaveTextContent('1 failed');
+  expect(screen.queryByText('1 failed, 41 passed')).not.toBeInTheDocument();
+  expect(screen.getByText('42 / 44')).toBeVisible();
+});
+
+it('does not add a disclosure when the tally is the only content', () => {
+  const activity = activityFrom(SHARED_DETAIL_PROJECTION);
+  const presentation = activity.rows[0].presentation!;
+  presentation.content = presentation.content.filter((block) => block.type === 'tally');
+  presentation.sections = [];
+  render(<ActivityPanel activity={activity} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+  expect(screen.getByRole('heading', { name: /Run Rust tests/ })).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Run Rust tests/ })).not.toBeInTheDocument();
+  expect(screen.getByText('42 / 44')).toBeVisible();
+});

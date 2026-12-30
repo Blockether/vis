@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react';
-import { SyntaxCodeBlock } from '@/components/CodeBlock/CodeBlock';
+import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock/SyntaxCodeBlock';
 import { CodeIcon, ViewOptionsIcon } from '@/components/Icons/Icons';
 import { iconSize } from '@/lib/ui/classes';
 import { ButtonBase } from '@/components/Button/Button';

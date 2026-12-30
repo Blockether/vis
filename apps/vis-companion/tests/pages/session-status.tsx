@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { SessionRow } from '@/components/SessionList/SessionList';
+import { SessionRow } from '@/components/SessionRow/SessionRow';
 import { STORY_GATEWAYS, STORY_SESSION_ROW } from '@/test-data/gateway-data';
 import { EMPTY_DRAFT_MESSAGE } from '@/lib/draft-messages';
 import type { Session } from '@/lib/wire.generated';

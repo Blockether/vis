@@ -41,7 +41,7 @@ import { LiveRunDialog, LiveRunRow } from '@/scenes/LiveArtifact/LiveArtifact';
 import { liveRunName } from '@/scenes/LiveArtifact/live-record';
 import { AppAttachmentRow, type AppFile } from '@/scenes/AppAttachment/AppAttachment';
 import { LiveView } from '@/scenes/LiveView/LiveView';
-import { SyntaxCodeBlock } from '@/components/CodeBlock/CodeBlock';
+import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock/SyntaxCodeBlock';
 import { languageOfPath } from '@/lib/syntax';
 import { JustifiedProse } from '@/components/JustifiedProse/JustifiedProse';
 import { InlineMarkdown, LocalAttachmentPreview, Markdown, type OpenAttachment } from '@/components/Markdown/Markdown';
@@ -165,16 +165,13 @@ import {
 } from '@/lib/media-frame';
 import { mediaStreamSrc } from '@/lib/media-stream';
 import type { ViewLiveOwner } from '@/lib/wire.generated';
-import {
-  AudioWaveform,
-  ClipVideo,
-  MediaCarousel,
-  MediaPlate,
-  MediaRecording,
-  MediaShareButton,
-  MediaTile,
-  RecordingPlayer,
-} from '@/components/Media/Media';
+import { AudioWaveform } from '@/components/AudioWaveform/AudioWaveform';
+import { ClipVideo } from '@/components/ClipVideo/ClipVideo';
+import { MediaCarousel, MediaTile } from '@/components/MediaCarousel/MediaCarousel';
+import { MediaPlate } from '@/components/MediaPlate/MediaPlate';
+import { MediaRecording } from '@/components/MediaRecording/MediaRecording';
+import { MediaShareButton } from '@/components/MediaShareButton/MediaShareButton';
+import { RecordingPlayer } from '@/components/RecordingPlayer/RecordingPlayer';
 import { mediaMeta, mediaSummary } from '@/lib/media-info';
 import { cn } from '@/lib/utils';
 import {

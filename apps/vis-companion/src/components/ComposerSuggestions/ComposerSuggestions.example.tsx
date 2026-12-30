@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ConversationComposerFrame } from '@/components/ConversationComposer/ConversationComposer';
+import { ConversationComposer } from '@/components/ConversationComposer/ConversationComposer';
 import { Example } from '@/design/Example';
 import type { SlashCommand } from '@/lib/types';
 import type { FileSuggestion } from '@/lib/wire.generated';
@@ -22,10 +22,10 @@ const choices = [{ id: 'files', label: 'Files' }, { id: 'commands', label: 'Comm
 function Card({ text, children }: { text: string; children: ReactNode }) {
   return (
     <div className="flex h-48 w-full flex-col justify-end">
-      <ConversationComposerFrame>
+      <ConversationComposer>
         {children}
         <p className="px-(--layout-md) py-(--layout-sm) type-composer text-dialog-foreground">{text}</p>
-      </ConversationComposerFrame>
+      </ConversationComposer>
     </div>
   );
 }

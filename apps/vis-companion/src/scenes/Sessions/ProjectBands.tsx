@@ -9,16 +9,10 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-import {
-  EditableNameField,
-  HeaderActions,
-  HEADER_COUNTS,
-  HOVER_MARK,
-  CONTEXT_TRIGGER,
-  LIST_MARK,
-  ProjectCrumb,
-  SectionHeader,
-} from '@/components/SessionNavigator/SessionNavigator';
+import { EditableNameField } from '@/components/EditableName/EditableName';
+import { HeaderActions, SectionHeader } from '@/components/SectionHeader/SectionHeader';
+import { HEADER_COUNTS, HOVER_MARK, CONTEXT_TRIGGER, LIST_MARK } from '@/lib/ui/navigator-style';
+import { ProjectCrumb } from '@/components/ProjectCrumb/ProjectCrumb';
 import { LIST_EDGE_END, sessionStatusTone } from '@/lib/ui/navigator-style';
 import { Checkbox } from '@/components/Checkbox/Checkbox';
 import { ChevronIcon, DotsIcon, LoadingIcon, FolderIcon, NewSessionIcon } from '@/components/Icons/Icons';

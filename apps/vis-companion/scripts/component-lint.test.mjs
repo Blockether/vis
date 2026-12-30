@@ -48,6 +48,19 @@ it.each([
   expect(componentFaults(root)).toEqual([`src/components/Chip/Chip.example.tsx: ${fault}`]);
 });
 
+it('keeps another component out of a folder and allows the parts of its own', () => {
+  const badge = text => {
+    write('src/components/Badge/Badge.tsx', text);
+    write('src/components/Badge/Badge.example.tsx', EXAMPLE.replaceAll('Chip', 'Badge'));
+    return componentFaults(root);
+  };
+  const fault = ['src/components/Badge/Badge.tsx: Export Badge. A file of other components needs a folder for each of them.'];
+  expect(badge('export type Badge = string;\nexport function Pager() { return <b />; }')).toEqual(fault);
+  expect(badge('export function BadgeRow() { return <b />; }\nexport const Pager = () => <b />;')).toEqual(fault);
+  expect(badge('export function BadgeRow() { return <b />; }\nexport const BadgeMark = () => <b />;')).toEqual([]);
+  expect(badge('function Badge() { return <b />; }\nfunction Mark() { return <i />; }\nexport { Badge, Mark };')).toEqual([]);
+});
+
 it('keeps each folder to one component and React code in the folders', () => {
   write('src/components/Loose.tsx', 'export function Loose() { return <i />; }');
   write('src/components/Empty/other.ts', 'export {};');

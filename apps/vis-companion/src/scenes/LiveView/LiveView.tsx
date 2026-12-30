@@ -20,14 +20,12 @@ import { createPortal } from 'react-dom';
 import { useSessionActive } from '@/lib/session-active';
 import { useClock } from '@/lib/clock';
 import { viewFlexChildClass } from '@/lib/view-layout';
-import {
-  ViewCollapsible,
-  ViewFlex,
-  ViewGrid,
-  ViewHeading,
-  ViewParagraph,
-  ViewSection,
-} from '@/components/ViewLayout/ViewLayout';
+import { ViewCollapsible } from '@/components/ViewCollapsible/ViewCollapsible';
+import { ViewFlex } from '@/components/ViewFlex/ViewFlex';
+import { ViewGrid } from '@/components/ViewGrid/ViewGrid';
+import { ViewHeading } from '@/components/ViewHeading/ViewHeading';
+import { ViewParagraph } from '@/components/ViewParagraph/ViewParagraph';
+import { ViewSection } from '@/components/ViewSection/ViewSection';
 import { BandSlotContext } from '@/lib/ui/band-slot';
 import { DialogContent, Dialog } from '@/components/Dialog/Dialog';
 import { Avatar } from '@/components/Avatar/Avatar';
@@ -47,7 +45,10 @@ import { Text } from '@/components/Text/Text';
 import { Toggle } from '@/components/Toggle/Toggle';
 import { InlineMarkdown } from '@/components/Markdown/Markdown';
 import { HumanInputFieldRow } from '@/scenes/HumanInputPrompt/HumanInputPrompt';
-import { AppCommandMenu, DiffNodeView, ThreadNodeView, type AppNodeActions } from '@/components/AppNodes/AppNodes';
+import { AppCommandMenu } from '@/components/AppCommandMenu/AppCommandMenu';
+import { DiffNodeView } from '@/components/DiffNodeView/DiffNodeView';
+import { ThreadNodeView } from '@/components/ThreadNodeView/ThreadNodeView';
+import { type AppNodeActions } from '@/lib/ui/app-node-actions';
 import { LiveCanvas } from '@/components/LiveCanvas/LiveCanvas';
 import { LiveScene } from '@/components/LiveScene/LiveScene';
 import { ProgressMeter } from '@/components/ProgressMeter/ProgressMeter';
@@ -60,9 +61,13 @@ import {
   ArrowOutIcon,
 } from '@/components/Icons/Icons';
 import { COMMAND_ICONS } from '@/lib/ui/command-icons';
-import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from '@/components/ViewDetail/ViewDetail';
+import { BadgeRow } from '@/components/BadgeRow/BadgeRow';
+import { CompareGrid } from '@/components/CompareGrid/CompareGrid';
+import { NumberedCode } from '@/components/NumberedCode/NumberedCode';
+import { StepsRows } from '@/components/StepsRows/StepsRows';
+import { TallyBar } from '@/components/TallyBar/TallyBar';
 import { BAR_INK, MARK_INK, TONE_WORD } from '@/lib/view-ink';
-import { LineMark, ToneMark } from '@/components/ViewTone/ViewTone';
+import { LineMark, ToneMark } from '@/components/ToneMark/ToneMark';
 import type { GatewayClient } from '@/lib/gateway';
 import {
   type ViewReorderAction,

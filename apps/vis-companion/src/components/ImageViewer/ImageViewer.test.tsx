@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AttachImageContext } from '@/lib/attach-image';
 import { ExpandableImage, ImageViewer } from './ImageViewer';
-import { MediaCarousel, MediaTile } from '@/components/Media/Media';
+import { MediaCarousel, MediaTile } from '@/components/MediaCarousel/MediaCarousel';
 
 // The viewer is now a COMPOSITION: the geometry comes from `lib/zoom-pan`, the
 // strokes from `AnnotationLayer`, the sheets from `lib/image-share`. These

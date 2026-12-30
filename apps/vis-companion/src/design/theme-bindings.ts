@@ -9,10 +9,12 @@ type SharedBinding =
 const direct = { kind: 'direct' } as const;
 const prose = ['--text-body', '--leading-body', '--palette-fg'] as const;
 export const sharedBindings = new Map<string, SharedBinding>([
-  ['AppLog', direct],
+  ['AppBandMenu', direct],
+  ['AppLogPanel', direct],
   ['Calendar', direct],
-  ['CodeBlock', direct],
   ['CommandSurface', direct],
+  ['DiffBlock', direct],
+  ['DraftEditor', direct],
   ['EmptyPane', direct],
   ['ErrorBoundary', direct],
   ['JustifiedProse', { kind: 'inherited', variables: prose }],
@@ -28,7 +30,7 @@ export const sharedBindings = new Map<string, SharedBinding>([
   ['PluginInstaller', direct],
   ['ProgressMeter', direct],
   ['ResizeEdge', direct],
-  ['ReviewDraft', direct],
   ['ShellView', direct],
+  ['SyntaxCodeBlock', direct],
   ['TranscriptDetails', direct],
 ]);

@@ -984,7 +984,7 @@ export interface TeamProps {
  * leader answers it, so a row has no question and no control for one. In the transcript the team starts folded to its line (user decision);
  * the line opens the table, and Timeline opens it with the time bars.
  */
-export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcript', isTimeline, dockStages }: TeamProps & {
+export function AgentTeam({ agents, onOpen, leader, clock, placement = 'transcript', isTimeline, dockStages }: TeamProps & {
   dockStages?: StageControl;
   /** The dock above the composer while the team works, or the turn of the transcript after. */
   placement?: 'dock' | 'transcript';

@@ -9,7 +9,7 @@ import { CloseButton } from '@/components/Button/Button';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
 import { Toggle } from '@/components/Toggle/Toggle';
 import { LiveView } from '@/scenes/LiveView/LiveView';
-import { ToneMark } from '@/components/ViewTone/ViewTone';
+import { ToneMark } from '@/components/ToneMark/ToneMark';
 import { runSummary, runTone } from './run-summary';
 import type { GatewayClient } from '@/lib/gateway';
 import type { LiveView as LiveViewModel } from '@/lib/live-view';

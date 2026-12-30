@@ -15,7 +15,8 @@ import { BrowserPanel } from '@/scenes/BrowserPanel/BrowserPanel';
 import { FileFinder } from '@/scenes/FileFinder/FileFinder';
 import { PanelLoading } from '@/components/PanelLoading/PanelLoading';
 import { CloseButton } from '@/components/Button/Button';
-import { ConversationSidebar, ConversationTabs } from '@/components/ConversationPanel/ConversationPanel';
+import { ConversationSidebar } from '@/components/ConversationSidebar/ConversationSidebar';
+import { ConversationTabs } from '@/components/ConversationTabs/ConversationTabs';
 
 import { usePluginCatalog } from '@/plugins/use-plugin-catalog';
 import { PluginInstaller } from '@/components/PluginInstaller/PluginInstaller';

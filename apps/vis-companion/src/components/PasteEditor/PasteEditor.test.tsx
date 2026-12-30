@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PasteEditor } from './PasteEditor';
-import { DraftEditor } from '@/components/ReviewDraft/ReviewDraft';
+import { DraftEditor } from '@/components/DraftEditor/DraftEditor';
 import { startWavRecording } from '@/lib/voice';
 import { DraftVoiceContext } from '@/lib/draft-voice';
 import { dismissTopLayer } from '@/lib/edge-back';

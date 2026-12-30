@@ -5,7 +5,7 @@ import { commentLines, fileCommentsPrompt } from '@/lib/file-comments';
 import type { FilePreview } from '@/lib/wire.generated';
 import { FileLines, type LineComments } from '@/scenes/FileView/FileView';
 import type { DocumentChrome } from '@/components/MarkdownArtifact/MarkdownArtifact';
-import { readArtifactText } from '@/components/TextArtifact/text-reader';
+import { readArtifactText } from '@/lib/text-reader';
 import { Button } from '@/components/Button/Button';
 import { Text } from '@/components/Text/Text';
 

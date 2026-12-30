@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ShareIcon } from '@/components/Icons/Icons';
-import { LIST_MARK, SectionHeader } from '@/components/SessionNavigator/SessionNavigator';
+import { LIST_MARK } from '@/lib/ui/navigator-style';
+import { SectionHeader } from '@/components/SectionHeader/SectionHeader';
 import { Button } from '@/components/Button/Button';
 import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
 import { sessionTitle } from '@/lib/draft-messages';

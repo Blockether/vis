@@ -12,8 +12,9 @@ import type { AppActionStatus } from '@/lib/app-actions';
 import viewSchema from '../../../../../contract/schema/view.json';
 import type { LiveCanvasCard, LiveNodeOf } from '@/lib/live-view';
 import type { ViewMessage, ViewThread } from '@/lib/wire.generated';
-import type { AppNodeActions } from '@/components/AppNodes/AppNodes';
-import { ActionStatus, DraftEditor } from '@/components/ReviewDraft/ReviewDraft';
+import type { AppNodeActions } from '@/lib/ui/app-node-actions';
+import { ActionStatus } from '@/components/ActionStatus/ActionStatus';
+import { DraftEditor } from '@/components/DraftEditor/DraftEditor';
 import { AppIcon, CheckIcon, PencilIcon, PlusIcon, TrashIcon } from '@/components/Icons/Icons';
 import { Button, CloseButton } from '@/components/Button/Button';
 

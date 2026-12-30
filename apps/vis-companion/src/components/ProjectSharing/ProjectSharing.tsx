@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { Button } from '@/components/Button/Button';
 import { DotsIcon, FolderIcon, ShareIcon } from '@/components/Icons/Icons';
-import { HeaderTitle, SectionHeader } from '@/components/SessionNavigator/SessionNavigator';
+import { HeaderTitle } from '@/components/HeaderTitle/HeaderTitle';
+import { SectionHeader } from '@/components/SectionHeader/SectionHeader';
 import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
 
 type Access = {

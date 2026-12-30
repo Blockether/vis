@@ -6,7 +6,7 @@ import { FOOTER_TITLE } from '@/lib/ui/classes';
 import { useCommands } from '@/lib/command-registry';
 import type { AgentsAgent, AgentsTeamClock } from '@/lib/wire.generated';
 import { TeamView } from '@/components/AgentTeam/team-view';
-import { TeamDigest, TeamLine, TurnAgents, type TeamProps } from '@/components/AgentTeam/AgentTeam';
+import { TeamDigest, TeamLine, AgentTeam, type TeamProps } from '@/components/AgentTeam/AgentTeam';
 import { useTeamStages } from '@/components/AgentTeam/team-stages';
 import { currentTurn, dockTeams, formatAgentTime, hasTimeline, longestClock } from '@/components/AgentTeam/agent-team';
 import { ChevronIcon, MARK_NUDGE, TimelineIcon } from '@/components/Icons/Icons';
@@ -110,7 +110,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, renderPh
         </div>
       )}
       <CollapsibleContent id={body} open={open} className={mix ? "max-h-[55dvh] overflow-y-auto" : "max-h-[40dvh] space-y-(--layout-sm) overflow-y-auto border-t border-edge-strong px-(--layout-md) sm:px-0"}>
-        <TurnAgents dockStages={stages} agents={members} placement="dock" isTimeline={isTimeline} leader={head} {...team} />
+        <AgentTeam dockStages={stages} agents={members} placement="dock" isTimeline={isTimeline} leader={head} {...team} />
       </CollapsibleContent>
     </section>
   );

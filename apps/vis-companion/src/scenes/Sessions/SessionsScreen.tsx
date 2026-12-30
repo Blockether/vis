@@ -13,16 +13,11 @@ import { Alert } from '@/components/Alert/Alert';
 import { overlayLayer } from '@/lib/ui/layers';
 import { Text } from '@/components/Text/Text';
 import { NoticeToast } from '@/components/NoticeToast/NoticeToast';
-import {
-  MachineGap,
-  MachineProjectsButton,
-  MachineSwitcher,
-  MachineTab,
-  NewSessionRow,
-  SearchRow,
-  ProjectsHeader,
-} from '@/components/SessionNavigator/SessionNavigator';
-import { NavigatorSkeleton } from '@/components/SessionList/SessionList';
+import { MachineGap, MachineProjectsButton, MachineSwitcher, MachineTab } from '@/components/MachineSwitcher/MachineSwitcher';
+import { NewSessionRow } from '@/components/NewSessionRow/NewSessionRow';
+import { SearchRow } from '@/components/SearchRow/SearchRow';
+import { ProjectsHeader } from '@/components/ProjectsHeader/ProjectsHeader';
+import { NavigatorSkeleton } from '@/components/NavigatorSkeleton/NavigatorSkeleton';
 import {
   MachineSpaces,
   PinnedSessions,

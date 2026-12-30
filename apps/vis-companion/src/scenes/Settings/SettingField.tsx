@@ -11,7 +11,7 @@ import { Select } from '@/components/Select/Select';
 import { Switch } from '@/components/Switch/Switch';
 import { Text } from '@/components/Text/Text';
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { SettingsBandsOpen } from '@/components/SettingsLayout/settings-layout-context';
+import { SettingsBandsOpen } from '@/lib/ui/settings-layout-context';
 import { ChevronIcon, PlusIcon, ProjectsIcon, TrashIcon } from '@/components/Icons/Icons';
 import { ProjectFolderSheet } from '@/scenes/ProjectFolderSheet/ProjectFolderSheet';
 import { PANEL_SIZES } from '@/lib/ui/menu-sizes';
