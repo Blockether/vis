@@ -344,7 +344,10 @@ it('keeps the private draft across panel tabs and removes it when access ends', 
   click('Sessions');
   fireEvent.click(await screen.findByRole('button', { name: `Open private session ${planner.title}` }));
   const field = () => screen.getByRole('textbox', { name: 'Private message' });
-  fireEvent.change(field(), { target: { value: 'Keep until revoked' } });
+  expect(field()).toHaveAttribute('contenteditable', 'true');
+  expect(field().closest('[data-composer-card]')).toContainElement(button('Send privately'));
+  fireEvent.paste(field(), { clipboardData: { getData: () => 'Keep until revoked' } });
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
   const tab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
   tab('People');
   expect(screen.queryByRole('textbox', { name: 'Private message' })).toBeNull();
@@ -355,7 +358,8 @@ it('keeps the private draft across panel tabs and removes it when access ends', 
   granted = false;
   tab('Sessions');
   await screen.findByText('No sessions available to share here.');
-  expect(screen.queryByDisplayValue('Keep until revoked')).toBeNull();
+  expect(screen.queryByRole('textbox', { name: 'Private message' })).toBeNull();
+  expect(screen.queryByText('Keep until revoked')).toBeNull();
 });
 
 it('keeps Direct, Read, Interrupt and Approve independent of room Send', async () => {
@@ -555,7 +559,10 @@ it.each([429, 503])('retries Direct after HTTP %s without changing its UUID or t
   fireEvent.change(draft, { target: { value: 'Private prompt' } });
   click('Send privately');
   await screen.findByRole('button', { name: 'Retry private message' });
-  expect(draft).toHaveAttribute('readonly');
+  expect(draft).toHaveAttribute('aria-disabled', 'true');
+  expect(draft).toHaveAttribute('contenteditable', 'false');
+  fireEvent.paste(draft, { clipboardData: { getData: () => 'Do not replace' } });
+  expect(draft).not.toHaveValue('Do not replace');
   if (status === 429) expect(screen.getByText(/^The private turn queue is full/)).toBeVisible();
   offline = true;
   click('Refresh chat');

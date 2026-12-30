@@ -3,10 +3,11 @@ import { interruptPrivateSessionTurn, privateSessionHistory, privateSessionStatu
   SpaceChatRefused, SpaceTurnQueueFull } from '../lib/identity-chat';
 import { randomUuid } from '../lib/uuid';
 import type { SpaceSessionRef, SpaceSessionTurn, SpaceTurn, SpaceTurnView } from '../lib/wire.generated';
-import { composerClass } from './space-composer';
+import { ComposerEditor } from './ComposerEditor';
+import type { ComposerEditorElement } from './composer-box';
+import { ComposerSendButton, ConversationComposerActions, ConversationComposerBody, ConversationComposerFrame } from './ConversationComposer';
 import { spaceTurnStatusLabel } from './space-turn-status';
 import { Button } from './ui/button';
-import { Textarea } from './ui/textarea';
 
 const PRIVATE_LIMIT = 4_096;
 const REFRESH_MS = 2_000;
@@ -52,6 +53,11 @@ export function PrivateSpaceSession(props: PrivateSessionProps) {
 
 function PrivateSession({ space, audience, session, revision, title, direct, read, interrupt, paused = false, onRefusal }: PrivateSessionProps) {
   const [draft, setDraft] = useState('');
+  const editor = useRef<ComposerEditorElement>(null);
+  // The field unmounts while access is being checked. Restore only this grant's draft.
+  useLayoutEffect(() => {
+    if (!paused && editor.current && editor.current.value !== draft) editor.current.value = draft;
+  }, [paused, draft]);
   const limitErrorId = useId();
   const [retry, setRetry] = useState<SpaceSessionTurn>();
   const [receipt, setReceipt] = useState<SpaceTurn>();
@@ -271,8 +277,9 @@ function PrivateSession({ space, audience, session, revision, title, direct, rea
     </Button>;
 
   if (revoked || paused) return null;
+  const label = busy === 'send' ? 'Sending…' : retry ? 'Retry private message' : 'Send privately';
 
-  return <section aria-label={`Private session ${title}`} className={composerClass}>
+  return <section aria-label={`Private session ${title}`} className="flex min-w-0 flex-col gap-(--layout-sm) border-t border-edge pt-(--layout-sm)">
     <h5 className="type-navigation-section"><bdi>{title}</bdi> · Private session</h5>
     <p className="type-label-compact text-dialog-hint">Private turns are not posted to this Space.</p>
     {read && <div className="flex min-w-0 flex-col items-start gap-(--layout-sm)">
@@ -293,24 +300,32 @@ function PrivateSession({ space, audience, session, revision, title, direct, rea
     </div>}
     {interrupted && interrupted === running && <p role="status">Interrupt requested.</p>}
     {failure === 'interrupt' && <p role="alert">Could not confirm the interruption.</p>}
-    {direct && <form className="grid min-w-0 gap-(--layout-sm)" onSubmit={event => { event.preventDefault(); void send(); }}>
-      {!read && <p className="type-label-compact text-dialog-hint">Read access is required to see replies.</p>}
-      <Textarea autoGrow aria-label="Private message" placeholder="Write a private message" dir="auto" value={draft}
-        aria-invalid={tooLong || undefined} aria-describedby={tooLong ? limitErrorId : undefined}
-        disabled={busy === 'send'} readOnly={Boolean(retry)} onChange={event => setDraft(event.target.value)} />
-      {tooLong && <p id={limitErrorId} role="alert">Private messages can contain at most 4,096 characters.</p>}
-      {retry && <p role="alert">{failure === 'queue' ? 'The private turn queue is full.' : 'Delivery could not be confirmed.'} Retry the same message or discard the retry.</p>}
-      {failure === 'request' && <p role="alert">Could not start a private request.</p>}
-      {statusUnknown ? <p role="alert">Could not refresh private turn status.</p> :
-         status && <p role="status">Private turn: {spaceTurnStatusLabel[status]}</p>}
-      <div className="flex flex-wrap gap-(--layout-sm)">
-        {!read && interruptAction}
-        {statusUnknown && <Button type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void refresh(true)}>Retry status check</Button>}
-        <Button type="submit" disabled={Boolean(busy) || checkingStatus || !text || tooLong}>{busy === 'send' ? 'Sending…' : retry ? 'Retry private message' : 'Send privately'}</Button>
-        {retry && <Button type="button" variant="ghost" disabled={Boolean(busy)} onClick={() => {
-          setRetry(undefined); setDraft('');
-        }}>Discard retry</Button>}
-      </div>
+    {direct && <form className="min-w-0 wrap-anywhere" onSubmit={event => { event.preventDefault(); void send(); }}>
+      <ConversationComposerFrame>
+        <ConversationComposerBody editor={
+          <ComposerEditor editorRef={editor} aria-label="Private message" placeholder="Write a private message"
+            dir="auto" className="text-dialog-foreground" disabled={busy === 'send' || Boolean(retry)}
+            aria-invalid={tooLong || undefined} aria-describedby={tooLong ? limitErrorId : undefined}
+            onEdit={input => setDraft(input.value)} />
+        } actions={
+          <ConversationComposerActions className="flex-wrap">
+            {!read && interruptAction}
+            {statusUnknown && <Button type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void refresh(true)}>Retry status check</Button>}
+            {retry && <Button type="button" variant="ghost" disabled={Boolean(busy)} onClick={() => {
+              setRetry(undefined); setDraft('');
+            }}>Discard retry</Button>}
+            <div className="min-w-0 flex-1" />
+            <ComposerSendButton type="submit" label={label} title={label} disabled={Boolean(busy) || checkingStatus || !text || tooLong} />
+          </ConversationComposerActions>
+        }>
+          {!read && <p className="type-label-compact text-dialog-hint">Read access is required to see replies.</p>}
+          {tooLong && <p id={limitErrorId} role="alert">Private messages can contain at most 4,096 characters.</p>}
+          {retry && <p role="alert">{failure === 'queue' ? 'The private turn queue is full.' : 'Delivery could not be confirmed.'} Retry the same message or discard the retry.</p>}
+          {failure === 'request' && <p role="alert">Could not start a private request.</p>}
+          {statusUnknown ? <p role="alert">Could not refresh private turn status.</p> :
+             status && <p role="status">Private turn: {spaceTurnStatusLabel[status]}</p>}
+        </ConversationComposerBody>
+      </ConversationComposerFrame>
     </form>}
   </section>;
 }

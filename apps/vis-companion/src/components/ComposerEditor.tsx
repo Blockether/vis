@@ -36,7 +36,7 @@ export function ComposerEditor({
   placeholder,
   className,
   onEdit,
-  onCaret,
+  onCaret = () => {},
   onKeyDown,
   onPaste,
   onCopy,
@@ -53,10 +53,10 @@ export function ComposerEditor({
   /** The person changed the text. */
   onEdit: ComposerEdit;
   /** The caret or the selection moved. */
-  onCaret: (editor: ComposerEditorElement) => void;
-  onKeyDown: (event: ReactKeyboardEvent<ComposerEditorElement>) => void;
+  onCaret?: (editor: ComposerEditorElement) => void;
+  onKeyDown?: (event: ReactKeyboardEvent<ComposerEditorElement>) => void;
   /** Runs first; the box inserts plain text unless it prevents the default. */
-  onPaste: (event: ReactClipboardEvent<ComposerEditorElement>) => void;
+  onPaste?: (event: ReactClipboardEvent<ComposerEditorElement>) => void;
   /** Runs first for copy and cut; the box copies its text unless it prevents the default. */
   onCopy?: (event: ReactClipboardEvent<ComposerEditorElement>) => void;
   onFocus?: (event: ReactFocusEvent<ComposerEditorElement>) => void;
@@ -64,6 +64,8 @@ export function ComposerEditor({
   dir?: 'auto';
   'aria-activedescendant'?: string;
   'aria-label': string;
+  'aria-invalid'?: boolean;
+  'aria-describedby'?: string;
   'aria-controls'?: string;
   'aria-autocomplete'?: 'list';
   'aria-haspopup'?: 'listbox';
@@ -127,7 +129,7 @@ export function ComposerEditor({
         onFocus={onFocus}
         onPaste={(event) => {
           if (disabled) return event.preventDefault();
-          onPaste(asEditor(event));
+          onPaste?.(asEditor(event));
           if (event.defaultPrevented) return;
           event.preventDefault();
           const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');

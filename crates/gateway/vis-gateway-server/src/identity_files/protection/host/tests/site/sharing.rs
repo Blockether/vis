@@ -271,6 +271,8 @@ struct Ready {
     human: String,
     space: String,
     private_session: String,
+    turn: String,
+    attachment: String,
 }
 
 #[derive(Serialize)]
@@ -725,7 +727,7 @@ async fn shared_session_identity_http_fixture() {
     let (store, admin, worker) = ProjectAdmin::fixture(db, host.home.clone(), id)
         .await
         .unwrap();
-    let (private_session, local) = store
+    let (private_session, local, turn, attachment) = store
         .call(move |mut requests| {
             let db = requests.db();
             let project = db.project_create(&NewProject {
@@ -744,6 +746,12 @@ async fn shared_session_identity_http_fixture() {
                 session_id: session.clone(),
                 user_request: Some(PRIVATE_REQUEST.into()),
                 display_request: Some(DISPLAY_QUESTION.into()),
+                attachments: vec![vis_store::NewAttachment {
+                    filename: Some("review.txt".into()),
+                    media_type: "text/plain".into(),
+                    base64: Some("SGVsbG8=".into()),
+                    ..Default::default()
+                }],
                 ..Default::default()
             })?;
             db.iteration_append(&NewIteration {
@@ -760,7 +768,20 @@ async fn shared_session_identity_http_fixture() {
                     ..Default::default()
                 },
             )?);
-            Ok((session, db.space_create(None, "Fixture Space", None)?.id))
+            let files = db.turns_attachments(
+                std::slice::from_ref(&prior),
+                &vis_store::AttachmentReadOptions {
+                    inline_limit: Some(-1),
+                    attachment_id: None,
+                },
+            )?;
+            let attachment = files[&prior][0].info.id.clone();
+            Ok((
+                session,
+                db.space_create(None, "Fixture Space", None)?.id,
+                prior,
+                attachment,
+            ))
         })
         .await
         .unwrap();
@@ -805,6 +826,8 @@ async fn shared_session_identity_http_fixture() {
         human,
         space,
         private_session,
+        turn,
+        attachment,
     };
     println!(
         "\nMSG06 ready {}",

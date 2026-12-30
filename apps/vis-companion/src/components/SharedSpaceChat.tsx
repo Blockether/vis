@@ -13,13 +13,13 @@ import { Button } from './ui/button';
 import { SharedTranscriptMessage } from './ChatContent';
 import { ConversationTranscript } from './ConversationTranscript';
 import { useListTranscript } from './use-list-transcript';
-import { audienceClass } from './space-composer';
 import { ConversationHeader, ConversationLayout } from './ConversationLayout';
 import { ComposerSendButton, ConversationComposerActions, ConversationComposerBody, ConversationComposerFrame } from './ConversationComposer';
 import { spaceTurnStatusLabel } from './space-turn-status';
 import { ComposerEditor } from './ComposerEditor';
 import type { ComposerEditorElement } from './composer-box';
 
+const audienceClass = 'type-label-compact text-dialog-hint';
 const CHAT_REFRESH_MS = 10_000;
 const MESSAGE_LIMIT = 4_096;
 const MENTION_LIMIT = 32;

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest';
 import {
+  openSharedFile, reviewShare, sendShare, withdrawSharedFile,
   SpaceChatRefused, changeSessionSharing, interruptPrivateSessionTurn, permissionRight, privateSessionHistory,
   privateSessionStatus, sendPrivateSessionTurn, spaceHistory, spaceSessions, writeSpaceMessage,
   type SessionShareAction, type SharedSession,
@@ -27,7 +28,7 @@ it.skipIf(!binary)('shares an ordinary Space session over loopback HTTP', async 
   const pin = localStorage.getItem(PIN);
   const reader = localStorage.getItem(READER);
   try {
-    const { origin, owner, member, human, space, privateSession } = await io.connect();
+    const { origin, owner, member, human, space, privateSession, turn, attachment } = await io.connect();
     vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
       const url = new URL(input, location.origin);
       if (url.origin !== location.origin) throw new Error('Unexpected browser origin');
@@ -123,6 +124,19 @@ it.skipIf(!binary)('shares an ordinary Space session over loopback HTTP', async 
       expect(messages[2]).toMatchObject({ id: sent, mine: true, target: own.session, status: 'completed' });
       expect(messages[3]).toMatchObject(result);
     }, { timeout: 8_000 });
+    expect((await memberSession()).send).toBe(true);
+    // Ordinary chat never targets the model. The fixture checks its exact call list at EOF.
+    const write = (login: string, text: string) => use(login, () => writeSpaceMessage({
+      space, audience, text, mentions: [], request: crypto.randomUUID(),
+    }, signal));
+    const first = await write(member, 'Ready for review.');
+    const second = await write(owner, 'Here is the draft.');
+    for (const login of [member, owner]) {
+      const messages = (await history(login)).messages.slice(-2);
+      expect(messages.map(message => message.id)).toEqual([first, second]);
+      expect(messages.map(message => message.mine)).toEqual([login === member, login === owner]);
+      expect(messages.every(message => !message.session && !message.target)).toBe(true);
+    }
     const publicPage = (await history(owner)).messages;
     expect((await history(member)).messages[2]).not.toHaveProperty('status');
 
@@ -253,6 +267,18 @@ it.skipIf(!binary)('shares an ordinary Space session over loopback HTTP', async 
     await share(owner, await ownSession(), 'detach');
     expect(await catalog(member)).toEqual([]);
     await expect(mention(granted, '808137e1-e362-4579-a68f-097fe667330e')).rejects.toBeInstanceOf(SpaceChatRefused);
+    const source = { session: privateSession, turn, attachment };
+    await expect(use(member, () => reviewShare(space, source, signal))).rejects.toBeInstanceOf(SpaceChatRefused);
+    const reviewed = await use(owner, () => reviewShare(space, source, signal));
+    expect(reviewed).toMatchObject({ name: 'review.txt', size: 5 });
+    const fileId = await use(owner, () => sendShare(reviewed.ticket, signal));
+    const shared = (await history(member)).messages.find(message => message.id === fileId);
+    expect(shared?.file).toMatchObject({ name: 'review.txt', size: 5 });
+    const open = () => use(member, () => openSharedFile(space, fileId, reviewed.size, signal, vi.fn()));
+    expect((await open()).size).toBe(5);
+    await use(owner, () => withdrawSharedFile(space, fileId, signal, vi.fn()));
+    await expect(open()).rejects.toBeInstanceOf(SpaceChatRefused);
+    expect((await history(member)).messages.find(message => message.id === fileId)?.file).toBeUndefined();
     await io.finish();
   } finally {
     lifetime.abort();

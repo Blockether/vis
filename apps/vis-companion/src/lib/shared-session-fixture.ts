@@ -29,13 +29,13 @@ export function gateway(executable: string) {
         note(`${line.value}\n`);
         continue;
       }
-      const { port, owner, member, human, space, private_session } = record(JSON.parse(line.value.slice(prefix.length)));
+      const { port, owner, member, human, space, private_session, turn, attachment } = record(JSON.parse(line.value.slice(prefix.length)));
       if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535 ||
           typeof owner !== 'string' || typeof member !== 'string' || typeof human !== 'string' ||
-          typeof space !== 'string' || typeof private_session !== 'string') {
+          typeof space !== 'string' || typeof private_session !== 'string' || typeof turn !== 'string' || typeof attachment !== 'string') {
         throw new Error('Invalid shared session fixture');
       }
-      return { origin: `http://127.0.0.1:${port}`, owner, member, human, space, privateSession: private_session };
+      return { origin: `http://127.0.0.1:${port}`, owner, member, human, space, privateSession: private_session, turn, attachment };
     }
   }
 
