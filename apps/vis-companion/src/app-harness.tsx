@@ -15,15 +15,15 @@ import { act, render, waitFor } from '@testing-library/react';
 // Resolve the lazy graph before measuring shell interactions, not Vite transforms.
 // The prefetch regression deliberately rejects this chunk; keep that rejection
 // cached so App still exercises its own failed-prefetch handling.
-await import('./screens/SessionScreen').catch(() => {});
-await import('./screens/SettingsScreen').catch(() => {});
+await import('@/scenes/Session/SessionScreen').catch(() => {});
+await import('@/scenes/Settings/SettingsScreen').catch(() => {});
 import { App } from './App';
 import type { WebLaunch } from './lib/web-launch';
 import { answerTo, gatewayCall, type Answers, type GatewayCall } from './test-gateway';
 import { pushStatus } from './test-wire';
 import { attached } from './lib/attach-test-fixture';
 import { APP_MIN_GATEWAY_PROTOCOL, APP_PROTOCOL } from './lib/compat';
-import { searchAnswer, sessionsWindow } from './screens/sessions-screen-harness';
+import { searchAnswer, sessionsWindow } from '@/scenes/Sessions/sessions-screen-harness';
 import type { AttachRequest, Session } from './lib/wire.generated';
 import type { GatewayConn } from './lib/types';
 
@@ -61,7 +61,7 @@ export async function sessionArrived(): Promise<void> {
 
 export function renderApp({
   machines = [{}] as AppMachine[],
-  onInvite = undefined as import('./components/Machines').ReviewInvitation | undefined,
+  onInvite = undefined as import('@/scenes/Machines/Machines').ReviewInvitation | undefined,
   /** False for a first import: gateways answer, but this device has no pairing yet. */
   initiallyPaired = true,
   /** Addresses that answer nothing at all — a LAN address from another network. */

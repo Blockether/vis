@@ -2,9 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import jsQR from 'jsqr';
 import '../src/index.css';
-import { Enrollment } from '../src/components/Enrollment';
-import { Input } from '../src/components/ui/input';
-import { Button } from '../src/components/ui/button';
+import { Enrollment } from '../src/components/Enrollment/Enrollment';
+import { Input } from '../src/components/Input/Input';
+import { Button } from '../src/components/Button/Button';
 import { connectBrowser } from '../src/lib/browser-channel';
 
 // Read both codes from the rendered pixels, not from the exchange payload.

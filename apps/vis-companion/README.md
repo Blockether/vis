@@ -49,11 +49,11 @@ npm run perf       # released bundle with the memory overlay at http://127.0.0.1
 
 ## Components
 
-Use the controls in `src/components/ui`. Do not make a control in a screen.
+Use the controls in `src/components`. Do not make a control in a scene.
 Add a new control the shadcn/ui way (`components.json`):
 
-- One family in one file: `src/components/ui/<name>.tsx`. Import it as
-  `@/components/ui/<name>`.
+- One folder for each: `src/components/<Name>/<Name>.tsx`. Import it as
+  `@/components/<Name>/<Name>`.
 - Give the looks with `cva`, with the props `variant` and `size`. Join classes
   with `cn()` from `@/lib/utils`.
 - Use `forwardRef`, `asChild` (Radix `Slot`) and the shadcn names for state:
@@ -91,7 +91,7 @@ npm run typecheck                   # tsc over the app and its tests
 
 | Test | What to check |
 | --- | --- |
-| Behavior (default) | Use Testing Library to check role, accessible name and state. Follow `src/components/ui.test.tsx`. Add `// @vitest-environment jsdom` when a file needs a DOM. Other tests use Node. |
+| Behavior (default) | Use Testing Library to check role, accessible name and state. Follow `src/components/vocabulary.test.tsx`. Add `// @vitest-environment jsdom` when a file needs a DOM. Other tests use Node. |
 | Appearance | Run `npm run dev` and look at the change in each theme that you change. |
 
 Keep each test in one layer. Use text to find controls and test their behavior.
@@ -347,7 +347,7 @@ src/
     scan.ts       optional QR scanning
     deeplink.ts   vis:// app-open handler
     types.ts      gateway wire shapes
-  screens/        Connect · Sessions · Session · Settings
-  components/      shared UI primitives
+  scenes/         what talks to a gateway: Sessions · Session · Settings · …
+  components/     what takes its data by props, one folder for each
   App.tsx         shell, tab bar, connection state
 ```

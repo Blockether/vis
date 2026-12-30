@@ -1,10 +1,10 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react';
-import { SyntaxCodeBlock } from '../components/CodeBlock';
-import { CodeIcon, ViewOptionsIcon } from '../components/icons';
-import { iconSize } from '../components/ui/classes';
-import { ButtonBase } from '../components/ui/button';
-import { Tabs } from '../components/ui/tabs';
-import { CopyButton } from '../components/ui/copy-button';
+import { SyntaxCodeBlock } from '@/components/CodeBlock/CodeBlock';
+import { CodeIcon, ViewOptionsIcon } from '@/components/Icons/Icons';
+import { iconSize } from '@/lib/ui/classes';
+import { ButtonBase } from '@/components/Button/Button';
+import { Tabs } from '@/components/Tabs/Tabs';
+import { CopyButton } from '@/components/CopyButton/CopyButton';
 import { componentRoles, source } from './tokens';
 
 const copySize = 'size-(--icon-chip) [&_svg]:size-(--icon-chip)';
@@ -82,7 +82,7 @@ export function Example({ id, title, summary, children, files = [], variables = 
       {detail === 'Variables' && <Variables names={variables} />}
       {detail === 'Script' && files.map(file => <div key={file} className="mb-(--layout-md) last:mb-0">
         <div className="flex items-center justify-between gap-(--layout-sm) pb-(--layout-sm)">
-          <code className="min-w-0 break-all emphasis-strong">src/components/ui/{file}.tsx</code>
+          <code className="min-w-0 break-all emphasis-strong">src/components/{file}/{file}.tsx</code>
           <CopyButton size="sm" className={copySize} label={'Copy ' + file + ' script'} value={source(file)} />
         </div>
         <div className="max-h-[60dvh] overflow-auto border border-edge bg-code">

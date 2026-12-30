@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { renderApp, sessionArrived } from './app-harness';
-import { listSession } from './screens/sessions-screen-harness';
+import { listSession } from '@/scenes/Sessions/sessions-screen-harness';
 
 // Regression, user report: returning from a session on a phone put the list back at
 // the top. The list stays mounted, but a hidden webview may reset its scroll box.

@@ -1,6 +1,6 @@
 // Take reference shots from the running design server. Never start a second Vite.
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
 
@@ -17,7 +17,8 @@ const devices = {
   desktop: { viewport: { width: 1360, height: 900 } },
   phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
 };
-const files = readdirSync('src/components/ui').filter(file => /^[\w-]+\.tsx$/.test(file)).map(file => file.slice(0, -4));
+const files = [...new Set(['Foundations', 'Controls', 'Surfaces'].flatMap(part => readFileSync('src/design/' + part + '.tsx', 'utf8')
+  .match(/(?<=components\/)(?!Icons)\w+(?=\/)/g)))];
 const base = 'http://127.0.0.1:15274/';
 for (const term of [...positionals, values.scene, values.state, values.theme]) {
   if (term !== undefined && !/^[\w-]+$/.test(term)) throw Error('Invalid name: ' + term);
@@ -85,7 +86,7 @@ async function check(page) {
   const actions = page.locator('#button [data-preview] button');
   assert.equal(await actions.locator('button').count(), 0);
   assert.equal(await actions.locator('.lucide-copy').count(), 1);
-  assert.equal(await actions.locator('.lucide-x').count(), 1);
+  assert.equal(await actions.locator('.lucide-x').count(), 2);
   if (await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) {
     assert(await actions.evaluateAll(buttons => buttons.every(button => {
       const r = button.getBoundingClientRect();
@@ -99,8 +100,11 @@ async function check(page) {
   const fine = await page.evaluate(() => matchMedia('(pointer: fine)').matches);
   assert.deepEqual(await page.locator('#tabs [role="tab"]').evaluateAll(nodes => [...new Set(nodes.map(n => n.offsetHeight))]),
     [fine ? 28 : 32]);
-  assert.deepEqual(await page.locator('#button [data-preview] button').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
-    [...Array(5).fill(fine ? 28 : 32), fine ? 24 : 32, fine ? 24 : 32]);
+  assert.deepEqual(await page.locator('#button [data-preview] button:not([data-slot="button-group"] > button), #button [data-slot="button-group"]').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
+    Array(7).fill(fine ? 28 : 32));
+  await page.locator('#button').getByRole('button', { name: 'Image #1' }).click();
+  await page.locator('#button').getByRole('button', { name: 'Remove image' }).click();
+  await page.locator('#button').getByRole('button', { name: 'Restore' }).click();
   for (const id of ['button', 'input', 'search-input', 'select']) {
     assert((await page.locator('#' + id).getAttribute('data-roles')).split(' ').includes('--height-md'));
   }
@@ -240,7 +244,7 @@ async function check(page) {
   const labels = await page.locator('#button [data-variant-label]').evaluateAll(nodes =>
     nodes.map(node => ({ text: node.textContent, x: node.getBoundingClientRect().left, weight: Number(getComputedStyle(node).fontWeight) })));
   assert.deepEqual(labels.map(label => label.text), ['default', 'outline', 'cancel', 'ghost', 'destructive', 'chip']);
-  assert.equal(await page.locator('#button [data-preview] button').count(), labels.length + 1);
+  assert.equal(await page.locator('#button [data-preview] button').count(), labels.length + 2);
   assert.equal(await page.locator('#textarea [data-preview] textarea').count(), 1);
   const input = page.locator('#input [data-preview]');
   const field = input.getByRole('textbox', { name: 'Project name' });
@@ -310,8 +314,8 @@ if (values.check) {
   const { build } = await import('vite');
   const bundle = await build({ logLevel: 'error', build: { write: false } });
   const modules = new Set(bundle.output.flatMap(chunk => Object.keys(chunk.modules ?? {}))
-    .map(file => file.replaceAll('\\', '/').split('/components/ui/')[1]).filter(Boolean));
-  assert.deepEqual(files.filter(file => !modules.has(file + '.tsx')), [], 'UI files absent from the Companion build');
+    .map(file => file.replaceAll('\\', '/').match(/\/components\/(\w+)\/\1\.tsx$/)?.[1]).filter(Boolean));
+  assert.deepEqual(files.filter(file => !modules.has(file)), [], 'UI files absent from the Companion build');
 }
 const browser = await chromium.launch();
 try {

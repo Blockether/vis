@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { TranscriptExport } from './screens/TranscriptExport';
+import { TranscriptExport } from '@/scenes/TranscriptExport/TranscriptExport';
 import { GatewayClient } from './lib/gateway';
 import { applyTheme } from './lib/theme';
 import { DEFAULT_THEME } from './lib/themes.generated';

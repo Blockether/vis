@@ -164,7 +164,7 @@ it.each([401, 403, 408, 503])('does not replay a private status read after HTTP 
 });
 
 async function openPrivateSession(rights: { read: boolean; direct: boolean; interrupt: boolean }) {
-  const { PrivateSpaceSession } = await import('../components/PrivateSpaceSession');
+  const { PrivateSpaceSession } = await import('@/scenes/PrivateSpaceSession/PrivateSpaceSession');
   const props = { ...room, ...session, ...rights, title: 'Review', onRefusal: vi.fn() };
   const view = (override?: Partial<ComponentProps<typeof PrivateSpaceSession>>) =>
     createElement(PrivateSpaceSession, { ...props, ...override });

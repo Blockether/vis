@@ -1,7 +1,10 @@
 # Companion and each other UI
 
 ## Rules
-- Controls: `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).
+- `apps/vis-companion/src/components/<Name>/<Name>.tsx`: everything that takes its data by props. One folder for each.
+  Its tests and private helpers live beside it. Import `@/components/Button/Button`; there are no index files.
+- `src/scenes/<Name>/`: everything that talks to a gateway, or that draws something that does. A component never imports a scene.
+- A helper of one component stays in its folder. Shared class roles and hooks of controls live in `src/lib/ui/`.
 - Progress or a failure above the composer: add a line in `PhaseAndQueue` of `SessionFooter.tsx`.
   A running turn folds it into the ring beside the queue. Never a new row component.
 - Use shared corner roles. Keep square defaults outside Modern. No pills.
@@ -33,16 +36,16 @@ An unset override shows `initial`. The control supplies the fallback.
 
 Each new shared control needs a live example. Add a default export to
 `apps/vis-companion/src/design/<name>.example.tsx`. Vite discovers it and the sidebar reads
-the section name. Give it a unique id and the stems of its real files in `src/components/ui/`.
+the section name. Give it a unique id and the names of its folders in `src/components/`.
 Include disabled, active and error states where relevant. Keep state local.
 
 ```tsx
-import { Button } from '../components/ui/button';
+import { Button } from '@/components/Button/Button';
 import { Example } from './Example';
 
 export default function Retry() {
   return (
-    <Example id="retry" title="Retry" summary="Repeat a failed action." files={['button']}>
+    <Example id="retry" title="Retry" summary="Repeat a failed action." files={['Button']}>
       <Button variant="outline">Retry</Button>
       <Button variant="outline" disabled>Retry</Button>
     </Example>
@@ -52,8 +55,8 @@ export default function Retry() {
 
 Use the `variants` prop of `Example` for alternative views of one control. Pass choices, selected and onSelect.
 Keep design proposals outside the catalogue. Show controls and states that ship in Companion.
-Register current Companion screens and dialogs in `src/look/registry.ts`. Use the real screen or its harness.
-Keep isolated layouts for automated measurements in `src/look/layout-fixtures.ts` instead.
+Register current Companion screens and dialogs in `src/dev/scenes/registry.ts`. Use the real screen or its harness.
+Keep isolated layouts for automated measurements in `src/dev/scenes/layout-fixtures.ts` instead.
 Layout checks and fragment exports can load those fixtures. The design check compares shared controls with a production build in memory.
 Expand it under Screens to interact inline. Full screen opens that state alone.
 
@@ -220,7 +223,7 @@ The token tests also cover the minimum heights of shared controls, focus, opacit
 
 ## Theme icons and colours
 
-Use the five icon roles in `components/ui/classes.ts`. Action is a toolbar glyph. Row leads an item.
+Use the five icon roles in `lib/ui/classes.ts`. Action is a toolbar glyph. Row leads an item.
 Mark is a small indicator. Chip sits next to a short label. Text follows the local font size.
 The icon size and the hit target are independent.
 

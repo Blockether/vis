@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 const root = resolve(import.meta.dirname, '..');
-const cases = JSON.parse(readFileSync(resolve(root, 'src/look/run-cases.json'), 'utf8'));
+const cases = JSON.parse(readFileSync(resolve(root, 'src/dev/scenes/run-cases.json'), 'utf8'));
 const notes = [...cases.settled, ...cases.live].map((step) => step.assistant_prose).filter(Boolean);
 
 /** Check the icon insets and the full touch area of the first close button. */

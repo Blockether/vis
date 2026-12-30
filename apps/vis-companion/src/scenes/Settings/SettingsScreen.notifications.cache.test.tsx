@@ -1,0 +1,166 @@
+// @vitest-environment jsdom
+// Regression, user report ("when I open settings they always flicker"): the
+// Notifications row assembles its verdict from four asynchronous answers, so
+// every single open of the settings dialog painted a pulsing amber `Connect`
+// labelled `Checking…` first and settled into a quiet `Disconnect` a moment
+// later — on a machine this device had been connected to for days.
+import { act, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { phone } from '@/test-phone';
+
+vi.mock('@capacitor/preferences');
+
+vi.mock('@capacitor/core');
+phone.platform = 'ios';
+phone.plugins = { PushNotifications: {} };
+vi.mock('@capacitor/push-notifications', () => ({ PushNotifications: {} }));
+
+vi.mock('@/lib/push', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/push')>()),
+  cachedPushToken: () => 'device-token',
+  pushPermission: async () => 'granted' as const,
+}));
+
+import { NativeNotificationsPanel } from './NotificationSettings';
+import { maskToken } from '@/lib/push';
+import { syncFleetPush } from '@/lib/notify';
+import { setGatewayNotify } from '@/lib/storage';
+import { cachedNotifyVerdict, rememberNotifyVerdict } from '@/lib/notify-verdict';
+import type { GatewayClient } from '@/lib/gateway';
+import type { Devices } from '@/lib/wire.generated';
+import { deviceRow, pushStatus } from '@/test-wire';
+
+const MACHINE = 'http://10.0.0.5:7890';
+
+const signing = pushStatus({ is_available: true, provider: 'apns', apns: { is_available: true } });
+
+const held: Devices = { devices: [deviceRow({ token_preview: maskToken('device-token') })], push: signing };
+
+/** A machine that answers, but never within the frame under test. */
+const slowMachine = (cached: Devices | null) =>
+  ({
+    cachedDevices: () => cached,
+    devices: () => new Promise(() => undefined),
+    pushTarget: () => ({
+      status: async () => signing,
+      register: async () => undefined,
+      unregister: async () => undefined,
+    }),
+  }) as unknown as GatewayClient;
+
+const makeLocalStorage = () => {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      map.set(key, value);
+    },
+    removeItem: (key: string) => {
+      map.delete(key);
+    },
+    clear: () => {
+      map.clear();
+    },
+    key: (index: number) => [...map.keys()][index] ?? null,
+    get length() {
+      return map.size;
+    },
+  } as unknown as Storage;
+};
+
+const open = (cached: Devices | null) =>
+  render(
+    <NativeNotificationsPanel
+      client={slowMachine(cached)}
+      gateway={{ url: MACHINE, label: 'buildbox' }}
+    />,
+  );
+
+beforeEach(() => {
+  phone.store.clear();
+  globalThis.localStorage = makeLocalStorage();
+});
+
+afterEach(() => {
+  document.body.innerHTML = '';
+});
+
+describe('reopening the notifications panel', () => {
+  // Regression: cached devices and fast registration IDs must not turn the
+  // remembered switch off while the remaining async inputs are still loading.
+  it.each([true, false])(
+    'keeps the cached verdict until revalidation settles (%s)',
+    async (wanted) => {
+      rememberNotifyVerdict(MACHINE, true);
+      await setGatewayNotify(MACHINE, wanted);
+      let resolveDevices!: (value: Devices) => void;
+      const response = new Promise<Devices>((resolve) => {
+        resolveDevices = resolve;
+      });
+      const client = slowMachine(held);
+      client.devices = () => response;
+      const view = render(
+        <NativeNotificationsPanel client={client} gateway={{ url: MACHINE, label: 'buildbox' }} />,
+      );
+      await act(async () => {});
+      expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');
+      expect(cachedNotifyVerdict(MACHINE)).toBe(true);
+
+      await act(async () => {
+        resolveDevices(held);
+      });
+      expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe(String(wanted));
+      expect(cachedNotifyVerdict(MACHINE)).toBe(wanted);
+      view.unmount();
+    },
+  );
+  // Regression, user report (paraphrased: make these buttons circles with icons in
+  // the headers, the settings are too big): the panel used to SPELL `Checking…` on
+  // a full-width button, so waiting was a word. It is the control's own busy state
+  // now — the title says what is being asked, the knob pulses, the press is refused.
+  it('still asks where this device has never been told', () => {
+    open(null);
+
+    const control = screen.getByRole('switch', {
+      name: 'Notifications from buildbox: off',
+    });
+    expect(control.getAttribute('aria-busy')).toBe('true');
+    expect(control.hasAttribute('disabled')).toBe(true);
+  });
+
+  // The whole fleet is answered by the launch sweep, so a machine whose Settings
+  // this device has NEVER opened is settled on its first open too — and that
+  // open adds no request of its own: it paints what the one sweep read.
+  it('paints a machine the fleet sweep answered for, never opened here', async () => {
+    await setGatewayNotify(MACHINE, true);
+    let asked = 0;
+
+    await syncFleetPush(
+      [{ url: MACHINE }],
+      {
+        read: async () => {
+          asked += 1;
+          return held;
+        },
+        register: async () => undefined,
+        unregister: async () => undefined,
+      },
+      [maskToken('device-token')],
+      false,
+    );
+
+    open(held);
+
+    expect(asked).toBe(1);
+    expect(
+      screen.getByRole('switch', {
+        name: 'Notifications from buildbox: on',
+      }),
+    ).toBeVisible();
+    expect(
+      screen
+        .getByRole('switch', { name: 'Notifications from buildbox: on' })
+        .getAttribute('aria-busy'),
+    ).toBe('false');
+  });
+});

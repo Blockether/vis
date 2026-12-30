@@ -1,0 +1,212 @@
+import { VoiceControls } from './VoiceControls';
+import { Button, ButtonBase, CloseButton } from '@/components/Button/Button';
+import { ComposerAttachmentPicker } from '@/components/ComposerAttachmentPicker/ComposerAttachmentPicker';
+import { ComposerPayloadShelf } from '@/scenes/ComposerPayloadShelf/ComposerPayloadShelf';
+import { ComposerResponseControls } from '@/components/ComposerResponseControls/ComposerResponseControls';
+import { ComposerSuggestions } from '@/components/ComposerSuggestions/ComposerSuggestions';
+import { NativeRecorder } from '@/components/NativeRecorder/NativeRecorder';
+import {
+  ComposerSendButton,
+  ConversationComposerActions,
+  ConversationComposerBody,
+  ConversationComposerFrame,
+} from '@/components/ConversationComposer/ConversationComposer';
+import { StopIcon } from '@/components/Icons/Icons';
+import { downloadArtifact } from '@/lib/artifact-share';
+import { keepKeyboard } from '@/lib/keyboard';
+import { MemberModelPicker } from '@/scenes/Router/RouterScreen';
+import { DraftEditor } from './DraftEditor';
+import type { SessionViewModel } from './model';
+
+function ComposerNotice({ model }: { model: SessionViewModel }) {
+  const { notice, setComposerNotice, composerNotice } = model.draftAttachments;
+
+  return (
+    <>
+      {composerNotice && (
+        <div className="pointer-events-none absolute bottom-full left-0 mb-(--layout-sm) flex max-w-full items-center max-sm:left-(--layout-edge) max-sm:max-w-[calc(100%-2*var(--layout-edge))] gap-(--layout-xs) whitespace-pre-line border border-dialog-edge bg-panel px-(--layout-sm) py-(--layout-hairline) face-app type-session-badge text-dialog-hint transition-[opacity,transform,translate,scale,rotate] starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
+          <span className="min-w-0 break-words">{composerNotice}</span>
+          {typeof notice === 'object' && notice?.recording && (
+            <ButtonBase
+              type="button"
+              className="pointer-events-auto shrink-0 underline"
+              onClick={() => {
+                if (notice.recording) downloadArtifact(notice.recording, 'dictation.wav');
+              }}
+            >
+              Save audio
+            </ButtonBase>
+          )}
+          <CloseButton
+            type="button"
+            size="sm"
+            className="pointer-events-auto"
+            aria-label="Dismiss notice"
+            onMouseDown={keepKeyboard}
+            onClick={() => setComposerNotice(null)}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+function ComposerRecorder({ model }: { model: SessionViewModel }) {
+  const { sid } = model.route;
+  const { isActive } = model.readStatus;
+  const { setComposerNotice } = model.draftAttachments;
+  const {
+    advertisedAttachmentLimits,
+    startRecording,
+    audioRecording,
+    setAudioRecording,
+    setRecorderBusy,
+    currentRecorder,
+    nativeAudio,
+    videoRoute,
+  } = model.recorderOptions;
+  const { attachRecording, recordingDisabled } = model.fileIntake;
+  const recordAudio = nativeAudio && model.voiceState.voicePhase === 'idle';
+  if (!audioRecording && !(isActive && (nativeAudio || videoRoute))) return null;
+  return (
+    <NativeRecorder
+      key={sid}
+      trigger={startRecording}
+      compactAudio={
+        currentRecorder?.provider === 'openai-codex' && advertisedAttachmentLimits?.mediaTypes.includes('audio/mp4')
+      }
+      maxAudioBytes={advertisedAttachmentLimits?.maxAudioBytes}
+      maxVideoBytes={advertisedAttachmentLimits?.maxVideoBytes}
+      audio={recordAudio}
+      video={!!videoRoute}
+      switchTo={videoRoute && videoRoute !== currentRecorder ? `${videoRoute.provider}/${videoRoute.model}` : undefined}
+      disabled={recordingDisabled}
+      onFile={attachRecording}
+      onError={setComposerNotice}
+      onAudio={setAudioRecording}
+      onBusy={setRecorderBusy}
+    />
+  );
+}
+
+function ComposerActions({ model }: { model: SessionViewModel }) {
+  const { isArchived } = model.conversation;
+  const { running, runningTurn } = model.turnState;
+  const { voicePhase, setVoiceToolbar, speechDownload } = model.voiceState;
+  const { inVoice } = model.speechTranscription;
+  const { nativeBusy, attachmentIntake } = model.recorderOptions;
+  const { attachmentCommands } = model.fileIntake;
+  const { send, cancel } = model.sessionSubmission;
+  const { responseControls } = model.responseControls;
+  const { activeWork } = model.sessionTeam;
+  return (
+    <>
+      {/* No control carries a box of its own: one gap spaces both groups. */}
+      <ConversationComposerActions>
+        {/* +, microphone and live voice carry no box of their own: the gap spaces them. */}
+        <div className="flex items-center icon-row">
+          <ComposerAttachmentPicker
+            key={model.conversation.draftMessageId}
+            accept={attachmentIntake.accept}
+            disabled={attachmentIntake.disabled || isArchived || !model.readStatus.isActive}
+            commands={attachmentCommands}
+          />
+          {/* The microphone dictates; live voice sits beside it. Recording is in the + menu. */}
+          {!inVoice && !speechDownload && (
+            <VoiceControls
+              route={model.route}
+              conversation={model.conversation}
+              voiceState={model.voiceState}
+              voiceCapabilities={model.voiceCapabilities}
+              voiceCapture={model.voiceCapture}
+              handsFreeVoice={model.handsFreeVoice}
+            />
+          )}
+          <div className="contents" ref={setVoiceToolbar} />
+        </div>
+        <ComposerRecorder model={model} />
+        <div className="min-w-0 flex-1" />
+        {model.route.client.isMember ? (
+          <MemberModelPicker key={model.route.sid} client={model.route.client} sid={model.route.sid}
+            pin={model.modelPreferences.modelPref} onPicked={model.modelPreferences.commitModelPref} />
+        ) : (
+          <>
+            <ComposerResponseControls controls={responseControls} />
+            {/* Take back the button's padding so both sides have one gap. */}
+            <span data-composer-rule aria-hidden="true" className="-ml-(--layout-composer-model-inset) h-(--icon-mark) w-px shrink-0 bg-edge" />
+          </>
+        )}
+        {/* The stop affordance retires the moment the cancel is
+        accepted: the running-turn bubble then carries the single "Vis is
+        cancelling" line, and the finished turn carries "Cancelled by
+        user." — one state at a time, never a button offering to cancel a
+        cancel. */}
+        {/* Stop shows only while a turn runs; the draft has its own row, so the
+        rail may change width without moving the caret. */}
+        {activeWork && !runningTurn?.cancelling && (
+          <div className="grid shrink-0 place-items-center icon-row">
+            <Button variant="composer-stop" onMouseDown={keepKeyboard} onClick={cancel} aria-label="Stop response">
+              <StopIcon className="text-err" />
+            </Button>
+          </div>
+        )}
+        <ComposerSendButton
+          onSend={() => void send()}
+          onHold={running ? () => void send({ isNow: true }) : undefined}
+          // Read the live draft even if a native keyboard edit has not reached React yet.
+          disabled={inVoice || voicePhase !== 'idle' || nativeBusy || isArchived}
+          label={running ? 'Queue message' : 'Send message'}
+          title={running ? 'Queue behind the running turn. Ctrl+Enter or ⌘Enter sends it now' : 'Send'}
+        />
+      </ConversationComposerActions>
+    </>
+  );
+}
+
+export function ComposerCard({ model }: { model: SessionViewModel }) {
+  const { slashIndex, fileIndex } = model.completionState;
+  const { dropActive } = model.draftAttachments;
+  const { pendingComments } = model.sessionSurfaces;
+  const { handleDragOver, handleDragLeave, handleDrop } = model.fileIntake;
+  const { payloadCommands } = model.composerPayload;
+  const { slashMatches, completeSlash, fileMatches, completeFile } = model.completions;
+  const { shelvedAttachments } = model.composerMarks;
+
+  return (
+    <>
+      {/* The draft and its controls: from edge to edge on a phone, in a frame on a wider
+        screen. Its own ground sets it apart from the transcript. The completion lists join its top edge.
+        A press that misses a control keeps the draft focused: a closing keyboard moves the
+        composer and nothing is sent. */}
+      <ConversationComposerFrame>
+        <ComposerSuggestions
+          kind="files"
+          items={fileMatches}
+          selectedIndex={fileIndex}
+          onSelect={(file) => completeFile(file.name)}
+        />
+        <ComposerSuggestions kind="slashes" items={slashMatches} selectedIndex={slashIndex} onSelect={completeSlash} />
+
+        {/* The C-x band stands above this frame, as wide as it. */}
+        <div
+          data-chord-anchor
+          onDragEnter={handleDragOver}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          className={`relative border-0 bg-transparent transition-colors ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
+        >
+          <ComposerPayloadShelf
+            attachments={shelvedAttachments}
+            comments={pendingComments}
+            commands={payloadCommands}
+          />
+
+          <ComposerNotice model={model} />
+
+          <ConversationComposerBody editor={<DraftEditor model={model} />} actions={<ComposerActions model={model} />} />
+        </div>
+      </ConversationComposerFrame>
+    </>
+  );
+}

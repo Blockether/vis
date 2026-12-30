@@ -2,7 +2,7 @@
 import { fireEvent, screen, within } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import { renderApp, sessionArrived } from './app-harness';
-import { listSession } from './screens/sessions-screen-harness';
+import { listSession } from '@/scenes/Sessions/sessions-screen-harness';
 
 it('opens Browser settings above a session and returns to the same tab', async () => {
   const session = listSession({ id: 'one', title: 'Preview', root: '/Users/dev/alpha' });

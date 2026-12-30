@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderApp } from './app-harness';
-import { listSession } from './screens/sessions-screen-harness';
+import { listSession } from '@/scenes/Sessions/sessions-screen-harness';
 import { loadConnections, loadConnectionsSync } from './lib/storage';
 let restore = () => {};
 afterEach(() => {

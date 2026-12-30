@@ -283,7 +283,7 @@ export default defineConfig(async ({ command, mode }) => {
       port: 5273,
       // The first transform of the app takes about a second, so the server does it at start.
       // The session screen loads after the list, and the first click must not wait for it.
-      warmup: { clientFiles: ['./src/main.tsx', './src/screens/SessionScreen.tsx'] },
+      warmup: { clientFiles: ['./src/main.tsx', './src/scenes/Session/SessionScreen.tsx'] },
     },
   };
 });

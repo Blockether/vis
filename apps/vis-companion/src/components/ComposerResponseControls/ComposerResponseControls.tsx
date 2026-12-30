@@ -1,0 +1,90 @@
+import { modelName } from '@/lib/model-name';
+import { useEffect, useRef } from 'react';
+
+import { useCommands } from '@/lib/command-registry';
+import { levelName } from '@/lib/level-name';
+import { keepKeyboard } from '@/lib/keyboard';
+import { ButtonBase } from '@/components/Button/Button';
+import type { ReactNode } from 'react';
+
+type CycleControl = {
+  label: string;
+  value: string;
+  busy: boolean;
+  cycle: () => void | Promise<void>;
+};
+
+export type ChoiceControl = {
+  label: string;
+  value: string;
+  /** Every value the next turn can use, lightest first. */
+  choices: readonly string[];
+  busy: boolean;
+  choose: (value: string) => void | Promise<void>;
+};
+
+export type ComposerResponseControlsModel = {
+  model: {
+    value: string;
+    title: string;
+    /** The provider's logo. */
+    mark?: ReactNode;
+    /** Open the picker on this button. */
+    choose: (anchor: HTMLElement | null) => void;
+    /** Each button this mounts. An open picker stands on the newest one. */
+    follow?: (anchor: HTMLElement | null) => void;
+  };
+  /** A cycle for the simplified modes, or a list of the exact levels of the model. */
+  reasoning?: ChoiceControl | CycleControl;
+  speed?: CycleControl;
+};
+
+/** The model of the next turn, in the composer's action row. Its picker holds the other knobs. */
+export function ComposerResponseControls({
+  controls,
+}: {
+  controls: ComposerResponseControlsModel;
+}) {
+  const modelButton = useRef<HTMLButtonElement>(null);
+  const { model } = controls;
+  // A remount makes a new button. The picker must not stay on the one that left.
+  const follow = model.follow;
+  useEffect(() => {
+    follow?.(modelButton.current);
+  }, [follow]);
+  // The C-x m keys still step the knobs without opening the picker.
+  const reasoning = controls.reasoning;
+  useCommands({
+    'pick-model': () => model.choose(modelButton.current),
+    'pick-reasoning':
+      reasoning &&
+      !reasoning.busy &&
+      ('cycle' in reasoning ? reasoning.cycle : () => model.choose(modelButton.current)),
+    'cycle-codex-speed': controls.speed && !controls.speed.busy && controls.speed.cycle,
+  });
+  // The logo names the provider, so the pill shows only the model. A thin rule parts
+  // the name from the level; a phone keeps the logo and the name and drops the level.
+  const name = modelName(model.value.slice(model.value.lastIndexOf('/') + 1));
+  const word = reasoning && levelName(reasoning.value);
+  const level = word && word[0]!.toUpperCase() + word.slice(1);
+  return (
+    <ButtonBase
+      ref={modelButton}
+      type="button"
+      data-composer-controls
+      onPointerDown={keepKeyboard}
+      onMouseDown={keepKeyboard}
+      onClick={(event) => model.choose(event.currentTarget)}
+      aria-label="Change provider and model"
+      title={model.title}
+      className="app-focus-ring relative vertical-target inline-flex min-w-0 shrink items-center justify-center gap-(--layout-compact) rounded-none bg-transparent px-(--layout-composer-model-inset) type-composer-copy text-dialog-foreground transition-colors hover:bg-hover hover:text-white"
+    >
+      {model.mark}
+      <span className="truncate emphasis-label">{name}</span>
+      {level && <>
+        <span data-model-rule aria-hidden="true" className="h-(--icon-mark) w-px shrink-0 bg-edge max-sm:hidden @max-[40rem]/session:hidden" />
+        <span className="shrink-0 text-dialog-hint max-sm:hidden @max-[40rem]/session:hidden">{level}</span>
+      </>}
+    </ButtonBase>
+  );
+}

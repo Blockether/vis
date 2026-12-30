@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { claimLiveVoice, updateLiveVoice } from './lib/live-voice-owner';
 import type { LiveVoiceSession, LiveVoiceView } from './lib/live-voice';
 import { renderApp } from './app-harness';
-import { listSession } from './screens/sessions-screen-harness';
+import { listSession } from '@/scenes/Sessions/sessions-screen-harness';
 
 let restore = () => {};
 afterEach(() => {

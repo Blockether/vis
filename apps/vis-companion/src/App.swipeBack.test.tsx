@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderApp, sessionArrived } from './app-harness';
-import { listSession } from './screens/sessions-screen-harness';
+import { listSession } from '@/scenes/Sessions/sessions-screen-harness';
 import { drag } from './lib/touch.fixture';
 
 let restore = () => {};

@@ -22,8 +22,8 @@ vi.mock('@capacitor/app', () => ({
 }));
 
 import { renderApp } from './app-harness';
-import { Dialog } from '@/components/ui/dialog';
-import { listSession } from './screens/sessions-screen-harness';
+import { Dialog } from '@/components/Dialog/Dialog';
+import { listSession } from '@/scenes/Sessions/sessions-screen-harness';
 import { sessionAgent } from './test-wire';
 
 let restore = () => {};

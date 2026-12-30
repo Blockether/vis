@@ -19,7 +19,7 @@ vi.mock('./lib/fleet', async (importOriginal) => {
 });
 
 import { renderApp } from './app-harness';
-import { listSession } from './screens/sessions-screen-harness';
+import { listSession } from '@/scenes/Sessions/sessions-screen-harness';
 import type { GatewayCall } from './test-gateway';
 
 let restore = () => {};

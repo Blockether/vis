@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useState, type RefObject } from 'react';
-import { DIALOG_SELECTOR } from '@/components/ui/layers';
+import { DIALOG_SELECTOR } from '@/lib/ui/layers';
 import type { ViewLogEntry } from '../lib/wire.generated';
 
 /**

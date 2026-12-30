@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { DIALOG_SELECTOR } from '@/components/ui/layers';
+import { DIALOG_SELECTOR } from '@/lib/ui/layers';
 import { OpenBrowserSettings, OpenMachineSettings, OpenScopedSettings } from './lib/open-settings';
 import { useFindKey } from './lib/find-key';
 import { normalizeBase, onGatewayUnauthorized } from './lib/gateway';
@@ -21,16 +21,16 @@ import { SessionSubscriptionHub } from './lib/subscriptions';
 import { type WebLaunch } from './lib/web-launch';
 import { paintThemePref } from './lib/theme';
 import { getThemePref } from './lib/storage';
-import { Button, SidebarToggle } from '@/components/ui/button';
-import { iconSize } from '@/components/ui/classes';
-import { BrandLogo } from './components/BrandLogo';
+import { Button, SidebarToggle } from '@/components/Button/Button';
+import { iconSize } from '@/lib/ui/classes';
+import { BrandLogo } from '@/components/BrandLogo/BrandLogo';
 import { useBrand, VIS_NAME } from './lib/brand';
 import { appIconName } from './lib/view';
-import { CommandSurface } from './components/CommandSurface';
+import { CommandSurface } from '@/components/CommandSurface/CommandSurface';
 import { CommandProvider, CommandScope } from './lib/commands';
 import { CommandRegistry, useCommands, type CommandHandlers } from './lib/command-registry';
 import { SessionActive } from './lib/session-active';
-import { UsageBar } from './components/UsageBar';
+import { UsageBar } from '@/scenes/UsageBar/UsageBar';
 import {
   AlertIcon,
   AppIcon,
@@ -41,26 +41,26 @@ import {
   SearchIcon,
   SettingsIcon,
   SidebarIcon,
-} from './components/icons';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
-import { MENU_WIDTH } from '@/components/ui/menu-sizes';
+} from '@/components/Icons/Icons';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
+import { MENU_WIDTH } from '@/lib/ui/menu-sizes';
 import { menuPosition, type MenuPosition } from './lib/anchored-menu';
-import { GlobalApps } from './components/GlobalApps';
-import { warmGlobalAppSurface } from './components/GlobalAppSurface';
-import { LiveVoiceDock } from './components/LiveVoiceDock';
+import { GlobalApps } from '@/scenes/GlobalApps/GlobalApps';
+import { warmGlobalAppSurface } from '@/scenes/GlobalApps/GlobalAppSurface';
+import { LiveVoiceDock } from '@/components/LiveVoiceDock/LiveVoiceDock';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from './lib/live-voice-owner';
 import { canOpenApp } from './lib/app-view';
 import type { LiveView } from './lib/live-view';
-import { OpenSharedSpace } from './components/pending-space-share';
-import { SessionsScreen } from './screens/SessionsScreen';
-import { IncompatibleScreen } from './screens/IncompatibleScreen';
+import { OpenSharedSpace } from '@/scenes/SessionAttachments/pending-space-share';
+import { SessionsScreen } from '@/scenes/Sessions/SessionsScreen';
+import { IncompatibleScreen } from '@/scenes/Incompatible/IncompatibleScreen';
 import { useVisualViewportShell } from './lib/viewport';
 import { isShellChromeVisible, isShellSplit, shellScreen, type ShellScreen } from './lib/shell';
 import { useDeskRail } from './lib/fit-rows';
 import { sidebarRailClass } from './lib/sidebar';
-import { EmptyPane } from './screens/EmptyPane';
-import { SessionArriving } from './screens/session/LoadingSession';
-import { ScopedSettingsScreen, warmScopedSettings } from './screens/settings/ScopedSettingsScreen';
+import { EmptyPane } from '@/components/EmptyPane/EmptyPane';
+import { SessionArriving } from '@/components/LoadingSession/LoadingSession';
+import { ScopedSettingsScreen, warmScopedSettings } from '@/scenes/Settings/ScopedSettingsScreen';
 import { useAddressRecovery, useFleetSync } from './hooks/useAppGateways';
 import { useAppNavigation, paneKey, type AppNavigation } from './hooks/useAppNavigation';
 import { useAppNotifications } from './hooks/useAppNotifications';
@@ -76,12 +76,12 @@ import { useAppNotifications } from './hooks/useAppNotifications';
 // app shell. The transcript's fallback has the label of its own loading sheet, so a
 // cold open reads as the load it already was; a dialog just arrives a frame later.
 const sessionScreen = splitScreen(
-  async () => (await import('./screens/SessionScreen')).SessionScreen,
+  async () => (await import('@/scenes/Session/SessionScreen')).SessionScreen,
   <SessionArriving />,
 );
 const SessionScreen = sessionScreen.Screen;
 const settingsDialog = splitScreen(
-  async () => (await import('./screens/SettingsScreen')).SettingsDialog,
+  async () => (await import('@/scenes/Settings/SettingsScreen')).SettingsDialog,
   null,
 );
 const SettingsDialog = settingsDialog.Screen;
@@ -214,19 +214,19 @@ function SessionPane({ className, isHeld, isBackground = false, children }: Sess
 }
 
 const SpaceConversation = splitScreen(
-  async () => (await import('./components/SharedSpaceChat')).SpaceConversation,
+  async () => (await import('@/scenes/SharedSpaceChat/SharedSpaceChat')).SpaceConversation,
   <p role="status">Loading chat…</p>,
 ).Screen;
 
 const IdentityHome = splitScreen(
-  async () => (await import('./components/IdentityHome')).IdentityHome,
+  async () => (await import('@/scenes/IdentityHome/IdentityHome')).IdentityHome,
   <Splash />,
 ).Screen;
 
 interface AppProps {
   /** Present for the signed-in page. `null` means that its login is lost. */
   identity?: ComponentProps<typeof IdentityHome> | null;
-  onInvite?: import('./components/Machines').ReviewInvitation;
+  onInvite?: import('@/scenes/Machines/Machines').ReviewInvitation;
   launch?: WebLaunch | null;
 }
 

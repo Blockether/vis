@@ -24,7 +24,7 @@ vi.mock('./wake', () => ({
 }));
 
 import { flushDiagnostics, watchComposerInputDiagnostics } from './diagnostics';
-import { renderSessionScreen } from '../screens/session-screen-harness';
+import { renderSessionScreen } from '@/scenes/Session/session-screen-harness';
 
 let textarea: HTMLTextAreaElement;
 let now = 1_000;

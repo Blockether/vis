@@ -1,4 +1,4 @@
-import { csvNumber, parseCsv } from '../components/table-data';
+import { csvNumber, parseCsv } from '@/components/DataTable/table-data';
 import {
   attachmentBytes, docKindLabel, isCodeMedia, isMarkdownMedia, isMarkupMedia, isPdfMedia, isSubtitleMedia, isTableMedia,
   isTextMedia, isZipMedia,

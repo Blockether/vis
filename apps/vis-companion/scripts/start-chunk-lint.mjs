@@ -7,7 +7,7 @@
 import path from 'node:path';
 import { startPaths } from './start-imports.mjs';
 
-const CHAT_ENGINE = ['components/ChatContent.tsx', 'pele', 'katex', 'prismjs', 'react-markdown'];
+const CHAT_ENGINE = ['scenes/ChatContent/ChatContent.tsx', 'pele', 'katex', 'prismjs', 'react-markdown'];
 
 const paths = startPaths('main.tsx', path.resolve(import.meta.dirname, '../src'));
 const failures = CHAT_ENGINE.flatMap((part) => {

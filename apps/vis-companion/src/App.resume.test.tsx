@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { renderApp } from './app-harness';
 import { rememberMachineOutage } from './lib/fleet-outage';
 import { loadOpenSession } from './lib/storage';
-import { listSession, windowReads } from './screens/sessions-screen-harness';
+import { listSession, windowReads } from '@/scenes/Sessions/sessions-screen-harness';
 
 let restore = () => {};
 afterEach(() => {

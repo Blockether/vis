@@ -19,8 +19,8 @@ export async function openDesign(page, { scene, fixture, state, theme }) {
   if (fixture) {
     // Keep measurement fixtures out of the catalogue and use its compiled stylesheet.
     await page.evaluate(async ({ fixture, state }) => {
-      const { fixtures } = await import('/src/look/layout-fixtures.ts');
-      const { showScene } = await import('/src/look/scene.ts');
+      const { fixtures } = await import('/src/dev/scenes/layout-fixtures.ts');
+      const { showScene } = await import('/src/dev/scenes/scene.ts');
       if (!Object.hasOwn(fixtures, fixture)) throw Error('Unknown fixture ' + fixture);
       const view = fixtures[fixture];
       if (state && !view.states.includes(state)) throw Error('Unknown state ' + state);

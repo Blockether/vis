@@ -4,13 +4,13 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
-import { ConversationComposerFrame } from './components/ConversationComposer';
-import { Dialog, DialogContent } from './components/ui/dialog';
-import { Popover, PopoverContent } from './components/ui/popover';
+import { ConversationComposerFrame } from '@/components/ConversationComposer/ConversationComposer';
+import { Dialog, DialogContent } from '@/components/Dialog/Dialog';
+import { Popover, PopoverContent } from '@/components/Popover/Popover';
 import { stampViewport } from './lib/host';
 
 const read = (file: string) => readFileSync(file, 'utf8');
-const sources = globSync('src/**/*.{ts,tsx}', { exclude: ['**/*.test.*', 'src/{look,prototypes,dev}/**'] })
+const sources = globSync('src/**/*.{ts,tsx}', { exclude: ['**/*.test.*', 'src/{prototypes,dev}/**'] })
   .map((file) => ({ file, source: read(file) }));
 
 // The amber fill has 1.4:1 on a light page. A focus mark needs 3:1.
@@ -27,14 +27,14 @@ it('lets a phone zoom the page, and gives its form fields 16px so focus does not
 // User report: on a phone the search was much larger than the models under it.
 it('types a search at the size of its rows on a phone', () => {
   expect(read('src/typography.css')).toMatch(/input:not\([^)]*\[data-slot='search-input'\] > input\)/);
-  expect(read('src/components/ui/search-input.tsx')).toMatch(/data-slot="search-input"[\s\S]*type-field/);
+  expect(read('src/components/SearchInput/SearchInput.tsx')).toMatch(/data-slot="search-input"[\s\S]*type-field/);
 });
 
 // User report: on a phone the draft was larger than the messages and its own suggestion.
 it('types the draft at the size of the messages on a phone', () => {
   const coarse = read('src/typography.css').split('@media (pointer: coarse)').slice(1).join('');
   expect(coarse).not.toContain('contenteditable');
-  expect(read('src/components/ComposerResponseControls.tsx')).toMatch(/data-composer-controls[\s\S]*?type-composer-copy/);
+  expect(read('src/components/ComposerResponseControls/ComposerResponseControls.tsx')).toMatch(/data-composer-controls[\s\S]*?type-composer-copy/);
 });
 
 // User report: on a phone the comment field of a preview was much larger than the page.
@@ -46,7 +46,7 @@ it('types a comment at the size of the messages on a phone', () => {
 
 // User request: the model button in the composer has no fill of its own.
 it('gives the model button no background', () => {
-  const button = read('src/components/ComposerResponseControls.tsx').split('\n').find((line) => line.includes('type-composer-copy'));
+  const button = read('src/components/ComposerResponseControls/ComposerResponseControls.tsx').split('\n').find((line) => line.includes('type-composer-copy'));
   expect(button).toMatch(/(?<![\w:-])bg-transparent/);
 });
 
@@ -80,21 +80,21 @@ it('gives stacked menu rows the same touch floor as lists and keeps compact poin
 
 it('gives the search row, the project options and the machine switch the reach of a finger', () => {
   const trigger = (file: string, mark: string) => read(file).split(mark)[1].slice(0, 700);
-  expect(trigger('src/components/ui/search-input.tsx', 'function SearchTrigger')).toContain('cn(searchRow,');
+  expect(trigger('src/components/SearchInput/SearchInput.tsx', 'function SearchTrigger')).toContain('cn(searchRow,');
   expect(trigger('src/layout.css', '@utility picker-height')).toContain('height: var(--layout-compact-height)');
   expect(read('src/layout.css')).toContain('--layout-compact-min: var(--layout-touch-target);');
-  expect(trigger('src/components/SessionNavigator.tsx', 'label="Project list options"')).toContain('project-row-height');
-  expect(trigger('src/components/SessionNavigator.tsx', 'MACHINE_TAB_CLASS =')).toContain('session-row-height');
+  expect(trigger('src/components/SessionNavigator/SessionNavigator.tsx', 'label="Project list options"')).toContain('project-row-height');
+  expect(trigger('src/components/SessionNavigator/SessionNavigator.tsx', 'MACHINE_TAB_CLASS =')).toContain('session-row-height');
 });
 
 // User decision: on a phone the composer and the bands above it reach both edges, without a frame.
 // A wider screen gives them one frame.
 it('frames the composer and its bands only from the sm width up', () => {
   const frames: Array<[string, RegExp]> = [
-    ['src/screens/session/SessionFooter.tsx', /data-live-phase className="([^"]*)"/],
-    ['src/components/AgentDock.tsx', /data-live-phase className=\{`([^`]*)`/],
-    ['src/components/AgentDock.tsx', /className=\{mix \? "([^"]*)"/],
-    ['src/components/QueuedTurnsTray.tsx', /data-chip-frame className="([^"]*)"/],
+    ['src/scenes/Session/SessionFooter.tsx', /data-live-phase className="([^"]*)"/],
+    ['src/components/AgentDock/AgentDock.tsx', /data-live-phase className=\{`([^`]*)`/],
+    ['src/components/AgentDock/AgentDock.tsx', /className=\{mix \? "([^"]*)"/],
+    ['src/scenes/QueuedTurnsTray/QueuedTurnsTray.tsx', /data-chip-frame className="([^"]*)"/],
   ];
   for (const [file, mark] of frames) {
     const frame = mark.exec(read(file))?.[1].split(' ');

@@ -47,7 +47,7 @@
     },
     {
       // The measured height decides whether the body stays mounted.
-      "files": ["src/components/ui/collapsible.tsx"],
+      "files": ["src/components/Collapsible/Collapsible.tsx"],
       "rules": { "react/set-state-in-effect": "off" }
     },
     {

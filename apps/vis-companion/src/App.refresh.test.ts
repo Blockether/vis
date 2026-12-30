@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
 
 import * as shell from './App';
-import * as appNodes from './components/AppNodes';
-import * as globalApps from './components/GlobalApps';
+import * as appNodes from '@/components/AppNodes/AppNodes';
+import * as globalApps from '@/scenes/GlobalApps/GlobalApps';
 
 // User report: each change to the app shell reloaded the whole desktop app and closed
 // its open panel. Vite's React refresh takes a module only when each export is a

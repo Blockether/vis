@@ -2,8 +2,8 @@ import { globSync, readFileSync } from 'node:fs';
 import type { ESTree } from 'vite';
 import { expect, it } from 'vitest';
 import { childNodes, parseModule, walk } from '../scripts/syntax.ts';
-import { buttonVariants } from './components/ui/button-variants';
-import { copyEdgeClass } from './components/ui/copy-button-variants';
+import { buttonVariants } from '@/components/Button/button-variants';
+import { copyEdgeClass } from '@/components/CopyButton/copy-button-variants';
 
 // Check the actual combinations. Text faces intentionally have different rules.
 function boxes(classes: string) {

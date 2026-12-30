@@ -12,7 +12,7 @@ vi.mock('./lib/deeplink', () => ({
 
 import { renderApp } from './app-harness';
 import { peekPendingShare, receiveSharedText, resetShareIntakeForTests } from './lib/share-intake';
-import { listSession } from './screens/sessions-screen-harness';
+import { listSession } from '@/scenes/Sessions/sessions-screen-harness';
 
 let restore = () => {};
 afterEach(() => {

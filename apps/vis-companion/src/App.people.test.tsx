@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { renderApp } from './app-harness';
 import { PIN, READER, ROLE } from './lib/identity-transport';
 import { mockGateway, reply } from './test-gateway';
-import { SettingsDialog } from './screens/SettingsScreen';
+import { SettingsDialog } from '@/scenes/Settings/SettingsScreen';
 
 afterEach(() => {
   cleanup();

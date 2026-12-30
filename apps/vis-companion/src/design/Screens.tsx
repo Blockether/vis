@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Select } from '../components/ui/select';
-import { Toggle } from '../components/ui/toggle';
-import { SCENES } from '../look/registry';
+import { Select } from '@/components/Select/Select';
+import { Toggle } from '@/components/Toggle/Toggle';
+import { SCENES } from '@/dev/scenes/registry';
 
 function Screen({ theme, scene }: { theme: string; scene: string }) {
   const { states } = SCENES[scene];

@@ -1,21 +1,21 @@
 import { useState, type ReactNode } from 'react';
-import { CloseIcon, ImageIcon, PasteIcon, PlusIcon, ThinkingLevelIcon } from '@/components/icons';
-import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { iconSize } from '@/components/ui/classes';
-import { ColorPicker } from '@/components/ui/color-picker';
-import { CopyButton } from '@/components/ui/copy-button';
-import { FormLabel } from '@/components/ui/form-label';
-import { Input } from '@/components/ui/input';
-import { LevelSlider } from '@/components/ui/level-slider';
-import { RadioGroup } from '@/components/ui/radio-group';
-import { RangeSlider } from '@/components/ui/range-slider';
-import { SearchInput, SearchTrigger } from '@/components/ui/search-input';
-import { Select } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
-import { Toggle } from '@/components/ui/toggle';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { CloseIcon, ImageIcon, PasteIcon, PlusIcon, ThinkingLevelIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button/Button';
+import { Checkbox } from '@/components/Checkbox/Checkbox';
+import { iconSize } from '@/lib/ui/classes';
+import { ColorPicker } from '@/components/ColorPicker/ColorPicker';
+import { CopyButton } from '@/components/CopyButton/CopyButton';
+import { FormLabel } from '@/components/FormLabel/FormLabel';
+import { Input } from '@/components/Input/Input';
+import { LevelSlider } from '@/components/LevelSlider/LevelSlider';
+import { RadioGroup } from '@/components/RadioGroup/RadioGroup';
+import { RangeSlider } from '@/components/RangeSlider/RangeSlider';
+import { SearchInput, SearchTrigger } from '@/components/SearchInput/SearchInput';
+import { Select } from '@/components/Select/Select';
+import { Switch } from '@/components/Switch/Switch';
+import { Textarea } from '@/components/Textarea/Textarea';
+import { Toggle } from '@/components/Toggle/Toggle';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
 import { Example, Row } from './Example';
 
 const saveStates = ['idle', 'dirty', 'saving', 'saved', 'error'] as const;
@@ -31,8 +31,9 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function Buttons() {
+  const [image, setImage] = useState(true);
   return (
-    <Example id="button" title="Button" summary="A label with optional icons on either side." files={['button', 'copy-button']}>
+    <Example id="button" title="Button" summary="Icons can flank the label. A separate action can remove an attachment." files={['Button', 'CopyButton']}>
       <Row compact label="default"><Button type="button">Save</Button></Row>
       <Row compact label="outline"><CopyButton value="session-42" label="Copy session ID">Copy ID</CopyButton></Row>
       <Row compact label="cancel">
@@ -42,7 +43,10 @@ function Buttons() {
       <Row compact label="destructive"><Button type="button" variant="destructive">Delete</Button></Row>
       <Row compact label="chip">
         <Button variant="chip" leadingIcon={<PasteIcon className={iconSize.chip} />}>Pasted #1</Button>
-        <Button variant="chip" leadingIcon={<ImageIcon className={iconSize.chip} />}>Image #1</Button>
+        {image ? (
+          <Button variant="chip" leadingIcon={<ImageIcon className={iconSize.chip} />}
+            trailingAction={{ 'aria-label': 'Remove image', onClick: () => setImage(false) }}>Image #1</Button>
+        ) : <Button variant="chip" onClick={() => setImage(true)}>Restore</Button>}
       </Row>
     </Example>
   );
@@ -51,7 +55,7 @@ function Buttons() {
 function Inputs() {
   const [name, setName] = useState('Workspace');
   return (
-    <Example id="input" title="Input" summary="Single-line fields." files={['input']}>
+    <Example id="input" title="Input" summary="Single-line fields." files={['Input']}>
       <Field label="Default"><Input aria-label="Name" placeholder="Name" /></Field>
       <Field label="With action">
         <Input aria-label="Project name" placeholder="Project name" value={name} onChange={event => setName(event.target.value)}
@@ -64,7 +68,7 @@ function Inputs() {
 
 function Textareas() {
   return (
-    <Example id="textarea" title="Textarea" summary="Grows as you type." files={['textarea']}>
+    <Example id="textarea" title="Textarea" summary="Grows as you type." files={['Textarea']}>
       <div className="w-full max-w-sm">
         <Textarea aria-label="Note" autoGrow placeholder="Write a note" />
       </div>
@@ -78,7 +82,7 @@ function Searches() {
   const [open, setOpen] = useState(false);
   const field = { value: query, onClear: () => setQuery(''), onChange: (event: { target: { value: string } }) => setQuery(event.target.value) };
   return (
-    <Example id="search-input" title="Search input" summary="Add a path, actions or a shortcut. Escape clears the settings query." files={['search-input']}>
+    <Example id="search-input" title="Search input" summary="Add a path, actions or a shortcut. Escape clears the settings query." files={['SearchInput']}>
       <Field label="default"><SearchInput {...field} aria-label="Search" placeholder="Search" /></Field>
       <Field label="path and action">
         <SearchInput {...field} aria-label="Search files" placeholder="Search files"
@@ -108,7 +112,7 @@ function Checkboxes() {
   const [checked, setChecked] = useState(true);
   const [mixed, setMixed] = useState<boolean | 'indeterminate'>('indeterminate');
   return (
-    <Example id="checkbox" title="Checkbox" summary="An independent choice, with a mixed state." files={['checkbox']}
+    <Example id="checkbox" title="Checkbox" summary="An independent choice, with a mixed state." files={['Checkbox']}
       variants={{ choices: checkboxChoices, selected, onSelect: setSelected }}>
       {selected === 'row' && <div className="grid w-full max-w-sm">
         <Checkbox checked={checked} onCheckedChange={setChecked}>Notifications</Checkbox>
@@ -132,7 +136,7 @@ function RadioGroups() {
   const [one, setOne] = useState<string | string[]>('local');
   const [many, setMany] = useState<string | string[]>(['local', 'shared']);
   return (
-    <Example id="radio-group" title="Radio group" summary="One choice or several from a short list." files={['radio-group']}>
+    <Example id="radio-group" title="Radio group" summary="One choice or several from a short list." files={['RadioGroup']}>
       <Field label="Single"><RadioGroup id="design-radio-one" label="Single" options={options} value={one} disabled={false} onChange={setOne} /></Field>
       <Field label="Multiple"><RadioGroup id="design-radio-many" label="Multiple" options={options} value={many} disabled={false} onChange={setMany} /></Field>
       <Field label="Disabled"><RadioGroup id="design-radio-off" label="Disabled" options={options} value="remote" disabled onChange={setOne} /></Field>
@@ -143,7 +147,7 @@ function RadioGroups() {
 function Toggles() {
   const [pressed, setPressed] = useState(false);
   return (
-    <Example id="toggle" title="Toggle" summary="A button that stays pressed." files={['toggle']}>
+    <Example id="toggle" title="Toggle" summary="A button that stays pressed." files={['Toggle']}>
       <Row label="outline">
         <Toggle pressed={pressed} onPressedChange={setPressed}>Pin</Toggle>
         <Toggle defaultPressed>Follow</Toggle>
@@ -159,7 +163,7 @@ function Toggles() {
 function ToggleGroups() {
   const [value, setValue] = useState('local');
   return (
-    <Example id="toggle-group" title="Toggle group" summary="Pick one location. Arrow keys skip unavailable options." files={['toggle-group']}>
+    <Example id="toggle-group" title="Toggle group" summary="Pick one location. Arrow keys skip unavailable options." files={['ToggleGroup']}>
       <Row label="picker">
         <ToggleGroup type="single" variant="picker" aria-label="Location" value={value} onValueChange={setValue}>
           {options.map(({ value, label }) => (
@@ -174,7 +178,7 @@ function ToggleGroups() {
 function Switches() {
   const [checked, setChecked] = useState(true);
   return (
-    <Example id="switch" title="Switch" summary="Turns a setting on or off at once." files={['switch']}>
+    <Example id="switch" title="Switch" summary="Turns a setting on or off at once." files={['Switch']}>
       <Row label="default"><Switch label="Default" checked={checked} onCheckedChange={setChecked} /></Row>
       <Row label="sm"><Switch label="Small" size="sm" checked={checked} onCheckedChange={setChecked} /></Row>
       <Row label="busy"><Switch label="Busy" isBusy checked={checked} onCheckedChange={setChecked} /></Row>
@@ -201,7 +205,7 @@ function RangeSliders() {
   const [selected, setSelected] = useState(rangeChoices[0].id);
   const vertical = selected === 'vertical';
   return (
-    <Example id="range-slider" title="Range slider" summary="Change the track without losing the current value." files={['range-slider']}
+    <Example id="range-slider" title="Range slider" summary="Change the track without losing the current value." files={['RangeSlider']}
       variants={{ choices: rangeChoices, selected, onSelect: setSelected }}>
       <RangeSlider aria-label="Value" aria-orientation={vertical ? 'vertical' : 'horizontal'}
         className={vertical ? 'h-28 w-11' : 'min-w-0 max-w-sm flex-1'} disabled={selected === 'disabled'}
@@ -215,7 +219,7 @@ function LevelSliders() {
   const [level, setLevel] = useState('medium');
   const [selected, setSelected] = useState(levelChoices[0].id);
   return (
-    <Example id="level-slider" title="Level slider" summary="Choose a level. Wider tracks also show a hint." files={['level-slider']}
+    <Example id="level-slider" title="Level slider" summary="Choose a level. Wider tracks also show a hint." files={['LevelSlider']}
       variants={{ choices: levelChoices, selected, onSelect: setSelected }}>
       <div className="w-full min-w-0 max-w-sm">
         {selected === 'fixed' ? <LevelSlider label="Fixed effort" levels={['standard']} value="standard" onPick={() => {}} /> :
@@ -232,7 +236,7 @@ function Selects() {
   const [empty, setEmpty] = useState('');
   const [values, setValues] = useState(['local']);
   return (
-    <Example id="select" title="Select" summary="One choice or a filter in an anchored list." files={['select']}>
+    <Example id="select" title="Select" summary="One choice or a filter in an anchored list." files={['Select']}>
       <Field label="Single"><Select aria-label="Single" className="w-full" options={options} value={value} onValueChange={setValue} /></Field>
       <Field label="Placeholder"><Select aria-label="Placeholder" className="w-full" placeholder="Choose a place" options={options} value={empty} onValueChange={setEmpty} /></Field>
       <Field label="Multiple"><Select aria-label="Multiple" className="w-full" noneLabel="All places" options={options} value={values} onValueChange={setValues} /></Field>
@@ -256,7 +260,7 @@ function ColorPickers() {
   // A new key loads the picked colour into the open editor.
   const [picks, setPicks] = useState(0);
   return (
-    <Example id="color-picker" title="Color picker" summary="A swatch, pen presets or an open editor." files={['color-picker']}>
+    <Example id="color-picker" title="Color picker" summary="A swatch, pen presets or an open editor." files={['ColorPicker']}>
       <Field label="Swatch"><ColorPicker label="Swatch" color={color} onColor={setColor} /></Field>
       <Field label="Presets"><ColorPicker label="Custom colour" color={color} onColor={setColor} presets={pens} /></Field>
       <Field label="Inline"><ColorPicker key={picks} inline label="Inline colour" color={custom} onColor={setCustom}
@@ -268,7 +272,7 @@ function ColorPickers() {
 function FormLabels() {
   const [name, setName] = useState('Workspace');
   return (
-    <Example id="form-label" title="Form label" summary="A settings row with a hint and save status." files={['form-label']}>
+    <Example id="form-label" title="Form label" summary="A settings row with a hint and save status." files={['FormLabel']}>
       <div className="grid w-full min-w-0 max-w-xl gap-(--layout-md)">
         <FormLabel label="With hint" hint="Shown in the session list." tag={<span className="text-dialog-hint"> optional</span>}>
           <Input value={name} onChange={(event) => setName(event.target.value)} />

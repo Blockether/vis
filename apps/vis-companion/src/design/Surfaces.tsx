@@ -1,31 +1,31 @@
 import { useState, type MouseEvent } from 'react';
-import { CopyIcon, FolderIcon, LogIcon, SidebarTabIcon, MoreIcon, PencilIcon, RefreshIcon, TrashIcon } from '../components/icons';
-import { Alert } from '../components/ui/alert';
-import { Avatar } from '../components/ui/avatar';
-import { Button } from '../components/ui/button';
-import { CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible';
-import { Dialog, DialogContent, DialogDescription, DialogPaneHeader } from '../components/ui/dialog';
+import { CopyIcon, FolderIcon, LogIcon, SidebarTabIcon, MoreIcon, PencilIcon, RefreshIcon, TrashIcon } from '@/components/Icons/Icons';
+import { Alert } from '@/components/Alert/Alert';
+import { Avatar } from '@/components/Avatar/Avatar';
+import { Button } from '@/components/Button/Button';
+import { CollapsibleContent, CollapsibleTrigger } from '@/components/Collapsible/Collapsible';
+import { Dialog, DialogContent, DialogDescription, DialogPaneHeader } from '@/components/Dialog/Dialog';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuNote, DropdownMenuSeparator,
   type DropdownMenuEntry,
-} from '../components/ui/dropdown-menu';
-import { FloatingWindow } from '../components/ui/floating-window';
-import { IconText } from '../components/ui/icon-text';
-import { Item, ItemChoice, ItemChoiceCell, ItemConfirm, ItemGroup, ItemOption } from '../components/ui/item';
-import { Kbd } from '../components/ui/kbd';
-import { MENU_WIDTH, PANEL_SIZES } from '../components/ui/menu-sizes';
-import { PhaseMeta } from '../components/ui/phase-meta';
-import { Popover, PopoverContent } from '../components/ui/popover';
-import { SaveIndicator } from '../components/ui/save-status';
-import { SettingInfo } from '../components/ui/setting-info';
-import { Sheet, type SheetSide } from '../components/ui/sheet';
-import { Skeleton } from '../components/ui/skeleton';
-import { Spinner } from '../components/ui/spinner';
-import { Tabs } from '../components/ui/tabs';
-import { Text } from '../components/ui/text';
-import { TimeLabel } from '../components/ui/time-label';
-import { Toast } from '../components/ui/toast';
-import { Tooltip } from '../components/ui/tooltip';
+} from '@/components/DropdownMenu/DropdownMenu';
+import { FloatingWindow } from '@/components/FloatingWindow/FloatingWindow';
+import { IconText } from '@/components/IconText/IconText';
+import { Item, ItemChoice, ItemChoiceCell, ItemConfirm, ItemGroup, ItemOption } from '@/components/Item/Item';
+import { Kbd } from '@/components/Kbd/Kbd';
+import { MENU_WIDTH, PANEL_SIZES } from '@/lib/ui/menu-sizes';
+import { PhaseMeta } from '@/components/PhaseMeta/PhaseMeta';
+import { Popover, PopoverContent } from '@/components/Popover/Popover';
+import { SaveIndicator } from '@/components/SaveIndicator/SaveIndicator';
+import { SettingInfo } from '@/components/SettingInfo/SettingInfo';
+import { Sheet, type SheetSide } from '@/components/Sheet/Sheet';
+import { Skeleton } from '@/components/Skeleton/Skeleton';
+import { Spinner } from '@/components/Spinner/Spinner';
+import { Tabs } from '@/components/Tabs/Tabs';
+import { Text } from '@/components/Text/Text';
+import { TimeLabel } from '@/components/TimeLabel/TimeLabel';
+import { Toast } from '@/components/Toast/Toast';
+import { Tooltip } from '@/components/Tooltip/Tooltip';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { Example, Row } from './Example';
 
@@ -45,7 +45,7 @@ const column = 'flex w-full min-w-0 flex-col gap-(--layout-sm)';
 function AlertExample() {
   const [isShown, setShown] = useState(true);
   return (
-    <Example id="alert" title="Alert" summary="A message that stays in the page." files={['alert']}>
+    <Example id="alert" title="Alert" summary="A message that stays in the page." files={['Alert']}>
       <div className={column}>
         {(['info', ...levels] as const).map((variant) => <Alert key={variant} variant={variant}>This is the {variant} alert.</Alert>)}
         {isShown ? (
@@ -69,7 +69,7 @@ function ToastExample() {
   const [index, setIndex] = useState(0);
   const turn = (step: number) => setIndex((index + step + levels.length) % levels.length);
   return (
-    <Example id="toast" title="Toast" summary="A short notice with pages and a time limit." files={['toast']}>
+    <Example id="toast" title="Toast" summary="A short notice with pages and a time limit." files={['Toast']}>
       <div className="grid w-full gap-(--layout-md) sm:grid-cols-2">
         {levels.filter((variant) => !dismissed.includes(variant)).map((variant) => (
           <Toast key={variant} variant={variant} title={variant} source="Vis" onDismiss={() => dismiss(variant)}>Notice level: {variant}.</Toast>
@@ -91,7 +91,7 @@ function ToastExample() {
 function CollapsibleExample() {
   const [open, setOpen] = useState<string>();
   return (
-    <Example id="collapsible" title="Collapsible" summary="A label that opens the content below it." files={['collapsible']}>
+    <Example id="collapsible" title="Collapsible" summary="A label that opens the content below it." files={['Collapsible']}>
       <div className="isolate grid w-full gap-x-(--layout-lg) sm:grid-cols-2">
         {folds.map((variant) => (
           <div key={variant} className="min-w-0">
@@ -112,7 +112,7 @@ function ItemExample() {
   const [selected, setSelected] = useState<string>(projects[0]);
   const [isAsking, setAsking] = useState(false);
   return (
-    <Example id="item" title="Item" summary="Rows, choices, options and a confirmation in place." files={['item']}>
+    <Example id="item" title="Item" summary="Rows, choices, options and a confirmation in place." files={['Item']}>
       <div className="grid w-full items-start gap-(--layout-lg) sm:grid-cols-2">
         <ItemGroup>
           {projects.map((name) => (
@@ -167,7 +167,7 @@ function TabVariant({ variant }: { variant: 'default' | 'bar' | 'digest' }) {
 
 function TabsExample() {
   return (
-    <Example id="tabs" title="Tabs" summary="Views that share one panel. Arrow keys move between them." files={['tabs']}>
+    <Example id="tabs" title="Tabs" summary="Views that share one panel. Arrow keys move between them." files={['Tabs']}>
       <TabVariant variant="default" />
       <TabVariant variant="bar" />
       <TabVariant variant="digest" />
@@ -193,7 +193,7 @@ function DropdownMenuExample() {
     if (id === 'wrap') setWrapped(!isWrapped);
   };
   return (
-    <Example id="dropdown-menu" title="Dropdown menu" summary="Commands with levels, checks and hints." files={['dropdown-menu']}>
+    <Example id="dropdown-menu" title="Dropdown menu" summary="Commands with levels, checks and hints." files={['DropdownMenu']}>
       <DropdownMenu label="Actions" items={items} onSelect={select} />
       <DropdownMenu label="Spacious" items={items} onSelect={select} spacious />
       <DropdownMenu label="More actions" icon={<MoreIcon className="size-(--icon-action)" />} items={items} onSelect={select} />
@@ -222,7 +222,7 @@ function PopoverExample() {
   const show = (size: typeof panels[number], event: MouseEvent<HTMLButtonElement>) =>
     setPanel({ size, at: menuPosition(event.currentTarget.getBoundingClientRect(), PANEL_SIZES[size].width) });
   return (
-    <Example id="popover" title="Popover" summary="A panel beside its control, and a note for a setting." files={['popover', 'setting-info']}>
+    <Example id="popover" title="Popover" summary="A panel beside its control, and a note for a setting." files={['Popover', 'SettingInfo']}>
       {panels.map((size) => <Button key={size} aria-haspopup="dialog" onClick={(event) => show(size, event)}>{size}</Button>)}
       <span className="inline-flex items-center gap-(--layout-xs)">
         <Text variant="label">Setting info</Text>
@@ -246,7 +246,7 @@ function DialogExample() {
   const [variant, setVariant] = useState<typeof dialogs[number]>();
   const close = () => setVariant(undefined);
   return (
-    <Example id="dialog" title="Dialog" summary="A modal task. Its size follows the content." files={['dialog']}>
+    <Example id="dialog" title="Dialog" summary="A modal task. Its size follows the content." files={['Dialog']}>
       {dialogs.map((name) => <Button key={name} aria-haspopup="dialog" onClick={() => setVariant(name)}>{name}</Button>)}
       <DialogPaneHeader className="w-full border border-edge" title="Pane header" subtitle="Beside the chat"
         actions={<Button variant="ghost" size="icon" aria-label="Copy"><CopyIcon className="size-(--icon-action)" /></Button>} />
@@ -268,7 +268,7 @@ function SheetExample() {
   const [side, setSide] = useState<SheetSide>();
   const close = () => setSide(undefined);
   return (
-    <Example id="sheet" title="Sheet" summary="A dialog that joins one edge of the window." files={['sheet']}>
+    <Example id="sheet" title="Sheet" summary="A dialog that joins one edge of the window." files={['Sheet']}>
       {sides.map((name) => <Button key={name} aria-haspopup="dialog" onClick={() => setSide(name)}>{name}</Button>)}
       {side && (
         <Sheet side={side} onOpenChange={close}>
@@ -284,7 +284,7 @@ function SheetExample() {
 function FloatingWindowExample() {
   const [isOpen, setOpen] = useState(false);
   return (
-    <Example id="floating-window" title="Floating window" summary="Drag the bar or resize the corner. A phone uses the full pane." files={['floating-window']}>
+    <Example id="floating-window" title="Floating window" summary="Drag the bar or resize the corner. A phone uses the full pane." files={['FloatingWindow']}>
       <Button aria-haspopup="dialog" onClick={() => setOpen(true)}>Open window</Button>
       {isOpen && (
         <FloatingWindow title="Example window" onClose={() => setOpen(false)}>
@@ -298,24 +298,24 @@ function FloatingWindowExample() {
 export function Surfaces() {
   return (
     <>
-      <Example id="text" title="Text" summary="The type roles and inks." files={['text']}>
+      <Example id="text" title="Text" summary="The type roles and inks." files={['Text']}>
         <div className="grid w-full items-baseline gap-(--layout-md) sm:grid-cols-2">
           {texts.map((variant) => <Text key={variant} variant={variant}>{variant}</Text>)}
         </div>
         {inks.map((ink) => <Text key={ink} variant="label" ink={ink}>{ink} ink</Text>)}
         <Text variant="label" size="compact">compact label</Text>
       </Example>
-      <Example id="avatar" title="Avatar" summary="Initials in three sizes." files={['avatar']}>
+      <Example id="avatar" title="Avatar" summary="Initials in three sizes." files={['Avatar']}>
         {(['small', 'medium', 'large'] as const).map((size) => <Avatar key={size} name="Vis Agent" size={size} />)}
         <Avatar name="Vis" size="large" />
       </Example>
-      <Example id="kbd" title="Keyboard key" summary="The visible key of a shortcut." files={['kbd']}>
+      <Example id="kbd" title="Keyboard key" summary="The visible key of a shortcut." files={['Kbd']}>
         {['ArrowUp', 'Enter', 'Escape', 'q'].map((key) => <Kbd key={key} keyName={key} />)}
         <Kbd keyName="Enter" lit />
         <Kbd keyName="Enter" size="text" className="type-body" />
         <span className={hint}>Pointer only: <Kbd keyName="k" pointerOnly /></span>
       </Example>
-      <Example id="time-label" title="Time and metadata" summary="Times, icon labels and the end of a phase line." files={['time-label', 'icon-text', 'phase-meta']}>
+      <Example id="time-label" title="Time and metadata" summary="Times, icon labels and the end of a phase line." files={['TimeLabel', 'IconText', 'PhaseMeta']}>
         <TimeLabel>12s</TimeLabel>
         <TimeLabel clock>1m 24s</TimeLabel>
         <TimeLabel clock divided>3m 08s</TimeLabel>
@@ -332,22 +332,22 @@ export function Surfaces() {
       <TabsExample />
       <AlertExample />
       <ToastExample />
-      <Example id="save-status" title="Save status" summary="A mark beside a setting. Idle shows nothing and Saved is only read aloud." files={['save-status']}>
+      <Example id="save-status" title="Save status" summary="A mark beside a setting. Idle shows nothing and Saved is only read aloud." files={['SaveIndicator']}>
         {(['idle', 'dirty', 'saving', 'saved', 'error'] as const).map((status) => (
           <span key={status} className={`inline-flex items-center ${hint}`}>{status}<SaveIndicator status={status} label={status} /></span>
         ))}
       </Example>
-      <Example id="spinner" title="Spinner" summary="Work in progress, with the patterns of the terminal." files={['spinner']}>
+      <Example id="spinner" title="Spinner" summary="Work in progress, with the patterns of the terminal." files={['Spinner']}>
         <Row label="default"><Spinner /><Spinner variant="accent" /></Row>
         {(['braille', 'dots', 'line', 'pulse'] as const).map((pattern) => (
           <Row key={pattern} label={pattern}><Spinner pattern={pattern} /><Spinner pattern={pattern} variant="accent" /></Row>
         ))}
       </Example>
-      <Example id="skeleton" title="Skeleton" summary="The place of content that loads." files={['skeleton']}>
+      <Example id="skeleton" title="Skeleton" summary="The place of content that loads." files={['Skeleton']}>
         <Row label="text"><div className="w-full"><Skeleton variant="text" lines={3} /></div></Row>
         <Row label="block"><div className="w-full"><Skeleton variant="block" lines={1} /></div></Row>
       </Example>
-      <Example id="tooltip" title="Tooltip" summary="A note on mouse hover or keyboard focus." files={['tooltip']}>
+      <Example id="tooltip" title="Tooltip" summary="A note on mouse hover or keyboard focus." files={['Tooltip']}>
         <Tooltip content="This note opens on hover."><Text variant="label">Hover this label</Text></Tooltip>
         <Tooltip content="This note also opens on keyboard focus." opensOnFocus><Button>Hover or focus</Button></Tooltip>
       </Example>

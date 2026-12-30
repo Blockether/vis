@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { renderApp } from './app-harness';
-import { listSession, renderSessionsScreen } from './screens/sessions-screen-harness';
+import { listSession, renderSessionsScreen } from '@/scenes/Sessions/sessions-screen-harness';
 
 let restore = () => {};
 afterEach(() => {

@@ -12,7 +12,7 @@ const results = await Promise.all(
         const args = check === 'design-lint'
           ? ['node_modules/vitest/vitest.mjs', 'run', '--project', 'unit', 'src/layout.test.ts', 'src/tokens.test.ts',
               'src/typography.test.ts', 'src/colors.test.ts', 'src/icon-controls.test.ts', 'src/theme-surfaces.test.ts',
-              'src/components/ui/button.test.tsx']
+              'src/components/Button/Button.test.tsx']
           : [new URL(`./${check}.mjs`, import.meta.url).pathname];
         const child = spawn(process.execPath, args, {
           stdio: ['ignore', 'pipe', 'pipe'],

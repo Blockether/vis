@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState, type ComponentType } from 'react';
-import { SidebarIcon } from '../components/icons';
-import { Button } from '../components/ui/button';
-import { iconSize } from '../components/ui/classes';
-import { SearchInput } from '../components/ui/search-input';
+import { SidebarIcon } from '@/components/Icons/Icons';
+import { Button } from '@/components/Button/Button';
+import { iconSize } from '@/lib/ui/classes';
+import { SearchInput } from '@/components/SearchInput/SearchInput';
 import { paintThemePref } from '../lib/theme';
-import { AppearancePickers } from '../screens/settings/AppearanceRows';
+import { AppearancePickers } from '@/scenes/Settings/AppearanceRows';
 import { Controls } from './Controls';
 import { Screens } from './Screens';
 import { AttachedControls, Directory, Foundations } from './Foundations';

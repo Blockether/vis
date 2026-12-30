@@ -1,0 +1,229 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '@/dev/story-data';
+import { sessionRowKey } from '@/lib/fleet';
+import type { GatewayClient } from '@/lib/gateway';
+import type { Session } from '@/lib/wire.generated';
+import { MachineSpaces, ProjectGroup, type SessionRowsContext } from './SessionProjectGroups';
+import { withWall } from './wall.fixture';
+
+const conn = STORY_FLEET_CONNS[0];
+const ROOT = STORY_NEWER_PROJECT.root;
+const GROUP = 'status-space';
+const NAME = 'Work needing attention';
+
+function row(id: string, changes: Partial<Session> = {}): Session {
+  return {
+    ...STORY_NEWER_PROJECT.rows[0],
+    id, title: id, space_ids: [GROUP], live: false, is_awaiting_input: false,
+    awaiting_input_count: 0, is_unread: false, unread_answers: 0,
+    answer_count: 6, archived_at: null, ...changes,
+  };
+}
+
+function statusRows(): Session[] {
+  return [
+    row('input-a', { live: true, is_awaiting_input: true, awaiting_input_count: 3 }),
+    row('input-b', { live: true, is_awaiting_input: true, awaiting_input_count: 1 }),
+    row('running', { live: true }),
+    row('new-a', { is_unread: true, unread_answers: 5 }),
+    row('new-b', { is_unread: true, unread_answers: 1 }),
+    ...Array.from({ length: 9 }, (_, index) => row(`idle-${index}`)),
+    row('other-running', { space_ids: ['other-space'], live: true }),
+  ];
+}
+
+function mount(initialRows = statusRows(), shared?: React.ComponentProps<typeof MachineSpaces>['shared']) {
+  const server = { rows: initialRows };
+  const loose = Array.from({ length: 21 }, (_, index) => row(`loose-${index}`, {
+    space_ids: [], is_unread: true, unread_answers: 1,
+  }));
+  const client = withWall({
+    base: conn.url,
+    heldProjectPage: () => null,
+    heldSpaces: () => null,
+    headSpaces: () => null,
+    isSessionDeleted: () => false,
+    listProjectPage: vi.fn(async (_root: string, limit: number, after: string) => {
+      const start = after ? Number(after.replace('after-', '')) : 0;
+      return {
+        rows: loose.slice(start, start + limit), total: loose.length,
+        // The same HITL row can occur in both sidecars. Count that session once.
+        awaiting: server.rows.filter((session) => session.is_awaiting_input),
+        spaceSessions: after ? [] : server.rows,
+        nextCursor: start + limit < loose.length ? `after-${start + limit}` : '',
+      };
+    }),
+    listSpaces: vi.fn(async () => ({
+      spaces: [
+        { id: GROUP, name: NAME, color: 'blue',
+          session_count: server.rows.filter((session) => session.space_ids?.includes(GROUP)).length },
+        { id: 'other-space', name: 'Other work', color: null, session_count: 1 },
+        { id: 'empty-space', name: 'Empty work', color: null, session_count: 0 },
+      ],
+      total: 3, session_total: server.rows.length, offset: 0, limit: null, has_more: false,
+    })),
+    prefetchTranscript: vi.fn(),
+  });
+  let context: SessionRowsContext = {
+    getClient: () => client as unknown as GatewayClient,
+    drafts: {}, needle: '', openRow: null, previewId: null, preview: null,
+    actions: {
+      commands: { open: vi.fn(), rename: vi.fn(async () => {}), requestDelete: vi.fn(), toggleStar: vi.fn() },
+      deletion: { target: null, isBusy: false, error: null, confirm: vi.fn(), cancel: vi.fn() },
+    },
+  };
+  let revision = 0;
+  const project = () => (
+    <>
+    <MachineSpaces
+      shared={shared}
+      projects={[{ root: ROOT, label: 'Project', projectId: STORY_NEWER_PROJECT.projectId,
+        sessions: [], tally: { count: loose.length, live: 99, awaiting: 99, unread: 99 } }]}
+      machine={{ conn, sessions: [] }}
+      context={context}
+      reading={{ pageSize: 10, isVisible: true, revision }}
+      creation={{ state: null, start: vi.fn(async () => {}), importSnapshot: vi.fn() }}
+    />
+    <ProjectGroup
+      group={{ root: ROOT, label: 'Project', projectId: STORY_NEWER_PROJECT.projectId,
+        sessions: [], tally: { count: loose.length, live: 99, awaiting: 99, unread: 99 } }}
+      machine={{ conn, sessions: [] }}
+      context={context}
+      reading={{ pageSize: 10, isVisible: true, revision }}
+      creation={{ state: null, start: vi.fn(async () => {}), importSnapshot: vi.fn() }}
+      initiallyOpen
+    />
+    </>
+  );
+  const view = render(project());
+  return {
+    server, client,
+    update(changes: Partial<SessionRowsContext> = {}, refresh = false) {
+      context = { ...context, ...changes };
+      if (refresh) revision += 1;
+      view.rerender(project());
+    },
+  };
+}
+
+function heading(name = NAME) {
+  return screen.getByRole('button', { name: `Space ${name}` });
+}
+
+function expectCounts(
+  input: number, live: number, unread: number, name = NAME, stopped = 0,
+) {
+  const scope = within(heading(name));
+  const labels = [['HITL', input], ['LIVE', live], ['STOPPED', stopped], ['NEW', unread]] as const;
+  for (const [label, count] of labels) {
+    if (count > 0) expect(scope.getByText(`${count} ${label}`)).toBeVisible();
+    else expect(scope.queryByText(new RegExp(`^[0-9]+ ${label}$`))).toBeNull();
+  }
+  // Regression: group statuses need neutral dots, without leading or trailing separators.
+  const counts = labels.map(([, count]) => count).filter((count) => count > 0);
+  const separators = scope.queryAllByText('·');
+  expect(separators).toHaveLength(Math.max(0, counts.length - 1));
+  for (const separator of separators) expect(separator).toHaveAttribute('aria-hidden', 'true');
+}
+
+beforeEach(() => { localStorage.clear(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+// Production Space bands. Please keep identity matching independent of display names.
+it('keeps the session shelf with its chat, not a same-name guest room', async () => {
+  const open = vi.fn();
+  mount(statusRows(), { open, openSession: vi.fn(), spaces: [
+    { id: 'guest', name: NAME, owner: 'Bob', publish: false },
+    { id: 'linked', name: 'Old name', local: GROUP, pins: [{id: 'input-a', title: 'Duplicate pin'}], owner: 'Alice', publish: true },
+  ] });
+  await waitFor(() => expect(screen.getAllByRole('button', { name: `Space ${NAME}` })).toHaveLength(2));
+  expect(screen.queryByRole('button', { name: 'Space Old name' })).toBeNull();
+  const linked = screen.getByText('Shared by Alice').closest('[data-motion-key]');
+  expect(screen.queryByText('Duplicate pin')).toBeNull();
+  expect(linked?.querySelector('[data-session-id="input-a"]')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Chat in Old name' }));
+  expect(open).toHaveBeenCalledWith('linked');
+});
+
+describe('session group status counts', () => {
+
+  it('counts the complete group once alongside its rows, without reading conversations', async () => {
+    const { client } = mount();
+    await waitFor(() => expectCounts(2, 1, 2));
+    expectCounts(0, 1, 0, 'Other work');
+    expectCounts(0, 0, 0, 'Empty work');
+    expect(document.querySelector('[data-session-id="input-a"]')).toBeVisible();
+    expect(client.prefetchTranscript).not.toHaveBeenCalled();
+    expect(heading()).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('keeps complete counts in a grown loose list and refreshes HITL after an answer', async () => {
+    const { server, update } = mount();
+    await waitFor(() => expectCounts(2, 1, 2));
+    fireEvent.click(screen.getByRole('button', { name: 'Show more sessions' }));
+    expectCounts(2, 1, 2);
+
+    // One answered prompt still leaves this session waiting on two more prompts.
+    server.rows = server.rows.map((session) => session.id === 'input-a'
+      ? { ...session, awaiting_input_count: 2 } : session);
+    update({}, true);
+    await waitFor(() => expectCounts(2, 1, 2));
+    server.rows = server.rows.map((session) => session.id === 'input-a'
+      ? { ...session, is_awaiting_input: false, awaiting_input_count: 0 } : session);
+    update({}, true);
+    await waitFor(() => expectCounts(1, 2, 2));
+  });
+
+  it('clears visited NEW locally, keeps HITL, and counts a later answer again', async () => {
+    const { server, update } = mount();
+    await waitFor(() => expectCounts(2, 1, 2));
+    update({ openRow: sessionRowKey(conn, 'new-a') });
+    expectCounts(2, 1, 1);
+    update({ openRow: sessionRowKey(conn, 'input-a'),
+      readFloors: new Map([[sessionRowKey(conn, 'new-a'), 6]]) });
+    expectCounts(2, 1, 1);
+    update({ openRow: null });
+    expectCounts(2, 1, 1);
+
+    server.rows = server.rows.map((session) => session.id === 'new-a'
+      ? { ...session, answer_count: 7, unread_answers: 6 } : session);
+    update({}, true);
+    await waitFor(() => expectCounts(2, 1, 2));
+    server.rows = server.rows.map((session) => session.id === 'new-b'
+      ? { ...session, is_unread: false, unread_answers: 0 } : session);
+    update({}, true);
+    await waitFor(() => expectCounts(2, 1, 1));
+  });
+
+  it('removes zero badges after sessions move to another group', async () => {
+    const { server, update } = mount([row('input', { live: true, is_awaiting_input: true })]);
+    await waitFor(() => expectCounts(1, 0, 0));
+    server.rows = server.rows.map((session) => ({ ...session, space_ids: ['other-space'] }));
+    update({}, true);
+    await waitFor(() => {
+      expectCounts(0, 0, 0);
+      expectCounts(1, 0, 0, 'Other work');
+    });
+    expect(heading()).not.toHaveAttribute('aria-describedby');
+  });
+
+  // Regression, user report (paraphrased: STOPPED is missing from the group headers): a
+  // stopped conversation was counted as NEW.
+  it('counts a stopped conversation as STOPPED, never as NEW', async () => {
+    const { update } = mount([
+      row('stopped', { is_unread: true, unread_answers: 1, was_interrupted: true }),
+      row('failed', { is_unread: true, unread_answers: 2, was_failed: true }),
+      row('new', { is_unread: true, unread_answers: 1 }),
+      // A stopped turn that the reader has seen is not news.
+      row('read', { was_interrupted: true }),
+    ]);
+    await waitFor(() => expectCounts(0, 0, 1, NAME, 2));
+
+    // The reader opens one stopped conversation: it leaves STOPPED, and NEW stays.
+    update({ openRow: sessionRowKey(conn, 'stopped') });
+    expectCounts(0, 0, 1, NAME, 1);
+  });
+});

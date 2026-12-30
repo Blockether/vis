@@ -1,7 +1,7 @@
 import { globSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { buttonVariants } from './components/ui/button-variants';
-import { iconControlClass, iconSize } from './components/ui/classes';
+import { buttonVariants } from '@/components/Button/button-variants';
+import { iconControlClass, iconSize } from '@/lib/ui/classes';
 import { properties } from './design/properties';
 import { THEMES } from './lib/themes.generated';
 
@@ -142,7 +142,7 @@ it('catches a hand-written icon size', () => {
 });
 
 it('sizes each icon of Companion by role', () => {
-  expect(sources.filter(({ file }) => !/^src\/(?:look|prototypes|dev)\//.test(file))
+  expect(sources.filter(({ file }) => !/^src\/(?:prototypes|dev)\//.test(file))
     .flatMap(({ file, source }) => handSizes(source).map((size) => `${file} ${size}`))).toEqual([]);
 });
 
@@ -162,12 +162,12 @@ it('gives the icon controls of every bar one size and one gap', () => {
 
 const componentRoles = new Map([
   ['search-input', 'search'], ['color-picker', 'swatch-picker'],
-  ['color-editor', 'swatch-editor'], ['dictate-button', 'dictate'],
+  ['color-editor', 'swatch-editor'], ['dictate-button', 'dictate'], ['save-indicator', 'save-status'],
 ]);
 
 // Wrappers keep the slot of the control they render. Check the marker used by their own rule.
 const wrapperMarkers = new Map([
-  ['level-slider', 'level-slider'], ['dictate-button', 'data-dictate'], ['save-status', 'data-save-status'],
+  ['level-slider', 'level-slider'], ['dictate-button', 'data-dictate'], ['save-indicator', 'data-save-status'],
   ['setting-info', 'data-setting-info'], ['sheet', 'data-side'],
 ]);
 
@@ -180,13 +180,21 @@ function checkComponent(name: string, source: string, css: string) {
   if (!css.includes('var(--' + role + '-')) return 'missing component variable';
 }
 
+const catalogue = ['Foundations', 'Controls', 'Surfaces'].map((part) => readFileSync('src/design/' + part + '.tsx', 'utf8')).join('\n');
+const controls = new Set(Array.from(catalogue.matchAll(/components\/(?!Icons)(\w+)\/\1'/g), ([, name]) => name));
+/** The kebab-case name of a shared control, from the path of its component. */
+function control(file: string) {
+  const name = file.match(/^src\/components\/(\w+)\/\1\.tsx$/)?.[1];
+  return name && controls.has(name) ? name.replace(/(?<=[a-z])(?=[A-Z])/g, '-').toLowerCase() : undefined;
+}
+
 it('requires a theme binding even when a new UI file forgets its slot', () => {
   const css = readFileSync('src/component-colors.css', 'utf8');
   expect(checkComponent('sample', '<div />', css)).toBe('missing component marker');
   expect(checkComponent('sample', '<div data-slot="sample" />', css)).toBe('missing component variable');
   for (const { file, source } of sources) {
-    if (!file.startsWith('src/components/ui/') || !file.endsWith('.tsx')) continue;
-    const name = file.split('/').at(-1)!.slice(0, -4);
+    const name = control(file);
+    if (!name) continue;
     expect(checkComponent(name, source, css), file).toBeUndefined();
   }
 });
@@ -243,7 +251,7 @@ it('gives shared controls, navigation, composer and activity rows a minimum heig
   const local = /\bmin-h-(?:[1-9]\d*(?:\.\d+)?|\[\d+(?:px|rem)\])/g;
   const panels = /\/(?:SessionSidebar|SessionNavigator|SessionList|SessionSearchDialog|SearchResultRows|SessionsScreen|ProjectBands|SessionProjectGroups|FileFinder|FilePanel|BackgroundTasks|LivePanel)\.tsx$/;
   const conversation = /\/(?:ActivityPanel|CodeBlock|ComposerCard|ComposerResponseControls|DraftEditor|QueuedTurnsTray|SessionFooter)\.tsx$/;
-  const ui = sources.filter(({ file }) => file.startsWith('src/components/ui/') || panels.test(file) || conversation.test(file));
+  const ui = sources.filter(({ file }) => control(file) || panels.test(file) || conversation.test(file));
   expect(ui.flatMap(({ file, source }) => [...source.matchAll(local)].map(([value]) => ({ file, value })))).toEqual([]);
 });
 
@@ -251,10 +259,10 @@ it('keeps focus, opacity, shadows and transitions on shared roles', () => {
   const local = /(?:focus(?:-visible|-within)?|has-\[:focus-visible\]):(?:ring|outline)-[1-9]\d*\b|\bopacity-(?!100\b)[1-9]\d*\b|\b(?:min-h-13|size-1\.5)\b|(?<![\w-])shadow-\[|\bduration-[1-9]\d*\b/g;
   const violations = [];
   for (const { file, source } of sources) {
-    if (!/\.(?:ts|tsx)$/.test(file) || /^src\/(?:look|prototypes|dev)\//.test(file)) continue;
+    if (!/\.(?:ts|tsx)$/.test(file) || /^src\/(?:prototypes|dev)\//.test(file)) continue;
     for (const [value] of source.matchAll(local)) {
       // Canvas waits for transitionend. A theme can set decorative transitions to zero.
-      if (file === 'src/components/LiveCanvas.tsx' && value === 'duration-300') continue;
+      if (file === 'src/components/LiveCanvas/LiveCanvas.tsx' && value === 'duration-300') continue;
       violations.push({ file, value });
     }
   }

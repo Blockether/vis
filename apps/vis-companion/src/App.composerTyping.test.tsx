@@ -18,7 +18,7 @@ vi.mock('./lib/fleet', async (importOriginal) => {
 
 import { renderApp, sessionArrived } from './app-harness';
 import { flushDraftMessages } from './lib/draft-messages';
-import { listSession } from './screens/sessions-screen-harness';
+import { listSession } from '@/scenes/Sessions/sessions-screen-harness';
 import { skipWaits } from './test-clock';
 
 let restore = () => {};

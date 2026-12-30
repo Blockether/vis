@@ -2,7 +2,7 @@ import './perf-boot';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { ErrorBoundary } from './components/ErrorBoundary';
+import { ErrorBoundary } from '@/components/ErrorBoundary/ErrorBoundary';
 import { loadBrand } from './lib/brand';
 import { captureContextMenu, captureLinkClicks } from './lib/desktop';
 import { installDiagnostics } from './lib/diagnostics';
@@ -79,4 +79,4 @@ root.render(
 
 // The memory overlay, when Settings, `?perf=1` or the `perf` build turned it on: in its
 // own root, so the app's tree and layout stay exactly what a normal launch renders.
-if (perfActive()) void import('./components/mount-perf').then((overlay) => overlay.mountPerfOverlay());
+if (perfActive()) void import('@/lib/mount-perf').then((overlay) => overlay.mountPerfOverlay());

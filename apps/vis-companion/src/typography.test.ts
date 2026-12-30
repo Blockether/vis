@@ -82,7 +82,7 @@ it('keeps label weight stable when controls change state', () => {
   const conditional = /\b(?:(?:is)?(?:open|previewed|selected|chosen|on|here|active|pressed|focused|hovered)|current|index === (?:selectedAt|at))\b[^?\n]*\s*(?:\?|&&)\s*['"][^'"\n]*\bemphasis-/i;
   for (const { file, source } of sources) {
     // Settings navigation marks the current page with weight instead of a fill.
-    const controls = file === 'src/screens/SettingsScreen.tsx'
+    const controls = file === 'src/scenes/Settings/SettingsScreen.tsx'
       ? source.replace('aria-[current=page]:emphasis-strong', '')
       : source;
     if (variant.test(controls) || conditional.test(controls)) violations.push(file);

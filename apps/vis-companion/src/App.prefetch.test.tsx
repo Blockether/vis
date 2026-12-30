@@ -16,7 +16,7 @@ import { settleRejections, watchUnhandledRejections } from './lib/unhandled.fixt
 // The first chunk the warm-up asks for, made unloadable — a stand-in for the
 // deploy that replaced the asset, the WebView that lost the network, and the
 // environment that went away mid-load.
-vi.mock('./screens/SessionScreen', () => {
+vi.mock('@/scenes/Session/SessionScreen', () => {
   throw new Error('chunk gone');
 });
 

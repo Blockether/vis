@@ -3,7 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 
-vi.mock('./components/IdentityHome', () => ({ IdentityHome: () => <p>Signed-in page</p> }));
+vi.mock('@/scenes/IdentityHome/IdentityHome', () => ({ IdentityHome: () => <p>Signed-in page</p> }));
 
 afterEach(cleanup);
 

@@ -8,7 +8,7 @@ import { attached } from './lib/attach-test-fixture';
 import { loadOpenSession } from './lib/storage';
 import { draftMessageKey, peekDraftMessage } from './lib/draft-messages';
 import type { SseEvent } from './lib/types';
-import { listSession } from './screens/sessions-screen-harness';
+import { listSession } from '@/scenes/Sessions/sessions-screen-harness';
 import type { GatewayCall } from './test-gateway';
 import { sseEvent } from './test-events';
 

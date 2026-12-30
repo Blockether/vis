@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { normalizeThemePref } from '../lib/storage';
 import { followSystemTheme, paintThemePref } from '../lib/theme';
-import { SCENES } from '../look/registry';
+import { SCENES } from '@/dev/scenes/registry';
 import '../index.css';
 
 const params = new URLSearchParams(location.search);
@@ -11,9 +11,9 @@ followSystemTheme();
 const host = document.getElementById('root')!;
 const scene = params.get('scene');
 if (scene) {
-  const { showScene } = await import('../look/scene');
+  const { showScene } = await import('@/dev/scenes/scene');
   const available = import.meta.env.MODE === 'layout'
-    ? { ...SCENES, ...(await import('../look/layout-fixtures')).fixtures }
+    ? { ...SCENES, ...(await import('@/dev/scenes/layout-fixtures')).fixtures }
     : SCENES;
   if (!Object.hasOwn(available, scene)) throw new Error('Unknown scene ' + scene);
   const view = available[scene];

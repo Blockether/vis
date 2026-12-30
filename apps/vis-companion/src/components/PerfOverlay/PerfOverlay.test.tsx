@@ -1,0 +1,195 @@
+// @vitest-environment jsdom
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { MemoryCell, PerfReport } from '@/lib/perf';
+import { formatBytes } from './byte-size';
+import { PerfOverlay } from './PerfOverlay';
+
+const MB = 1024 * 1024;
+
+function report(overrides: Partial<PerfReport> = {}): PerfReport {
+  return {
+    at: 0,
+    heap: { used: 48 * MB, total: 64 * MB, limit: 4096 * MB },
+    domNodes: 1200,
+    listeners: {
+      live: 10,
+      detached: 0,
+      detachedByTarget: [],
+      groups: [
+        { target: 'Window', type: 'resize', site: 'useViewport @ src/lib/viewport.ts:12', live: 6, added: 6 },
+        { target: 'AbortSignal', type: 'abort', site: 'fetchJson @ src/lib/gateway.ts:40', live: 4, added: 9 },
+      ],
+    },
+    intervals: { live: 1, sites: [{ site: 'poll @ src/lib/health.ts:8', live: 1 }] },
+    timeouts: { pending: 2, sites: [] },
+    observers: [{ kind: 'ResizeObserver', observers: 3, targets: 5, detached: 0 }],
+    objectUrls: { live: 2, bytes: 2048 },
+    cells: [
+      { source: 'transcripts', session: 's-big', title: 'Big session', bytes: 30 * MB, entries: 400 },
+      { source: 'stream buffer', session: 's-big', title: 'Big session', bytes: 2 * MB, entries: 800 },
+      { source: 'transcripts', session: 's-small', title: 'Small session', bytes: 512 * 1024, entries: 20 },
+      { source: 'gateway snapshots', bytes: 64 * 1024, entries: 3 },
+    ],
+    ...overrides,
+  };
+}
+
+function tableRows(): string[][] {
+  const table = screen.getByRole('table', { name: 'Memory by session' });
+  return within(table)
+    .getAllByRole('row')
+    .map((row) => Array.from(row.querySelectorAll('th, td'), (cell) => cell.textContent ?? ''));
+}
+
+function figure(label: string): HTMLElement {
+  const value = screen.getByText(label).nextElementSibling;
+  if (!(value instanceof HTMLElement)) throw new Error(`No value for ${label}`);
+  return value;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  window.location.hash = '';
+});
+
+describe('formatBytes', () => {
+  it.each([
+    [1536, '2 KB'],
+    [3 * 1024 * MB, '3.0 GB'],
+  ])('formats %i bytes as %s', (bytes, expected) => {
+    expect(formatBytes(bytes)).toBe(expected);
+  });
+});
+
+describe('memory overlay', () => {
+  it('shows the platform counters and what each session holds, heaviest first', () => {
+    window.location.hash = '#/s/s-small';
+    render(<PerfOverlay startOpen read={() => report()} refreshMs={60_000} />);
+
+    expect(screen.getByRole('region', { name: 'Memory overlay' })).toBeInTheDocument();
+    expect(figure('JS heap')).toHaveTextContent('48.0 MB');
+    expect(figure('Elements')).toHaveTextContent((1200).toLocaleString());
+    expect(figure('Listeners')).toHaveTextContent('10');
+    expect(figure('On removed elements')).not.toHaveClass('text-err');
+    expect(figure('Observed elements')).toHaveTextContent('5');
+    expect(figure('Object URLs')).toHaveTextContent('2 KB');
+    expect(tableRows()).toEqual([
+      ['Session', 'transcripts', 'stream buffer', 'gateway snapshots', 'Total'],
+      ['Big session', '30.0 MB', '2.0 MB', '·', '32.0 MB'],
+      ['Small session', '512 KB', '·', '·', '512 KB'],
+      ['Machine-wide', '·', '·', '64 KB', '64 KB'],
+    ]);
+    expect(screen.getByRole('rowheader', { name: 'Small session' }).closest('tr')).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('rowheader', { name: 'Big session' }).closest('tr')).not.toHaveAttribute('aria-current');
+    expect(screen.getByText(/approximate bytes/)).toBeInTheDocument();
+    expect(screen.getByText(/4 · AbortSignal · abort · fetchJson/)).toBeInTheDocument();
+    expect(screen.getByText(/1 · poll @ src\/lib\/health\.ts:8/)).toBeInTheDocument();
+  });
+
+  it('switches the heatmap between approximate bytes and item counts', () => {
+    render(<PerfOverlay startOpen read={() => report()} refreshMs={60_000} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show items' }));
+
+    expect(tableRows()).toEqual([
+      ['Session', 'stream buffer', 'transcripts', 'gateway snapshots', 'Total'],
+      ['Big session', '800', '400', '·', (1200).toLocaleString()],
+      ['Small session', '·', '20', '·', '20'],
+      ['Machine-wide', '·', '·', '3', '3'],
+    ]);
+    expect(screen.getByText(/\(items\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show bytes' }));
+    expect(tableRows()[1]).toEqual(['Big session', '30.0 MB', '2.0 MB', '·', '32.0 MB']);
+  });
+
+  it('folds sessions beyond the sixteen heaviest into the caption', () => {
+    const cells: MemoryCell[] = Array.from({ length: 17 }, (_, index) => ({
+      source: 'transcripts',
+      session: `s-${index}`,
+      title: `Session ${index}`,
+      bytes: (index + 1) * 1024,
+      entries: 1,
+    }));
+    render(<PerfOverlay startOpen read={() => report({ cells })} refreshMs={60_000} />);
+
+    expect(tableRows()).toHaveLength(17);
+    expect(screen.getByText(/1 lighter session not shown/)).toBeInTheDocument();
+    expect(screen.queryByText('Session 0')).not.toBeInTheDocument();
+  });
+
+  it('shows what grew after the baseline and draws the trends', () => {
+    vi.useFakeTimers();
+    let current = report();
+    render(<PerfOverlay startOpen read={() => current} refreshMs={1_000} />);
+
+    expect(screen.getByText(/Set a baseline/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Set baseline' }));
+    expect(screen.getByRole('heading', { name: 'Listeners added since the baseline' })).toBeInTheDocument();
+    expect(screen.getByText('None')).toBeInTheDocument();
+
+    const base = report();
+    current = report({
+      heap: { used: 50 * MB, total: 64 * MB, limit: 4096 * MB },
+      domNodes: 1500,
+      listeners: {
+        ...base.listeners,
+        live: 14,
+        groups: [base.listeners.groups[0], { ...base.listeners.groups[1], live: 8, added: 13 }],
+      },
+    });
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+
+    expect(screen.getByText('+4', { selector: 'li span' }).closest('li')).toHaveTextContent(
+      '+4 AbortSignal · abort · fetchJson @ src/lib/gateway.ts:40',
+    );
+    expect(figure('JS heap')).toHaveTextContent('50.0 MB+2.0 MB');
+    expect(figure('Elements')).toHaveTextContent(`${(1500).toLocaleString()}+300`);
+    expect(figure('Listeners')).toHaveTextContent('14+4');
+    expect(screen.queryByRole('img', { name: 'Listener trend' })).not.toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+
+    expect(screen.getByRole('img', { name: 'JS heap trend' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Listener trend' })).toBeInTheDocument();
+  });
+
+  it('keeps its first reading when the refresh is off', () => {
+    vi.useFakeTimers();
+    const read = vi.fn(() => report());
+    render(<PerfOverlay startOpen read={read} refreshMs={0} />);
+
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('img', { name: 'Listener trend' })).not.toBeInTheDocument();
+  });
+
+  // User request: the closed dot sits next to the VIS wordmark in the app bar.
+  it('puts the dot just after the wordmark in the app bar', () => {
+    const mark = document.createElement('div');
+    mark.setAttribute('data-wordmark', '');
+    mark.getBoundingClientRect = () => ({ left: 12, right: 96, top: 0, bottom: 48, width: 84, height: 48, x: 12, y: 0, toJSON: () => ({}) });
+    document.body.append(mark);
+    try {
+      render(<PerfOverlay read={() => report()} refreshMs={60_000} />);
+
+      const dot = screen.getByRole('button', { name: 'Memory 48.0 MB · 10 listeners' });
+      const box = dot.closest('section')!;
+      expect(box.style.left).toBe('96px');
+      expect(box.style.top).toBe('24px');
+      fireEvent.click(dot);
+      expect(screen.getByRole('region', { name: 'Memory overlay' }).style.left).toBe('');
+    } finally {
+      mark.remove();
+    }
+  });
+});
