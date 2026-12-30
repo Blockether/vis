@@ -13,9 +13,9 @@ const primary = ['bg', 'surface', 'fg', 'primary', 'primary-fg', 'ok', 'err', 'w
 const scale = [
   ['display', 'type-display'], ['head', 'type-page'], ['subhead', 'type-band'],
   ['message', 'type-markdown-title'], ['title', 'type-control-title'], ['body', 'type-control-copy'],
-  ['ui', 'type-control-detail'], ['meta', 'type-control-caption'], ['chip', 'type-control-badge'],
+  ['ui', 'type-control-detail'],
 ];
-const weights = ['emphasis-regular', 'emphasis-label', 'emphasis-heading', 'emphasis-strong', 'emphasis-brand', 'emphasis-display'];
+const scaleVariables = scale.flatMap(([step]) => ['--vis-text-' + step, '--vis-leading-' + step]);
 
 export function Foundations() {
   const spacing = roles('space');
@@ -28,18 +28,14 @@ export function Foundations() {
         </div>)}
       </div>
     </Example>
-    <Example id="typography" title="Typography" summary="Use a role to keep the size and line height together." variables={roles('font', 'weight', 'leading', 'text')}>
-      <div className="grid w-full gap-(--layout-md)">
+    <Example id="typography" title="Typography" summary="Each size has a matching line height." variables={scaleVariables}>
+      <dl className="grid w-full gap-(--layout-md)">
         {scale.map(([name, role]) => <div key={name} className="flex items-baseline gap-(--layout-md)">
-          <span className="w-20 shrink-0 text-dialog-hint">{name}</span>
-          <span className={role}>Vis Companion</span>
-          <code className="ml-auto hidden text-dialog-hint sm:inline">{role}</code>
+          <dt className="w-20 shrink-0 emphasis-strong">{name}</dt>
+          <dd className={role}>Workspace</dd>
+          <dd className="ml-auto hidden text-dialog-hint sm:block"><code>{role}</code></dd>
         </div>)}
-        <div className="flex flex-wrap gap-(--layout-lg) border-t border-edge pt-(--layout-md)">
-          {weights.map(role => <span className={role} key={role}>{role.slice('emphasis-'.length)}</span>)}
-        </div>
-        <code>Code · const ready = true</code>
-      </div>
+      </dl>
     </Example>
     <Example id="spacing" title="Spacing" summary="Use the scale for gaps and insets. Keep touch targets independent." variables={spacing}>
       <div className="grid w-full gap-x-(--layout-xxl) gap-y-(--layout-xs) md:grid-cols-2">

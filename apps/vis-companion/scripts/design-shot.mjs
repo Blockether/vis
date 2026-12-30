@@ -31,6 +31,24 @@ async function check(page) {
   assert.deepEqual(files.filter(file => !sections.some(item => item.files.includes(file))), [], 'Missing UI examples');
   assert.deepEqual(sections.filter(item => item.overflow > 1), [], 'Clipped sections');
   assert.doesNotMatch(await page.locator('main').innerText(), /\b(?:kanban|boards?)\b/i);
+  const typography = page.locator('#typography');
+  const steps = ['display', 'head', 'subhead', 'message', 'title', 'body', 'ui'];
+  const samples = typography.locator('[data-preview] dl > div');
+  assert.deepEqual(await samples.locator('dt').allTextContents(), steps);
+  assert.equal(await samples.count(), steps.length);
+  assert(await samples.evaluateAll((rows, names) => rows.every((row, i) => {
+    const sample = row.querySelector('dd');
+    const css = getComputedStyle(sample);
+    const root = getComputedStyle(document.documentElement);
+    return css.fontSize === root.getPropertyValue('--vis-text-' + names[i]).trim()
+      && css.lineHeight === root.getPropertyValue('--vis-leading-' + names[i]).trim()
+      && sample.offsetHeight === parseFloat(css.lineHeight) && row.scrollWidth <= row.clientWidth;
+  }), steps), 'Each sample must fit one line and use its own scale step');
+  const typeVariables = typography.getByRole('button', { name: 'Variables' });
+  await typeVariables.click();
+  assert.deepEqual(await typography.locator('[data-variable]').evaluateAll(nodes => nodes.map(n => n.dataset.variable)),
+    steps.flatMap(name => ['--vis-text-' + name, '--vis-leading-' + name]));
+  await typeVariables.click();
   const screens = sections.filter(item => item.id.startsWith('screen-')).map(item => item.id.slice(7));
   assert.deepEqual(screens.sort(), ['ImageViewer', 'ModelPicker', 'SessionArchived', 'SessionFooter', 'Sessions', 'Settings', 'Tasks'],
     'Only current Companion screens and dialogs belong in the catalogue');
