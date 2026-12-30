@@ -1369,7 +1369,6 @@ sys.addaudithook(deny_socket)
         self.evaluate(host, 5, "fun()")
         fault = self.terminal(host, 5)[0]["fault"]
         self.assertIn("name 'fun' is not defined", fault["message"])
-        self.assertIn("lost in a restart", fault["message"])
         self.evaluate(host, 6, "def fun(): return 42")
         self.assertEqual(self.terminal(host, 6)[0]["status"], "ok")
         self.evaluate(host, 7, "print(fun())")
@@ -2826,23 +2825,68 @@ class SessionStateRestore(unittest.TestCase):
                 self.evaluate(host, 4, "print(callable(demo.say), kept)")
                 self.assertEqual(self.terminal(host, 4)[1], "True 42\n")
 
-    # User report: each unknown name got the same long advice after a restart.
-    def test_only_a_lost_name_mentions_the_restart(self):
+    # User report: an unknown name got extra advice after a restart.
+    def test_an_unknown_name_has_the_plain_python_error(self):
         host = self.host()
-        self.evaluate(host, 3, "folder = Path('/tmp/look')\nhandle = object()")
+        self.evaluate(host, 3, "folder = Path('/tmp/look')\nhandle = lambda: 1")
         self.assertEqual(self.terminal(host, 3)[0]["status"], "ok")
         fresh = self.fresh(self.capture(host, 4)[0])
         self.evaluate(fresh, 4, "print(folder / 'a.png')")
         self.assertEqual(self.terminal(fresh, 4)[1], "/tmp/look/a.png\n")
-        for ident, name, tail in [
-            (5, "handle", ". Its value was lost in a restart. Set it again."),
-            (6, "typo", ""),
-        ]:
+        for ident, name in ((5, "handle"), (6, "typo")):
             self.evaluate(fresh, ident, name)
             self.assertEqual(
                 self.terminal(fresh, ident)[0]["fault"]["message"],
-                f"NameError: name '{name}' is not defined{tail}",
+                f"NameError: name '{name}' is not defined",
             )
+
+    def test_session_classes_and_their_instances_restore(self):
+        host = self.host()
+        code = """
+import dataclasses
+from dataclasses import dataclass, field
+from enum import Enum, auto
+from typing import NamedTuple
+
+class Color(Enum):
+    RED = auto()
+
+@dataclass(frozen=True)
+class Point:
+    x: int
+    tags: list[str] = field(default_factory=list)
+    note: str | None = None
+
+    @property
+    def double(self):
+        return self.x * 2
+
+class Pair(NamedTuple):
+    a: int
+    b: int
+
+class Bag(dict):
+    pass
+
+def helper(rows: dict[str, int]): return rows
+
+points = [Point(2, ["a"])]
+color, pair, bag, table = Color.RED, Pair(1, 2), Bag(a=1), {"run": helper}
+"""
+        self.evaluate(host, 3, code)
+        self.assertEqual(self.terminal(host, 3)[0]["status"], "ok")
+        data, omissions = self.capture(host, 4)
+        self.assertEqual(omissions, [])
+        # Twice: a restored session must save its classes again.
+        data, omissions = self.capture(self.fresh(data), 4)
+        self.assertEqual(omissions, [])
+        check = (
+            "print(points == [Point(2, ['a'])], points[0].double, color is Color.RED,"
+            " pair.b, type(bag) is Bag, table['run'] is helper)"
+        )
+        fresh = self.fresh(data)
+        self.evaluate(fresh, 4, check)
+        self.assertEqual(self.terminal(fresh, 4)[1], "True 4 True 2 True True\n")
 
     def test_helper_source_survives_restore(self):
         host = self.host()
@@ -2940,9 +2984,7 @@ del deleted
         self.assertEqual(
             [item["name"] for item in omissions], ["answer", "Body", "touched"]
         )
-        self.assertEqual(
-            self.definitions(data), b'{"lost":["Body","answer","touched"]}\n'
-        )
+        self.assertEqual(self.definitions(data), b"")
 
         fresh = self.fresh(data)
         self.evaluate(fresh, 4, "print(math.floor(2.7), twice(4), twice(3, scale=5))")
@@ -2959,7 +3001,6 @@ del deleted
             self.evaluate(fresh, ident, name)
             fault = self.terminal(fresh, ident)[0]["fault"]
             self.assertIn(f"name '{name}' is not defined", fault["message"])
-            self.assertIn("lost in a restart", fault["message"])
 
     def test_a_restored_session_captures_its_helpers_again(self):
         host = self.host()

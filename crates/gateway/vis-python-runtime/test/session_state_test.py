@@ -1,7 +1,14 @@
 """Checkpoint identity and omissions."""
 
+import collections
+import datetime
+import decimal
+import fractions
+import re
 import sys
+import types
 import unittest
+import uuid
 import weakref
 from pathlib import Path
 from unittest import mock
@@ -38,18 +45,70 @@ class CheckpointTest(unittest.TestCase):
         self.assertEqual(values, namespace)
         self.assertIs(type(values["path"]), type(path))
 
-    def test_lost_names_stay_known_until_they_are_set_again(self):
-        def pass_on(namespace, lost=()):
-            data = b"".join(
-                session_state.capture(namespace, set(), 4096, [], 4096, lost=lost)
-            )
-            names = set()
-            session_state.restore(data, set(), names)
-            return names
+    # User report: only plain data came back, although pickle can save much more.
+    def test_common_values_keep_their_type(self):
+        namespace = {
+            "moment": datetime.datetime(2026, 1, 2, tzinfo=datetime.UTC),
+            "delta": datetime.timedelta(1),
+            "price": decimal.Decimal("1.50"),
+            "third": fractions.Fraction(1, 3),
+            "ident": uuid.UUID(int=1),
+            "regex": re.compile("a+"),
+            "span": range(3),
+            "wave": 1j,
+            "endless": float("inf"),
+            "buffer": bytearray(b"x"),
+            "count": collections.Counter("aab"),
+            "groups": collections.defaultdict(list, {"a": [1]}),
+            "recent": collections.deque([1], maxlen=3),
+            "space": types.SimpleNamespace(a=1),
+            "rows": [{"when": datetime.date(2026, 1, 2)}],
+        }
+        (values, _), omissions = round_trip(namespace)
+        self.assertEqual(omissions, [])
+        self.assertEqual(values, namespace)
+        for name, value in namespace.items():
+            self.assertIs(type(values[name]), type(value), name)
+        self.assertEqual(values["recent"].maxlen, 3)
+        self.assertEqual(values["groups"]["new"], [])
 
-        self.assertEqual(pass_on({"handle": object(), "kept": 1}), {"handle"})
-        self.assertEqual(pass_on({"kept": 1}, {"handle"}), {"handle"})
-        self.assertEqual(pass_on({"handle": 2}, {"handle"}), set())
+    def test_pickled_values_share_their_parts_with_other_rows(self):
+        items = [1]
+        space = types.SimpleNamespace(items=items)
+        (values, _), omissions = round_trip({"items": items, "a": space, "b": [space]})
+        self.assertEqual(omissions, [])
+        self.assertIs(values["a"].items, values["items"])
+        self.assertIs(values["b"][0], values["a"])
+
+    def test_unreadable_pickle_costs_only_the_rows_that_use_it(self):
+        gone = types.SimpleNamespace(a=1)
+        shared = [gone]
+        omissions = []
+        data = b"".join(
+            session_state.capture(
+                {"a": shared, "b": shared, "c": {"x": gone}, "kept": uuid.UUID(int=1)},
+                set(),
+                4096,
+                omissions,
+                4096,
+            )
+        )
+        self.assertEqual(omissions, [])
+        with mock.patch.object(types, "SimpleNamespace", None):
+            values, _ = session_state.restore(data, set())
+        self.assertEqual(values, {"kept": uuid.UUID(int=1)})
+
+    def test_live_resources_are_omitted(self):
+        with open(__file__, encoding="utf-8") as handle:
+            (values, _), omissions = round_trip(
+                {"file": handle, "lazy": (i for i in [1]), "fun": lambda: 1, "kept": 1}
+            )
+        self.assertEqual(values, {"kept": 1})
+        self.assertEqual([item["name"] for item in omissions], ["file", "lazy", "fun"])
+
+    def test_names_row_of_an_earlier_release_is_skipped(self):
+        data = b'["kept",1]\n{"lost":["handle"]}\n'
+        self.assertEqual(session_state.restore(data, set()), ({"kept": 1}, []))
 
     def test_nested_aliases_and_cycles_across_rows(self):
         items = []
@@ -66,7 +125,7 @@ class CheckpointTest(unittest.TestCase):
     def test_omitted_row_rolls_back_only_its_new_references(self):
         a, b, s = [], {}, {1}
         (values, _), omissions = round_trip(
-            {"a": a, "bad": [a, b, s, object()], "b": b, "s": s, "x": (a, b, s)}
+            {"a": a, "bad": [a, b, s, lambda: 1], "b": b, "s": s, "x": (a, b, s)}
         )
         self.assertEqual([item["name"] for item in omissions], ["bad"])
         for name, value in zip("abs", values["x"], strict=True):

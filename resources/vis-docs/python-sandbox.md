@@ -101,8 +101,10 @@ is alive. The gateway keeps up to eight idle workers. After 30 idle minutes, a w
 See [resource limits](gateway-service.md#resource-limits) to change the timeout.
 
 A gateway restart, `/reload`, or eviction starts a fresh worker on the next call. Vis restores
-saved data such as strings, numbers, bytes and collections. Imports, functions, classes and open
-handles live only in the worker. Check `globals()` and repeat a missing import or definition.
+each variable that `pickle` can save, such as numbers, collections, dates and paths. It also restores
+standard library imports, plain functions, dataclasses and simple classes. Open files, running tasks,
+generators, lambdas, decorated functions and other imports live only in the worker. If a name is not
+defined, set it again.
 
 ## Experiment with extension declarations
 

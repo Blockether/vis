@@ -1,18 +1,27 @@
-"""Bounded checkpoints for data, standard library imports and plain functions."""
+"""Bounded checkpoints: plain data as JSON, other values as pickles, helpers as source."""
 
 from __future__ import annotations
 
 import ast
 import base64
+import io
 import json
 import math
+import pickle
 import sys
 import types
 from pathlib import Path
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Container, Iterator, Mapping
+    from collections.abc import (
+        Buffer,
+        Callable,
+        Collection,
+        Container,
+        Iterator,
+        Mapping,
+    )
     from typing import TypeAlias
 
     from blockether.vis import _types_generated as _types
@@ -21,7 +30,11 @@ if TYPE_CHECKING:
 
     Omission: TypeAlias = _types.RuntimeSessionCaptureReplyValueOmissionsItem
     Declaration: TypeAlias = (
-        ast.Import | ast.ImportFrom | ast.FunctionDef | ast.AsyncFunctionDef
+        ast.Import
+        | ast.ImportFrom
+        | ast.FunctionDef
+        | ast.AsyncFunctionDef
+        | ast.ClassDef
     )
     Definitions: TypeAlias = Mapping[str, tuple[str, str, Callable[[], object]]]
     """The kind, the source and the live value of each declaration by its name."""
@@ -33,14 +46,14 @@ if TYPE_CHECKING:
 DEPTH = 24
 NODES = 1_000_000
 
-#: The statements a restore may run: a stdlib import, or a plain function.
-#: Everything else is refused, so a payload cannot carry a call, a write, a
-#: decorator or a class body.
+#: The statements a restore may run: a stdlib import, a plain function or a class
+#: of fields and plain methods. The block that made them never runs again.
 DECLARATIONS = (
     ast.Import,
     ast.ImportFrom,
     ast.FunctionDef,
     ast.AsyncFunctionDef,
+    ast.ClassDef,
 )
 
 TRACKED = 512
@@ -53,6 +66,13 @@ class Budget:
         self.maximum = maximum
         self.remaining = maximum
         self.nodes = NODES
+        self.names: dict[int, str] = {}
+        """The name of each saved declaration by its id(). A pickle refers to it."""
+        self.scope: Namespace = {}
+        """The restored declarations."""
+        self.failed: set[tuple[str, int]] = set()
+        self.broken = False
+        """The current row has a value that could not be read back."""
 
     def charge(self, size: int) -> None:
         self.remaining -= size
@@ -63,6 +83,78 @@ class Budget:
         self.nodes -= 1
         if self.nodes < 0 or depth > DEPTH:
             raise ValueError("State value is too complex.")
+
+
+def _seen() -> Seen:
+    return {"ref": {}, "setref": {}, "frozenref": {}, "objref": {}}
+
+
+def _held() -> Held:
+    return {"ref": [], "setref": [], "frozenref": [], "objref": []}
+
+
+class _Sink(io.BytesIO):
+    """Stop a pickle at the limit instead of after it."""
+
+    def __init__(self, maximum: int) -> None:
+        super().__init__()
+        self.maximum = maximum
+
+    def write(self, data: Buffer, /) -> int:
+        if self.tell() + memoryview(data).nbytes > self.maximum:
+            raise ValueError("State value exceeds the capture limit.")
+        return super().write(data)
+
+
+def _pickled(item: GuestValue, budget: Budget, memo: Seen) -> JSONValue:
+    """A value that is not plain data. Shared containers and declarations go by reference."""
+    seen = memo["objref"]
+    if id(item) in seen:
+        budget.charge(20)
+        return ["objref", seen[id(item)][0]]
+
+    class Pickler(pickle.Pickler):
+        def persistent_id(self, obj: object) -> tuple[str, str | int] | None:
+            name = budget.names.get(id(obj))
+            if name is not None:
+                return "name", name
+            for tag in ("ref", "setref", "objref"):
+                if id(obj) in memo[tag]:
+                    return tag, memo[tag][id(obj)][0]
+            return None
+
+    sink = _Sink(max(0, budget.remaining) * 3 // 4)
+    try:
+        Pickler(sink, protocol=5).dump(item)
+    except Exception as error:
+        raise ValueError(f"Cannot save a {type(item).__name__}.") from error
+    data = base64.b64encode(sink.getvalue()).decode("ascii")
+    budget.charge(len(data) + 13)
+    seen[id(item)] = (len(seen), item)
+    return ["pickle", data]
+
+
+def _unpickled(data: str, budget: Budget, memo: Held) -> GuestValue:
+    """The worker sandbox runs this, like the code of the session. A failure costs its row."""
+
+    class Unpickler(pickle.Unpickler):
+        def persistent_load(self, pid: tuple[str, str | int]) -> object:
+            tag, key = pid
+            if tag == "name":
+                return budget.scope[key]  # pyright: ignore[reportArgumentType]
+            if (tag, key) in budget.failed:
+                raise ValueError("The shared value was not restored.")
+            return memo[tag][key]  # pyright: ignore[reportArgumentType, reportCallIssue]
+
+    try:
+        value = Unpickler(io.BytesIO(base64.b64decode(data, validate=True))).load()
+    except Exception:
+        budget.broken = True
+        # Later rows count on the number of this value.
+        budget.failed.add(("objref", len(memo["objref"])))
+        value = object()
+    memo["objref"].append(value)
+    return value
 
 
 def encode(
@@ -94,8 +186,15 @@ def encode(
     if isinstance(item, bytes) and len(item) <= budget.maximum * 3 // 4:
         budget.charge(12 + (len(item) + 2) // 3 * 4)
         return ["bytes", base64.b64encode(item).decode("ascii")]
+    if kind is str or isinstance(item, bytes):
+        raise ValueError("State value exceeds the capture limit.")
     if memo is None:
-        memo = {"ref": {}, "setref": {}, "frozenref": {}}
+        memo = _seen()
+    if isinstance(item, (list, dict, set, tuple, frozenset)) and (
+        kind.__module__ == "collections" or id(kind) in budget.names
+    ):
+        # A Counter, or a class of the session, is more than its items.
+        return _pickled(item, budget, memo)
     if isinstance(item, (list, dict, set)):
         # Number mutable containers before their children, across all data rows.
         tag = "setref" if isinstance(item, set) else "ref"
@@ -138,7 +237,7 @@ def encode(
             return [plain.__name__, children]
     if kind is types.FunctionType and item.__dict__:
         raise ValueError("Function attributes cannot be restored from source.")
-    raise ValueError("Not supported by the data codec.")
+    return _pickled(item, budget, memo)
 
 
 def decode(
@@ -166,10 +265,13 @@ def decode(
         # A saved `~` is a name from disk, so it must not expand to the home folder.
         return Path().with_segments(decode(data, budget, depth + 1))
     if memo is None:
-        memo = {"ref": [], "setref": [], "frozenref": []}
+        memo = _held()
+    if tag == "pickle" and type(data) is str:
+        return _unpickled(data, budget, memo)
     if tag in memo:
         if type(data) is not int or not 0 <= data < len(memo[tag]):
             raise ValueError("Invalid state reference.")
+        budget.broken |= (tag, data) in budget.failed
         return memo[tag][data]
     if type(data) is not list:
         raise ValueError("Invalid tagged state collection.")
@@ -233,7 +335,7 @@ def _inert(node: ast.expr) -> bool:
 
 
 def _lookup(node: ast.expr | None) -> bool:
-    """An annotation that is a lookup or a string runs no call of its own."""
+    """An annotation of lookups, strings and unions runs no call of its own."""
     if node is None:
         return True
     if isinstance(node, ast.Constant):
@@ -244,12 +346,72 @@ def _lookup(node: ast.expr | None) -> bool:
         return _lookup(node.value)
     if isinstance(node, ast.Subscript):
         return _lookup(node.value) and _lookup(node.slice)
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return all(_lookup(item) for item in node.elts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _lookup(node.left) and _lookup(node.right)
     return False
 
 
-def _plain(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """An undecorated function whose defaults and annotations run nothing."""
-    if node.decorator_list or not _lookup(node.returns):
+def _callee(node: ast.expr) -> str:
+    """The last name of `field` or `dataclasses.field`."""
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        return node.attr
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def _fixed(node: ast.expr) -> bool:
+    """The value of a class field: a literal, `auto()` or `field(...)`."""
+    if isinstance(node, ast.Call):
+        return _callee(node.func) in ("auto", "field") and all(
+            _inert(item) or _lookup(item)
+            for item in (*node.args, *(word.value for word in node.keywords))
+        )
+    return _inert(node)
+
+
+def _member(node: ast.stmt) -> bool:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return _plain(node, ("property", "staticmethod", "classmethod"))
+    if isinstance(node, ast.AnnAssign):
+        return (
+            isinstance(node.target, ast.Name)
+            and _lookup(node.annotation)
+            and (node.value is None or _fixed(node.value))
+        )
+    if isinstance(node, ast.Assign):
+        return all(isinstance(item, ast.Name) for item in node.targets) and _fixed(
+            node.value
+        )
+    return isinstance(node, ast.Pass) or (
+        isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+    )
+
+
+def _plain_class(node: ast.ClassDef) -> bool:
+    """A class, or a dataclass, whose body only declares fields and methods."""
+    for item in node.decorator_list:
+        call = item.func if isinstance(item, ast.Call) else item
+        words = item.keywords if isinstance(item, ast.Call) else []
+        if _callee(call) != "dataclass" or isinstance(item, ast.Call) and item.args:
+            return False
+        if not all(_inert(word.value) for word in words):
+            return False
+    return (
+        not node.keywords
+        and all(_lookup(base) for base in node.bases)
+        and all(_member(item) for item in node.body)
+    )
+
+
+def _plain(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, decorators: tuple[str, ...] = ()
+) -> bool:
+    """A function whose defaults and annotations run nothing."""
+    if not _lookup(node.returns) or not all(
+        isinstance(item, ast.Name) and item.id in decorators
+        for item in node.decorator_list
+    ):
         return False
     args = node.args
     annotated = [
@@ -284,6 +446,9 @@ def declaration(name: str, segment: object) -> bool:
         # A relative import needs the package this process is not in.
         if node.level or (node.module or "").split(".")[0] not in STDLIB:
             return False
+    elif isinstance(node, ast.ClassDef):
+        if not _plain_class(node):
+            return False
     elif not _plain(node):
         return False
     return name in _binds(node)
@@ -317,6 +482,7 @@ def _definitions(
         if declaration(name, segment):
             budget.charge(len(name.encode()) + len(segment.encode()) + 8)
             rows.append([name, segment])
+            budget.names[id(namespace[name])] = name
     header = encoder.encode({"definitions": rows}).encode("utf-8") + b"\n"
     return header, {name for name, _ in rows}
 
@@ -328,12 +494,8 @@ def capture(
     omissions: list[Omission],
     max_metadata: int,
     definitions: Definitions | tuple[()] = (),
-    lost: Collection[str] = (),
 ) -> Iterator[bytes]:
-    """One line for each value. The last line names the values that are not saved.
-
-    `lost` has the names that an earlier restore did not bring back.
-    """
+    """The declarations, then one line for each value."""
     budget = Budget(maximum)
     encoder = json.JSONEncoder(
         ensure_ascii=False, allow_nan=False, separators=(",", ":")
@@ -345,8 +507,9 @@ def capture(
         )
         yield header
     omission_bytes = 24
-    memo: Seen = {"ref": {}, "setref": {}, "frozenref": {}}
-    for name, value in namespace.items():
+    memo = _seen()
+    # Reading a value may run code of the session, and that code may set a name.
+    for name, value in list(namespace.items()):
         if name in reserved or name in restored:
             continue
         if type(name) is str and name.startswith("__"):
@@ -377,23 +540,16 @@ def capture(
             continue
         # One text for each variable: json writes it in C, but iterencode does not.
         yield encoder.encode([name, entry]).encode("utf-8") + b"\n"
-    names = {item["name"] for item in omissions if valid_name(item["name"])}
-    names.update(name for name in lost if name not in namespace)
-    if names:
-        row = encoder.encode({"lost": sorted(names)[:TRACKED]}).encode() + b"\n"
-        # The names only explain an error, so they never cost a value.
-        if len(row) <= budget.remaining:
-            yield row
 
 
 def restore(
     payload: bytes | bytearray,
     reserved: Collection[str],
-    lost: set[str] | None = None,
+    declare: Callable[[list[tuple[str, str]]], Namespace] | None = None,
 ) -> tuple[Namespace, list[tuple[str, str]]]:
     """The saved values and the declarations that re-create the session's names.
 
-    `lost` receives the names that the checkpoint could not save.
+    `declare` runs the declarations first: a value may be an instance of one.
     """
     budget = Budget(len(payload))
     result: Namespace = {}
@@ -425,34 +581,34 @@ def restore(
             definitions.append((name, segment))
         start = end + 1
     declared = {name for name, _ in definitions}
-    memo: Held = {"ref": [], "setref": [], "frozenref": []}
+    kept = [(name, source) for name, source in definitions if name not in reserved]
+    if declare is not None:
+        budget.scope = declare(kept)
+    memo = _held()
     while start < len(payload):
         end = payload.find(b"\n", start)
         if end < 0:
             raise ValueError("Incomplete state entry.")
         entry = json.loads(payload[start:end].decode("utf-8", "strict"))
         if type(entry) is dict and set(entry) == {"lost"} and end + 1 == len(payload):
-            names = entry["lost"]
-            if (
-                type(names) is not list
-                or len(names) > TRACKED
-                or not all(valid_name(name) for name in names)
-            ):
-                raise ValueError("Invalid lost state names.")
-            if lost is not None:
-                lost.update(names)
-            break
+            break  # An earlier release ended a checkpoint with the unsaved names.
         if type(entry) is not list or len(entry) != 2:
             raise ValueError("Invalid state entry.")
         name, value = entry
         if not valid_name(name) or name in result or name in declared:
             raise ValueError("Invalid or conflicting state name.")
-        result[name] = decode(value, budget, memo=memo)
+        sizes = {tag: len(items) for tag, items in memo.items()}
+        budget.broken = False
+        restored = decode(value, budget, memo=memo)
+        if budget.broken:
+            # The row is incomplete, and so is each value that shares a part of it.
+            for tag, items in memo.items():
+                budget.failed.update((tag, at) for at in range(sizes[tag], len(items)))
+        else:
+            result[name] = restored
         start = end + 1
     # A newly installed tool may own a saved name. Validate the whole payload
     # before dropping collisions so duplicate or malformed entries still fail.
     for name in reserved:
         result.pop(name, None)
-    return result, [
-        (name, source) for name, source in definitions if name not in reserved
-    ]
+    return result, kept

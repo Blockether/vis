@@ -550,16 +550,11 @@ ATTACHMENT = {
 }
 
 
-class Budget:
-    """The state codec's counter, without a limit."""
+class Budget(session_state.Budget):
+    """The state codec's counter, with room for every value here."""
 
-    maximum = 1 << 20
-
-    def visit(self, depth):
-        pass
-
-    def charge(self, size):
-        pass
+    def __init__(self):
+        super().__init__(1 << 20)
 
 
 def shell_task(snapshot):

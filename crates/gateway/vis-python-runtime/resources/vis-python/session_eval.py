@@ -27,7 +27,7 @@ from session_state import DECLARATIONS, TRACKED, declaration
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Container, Iterable, Iterator
+    from collections.abc import Callable, Container, Iterable, Iterator
     from types import CodeType, FrameType
     from typing import Literal, Protocol, TypeAlias
 
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from session_contract import GuestDict, GuestValue, Namespace
     from session_state import Declaration
 
-    Kind: TypeAlias = Literal["import", "function"]
+    Kind: TypeAlias = Literal["import", "function", "class"]
     Limits: TypeAlias = _types.RuntimeSessionLimits
     OutputStream: TypeAlias = Literal["stdout", "stderr"]
     Span: TypeAlias = _types.RuntimeSessionSpan
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     """The block that runs: its code, its tree and its source."""
     DeclaredName: TypeAlias = (
         tuple[Literal["import"], str, str, Callable[[object], bool]]
-        | tuple[Literal["function"], str, str, int]
+        | tuple[Literal["function", "class"], str, str, int]
     )
     """The kind, the name and the source of a declaration, then its check or its line."""
     Tracked: TypeAlias = dict[str, tuple[Kind, str, Callable[[], object]]]
@@ -437,8 +437,6 @@ def fault(
     source: str,
     filename: str,
     maximum: int,
-    *,
-    lost: Collection[str] = (),
 ) -> _types.RuntimeSessionFault:
     code = getattr(error, "code", None)
     if type(code) is not str or not code or text_prefix(code, 128) != code:
@@ -446,8 +444,6 @@ def fault(
     detail = error.msg if isinstance(error, SyntaxError) else str(error)
     if isinstance(error, SyntaxError) and CONTINUATION in (error.msg or ""):
         detail += ". " + CONTINUATION_ADVICE
-    if type(error) is NameError and error.name in lost:
-        detail += ". Its value was lost in a restart. Set it again."
     loc = None
     frames = traceback.extract_tb(error.__traceback__)
     if isinstance(error, SyntaxError) and error.filename == filename:
@@ -686,12 +682,14 @@ def _declared(node: Declaration, source: str) -> Iterator[DeclaredName]:
             if declaration(name, segment):
                 yield "import", name, segment, expected
         return
-    if node.decorator_list:
-        # A decorator changes what the name holds, so it is not re-created.
-        return
+    # A segment starts after the decorators. `declaration` accepts only `dataclass`.
+    parts = [ast.get_source_segment(source, item) for item in node.decorator_list]
     segment = ast.get_source_segment(source, node)
-    if segment and declaration(node.name, segment):
-        yield "function", node.name, segment, node.lineno
+    if segment and all(parts):
+        segment = "".join(f"@{part}\n" for part in parts) + segment
+        if declaration(node.name, segment):
+            kind = "class" if isinstance(node, ast.ClassDef) else "function"
+            yield kind, node.name, segment, node.lineno
 
 
 def declarations(tree: ast.Module, source: str) -> Iterator[DeclaredName]:
@@ -746,6 +744,10 @@ def record(
                 # An import has a function here, and a helper has its line.
                 expected(value)  # pyright: ignore[reportCallIssue]
                 if kind == "import"
+                else isinstance(value, type)
+                and value.__module__ == namespace["__name__"]
+                and value.__qualname__ == name
+                if kind == "class"
                 else (
                     type(value) is types.FunctionType
                     and value.__code__.co_filename == filename
@@ -792,7 +794,11 @@ def restore_definitions(
             lost[name] = "The declaration bound no such name."
             continue
         kind = (
-            "import" if isinstance(node, (ast.Import, ast.ImportFrom)) else "function"
+            "import"
+            if isinstance(node, (ast.Import, ast.ImportFrom))
+            else "class"
+            if isinstance(node, ast.ClassDef)
+            else "function"
         )
         _remember(tracked, kind, name, segment, namespace[name])
     return lost
