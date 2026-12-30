@@ -13,6 +13,11 @@ struct Transfer: Encodable {
     var logins: [Login] = []
     var skipped = 0
 
+    var prompt: String {
+        let noun = logins.count == 1 ? "login" : "logins"
+        return "Import \(logins.count) \(noun) into this Space?"
+    }
+
     init(_ accounts: [ASImportableAccount]) throws {
         var size = 0
         for account in accounts {
@@ -51,8 +56,9 @@ final class Receiver: NSObject {
         return SecTaskCopyValueForEntitlement(task, key as CFString, nil) as? Bool == true
     }
 
-    @MainActor @objc(receive:) class func receive(_ completion: @escaping Completion) {
-        guard isAvailable(), let window = NSApp.keyWindow, window.attachedSheet == nil,
+    @MainActor @objc(receiveInWindow:completion:)
+    class func receive(in window: NSWindow, completion: @escaping Completion) {
+        guard isAvailable(), window.isVisible, window.attachedSheet == nil,
               Session.current == nil, let delegate = NSApp.delegate else {
             completion(nil, -1)
             return
@@ -140,7 +146,7 @@ private final class Session: NSObject, NSApplicationDelegate {
                 let transfer = try Transfer(data.accounts)
                 let bytes = try JSONEncoder().encode(transfer)
                 guard bytes.count <= 16 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
-                confirm(bytes, count: transfer.logins.count)
+                confirm(bytes, prompt: transfer.prompt)
             } catch {
                 finish(nil, -1)
             }
@@ -148,11 +154,11 @@ private final class Session: NSObject, NSApplicationDelegate {
         return true
     }
 
-    private func confirm(_ bytes: Data, count: Int) {
+    private func confirm(_ bytes: Data, prompt: String) {
         guard let alert, window.attachedSheet === alert.window else { cancel(); return }
         window.endSheet(alert.window, returnCode: .stop)
         let confirm = NSAlert()
-        confirm.messageText = "Import \(count) logins into this Space?"
+        confirm.messageText = prompt
         confirm.informativeText = "Vis saves passwords on this device. Existing accounts stay unchanged. Other data is skipped."
         confirm.addButton(withTitle: "Cancel")
         confirm.addButton(withTitle: "Import")

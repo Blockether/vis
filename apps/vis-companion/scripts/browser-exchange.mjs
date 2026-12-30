@@ -6,8 +6,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const source = fileURLToPath(new URL('../native/desktop/exchange/', import.meta.url));
-const host = 'com.blockether.viscompanion.desktop';
-const provider = host + '.credentials';
+export const host = 'com.blockether.viscompanion.desktop';
+export const provider = host + '.credentials';
 const teamKey = 'com.apple.developer.team-identifier';
 const appKey = 'com.apple.application-identifier';
 const permission = 'com.apple.developer.authentication-services.autofill-credential-provider';
@@ -19,7 +19,7 @@ export function exchangeEntitlements(profile, identifier, team = profile[teamKey
   return { [teamKey]: team, [appKey]: profile[appKey], [permission]: true };
 }
 
-function readProfile(path) {
+export function readProfile(path) {
   const input = execFileSync('/usr/bin/security', ['cms', '-D', '-i', resolve(path)]);
   return JSON.parse(execFileSync('/usr/bin/plutil', ['-extract', 'Entitlements', 'json', '-o', '-', '-'], { input }));
 }
@@ -140,7 +140,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       let bundle = Bundle(path: CommandLine.arguments[1])!
       let receiver: AnyClass = bundle.principalClass!
       precondition(NSStringFromClass(receiver) == "VisCredentialReceiver")
-      for method in ["isAvailable", "receive:"] {
+      for method in ["isAvailable", "receiveInWindow:completion:"] {
         precondition(class_getClassMethod(receiver, NSSelectorFromString(method)) != nil)
       }
     `, join(dir, 'VisExchange.bundle')]);

@@ -179,7 +179,9 @@ jobs:
         run: npm ci
 
       - name: Test desktop packaging
-        run: npm exec vitest -- run scripts/desktop-package.test.mjs scripts/version.test.mjs
+        run: >-
+          npm exec vitest -- run scripts/desktop-package.test.mjs scripts/version.test.mjs
+          scripts/browser-exchange.test.mjs scripts/browser-profiles.test.mjs
 
       - uses: actions/download-artifact@v4
         with:
@@ -270,6 +272,10 @@ jobs:
           codesign --verify --strict "$signing_dir/signing-probe"
           # Use the prepared keychain, not Tauri's second certificate import.
           unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD VIS_ASC_KEY
+          VIS_ASC_KEY_ID="$APPLE_API_KEY" VIS_ASC_ISSUER_ID="$APPLE_API_ISSUER" VIS_ASC_KEY_PATH="$APPLE_API_KEY_PATH" \
+            node scripts/browser-profiles.mjs download "$signing_dir"
+          export VIS_EXCHANGE_APP_PROFILE="$signing_dir/com.blockether.viscompanion.desktop.provisionprofile"
+          export VIS_EXCHANGE_PROVIDER_PROFILE="$signing_dir/com.blockether.viscompanion.desktop.credentials.provisionprofile"
           npm run package:desktop
 
       - name: Verify macOS signature and notarization
@@ -283,6 +289,7 @@ jobs:
           hdiutil attach "${images[0]}" -readonly -nobrowse -mountpoint "$mount"
           codesign --verify --deep --strict --verbose=2 "$mount/Vis.app"
           codesign --verify -R='anchor apple generic and certificate leaf[subject.OU] = "JSZTFUBUBB" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$mount/Vis.app"
+          node scripts/browser-profiles.mjs verify "$mount/Vis.app"
           xcrun stapler validate "$mount/Vis.app"
           spctl --assess --type execute --verbose=2 "$mount/Vis.app"
 

@@ -3,7 +3,7 @@ use super::vault::Incoming;
 use block2::RcBlock;
 use objc2::{
     msg_send,
-    runtime::{AnyClass, Bool},
+    runtime::{AnyClass, AnyObject, Bool},
 };
 use objc2_foundation::{NSBundle, NSData, NSString};
 use std::time::Duration;
@@ -53,10 +53,16 @@ fn decode(bytes: &[u8]) -> Result<Transfer, &'static str> {
 
 pub(super) async fn receive(owner: &Webview) -> Result<Option<Transfer>, String> {
     let (send, mut receive) = mpsc::channel(1);
+    // Focus can change between the user's click and the main-thread callback.
+    let window = owner.window();
     owner
         .run_on_main_thread(move || {
             let Some(class) = receiver() else {
                 let _ = send.try_send(Err(UNAVAILABLE));
+                return;
+            };
+            let Ok(parent) = window.ns_window() else {
+                let _ = send.try_send(Err(FAILED));
                 return;
             };
             let complete = RcBlock::new(move |data: *mut NSData, status: isize| {
@@ -71,9 +77,10 @@ pub(super) async fn receive(owner: &Webview) -> Result<Option<Transfer>, String>
                 };
                 let _ = send.try_send(result);
             });
-            // SAFETY: The class accepts a copied (NSData?, NSInteger) completion block.
+            // SAFETY: Tauri returns the owner's NSWindow on the main thread.
+            // The receiver retains it and copies the (NSData?, NSInteger) block.
             unsafe {
-                let _: () = msg_send![class, receive: &*complete];
+                let _: () = msg_send![class, receiveInWindow: parent.cast::<AnyObject>(), completion: &*complete];
             }
         })
         .map_err(|_| UNAVAILABLE)?;

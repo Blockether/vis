@@ -47,12 +47,21 @@ Linux builds require WebKitGTK 2.40 or later for isolated AutoFill.
 Run `node scripts/browser-exchange.mjs` in the Companion directory on macOS 26 or later
 with Xcode 26 or later. It builds and checks both Mac architectures using synthetic data.
 
-For a signed desktop build, set `VIS_EXCHANGE_APP_PROFILE` and `VIS_EXCHANGE_PROVIDER_PROFILE`
-to Developer ID provisioning profile paths for `com.blockether.viscompanion.desktop` and
-`com.blockether.viscompanion.desktop.credentials`. Both require the AutoFill Credential Provider
-entitlement and the same team as `APPLE_SIGNING_IDENTITY`. The app receives the transfer.
-The extension advertises the capability. Without both profiles, leave both variables unset.
-The normal build supports file import.
+The macOS job in `.github/workflows/desktop-companion.yml` downloads two active
+Developer ID profiles from App Store Connect. It reuses the Vis signing credentials.
+It never registers an app, creates a certificate or changes an Apple capability.
+
+For a local signed build, run `node scripts/browser-profiles.mjs download <private-directory>`
+from the Companion directory. Use an empty directory. Set `VIS_EXCHANGE_APP_PROFILE` to
+`com.blockether.viscompanion.desktop.provisionprofile` there and
+`VIS_EXCHANGE_PROVIDER_PROFILE` to `com.blockether.viscompanion.desktop.credentials.provisionprofile`.
+Use absolute paths. Both profiles need AutoFill Credential Provider and the Developer ID
+in `APPLE_SIGNING_IDENTITY`. Keep one active Mac direct distribution profile per bundle.
+Run `node scripts/browser-profiles.mjs verify <path-to-Vis.app>` after signature verification.
+It checks both signed entitlements, the embedded profiles, the activity and the extension.
+
+Unsigned and development builds use file import. Apple transfer needs a source app
+that implements Credential Exchange and the user's confirmation.
 
 ## Bundled fonts
 
