@@ -116,6 +116,7 @@
     --vis-transcript-inset: initial;
     --vis-transcript-row-height: initial;
     --vis-activity-row-height: initial;
+    --vis-activity-verb-width: initial;
     --vis-visualization-inset: 8px;
 
     /* === Rows and controls === */

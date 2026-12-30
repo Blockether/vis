@@ -211,6 +211,9 @@
   inset-block: var(--layout-activity-centre);
   left: calc((var(--vis-icon-row) - var(--layout-pixel)) / 2);
 }
+@utility activity-verb {
+  min-width: var(--vis-activity-verb-width, 8ch);
+}
 @utility activity-icon {
   top: calc(var(--layout-activity-centre) - var(--vis-icon-row) / 2);
 }

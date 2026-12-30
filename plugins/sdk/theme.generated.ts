@@ -3,6 +3,7 @@ export type ThemeProperty =
   | '--vis-action-gap'
   | '--vis-action-row-height'
   | '--vis-activity-row-height'
+  | '--vis-activity-verb-width'
   | '--vis-alert-background'
   | '--vis-alert-border'
   | '--vis-alert-foreground'

@@ -50,7 +50,7 @@ it('shows only the arguments under a shared operation and keeps distinct headlin
   openReads(activity);
   const rows = document.querySelectorAll('[data-activity-row]');
   expect(rows[0]).toHaveTextContent(/^file-0.rs/);
-  expect(rows[1]).toHaveTextContent('Read failed ·file-1.rs');
+  expect(rows[1]).toHaveTextContent('Read failed file-1.rs');
 });
 
 it('updates the summary-only row when another range arrives', () => {

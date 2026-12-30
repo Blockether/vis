@@ -131,3 +131,21 @@ it('keeps shell commands in the closed heading', () => {
   render(<ActivityPanel inline activity={{ ...base, rows }} />);
   expect(screen.getByRole('button', { name: /^Shell/ })).toHaveTextContent('git status, npm run lint');
 });
+
+it('describes searches without regex syntax, query counts or separator dots', () => {
+  const base = activityFrom(groupingCases[0].projection);
+  const rows = [String.raw`(function|const|class) (operationGroups|mergeActivity)\b`,
+    String.raw`\bopenPath\b\s*[=(:] | openReviewPath`].map((summary, sequence) => ({
+    ...base.rows[0], id: String(sequence), sequence, operation: 'grep', summary,
+    presentation: undefined, fallback: { headline: 'Searched', object: summary }, resources: [],
+  }));
+  const view = render(<ActivityPanel inline activity={{ ...base, rows }} />);
+  const list = screen.getByLabelText('Operation groups');
+  expect(list).toHaveTextContent('Definitions of operationGroups');
+  expect(list).toHaveTextContent('openPath');
+  expect(list).not.toHaveTextContent(/[\\|·*]|queries|\+\d/);
+  expect(list.querySelector('button')).toBeNull();
+  view.rerender(<ActivityPanel inline activity={{ ...base, rows: rows.slice(1) }} />);
+  expect(list).toHaveTextContent('openPath');
+  expect(list).not.toHaveTextContent(/[\\|·*]/);
+});

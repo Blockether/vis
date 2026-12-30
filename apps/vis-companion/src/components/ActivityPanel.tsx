@@ -41,6 +41,8 @@ import {
   languageKind,
   operationGroups,
   visibleTargets,
+  searchCaption,
+  searchDescription,
   receiptHeadline,
   mergeActivity,
   type OperationGroup,
@@ -871,12 +873,15 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   const languageRow = Boolean(languageKind(row));
   const rich = !languageRow && Boolean(firstTally || content?.some(hasSharedDetail) || sections.some((section) => section.content.some(hasSharedDetail)));
   const tone = stepTone(row);
-  const summary = presentation ? '' : activityStepObject(row);
+  const search = row.operation === 'grep' && row.presenter !== 'shell';
+  const raw = presentation ? '' : activityStepObject(row);
+  const summary = search && raw ? searchCaption(raw) : raw;
   // The head says WHAT the step was about — the authored summary, failed or not. WHY it
   // failed belongs to the body, said once, under the head, to a reader who opened it.
   // Without a summary, the head carries the outcome: what the work produced, after an arrow.
   // The tally counts the work, so a summary beside it says the same numbers a second time.
-  const caption = firstTally ? '' : presentation?.summary || presentation?.outcome || '';
+  const caption = firstTally ? '' : search && presentation?.summary
+    ? searchCaption(presentation.summary) : presentation?.summary || presentation?.outcome || '';
   const captionIsOutcome = Boolean(caption) && !presentation?.summary;
   const aside = presentation?.aside;
   const shell = content?.find(
@@ -960,11 +965,8 @@ function StepCaption({ row, step }: StepProps) {
   if (!caption) return null;
   return (
     <>
-      {!argumentOnly && (
-        <span aria-hidden="true" className="text-dialog-hint">
-          {captionIsOutcome ? '→' : '·'}
-        </span>
-      )}
+      {!argumentOnly && ' '}
+      {!argumentOnly && captionIsOutcome && <span aria-hidden="true" className="text-dialog-hint">→</span>}
       <span
         data-activity-summary
         data-activity-outcome={captionIsOutcome || undefined}
@@ -1051,10 +1053,11 @@ function StepName({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boo
   if (language && !presentation?.trail?.length && (lead === language || lead.startsWith(language + ' · '))) {
     return <TestName language={language} lead={lead} />;
   }
-  const shrink = labelGivesWay ? 'shrink-[100]' : step.object && row.operation === 'cat' ? 'shrink-0' : '';
+  const shrink = labelGivesWay ? 'shrink-[100]' : '';
+  const column = !labelGivesWay && !step.nested && !rich && !step.groupedShell;
   if (presentation?.trail?.length) return <ActivityHeadline headline={lead} trail={presentation.trail} className={shrink} />;
   return (
-    <span className={`min-w-0 ${rich ? '[overflow-wrap:anywhere]' : 'truncate'} ${shrink}`} title={stepNameTitle(row, step)}>
+    <span className={`${column ? 'activity-verb' : 'min-w-0'} ${rich ? '[overflow-wrap:anywhere]' : 'truncate'} ${shrink}`} title={stepNameTitle(row, step)}>
       {lead}
     </span>
   );
@@ -1094,7 +1097,6 @@ function StepDetail({ row, step }: StepProps) {
       {object && (
         <>
         {' '}
-        <span aria-hidden="true" className="text-dialog-hint">·</span>
         <span className="min-w-0 flex-1 truncate emphasis-regular text-dialog-hint" title={object}>
           {row.operation === 'cat' || row.operation === 'patch' ? (
             <ActivityPath id={object} diff={patch} />
@@ -1135,7 +1137,7 @@ function StepArgument({ row, step }: StepProps) {
 }
 
 function stepTriggerLayout({ openable, groupedShell }: StepDetails, separateSummary: boolean) {
-  if (!openable) return 'flex gap-x-(--layout-gap)';
+  if (!openable) return 'flex gap-x-(--layout-compact)';
   if (separateSummary) return 'min-w-0 w-auto! max-w-[45%]';
   // Reserve the same space after every chevron, even for short commands.
   if (groupedShell) return 'grid grid-cols-[minmax(0,1fr)_auto_6em]';
@@ -1557,8 +1559,7 @@ function GroupPreview({ names }: { names: string[] }) {
     return () => observer.disconnect();
   }, [names]);
   const remaining = names.length - count;
-  return <>
-    <span aria-hidden="true" className="text-dialog-hint">·</span>
+  return (
     <span ref={ref} title={full} aria-label={full}
       className="min-w-0 shrink-[100] overflow-hidden whitespace-nowrap emphasis-regular text-dialog-hint before:invisible before:block before:h-0 before:content-[attr(title)]">
       <span className="flex min-w-0">
@@ -1566,7 +1567,7 @@ function GroupPreview({ names }: { names: string[] }) {
         {remaining > 0 && <span className="shrink-0 whitespace-pre">{' +' + remaining}</span>}
       </span>
     </span>
-  </>;
+  );
 }
 
 function ActivityGroup({
@@ -1593,7 +1594,8 @@ function ActivityGroup({
     : undefined;
   const search = !singleton && !parent && group.rows[0].operation === 'grep' && group.rows[0].presenter !== 'shell';
   const expanded = singleton || (open && !search);
-  const names = expanded || parent ? [] : previewNames(group);
+  const names = expanded || parent || search ? [] : previewNames(group);
+  const description = search ? searchDescription(group.rows.map(previewTarget)) : '';
   const preview = names.length > 0 ? <GroupPreview names={names} /> : null;
   // Even live steps stay folded: the group's tally already reports running work.
   return (
@@ -1609,8 +1611,8 @@ function ActivityGroup({
       )}
       {search && <>
         <div className="flex min-w-0 min-h-(--layout-activity-row) items-center gap-(--layout-compact) rhythm-trace face-app type-compact-control text-code-result">
-          <span className="shrink-0 emphasis-heading">{title}</span>
-          {preview}
+          <span className="activity-verb emphasis-heading">{title}</span>
+          <span className="min-w-0 truncate emphasis-regular text-dialog-hint" title={description}>{description}</span>
           <GroupTally group={group} />
         </div>
         {group.rows.map(row => {
@@ -1634,7 +1636,7 @@ function ActivityGroup({
             <span aria-hidden="true" className="flex items-center gap-(--layout-xs) emphasis-heading">
               {title?.split(' (')[0]} {logos.map((lang) => <LanguageLogo key={lang} language={lang} />)}
             </span>
-          </> : <span className="max-w-1/2 shrink-0 truncate emphasis-heading">{title}</span>}
+          </> : <span className={cn('max-w-1/2 shrink-0 truncate emphasis-heading', preview && 'activity-verb')}>{title}</span>}
           {preview}
         </CollapsibleTrigger>
       )}

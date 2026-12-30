@@ -25,11 +25,11 @@ const quiet = activityFrom({
 })!;
 
 describe('a row without a presentation', () => {
-  it('puts a dot between its verb and its object, and draws no mark', () => {
+  it('aligns the verb and object without a separator or mark', () => {
     render(<ActivityPanel activity={[quiet]} />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
     const row = document.querySelector<HTMLElement>('[data-activity-row$="read-1"]')!;
-    expect(row.textContent).toContain('Read ·src/queue.rs');
+    expect(row.textContent).toContain('Read src/queue.rs');
     expect(row.querySelector('svg')).toBeNull();
   });
 });

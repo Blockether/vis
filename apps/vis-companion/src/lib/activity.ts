@@ -392,3 +392,48 @@ export function activityCopyText(activity: ActivityProjection): string {
   ];
   return blocks.join('\n\n');
 }
+
+const declarationWords = new Set(['function', 'fn', 'class', 'const', 'interface', 'type', 'def', 'struct']);
+const modifiers = new Set(['export', 'pub', 'crate', 'async']);
+const searchName = /[\p{L}_][\p{L}\p{N}_-]*(?:(?:::|\.)[\p{L}_][\p{L}\p{N}_-]*)*/gu;
+
+/** Read literal targets without executing the supplied expression. */
+function searchTerms(query: string) {
+  const pattern = query.trim();
+  const cleaned = pattern
+    .replace(/\(\?[imsU-]+\)|\[(?:\\.|[^\]\\])*\]|\{\d+(?:,\d*)?\}/g, ' ')
+    .replace(/\\[pP]\{[^}]*\}|\\[bBdDsSwWAzZtnr]|\\\d+/g, ' ')
+    .replace(/\\\./g, '.');
+  // A wildcard between the keyword and the name is not evidence of a definition.
+  const declaration = cleaned.match(/^\^?\s*(?:(?:export|pub|async)\s+)*\(?([a-z|]+)\)?\s+\(?([\p{L}_][\p{L}\p{N}_|]*)/u);
+  if (declaration && declaration[1].split('|').every(word => declarationWords.has(word))) {
+    return { definition: true, names: declaration[2].split('|').filter(Boolean) };
+  }
+  if (/^[\p{L}\p{N}_./:@, -]+$/u.test(pattern) && !pattern.includes('..')) {
+    return { definition: false, names: [pattern] };
+  }
+  const words = cleaned.match(searchName) ?? [];
+  const targets = words.filter(word => !modifiers.has(word) && !declarationWords.has(word));
+  return { definition: false, names: [...new Set(targets.length ? targets : words)] };
+}
+
+export function searchCaption(query: string): string {
+  const { definition, names } = searchTerms(query);
+  if (!names.length) return 'Pattern in files';
+  return (definition ? 'Definitions of ' : '') + names.join(', ');
+}
+
+/** Give each pattern one representative target in the collapsed group. */
+export function searchDescription(queries: string[]): string {
+  const definitions = new Set<string>();
+  const terms = new Set<string>();
+  for (const query of queries) {
+    const { definition, names } = searchTerms(query);
+    const target = definition ? definitions : terms;
+    const name = names.find(item => !target.has(item));
+    if (name) target.add(name);
+  }
+  const subjects = [...terms].join(', ');
+  if (!definitions.size) return subjects || 'Pattern in files';
+  return 'Definitions of ' + [...definitions].join(', ') + (subjects ? ' and mentions of ' + subjects : '');
+}

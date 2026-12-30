@@ -8,6 +8,8 @@ import {
   argumentGroups,
   operationGroups,
   visibleTargets,
+  searchCaption,
+  searchDescription,
 } from './activity';
 import { activityFrom } from '../test-wire';
 import groupingCases from '../../../../contract/fixtures/activity-groups.json';
@@ -176,4 +178,14 @@ it('fits whole targets and the remaining count at each available width', () => {
   expect(count('one, two, three +1'.length)).toBe(3);
   expect(count(names.join(', ').length)).toBe(4);
   expect(count(3)).toBe(1);
+});
+
+it('describes literal searches and declarations without inventing definitions from wildcards', () => {
+  expect(searchCaption('path/to/index.ts')).toBe('path/to/index.ts');
+  expect(searchCaption(String.raw`\bopenPath\b\s*[=(:] | openReviewPath`)).toBe('openPath, openReviewPath');
+  expect(searchCaption(String.raw`^(pub(\(crate\))? )?fn \w+ | paths | Resource`)).toBe('paths, Resource');
+  expect(searchCaption(String.raw`\d{2,4}\s*`)).toBe('Pattern in files');
+  expect(searchDescription(['^export (function|const) (parseFile|openFile)', 'FileUrlLink'])).toBe(
+    'Definitions of parseFile and mentions of FileUrlLink',
+  );
 });
