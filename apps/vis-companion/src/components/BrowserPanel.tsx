@@ -4,6 +4,7 @@ import { useBrowserPreferences, type BrowserPreferences } from '../lib/browser-p
 import { BrowserOptions } from './BrowserOptions';
 import { BrowserFind } from './BrowserFind';
 import { BrowserData, type BrowserSheet } from './BrowserData';
+import { ClearBrowsingData } from './ClearBrowsingData';
 import { browserError, useProfileAction } from './useProfileAction';
 import { BrowserTools } from './BrowserTools';
 import { useBrowserPage } from './useBrowserPage';
@@ -67,7 +68,6 @@ function webAddress(text: string, engine: BrowserPreferences['searchEngine']): s
   }
 }
 
-type ReadingPosition = { key: number; offset: number; progress: number };
 type History = { pages: string[]; index: number };
 function visit(history: History, url: string): History {
   if (history.pages[history.index] === url) return history;
@@ -81,7 +81,8 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const profile = useProfileAction(session, scope, invoke, () => menu('new'));
   const host = !invoke ? 'web' : /Mac/i.test(navigator.platform) ? 'mac' : 'desktop';
   const [privatePage, protect] = useState(false);
-  const [sheet, setSheet] = useState<BrowserSheet | null>(null);
+  const [sheet, setSheet] = useState<BrowserSheet | 'clear' | null>(null);
+  const clearing = sheet === 'clear';
   const [downloads, allowDownloads] = useState(false);
   const [revision, refreshDownloads] = useState(0);
   const [finding, find] = useState(false);
@@ -110,15 +111,16 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const [reload, setReload] = useState(0);
   const url = history.pages[history.index] ?? '';
   const privateLink = !invoke && isPrivateLink(url);
-  // Keep the frame source stable when the document follows a link or redirects.
-  const [{ layout, source: frameSource }, setFrame] = useState<{ layout: PageLayout; source?: string }>({ layout: 'desktop' });
-  const reading = useRef<{ url: string; layout: PageLayout; position: ReadingPosition } | null>(null);
+  // A new src destroys the live document. Use the viewport only for the next navigation.
+  const [layout, setLayout] = useState<PageLayout>('desktop');
+  const [frameSource, setFrameSource] = useState<string | null>(null);
   const firstDocument = useRef(true);
+  const proxy = !invoke && url && !privateLink ? proxied(url) : null;
   const changeLayout = useCallback((next: PageLayout) => {
-    setFrame(previous => previous.layout === next ? previous : { layout: next });
-  }, []);
-  const proxy = !invoke && url && !privateLink ? proxied(url, layout) : null;
-  const ready = !!url && !showHistory && !privateLink && !loading;
+    setLayout(next);
+    if (proxy) setFrameSource(previous => previous ?? proxied(url, next));
+  }, [proxy, url]);
+  const ready = !!url && !clearing && !showHistory && !privateLink && !loading;
   const allowStorage = !!proxy
     || (!!url && shellHost() === 'web' && url.startsWith('https://') && new URL(url).origin !== window.location.origin);
 
@@ -133,7 +135,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   }, [loading, url]);
 
   useEffect(() => {
-    if (!active || !focused) return;
+    if (!active || !focused || clearing) return;
     function shortcut(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'l') return;
       event.preventDefault();
@@ -142,7 +144,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     }
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [active, focused]);
+  }, [active, focused, clearing]);
 
   function annotate(enabled: boolean) {
     setPicking(enabled);
@@ -171,14 +173,6 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     function metadata(event: MessageEvent) {
       const target = frame.current?.contentWindow;
       if (!target || event.source !== target) return;
-      if (event.data?.kind === 'vis.scroll' && proxy) {
-        const { key, offset, progress } = event.data;
-        if (event.data.url === proxied(url) && event.origin === new URL(proxy).origin &&
-            Number.isInteger(key) && Number.isFinite(offset) && Number.isFinite(progress) && progress >= 0 && progress <= 1) {
-          reading.current = { url, layout, position: { key, offset, progress } };
-        }
-        return;
-      }
       if (event.data?.kind !== 'vis.history') return;
       if (!proxy) {
         if (prefs.history && event.origin === origin && event.data.url === url) {
@@ -188,14 +182,9 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       }
       const page = proxyVisit(event.origin, event.data.url, event.data.icon);
       if (!page || typeof event.data.title !== 'string') return;
-      if (typeof event.data.mobile === 'boolean' && event.data.mobile !== (layout === 'mobile')) return;
-      const saved = reading.current;
-      const position = saved?.url === page.url && saved.layout !== layout ? saved.position : undefined;
-      reading.current = position ? { url: page.url, layout, position } : null;
-      target.postMessage({ kind: 'vis.scroll.init', url: event.data.url, position }, event.origin);
+      target.postMessage({ kind: 'vis.layout', mobile: layout === 'mobile' }, event.origin);
       const replace = firstDocument.current;
       firstDocument.current = false;
-      setFrame(previous => previous.source || previous.layout !== layout ? previous : { layout, source: proxy });
       setLoading(false);
       remember(page.url);
       setHistory(previous => replace
@@ -206,6 +195,10 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     window.addEventListener('message', metadata);
     return () => window.removeEventListener('message', metadata);
   }, [invoke, prefs.history, url, allowStorage, frame, recent, proxy, remember, layout]);
+
+  useEffect(() => {
+    if (proxy) frame.current?.contentWindow?.postMessage({ kind: 'vis.layout', mobile: layout === 'mobile' }, new URL(proxy).origin);
+  }, [frame, proxy, layout]);
 
   // Some engines report the title before the navigation finishes.
   const committedPage = useRef('');
@@ -246,6 +239,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   }
 
   function go(destination: string, delta = 0, navigate = false) {
+    if (clearing) setSheet(null);
     if (picking) annotate(false);
     find(false);
     notify('');
@@ -258,10 +252,9 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       void openPrivateLink(destination).catch(() => setError('Could not open this private link.'));
       return;
     }
-    reading.current = null;
     firstDocument.current = true;
     if (frameSource && frameSource === proxied(destination, layout) && url !== destination) setReload(value => value + 1);
-    setFrame({ layout });
+    setFrameSource(invoke ? null : proxied(destination, layout));
     requested.current = !!invoke;
     setLoading(true);
     if (!privatePage) remember(destination);
@@ -320,6 +313,12 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       setComments(false);
       find(true);
     }
+    if (id === 'clear') {
+      find(false);
+      if (picking) annotate(false);
+      setComments(false);
+      showTools(false);
+    }
     if (id === 'downloads' || id === 'clear' || id === 'import') setSheet(id);
     if (id === 'passwords' || id === 'autofillSettings') {
       if (host === 'mac') void profile({ kind: id }).catch(reason => reportInspector(browserError(reason)));
@@ -362,7 +361,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       allowDownloads(false);
       showTools(false);
       setShowHistory(false);
-      setFrame({ layout });
+      setFrameSource(null);
       remember('');
       setHistory({ pages: [], index: -1 });
       setDraft(null);
@@ -378,7 +377,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   if (!active && !url) return null;
   return (
     <section aria-label="Browser" hidden={!active} className="@container flex min-h-0 flex-1 flex-col hidden:hidden">
-      <form className="flex @max-sm:flex-wrap @max-sm:justify-between shrink-0 items-center gap-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)"
+      <form inert={clearing} className="flex @max-sm:flex-wrap @max-sm:justify-between shrink-0 items-center gap-(--layout-icon-gap) border-b border-edge edge-start edge-end py-(--layout-sm)"
         onSubmit={(event) => {
           event.preventDefault();
           const destination = webAddress(draft ?? url, prefs.searchEngine);
@@ -438,13 +437,16 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
           choose={(next, enabled) => { chooseDevice(next); showDevices(enabled); }} onSelect={menu} />
       </form>
       {finding && ready && active && focused && <BrowserFind native={native} searchFrame={searchFrame} close={() => find(false)} />}
-      {sheet && <BrowserData key={scope} sheet={sheet} host={host} call={profile} canDownload={ready}
+      {clearing && <ClearBrowsingData key={scope} host={host} call={profile} recent={recent}
+        close={() => { setSheet(null); field.current?.focus(); }} />}
+      {sheet && !clearing && <BrowserData key={scope} sheet={sheet} host={host} call={profile} canDownload={ready}
         downloads={downloads} revision={revision} toggleDownloads={() => {
           setSheet(null);
           allowDownloads(!downloads);
           setLoading(true);
           setReload(value => value + 1);
-        }} clearHistory={() => recent.remove(recent.pages)} close={() => setSheet(null)} />}
+        }} close={() => setSheet(null)} />}
+      <div className={clearing ? 'hidden' : 'contents'}>
       {notice && <div role="status" className="flex items-center justify-between edge-start edge-end type-control-detail text-fg">
         <Button variant="ghost" onClick={() => { notify(''); setSheet('downloads'); }}>{notice}</Button>
         <CloseButton aria-label="Dismiss download" onClick={() => notify('')} />
@@ -482,7 +484,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
             onError={() => { setLoading(false); setError('Could not open this page. Try opening it in your browser.'); }} />
         ) : (
           <>
-            <iframe ref={frame} key={String(allowStorage) + reload} title="Browser page" src={proxy ? frameSource ?? proxy : url} referrerPolicy="no-referrer"
+            <iframe ref={frame} key={String(allowStorage) + reload} title="Browser page" src={proxy ? frameSource ?? undefined : url} referrerPolicy="no-referrer"
               sandbox={'allow-forms allow-scripts' + (allowStorage ? ' allow-same-origin' : '') + (downloads ? ' allow-downloads' : '')}
               hidden={showHistory} className="absolute left-0 top-0 h-full w-full max-w-none origin-top-left border-0"
               style={frameStyle(fit, zoom)}
@@ -510,6 +512,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       </div>
       {tools && url && active && focused && !showHistory && !comments && !picking && !loading &&
         <BrowserTools key={url} inspect={inspect} onClose={() => showTools(false)} />}
+      </div>
     </section>
   );
 }

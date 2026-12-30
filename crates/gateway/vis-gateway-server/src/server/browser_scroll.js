@@ -1,80 +1,76 @@
-// Keep a reading position in this frame, including across layout changes.
-// Send numbers only. The surrounding panel never needs the text of the page.
+// Keep the same element in view as text wraps. Never copy form values out of the page.
 (() => {
   if (parent === window) return;
-  const blocks = 'p,h1,h2,h3,h4,li,blockquote,pre';
-  let client, position, pending, timer, tick;
   let width = innerWidth;
-  function fingerprint(node) {
-    const text = node.textContent.trim().slice(0, 100);
-    if (!text) return 0;
-    let key = 0;
-    for (const char of text) key = (Math.imul(key, 31) + char.charCodeAt(0)) | 0;
-    return key;
+  let position, timer, tick;
+  // A fixed desktop column can extend beyond the left edge, where even
+  // horizontal scrolling cannot reach it. Leave fluid layouts at native size.
+  let fitted = '';
+  function fitColumn() {
+    const root = document.documentElement;
+    if (fitted && root.style.zoom === fitted) root.style.removeProperty('zoom');
+    fitted = '';
+    if (root.style.zoom || getComputedStyle(root).zoom !== '1' || scrollX) return;
+    const available = root.clientWidth;
+    if (!available || root.scrollWidth <= available) return;
+    const column = document.querySelector('main, [role="main"], article');
+    const rect = column?.getBoundingClientRect();
+    if (!rect || rect.left >= -1 || rect.width <= available || rect.right <= 0) return;
+    root.style.zoom = String(available / rect.width);
+    fitted = root.style.zoom;
   }
-  function extent() {
-    return Math.max(0, document.scrollingElement.scrollHeight - innerHeight);
-  }
+  const extent = () => Math.max(0, document.scrollingElement.scrollHeight - innerHeight);
+
   function remember() {
     tick = 0;
-    if (!client || pending || width !== innerWidth) return;
+    if (timer || width !== innerWidth || !document.scrollingElement) return;
     const max = extent();
     const progress = max ? Math.min(1, Math.max(0, scrollY / max)) : 0;
-    let key = 0, offset = 0;
+    let node;
     if (progress > 0 && progress < 1) {
+      const field = document.activeElement;
+      if (field?.matches('input,textarea,select,[contenteditable]')) {
+        const rect = field.getBoundingClientRect();
+        if (rect.bottom > 0 && rect.top < innerHeight) node = field;
+      }
       for (const y of [0.2, 0.35, 0.5, 0.7]) {
-        const node = document.elementFromPoint(innerWidth * 0.4, innerHeight * y)?.closest(blocks);
-        if (!node || !(key = fingerprint(node))) continue;
-        offset = node.getBoundingClientRect().top;
-        break;
+        if (node) break;
+        node = document.elementFromPoint(innerWidth * 0.4, innerHeight * y)?.closest('p,h1,h2,h3,h4,li,blockquote,pre');
       }
     }
-    position = { progress, key, offset };
-    parent.postMessage({ kind: 'vis.scroll', url: location.href, ...position }, client);
+    position = { progress, node, offset: node?.getBoundingClientRect().top };
   }
   function schedule() {
     if (!tick) tick = requestAnimationFrame(remember);
   }
   function align() {
-    if (!pending) return;
-    const { progress, key, offset } = pending;
-    const match = key && Array.from(document.querySelectorAll(blocks)).find(node =>
-      fingerprint(node) === key && node.getClientRects().length);
-    const top = match ? scrollY + match.getBoundingClientRect().top - offset : extent() * progress;
+    if (!position || !timer) return;
+    const { progress, node, offset } = position;
+    const top = node?.isConnected && node.getClientRects().length
+      ? scrollY + node.getBoundingClientRect().top - offset : extent() * progress;
     window.scrollTo({ top, behavior: 'instant' });
   }
   const sizes = new ResizeObserver(align);
   function finish() {
-    if (!pending) return;
     clearTimeout(timer);
+    timer = 0;
     sizes.disconnect();
-    pending = null;
     schedule();
   }
-  function restore(saved, delay) {
-    pending = saved;
-    clearTimeout(timer);
-    align();
-    sizes.observe(document.documentElement);
-    timer = setTimeout(finish, delay);
-  }
   window.addEventListener('scroll', schedule, { passive: true });
+  window.addEventListener('focusin', schedule);
   window.addEventListener('resize', () => {
     if (width === innerWidth) return;
     width = innerWidth;
-    if (position) restore(position, 180);
+    fitColumn();
+    if (!position) return;
+    clearTimeout(timer);
+    timer = setTimeout(finish, 180);
+    align();
+    sizes.observe(document.documentElement);
   });
   for (const event of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
     window.addEventListener(event, finish, { passive: true, capture: true });
   }
-  window.addEventListener('message', event => {
-    if (event.source !== parent || event.data?.kind !== 'vis.scroll.init' ||
-        event.data.url !== location.href || client) return;
-    client = event.origin;
-    const saved = event.data.position;
-    if (saved && saved.progress > 0) {
-      position = saved;
-      restore(saved, 1800);
-    } else schedule();
-  });
+  schedule();
 })();

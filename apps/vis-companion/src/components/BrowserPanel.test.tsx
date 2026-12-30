@@ -276,7 +276,7 @@ it('records real addresses after a gateway redirect and further navigation in th
     'http://www.wp.pl.vis-page.localhost:17891/brand.ico');
 });
 
-it('switches the current article at the viewport breakpoint, independently of its domain', async () => {
+it('keeps form edits across the breakpoint and uses the new width on navigation', () => {
   let resize = () => {};
   vi.stubGlobal('ResizeObserver', class {
     constructor(run: () => void) { resize = run; }
@@ -293,30 +293,25 @@ it('switches the current article at the viewport breakpoint, independently of it
   fireEvent(window, new MessageEvent('message', { source, origin, data: {
     kind: 'vis.history', url: origin + '/story?q=1', mobile: true, title: 'News',
   } }));
-  const position = { key: 42, offset: 75, progress: 0.4 };
-  fireEvent(window, new MessageEvent('message', { source, origin, data: {
-    kind: 'vis.scroll', url: origin + '/story?q=1', ...position,
-  } }));
-  width.mockReturnValue(600);
-  act(resize);
-  expect(page()).toHaveAttribute('src', origin + '/?__vis_mobile=1');
-  width.mockReturnValue(1100);
-  act(resize);
-  await waitFor(() => expect(page()).toHaveAttribute('src', 'http://news.example.org.vis-page.localhost:17891/story?q=1'));
-  const desktop = (page() as HTMLIFrameElement).contentWindow!;
-  const send = vi.spyOn(desktop, 'postMessage');
-  fireEvent(window, new MessageEvent('message', { source: desktop, origin, data: {
-    kind: 'vis.history', url: origin + '/story?q=1', mobile: false, title: 'News',
-  } }));
-  expect(send).toHaveBeenCalledWith({ kind: 'vis.scroll.init', url: origin + '/story?q=1', position }, origin);
+  const input = source!.document.createElement('textarea');
+  source!.document.append(input);
+  input.value = 'Draft message';
+  input.setSelectionRange(2, 6);
+  vi.useFakeTimers();
+  try {
+    for (const size of [1100, 420, 1100]) {
+      width.mockReturnValue(size);
+      act(resize);
+      act(() => vi.advanceTimersByTime(500));
+      expect(page()).toHaveAttribute('src', origin + '/?__vis_mobile=1');
+      expect((page() as HTMLIFrameElement).contentDocument?.querySelector('textarea')).toBe(input);
+      expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(['Draft message', 2, 6]);
+    }
+  } finally { vi.useRealTimers(); }
+  click('Reload');
+  expect(page()).toHaveAttribute('src', origin + '/story?q=1');
   width.mockReturnValue(420);
   act(resize);
-  await waitFor(() => expect(page()).toHaveAttribute('src', origin + '/story?q=1&__vis_mobile=1'));
-  // Return before the wide document has finished settling.
-  const narrow = (page() as HTMLIFrameElement).contentWindow!;
-  const restore = vi.spyOn(narrow, 'postMessage');
-  fireEvent(window, new MessageEvent('message', { source: narrow, origin, data: {
-    kind: 'vis.history', url: origin + '/story?q=1', mobile: true, title: 'News',
-  } }));
-  expect(restore).toHaveBeenLastCalledWith({ kind: 'vis.scroll.init', url: origin + '/story?q=1', position }, origin);
+  enter('news.example.org/next');
+  expect(page()).toHaveAttribute('src', origin + '/next?__vis_mobile=1');
 });

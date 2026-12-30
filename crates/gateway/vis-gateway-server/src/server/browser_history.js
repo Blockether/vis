@@ -16,7 +16,7 @@
     last = location.href;
     const icon = document.querySelector('link[rel~="icon" i][href]')?.href
       || new URL('/favicon.ico', location.href).href;
-    parent.postMessage({ kind: 'vis.history', mobile, url: location.href, title: document.title.slice(0, 256), icon }, origin);
+    parent.postMessage({ kind: 'vis.history', url: location.href, title: document.title.slice(0, 256), icon }, origin);
   }
   const ready = () => report(location.ancestorOrigins?.[0]);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready, { once: true });
@@ -24,7 +24,22 @@
   window.addEventListener('pageshow', event => {
     if (event.persisted) { last = undefined; ready(); }
   });
+  let nextMobile = mobile;
   window.addEventListener('message', event => {
-    if (event.source === parent && event.data?.kind === 'vis.history.request') report(event.origin);
+    if (event.source !== parent || !clients.has(event.origin)) return;
+    if (event.data?.kind === 'vis.history.request') report(event.origin);
+    if (event.data?.kind === 'vis.layout') nextMobile = event.data.mobile === true;
+  });
+  // Only adapt a link when it is followed. Leave forms and same-page anchors alone.
+  window.addEventListener('click', event => {
+    if (event.defaultPrevented) return;
+    const link = event.target.closest?.('a[href]:not([download])');
+    if (!link || !link.href || link.getAttribute('href').startsWith('#') || !URL.canParse(link.href, location.href)) return;
+    const url = new URL(link.href, location.href);
+    if (url.protocol !== 'http:' || !url.host.endsWith('.vis-page.localhost:17891')) return;
+    const query = url.search.replace(/[?&]__vis_mobile=1$/, '');
+    if (url.origin === location.origin && url.pathname === location.pathname && query === location.search && url.hash) return;
+    url.search = nextMobile ? query + (query ? '&' : '?') + '__vis_mobile=1' : query;
+    if (link.href !== url.href) link.href = url.href;
   });
 })();
