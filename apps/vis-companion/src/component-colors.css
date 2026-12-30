@@ -4,7 +4,6 @@
 
   /* Text and feedback */
   [data-slot="text"] { color: var(--vis-text-foreground, revert-layer); }
-  [data-slot="label"] { color: var(--vis-label-foreground, revert-layer); }
   [data-slot="avatar"] {
     color: var(--vis-avatar-foreground, revert-layer);
     background-color: var(--vis-avatar-background, revert-layer);

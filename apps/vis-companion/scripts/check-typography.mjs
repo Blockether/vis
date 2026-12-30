@@ -5,7 +5,7 @@ import { chromium, webkit } from 'playwright';
 import { createServer } from 'vite';
 
 const root = resolve(import.meta.dirname, '..');
-const server = await createServer({ root, logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false } });
+const server = await createServer({ root, mode: 'layout', logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false } });
 await server.listen();
 
 async function check(page, width, modern) {

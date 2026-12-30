@@ -8,9 +8,11 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     check: { type: 'boolean' }, device: { type: 'string' }, theme: { type: 'string' },
-    scene: { type: 'string' }, state: { type: 'string' }, variables: { type: 'boolean' },
+    scene: { type: 'string' }, state: { type: 'string' }, variables: { type: 'boolean' }, script: { type: 'boolean' },
   },
 });
+assert(!(values.script && values.variables), 'Choose one detail view');
+const detail = values.script ? 'Script' : values.variables ? 'Variables' : undefined;
 const devices = {
   desktop: { viewport: { width: 1360, height: 900 } },
   phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
@@ -29,12 +31,16 @@ async function check(page) {
   assert.deepEqual(files.filter(file => !sections.some(item => item.files.includes(file))), [], 'Missing UI examples');
   assert.deepEqual(sections.filter(item => item.overflow > 1), [], 'Clipped sections');
   assert.doesNotMatch(await page.locator('main').innerText(), /\b(?:kanban|boards?)\b/i);
-  assert.deepEqual(sections.filter(item => /Ideas|SessionsPolish/.test(item.id)), []);
-  assert.equal(await page.locator('#screen-Sessions').getAttribute('data-states'), 'list');
+  const screens = sections.filter(item => item.id.startsWith('screen-')).map(item => item.id.slice(7));
+  assert.deepEqual(screens.sort(), ['ImageViewer', 'ModelPicker', 'SessionArchived', 'SessionFooter', 'Sessions', 'Settings', 'Tasks'],
+    'Only current Companion screens and dialogs belong in the catalogue');
+  assert.equal(await page.locator('#label').count(), 0);
+  assert.equal(await page.locator('#screen-Sessions').getAttribute('data-states'), 'list menu select actions');
   assert(await page.locator('nav h2').evaluateAll(nodes =>
     nodes.length > 0 && nodes.every(node => {
       const css = getComputedStyle(node);
-      return Number(css.fontWeight) >= 600 && parseFloat(css.borderBottomWidth) > 0
+      return css.backgroundColor !== getComputedStyle(node.closest('aside')).backgroundColor
+        && css.color !== getComputedStyle(node.closest('nav')).color && Number(css.fontWeight) >= 600 && parseFloat(css.borderBottomWidth) > 0
         && parseFloat(css.borderTopWidth) > 0 && css.borderTopColor !== css.borderBottomColor
         && node.style.borderTopColor === 'var(--color-edge-strong)';
     })));
@@ -52,9 +58,9 @@ async function check(page) {
   });
   assert(aligned, 'Variants and inspectors must share one toolbar');
   const vars = checkbox.getByRole('button', { name: 'Variables' });
-  const code = checkbox.getByRole('button', { name: 'Source', exact: true });
-  assert.equal(await vars.innerText(), 'V');
-  assert.equal(await code.innerText(), 'S');
+  const code = checkbox.getByRole('button', { name: 'Script', exact: true });
+  assert.equal(await vars.innerText(), 'Variables');
+  assert.equal(await code.innerText(), 'Script');
   assert.equal(await vars.locator('svg').count(), 1);
   assert.equal(await code.locator('svg').count(), 1);
   assert.equal(await toolbar.getByRole('separator').count(), 1);
@@ -63,6 +69,10 @@ async function check(page) {
   await code.click();
   assert.equal(await checkbox.locator('[data-variable]').count(), 0);
   assert.match(await checkbox.locator('pre').innerText(), /Checkbox/);
+  assert(await checkbox.locator('pre .text-code-syntax-keyword').count() > 0);
+  assert(await checkbox.locator('pre [data-code-number]').count() > 1);
+  const copy = checkbox.getByRole('button', { name: 'Copy checkbox script' });
+  assert(await copy.evaluate(button => button.offsetHeight <= 14 && button.offsetWidth <= 14));
   await code.click();
   assert.equal(await checkbox.locator('pre').count(), 0);
   assert.equal(await checkbox.getByRole('tab', { selected: true }).innerText(), 'icon');
@@ -131,6 +141,14 @@ async function check(page) {
   await page.locator('#screen-Settings summary').click();
 }
 
+if (values.check) {
+  // A gallery example must not be the only consumer of a shared control.
+  const { build } = await import('vite');
+  const bundle = await build({ logLevel: 'error', build: { write: false } });
+  const modules = new Set(bundle.output.flatMap(chunk => Object.keys(chunk.modules ?? {}))
+    .map(file => file.replaceAll('\\', '/').split('/components/ui/')[1]).filter(Boolean));
+  assert.deepEqual(files.filter(file => !modules.has(file + '.tsx')), [], 'UI files absent from the Companion build');
+}
 const browser = await chromium.launch();
 try {
   for (const device of values.device ? [values.device] : Object.keys(devices)) {
@@ -158,14 +176,14 @@ try {
           const viewport = page.viewportSize();
           if (target) {
             assert.equal(await target.count(), 1, 'Unknown section: ' + id);
-            if (values.variables) await target.getByRole('button', { name: 'Variables', exact: true }).click();
+            if (detail) await target.getByRole('button', { name: detail, exact: true }).click();
             // Locator screenshots clip at the scroll pane. Keep the requested width and
             // pointer but give a tall specimen enough space for every row.
             const extra = await target.evaluate(node => node.offsetHeight - node.closest('main').clientHeight);
             if (extra > 0) await page.setViewportSize({ ...viewport, height: viewport.height + extra + 1 });
             await target.evaluate(node => node.scrollIntoView());
           }
-          const name = values.scene ? [values.scene, values.state].filter(Boolean).join('.') : id || 'overview';
+          const name = values.scene ? [values.scene, values.state].filter(Boolean).join('.') : [id || 'overview', detail?.toLowerCase()].filter(Boolean).join('.');
           const path = 'design-shots/' + [name, device, theme, 'png'].join('.');
           await (target || page).screenshot({ path, animations: 'disabled' });
           if (target) await page.setViewportSize(viewport);

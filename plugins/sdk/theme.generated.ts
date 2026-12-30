@@ -285,7 +285,6 @@ export type ThemeProperty =
   | '--vis-kbd-border'
   | '--vis-kbd-foreground'
   | '--vis-kbd-radius'
-  | '--vis-label-foreground'
   | '--vis-leading-body'
   | '--vis-leading-chip'
   | '--vis-leading-display'

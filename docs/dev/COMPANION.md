@@ -26,7 +26,7 @@
 Open [the design system](http://127.0.0.1:15274/) on the dev machine. It uses Companion's
 stylesheet and React controls. Search the left navigation by component, slot, variable or screen
 state. On a phone the sidebar icon opens navigation. Switch the theme in the header.
-Use V to inspect variables and copy a CSS reference. Use S to read or copy component source.
+Use Variables to inspect theme values and copy CSS references. Script shows the highlighted TSX and copies the original source.
 Press the same control again to return to the example. Variant tabs keep the current input.
 An unset override shows `initial`. The control supplies the fallback.
 
@@ -51,7 +51,9 @@ export default function Retry() {
 
 Use the `variants` prop of `Example` for alternative views of one control. Pass choices, selected and onSelect.
 Keep design proposals outside the catalogue. Show controls and states that ship in Companion.
-For a screen that needs its own viewport or focus, register its states in `src/look/registry.ts`.
+Register current Companion screens and dialogs in `src/look/registry.ts`. Use the real screen or its harness.
+Keep isolated layouts for automated measurements in `src/look/layout-fixtures.ts` instead.
+Only the layout checks load those fixtures. The design check compares shared controls with a production build in memory.
 Expand it under Screens to interact inline. Full screen opens that state alone.
 
 Run these in `apps/vis-companion` while the dev web is up.
@@ -60,6 +62,7 @@ Run these in `apps/vis-companion` while the dev web is up.
 npm run test:design
 npm run design:shot
 npm run design:shot -- button search-input
+npm run design:shot -- checkbox --script
 npm run design:shot -- button --variables --device phone --theme blockether-dark
 npm run design:shot -- --scene Settings --state navigation
 ```

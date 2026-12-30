@@ -366,7 +366,6 @@
     /* === Component colours. Unset means the palette and the control decide. === */
 
     --vis-text-foreground: initial;
-    --vis-label-foreground: initial;
     --vis-avatar-foreground: initial;
     --vis-avatar-background: initial;
     --vis-kbd-foreground: initial;

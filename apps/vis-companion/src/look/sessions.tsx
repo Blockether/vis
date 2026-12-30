@@ -20,28 +20,50 @@ const ROWS: Session[] = ([
 ] satisfies [string, string, number, number, string | null][]).map(([id, title, turns, minutes, group]) =>
   sessionRow({ id: `${id}-0000-4000-8000-000000000000`, title, turn_count: turns, modified_at: ago(minutes), root: ROOT, project_id: 'p-vis', space_ids: group ? [group] : [] }),
 );
+const GROUP = 'Refactor UI';
+const PICKED = ['Usuwanie napisów z interfejsu', 'Casual Polish Greeting Chat'];
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const button = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
-export function SessionsScene({ ready }: { state: string; ready: () => void }) {
+export function SessionsScene({ state, ready }: { state: string; ready: () => void }) {
   const once = useRef(false);
   useEffect(() => {
     if (once.current) return;
     once.current = true;
     void (async () => {
+      // Mount after React's commit: the harness renders its own root.
       await wait(0);
       const view = renderSessionsScreen({
         onSearch: () => view.openSearch(),
-        machines: [
-          { label: 'mac', sessions: ROWS, spaces: GROUPS, projects: [projectTally({ root: ROOT, project_id: 'p-vis', name: 'vis', session_count: ROWS.length, live_count: 0, awaiting_count: 0, last_activity_ms: Date.now() })] },
-        ],
+        machines: [{ label: 'mac', sessions: ROWS, spaces: GROUPS, projects: [projectTally({ root: ROOT, project_id: 'p-vis', name: 'vis', session_count: ROWS.length, live_count: 0, awaiting_count: 0, last_activity_ms: Date.now() })] }],
       });
+      // The harness mounts in its own div after the look root, so pin it over the viewport.
       Object.assign(view.container.style, { position: 'fixed', inset: '0', zIndex: '1' });
-      for (let i = 0; i < 100 && !document.querySelector('button[aria-label="Actions for Refactor UI"]'); i++) await wait(50);
+      const actions = `Actions for ${GROUP}`;
+      for (let i = 0; i < 100 && !button(actions); i++) await wait(50);
       for (const band of document.querySelectorAll<HTMLButtonElement>('button[aria-expanded="false"][aria-label^="Expand"]')) band.click();
-      await wait(500);
+      await wait(400);
+      if (state === 'list') {
+        ready();
+        return;
+      }
+      button(actions)?.click();
+      await wait(300);
+      if (state !== 'menu') {
+        const select = [...document.querySelectorAll<HTMLButtonElement>('button[data-slot="dropdown-menu-item"]')]
+          .find((item) => item.textContent?.trim() === 'Select sessions');
+        select?.click();
+        await wait(300);
+        for (const title of PICKED) {
+          button(`Select ${title}`)?.click();
+          await wait(50);
+        }
+        if (state === 'actions') button(actions)?.click();
+      }
+      await wait(400);
       ready();
     })();
-  }, [ready]);
+  }, [ready, state]);
   return null;
 }

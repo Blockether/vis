@@ -1,4 +1,3 @@
-import './session-footer.css';
 import { useEffect } from 'react';
 import { storyStep } from '../dev/story-steps';
 import { STORY_LIVE_VIEW } from '../dev/story-data';
@@ -132,7 +131,6 @@ export const SessionFooterScene: SceneView = ({ state, ready }) => {
     let frame = requestAnimationFrame(() => {
       const view = mountFooter(state);
       view.container.className = 'fixed inset-0 flex flex-col bg-ink text-white';
-      view.container.classList.add('look-session-footer');
       const footer = view.container.querySelector('footer')!;
       if (state === 'expanded') footer.querySelector<HTMLButtonElement>('[data-agent-dock] button[aria-expanded="false"]')?.click();
       if (state === 'download' || state === 'download-both') void showVoiceDownload(view.container).then(ready);

@@ -1,10 +1,13 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { SyntaxCodeBlock } from '../components/CodeBlock';
 import { CodeIcon, ViewOptionsIcon } from '../components/icons';
 import { iconSize } from '../components/ui/classes';
 import { ButtonBase } from '../components/ui/button';
 import { Tabs } from '../components/ui/tabs';
 import { CopyButton } from '../components/ui/copy-button';
 import { componentRoles, source } from './tokens';
+
+const copySize = 'size-(--vis-icon-chip) [&_svg]:size-(--vis-icon-chip)';
 
 export function Variables({ names }: { names: string[] }) {
   const [values, setValues] = useState<string[]>([]);
@@ -24,7 +27,7 @@ export function Variables({ names }: { names: string[] }) {
       <dt className="flex min-w-0 items-center gap-(--layout-sm)">
         {name.startsWith('--vis-color-') && <span className="size-(--vis-icon-action) shrink-0 border border-edge" style={{ backgroundColor: 'var(' + name + ')' }} />}
         <code className="break-all">{name}</code>
-        <CopyButton size="sm" label={'Copy ' + name} value={'var(' + name + ')'} />
+        <CopyButton size="sm" className={copySize} label={'Copy ' + name} value={'var(' + name + ')'} />
       </dt>
       <dd className="max-w-full break-all text-dialog-hint">{values[index]}</dd>
     </div>)}
@@ -50,13 +53,13 @@ export function Example({ id, title, summary, children, files = [], variables = 
   id: string; title: string; summary: string; children: ReactNode; files?: string[]; variables?: string[];
   variants?: Variants;
 }) {
-  const [detail, setDetail] = useState<'Variables' | 'Source'>();
-  function action(name: 'Variables' | 'Source') {
+  const [detail, setDetail] = useState<'Variables' | 'Script'>();
+  function action(name: 'Variables' | 'Script') {
     const Icon = name === 'Variables' ? ViewOptionsIcon : CodeIcon;
     return <ButtonBase type="button" aria-label={name} title={name} aria-pressed={detail === name}
       aria-controls={id + '-detail'} onClick={() => setDetail(detail === name ? undefined : name)}
-      className="app-focus-ring inline-flex h-(--vis-touch-target) min-w-11 items-center justify-center gap-(--layout-xs) type-control-detail emphasis-strong text-dialog-hint hover:text-accent-ink aria-pressed:text-accent-ink mouse:h-(--vis-control-height)">
-      <Icon className={iconSize.mark} />{name[0]}
+      className="app-focus-ring inline-flex h-(--vis-touch-target) px-(--layout-xs) sm:px-(--layout-sm) items-center justify-center gap-(--layout-xs) type-control-detail emphasis-strong text-dialog-hint hover:text-accent-ink aria-pressed:text-accent-ink mouse:h-(--vis-control-height)">
+      <Icon className={iconSize.mark} />{name}
     </ButtonBase>;
   }
   const actions = (variables.length > 0 || files.length > 0) && (
@@ -64,7 +67,7 @@ export function Example({ id, title, summary, children, files = [], variables = 
       {variables.length > 0 && action('Variables')}
       {variables.length > 0 && files.length > 0 &&
         <span role="separator" aria-orientation="vertical" className="h-(--vis-icon-row) border-l border-edge-strong" />}
-      {files.length > 0 && action('Source')}
+      {files.length > 0 && action('Script')}
     </div>
   );
   const preview = <>
@@ -76,18 +79,20 @@ export function Example({ id, title, summary, children, files = [], variables = 
     </div>
     <div id={id + '-detail'} hidden={!detail} className="min-w-0 p-(--layout-lg)">
       {detail === 'Variables' && <Variables names={variables} />}
-      {detail === 'Source' && files.map(file => <div key={file} className="mb-(--layout-md) last:mb-0">
+      {detail === 'Script' && files.map(file => <div key={file} className="mb-(--layout-md) last:mb-0">
         <div className="flex items-center justify-between gap-(--layout-sm) pb-(--layout-sm)">
-          <code className="break-all emphasis-strong">src/components/ui/{file}.tsx</code>
-          <CopyButton size="sm" label={'Copy ' + file + ' source'} value={source(file)} />
+          <code className="min-w-0 break-all emphasis-strong">src/components/ui/{file}.tsx</code>
+          <CopyButton size="sm" className={copySize} label={'Copy ' + file + ' script'} value={source(file)} />
         </div>
-        <pre className="max-h-96 overflow-auto bg-ink p-(--layout-md)">{source(file)}</pre>
+        <div className="max-h-[60dvh] overflow-auto border border-edge bg-code">
+          <SyntaxCodeBlock language="tsx" value={source(file)} startLine={1} compact={false} bare frameless />
+        </div>
       </div>)}
     </div>
   </>;
   return <article id={id} data-example={title} data-files={files.join(' ')} data-roles={variables.join(' ')}
     className="min-w-0 border-b border-edge py-(--layout-xxl)">
-    <div className="flex items-center gap-(--layout-sm)">
+    <div className="flex flex-wrap items-center gap-(--layout-sm)">
       <h3 className="type-band emphasis-heading"><a href={'#' + id} className="hover:text-accent-ink">{title}</a></h3>
       {!variants && actions}
     </div>
@@ -95,8 +100,8 @@ export function Example({ id, title, summary, children, files = [], variables = 
     <div className="min-w-0 border border-edge bg-panel">
       {variants ? <Tabs label={title + ' variants'} choices={variants.choices} selected={variants.selected}
         onSelect={value => { setDetail(undefined); variants.onSelect(value); }}
-        className="space-y-0" bar={{ actions, className: 'flex items-stretch border-b border-edge',
-          tabClassName: 'min-w-11 px-(--layout-xs) emphasis-strong sm:min-w-16 sm:px-(--layout-md)' }}>
+        className="space-y-0" bar={{ actions, className: 'flex flex-wrap items-stretch border-b border-edge [&>[role=tablist]]:flex-auto',
+          tabClassName: 'min-h-(--vis-touch-target) min-w-11 px-(--layout-xs) emphasis-strong sm:min-w-16 sm:px-(--layout-md) mouse:min-h-(--vis-control-height)' }}>
         {preview}
       </Tabs> : preview}
     </div>

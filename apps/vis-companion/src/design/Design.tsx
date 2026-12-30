@@ -29,8 +29,11 @@ function Navigation({ entries, current, close }: { entries: Entry[]; current: st
       {!filtered.length && <p className="p-(--layout-md) text-dialog-hint">No matching sections</p>}
       {filtered.map(({ group, label, id }, index) => <div key={id}>
         {group !== filtered[index - 1]?.group && (
-          <h2 className="border-y border-edge px-(--layout-lg) py-(--layout-sm) type-control-detail emphasis-strong"
-            style={{ borderTopColor: 'var(--color-edge-strong)' }}>{group}</h2>
+          <h2 className="border-y border-edge text-accent-ink px-(--layout-lg) py-(--layout-sm) type-control-detail emphasis-strong"
+            style={{
+              borderTopColor: 'var(--color-edge-strong)',
+              backgroundColor: 'color-mix(in oklab, var(--color-accent-surface), var(--color-accent-ink) 8%)',
+            }}>{group}</h2>
         )}
         <a href={'#' + id} ref={current === id ? active : undefined} onClick={close}
           aria-current={current === id ? 'location' : undefined}

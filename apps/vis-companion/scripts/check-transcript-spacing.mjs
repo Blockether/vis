@@ -59,7 +59,7 @@ async function checkFileTabs(page, device) {
   console.log(`${device}/file tabs: centred crosses`);
 }
 
-const server = await createServer({ root, logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
+const server = await createServer({ root, mode: 'layout', logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
 await server.listen();
 const browser = await chromium.launch();
 try {

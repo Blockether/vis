@@ -11,7 +11,6 @@ import { ColorPicker } from '@/components/ui/color-picker';
 import { CopyButton } from '@/components/ui/copy-button';
 import { FormLabel } from '@/components/ui/form-label';
 import { CommitInput, Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { LevelSlider } from '@/components/ui/level-slider';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { RangeSlider } from '@/components/ui/range-slider';
@@ -392,18 +391,6 @@ function ColorPickers() {
   );
 }
 
-function Labels() {
-  return (
-    <Example id="label" title="Label" summary="Names one field." files={['label']}>
-      <div className="grid w-64 max-w-full gap-(--layout-xs)">
-        <Label htmlFor="design-label">Project name</Label>
-        <Input id="design-label" defaultValue="Vis" />
-      </div>
-      <Label asChild><span>Label as text</span></Label>
-    </Example>
-  );
-}
-
 function FormLabels() {
   const [name, setName] = useState('Workspace');
   return (
@@ -439,7 +426,6 @@ export function Controls() {
       <LevelSliders />
       <Selects />
       <ColorPickers />
-      <Labels />
       <FormLabels />
     </>
   );
