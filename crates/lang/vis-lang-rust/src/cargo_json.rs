@@ -147,11 +147,13 @@ impl Span {
     }
 
     /// Whether the file belongs to a downloaded crate or to the standard library.
+    /// With `trim-paths = "all"` Cargo names these files `/cargo/registry/...` and `/cargo/git/...`.
     pub(crate) fn is_foreign(&self) -> bool {
         self.file_name.as_ref().is_none_or(|file| {
             let file = file.replace('\\', "/");
-            file.starts_with("/rustc/")
-                || file.starts_with('<')
+            ["/rustc/", "/cargo/registry/", "/cargo/git/", "<"]
+                .iter()
+                .any(|start| file.starts_with(start))
                 || ["/registry/src/", "/git/checkouts/", "/lib/rustlib/src/"]
                     .iter()
                     .any(|part| file.contains(part))

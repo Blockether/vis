@@ -750,6 +750,24 @@ mod tests {
                     ("src/lib.rs", 5, 5),
                 ],
             ),
+            (
+                "trim-paths, registry",
+                &[
+                    (
+                        "/cargo/registry/25cdd57fae9f0462/serde_json-1.0.157/src/macros.rs",
+                        279,
+                        26,
+                    ),
+                    ("src/lib.rs", 5, 5),
+                ],
+            ),
+            (
+                "trim-paths, git",
+                &[
+                    ("/cargo/git/cc4f26b370bdb26c/f548aab/src/lib.rs", 9, 1),
+                    ("src/lib.rs", 5, 5),
+                ],
+            ),
         ] {
             let span = expanded("unsatisfied trait bound", places);
             let line = compiler_error("`Plain: Serialize` is not satisfied", "E0277", &span);
