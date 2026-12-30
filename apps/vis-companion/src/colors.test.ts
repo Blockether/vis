@@ -9,7 +9,7 @@ const sources = globSync(['src/**/*.{ts,tsx,css}'], {
 });
 
 // Tailwind shares these prefixes with alignment, border geometry and gradients.
-const nonColour = /^(?:transparent|current|inherit|black|none|balance|center|left|right|justify|pretty|wrap|ellipsis|clip-padding|linear-to-[lr]|gradient-to-[lr]|collapse|separate|dashed|dotted|inset|offset(?:-\d*)?|[tblrxy](?:-\d+)?|width|linecap|linejoin|dasharray|dashoffset|spacing-0|color|transform)$/;
+const nonColour = /^(?:transparent|current|inherit|black|none|balance|center|left|right|justify|pretty|wrap|ellipsis|clip-padding|linear-to-[lr]|gradient-to-[lr]|collapse|separate|solid|dashed|dotted|inset|offset(?:-\d*)?|[tblrxy](?:-\d+)?|width|linecap|linejoin|dasharray|dashoffset|spacing-0|color|transform)$/;
 
 it('defines every colour role used by screens and controls', () => {
   const roles = new Set(Array.from((catalog + read('src/lib/themes.generated.css')).matchAll(/--color-([\w-]+):/g), match => match[1]));

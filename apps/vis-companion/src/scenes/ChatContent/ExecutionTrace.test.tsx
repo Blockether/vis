@@ -322,6 +322,9 @@ describe('execution grouping', () => {
     expect(digest.getAttribute('aria-label')).toContain('1 GitHub command');
     const more = view.getByRole('button', { name: 'More activity counts' });
     expect(more).toHaveTextContent('+1');
+    // The extra tools are a disclosure, separate from the last tool's count.
+    expect(more).toHaveClass('underline', 'decoration-dotted', 'underline-offset-2');
+    expect(more).not.toHaveClass('border-l');
     expect(digest).not.toContainElement(more);
     const details = () => view.queryByRole('dialog', { name: 'More activity counts' });
     fireEvent.pointerEnter(more, { pointerType: 'mouse' });

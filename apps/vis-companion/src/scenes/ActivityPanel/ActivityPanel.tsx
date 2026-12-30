@@ -168,7 +168,13 @@ export function ActivityTally({
 export function ActivityMore({ parts }: { parts: readonly ActivityCostPart[] }) {
   return (
     <TranscriptDetails label="More activity counts" trigger={
-      <ButtonBase type="button" className="relative shrink-0 type-activity-meta emphasis-regular figures-table text-code-duration hover:text-accent-ink focus-visible:outline-none focus-visible:underline aria-expanded:text-accent-ink after:absolute after:-inset-x-(--layout-compact) after:-inset-y-(--layout-md) after:content-['']">
+      <ButtonBase type="button" className={cn(
+        'relative ml-(--layout-compact) shrink-0 type-activity-meta emphasis-regular figures-table text-code-duration',
+        'underline decoration-dotted underline-offset-2 hover:text-accent-ink hover:decoration-solid',
+        'focus-visible:text-accent-ink focus-visible:outline-none focus-visible:decoration-solid',
+        'aria-expanded:text-accent-ink aria-expanded:decoration-solid',
+        "after:absolute after:-inset-x-(--layout-compact) after:-inset-y-(--layout-md) after:content-['']",
+      )}>
         +{parts.length}
       </ButtonBase>
     }>
