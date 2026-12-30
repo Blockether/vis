@@ -2076,7 +2076,7 @@ function StepDigest({
     ...(counts.notRun ? [activityStatePart(counts.notRun, 'not run')] : []),
   ];
   const caption = digestCaption(thinking, activity.rows, blocks, attachments, counts);
-  const title = typeof caption === 'string' ? caption : [caption.verb, caption.prefix + caption.names.join(', ')].filter(Boolean).join(' ');
+  const title = typeof caption === 'string' ? caption : caption.prefix + caption.names.join(', ');
   return (
     <div
       className={cn(
@@ -2112,11 +2112,11 @@ function StepDigest({
         data-step-digest
         onClick={(event) => onToggle(event.currentTarget)}
       >
-        <LiveText as="span" live={live} rewrites className={cn('min-w-0 truncate', counts.running ? 'shimmer-text text-white' : 'text-code-duration')}>
-          {typeof caption === 'string' ? caption : <>
-            {caption.verb && <><strong className="emphasis-heading">{caption.verb}</strong>{' '}</>}
-            {caption.prefix}<ActivityTargets names={caption.names} />
-          </>}
+        <LiveText as="span" live={live} rewrites className={cn(
+          'min-w-0 truncate type-body slant-aside emphasis-regular',
+          counts.running ? 'shimmer-text text-white' : 'text-code-duration',
+        )}>
+          {typeof caption === 'string' ? caption : <>{caption.prefix}<ActivityTargets names={caption.names} /></>}
         </LiveText>
       </CollapsibleTrigger>
       {children}

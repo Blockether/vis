@@ -16,7 +16,7 @@ try {
       await source.mouse.move(0, 0);
       await source.getByRole('tab', { name: 'Activity' }).first().waitFor();
       const variants = theme === 'blockether-light'
-        ? [{ name: 'Italic', css: '[data-step-digest] strong { font-style: italic; }' }]
+        ? [{ name: 'Upright', css: '[data-step-digest] > span:first-child { font-style: normal; }' }]
         : [];
       const fragment = await designFragment(source.locator('.transcript-column'), variants);
       // The surrounding chat has different typography and button styles.
@@ -29,8 +29,8 @@ try {
       assert.ok((await shot(source)).equals(await shot(preview)), `${width} ${theme} differs from Companion`);
       if (variants.length) {
         const samples = await preview.locator('[data-specimen]').evaluateAll(hosts =>
-          hosts.map(host => getComputedStyle(host.shadowRoot.querySelector('[data-step-digest] strong')).fontStyle));
-        assert.deepEqual(samples, ['normal', 'italic']);
+          hosts.map(host => getComputedStyle(host.shadowRoot.querySelector('[data-step-digest] > span:first-child')).fontStyle));
+        assert.deepEqual(samples, ['italic', 'normal']);
       }
       console.log(width, theme, 'matches Companion');
     }

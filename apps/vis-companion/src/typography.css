@@ -60,7 +60,7 @@
   .type-tally         { @apply text-meta; }
 }
 
-/* Around the prose the transcript has one size: steps, their tabs, Activity, badges, stamps and
+/* Around the prose and step titles the transcript has one size: tabs, Activity, badges, stamps and
    footers. A phone reads it one step below the prose, a wider screen at the size of the prose. */
 .transcript-column {
   --font-sans: var(--vis-transcript-font, var(--vis-font-app));
@@ -126,8 +126,6 @@
 /* The digest uses a shared collapsible trigger with its own default size. */
 @layer utilities {
   [data-digest-row] :is([data-step-digest], [data-count-pair], .type-tally, time) { @apply text-ui; line-height: var(--text-ui--line-height); }
-  /* Inline targets keep the same vertical bounds as a plain digest. */
-  [data-step-digest] code { padding-block: 0; }
 }
 
 /* Code reads at 13/20, one step above the body text. */
@@ -300,6 +298,8 @@
 
 pre, code, kbd, samp, .face-code { font-family: var(--font-mono); }
 code.bg-result-path:not(pre code) { font: inherit; }
+/* Inline targets stay upright within the italic title and keep its vertical bounds. */
+[data-step-digest] code.bg-result-path { @apply slant-upright; padding-block: 0; }
 
 .settings-view [data-slot="text"]:not([data-transcript-preview] *):is(.type-label, .type-label-compact, .type-section, .type-head, .type-heading, .type-subhead) {
   @apply text-title;

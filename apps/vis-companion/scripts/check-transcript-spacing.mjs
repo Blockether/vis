@@ -95,8 +95,7 @@ try {
     // Text is 16px of ink in a taller line, so rounding moves a gap by one pixel at most.
     const slack = 1;
     // Two closed steps with no text between them stand 26px apart, title to title.
-    // A phone sets the title in smaller ink, so the same rows stand 2px further apart there.
-    const closedSteps = device === 'phone' ? 12 : 10;
+    const closedSteps = 10;
     await page.goto(`${server.resolvedUrls.local[0]}design.html?scene=RunCases&state=visualization&theme=blockether-dark`);
     await page.waitForSelector('body[data-scene-ready="visualization"]');
     await page.evaluate(() => document.fonts.ready);
@@ -177,6 +176,16 @@ try {
       await page.waitForSelector(`body[data-scene-ready="${state}"]`);
       await page.evaluate(() => document.fonts.ready);
       assert.deepEqual(await metrics('.type-progress p'), body);
+      const captions = await page.locator('[data-step-digest] > span:first-child').evaluateAll(titles => {
+        const prose = getComputedStyle(document.querySelector('.type-progress p'));
+        return titles.length > 0 && titles.every(title => {
+          const style = getComputedStyle(title);
+          return style.fontStyle === 'italic' && style.fontWeight === prose.fontWeight &&
+            style.fontSize === prose.fontSize && style.lineHeight === prose.lineHeight &&
+            [...title.querySelectorAll('code')].every(code => getComputedStyle(code).fontStyle === 'normal');
+        });
+      });
+      assert.ok(captions, `${device}/${state}: expected italic prose with upright code in step titles`);
       if (state === 'open') {
         const tabs = page.getByRole('tablist', { name: 'Step view' });
         assert.ok(await tabs.count());

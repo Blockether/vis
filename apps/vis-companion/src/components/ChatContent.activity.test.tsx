@@ -363,6 +363,7 @@ it.each([
   render(trace(activityEvent(start(), activity)));
   const digest = document.querySelector('[data-step-digest]')!;
   expect(digest).toHaveAttribute('title', title);
-  expect(digest.querySelector('strong')?.textContent).toBe(title.split(' ')[0]);
+  expect(digest.firstElementChild?.textContent).toBe(title);
+  expect(digest.querySelector('strong')).toBeNull();
   expect([...digest.querySelectorAll('code')].map(node => node.textContent)).toEqual(names);
 });

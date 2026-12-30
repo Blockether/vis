@@ -965,6 +965,8 @@ describe('a Python evaluation without detected Activity', () => {
     );
     const digest = painted.container.querySelector<HTMLElement>('[data-step-digest]')!;
     expect(digest).toHaveAttribute('aria-label', 'Expand steps: Testing JavaScript: 1 failed');
+    expect(digest.firstElementChild).toHaveTextContent(/^Testing JavaScript$/);
+    expect(digest.firstElementChild).toHaveClass('slant-aside');
     expect(digest.querySelector('.text-err-ink')).toHaveTextContent('1 failed');
     expect(digest.className).not.toContain('text-err-ink');
   });

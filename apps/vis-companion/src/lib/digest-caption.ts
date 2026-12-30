@@ -79,7 +79,7 @@ function shellTitle(command: string): string {
   return program ? `Running ${program}` : 'Shell command';
 }
 
-type Caption = string | { verb: string; prefix: string; names: string[] };
+type Caption = string | { prefix: string; names: string[] };
 
 function activityTitle(row: ActivityRow | undefined): Caption {
   if (!row) return '';
@@ -87,13 +87,13 @@ function activityTitle(row: ActivityRow | undefined): Caption {
   const headline = receiptHeadline(row)?.trim();
   const object = row.fallback?.object;
   if (!row.presentation && object) {
-    const verb = headline ?? '';
+    const verb = headline ? headline + ' ' : '';
     if (row.operation === 'grep') {
       const { prefix, names } = searchCaptionParts(object);
-      return { verb: commandLabel(verb), prefix, names };
+      return { prefix: commandLabel(verb) + prefix, names };
     }
     if (row.operation === 'cat' || row.operation === 'ls' || row.operation === 'patch') {
-      return { verb, prefix: '', names: [object] };
+      return { prefix: verb, names: [object] };
     }
   }
   const label = row.presentation && headline ? headline
