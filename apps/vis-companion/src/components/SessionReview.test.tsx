@@ -33,7 +33,7 @@ it('keeps scope, visible totals, fold and view options in one row outside the di
   expect(screen.getByText('b.test.ts')).toBeVisible();
   expect(screen.getByText('src')).toBeVisible();
   fireEvent.click(within(bar).getByRole('button', { name: 'Collapse all' }));
-  expect(screen.getByRole('button', { name: 'Unfold a.txt' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Unfold a.txt' })).toBeVisible();
   fireEvent.click(within(bar).getByRole('button', { name: 'Expand all' }));
   fireEvent.click(within(bar).getByRole('button', { name: 'View options' }));
   const menu = within(screen.getByRole('menu', { name: 'View options' }));
