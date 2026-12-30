@@ -102,9 +102,10 @@ See [resource limits](gateway-service.md#resource-limits) to change the timeout.
 
 A gateway restart, `/reload`, or eviction starts a fresh worker on the next call. Vis restores
 each variable that `pickle` can save, such as numbers, collections, dates and paths. It also restores
-standard library imports, plain functions, dataclasses and simple classes. Open files, running tasks,
-generators, lambdas, decorated functions and other imports live only in the worker. If a name is not
-defined, set it again.
+imports, plain functions, dataclasses, namedtuples and simple classes. Open files, running tasks,
+generators, lambdas and decorated functions live only in the worker. If a name is not defined, set it
+again. One pickled value can have 1 MiB, and all of them 4 MiB. Vis does not save a larger value. If
+not all values fit, the ones that you set last stay.
 
 ## Experiment with extension declarations
 

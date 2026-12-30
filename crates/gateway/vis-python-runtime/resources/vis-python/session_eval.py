@@ -23,7 +23,7 @@ from itertools import islice
 from pathlib import Path
 
 from session_platform import WakeupPipe
-from session_state import DECLARATIONS, TRACKED, declaration
+from session_state import DECLARATIONS, TRACKED, declaration, named_class
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -784,6 +784,10 @@ def restore_definitions(
             if not declaration(name, segment):
                 raise ValueError("The state entry is not one declaration.")
             node = tree.body[0]
+            made = named_class(node, str(namespace["__name__"]))
+            if made is not None:
+                namespace[name] = made
+                continue
             code = compile(tree, "<vis-restore-%d>" % number, "exec", dont_inherit=True)
             remember_source(code, segment)
             exec(code, namespace)

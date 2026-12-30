@@ -1,5 +1,6 @@
 """Checkpoint identity and omissions."""
 
+import ast
 import collections
 import datetime
 import decimal
@@ -97,6 +98,63 @@ class CheckpointTest(unittest.TestCase):
         with mock.patch.object(types, "SimpleNamespace", None):
             values, _ = session_state.restore(data, set())
         self.assertEqual(values, {"kept": uuid.UUID(int=1)})
+
+    # User decision: a namedtuple and a regex match come back as they were.
+    def test_namedtuple_and_match_keep_their_type(self):
+        Point = collections.namedtuple("Point", "x y", defaults=(0,))
+        Point.__module__ = "__vis_session__"
+        found = re.compile("(b)(c)?").search("abc", 1)
+        namespace = {"Point": Point, "p": Point(1), "rows": [Point(1, 2)], "m": found}
+        omissions = []
+        data = b"".join(session_state.capture(namespace, set(), 4096, omissions, 4096))
+        self.assertEqual(omissions, [])
+
+        def declare(definitions):
+            return {
+                name: session_state.named_class(
+                    ast.parse(text).body[0], "__vis_session__"
+                )
+                for name, text in definitions
+            }
+
+        values, definitions = session_state.restore(data, set(), declare)
+        self.assertEqual([name for name, _ in definitions], ["Point"])
+        self.assertEqual((values["p"].x, values["p"].y), (1, 0))
+        self.assertIs(type(values["p"]), type(values["rows"][0]))
+        self.assertEqual(values["m"].regs, found.regs)
+        self.assertEqual(values["m"].groups(), ("b", "c"))
+
+    def test_a_pickle_over_its_limit_is_not_saved_and_not_read(self):
+        big = types.SimpleNamespace(a="x" * 400)
+        with mock.patch.object(session_state, "PICKLE_BYTES", 200):
+            (values, _), omissions = round_trip({"big": big, "kept": 1})
+        self.assertEqual([item["name"] for item in omissions], ["big"])
+        self.assertEqual(values, {"kept": 1})
+        data = b"".join(
+            session_state.capture({"big": big, "k": 1}, set(), 4096, [], 4096)
+        )
+        with mock.patch.object(session_state, "PICKLE_BYTES", 200):
+            self.assertEqual(session_state.restore(data, set())[0], {"k": 1})
+
+    def test_the_newest_pickles_stay_when_not_all_fit(self):
+        def space():
+            return types.SimpleNamespace(a="x" * 400)
+
+        namespace, bound = {"old": space(), "again": space(), "n": 1}, {}
+        with mock.patch.object(session_state, "PICKLES_BYTES", 1000):
+            list(session_state.capture(namespace, set(), 9999, [], 4096, bound=bound))
+            namespace["old"] = space()
+            namespace["new"] = space()
+            omissions = []
+            data = b"".join(
+                session_state.capture(
+                    namespace, set(), 9999, omissions, 4096, bound=bound
+                )
+            )
+        self.assertEqual([item["name"] for item in omissions], ["again"])
+        self.assertEqual(
+            list(session_state.restore(data, set())[0]), ["old", "n", "new"]
+        )
 
     def test_live_resources_are_omitted(self):
         with open(__file__, encoding="utf-8") as handle:

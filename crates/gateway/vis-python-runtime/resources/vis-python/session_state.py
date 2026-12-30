@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import ast
 import base64
+import functools
 import io
 import json
 import math
 import pickle
-import sys
+import re
 import types
+from collections import namedtuple
 from pathlib import Path
 
 TYPE_CHECKING = False
@@ -22,7 +24,7 @@ if TYPE_CHECKING:
         Iterator,
         Mapping,
     )
-    from typing import TypeAlias
+    from typing import Any, TypeAlias
 
     from blockether.vis import _types_generated as _types
     from blockether.vis._wire import JSONValue
@@ -40,13 +42,20 @@ if TYPE_CHECKING:
     """The kind, the source and the live value of each declaration by its name."""
     Seen: TypeAlias = dict[str, dict[int, tuple[int, object]]]
     """The number of each container that the encoder met, by its tag and its id()."""
+    Row: TypeAlias = tuple[str, GuestValue]
+    Bound: TypeAlias = dict[str, tuple[int, int]]
+    """The id() of each value and the capture that saw it first, by its name."""
     Held: TypeAlias = dict[str, list[GuestValue]]
     """The containers that the decoder built, by their tag and their number."""
 
 DEPTH = 24
 NODES = 1_000_000
+#: The limits of one pickle and of all pickles in a checkpoint, for a save and a read.
+#: A value over a limit is not saved, never cut.
+PICKLE_BYTES = 1 << 20
+PICKLES_BYTES = 4 << 20
 
-#: The statements a restore may run: a stdlib import, a plain function or a class
+#: The statements a restore may run: an absolute import, a plain function or a class
 #: of fields and plain methods. The block that made them never runs again.
 DECLARATIONS = (
     ast.Import,
@@ -58,7 +67,7 @@ DECLARATIONS = (
 
 TRACKED = 512
 # These modules print or open a browser at import time.
-STDLIB = sys.stdlib_module_names - {"this", "antigravity", "__hello__"}
+NOISY = frozenset(("this", "antigravity", "__hello__"))
 
 
 class Budget:
@@ -66,6 +75,9 @@ class Budget:
         self.maximum = maximum
         self.remaining = maximum
         self.nodes = NODES
+        self.pickles = PICKLES_BYTES
+        #: True if a value had no room that another value took.
+        self.short = False
         self.names: dict[int, str] = {}
         """The name of each saved declaration by its id(). A pickle refers to it."""
         self.scope: Namespace = {}
@@ -85,6 +97,65 @@ class Budget:
             raise ValueError("State value is too complex.")
 
 
+def _generated(kind: object) -> bool:
+    """A class that `collections.namedtuple` made, without later additions."""
+    if type(kind) is not type or kind.__bases__ != (tuple,):
+        return False
+    fields = kind.__dict__.get("_fields")
+    if type(fields) is not tuple or "_field_defaults" not in kind.__dict__:
+        return False
+    try:
+        return kind.__dict__.keys() <= namedtuple("_", fields).__dict__.keys()
+    except (TypeError, ValueError):
+        return False
+
+
+def _named_source(name: str, kind: type) -> str:
+    """The assignment that makes the namedtuple class `kind` again."""
+    defaults = tuple(kind.__dict__["_field_defaults"].values())
+    return f"{name} = namedtuple({kind.__name__!r}, {kind.__dict__['_fields']!r}, defaults={defaults!r})"
+
+
+def _named_call(node: ast.stmt) -> tuple[str, ast.Call] | None:
+    """The name and the call of an assignment from `_named_source`."""
+    if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+        return None
+    target, call = node.targets[0], node.value
+    if (
+        isinstance(target, ast.Name)
+        and isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Name)
+        and call.func.id == "namedtuple"
+        and len(call.args) == 2
+        and [word.arg for word in call.keywords] == ["defaults"]
+        and all(_inert(item) for item in (*call.args, call.keywords[0].value))
+    ):
+        return target.id, call
+    return None
+
+
+def named_class(node: ast.stmt, module: str) -> type | None:
+    """Make the namedtuple class of a saved assignment. No name of the session is read."""
+    found = _named_call(node)
+    if found is None:
+        return None
+    call = found[1]
+    name, fields = (ast.literal_eval(item) for item in call.args)
+    defaults = ast.literal_eval(call.keywords[0].value)
+    return namedtuple(name, fields, defaults=defaults, module=module)
+
+
+def _match(found: re.Match[Any]) -> tuple[Callable[..., object], tuple[object, ...]]:
+    """The search that finds the same match again."""
+    text, end = found.string, found.endpos
+    for start in dict.fromkeys((found.pos, found.start())):
+        for method in (found.re.search, found.re.match, found.re.fullmatch):
+            again = method(text, start, end)
+            if again is not None and again.regs == found.regs:
+                return method, (text, start, end)
+    raise TypeError("The match cannot be found again.")
+
+
 def _seen() -> Seen:
     return {"ref": {}, "setref": {}, "frozenref": {}, "objref": {}}
 
@@ -99,9 +170,11 @@ class _Sink(io.BytesIO):
     def __init__(self, maximum: int) -> None:
         super().__init__()
         self.maximum = maximum
+        self.full = False
 
     def write(self, data: Buffer, /) -> int:
         if self.tell() + memoryview(data).nbytes > self.maximum:
+            self.full = True
             raise ValueError("State value exceeds the capture limit.")
         return super().write(data)
 
@@ -123,13 +196,32 @@ def _pickled(item: GuestValue, budget: Budget, memo: Seen) -> JSONValue:
                     return tag, memo[tag][id(obj)][0]
             return None
 
-    sink = _Sink(max(0, budget.remaining) * 3 // 4)
+        def reducer_override(
+            self, obj: object
+        ) -> tuple[Callable[..., object], tuple[object, ...]]:
+            if type(obj) is re.Match:
+                return _match(obj)
+            if isinstance(obj, type) and _generated(obj):
+                fields = obj.__dict__["_fields"]
+                defaults = tuple(obj.__dict__["_field_defaults"].values())
+                make = functools.partial(
+                    namedtuple, defaults=defaults, module=obj.__module__
+                )
+                return make, (obj.__name__, fields)
+            return NotImplemented
+
+    room = min(PICKLE_BYTES, budget.pickles, max(0, budget.remaining) * 3 // 4)
+    sink = _Sink(room)
     try:
         Pickler(sink, protocol=5).dump(item)
     except Exception as error:
+        if sink.full:
+            budget.short |= room < PICKLE_BYTES
+            raise ValueError("The pickle exceeds the capture limit.") from error
         raise ValueError(f"Cannot save a {type(item).__name__}.") from error
     data = base64.b64encode(sink.getvalue()).decode("ascii")
     budget.charge(len(data) + 13)
+    budget.pickles -= sink.tell()
     seen[id(item)] = (len(seen), item)
     return ["pickle", data]
 
@@ -147,7 +239,12 @@ def _unpickled(data: str, budget: Budget, memo: Held) -> GuestValue:
             return memo[tag][key]  # pyright: ignore[reportArgumentType, reportCallIssue]
 
     try:
-        value = Unpickler(io.BytesIO(base64.b64decode(data, validate=True))).load()
+        # Check the size before the text is decoded.
+        if len(data) > (min(PICKLE_BYTES, budget.pickles) + 2) // 3 * 4:
+            raise ValueError("The pickle exceeds the read limit.")
+        raw = base64.b64decode(data, validate=True)
+        budget.pickles -= len(raw)
+        value = Unpickler(io.BytesIO(raw)).load()
     except Exception:
         budget.broken = True
         # Later rows count on the number of this value.
@@ -190,6 +287,15 @@ def encode(
         raise ValueError("State value exceeds the capture limit.")
     if memo is None:
         memo = _seen()
+    if isinstance(item, tuple) and _generated(kind) and id(kind) in budget.names:
+        # The class has a name, so its rows stay plain data.
+        name = budget.names[id(kind)]
+        budget.charge(17 + len(name.encode()) + len(item))
+        return ["named", [name, [encode(v, budget, depth + 1, memo) for v in item]]]
+    if isinstance(item, tuple) and (
+        hasattr(kind, "_fields") or hasattr(kind, "n_fields")
+    ):
+        return _pickled(item, budget, memo)
     if isinstance(item, (list, dict, set, tuple, frozenset)) and (
         kind.__module__ == "collections" or id(kind) in budget.names
     ):
@@ -286,6 +392,16 @@ def decode(
                 raise ValueError("Duplicate state key.")
             result[key] = decode(pair[1], budget, depth + 1, memo)
         return result
+    if tag == "named" and len(data) == 2 and type(data[1]) is list:
+        values = [decode(v, budget, depth + 1, memo) for v in data[1]]
+        made = budget.scope.get(data[0]) if type(data[0]) is str else None
+        if not isinstance(made, type) or not issubclass(made, tuple):
+            budget.broken = True
+            return tuple(values)
+        if not _generated(made) or len(made.__dict__["_fields"]) != len(values):
+            budget.broken = True
+            return tuple(values)
+        return tuple.__new__(made, values)
     children = (decode(v, budget, depth + 1, memo) for v in data)
     if tag == "list":
         result = []
@@ -434,17 +550,22 @@ def declaration(name: str, segment: object) -> bool:
         tree = ast.parse(segment)
     except (SyntaxError, ValueError):
         return False
-    if len(tree.body) != 1 or not isinstance(tree.body[0], DECLARATIONS):
+    if len(tree.body) != 1:
+        return False
+    named = _named_call(tree.body[0])
+    if named is not None:
+        return named[0] == name
+    if not isinstance(tree.body[0], DECLARATIONS):
         return False
     node = tree.body[0]
     if isinstance(node, (ast.Import, ast.ImportFrom)) and len(node.names) != 1:
         return False
     if isinstance(node, ast.Import):
-        if any(alias.name.split(".")[0] not in STDLIB for alias in node.names):
+        if any(alias.name.split(".")[0] in NOISY for alias in node.names):
             return False
     elif isinstance(node, ast.ImportFrom):
         # A relative import needs the package this process is not in.
-        if node.level or (node.module or "").split(".")[0] not in STDLIB:
+        if node.level or (node.module or "").split(".")[0] in NOISY:
             return False
     elif isinstance(node, ast.ClassDef):
         if not _plain_class(node):
@@ -483,8 +604,55 @@ def _definitions(
             budget.charge(len(name.encode()) + len(segment.encode()) + 8)
             rows.append([name, segment])
             budget.names[id(namespace[name])] = name
+    for name, value in list(namespace.items()):
+        if len(rows) >= TRACKED:
+            break
+        if name in reserved or not valid_name(name) or id(value) in budget.names:
+            continue
+        if _generated(value) and declaration(name, _named_source(name, value)):
+            segment = _named_source(name, value)
+            budget.charge(len(name.encode()) + len(segment.encode()) + 8)
+            rows.append([name, segment])
+            budget.names[id(value)] = name
     header = encoder.encode({"definitions": rows}).encode("utf-8") + b"\n"
     return header, {name for name, _ in rows}
+
+
+def _newest(rows: list[Row], namespace: Namespace, bound: Bound) -> list[Row]:
+    """The rows, the one set last first. `bound` remembers earlier captures."""
+    turn = max((at for _, at in bound.values()), default=0) + 1
+    for name in bound.keys() - namespace.keys():
+        del bound[name]
+    for name, value in rows:
+        if name not in bound or bound[name][0] != id(value):
+            bound[name] = id(value), turn
+    return sorted(reversed(rows), key=lambda row: bound[row[0]][1], reverse=True)
+
+
+def _encoded(
+    rows: list[Row], budget: Budget, encoder: json.JSONEncoder
+) -> Iterator[tuple[str, bytes | str]]:
+    """The line of each value, or the reason that it has none."""
+    memo = _seen()
+    for name, value in rows:
+        before = budget.remaining, budget.nodes, budget.pickles
+        sizes = {tag: len(seen) for tag, seen in memo.items()}
+        try:
+            if not valid_name(name):
+                raise ValueError("Invalid state name.")
+            budget.charge(len(name.encode()) + 6)
+            entry = encode(value, budget, memo=memo)
+        except (ValueError, RecursionError) as error:
+            budget.short |= budget.remaining < 0
+            # A restore does not read this value, so later values get its share.
+            budget.remaining, budget.nodes, budget.pickles = before
+            for tag, seen in memo.items():
+                while len(seen) > sizes[tag]:
+                    seen.popitem()
+            yield name, str(error)
+            continue
+        # One text for each variable: json writes it in C, but iterencode does not.
+        yield name, encoder.encode([name, entry]).encode("utf-8") + b"\n"
 
 
 def capture(
@@ -494,52 +662,53 @@ def capture(
     omissions: list[Omission],
     max_metadata: int,
     definitions: Definitions | tuple[()] = (),
+    bound: Bound | None = None,
 ) -> Iterator[bytes]:
-    """The declarations, then one line for each value."""
+    """The declarations, then one line for each value.
+
+    If not all values fit, the ones set last stay.
+    """
     budget = Budget(maximum)
     encoder = json.JSONEncoder(
         ensure_ascii=False, allow_nan=False, separators=(",", ":")
     )
-    restored = frozenset()
-    if definitions:
-        header, restored = _definitions(
-            namespace, reserved, definitions, budget, encoder
-        )
+    header, restored = _definitions(
+        namespace, reserved, definitions or {}, budget, encoder
+    )
+    if restored:
         yield header
-    omission_bytes = 24
-    memo = _seen()
     # Reading a value may run code of the session, and that code may set a name.
-    for name, value in list(namespace.items()):
-        if name in reserved or name in restored:
+    rows = [
+        (name, value)
+        for name, value in list(namespace.items())
+        if name not in reserved
+        and name not in restored
+        and not (type(name) is str and name.startswith("__"))
+    ]
+    newest = _newest(rows, namespace, {} if bound is None else bound)
+    room = budget.remaining, budget.nodes, budget.pickles
+    lines = dict(_encoded(rows, budget, encoder))
+    if budget.short:
+        # Choose by age, then save in the usual order: that keeps shared parts shared.
+        budget.remaining, budget.nodes, budget.pickles = room
+        lines = dict(_encoded(newest, budget, encoder))
+        chosen = [row for row in rows if type(lines[row[0]]) is bytes]
+        budget.remaining, budget.nodes, budget.pickles = room
+        lines |= dict(_encoded(chosen, budget, encoder))
+    omission_bytes = 24
+    for name, _ in rows:
+        line = lines[name]
+        if isinstance(line, bytes):
+            yield line
             continue
-        if type(name) is str and name.startswith("__"):
-            continue
-        before = budget.remaining, budget.nodes
-        sizes = {tag: len(seen) for tag, seen in memo.items()}
-        try:
-            if not valid_name(name):
-                raise ValueError("Invalid state name.")
-            budget.charge(len(name.encode()) + 6)
-            entry = encode(value, budget, memo=memo)
-        except (ValueError, RecursionError) as error:
-            # A restore does not read this value, so later values get its share.
-            budget.remaining, budget.nodes = before
-            for tag, seen in memo.items():
-                while len(seen) > sizes[tag]:
-                    seen.popitem()
-            omission: Omission = {
-                "name": name if valid_name(name) else "<invalid>",
-                "reason": str(error),
-            }
-            omission_bytes += len(encoder.encode(omission).encode()) + 1
-            if omission_bytes > max_metadata:
-                raise ValueError(
-                    "State omissions exceed the metadata limit."
-                ) from error
-            omissions.append(omission)
-            continue
-        # One text for each variable: json writes it in C, but iterencode does not.
-        yield encoder.encode([name, entry]).encode("utf-8") + b"\n"
+        omission: Omission = {
+            "name": name if valid_name(name) else "<invalid>",
+            "reason": line,
+        }
+        omission_bytes += len(encoder.encode(omission).encode()) + 1
+        if omission_bytes > max_metadata:
+            raise ValueError("State omissions exceed the metadata limit.")
+        omissions.append(omission)
 
 
 def restore(
