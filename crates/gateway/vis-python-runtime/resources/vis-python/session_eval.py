@@ -23,7 +23,7 @@ from itertools import islice
 from pathlib import Path
 
 from session_platform import WakeupPipe
-from session_state import DECLARATIONS, TRACKED, declaration, named_class
+from session_source import DECLARATIONS, TRACKED, declaration, named_class
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
     from blockether.vis import _types_generated as _types
     from session_contract import GuestDict, GuestValue, Namespace
-    from session_state import Declaration
+    from session_source import Declaration
 
     Kind: TypeAlias = Literal["import", "function", "class"]
     Limits: TypeAlias = _types.RuntimeSessionLimits

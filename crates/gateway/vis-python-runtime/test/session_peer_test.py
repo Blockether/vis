@@ -1431,6 +1431,7 @@ sys.addaudithook(deny_socket)
                     "session_platform.py",
                     "session_policy.py",
                     "session_processes.py",
+                    "session_source.py",
                     "session_state.py",
                     "vis_bytecode.py",
                     "vis_pipes.py",

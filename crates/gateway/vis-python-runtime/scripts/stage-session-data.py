@@ -71,6 +71,7 @@ def stage(target):
         "session_peer",
         "session_eval",
         "session_bindings",
+        "session_source",
         "session_state",
         "session_platform",
         "session_policy",

@@ -17,6 +17,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "resources/vis-python"))
 
+import session_eval  # noqa: E402
+import session_source  # noqa: E402
 import session_state  # noqa: E402
 
 
@@ -28,7 +30,114 @@ def round_trip(namespace, definitions=()):
     return session_state.restore(data, set()), omissions
 
 
+def restart(source):
+    """The session after `source` and a restart, and the names that were not saved."""
+    fixed = {"__name__", "__builtins__"}
+    before, after = ({"__name__": "__vis_session__"} for _ in range(2))
+    tracked, again, omissions = {}, {}, []
+    exec(compile(source, "<block>", "exec", dont_inherit=True), before)
+    session_eval.record(before, tracked, ast.parse(source), source, "<block>", fixed)
+    data = b"".join(
+        session_state.capture(before, fixed, 1 << 20, omissions, 4096, tracked)
+    )
+
+    def declare(definitions):
+        session_eval.restore_definitions(after, definitions, fixed, again)
+        return after
+
+    after.update(session_state.restore(data, fixed, declare)[0])
+    return after, [item["name"] for item in omissions]
+
+
+# Each case has a block, and a check that is true before and after a restart.
+CASES = {
+    "undecodable text": (
+        "x = ['\\udcff']; d = {'\\udcff': 1}",
+        "x == ['\\udcff'] and d == {'\\udcff': 1}",
+    ),
+    "undecodable path": (
+        "from pathlib import Path\nx = Path('a\\udcff')",
+        "str(x) == 'a\\udcff'",
+    ),
+    "deep list": (
+        "x = []\nfor _ in range(60): x = [x]",
+        "str(x) == '[' * 61 + ']' * 61",
+    ),
+    "deep and shared": (
+        "a = x = [1]\nfor _ in range(60): x = [x]\ny = x",
+        "x is y and a == [1]",
+    ),
+    "cycle": ("x = []; x.append((x,))", "x[0][0] is x"),
+    "renamed fields": (
+        "from collections import namedtuple\nP = namedtuple('P', 'a class', rename=True)\nx = P(1, 2)",
+        "x._1 == 2 and type(x) is P",
+    ),
+    "unnamed namedtuple": (
+        "from collections import namedtuple\nx = namedtuple('Q', 'a b')(1, [2])",
+        "x.b == [2] and type(x).__name__ == 'Q'",
+    ),
+    "typed namedtuple": (
+        "from typing import NamedTuple\nclass R(NamedTuple):\n    a: int\n    b: str = 'z'\nx = [R(1)]",
+        "x[0].b == 'z' and type(x[0]) is R",
+    ),
+    "dataclass": (
+        "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass D:\n    a: int\nx = {D(1): 'v'}",
+        "x[D(1)] == 'v'",
+    ),
+    "enum": (
+        "from enum import Enum\nclass E(Enum):\n    A = 1\nx = [E.A]",
+        "x[0] is E.A",
+    ),
+    "list subclass": (
+        "class L(list):\n    pass\nx = L([1]); x.tag = 2",
+        "type(x) is L and x == [1] and x.tag == 2",
+    ),
+    "recursion in a method": (
+        "class N:\n    def __init__(self): self.me = self\nx = N()",
+        "x.me is x",
+    ),
+    "used iterator": ("x = iter([1, 2, 3]); next(x)", "x.__length_hint__() == 2"),
+    "open position": (
+        "import io\nx = io.StringIO('ab'); x.read(1)",
+        "x.tell() == 1 and x.getvalue() == 'ab'",
+    ),
+    "random state": (
+        "import random\nx = random.Random(5); s = x.getstate()",
+        "x.getstate() == s",
+    ),
+}
+
+
 class CheckpointTest(unittest.TestCase):
+    def test_values_are_the_same_after_a_restart(self):
+        for label, (source, check) in CASES.items():
+            with self.subTest(label):
+                after, omitted = restart(source)
+                self.assertEqual(omitted, [])
+                self.assertTrue(eval(check, after))
+
+    def test_failing_code_of_a_value_costs_only_its_rows(self):
+        for label, method in {
+            "exit on read": "def __setstate__(self, s): raise SystemExit(3)",
+            "hash on read": "def __hash__(self): return hash(self.a)\n    def __setstate__(self, s): pass",
+        }.items():
+            with self.subTest(label):
+                after, _ = restart(
+                    f"class K:\n    def __init__(self): self.a = 1\n    {method}\n"
+                    "k = K(); x = {k: 1} if '__hash__' in K.__dict__ else k\ny = {k} if x is not k else k\nkept = 1"
+                )
+                self.assertEqual(after["kept"], 1)
+                self.assertNotIn("x", after)
+                self.assertNotIn("y", after)
+
+    def test_a_subclass_of_an_unsaved_class_never_becomes_plain(self):
+        after, omitted = restart(
+            "def make():\n    class L(list):\n        pass\n    return L([1])\nx = make(); kept = 1"
+        )
+        self.assertEqual(omitted, ["x"])
+        self.assertNotIn("x", after)
+        self.assertEqual(after["kept"], 1)
+
     def test_mutable_alias_is_not_restored_as_an_independent_copy(self):
         a = b = [7]
         (values, _), omissions = round_trip({"a": a, "b": b, "c": [7]})
@@ -111,7 +220,7 @@ class CheckpointTest(unittest.TestCase):
 
         def declare(definitions):
             return {
-                name: session_state.named_class(
+                name: session_source.named_class(
                     ast.parse(text).body[0], "__vis_session__"
                 )
                 for name, text in definitions
