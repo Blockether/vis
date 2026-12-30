@@ -61,14 +61,21 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
             const fold = box.getBoundingClientRect().top;
             const walker = document.createTreeWalker(turn, NodeFilter.SHOW_TEXT);
             const range = document.createRange();
-            for (let node; (node = walker.nextNode());) {
-              for (const match of node.data.matchAll(/bench-delta-\d+/g)) {
-                if (token && token !== match[0]) continue;
-                range.setStart(node, match.index);
-                range.setEnd(node, match.index + match[0].length);
-                const y = range.getBoundingClientRect().top - fold;
-                if (token || (y >= 64 && y < box.clientHeight - 24)) return { token: match[0], y };
+            // Justified lines and streaming spans can split a marker between nodes.
+            // Find it in the whole reply and track its first glyph across reflows.
+            let node = walker.nextNode();
+            let offset = 0;
+            for (const match of turn.textContent.matchAll(/bench-delta-\d+/g)) {
+              if (token && token !== match[0]) continue;
+              while (node && offset + node.length <= match.index) {
+                offset += node.length;
+                node = walker.nextNode();
               }
+              if (!node) return null;
+              range.setStart(node, match.index - offset);
+              range.setEnd(node, match.index - offset + 1);
+              const y = range.getBoundingClientRect().top - fold;
+              if (token || (y >= 64 && y < box.clientHeight - 24)) return { token: match[0], y };
             }
             return null;
           };

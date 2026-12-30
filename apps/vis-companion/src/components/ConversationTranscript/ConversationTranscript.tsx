@@ -9,7 +9,6 @@ type TranscriptProps = Viewport & {
   children: ReactNode;
   busy: boolean;
   empty: boolean;
-  isLive?: boolean;
   before?: ReactNode;
   after?: ReactNode;
 } & (
@@ -21,7 +20,7 @@ type TranscriptProps = Viewport & {
 // mutation. Individual turns announce their phase via a short status instead.
 export function ConversationTranscript(props: TranscriptProps) {
   const { ref, onScroll, onClickCapture, onKeyDown, onBlur, onPointerDown, onWheel, onTouchMove } = props;
-  const className = transcriptColumnClass({ empty: props.empty, isLive: props.isLive });
+  const className = transcriptColumnClass({ empty: props.empty });
   return (
     <div ref={ref} role="region" aria-label="Transcript" data-keeps-reading-position
       className={`${TRANSCRIPT_SCROLLER_CLASS} bg-ink`} onScroll={onScroll} onClickCapture={onClickCapture}

@@ -7,7 +7,6 @@ import { SessionAppSlot } from '@/scenes/SessionAppSlot/SessionAppSlot';
 import { ConversationTranscript } from '@/components/ConversationTranscript/ConversationTranscript';
 import { WelcomeProjectPicker } from '@/scenes/WelcomeProjectPicker/WelcomeProjectPicker';
 import { TraceGrowthContext, TraceOpeningContext } from '@/scenes/ChatContent/trace-growth';
-import { dockTeams } from '@/components/AgentTeam/agent-team';
 import { TurnRows } from './TurnRows';
 import { LoadingSession } from '@/components/LoadingSession/LoadingSession';
 import type { SessionViewModel } from './model';
@@ -77,16 +76,13 @@ function TranscriptFeed({ model }: { model: SessionViewModel }) {
   const { jumpTarget, revealTarget, isOpeningAtEnd } = model.readingPlace;
   const { followTraceGrowth, releasePin } = model.transcriptFollow;
   const { handleDisclosureClick, handleScroll } = model.transcriptGestures;
-  const { earlierTotal, runningTurnId } = model.visibleTurns;
-  // A docked team keeps the phase line in its own, lower row.
-  const isLive = runningTurn?.status === 'running' &&
-    dockTeams(model.sessionTeam.agents, model.route.sid, runningTurnId).length === 0;
+  const { earlierTotal } = model.visibleTurns;
   const { earlierMarkRef } = model.earlierTurns;
   const { handleFeedKey } = model.transcriptJump;
 
   return (
     <ConversationTranscript kind="feed" ref={scrollRef} column={transcriptRef} label="Session turns"
-      empty={!turns.length && !runningTurn} isLive={isLive}
+      empty={!turns.length && !runningTurn}
       busy={loading || loadingEarlier || jumpTarget !== null || revealTarget !== null}
       onClickCapture={handleDisclosureClick} onKeyDown={handleFeedKey}
       onBlur={event => { delete event.target.dataset.feedFocus; }}
