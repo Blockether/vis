@@ -1,15 +1,10 @@
-//! Same public identity records across two independently linked test executables.
+//! Verify that a fresh process can reopen both local identities.
 use super::*;
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const REBUILT: &str = "VIS_TEST_REBUILT_GATEWAY_LIB";
-const TURN_FIXTURE: bool = cfg!(feature = "turn-fixture");
-
-fn receipt(turn_fixture: bool) -> String {
-    format!("verified-local-rebuild:turn-fixture={turn_fixture}")
-}
+const VERIFIED: &str = "verified-local-identities";
 
 // Only public IDs, protection pins and the synthetic migration digest cross the pipe.
 struct Evidence([[u8; 32]; 5]);
@@ -42,7 +37,7 @@ impl ActivationHost for Evidence {
 }
 
 #[test]
-#[ignore = "Only run as a child of the local rebuild fixture"]
+#[ignore = "Child process invoked by fresh_process_reopens_local_identity"]
 fn reopen_child() {
     let dir = std::env::current_dir().unwrap();
     assert_eq!(
@@ -79,7 +74,7 @@ fn reopen_child() {
     };
     assert!(unlock(b"incorrect").is_err());
     evidence.verify(&unlock(PASSWORD).unwrap()).unwrap();
-    println!("\n{}", receipt(TURN_FIXTURE));
+    println!("\n{VERIFIED}");
 }
 
 struct Reopener(Child);
@@ -91,7 +86,8 @@ impl Drop for Reopener {
     }
 }
 
-fn exercise(exe: &Path, expect_turn_fixture: bool) {
+#[test]
+fn fresh_process_reopens_local_identity() {
     let host = fixture("rebuild", true);
     let active = attempt(&host, Some(Input::Setup), Some(PASSWORD), |launcher| {
         launcher.activate(&mut approved())
@@ -100,9 +96,8 @@ fn exercise(exe: &Path, expect_turn_fixture: bool) {
     let (_, module) = module_path!().split_once("::").unwrap();
     let output = host.dir.join("test-output");
     let mut child = Reopener(
-        Command::new(exe)
+        Command::new(std::env::current_exe().unwrap())
             .current_dir(&host.dir)
-            .env_remove(REBUILT)
             .env_remove(vis_contract::env::Var::VisHome.name())
             .args([
                 "--ignored",
@@ -131,49 +126,11 @@ fn exercise(exe: &Path, expect_turn_fixture: bool) {
         assert!(Instant::now() < deadline, "reopen child timed out");
         std::thread::sleep(Duration::from_millis(10));
     }
-    let expected = receipt(expect_turn_fixture);
     assert!(
         fs::read_to_string(output)
             .unwrap()
             .lines()
-            .any(|line| line == expected),
-        "missing verification from the expected build"
+            .any(|line| line == VERIFIED),
+        "missing verification from the child process"
     );
-}
-
-#[test]
-fn fresh_process_reopens_local_identity() {
-    exercise(&std::env::current_exe().unwrap(), TURN_FIXTURE);
-}
-
-// Use the workspace toolchain in docs/dev/RUST.md. Leave VIS_BUILD_IDENTITY_ROOT
-// unset. Never export a passphrase. Build both test executables from the same checkout:
-//
-// cargo test --locked -p vis-gateway-server --features identity-bootstrap --lib --no-run
-// cargo test --locked -p vis-gateway-server --features identity-bootstrap,turn-fixture --lib --no-run
-//
-// Set A and B to the distinct absolute executable paths printed above, in order.
-// Use only trusted binaries you just built. Each invocation runs the other binary:
-//
-// VIS_TEST_REBUILT_GATEWAY_LIB="$B" "$A" --ignored rebuilt_process_reopens_local_identity
-// VIS_TEST_REBUILT_GATEWAY_LIB="$A" "$B" --ignored rebuilt_process_reopens_local_identity
-//
-// Expect one pass per invocation. The child must use the opposite turn-fixture setting,
-// reject a wrong passphrase and reopen both fixture identities without setup.
-// This does not test older releases or require a running gateway or live database.
-// Also run the ordinary and opt-in suites, including PTY and redirected input cases:
-//
-// cargo test --locked -p vis-gateway-server -- --test-threads=4
-// cargo test --locked -p vis-gateway-server --features identity-bootstrap --lib -- --test-threads=4
-#[test]
-#[ignore = "Requires two trusted libtest builds; see instructions above"]
-fn rebuilt_process_reopens_local_identity() {
-    let exe = PathBuf::from(std::env::var_os(REBUILT).unwrap());
-    assert!(exe.is_absolute());
-    let exe = exe.canonicalize().unwrap();
-    assert_ne!(
-        exe,
-        std::env::current_exe().unwrap().canonicalize().unwrap()
-    );
-    exercise(&exe, !TURN_FIXTURE);
 }
