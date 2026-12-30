@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { SearchIcon } from '../components/icons';
+import { CloseIcon, SearchIcon, SidebarIcon } from '../components/icons';
 import { iconSize } from '../components/ui/classes';
 import { Button } from '../components/ui/button';
 import { Closable } from '../components/ui/closable';
@@ -17,6 +17,12 @@ const scale = [
 const scaleVariables = scale.flatMap(({ name }) => ['--text-' + name, '--leading-' + name]);
 
 const spacing = ['xxl', 'xl', 'lg', 'md', 'sm', 'xs'].map(size => '--space-' + size);
+
+const icons = [
+  { size: 'LG', role: 'action', Icon: SidebarIcon },
+  { size: 'MD', role: 'row', Icon: SearchIcon },
+  { size: 'SM', role: 'mark', Icon: CloseIcon },
+] as const;
 
 const heights = [
   { size: 'lg', desktop: 28, use: 'Headers, tabs and rows' },
@@ -76,10 +82,16 @@ export function Foundations() {
         </tbody>
       </table>
     </Example>
-    <Example id="icons" title="Icons" summary="Choose a size by its use in the interface." variables={roles('icon')}>
-      {Object.entries(iconSize).map(([name, size]) => <div className="flex items-center gap-(--layout-sm)" key={name}>
-        <SearchIcon className={size} />{name}
-      </div>)}
+    <Example id="icons" title="Icons" summary="Toolbar actions, rows and small marks." variables={icons.map(({ role }) => '--icon-' + role)}>
+      <dl className="grid w-full gap-(--layout-md)">
+        {icons.map(({ size, role, Icon }) => <div key={role} className="flex items-center gap-(--layout-md)">
+          <dt className="w-20 shrink-0 emphasis-strong">{size}</dt>
+          <dd className="flex min-w-0 flex-1 items-center justify-between">
+            <span className="grid size-(--layout-xl) place-items-center"><Icon className={iconSize[role]} /></span>
+            <code className="text-dialog-hint">--icon-{role}</code>
+          </dd>
+        </div>)}
+      </dl>
     </Example>
   </>;
 }

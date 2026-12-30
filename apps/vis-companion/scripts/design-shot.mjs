@@ -34,6 +34,17 @@ async function check(page) {
   assert.deepEqual(await page.locator('[data-group="Foundations"] [data-example]').evaluateAll(nodes =>
     nodes.map(node => node.id)), ['palette', 'typography', 'spacing', 'layout', 'icons']);
   assert.equal(await page.locator('nav a[href="#layout"]').count(), 1);
+  const icons = page.locator('#icons');
+  const iconRoles = ['--icon-action', '--icon-row', '--icon-mark'];
+  assert.equal(await icons.getAttribute('data-roles'), iconRoles.join(' '));
+  assert.deepEqual(await icons.locator('dt').allTextContents(), ['LG', 'MD', 'SM']);
+  const glyphs = await icons.locator('dd svg').evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().width));
+  assert.equal(glyphs.length, 3);
+  assert(glyphs[0] > glyphs[1] && glyphs[1] > glyphs[2]);
+  const iconVariables = icons.getByRole('button', { name: 'Variables' });
+  await iconVariables.click();
+  assert.deepEqual(await icons.locator('[data-variable]').evaluateAll(nodes => nodes.map(n => n.dataset.variable)), iconRoles);
+  await iconVariables.click();
   const heights = ['--height-lg', '--height-md', '--height-sm'];
   assert.deepEqual((await page.locator('#layout').getAttribute('data-roles')).split(' '), heights);
   assert.deepEqual(await page.locator('#layout [data-size]').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
@@ -99,12 +110,12 @@ async function check(page) {
   const header = page.locator('header').first();
   const mode = header.getByRole('button', { name: /^Mode: / });
   const initialMode = await mode.getAttribute('aria-label');
-  const icons = new Set();
+  const modeIcons = new Set();
   for (let i = 0; i < 3; i++) {
-    icons.add(await mode.locator('svg').innerHTML());
+    modeIcons.add(await mode.locator('svg').innerHTML());
     await mode.click();
   }
-  assert.equal(icons.size, 3);
+  assert.equal(modeIcons.size, 3);
   assert.equal(await mode.getAttribute('aria-label'), initialMode);
   const cycleTo = async label => {
     for (let i = 0; i < 3 && await mode.getAttribute('aria-label') !== label; i++) await mode.click();
