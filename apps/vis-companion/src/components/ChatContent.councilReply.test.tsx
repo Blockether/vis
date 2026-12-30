@@ -23,6 +23,19 @@ const turn = {
 } as unknown as HeldTurn;
 
 describe('Council reply', () => {
+  it('previews the original Space question without treating ordinary JSON as a reply', () => {
+    const mention: HeldTurn = { ...turn, request_kind: 'user', council: undefined, request: 'Which folder?',
+      content: [{ type: 'prose', id: 't:space-reply', markdown: 'The current folder.' }] };
+    const view = render(<AssistantMessage turn={mention} />);
+    expect(screen.getByText('The current folder.')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Space' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Which folder?');
+    const raw = '{"publish":"Example","files":[]}';
+    view.rerender(<AssistantMessage turn={{ ...mention, content: [{ type: 'prose', id: 't:content:1', markdown: raw }] }} />);
+    expect(screen.queryByRole('button', { name: 'Space' })).toBeNull();
+    expect(screen.getByText(raw)).toBeVisible();
+  });
+
   // User report 2026-12-28: `Agent 0a4afeb4` did not tell which session wrote.
   it('names each Council sender by the title of its session', () => {
     const entry = authorFixture.council_entry as TurnCouncilEntry;

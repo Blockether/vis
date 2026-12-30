@@ -4441,14 +4441,21 @@ type AnswerMetadata = ReturnType<typeof answerMetadata>;
 function AssistantHeading({ turn, startedAt, agentName = 'Vis', client, cancelled }:
   Pick<AssistantMessageProps, 'turn' | 'startedAt' | 'agentName' | 'client'> & { cancelled: boolean }) {
   const compact = useMediaMatch(NARROW_SCREEN);
+  const spaceReply = turn.request_kind !== 'council' && turn.content?.some(
+    block => block.type === 'prose' && block.id === `${turn.turn_id}:space-reply`,
+  );
   return (
     <div
       className={`mb-(--layout-sm) ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex transcript-row-height sm:flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
     >
       <span className="min-w-0 truncate">{agentName}</span>
-      {turn.request_kind === 'council' && (
+      {(turn.request_kind === 'council' || spaceReply) && (
         <span className="flex min-w-0 max-sm:flex-1 items-center gap-(--layout-character)">
-          <CouncilReply turn={turn} client={client} compact={compact} />
+          {spaceReply ? (
+            <InlineChip kind="council" label={authorLabel(turn.author, 'Space')} replyIcon={compact}>
+              <CouncilPreview turn={turn} />
+            </InlineChip>
+          ) : <CouncilReply turn={turn} client={client} compact={compact} />}
         </span>
       )}
       <div className="ml-auto">

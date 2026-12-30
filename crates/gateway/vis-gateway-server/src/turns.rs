@@ -1135,6 +1135,7 @@ impl NativeTurns {
             audit.start(measured.as_ref());
             let policy = TurnPolicy {
                 shared: source.is_some(),
+                space_reply: source.as_ref().is_some_and(|share| share.message.is_some()),
                 selected: Lock::default(),
                 turn_id: turn.turn_id.clone(),
                 sample: Lock::default(),
@@ -3232,6 +3233,7 @@ impl RuntimePrompt {
 
 struct TurnPolicy {
     shared: bool,
+    space_reply: bool,
     selected: Lock<Option<String>>,
     turn_id: String,
     sample: Lock<Option<vis_engine::title::ThreadSample>>,
@@ -3540,10 +3542,15 @@ impl driver::Policy for TurnPolicy {
     }
 
     fn expose_reply_prose(&self) -> bool {
-        !self.voice
+        !self.voice && !self.space_reply
     }
 
     async fn presentation(&self, reply: &canonical::FinalResponse) -> Option<Vec<Block>> {
+        if self.space_reply {
+            return Some(
+                sharing::presentation(self.host.gateway(), &self.sid, &self.turn_id, reply).await,
+            );
+        }
         self.voice.then(|| voice::records(reply))
     }
 
@@ -3671,7 +3678,7 @@ impl driver::Policy for TurnPolicy {
         request: &driver::CallRequest,
         reply: &canonical::FinalResponse,
     ) {
-        if self.shared {
+        if self.space_reply {
             self.selected.set(sharing::answer(reply));
         }
         self.sample

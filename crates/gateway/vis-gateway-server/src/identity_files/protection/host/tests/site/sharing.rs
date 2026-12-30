@@ -843,6 +843,27 @@ async fn shared_session_identity_http_fixture() {
         }
     }
     connections.shutdown().await;
+    store
+        .call(move |mut requests| {
+            let turns = requests.db().session_turns(&ready.private_session)?;
+            let mention = turns
+                .iter()
+                .find(|turn| turn.user_request.as_deref() == Some(QUESTION))
+                .unwrap();
+            assert!(matches!(
+                mention.content.as_slice(),
+                [vis_contract::content::Block::Prose { id, .. }]
+                    if id == &format!("{}:space-reply", mention.meta.id)
+            ));
+            assert_eq!(
+                vis_store::final_answer(&mention.meta.id, &mention.content),
+                Some("Selected answer")
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+
     identity::close();
     turns.shutdown().await.unwrap();
     crate::server::stop_detached().await;

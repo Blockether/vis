@@ -131,16 +131,44 @@ pub(super) fn answer(reply: &canonical::FinalResponse) -> Option<String> {
     (!answer.is_empty()).then_some(answer)
 }
 
+async fn checked(gw: &Gateway, sid: &str, raw: &str) -> Option<Selection> {
+    let choice = Selection::parse(raw)?;
+    gw.secrets_load(sid).await.ok()?;
+    choice
+        .safe(&mut gw.secrets().lock(), sid, raw)
+        .then_some(choice)
+}
+
+/// The session shows the selected reply, not the provider envelope. This does not
+/// imply delivery: publication rechecks secrets, membership and audience later.
+pub(super) async fn presentation(
+    gw: Option<Arc<Gateway>>,
+    sid: &str,
+    turn: &str,
+    reply: &canonical::FinalResponse,
+) -> Vec<Block> {
+    let selected = match (gw, answer(reply)) {
+        (Some(gw), Some(raw)) => checked(&gw, sid, &raw).await,
+        _ => None,
+    };
+    let markdown = match selected {
+        Some(Selection {
+            publish: Some(text),
+            ..
+        }) => text,
+        Some(_) => "File-only reply.".into(),
+        None => "No reply selected.".into(),
+    };
+    vec![Block::Prose {
+        id: format!("{turn}:space-reply"),
+        markdown,
+    }]
+}
+
 pub(super) async fn publish(gw: &Gateway, sid: &str, source: &Sharing, raw: &str) {
-    let Some(choice) = Selection::parse(raw) else {
+    let Some(choice) = checked(gw, sid, raw).await else {
         return;
     };
-    let Ok(()) = gw.secrets_load(sid).await else {
-        return;
-    };
-    if !choice.safe(&mut gw.secrets().lock(), sid, raw) {
-        return;
-    }
     let files = choice
         .files
         .into_iter()
