@@ -63,6 +63,22 @@ describe('nextFollow', () => {
 });
 
 describe('EndFollow', () => {
+  it('spreads a delayed frame across ticks without losing the end', () => {
+    const { viewport, live, size } = scroller();
+    const follow = new EndFollow({ isAllowed: () => true, onMove: () => {} });
+    follow.grow(viewport, live);
+    size.height += 240;
+    follow.grow(viewport, live);
+    for (let i = 0; i < 80; i++) {
+      const before = size.top;
+      if (i === 3) clock += 32;
+      nextFrame();
+      expect(size.top - before).toBeLessThanOrEqual(16);
+    }
+    expect(size.top).toBe(840);
+    expect(frames).toHaveLength(0);
+  });
+
   it('moves to new lines at the end over several frames', () => {
     const { viewport, live, size } = scroller();
     const follow = new EndFollow({ isAllowed: () => true, onMove: () => {} });

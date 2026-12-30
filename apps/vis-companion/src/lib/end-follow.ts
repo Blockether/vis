@@ -3,6 +3,8 @@ import { bottomOf, followEnd } from './reading-position';
 /** About how far the view is behind an end that moves at an even speed. */
 const FOLLOW_MS = 160;
 const LONGEST_FRAME_MS = 50;
+// A late animation frame must not skip a whole line of streamed text.
+const MAX_STEP_PX = 16;
 
 /** A position that follows `end`, and its speed in pixels per millisecond. */
 export type Follow = { at: number; speed: number };
@@ -98,8 +100,8 @@ export class EndFollow {
     const end = bottomOf(viewport);
     const next = nextFollow({ at: this.at, speed: this.speed }, end, elapsed);
     this.speed = next.speed;
-    this.write(next.at);
-    if (next.at < end) this.frame = requestAnimationFrame(this.tick);
+    this.write(Math.min(next.at, this.at + MAX_STEP_PX));
+    if (this.at < end) this.frame = requestAnimationFrame(this.tick);
   };
 
   private write(top: number): void {
