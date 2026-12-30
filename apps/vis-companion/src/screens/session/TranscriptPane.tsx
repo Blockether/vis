@@ -4,11 +4,10 @@ import { ArtifactsSheet } from '../../components/ArtifactsSheet';
 import { BrandLogo } from '../../components/BrandLogo';
 import { NoticeToast } from '../../components/NoticeToast';
 import { SessionAppSlot } from '../../components/SessionAppSlot';
-import { transcriptColumnClass } from '../../components/transcript-column';
+import { ConversationTranscript } from '../../components/ConversationTranscript';
 import { WelcomeProjectPicker } from '../../components/WelcomeProjectPicker';
 import { TraceGrowthContext, TraceOpeningContext } from '../../components/trace-growth';
 import { dockTeams } from '../../components/agent-team';
-import { TRANSCRIPT_SCROLLER_CLASS } from '../../components/transcript-layout';
 import { TurnRows } from './TurnRows';
 import { LoadingSession } from './LoadingSession';
 import type { SessionViewModel } from './model';
@@ -86,74 +85,45 @@ function TranscriptFeed({ model }: { model: SessionViewModel }) {
   const { handleFeedKey } = model.transcriptJump;
 
   return (
-    <>
-      {/* The scroller is deliberately NOT a live region. role="log" implies
-      aria-live="polite", and WebKit answers that by keeping an AXLiveRegionNode
-      set for the subtree and re-diffing it on every mutation: with a whole
-      transcript inside, a streaming turn pegged the WebContent process at ~100%
-      CPU indefinitely (sampled on device: 3505 of 3609 main-thread samples in
-      -[UIKitWebAccessibilityObjectWrapper _performLiveRegionUpdate] ->
-      -[AXLiveRegionNode isEqual:]). Streaming is announced instead by the small
-      sr-only role="status" node each turn renders, which is what a screen reader
-      actually wants: one short phase message, not the entire log re-scanned. */}
-      <div
-        ref={scrollRef}
-        className={`${TRANSCRIPT_SCROLLER_CLASS} bg-ink`}
-        data-keeps-reading-position
-        onClickCapture={handleDisclosureClick}
-        onKeyDown={handleFeedKey}
-        onBlur={(event) => {
-          delete event.target.dataset.feedFocus;
-        }}
-        onScroll={handleScroll}
-        onPointerDown={releasePin}
-        onWheel={releasePin}
-        onTouchMove={releasePin}
-        role="region"
-        aria-label="Transcript"
-      >
-        <div ref={ballastRef} aria-hidden="true" data-scroll-ballast="" />
-        <div
-          ref={transcriptRef}
-          role="feed"
-          aria-label="Session turns"
-          aria-busy={loading || loadingEarlier || jumpTarget !== null || revealTarget !== null}
-          className={transcriptColumnClass({ empty: !turns.length && !runningTurn, isLive })}
-        >
-          {error && <Alert variant="destructive">{error}</Alert>}
+    <ConversationTranscript kind="feed" ref={scrollRef} column={transcriptRef} label="Session turns"
+      empty={!turns.length && !runningTurn} isLive={isLive}
+      busy={loading || loadingEarlier || jumpTarget !== null || revealTarget !== null}
+      onClickCapture={handleDisclosureClick} onKeyDown={handleFeedKey}
+      onBlur={event => { delete event.target.dataset.feedFocus; }}
+      onScroll={handleScroll} onPointerDown={releasePin} onWheel={releasePin} onTouchMove={releasePin}
+      before={<div ref={ballastRef} aria-hidden="true" data-scroll-ballast="" />}>
+      {error && <Alert variant="destructive">{error}</Alert>}
 
-          <>
-            <SessionWelcome model={model} />
+      <>
+        <SessionWelcome model={model} />
 
-            {earlierTotal > 0 && (
-              // Not anchorable: this row is pinned above the history it loads, so
-              // its own top never moves and anchoring on it would hold nothing
-              // while 40 000 px lands underneath it.
-              <div ref={earlierMarkRef} data-anchor="skip" data-earlier-turns="">
-                {earlierFailed && (
-                  <LoadMore
-                    aria-label="Try loading earlier turns again"
-                    variant="destructive"
-                    onClick={() => {
-                      setEarlierFailed(false);
-                      setError(null);
-                    }}
-                  >
-                    Try again
-                  </LoadMore>
-                )}
-              </div>
+        {earlierTotal > 0 && (
+          // Not anchorable: this row is pinned above the history it loads, so
+          // its own top never moves and anchoring on it would hold nothing
+          // while 40 000 px lands underneath it.
+          <div ref={earlierMarkRef} data-anchor="skip" data-earlier-turns="">
+            {earlierFailed && (
+              <LoadMore
+                aria-label="Try loading earlier turns again"
+                variant="destructive"
+                onClick={() => {
+                  setEarlierFailed(false);
+                  setError(null);
+                }}
+              >
+                Try again
+              </LoadMore>
             )}
+          </div>
+        )}
 
-            <TraceGrowthContext.Provider value={followTraceGrowth}>
-              <TraceOpeningContext.Provider value={isOpeningAtEnd && jumpTarget === null}>
-                <TurnRows model={model} />
-              </TraceOpeningContext.Provider>
-            </TraceGrowthContext.Provider>
-          </>
-        </div>
-      </div>
-    </>
+        <TraceGrowthContext.Provider value={followTraceGrowth}>
+          <TraceOpeningContext.Provider value={isOpeningAtEnd && jumpTarget === null}>
+            <TurnRows model={model} />
+          </TraceOpeningContext.Provider>
+        </TraceGrowthContext.Provider>
+      </>
+    </ConversationTranscript>
   );
 }
 

@@ -41,7 +41,8 @@ function PersonRights({ person, title, pending, permissions, initialRight = 'sen
 type Row = { id: string; title?: string | null };
 export type Shortcuts = { load: (signal: AbortSignal) => Promise<Row[]>; open: (id: string) => void };
 
-export function SpaceShortcuts({ title, refresh, source, space, members, paused, sessions, failed, catalogEpoch, onOpen, onChange, onRefusal }: {
+export function SpaceShortcuts({ generation, title, refresh, source, space, members, paused, sessions, failed, catalogEpoch, onOpen, onChange, onRefusal }: {
+  generation: number;
   title: ReactNode;
   refresh: ReactNode;
   source?: Shortcuts;
@@ -55,12 +56,13 @@ export function SpaceShortcuts({ title, refresh, source, space, members, paused,
   onChange: (signal: AbortSignal) => () => void;
   onRefusal: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [openedAt, setOpenedAt] = useState<number>();
+  const open = openedAt === generation;
   return <>
     <ConversationHeader title={title} actions={<>
       <Button variant="outline" aria-expanded={open && Boolean(members) && !paused} disabled={!members || paused} onClick={() => {
         if (!open) onOpen();
-        setOpen(!open);
+        setOpenedAt(open ? undefined : generation);
       }}>
         <span className="flex items-center gap-(--layout-xs)">Sessions<DropdownChevronIcon className={open ? 'size-(--vis-icon-mark)! rotate-180' : 'size-(--vis-icon-mark)!'} /></span>
       </Button>

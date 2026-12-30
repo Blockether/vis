@@ -10,8 +10,8 @@ import { AttachmentFileActions } from './AttachmentFileActions';
 import { SpaceShortcuts, type Shortcuts } from './SpaceShortcuts';
 import { Button } from './ui/button';
 import { SharedTranscriptMessage } from './ChatContent';
-import { transcriptColumnClass } from './transcript-column';
-import { TRANSCRIPT_SCROLLER_CLASS } from './transcript-layout';
+import { ConversationTranscript } from './ConversationTranscript';
+import { useListTranscript } from './use-list-transcript';
 import { audienceClass } from './space-composer';
 import { ConversationLayout } from './ConversationLayout';
 import { ComposerSendButton, ConversationComposerActions, ConversationComposerBody, ConversationComposerFrame } from './ConversationComposer';
@@ -73,12 +73,7 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
     });
     return () => request.abort();
   }, [wantSessions, members, space.id, sessionCheck, generation, changingSessions]);
-  const scroll = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  useEffect(() => {
-    const view = scroll.current;
-    if (view && follow.current) view.scrollTop = view.scrollHeight;
-  }, [history]);
+  const { setFollowing, ...viewport } = useListTranscript(checking ? undefined : history);
   const heading = useRef<HTMLHeadingElement>(null);
   const [loading, setLoading] = useState(true);
   // Completions can outlive a login renewal. Let the current view reload.
@@ -196,7 +191,7 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
   }, [reload, revision]);
 
   function requestHistory(nextPage = false) {
-    if (nextPage) follow.current = false;
+    if (nextPage) setFollowing(false);
     void reload(nextPage);
   }
 
@@ -239,7 +234,7 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
   }
 
   const header = (
-    <SpaceShortcuts key={generation}
+    <SpaceShortcuts generation={generation}
       title={<h3 ref={heading} tabIndex={-1} className="type-navigation-title min-w-0 flex-1 truncate" title={space.name}><bdi>{checking ? 'Chat' : space.name}</bdi></h3>}
       refresh={<Button variant="ghost" size="icon" className="min-w-(--vis-touch-target) mouse:min-w-0" aria-label="Refresh chat" title="Refresh chat" disabled={!checking && loading}
         onClick={checking ? retryAccess : () => requestHistory()}><RefreshIcon isBusy={!checking && loading} /></Button>}
@@ -263,22 +258,22 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
       <Button variant="ghost" onClick={() => setUnconfirmed(false)}>Dismiss</Button>
     </div>}
     {stale && history && <p role="status">Could not refresh chat.</p>}
-    <div ref={scroll} role="region" aria-label="Transcript" className={TRANSCRIPT_SCROLLER_CLASS}
-      onScroll={({ currentTarget: view }) => {
-        follow.current = view.scrollHeight - view.scrollTop - view.clientHeight < 2;
-      }}>
-      {checking ? <p role="status">Checking access…</p> : !history ? <p role={loading ? 'status' : 'alert'}>{loading ? 'Loading chat…' : 'Could not load this chat.'}</p> :
-        !history.messages.length ? <p>No messages in this chat.</p> :
-        <ol className={transcriptColumnClass({ empty: false })}>{history.messages.map(message =>
-          <MessageRow onRefusal={deny} stale={stale} key={message.id} space={space.id} message={message} onWithdraw={withdraw} />)}</ol>}
-      {!checking && history?.more && <Button variant="outline" disabled={loading} onClick={() => requestHistory(true)}>Load more messages</Button>}
-    </div>
+    <ConversationTranscript kind="list" {...viewport} busy={loading}
+      empty={checking || !history?.messages.length}
+      before={checking ? <p role="status">Checking access…</p> : !history ?
+        <p role={loading ? 'status' : 'alert'}>{loading ? 'Loading chat…' : 'Could not load this chat.'}</p> :
+        !history.messages.length ? <p>No messages in this chat.</p> : null}
+      after={!checking && history?.more && <Button variant="outline" disabled={loading}
+        onClick={() => requestHistory(true)}>Load more messages</Button>}>
+      {!checking && history?.messages.map(message =>
+        <MessageRow onRefusal={deny} stale={stale} key={message.id} space={space.id} message={message} onWithdraw={withdraw} />)}
+    </ConversationTranscript>
   </>;
   const composer = space.publish && <MessageComposer key={space.id} space={space.id} members={members}
       sessions={currentSessions?.rows} sessionUnavailable={Boolean(currentSessions && !currentSessions.rows)}
       onMention={() => setWantSessions(true)}
       loading={loading} onRefusal={deny} refresh={id => {
-        if (id !== undefined) follow.current = true;
+        if (id !== undefined) setFollowing(true);
         else setHistory(undefined);
         target.current = id;
         setRevision(value => value + 1);

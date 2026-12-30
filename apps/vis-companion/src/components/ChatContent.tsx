@@ -5585,17 +5585,18 @@ export function SharedTranscriptMessage({ author, createdAt, text, children }: {
 }) {
   const parts: UserMessagePart[] = text ? [{ type: 'text', text, key: 'body' }] : [];
   return (
-    <article className={requestArticle} data-transcript-message>
-      <UserMessageHeading author={author} createdAt={createdAt} parts={parts} />
+    <ConversationMessage author={author} createdAt={createdAt} parts={parts}>
       {text && <RequestText parts={parts}>
         <LocalAttachmentPreview><Markdown authored>{text}</Markdown></LocalAttachmentPreview>
       </RequestText>}
       {children}
-    </article>
+    </ConversationMessage>
   );
 }
 
-function UserMessageHeading({ position, createdAt, parts, author }: {
+function ConversationMessage({ position, createdAt, parts, author, request, children }: {
+  request?: boolean;
+  children: ReactNode;
   author: ReactNode;
   position?: number;
   createdAt?: number;
@@ -5603,13 +5604,16 @@ function UserMessageHeading({ position, createdAt, parts, author }: {
 }) {
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
-    <div className={requestHeader}>
-      <span className="truncate" data-message-author>{author}</span>
-      <MessageActions text={userCopyText(parts)} />
-      <div className="ml-auto">
-        <TurnStamp compact={compact} position={position} createdAt={createdAt} />
+    <article className={requestArticle} data-transcript-message data-search-side={request ? 'request' : undefined}>
+      <div className={requestHeader}>
+        <span className="truncate" data-message-author>{author}</span>
+        <MessageActions text={userCopyText(parts)} />
+        <div className="ml-auto">
+          <TurnStamp compact={compact} position={position} createdAt={createdAt} />
+        </div>
       </div>
-    </div>
+      {children}
+    </article>
   );
 }
 
@@ -5668,12 +5672,11 @@ export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
   const parts = parseUserMessage(children);
   if (parts.some((part) => part.type !== 'text')) return <RichUserMessage {...props} />;
   return (
-    <article className={requestArticle} data-transcript-message data-search-side="request">
-      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} author={personLabel(author, client)} />
+    <ConversationMessage position={position} createdAt={createdAt} parts={parts} author={personLabel(author, client)} request>
       <RequestText parts={parts}>
         <UserMessageParts parts={parts} sid={sid} turnId={turnId} />
       </RequestText>
-    </article>
+    </ConversationMessage>
   );
 });
 
@@ -5695,10 +5698,9 @@ function RichUserMessage({
     [attachments],
   );
   return (
-    <article className={requestArticle} data-transcript-message data-search-side="request">
-      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} author={personLabel(author, client)} />
+    <ConversationMessage position={position} createdAt={createdAt} parts={parts} author={personLabel(author, client)} request>
       <RichMessageBody parts={parts} attachments={userAttachments} client={client} sid={sid} turnId={turnId} />
-    </article>
+    </ConversationMessage>
   );
 }
 

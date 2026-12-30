@@ -1402,6 +1402,52 @@ it('clears the transcript when local login disappears before download', async ()
   expect(screen.queryByRole('button', { name: 'Download memo.txt' })).toBeNull();
 });
 
+it('keeps the end visible as the composer grows, but leaves a reader in history', async () => {
+  const resize = new Map<Element, () => void>();
+  vi.stubGlobal('ResizeObserver', class {
+    private callback: () => void;
+    constructor(callback: () => void) { this.callback = callback; }
+    observe(node: Element) { resize.set(node, this.callback); }
+    disconnect() { resize.clear(); }
+  });
+  try {
+    gateway(({ params }) => params.action === 'list' ? { spaces: [scope] } : chatPage([older, sender]));
+    await openTeamChat();
+    const view = screen.getByRole('region', { name: 'Transcript' });
+    let height = 400;
+    Object.defineProperties(view, { scrollHeight: { value: 1000 }, clientHeight: { get: () => height } });
+    view.scrollTop = 600;
+    fireEvent.scroll(view);
+    height = 250;
+    act(() => resize.get(view)?.());
+    expect(view.scrollTop).toBe(750);
+    // WebKit can deliver the previous correction after the keyboard has resized the view.
+    height = 220;
+    fireEvent.scroll(view);
+    act(() => resize.get(view)?.());
+    expect(view.scrollTop).toBe(780);
+    view.scrollTop = 280;
+    fireEvent.scroll(view);
+    height = 200;
+    act(() => resize.get(view)?.());
+    expect(view.scrollTop).toBe(280);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('keeps focus on the room heading but closes session controls on access renewal', async () => {
+  gateway(({ params }) => params.action === 'sessions' ? { sessions: [], audience: 'reviewed' } : chatPage([sender]));
+  const panel = render(<SpaceConversation space={scope} />);
+  const heading = screen.getByRole('heading', { name: scope.name });
+  await screen.findByText(sender.sender);
+  click('Sessions');
+  expect(screen.getByRole('region', { name: 'Session sharing' })).toBeVisible();
+  heading.focus();
+  panel.rerender(<SpaceConversation space={scope} generation={1} />);
+  await screen.findByText(sender.sender);
+  expect(screen.getByRole('heading', { name: scope.name })).toHaveFocus();
+  expect(screen.queryByRole('region', { name: 'Session sharing' })).toBeNull();
+});
+
 // Production transcript. Please keep manual pagination at the reading position.
 it('does not jump over the next page when loading it manually', async () => {
   gateway(({ params, body }) => params.action === 'list' ? { spaces: [scope] }
