@@ -307,7 +307,7 @@ describe('execution grouping', () => {
     expectCommand('Running AppleScript', '.lucide-layout-grid');
   });
 
-  it('keeps the current tool and the busiest counters, then reveals the rest on expand', () => {
+  it('keeps four counters and previews extra tools independently of the step disclosure', async () => {
     const shell = activity('succeeded', '');
     const commands = ['node -v', 'gh pr list', 'git log', 'npm test', 'git status', 'npm test', 'git diff', 'osascript -e "display dialog"'];
     shell.rows = commands.map((summary, i) => ({
@@ -317,14 +317,39 @@ describe('execution grouping', () => {
     const view = render(<StepTrace whole steps={storySteps(iterations([{ code: 'check()', activity: shell }]))} />);
     const digest = view.container.querySelector('[data-step-digest]')!;
     const labels = () => [...digest.querySelectorAll('[data-count-pair]')].map(pair => pair.getAttribute('title'));
-    const visible = ['1 macOS command', '3 Git commands', '2 npm commands'];
+    const visible = ['1 macOS command', '3 Git commands', '2 npm commands', '1 Node.js command'];
     expect(labels()).toEqual(visible);
     expect(digest.getAttribute('aria-label')).toContain('1 GitHub command');
-    fireEvent.click(view.getByText('+2'));
-    expect(labels()).toEqual([...visible, '1 Node.js command', '1 GitHub command']);
-    expect(digest).not.toHaveTextContent('+2');
+    const more = view.getByRole('button', { name: 'More activity counts' });
+    expect(more).toHaveTextContent('+1');
+    expect(digest).not.toContainElement(more);
+    const details = () => view.queryByRole('dialog', { name: 'More activity counts' });
+    fireEvent.pointerEnter(more, { pointerType: 'mouse' });
+    await waitFor(() => expect(details()).toHaveTextContent('1 GitHub command'));
+    const pair = details()!.querySelector('[data-count-pair]')!;
+    expect(pair.querySelector('[data-count-digits]')).toHaveTextContent('1');
+    expect(pair.querySelector('.sr-only')).toHaveTextContent('GitHub command');
+    expect(details()).not.toHaveTextContent('npm');
+    expect(digest).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.pointerLeave(more, { pointerType: 'mouse' });
+    await waitFor(() => expect(details()).toBeNull());
     fireEvent.click(digest);
+    expect(digest).toHaveAttribute('aria-expanded', 'true');
+    expect(details()).toBeNull();
     expect(labels()).toEqual(visible);
+    fireEvent.click(more);
+    expect(details()).toHaveTextContent('1 GitHub command');
+    fireEvent.keyDown(details()!, { key: 'Escape' });
+    expect(details()).toBeNull();
+    expect(digest).toHaveAttribute('aria-expanded', 'true');
+    expect(labels()).toEqual(visible);
+    // Exactly four tools need no extra control, even when the previous preview was pinned.
+    fireEvent.click(more);
+    const four = { ...shell, rows: shell.rows.filter(row => row.summary !== 'gh pr list') };
+    view.rerender(<StepTrace whole steps={storySteps(iterations([{ code: 'check()', activity: four }]))} />);
+    expect(digest.querySelectorAll('[data-count-pair]')).toHaveLength(4);
+    expect(details()).toBeNull();
+    expect(view.queryByRole('button', { name: 'More activity counts' })).toBeNull();
   });
 
   it('shows code and output together without a label or a code toggle', () => {

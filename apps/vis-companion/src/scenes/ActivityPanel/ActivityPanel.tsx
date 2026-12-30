@@ -21,7 +21,8 @@ import { transcriptEnterClass } from '@/scenes/ChatContent/ChatContent';
 import { ActivityDiff } from '@/components/ActivityDiff/ActivityDiff';
 import { SyntaxCodeBlock } from '@/components/CodeBlock/CodeBlock';
 import { InlineMarkdown, Markdown } from '@/components/Markdown/Markdown';
-import { InlineButton, LoadMore } from '@/components/Button/Button';
+import { ButtonBase, InlineButton, LoadMore } from '@/components/Button/Button';
+import { TranscriptDetails } from '@/components/TranscriptDetails/TranscriptDetails';
 import { Text } from '@/components/Text/Text';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible/Collapsible';
 import type {
@@ -124,14 +125,15 @@ function CountNumber({ value }: { value: string }) {
 export function ActivityTally({
   parts,
   placement,
-  hidden,
 }: {
   parts: readonly ActivityCostPart[];
-  placement?: 'inline' | 'trailing';
-  hidden?: readonly ActivityCostPart[];
+  placement?: 'inline' | 'trailing' | 'popup';
 }) {
   return (
-    <Text variant="tally" className={placement === 'trailing' ? 'ml-auto min-w-0 break-words text-right' : undefined}>
+    <Text variant="tally" className={cn(
+      placement === 'trailing' && 'ml-auto min-w-0 break-words text-right',
+      placement === 'popup' && 'flex flex-wrap items-center justify-end',
+    )}>
       {parts.map((part, index) => {
         if (part.icon) {
           const split = part.text.indexOf(' ');
@@ -140,7 +142,7 @@ export function ActivityTally({
               {index > 0 && <span className="sr-only"> · </span>}
               <IconText
                 data-count-pair
-                title={part.text}
+                title={placement === 'popup' ? undefined : part.text}
                 className={`${countPair} align-middle ${index ? 'ml-(--layout-gap)' : ''} ${part.tone}`}
               >
                 <TallyMark icon={part.icon} />
@@ -159,12 +161,19 @@ export function ActivityTally({
           </Fragment>
         );
       })}
-      {hidden && hidden.length > 0 && (
-        <span className="ml-(--layout-gap) type-activity-meta text-code-duration" title={hidden.map(part => part.text).join(' · ')}>
-          +{hidden.length}
-        </span>
-      )}
     </Text>
+  );
+}
+
+export function ActivityMore({ parts }: { parts: readonly ActivityCostPart[] }) {
+  return (
+    <TranscriptDetails label="More activity counts" trigger={
+      <ButtonBase type="button" className="relative shrink-0 type-activity-meta emphasis-regular figures-table text-code-duration hover:text-accent-ink focus-visible:outline-none focus-visible:underline aria-expanded:text-accent-ink after:absolute after:-inset-x-(--layout-compact) after:-inset-y-(--layout-md) after:content-['']">
+        +{parts.length}
+      </ButtonBase>
+    }>
+      <ActivityTally parts={parts} placement="popup" />
+    </TranscriptDetails>
   );
 }
 
@@ -1809,13 +1818,13 @@ function operationCount(activity: ActivityProjection): number {
   );
 }
 
-function activityHeadingParts(activity: ActivityProjection, open: boolean) {
+function activityHeadingParts(activity: ActivityProjection) {
   // A check that ran but failed, such as a test run with failures, counts as failed here.
   const stateCounts = { ...activity.counts, failed: activity.counts.failed + failedVerdicts(activity) };
   const states = (['running', 'failed', 'cancelled'] as const).flatMap((state) =>
     stateCounts[state] ? [activityStatePart(stateCounts[state], state)] : [],
   );
-  return activitySummary(activity, states, open);
+  return activitySummary(activity, states);
 }
 
 /** Joined execution band. Hiding it retains disclosure state and silences live re-announcements. */
@@ -1834,6 +1843,7 @@ export function ActivityPanel({
   const activities = Array.isArray(input) ? input : input ? [input] : [];
   if (!activities.some(operationCount)) return null;
   const activity = mergeActivity(activities);
+  const heading = inline || counted ? undefined : activityHeadingParts(activity);
   return (
     <section className="@container/activity isolate min-w-0" aria-live="off" data-activity-axis>
       {!inline && (
@@ -1842,13 +1852,14 @@ export function ActivityPanel({
             className="min-w-0 flex-1"
             variant="execution"
             inlineChevron
-            tally={!counted && <ActivityTally {...activityHeadingParts(activity, open)} placement="trailing" />}
+            tally={heading && <ActivityTally parts={heading.parts} placement="trailing" />}
             open={open}
             aria-label={open ? 'Collapse Activity' : 'Expand Activity'}
             onOpenChange={setExpanded}
           >
             <Text variant="band-label" ink="hint" className="shrink-0">ACTIVITY</Text>
           </CollapsibleTrigger>
+          {!!heading?.hidden.length && <ActivityMore parts={heading.hidden} />}
         </div>
       )}
       <div hidden={!open}>

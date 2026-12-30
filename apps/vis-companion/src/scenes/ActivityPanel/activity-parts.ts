@@ -12,7 +12,7 @@ export interface ActivityCostPart {
   readonly tone: string;
 }
 
-export const activityIconLimit = 3;
+const activityIconLimit = 4;
 
 // Count a shell job once across receipts, even if a later read or wait shares
 // its handle. Without a handle two identical commands can be distinct runs.
@@ -65,11 +65,10 @@ export function activityCostParts(activity?: ActivityProjection, limit = activit
   return parts;
 }
 
-/** Expanding either heading reveals all tools. Always keep failures and stops in view. */
-export function activitySummary(activity: ActivityProjection, states: readonly ActivityCostPart[], open: boolean) {
+/** Reserve space for outcomes. Opening the step never changes its counters. */
+export function activitySummary(activity: ActivityProjection, states: readonly ActivityCostPart[]) {
   const limit = Math.max(1, activityIconLimit - states.length);
   const costs = activityCostParts(activity, limit);
-  if (open || costs.length <= limit) return { parts: [...costs, ...states], hidden: [] };
   return { parts: [...costs.slice(0, limit), ...states], hidden: costs.slice(limit) };
 }
 

@@ -696,11 +696,11 @@ describe('what the iteration cost', () => {
       ],
     });
     expect(parts.map(part => [part.icon, part.text])).toEqual([
-      ['mutation', '1 mutation'], ['npm', '2 npm commands'], ['git', '1 Git command'], ['terminal', '1 Shell command'],
+      ['mutation', '1 mutation'], ['git', '1 Git command'], ['npm', '2 npm commands'], ['terminal', '1 Shell command'],
     ]);
   });
 
-  it('reserves a place for a failure when the Activity heading is folded', () => {
+  it('keeps a failure visible and lets touch open extra counts without opening Activity', () => {
     const projection = activityProjection();
     projection.rows = ['node -v', 'git log', 'git diff', 'npm test', 'osascript -e "display dialog"'].map((summary, i) => ({
       ...projection.rows[0], id: String(i), sequence: i, presenter: 'shell', signal: 'external',
@@ -710,10 +710,20 @@ describe('what the iteration cost', () => {
     render(<ActivityPanel activity={projection} />);
     const band = screen.getByRole('button', { name: 'Expand Activity' });
     const labels = () => [...band.querySelectorAll('[data-count-pair]')].map(pair => pair.getAttribute('title'));
-    expect(labels()).toEqual(['1 macOS command', '2 Git commands', '1 failed']);
-    fireEvent.click(within(band).getByText('+2'));
-    expect(labels()).toHaveLength(5);
-    expect(band).not.toHaveTextContent('+2');
+    const visible = ['1 macOS command', '2 Git commands', '1 Node.js command', '1 failed'];
+    expect(labels()).toEqual(visible);
+    const more = screen.getByRole('button', { name: 'More activity counts' });
+    fireEvent.pointerEnter(more, { pointerType: 'touch' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(more);
+    const dialog = screen.getByRole('dialog', { name: 'More activity counts' });
+    expect(dialog).toHaveTextContent('1 npm command');
+    expect(dialog.querySelector('.lucide-package')).toBeTruthy();
+    expect(band).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.click(band);
+    expect(labels()).toEqual(visible);
+    expect(more).toHaveTextContent('+1');
   });
 
   // Regression, user report: under a digest row that counts the same work, the band
@@ -794,7 +804,7 @@ describe('a run reads as one thread', () => {
       'src/components/ui.tsx',
       'src/index.css',
       'src/lib/activity.ts',
-      'src/dev/story-data.ts',
+      'src/test-data/gateway-data.ts',
     ];
 
     paintActivity({

@@ -29,22 +29,34 @@ function footerWidth(width: number) {
 
 describe('goal usage footer', () => {
   it.each(['openai-codex', 'anthropic-coding-plan', ])(
-    'keeps the complete %s route at every width',
+    'keeps the visible %s route, cost and time out of the popup',
     (provider) => {
       footerWidth((provider.length + '/model, ~$0.0123, 1.2s'.length) * 7 + 16);
       const meta_summary = provider + '/model · 100→20 (cached 70) · 42.6 tok/s · ~$0.0123 · 1.2s';
       const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
-      const full = provider + '/model, 100→20 ↺ 70, 42.6 tok/s, ~$0.0123, 1.2s';
       expect(view.container.querySelector('footer')).toHaveTextContent(provider + '/model, ~$0.0123, 1.2s');
       const button = view.getByRole('button', { name: 'Usage details' });
       // User report: the dots stopped short of the right edge of the text.
       expect(button).toHaveClass('dots-flush-end');
       fireEvent.click(button);
-      expect(view.getByRole('dialog')).toHaveTextContent(full);
+      expect(view.getByRole('dialog')).toHaveTextContent(/^100→20 ↺ 70, 42.6 tok\/s$/);
     },
   );
 
   afterEach(() => vi.restoreAllMocks());
+
+  it('keeps details open on scroll anchoring but closes them when the button moves', () => {
+    footerWidth(180);
+    const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary: 'openai/gpt-test · 100→20 · ~$0.0123 · 1.2s' }} />);
+    const button = view.getByRole('button', { name: 'Usage details' });
+    const bounds = vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(160, 300, 18, 18));
+    fireEvent.click(button);
+    fireEvent.scroll(view.container);
+    expect(view.getByRole('dialog')).toBeVisible();
+    bounds.mockReturnValue(new DOMRect(160, 220, 18, 18));
+    fireEvent.scroll(view.container);
+    expect(view.queryByRole('dialog')).toBeNull();
+  });
 
   // Regression: on phones the stats wrapped onto a second line.
   it('keeps the stats on one line', () => {
@@ -66,8 +78,37 @@ describe('goal usage footer', () => {
   });
 
   it('drops the details icon when the phone line already shows every stat', () => {
+    footerWidth(340);
     const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary: 'Local  ·  ~$0.01  ·  2s' }} />);
     expect(view.queryByRole('button', { name: 'Usage details' })).toBeNull();
+    expect(view.container.querySelector('footer [title]')).toBeNull();
+  });
+
+  it('fits a proportional font even when the same number of digits would overflow', () => {
+    const full = 'provider/mini, 100→20, ~$0.0123, 1.2s';
+    footerWidth(full.length * 7 - 12);
+    vi.stubGlobal('OffscreenCanvas', class {
+      getContext() {
+        return { measureText: (text: string) => ({ width: text.replaceAll(/[il, ]/g, '').length * 7 }) };
+      }
+    });
+    try {
+      const meta_summary = 'provider/mini · 100→20 · ~$0.0123 · 1.2s';
+      const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
+      expect(view.queryByRole('button', { name: 'Usage details' })).toBeNull();
+      expect(view.container.querySelector('footer')).toHaveTextContent(full);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows only cache hits on hover when the token totals already fit', () => {
+    const line = 'openai/gpt-test, 100→20, ~$0.0123, 1.2s';
+    footerWidth(line.length * 7 + 16);
+    const view = render(<AssistantMessage turn={goalTurn} />);
+    expect(view.container.querySelector('footer')).toHaveTextContent(line);
+    fireEvent.pointerEnter(view.getByRole('button', { name: 'Usage details' }), { pointerType: 'mouse' });
+    expect(view.getByRole('dialog')).toHaveTextContent(/^↺ 70$/);
   });
 
   // Regression: the gateway joins its summary with two spaces around the dot, and the phone
@@ -86,7 +127,7 @@ describe('goal usage footer', () => {
     const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
     expect(view.container.querySelector('footer')?.textContent).toBe('claude-sonnet-5-5, ~$0.2401, 2m 49s');
     fireEvent.click(view.getByRole('button', { name: 'Usage details' }));
-    expect(view.getByRole('dialog')).toHaveTextContent('anthropic-coding-plan/claude-sonnet-5-5, 100→20, ~$0.2401, 2m 49s');
+    expect(view.getByRole('dialog')).toHaveTextContent(/^anthropic-coding-plan, 100→20$/);
   });
 
   // User request 2026-12-18: copy and fork showed twice, then took a row of their own.

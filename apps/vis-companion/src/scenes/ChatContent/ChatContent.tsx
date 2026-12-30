@@ -49,8 +49,8 @@ import {
   livePlacement,
   type LiveView as LiveViewModel,
 } from '@/lib/live-view';
-import { ActivityPanel, ActivityTally } from '@/scenes/ActivityPanel/ActivityPanel';
-import { ActivityAttachmentContext, activityIconLimit, activityStatePart, activitySummary } from '@/scenes/ActivityPanel/activity-parts';
+import { ActivityMore, ActivityPanel, ActivityTally } from '@/scenes/ActivityPanel/ActivityPanel';
+import { ActivityAttachmentContext, activityStatePart, activitySummary } from '@/scenes/ActivityPanel/activity-parts';
 import { failedVerdicts, mergeActivity, settleActivity } from '@/lib/activity';
 import { failedCode, type FailedCode } from '@/lib/block-failure';
 import {
@@ -107,6 +107,7 @@ import { useMediaMatch } from '@/lib/fit-rows';
 import { NARROW_SCREEN } from '@/lib/transcript-outline';
 import { MENU_WIDTH } from '@/lib/ui/menu-sizes';
 import { framedPosition, menuPosition, type MenuPosition } from '@/lib/anchored-menu';
+import { TranscriptDetails } from '@/components/TranscriptDetails/TranscriptDetails';
 import { Popover, PopoverContent } from '@/components/Popover/Popover';
 import { fenceMarks, isLiteralLine, joinChips, plainMarkdown } from '@/lib/markdown-source';
 import { messageLinkParts } from '@/lib/message-links';
@@ -244,24 +245,52 @@ function footerLines(meta: string, note: string | null) {
   const tokens = stats.find(part => part.includes('→'))?.split(' ↺')[0];
   const cost = stats.find(part => /^~?\$/.test(part));
   const duration = stats.find(part => /^(<1ms|\d+(\.\d+)?(ms|s)|\d+m \d+s)$/.test(part));
-  const line = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(', ');
-  return [...new Set([
+  const line = (...values: (string | null | undefined)[]) => {
+    const parts = values.filter((value): value is string => !!value);
+    return { parts, text: parts.join(', ') };
+  };
+  return [
     line(route, ...stats, note),
     line(route, ...stats),
     line(route, tokens, cost, duration),
     line(route, cost, duration),
     line(model, cost, duration),
     line(model, cost),
-    model,
+    line(model),
     line(cost, duration),
-    cost || duration || '',
-    '',
-  ])];
+    line(cost || duration),
+    line(),
+  ];
+}
+
+// The compact line can already name the model without its provider, or tokens without cache hits.
+function missingStats(full: string[], shown: string[]) {
+  return full.map((part, index) => {
+    if (shown.includes(part)) return '';
+    const slash = part.lastIndexOf('/');
+    if (!index && slash > 0 && shown.includes(part.slice(slash + 1))) return part.slice(0, slash);
+    const cache = part.indexOf(' ↺');
+    if (cache > 0 && shown.includes(part.slice(0, cache))) return part.slice(cache + 1);
+    return part;
+  }).filter(Boolean).join(', ');
+}
+
+// Express widths in ch so the column's measured digit includes the theme's font-size-adjust.
+// Monospace stays on the length fast path. Proportional text needs no per-message layout.
+function footerMeasure(font: string) {
+  const mono = (text: string) => text.length;
+  if (typeof OffscreenCanvas === 'undefined') return mono;
+  const context = new OffscreenCanvas(1, 1).getContext('2d');
+  if (!context) return mono;
+  context.font = font;
+  const digit = context.measureText('0').width;
+  if (!digit || context.measureText('i').width === digit) return mono;
+  return (text: string) => context.measureText(text).width / digit;
 }
 
 // Messages with the same actions share the space left in a transcript column.
 // Observe only one mounted row, handing off when it leaves the virtual window.
-type FooterBudget = { full: number; compact: number };
+type FooterBudget = { full: number; compact: number; font: string; measure: (text: string) => number };
 type FooterGroup = {
   rows: Map<HTMLElement, (budget: FooterBudget) => void>;
   budget?: FooterBudget;
@@ -286,10 +315,14 @@ function subscribeFooter(row: HTMLElement, actions: number, receive: (budget: Fo
     const width = first.clientWidth;
     const { width: unit, height: reserved } = first.firstElementChild!.getBoundingClientRect();
     if (!width || !unit) return;
-    const full = Math.floor(width / unit);
-    const compact = Math.floor(Math.max(0, width - reserved) / unit);
-    if (group.budget?.full === full && group.budget.compact === compact) return;
-    group.budget = { full, compact };
+    const full = width / unit;
+    const compact = Math.max(0, width - reserved) / unit;
+    const style = getComputedStyle(first);
+    const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const previous = group.budget;
+    if (previous?.full === full && previous.compact === compact && previous.font === font) return;
+    const measure = previous?.font === font ? previous.measure : footerMeasure(font);
+    group.budget = { full, compact, font, measure };
     for (const update of group.rows.values()) update(group.budget);
   }
 
@@ -314,57 +347,28 @@ function subscribeFooter(row: HTMLElement, actions: number, receive: (budget: Fo
   };
 }
 
-const MIN_DETAILS_WIDTH = 160;
-
 function FooterStats({ meta, note, actions }: { meta: string; note: string | null; actions: number }) {
-  const [at, setAt] = useState<MenuPosition | null>(null);
-  const [anchor, setAnchor] = useState<DOMRect | null>(null);
-  const panel = useRef<HTMLDivElement>(null);
   const lines = useMemo(() => footerLines(meta, note), [meta, note]);
-  const full = lines[0];
   const row = useRef<HTMLDivElement>(null);
   const [budget, setBudget] = useState<FooterBudget | undefined>(undefined);
   useLayoutEffect(() => subscribeFooter(row.current!, actions, setBudget), [actions]);
-  const index = budget
-    ? lines.findIndex((text, i) => text.length <= (i ? budget.compact : budget.full))
-    : 0;
-  const more = index > 0;
-  // The full line fits again: close the details, so they stay closed when it stops fitting.
-  if (!more && anchor) {
-    setAt(null);
-    setAnchor(null);
-  }
-  // Anchor the details to the icon even when the panel wraps on a phone.
-  useLayoutEffect(() => {
-    const width = panel.current?.offsetWidth;
-    if (anchor && width) setAt(menuPosition(anchor, width));
-  }, [anchor]);
+  const shown = budget
+    ? lines.find((line, i) => budget.measure(line.text) <= (i ? budget.compact : budget.full))!
+    : lines[0];
+  const details = shown === lines[0] ? '' : missingStats(lines[0].parts, shown.parts);
   return (
-    <div ref={row} className="relative flex min-w-0 items-center justify-end gap-(--layout-xs) whitespace-nowrap" title={full}>
+    <div ref={row} className="relative flex min-w-0 items-center justify-end gap-(--layout-xs) whitespace-nowrap">
       {/* Measure one character across and the details icon plus its gap vertically. */}
       <span aria-hidden="true" className="invisible absolute w-[1ch] h-[calc(var(--layout-md)+var(--layout-xs))]" />
-      {lines[index] && <span className="truncate">{lines[index]}</span>}
-      {more && <Button
-        variant="ghost"
-        size="icon"
-        className={`${messageAction} dots-flush-end`}
-        aria-label="Usage details"
-        aria-haspopup="dialog"
-        aria-expanded={!!at}
-        onClick={(event) => {
-          const box = event.currentTarget.getBoundingClientRect();
-          setAnchor(box);
-          setAt(menuPosition(box, MIN_DETAILS_WIDTH));
-        }}
-      >
-        <MoreIcon className="rotate-90" />
-      </Button>}
-      {at && more && (
-        <Popover open onOpenChange={(open) => { if (!open) { setAt(null); setAnchor(null); } }}>
-          <PopoverContent ref={panel} size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] px-(--layout-md) py-(--layout-sm) face-app type-trace-caption rhythm-note text-footer-muted">
-            <div className="wrap-anywhere">{full}</div>
-          </PopoverContent>
-        </Popover>
+      {shown.text && <span className="truncate">{shown.text}</span>}
+      {details && (
+        <TranscriptDetails label="Usage details" trigger={
+          <Button variant="ghost" size="icon" className={`${messageAction} dots-flush-end`}>
+            <MoreIcon className="rotate-90" />
+          </Button>
+        }>
+          <div className="wrap-anywhere">{details}</div>
+        </TranscriptDetails>
       )}
     </div>
   );
@@ -2073,10 +2077,9 @@ function StepDigest({
         : [],
     ),
     ...(counts.notRun ? [activityStatePart(counts.notRun, 'not run')] : []),
-  ], isOpen);
+  ]);
   const caption = digestCaption(thinking, activity.rows, blocks, attachments, counts);
   const title = typeof caption === 'string' ? caption : caption.prefix + caption.names.join(', ');
-  const many = parts.length > activityIconLimit;
   return (
     <div
       className={cn(
@@ -2094,12 +2097,11 @@ function StepDigest({
         alignsWithMarks
         size="lg"
         open={isOpen}
-        className={cn(traceChevron, 'relative flex-1 min-h-6 rhythm-row after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0',
-          many && 'flex-wrap gap-y-(--layout-xs)')}
+        className={`${traceChevron} relative flex-1 min-h-6 rhythm-row after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0`}
         inlineChevron
         tally={parts.length > 0 && (
-          <span className={cn('ml-auto shrink-0 text-right [&>span>span]:whitespace-nowrap', many ? 'max-w-full' : 'max-w-[65%] pl-(--layout-sm)')}>
-            <ActivityTally parts={parts} hidden={hidden} />
+          <span className="ml-auto max-w-[65%] shrink-0 pl-(--layout-sm) text-right [&>span>span]:whitespace-nowrap">
+            <ActivityTally parts={parts} />
           </span>
         )}
         title={title}
@@ -2116,12 +2118,12 @@ function StepDigest({
       >
         <LiveText as="span" live={live} rewrites className={cn(
           'min-w-0 truncate type-body slant-aside emphasis-regular',
-          many && 'max-w-[calc(100%_-_var(--icon-mark)_-_var(--layout-gap))]',
           counts.running ? 'shimmer-text text-white' : 'text-code-duration',
         )}>
           {typeof caption === 'string' ? caption : <>{caption.prefix}<ActivityTargets names={caption.names} /></>}
         </LiveText>
       </CollapsibleTrigger>
+      {hidden.length > 0 && <ActivityMore parts={hidden} />}
       {children}
       {counts.running ? <span className="sr-only">{counts.running} running</span> : null}
       {/* The live control continues the counts, so only the time stands at the right. */}
