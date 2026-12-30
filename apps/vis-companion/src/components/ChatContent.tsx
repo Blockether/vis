@@ -59,6 +59,7 @@ import {
 } from '../lib/transcript-display';
 import { isForkNotice, isLeaderCancelNotice } from '../lib/transcript-outline';
 import { useStickyOverlay } from '../lib/sticky-overlay';
+import { MARKDOWN_LOOK } from './markdown-look';
 import { digestCaption } from '../lib/digest-caption';
 import { LiveText } from './LiveText';
 import { ShareToCouncil } from './ShareToCouncil';
@@ -2074,7 +2075,8 @@ function StepDigest({
     ),
     ...(counts.notRun ? [activityStatePart(counts.notRun, 'not run')] : []),
   ];
-  const title = digestCaption(thinking, activity.rows, blocks, attachments, counts);
+  const caption = digestCaption(thinking, activity.rows, blocks, attachments, counts);
+  const title = typeof caption === 'string' ? caption : caption.prefix + caption.names.join(', ');
   return (
     <div
       className={cn(
@@ -2110,7 +2112,14 @@ function StepDigest({
         data-step-digest
         onClick={(event) => onToggle(event.currentTarget)}
       >
-        <LiveText as="span" live={live} rewrites className={cn('min-w-0 truncate', counts.running ? 'shimmer-text text-white' : 'text-code-duration')}>{title}</LiveText>
+        <LiveText as="span" live={live} rewrites className={cn('min-w-0 truncate', counts.running ? 'shimmer-text text-white' : 'text-code-duration')}>
+          {typeof caption === 'string' ? caption : <>
+            {caption.prefix}
+            {caption.names.map((name, index) => (
+              <Fragment key={name}>{index > 0 && ', '}<code className={MARKDOWN_LOOK.code}>{name}</code></Fragment>
+            ))}
+          </>}
+        </LiveText>
       </CollapsibleTrigger>
       {children}
       {counts.running ? <span className="sr-only">{counts.running} running</span> : null}

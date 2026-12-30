@@ -1,4 +1,4 @@
-import { receiptHeadline, searchCaption, testTitle, workTitle } from './activity';
+import { receiptHeadline, searchCaptionParts, testTitle, workTitle } from './activity';
 import { attachmentIsArtifact, isVisualization } from './artifacts';
 import type { ActivityRow, IterationAttachment } from './wire.generated';
 import type { HeldBlock } from './types';
@@ -79,12 +79,22 @@ function shellTitle(command: string): string {
   return program ? `Running ${program}` : 'Shell command';
 }
 
-function activityTitle(row: ActivityRow | undefined): string {
+type Caption = string | { prefix: string; names: string[] };
+
+function activityTitle(row: ActivityRow | undefined): Caption {
   if (!row) return '';
   if (row.presenter === 'shell') return shellTitle(row.presentation?.headline || row.summary);
   const headline = receiptHeadline(row)?.trim();
-  if (row.operation === 'grep' && !row.presentation && row.fallback?.object) {
-    return commandLabel([headline, searchCaption(row.fallback.object)].filter(Boolean).join(' '));
+  const object = row.fallback?.object;
+  if (!row.presentation && object) {
+    const verb = headline ? headline + ' ' : '';
+    if (row.operation === 'grep') {
+      const { prefix, names } = searchCaptionParts(object);
+      return { prefix: commandLabel(verb + prefix), names };
+    }
+    if (row.operation === 'cat' || row.operation === 'ls') {
+      return { prefix: verb, names: [object] };
+    }
   }
   const label = row.presentation && headline ? headline
     : [row.presentation ? row.fallback?.headline : headline, row.fallback?.object].filter(Boolean).join(' ');
@@ -97,7 +107,7 @@ export function digestCaption(
   blocks: HeldBlock[],
   attachments: IterationAttachment[],
   counts?: { running: number; failed: number; cancelled: number; notRun?: number },
-): string {
+): Caption {
   if (thinking && !blocks.length && !rows.length && !attachments.length) {
     const first = thinking.trimStart().split(/\r?\n/, 1)[0].trim();
     const label = summaryHeading(first) || firstSentence(first) || 'Thinking';

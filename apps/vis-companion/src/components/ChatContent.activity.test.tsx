@@ -346,3 +346,21 @@ it('opens Thinking in a tab before the first tool call has code or Activity', ()
   fireEvent.click(screen.getByRole('tab', { name: 'Thinking' }));
   expect(screen.getByText(thinking, { selector: 'p' })).toBeVisible();
 });
+
+it.each([
+  ['cat', 'Reading', 'docs/dev/COMPANION.md', 'Read docs/dev/COMPANION.md', ['docs/dev/COMPANION.md']],
+  ['ls', 'Listed', 'apps/vis-companion/src', 'List apps/vis-companion/src', ['apps/vis-companion/src']],
+  ['grep', 'Searched', String.raw`\bpaths\b|Resource`, 'Search paths, Resource', ['paths', 'Resource']],
+  ['grep', 'Searched', '(function|class) Foo', 'Search Definitions of Foo', ['Foo']],
+  ['grep', 'Searched', String.raw`\d+`, 'Search Pattern in files', []],
+] as const)('renders only the targets of %s %s %s as digest code', (operation, headline, object, title, names) => {
+  const activity = snapshot('succeeded');
+  activity.rows[0] = {
+    ...activity.rows[0], operation, presenter: 'observation', signal: 'observation',
+    presentation: undefined, fallback: { headline, object },
+  };
+  render(trace(activityEvent(start(), activity)));
+  const digest = document.querySelector('[data-step-digest]')!;
+  expect(digest).toHaveAttribute('title', title);
+  expect([...digest.querySelectorAll('code')].map(node => node.textContent)).toEqual(names);
+});

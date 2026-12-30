@@ -417,10 +417,15 @@ function searchTerms(query: string) {
   return { definition: false, names: [...new Set(targets.length ? targets : words)] };
 }
 
-export function searchCaption(query: string): string {
+export function searchCaptionParts(query: string) {
   const { definition, names } = searchTerms(query);
-  if (!names.length) return 'Pattern in files';
-  return (definition ? 'Definitions of ' : '') + names.join(', ');
+  const prefix = !names.length ? 'Pattern in files' : definition ? 'Definitions of ' : '';
+  return { prefix, names };
+}
+
+export function searchCaption(query: string): string {
+  const { prefix, names } = searchCaptionParts(query);
+  return prefix + names.join(', ');
 }
 
 /** Give each pattern one representative target in the collapsed group. */
