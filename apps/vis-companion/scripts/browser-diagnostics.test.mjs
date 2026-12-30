@@ -116,9 +116,12 @@ it('cancels a resource wait on stop and detach and never matches an earlier trac
 
 it('declines live waits when the engine can only read a timing snapshot', async () => {
   const diagnostics = page();
-  window.performance.getEntriesByType = () => [request('fetch', 'json', 60)];
+  // Keep the trace and the synthetic resource timings on the same clock.
+  window.performance.now = () => 50;
+  window.performance.getEntriesByType = () => [request('img', 'png', 1), request('fetch', 'json', 60)];
   diagnostics('trace.start');
   expect(await waitResource('fetch')).toMatchObject({ ok: false, text: expect.stringMatching(/unavailable/i) });
+  window.performance.now = () => 80;
   diagnostics('trace.stop');
   expect(diagnostics('trace.analyze').countsByType).toEqual({ fetch: 1 });
 });
