@@ -36,6 +36,8 @@ type SearchInputProps = Omit<ComponentPropsWithRef<'input'>, 'size' | 'value'> &
   value: string;
   onClear: () => void;
   clearLabel?: string;
+  clearOnEscape?: boolean;
+  shortcut?: string;
   breadcrumbs?: ReactNode;
   actions?: ReactNode;
   onCloseSearch?: () => void;
@@ -44,7 +46,7 @@ type SearchInputProps = Omit<ComponentPropsWithRef<'input'>, 'size' | 'value'> &
 
 /** Keep the query, optional path and actions on one focus line. */
 export function SearchInput({
-  ref, value, onClear, clearLabel = 'Clear query', className, breadcrumbs, actions, onCloseSearch, closeLabel = 'Close search', children, ...props
+  ref, value, onClear, clearOnEscape, shortcut, onKeyDown, clearLabel = 'Clear query', className, breadcrumbs, actions, onCloseSearch, closeLabel = 'Close search', children, ...props
 }: SearchInputProps) {
   const field = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => field.current!, []);
@@ -59,12 +61,21 @@ export function SearchInput({
       <input
         ref={field}
         type="search"
+        aria-keyshortcuts={shortcut}
         enterKeyHint="search"
         autoCorrect="off"
         autoCapitalize="none"
         spellCheck={false}
         className="h-full min-w-0 flex-1 appearance-none rounded-none border-0 bg-transparent p-0 face-app type-field text-dialog-foreground caret-accent-ink outline-none placeholder:text-dialog-hint [&::-webkit-search-cancel-button]:hidden"
         value={value}
+        onKeyDown={event => {
+          onKeyDown?.(event);
+          if (!event.defaultPrevented && clearOnEscape && event.key === 'Escape' && value) {
+            event.preventDefault();
+            event.stopPropagation();
+            onClear();
+          }
+        }}
         {...props}
       />
       {(value || onCloseSearch || actions) && (
@@ -86,6 +97,7 @@ export function SearchInput({
           )}
         </div>
       )}
+      {shortcut && !value && <kbd aria-hidden="true" className="hidden mouse:inline">{shortcut}</kbd>}
       {children}
     </div>
   );

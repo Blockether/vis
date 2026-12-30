@@ -40,7 +40,7 @@ import { Alert } from '@/components/ui/alert';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { SwipeActions } from '../components/SwipeActions';
-import { SettingsSearch } from '@/components/ui/settings-search';
+import { SearchInput } from '@/components/ui/search-input';
 import { cn } from '@/lib/utils';
 import { AppearanceRows, GeneralRow } from './settings/AppearanceRows';
 import { BrowserSettings } from './settings/BrowserSettings';
@@ -642,7 +642,8 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
       )}
     >
       <div className="sticky top-0 z-10 flow-root bg-panel-2">
-        <SettingsSearch inputRef={searchInput} value={search} onChange={setSearch} onClear={clearSearch} shortcut />
+        <SearchInput ref={searchInput} shortcut="/" aria-label="Search settings" placeholder="Search settings"
+          clearLabel="Clear settings search" clearOnEscape value={search} onChange={event => setSearch(event.target.value)} onClear={clearSearch} />
       </div>
       {!needle && (
         <>

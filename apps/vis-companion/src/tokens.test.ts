@@ -161,7 +161,7 @@ const componentRoles = new Map([
 // Wrappers keep the slot of the control they render. Check the marker used by their own rule.
 const wrapperMarkers = new Map([
   ['level-slider', 'level-slider'], ['dictate-button', 'data-dictate'], ['save-status', 'data-save-status'],
-  ['setting-info', 'data-setting-info'], ['settings-search', '<SearchInput'], ['sheet', 'data-side'],
+  ['setting-info', 'data-setting-info'], ['sheet', 'data-side'],
 ]);
 
 function checkComponent(name: string, source: string, css: string) {

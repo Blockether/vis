@@ -139,7 +139,7 @@ function rowInsets(file: string, source: string) {
     const text = source.slice(node.openingElement.start, node.openingElement.end);
     const tag = tagName(source, node);
     const own = classes(node.openingElement);
-    const row = /^(SearchInput|SettingsSearch|Item|DropdownMenuItem)$/.test(tag) || own.includes('rail-list-row');
+    const row = /^(SearchInput|Item|DropdownMenuItem)$/.test(tag) || own.includes('rail-list-row');
     const at = () => `${file}:${lineOf(source, node)}`;
     if (row && parent?.type === 'JSXElement') {
       const wrapper = classes(parent.openingElement);
@@ -173,7 +173,7 @@ it('detects doubled gutters even when both elements use layout tokens', () => {
 
 it('keeps list and search insets consistent across Companion', () => {
   const errors = sources.flatMap(({ file, source }) =>
-    file.endsWith('.tsx') && /SearchInput|SettingsSearch|<Item\b|DropdownMenuItem|rail-list-row|<ul\b|role=['"]option/.test(source)
+    file.endsWith('.tsx') && /SearchInput|<Item\b|DropdownMenuItem|rail-list-row|<ul\b|role=['"]option/.test(source)
       ? rowInsets(file, source) : []);
   expect(errors).toEqual([]);
 });

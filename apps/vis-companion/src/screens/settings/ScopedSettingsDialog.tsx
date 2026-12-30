@@ -6,7 +6,7 @@ import { OpenMachineSettings, OpenScopedSettings } from '../../lib/open-settings
 import { filterSettings, flattenSettings, replaceSetting, settingsSections, settingWriteMessage } from '../../lib/setting-tree';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { SettingsSearch } from '@/components/ui/settings-search';
+import { SearchInput } from '@/components/ui/search-input';
 import { Text } from '@/components/ui/text';
 import { settingPreview } from './setting-preview';
 import { McpServersPanel, SettingRow } from './MachineSettings';
@@ -193,7 +193,8 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
       <ScopedSettingsShell target={target} catalogLabel={data?.label} onClose={onClose}>
         <div className="min-h-0 overflow-y-auto">
           <div className="sticky top-0 z-10 bg-panel-2">
-            <SettingsSearch inputRef={searchInput} value={search} onChange={setSearch} onClear={clearSearch} />
+            <SearchInput ref={searchInput} aria-label="Search settings" placeholder="Search settings"
+              clearLabel="Clear settings search" clearOnEscape value={search} onChange={event => setSearch(event.target.value)} onClear={clearSearch} />
             {data && needle && matches > 0 && (
               <Text as="p" variant="meta" role="status" className="mt-(--layout-sm) px-(--layout-gutter)">
                 {matches} {matches === 1 ? 'match' : 'matches'}

@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   ArrowOutIcon, ChevronIcon, CodeIcon, MicIcon, PlusIcon, SearchIcon, SendIcon, StopIcon,
   ThinkingLevelIcon, TimelineIcon,
@@ -17,7 +17,7 @@ import { RadioGroup } from '@/components/ui/radio-group';
 import { RangeSlider } from '@/components/ui/range-slider';
 import { SearchInput, SearchTrigger } from '@/components/ui/search-input';
 import { Select } from '@/components/ui/select';
-import { SettingsSearch } from '@/components/ui/settings-search';
+import { Tabs } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Toggle } from '@/components/ui/toggle';
@@ -52,7 +52,7 @@ function Buttons() {
     <Example id="button" title="Button" summary="Text, icon, link and bar actions." files={['button']}>
       {faces.map((variant) => (
         <Row key={variant} label={variant}>
-          <div className="flex flex-wrap items-center gap-(--layout-sm)">
+          <div className="grid grid-cols-2 items-center gap-(--layout-sm) @xs/preview:flex @xs/preview:flex-wrap">
             {textSizes.map((size) => <Button key={size} type="button" variant={variant} size={size} onClick={press}>{size}</Button>)}
           </div>
           <div className="flex flex-wrap items-center gap-(--layout-icon-gap)">
@@ -202,35 +202,29 @@ function Textareas() {
 
 function Searches() {
   const [query, setQuery] = useState('gateway');
+  const [settings, setSettings] = useState('');
   const [open, setOpen] = useState(false);
   const field = { value: query, onClear: () => setQuery(''), onChange: (event: { target: { value: string } }) => setQuery(event.target.value) };
   return (
-    <Example id="search-input" title="Search input" summary="A query with a path, actions and a clear mark." files={['search-input']}>
-      <div className="grid w-full min-w-0 max-w-xl">
-        <SearchInput {...field} aria-label="Search" placeholder="Search" />
+    <Example id="search-input" title="Search input" summary="Add a path, actions or a shortcut. Escape clears the settings query." files={['search-input']}>
+      <Field label="default"><SearchInput {...field} aria-label="Search" placeholder="Search" /></Field>
+      <Field label="path and action">
         <SearchInput {...field} aria-label="Search files" placeholder="Search files"
           breadcrumbs={<span className="shrink-0 face-app type-control-detail">src /</span>}
           actions={<Button variant="ghost" size="icon" aria-label="Add" title="Add" onClick={() => setQuery('new')}><PlusIcon /></Button>} />
+      </Field>
+      <Field label="settings">
+        <div className="settings-view grid min-w-0">
+          <SearchInput shortcut="/" aria-label="Search settings" placeholder="Search settings"
+            clearLabel="Clear settings search" clearOnEscape value={settings} onChange={event => setSettings(event.target.value)} onClear={() => setSettings('')} />
+        </div>
+      </Field>
+      <Field label="trigger">
         {open
           ? <SearchInput {...field} aria-label="Search sessions" placeholder="Search sessions" onCloseSearch={() => setOpen(false)} />
           : <SearchTrigger label="Open search" onPress={() => setOpen(true)} />}
-        <SearchTrigger label="Search unavailable" onPress={null} />
-      </div>
-    </Example>
-  );
-}
-
-function SettingsSearches() {
-  const [query, setQuery] = useState('');
-  const input = useRef<HTMLInputElement>(null);
-  const shortcutInput = useRef<HTMLInputElement>(null);
-  const field = { value: query, onChange: setQuery, onClear: () => setQuery('') };
-  return (
-    <Example id="settings-search" title="Settings search" summary="Filters settings. Escape clears the query." files={['settings-search']}>
-      <div className="grid w-full min-w-0 max-w-xl">
-        <SettingsSearch {...field} inputRef={input} />
-        <SettingsSearch {...field} inputRef={shortcutInput} shortcut />
-      </div>
+      </Field>
+      <Field label="disabled"><SearchTrigger label="Search unavailable" onPress={null} /></Field>
     </Example>
   );
 }
@@ -316,28 +310,50 @@ function Switches() {
   );
 }
 
+const rangeChoices = [
+  { id: 'horizontal', label: 'Horizontal' },
+  { id: 'vertical', label: 'Vertical' },
+  { id: 'disabled', label: 'Disabled' },
+];
+const levelChoices = [
+  { id: 'hint', label: 'With icon' },
+  { id: 'plain', label: 'Plain' },
+  { id: 'fixed', label: 'Fixed' },
+];
+const previewBar = { className: 'flex border-b border-edge', tabClassName: 'picker-height flex-1 px-(--layout-xs)' };
+const previewPanel = 'flex min-h-40 items-center justify-center gap-(--layout-lg) p-(--layout-lg)';
+
 function RangeSliders() {
   const [value, setValue] = useState(40);
-  const range: ComponentProps<typeof RangeSlider> = { min: 0, max: 100, value, onChange: (event) => setValue(event.target.valueAsNumber) };
+  const [selected, setSelected] = useState(rangeChoices[0].id);
+  const vertical = selected === 'vertical';
   return (
-    <Example id="range-slider" title="Range slider" summary="A number on a continuous track." files={['range-slider']}>
-      <Field label={`Horizontal: ${value}`}><RangeSlider {...range} aria-label="Horizontal" /></Field>
-      <Field label="Disabled"><RangeSlider {...range} aria-label="Disabled" disabled /></Field>
-      <Field label="Vertical"><RangeSlider {...range} aria-label="Vertical" aria-orientation="vertical" className="h-28 w-11" /></Field>
+    <Example id="range-slider" title="Range slider" summary="Change the track without losing the current value." files={['range-slider']}>
+      <Tabs label="Range variants" choices={rangeChoices} selected={selected} onSelect={setSelected}
+        className="w-full" bar={previewBar} panelClassName={previewPanel}>
+        <RangeSlider aria-label="Value" aria-orientation={vertical ? 'vertical' : 'horizontal'}
+          className={vertical ? 'h-28 w-11' : 'w-full max-w-sm'} disabled={selected === 'disabled'}
+          min={0} max={100} value={value} onChange={event => setValue(event.target.valueAsNumber)} />
+        <output className="w-8 shrink-0 text-right emphasis-strong">{value}</output>
+      </Tabs>
     </Example>
   );
 }
 
 function LevelSliders() {
   const [level, setLevel] = useState('medium');
+  const [selected, setSelected] = useState(levelChoices[0].id);
   return (
-    <Example id="level-slider" title="Level slider" summary="One level of an ordered list." files={['level-slider']}>
-      <Field label="Icon and hint">
-        <LevelSlider label="Thinking" icon={<ThinkingLevelIcon className={iconSize.row} />} levels={levels} value={level}
-          hint={(next) => levelHints.get(next)} onPick={setLevel} />
-      </Field>
-      <Field label="Plain"><LevelSlider label="Effort" levels={levels} value={level} onPick={setLevel} /></Field>
-      <Field label="One level"><LevelSlider label="Fixed effort" levels={['standard']} value="standard" onPick={setLevel} /></Field>
+    <Example id="level-slider" title="Level slider" summary="Choose a level. Wider tracks also show a hint." files={['level-slider']}>
+      <Tabs label="Level variants" choices={levelChoices} selected={selected} onSelect={setSelected}
+        className="w-full" bar={previewBar} panelClassName={previewPanel}>
+        <div className="w-full min-w-0 max-w-sm">
+          {selected === 'fixed' ? <LevelSlider label="Fixed effort" levels={['standard']} value="standard" onPick={() => {}} /> :
+            <LevelSlider label={selected === 'hint' ? 'Thinking' : 'Effort'} levels={levels} value={level} onPick={setLevel}
+              icon={selected === 'hint' ? <ThinkingLevelIcon className={iconSize.row} /> : undefined}
+              hint={selected === 'hint' ? next => levelHints.get(next) : undefined} />}
+        </div>
+      </Tabs>
     </Example>
   );
 }
@@ -418,7 +434,6 @@ export function Controls() {
       <Inputs />
       <Textareas />
       <Searches />
-      <SettingsSearches />
       <Checkboxes />
       <RadioGroups />
       <Toggles />

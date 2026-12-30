@@ -1,4 +1,5 @@
 import { cva } from 'class-variance-authority';
+import { textControlWidth } from './classes';
 
 // Chip uses the outline variant and default size. The pressed state adds the amber fill.
 export const toggleVariants = cva(
@@ -6,7 +7,7 @@ export const toggleVariants = cva(
   {
     variants: {
       variant: { outline: '' },
-      size: { default: 'min-h-(--layout-control-height) min-w-(--layout-control-width) type-compact-control mouse:min-h-(--layout-control-height) mouse:min-w-(--layout-control-width)' },
+      size: { default: [textControlWidth, 'min-h-(--layout-control-height) type-compact-control mouse:min-h-(--layout-control-height)'] },
       pressed: {
         true: 'border-accent bg-accent text-accent-foreground',
         false: 'border-field-edge bg-transparent text-dialog-hint enabled:hover:text-white',

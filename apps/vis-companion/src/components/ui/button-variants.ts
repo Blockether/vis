@@ -1,6 +1,6 @@
 import { cva, type VariantProps } from 'class-variance-authority';
 
-import { BAND_EDGE_CLASS, iconControlClass } from './classes';
+import { BAND_EDGE_CLASS, iconControlClass, textControlWidth } from './classes';
 
 export const textFaces = ['default', 'outline', 'cancel', 'ghost', 'destructive', 'remove', 'overlay'] as const;
 export const textSizes = ['default', 'sm', 'panel', 'inline'] as const;
@@ -107,6 +107,7 @@ export const buttonVariants = cva('', {
     pressEffect: { scale: '', none: '' },
   },
   compoundVariants: [
+    { variant: [...textFaces], size: [...textSizes], class: textControlWidth },
     { variant: [...textFaces], size: 'default', class: [textBox, textReach, 'min-h-(--layout-button-height) px-(--layout-button-inset) type-control-detail sm:px-(--layout-button-wide-inset) mouse:min-h-(--layout-button-height)'] },
     { variant: [...textFaces], size: 'sm', class: [textBox, textReach, 'h-(--layout-button-height) min-h-(--layout-button-height) px-(--layout-button-inset) self-center type-compact-control sm:px-(--layout-button-wide-inset) mouse:h-(--layout-button-height) mouse:min-h-(--layout-button-height)'] },
     { variant: [...textFaces], size: 'panel', class: [textBox, textReach, 'min-h-(--layout-button-height) px-(--layout-button-wide-inset) face-app type-control-detail mouse:min-h-(--layout-button-height)'] },

@@ -15,11 +15,11 @@ export function roles(...prefixes: string[]) {
 // Some component families share roles across slots.
 const bindings = [...components.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
 const shared: { [stem: string]: string[] } = {
-  'search-input': ['search'], 'icon-text': ['inline'], 'dictate-button': ['dictate'],
+  'search-input': ['search', 'settings-search'], 'icon-text': ['inline'], 'dictate-button': ['dictate'],
   'dropdown-menu': ['menu'], 'floating-window': ['window'], 'range-slider': ['range'],
   'level-slider': ['slider'], 'form-label': ['label'], 'radio-group': ['radio'],
   checkbox: ['choice'], button: ['control', 'icon-button'], input: ['field'], textarea: ['field'],
-  toggle: ['choice'], 'toggle-group': ['choice'], switch: ['choice'], select: ['choice'],
+  toggle: ['choice', 'control'], 'toggle-group': ['choice'], switch: ['choice'], select: ['choice'],
 };
 
 export function componentRoles(stems: string[]) {

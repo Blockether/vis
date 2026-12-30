@@ -4,7 +4,6 @@ import { Switch } from '../components/ui/switch';
 import { Input } from '../components/ui/input';
 import { Select } from '../components/ui/select';
 import { SearchInput, SearchTrigger } from '../components/ui/search-input';
-import { SettingsSearch } from '../components/ui/settings-search';
 import { paintThemePref } from '../lib/theme';
 import { AppearanceRows } from '../screens/settings/AppearanceRows';
 import { ComposerScene } from './composer';
@@ -19,7 +18,8 @@ export function TypographyScene({ state, ready }: { state: string; ready: () => 
   return (
     <main className="mx-auto max-w-3xl bg-ink text-dialog-foreground">
       <div className="settings-view">
-        <SettingsSearch shortcut inputRef={null} value={query} onChange={setQuery} onClear={() => setQuery('')} />
+        <SearchInput shortcut="/" aria-label="Search settings" placeholder="Search settings"
+          clearLabel="Clear settings search" clearOnEscape value={query} onChange={event => setQuery(event.target.value)} onClear={() => setQuery('')} />
         <AppearanceRows theme={theme} status="idle" onTheme={setTheme} />
       </div>
       <SearchTrigger label="Search" onPress={noop} />

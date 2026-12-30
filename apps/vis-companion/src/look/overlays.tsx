@@ -25,7 +25,7 @@ export function OverlaysScene({ ready }: { ready: () => void }) {
   const rows = items.map(({ id, label }) => <Button key={id}>{label}</Button>);
   const content = <DialogContent title="Projects" manageFocus onClose={close} footer="18 projects">{rows}</DialogContent>;
   return (
-    <main data-session-surface className="relative flex h-dvh flex-col gap-(--layout-md) overflow-auto p-(--layout-md)">
+    <main data-session-surface className="relative flex h-dvh flex-col *:shrink-0 gap-(--layout-md) overflow-auto p-(--layout-md)">
       <Select aria-label="Project" options={choices} value="14" onValueChange={noop} />
       <DropdownMenu label="Options" items={[{ id: 'list', label: 'Projects', children: items }, ...items]} onSelect={noop} />
       <DateTimeField aria-label="Date" value="" onValueChange={noop} today="2026-03-10" />

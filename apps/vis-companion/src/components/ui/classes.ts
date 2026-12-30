@@ -10,6 +10,8 @@ export const iconSize = {
 // The button owns the whole hit area, including the ink of its icon.
 export const buttonControlClass =
   'cursor-pointer disabled:cursor-not-allowed aria-disabled:cursor-not-allowed [&_svg]:pointer-events-none';
+// A short action keeps a readable width even in a shrink-to-fit group.
+export const textControlWidth = 'min-w-[max(var(--layout-compact-min),var(--vis-control-min-width,4rem))]';
 export const pickerFrame = 'picker-height border border-field-edge';
 
 // Icon controls never draw an enclosing border, ring or circular face. Keyboard
