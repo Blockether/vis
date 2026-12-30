@@ -128,14 +128,14 @@ export async function checkSidebars(browser, base) {
             return touch && ![1, 43].every((y) => button.contains(document.elementFromPoint(rect.left + rect.width / 2, top + y)));
           }).map((button) => button.ariaLabel ?? button.textContent);
           return {
-            vertical: getComputedStyle(strip).overflowY, bar: bar.height, tabs: [...new Set([...node.querySelectorAll('header [role=tab]')].map((tab) => tab.offsetHeight))],
+            scrollbar: getComputedStyle(strip).scrollbarWidth, vertical: getComputedStyle(strip).overflowY, bar: bar.height, tabs: [...new Set([...node.querySelectorAll('header [role=tab]')].map((tab) => tab.offsetHeight))],
             rows: [...node.querySelectorAll('nav button')].map((el) => el.offsetHeight),
             labels: [...node.querySelectorAll('header [role=tab]')].every((el) => el.innerText.trim() && el.clientWidth >= el.scrollWidth),
             icons: ['[data-slot=close-button] svg', '.search-actions svg', '[title="src/"] svg', '[title="src/"] .lucide-folder'].map((selector) => box(selector).width),
             missed,
           };
         }, touch);
-        assert.deepEqual(metrics, { vertical: 'hidden', bar: header, tabs: [header], rows: [rowHeight, rowHeight], labels: true, icons: [action, action, mark, row], missed: [] },
+        assert.deepEqual(metrics, { scrollbar: 'none', vertical: 'hidden', bar: header, tabs: [header], rows: [rowHeight, rowHeight], labels: true, icons: [action, action, mark, row], missed: [] },
           'Session sidebar at ' + width);
         if ([320, 390, 768, 1280].includes(width)) {
           for (const [name, selector] of [

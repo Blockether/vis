@@ -51,7 +51,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
   const list = (
     <TabList onActivate={(index) => onSelect(choices[index].id)} aria-label={label || 'Tabs'} className={cn(
       'flex min-w-0 overflow-x-auto',
-      bar ? 'flex-1' : 'gap-(--layout-xs)',
+      bar ? 'flex-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'gap-(--layout-xs)',
       // The tabs of a step have no line below: the mark of the chosen tab is enough.
       !bar && !digest && 'border-b border-edge-strong',
       // Right under the sticky row of its step, and as wide as the code that scrolls under both.

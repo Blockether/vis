@@ -25,6 +25,9 @@ const SUFFIX: &str = ".vis-page.localhost:17891";
 const FRAMES: &str = "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*";
 const MAX_ANSWER: usize = 16 * 1024 * 1024;
 const MAX_FORM: usize = 1024 * 1024;
+const FETCH_DEST: &str = "sec-fetch-dest";
+const MOBILE_HINT: &str = "sec-ch-ua-mobile";
+const PHONE_AGENT: &str = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36";
 
 pub(super) async fn run() {
     use hyper::{server::conn::http1, service::service_fn};
@@ -137,13 +140,26 @@ fn upstream(method: Verb, url: String, site: &str, from: &HeaderMap, body: Vec<u
             headers.insert_named(name.as_str(), value.to_owned());
         }
     }
-    // What the browser says about itself and the request, unchanged.
+    // Forward client hints and fetch metadata.
     for (name, value) in from {
         let name = name.as_str();
         if (name.starts_with("sec-ch-") || name.starts_with("sec-fetch-"))
             && let Ok(value) = value.to_str()
         {
             headers.insert_named(name, value.to_owned());
+        }
+    }
+    // WP chooses a fixed 980px desktop document on the server. Its phone
+    // document reflows inside the frame without reloading on every resize.
+    if (site == "wp.pl" || site.ends_with(".wp.pl"))
+        && from.get(FETCH_DEST).is_some_and(|dest| dest == "iframe")
+        && headers
+            .get(Header::UserAgent)
+            .is_some_and(|agent| !agent.contains("Mobile"))
+    {
+        headers.insert(Header::UserAgent, PHONE_AGENT);
+        if from.contains_key(MOBILE_HINT) {
+            headers.insert_named(MOBILE_HINT, "?1");
         }
     }
     let referrer = from.get(header::REFERER).and_then(|v| v.to_str().ok());
@@ -304,7 +320,14 @@ fn page(body: Vec<u8>) -> Vec<u8> {
     if let Some(at) = out.find("</head>") {
         out.insert_str(
             at,
-            concat!("<script>", include_str!("browser_history.js"), "</script>"),
+            concat!(
+                "<style>",
+                include_str!("browser_viewport.css"),
+                "</style>",
+                "<script>",
+                include_str!("browser_history.js"),
+                "</script>"
+            ),
         );
     }
     out.into_bytes()
@@ -456,6 +479,43 @@ mod tests {
                 "b=2; HttpOnly; Secure; SameSite=None; Partitioned",
             ]
         );
+    }
+
+    #[test]
+    fn embedded_wp_documents_get_the_fluid_layout_only() {
+        let request = |site, dest| {
+            let from = Request::get("/")
+                .header(header::USER_AGENT, "Desktop")
+                .header(FETCH_DEST, dest)
+                .header(MOBILE_HINT, "?0")
+                .body(())
+                .unwrap();
+            upstream(Verb::Get, String::new(), site, from.headers(), Vec::new()).headers
+        };
+        for site in ["wp.pl", "www.wp.pl", "wiadomosci.wp.pl"] {
+            let page = request(site, "iframe");
+            assert!(page.get(Header::UserAgent).unwrap().contains("Mobile"));
+            assert_eq!(page.get_named(MOBILE_HINT), Some("?1"));
+        }
+        for (site, dest) in [
+            ("notwp.pl", "iframe"),
+            ("wp.pl", "image"),
+            ("wp.pl", "document"),
+        ] {
+            let other = request(site, dest);
+            assert_eq!(other.get(Header::UserAgent), Some("Desktop"));
+            assert_eq!(other.get_named(MOBILE_HINT), Some("?0"));
+        }
+    }
+
+    #[test]
+    fn proxied_documents_keep_a_narrow_scrollbar() {
+        let body = page(b"<html><head></head><body></body></html>".to_vec());
+        let html = std::str::from_utf8(&body).unwrap();
+        assert!(html.contains("scrollbar-width: thin"));
+        assert!(html.contains("::-webkit-scrollbar"));
+        assert!(html.contains("background-color: Canvas;"));
+        assert!(!html.contains("overflow: hidden"));
     }
 
     #[test]
