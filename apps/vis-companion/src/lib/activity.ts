@@ -201,12 +201,12 @@ export function operationGroups(rows: readonly ActivityRow[], mode: 'all' | 'adj
 }
 
 /** Keep a long first target visible with an ellipsis. Reserve the exact suffix for each prefix. */
-export function visibleTargets(names: readonly string[], fits: (text: string) => boolean): number {
-  if (names.length <= 1 || fits(names.join(', '))) return names.length;
+export function visibleTargets(names: readonly string[], fits: (text: string, count: number) => boolean): number {
+  if (names.length <= 1 || fits(names.join(', '), names.length)) return names.length;
   let prefix = names[0];
   for (let index = 1; index < names.length - 1; index++) {
     prefix += ', ' + names[index];
-    if (!fits(prefix + ' +' + (names.length - index - 1))) return index;
+    if (!fits(prefix + ' +' + (names.length - index - 1), index + 1)) return index;
   }
   return names.length - 1;
 }
@@ -429,7 +429,7 @@ export function searchCaption(query: string): string {
 }
 
 /** Give each pattern one representative target in the collapsed group. */
-export function searchDescription(queries: string[]): string {
+export function searchDescription(queries: string[]) {
   const definitions = new Set<string>();
   const terms = new Set<string>();
   for (const query of queries) {
@@ -438,7 +438,9 @@ export function searchDescription(queries: string[]): string {
     const name = names.find(item => !target.has(item));
     if (name) target.add(name);
   }
-  const subjects = [...terms].join(', ');
-  if (!definitions.size) return subjects || 'Pattern in files';
-  return 'Definitions of ' + [...definitions].join(', ') + (subjects ? ' and mentions of ' + subjects : '');
+  const parts: { prefix: string; names: string[] }[] = [];
+  if (definitions.size) parts.push({ prefix: 'Definitions of ', names: [...definitions] });
+  if (terms.size) parts.push({ prefix: definitions.size ? ' and mentions of ' : '', names: [...terms] });
+  if (!parts.length) parts.push({ prefix: 'Pattern in files', names: [] });
+  return parts;
 }

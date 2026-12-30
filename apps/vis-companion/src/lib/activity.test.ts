@@ -185,7 +185,8 @@ it('describes literal searches and declarations without inventing definitions fr
   expect(searchCaption(String.raw`\bopenPath\b\s*[=(:] | openReviewPath`)).toBe('openPath, openReviewPath');
   expect(searchCaption(String.raw`^(pub(\(crate\))? )?fn \w+ | paths | Resource`)).toBe('paths, Resource');
   expect(searchCaption(String.raw`\d{2,4}\s*`)).toBe('Pattern in files');
-  expect(searchDescription(['^export (function|const) (parseFile|openFile)', 'FileUrlLink'])).toBe(
-    'Definitions of parseFile and mentions of FileUrlLink',
-  );
+  expect(searchDescription(['^export (function|const) (parseFile|openFile)', 'FileUrlLink'])).toEqual([
+    { prefix: 'Definitions of ', names: ['parseFile'] },
+    { prefix: ' and mentions of ', names: ['FileUrlLink'] },
+  ]);
 });

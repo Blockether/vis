@@ -59,7 +59,7 @@ import {
 } from '../lib/transcript-display';
 import { isForkNotice, isLeaderCancelNotice } from '../lib/transcript-outline';
 import { useStickyOverlay } from '../lib/sticky-overlay';
-import { MARKDOWN_LOOK } from './markdown-look';
+import { ActivityTargets } from './ActivityTargets';
 import { digestCaption } from '../lib/digest-caption';
 import { LiveText } from './LiveText';
 import { ShareToCouncil } from './ShareToCouncil';
@@ -2076,7 +2076,7 @@ function StepDigest({
     ...(counts.notRun ? [activityStatePart(counts.notRun, 'not run')] : []),
   ];
   const caption = digestCaption(thinking, activity.rows, blocks, attachments, counts);
-  const title = typeof caption === 'string' ? caption : caption.prefix + caption.names.join(', ');
+  const title = typeof caption === 'string' ? caption : [caption.verb, caption.prefix + caption.names.join(', ')].filter(Boolean).join(' ');
   return (
     <div
       className={cn(
@@ -2114,10 +2114,8 @@ function StepDigest({
       >
         <LiveText as="span" live={live} rewrites className={cn('min-w-0 truncate', counts.running ? 'shimmer-text text-white' : 'text-code-duration')}>
           {typeof caption === 'string' ? caption : <>
-            {caption.prefix}
-            {caption.names.map((name, index) => (
-              <Fragment key={name}>{index > 0 && ', '}<code className={MARKDOWN_LOOK.code}>{name}</code></Fragment>
-            ))}
+            {caption.verb && <><strong className="emphasis-heading">{caption.verb}</strong>{' '}</>}
+            {caption.prefix}<ActivityTargets names={caption.names} />
           </>}
         </LiveText>
       </CollapsibleTrigger>

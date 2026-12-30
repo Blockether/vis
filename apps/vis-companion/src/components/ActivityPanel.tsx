@@ -1,3 +1,5 @@
+import { ActivityTargets } from './ActivityTargets';
+import { MARKDOWN_LOOK } from './markdown-look';
 import { TimeLabel } from './ui/time-label';
 import { IconText } from './ui/icon-text';
 import { cn } from '@/lib/utils';
@@ -42,6 +44,7 @@ import {
   operationGroups,
   visibleTargets,
   searchCaption,
+  searchCaptionParts,
   searchDescription,
   receiptHeadline,
   mergeActivity,
@@ -208,14 +211,15 @@ function ActivityPath({ id, label, note, diff }: {
   const cut = shown.lastIndexOf('/');
   const directory = cut < 0 ? '' : shown.slice(0, cut + 1);
   const name = cut < 0 ? shown : shown.slice(cut + 1);
-  const words = label ? (
+  const content = label ? (
     <span className="max-w-full shrink-0 truncate">{label}</span>
   ) : (
     <>
-      {directory && <span className="truncate text-dialog-hint">{directory}</span>}
+      {directory && <span className="truncate">{directory}</span>}
       <span className="max-w-full shrink-0 truncate">{name}</span>
     </>
   );
+  const words = <code className={cn(MARKDOWN_LOOK.code, 'flex min-w-0')}>{content}</code>;
   const path = !openPath ? (
     <span className="flex min-w-0 max-w-full" data-path={id} title={id}>
       {words}
@@ -875,7 +879,9 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   const tone = stepTone(row);
   const search = row.operation === 'grep' && row.presenter !== 'shell';
   const raw = presentation ? '' : activityStepObject(row);
-  const summary = search && raw ? searchCaption(raw) : raw;
+  const query = raw || presentation?.summary;
+  const targets = search && query ? searchCaptionParts(query) : undefined;
+  const summary = raw && targets ? targets.prefix + targets.names.join(', ') : raw;
   // The head says WHAT the step was about — the authored summary, failed or not. WHY it
   // failed belongs to the body, said once, under the head, to a reader who opened it.
   // Without a summary, the head carries the outcome: what the work produced, after an arrow.
@@ -947,6 +953,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   // metadata, the command gives way first. For rich results, the title takes priority.
   const labelGivesWay = !rich && (captionIsOutcome || (!caption && !object));
   return {
+    targets,
     nested, running, cancelled, presentation, headline, error,
     firstTally, content, sections, testRun, rich,
     singleTest: !nested && groupLabel === undefined && isTestRun(row),
@@ -977,6 +984,8 @@ function StepCaption({ row, step }: StepProps) {
       >
         {linkedSummary ? (
           <InlineMarkdown links>{caption}</InlineMarkdown>
+        ) : step.targets && !captionIsOutcome ? (
+          <>{step.targets.prefix}<ActivityTargets names={step.targets.names} /></>
         ) : row.operation === 'cat' ? (
           <ActivityPath {...readPathCaption(row.summary, caption)} />
         ) : row.operation === 'patch' ? (
@@ -1088,8 +1097,16 @@ function stepDetailLayout({ labelGivesWay, rich }: StepDetails) {
   return rich ? 'shrink-[10] justify-end' : '';
 }
 
+function StepTarget({ row, step }: StepProps) {
+  const { object, patch, targets } = step;
+  if (row.operation === 'cat' || row.operation === 'patch') return <ActivityPath id={object} diff={patch} />;
+  if (targets) return <>{targets.prefix}<ActivityTargets names={targets.names} /></>;
+  if (row.operation === 'ls') return <code className={MARKDOWN_LOOK.code}>{object}</code>;
+  return <ActivityText text={object} format={row.summary_format} />;
+}
+
 function StepDetail({ row, step }: StepProps) {
-  const { rich, object, patch, linkedSummary, commandError, testRun } = step;
+  const { rich, object, linkedSummary, commandError, testRun } = step;
   return (
     <span
       className={`flex min-w-0 flex-auto items-baseline gap-x-(--layout-gap) ${stepDetailLayout(step)}`}
@@ -1098,11 +1115,7 @@ function StepDetail({ row, step }: StepProps) {
         <>
         {' '}
         <span className="min-w-0 flex-1 truncate emphasis-regular text-dialog-hint" title={object}>
-          {row.operation === 'cat' || row.operation === 'patch' ? (
-            <ActivityPath id={object} diff={patch} />
-          ) : (
-            <ActivityText text={object} format={row.summary_format} />
-          )}
+          <StepTarget row={row} step={step} />
         </span>
         </>
       )}
@@ -1120,16 +1133,12 @@ function StepDetail({ row, step }: StepProps) {
 
 /** What a row under a group head is about: its path or its query, without the verb. */
 function StepArgument({ row, step }: StepProps) {
-  const { object, patch } = step;
+  const { object } = step;
   return (
     <span className="flex min-w-0 items-baseline">
       {object ? (
         <span className="min-w-0 truncate emphasis-regular text-dialog-hint" title={object}>
-          {row.operation === 'cat' || row.operation === 'patch' ? (
-            <ActivityPath id={object} diff={patch} />
-          ) : (
-            <ActivityText text={object} format={row.summary_format} />
-          )}
+          <StepTarget row={row} step={step} />
         </span>
       ) : <StepCaption row={row} step={step} />}
     </span>
@@ -1534,7 +1543,7 @@ let previewCanvas: CanvasRenderingContext2D | null | undefined;
 
 // Let the full caption size the flex item even when the visible prefix is short.
 // The remaining width already excludes the name, chevron, counters and clock.
-function GroupPreview({ names }: { names: string[] }) {
+function GroupPreview({ names, code }: { names: string[]; code: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [count, setCount] = useState(names.length);
   const full = names.join(', ');
@@ -1544,26 +1553,29 @@ function GroupPreview({ names }: { names: string[] }) {
     const measure = () => {
       const width = node.getBoundingClientRect().width;
       if (!width) return;
-      if (names.length === 1 || node.scrollWidth <= node.clientWidth) return setCount(names.length);
+      if (names.length === 1 || (!code && node.scrollWidth <= node.clientWidth)) return setCount(names.length);
       const context = previewCanvas ??= document.createElement('canvas').getContext('2d');
       if (!context) return;
-      const style = getComputedStyle(node);
+      const sample = node.querySelector('code');
+      const style = getComputedStyle(sample ?? node);
+      const inset = sample ? parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+        + parseFloat(style.marginLeft) + parseFloat(style.marginRight) : 0;
       context.font = style.font || `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
       context.letterSpacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing;
-      const fits = (text: string) => context.measureText(text).width <= width;
+      const fits = (text: string, size: number) => context.measureText(text).width + size * inset <= width;
       setCount(visibleTargets(names, fits));
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [names]);
+  }, [names, code]);
   const remaining = names.length - count;
   return (
     <span ref={ref} title={full} aria-label={full}
-      className="min-w-0 shrink-[100] overflow-hidden whitespace-nowrap emphasis-regular text-dialog-hint before:invisible before:block before:h-0 before:content-[attr(title)]">
+      className={cn('min-w-0 shrink-[100] overflow-hidden whitespace-nowrap emphasis-regular text-dialog-hint before:invisible before:block before:h-0 before:content-[attr(title)]', code && 'grow')}>
       <span className="flex min-w-0">
-        <span className="truncate">{names.slice(0, count).join(', ')}</span>
+        <span className="truncate">{code ? <ActivityTargets names={names.slice(0, count)} /> : names.slice(0, count).join(', ')}</span>
         {remaining > 0 && <span className="shrink-0 whitespace-pre">{' +' + remaining}</span>}
       </span>
     </span>
@@ -1595,8 +1607,9 @@ function ActivityGroup({
   const search = !singleton && !parent && group.rows[0].operation === 'grep' && group.rows[0].presenter !== 'shell';
   const expanded = singleton || (open && !search);
   const names = expanded || parent || search ? [] : previewNames(group);
-  const description = search ? searchDescription(group.rows.map(previewTarget)) : '';
-  const preview = names.length > 0 ? <GroupPreview names={names} /> : null;
+  const description = search ? searchDescription(group.rows.map(previewTarget)) : [];
+  const files = ['cat', 'ls', 'patch'].includes(group.rows[0].operation);
+  const preview = names.length > 0 ? <GroupPreview names={names} code={files} /> : null;
   // Even live steps stay folded: the group's tally already reports running work.
   return (
     <li
@@ -1612,7 +1625,9 @@ function ActivityGroup({
       {search && <>
         <div className="flex min-w-0 min-h-(--layout-activity-row) items-center gap-(--layout-compact) rhythm-trace face-app type-compact-control text-code-result">
           <span className="activity-verb emphasis-heading">{title}</span>
-          <span className="min-w-0 truncate emphasis-regular text-dialog-hint" title={description}>{description}</span>
+          <span className="min-w-0 truncate emphasis-regular text-dialog-hint" title={description.map(part => part.prefix + part.names.join(', ')).join('')}>
+            {description.map(part => <Fragment key={part.prefix}>{part.prefix}<ActivityTargets names={part.names} /></Fragment>)}
+          </span>
           <GroupTally group={group} />
         </div>
         {group.rows.map(row => {

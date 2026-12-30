@@ -141,6 +141,7 @@ it('describes searches without regex syntax, query counts or separator dots', ()
   }));
   const view = render(<ActivityPanel inline activity={{ ...base, rows }} />);
   const list = screen.getByLabelText('Operation groups');
+  expect([...list.querySelectorAll('code')].map(node => node.textContent)).toEqual(['operationGroups', 'openPath']);
   expect(list).toHaveTextContent('Definitions of operationGroups');
   expect(list).toHaveTextContent('openPath');
   expect(list).not.toHaveTextContent(/[\\|·*]|queries|\+\d/);
@@ -148,4 +149,18 @@ it('describes searches without regex syntax, query counts or separator dots', ()
   view.rerender(<ActivityPanel inline activity={{ ...base, rows: rows.slice(1) }} />);
   expect(list).toHaveTextContent('openPath');
   expect(list).not.toHaveTextContent(/[\\|·*]/);
+});
+
+it.each(['cat', 'ls', 'grep'])('styles single and grouped %s targets as code', operation => {
+  const base = activityFrom(groupingCases[0].projection);
+  const names = ['alpha', 'beta'];
+  const rows = names.map((summary, sequence) => ({
+    ...base.rows[0], id: summary, sequence, operation, summary, resources: [],
+    presentation: undefined, fallback: { headline: operation, object: summary },
+  }));
+  const view = render(<ActivityPanel inline activity={{ ...base, rows }} />);
+  const targets = () => [...screen.getByLabelText('Operation groups').querySelectorAll('code')].map(node => node.textContent);
+  expect(targets()).toEqual(names);
+  view.rerender(<ActivityPanel inline activity={{ ...base, rows: rows.slice(0, 1) }} />);
+  expect(targets()).toEqual(['alpha']);
 });

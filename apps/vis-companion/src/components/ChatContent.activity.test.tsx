@@ -350,6 +350,7 @@ it('opens Thinking in a tab before the first tool call has code or Activity', ()
 it.each([
   ['cat', 'Reading', 'docs/dev/COMPANION.md', 'Read docs/dev/COMPANION.md', ['docs/dev/COMPANION.md']],
   ['ls', 'Listed', 'apps/vis-companion/src', 'List apps/vis-companion/src', ['apps/vis-companion/src']],
+  ['patch', 'Edited', 'src/main.ts', 'Patch src/main.ts', ['src/main.ts']],
   ['grep', 'Searched', String.raw`\bpaths\b|Resource`, 'Search paths, Resource', ['paths', 'Resource']],
   ['grep', 'Searched', '(function|class) Foo', 'Search Definitions of Foo', ['Foo']],
   ['grep', 'Searched', String.raw`\d+`, 'Search Pattern in files', []],
@@ -362,5 +363,6 @@ it.each([
   render(trace(activityEvent(start(), activity)));
   const digest = document.querySelector('[data-step-digest]')!;
   expect(digest).toHaveAttribute('title', title);
+  expect(digest.querySelector('strong')?.textContent).toBe(title.split(' ')[0]);
   expect([...digest.querySelectorAll('code')].map(node => node.textContent)).toEqual(names);
 });
