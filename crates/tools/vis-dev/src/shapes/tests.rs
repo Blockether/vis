@@ -621,6 +621,22 @@ fn a_shape_that_must_refuse_an_unknown_key_does() {
 }
 
 #[test]
+fn a_declared_type_has_the_empty_value_of_an_absent_field() {
+    let with = |default: Value| {
+        edited("language-result", |file| {
+            file["$defs"]["build_artifact"]["properties"]["size_bytes"]["default"] = default;
+        })
+    };
+    let own = structure(&with(json!(0)).unwrap(), "BuildArtifact");
+    assert!(own.contains("#[serde(default)]\n    pub size_bytes: u64,"));
+    let refused = with(json!(1)).unwrap_err();
+    assert!(
+        refused.contains("this is not the empty value of the type"),
+        "{refused}"
+    );
+}
+
+#[test]
 fn a_union_leaves_the_keys_of_its_envelope_to_it() {
     let documents = contract();
     let files = render(&documents, list::SHAPES).unwrap();

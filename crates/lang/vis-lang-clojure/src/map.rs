@@ -10,7 +10,7 @@ use crate::answer::{
 use vis_lang::count_lines;
 use vis_lang::results::{
     CoverageGap, CoverageResult, Diagnostic, FileCoverage, FormatResult, GapKind, Level,
-    LintResult, ReplResult, ReplSession, TestFailure, TestResult,
+    LintResult, ReplResult, ReplSession, ReplState, TestFailure, TestResult,
 };
 
 /// The language every result names.
@@ -215,13 +215,13 @@ pub fn start_failure(result: Repl) -> String {
 /// A REPL lifecycle answer as a contract session, its detail in plain words.
 pub fn session(result: Repl, directory: &str) -> ReplSession {
     let (state, is_running) = match result.status {
-        ReplStatus::Starting => ("warming", false),
-        ReplStatus::Up => ("ready", true),
-        ReplStatus::Busy => ("busy", true),
-        ReplStatus::Down => ("stopped", false),
+        ReplStatus::Starting => (ReplState::Warming, false),
+        ReplStatus::Up => (ReplState::Ready, true),
+        ReplStatus::Busy => (ReplState::Busy, true),
+        ReplStatus::Down => (ReplState::Stopped, false),
     };
     let happened = match result.result.as_str() {
-        "status" => state,
+        "status" => state.wire(),
         named => named,
     };
     let mut detail = vec![happened.replace('-', " ")];
@@ -253,7 +253,7 @@ pub fn session(result: Repl, directory: &str) -> ReplSession {
         id: or(result.id, directory),
         directory: or(result.cwd, directory),
         command: result.cmd,
-        state: state.into(),
+        state,
         is_running,
         detail,
     }

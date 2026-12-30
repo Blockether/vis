@@ -85,7 +85,7 @@ impl Printer {
         };
         let is_everywhere = nodes
             .iter()
-            .all(|node| field(node, name).is_some_and(|field| field.is_required));
+            .all(|node| field(node, name).is_some_and(|field| field.is_required()));
         let known = match &first.kind {
             Kind::Text if is_everywhere => Some(("&str".to_owned(), "")),
             Kind::Text => Some(("Option<&str>".to_owned(), "None")),
@@ -124,7 +124,7 @@ impl Printer {
         ));
         self.arms(nodes, name, "None", |field| {
             let name = ident(field);
-            if field.is_required {
+            if field.is_required() {
                 format!("Some(&mut node.{name})")
             } else {
                 format!("node.{name}.as_mut()")
@@ -178,7 +178,7 @@ impl Printer {
         self.line("    /// The names of the given fields.");
         self.line("    pub fn given(&self) -> impl Iterator<Item = &'static str> + use<> {");
         self.line("        let fields = [");
-        for field in operation.fields.iter().filter(|field| !field.is_required) {
+        for field in operation.fields.iter().filter(|field| !field.is_required()) {
             let name = ident(field);
             let test = if field.is_nullable {
                 format!("!self.{name}.is_absent()")
@@ -233,7 +233,7 @@ impl Printer {
 /// The code that reads `field` from a node.
 fn read(field: &Field, is_everywhere: bool) -> String {
     let name = ident(field);
-    match (&field.kind, field.is_required) {
+    match (&field.kind, field.is_required()) {
         (Kind::Text, true) if is_everywhere => format!("&node.{name}"),
         (Kind::Bool | Kind::Unsigned, true) if field.kind == Kind::Bool => format!("node.{name}"),
         (Kind::Bool, false) => format!("node.{name} == Some(true)"),
@@ -260,7 +260,7 @@ fn setter(own: &Field, given: &Field) -> Option<String> {
     if own.kind != given.kind {
         return None;
     }
-    Some(match (own.is_required, own.is_nullable) {
+    Some(match (own.is_required(), own.is_nullable) {
         (_, true) => format!("crate::open::put_nullable(&mut self.{name}, &op.{from});"),
         (true, false) => format!("crate::open::put(&mut self.{name}, op.{from}.as_ref());"),
         (false, false) => format!("crate::open::put_some(&mut self.{name}, op.{from}.as_ref());"),

@@ -15,7 +15,7 @@ use vis_extension::{
     CallContext, Error,
     services::{HostService, ShellHandle},
 };
-use vis_lang::{ReplResult, ReplSession, Var, abbreviate_home, tail_lines};
+use vis_lang::{ReplResult, ReplSession, ReplState, Var, abbreviate_home, tail_lines};
 
 use crate::errors;
 
@@ -222,15 +222,14 @@ fn session_of(session: &Session, is_running: bool, happened: &str) -> ReplSessio
         directory: abbreviate_home(&session.cwd),
         command: session.cmd.clone(),
         state: if !is_running {
-            "stopped"
+            ReplState::Stopped
         } else if session.warming {
-            "warming"
+            ReplState::Warming
         } else if session.stuck {
-            "busy"
+            ReplState::Busy
         } else {
-            "ready"
-        }
-        .into(),
+            ReplState::Ready
+        },
         is_running,
         detail: detail.join(" · "),
     }
@@ -374,7 +373,7 @@ fn idle_session(owner: &str, dir: &Path, detail: &str) -> ReplSession {
         id: id_of(owner, dir),
         directory: abbreviate_home(dir),
         command: Vec::new(),
-        state: "stopped".into(),
+        state: ReplState::Stopped,
         is_running: false,
         detail: detail.into(),
     }
@@ -389,7 +388,7 @@ pub async fn status(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     let id = key(&owner, &dir);
     let Ok(_guard) = SessionGuard::acquire(&id) else {
         return Ok(ReplSession {
-            state: "busy".into(),
+            state: ReplState::Busy,
             is_running: true,
             ..idle_session(&owner, &dir, BUSY)
         });

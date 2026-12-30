@@ -236,7 +236,7 @@ mod tests {
         let kinds: Vec<_> = measured.files[0]
             .gaps
             .iter()
-            .map(|gap| (gap.line, gap.end_line, gap.kind.as_str()))
+            .map(|gap| (gap.line, gap.end_line, gap.kind.wire()))
             .collect();
         assert_eq!(
             kinds,

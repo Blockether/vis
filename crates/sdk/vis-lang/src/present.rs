@@ -159,7 +159,7 @@ impl Present for ReplResult {
 
 impl Present for ReplSession {
     fn text(&self) -> String {
-        format!("{} · {}", self.language, self.state)
+        format!("{} · {}", self.language, self.state.wire())
     }
 }
 

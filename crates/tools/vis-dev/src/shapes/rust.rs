@@ -12,7 +12,20 @@ use super::{
 mod nodes;
 pub(super) use nodes::Targets;
 
-const DERIVES: &[&str] = &["Clone", "Copy", "Debug", "Default", "Eq", "PartialEq"];
+const DERIVES: &[&str] = &[
+    "Clone",
+    "Copy",
+    "Debug",
+    "Default",
+    "Eq",
+    "Ord",
+    "PartialEq",
+    "PartialOrd",
+];
+/// The derives that `vocabulary!` writes.
+const WORDS: &[&str] = &["Clone", "Copy", "Debug", "Eq", "PartialEq"];
+/// The schema of a type for the declaration of a tool.
+const DECLARED: &str = "#[cfg_attr(feature = \"manifest\", derive(schemars::JsonSchema))]";
 const WIDTH: usize = 100;
 const OPEN: &str = "Other keys are allowed. This type drops them.";
 /// The most arguments of a constructor. Clippy refuses more.
@@ -158,9 +171,21 @@ impl Printer {
             return;
         };
         self.about(item, "    ");
+        let more = item.derives.iter().filter(|name| !WORDS.contains(name));
+        let more: Vec<&str> = more.copied().collect();
+        if !more.is_empty() {
+            self.line(&format!("    #[derive({})]", more.join(", ")));
+        }
+        if item.is_declared() {
+            self.line(&format!("    {DECLARED}"));
+        }
         self.line(&format!("    {} {{", item.name));
+        let mut has_default = item.derives.contains(&"Default");
         for Word { wire, doc } in words {
             self.doc("        ", doc.as_deref());
+            if std::mem::take(&mut has_default) {
+                self.line("        #[default]");
+            }
             self.line(&format!("        {} => {wire:?},", title(&plain(wire))));
         }
         self.line("    }");
@@ -173,7 +198,7 @@ impl Printer {
             self.doc("", Some(OPEN));
         }
         let mut more = item.derives.to_vec();
-        if fields.iter().all(|field| !field.is_required) {
+        if fields.iter().all(|field| !field.is_required()) {
             more.push("Default");
         }
         self.derive(item, &more, &["serde::Serialize", "serde::Deserialize"]);
@@ -186,7 +211,7 @@ impl Printer {
         }
         let flags = fields
             .iter()
-            .filter(|field| field.is_required && !field.is_nullable && field.kind == Kind::Bool);
+            .filter(|field| field.is_required() && !field.is_nullable && field.kind == Kind::Bool);
         if flags.count() > 2 {
             self.line(
                 "#[expect(clippy::struct_excessive_bools, reason = \"The contract has them\")]",
@@ -231,7 +256,11 @@ impl Printer {
 
     /// `new` takes the required fields.
     fn constructor(&mut self, name: &str, module: &str, fields: &[Field]) {
-        let required: Vec<&Field> = fields.iter().filter(|field| field.is_required).collect();
+        let required: Vec<&Field> = fields.iter().filter(|field| field.is_required()).collect();
+        // An empty value has no `const` form for each type.
+        if fields.iter().any(|field| field.has_default()) {
+            return;
+        }
         if required.len() == fields.len() || !(1..=ARGUMENTS).contains(&required.len()) {
             return;
         }
@@ -255,7 +284,7 @@ impl Printer {
         }
         let values = fields.iter().map(|field| {
             let name = ident(field);
-            match (field.is_required, field.is_nullable) {
+            match (field.is_required(), field.is_nullable) {
                 (true, _) => name,
                 (false, false) => format!("{name}: None"),
                 (false, true) => format!("{name}: crate::nullable::Nullable::Absent"),
@@ -449,7 +478,7 @@ impl Printer {
     fn short(&self, module: &str, fields: &[Field]) -> Option<String> {
         const MOST: usize = 35;
         let is_bare = |field: &Field| {
-            field.is_required
+            field.is_required()
                 && field.doc.is_none()
                 && field.bounds.is_empty()
                 && ident(field).trim_start_matches("r#") == field.name
@@ -658,19 +687,23 @@ impl Printer {
         let derives = DERIVES.iter().filter(has).chain(serde);
         let derives: Vec<&str> = derives.copied().collect();
         self.line(&format!("#[derive({})]", derives.join(", ")));
+        if item.is_declared() {
+            self.line(DECLARED);
+        }
     }
 
     fn field(&mut self, module: &str, field: &Field, indent: &str, access: &str) {
         self.doc(indent, field.doc.as_deref());
         self.limits(indent, &field.bounds);
         self.rename(field, indent);
-        match (field.is_required, field.is_nullable) {
+        match (field.is_required(), field.is_nullable) {
             (true, true) if self.is_request || self.is_strict => {
                 self.line(&format!(
                     "{indent}#[serde(deserialize_with = \"crate::open::required\")]"
                 ));
             }
             (true, _) => {}
+            _ if field.has_default() => self.line(&format!("{indent}#[serde(default)]")),
             (false, false) if self.is_strict => {
                 self.line(&format!(
                     "{indent}#[serde(default, deserialize_with = \"crate::foreign::given\")]"
@@ -700,7 +733,10 @@ impl Printer {
     /// The type of a field with its rule for null and absent.
     fn held(&self, module: &str, field: &Field) -> String {
         let kind = self.kind(module, &field.kind);
-        match (field.is_required, field.is_nullable) {
+        if field.has_default() {
+            return kind;
+        }
+        match (field.is_required(), field.is_nullable) {
             (true, false) => kind,
             (true, true) | (false, false) => format!("Option<{kind}>"),
             (false, true) => format!("crate::nullable::Nullable<{kind}>"),
@@ -761,6 +797,9 @@ impl Printer {
         self.limits(indent, &item.bounds);
         let At { file, pointer } = &item.place;
         let pointer = if pointer.is_empty() { "/" } else { pointer };
+        if item.is_declared() {
+            return self.line(&format!("{indent}// `{file}.json` `{pointer}`."));
+        }
         self.doc(indent, Some(&format!("`{file}.json` `{pointer}`.")));
     }
 
@@ -774,6 +813,7 @@ impl Printer {
     fn doc(&mut self, indent: &str, text: Option<&str>) {
         let width = WIDTH.saturating_sub(5).saturating_sub(indent.len());
         let mut line = String::new();
+        let mut is_code = false;
         for word in text.unwrap_or_default().split_whitespace() {
             if !line.is_empty() && line.len().saturating_add(word.len()) > width {
                 self.line(&format!("{indent}/// {line}"));
@@ -782,7 +822,12 @@ impl Printer {
             if !line.is_empty() {
                 line.push(' ');
             }
-            line.push_str(&escaped(word));
+            if is_code || word.starts_with('`') {
+                line.push_str(word);
+            } else {
+                line.push_str(&escaped(word));
+            }
+            is_code ^= word.matches('`').count() % 2 == 1;
         }
         if !line.is_empty() {
             self.line(&format!("{indent}/// {line}"));
@@ -797,9 +842,6 @@ impl Printer {
 
 /// Outside code, rustdoc reads some marks as a link or a tag.
 fn escaped(word: &str) -> String {
-    if word.starts_with('`') {
-        return word.to_owned();
-    }
     let is_mark = |c: &char| matches!(c, '[' | ']' | '<' | '>');
     word.chars()
         .flat_map(|c| is_mark(&c).then_some('\\').into_iter().chain([c]))
@@ -824,7 +866,7 @@ const CALL: usize = 60;
 fn taken(field: &Field, is_mixed: bool) -> String {
     let name = ident(field);
     if is_mixed {
-        let reader = if field.is_required {
+        let reader = if field.is_required() {
             "needed_field"
         } else {
             "field"
@@ -832,7 +874,7 @@ fn taken(field: &Field, is_mixed: bool) -> String {
         return format!("crate::open::{reader}(self.{name}, {:?})?", field.name);
     }
     let value = format!("self.{name}");
-    let value = match (field.is_required, field.is_nullable) {
+    let value = match (field.is_required(), field.is_nullable) {
         (true, false) => value,
         (true, true) => format!("{value}.given()"),
         (false, _) => return value,

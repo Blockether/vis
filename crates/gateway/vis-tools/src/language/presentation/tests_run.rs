@@ -325,7 +325,7 @@ fn gap_section(file: &FileCoverage) -> Section {
         } else {
             gap.line.to_string()
         };
-        vec![at, gap.kind.as_str().into(), line(&gap.detail, 200)]
+        vec![at, gap.kind.wire().into(), line(&gap.detail, 200)]
     });
     let mut content = vec![table(&["Line", "Kind", "Never ran"], rows)];
     if file.gaps.len() > MAX_FINDINGS {

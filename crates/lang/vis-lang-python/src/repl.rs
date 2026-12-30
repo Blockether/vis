@@ -22,7 +22,7 @@ use vis_extension::{
     CallContext, Error,
     services::{ShellHandle, ShellTask},
 };
-use vis_lang::{Prepared, ReplResult, ReplSession, abbreviate_home, tail_lines};
+use vis_lang::{Prepared, ReplResult, ReplSession, ReplState, abbreviate_home, tail_lines};
 
 use crate::{bytecode, environment, errors, interpreter::Chosen};
 use vis_lang::json::or_default;
@@ -69,7 +69,7 @@ struct Session {
 
 thread_local! {
     static SESSIONS: RefCell<BTreeMap<String, Session>> = const { RefCell::new(BTreeMap::new()) };
-    static ACTIVE: RefCell<BTreeMap<String, &'static str>> = const { RefCell::new(BTreeMap::new()) };
+    static ACTIVE: RefCell<BTreeMap<String, ReplState>> = const { RefCell::new(BTreeMap::new()) };
     // Once started, only an explicit start may replace a stopped interpreter.
     static STARTED: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
 }
@@ -81,7 +81,7 @@ struct Lease {
 }
 
 impl Lease {
-    fn take(dir: &Path, state: &'static str) -> Result<Self, &'static str> {
+    fn take(dir: &Path, state: ReplState) -> Result<Self, ReplState> {
         let id = id_of(dir);
         ACTIVE.with(|active| {
             use std::collections::btree_map::Entry;
@@ -339,15 +339,20 @@ fn gone() -> Error {
     errors::failed("The Python REPL is not running; start it with py.repl_start().")
 }
 
-fn session_of(dir: &Path, session: Option<&Session>, state: &str, detail: &str) -> ReplSession {
-    let is_running = state != "stopped";
+fn session_of(
+    dir: &Path,
+    session: Option<&Session>,
+    state: ReplState,
+    detail: &str,
+) -> ReplSession {
+    let is_running = state != ReplState::Stopped;
     ReplSession {
         language: "python".into(),
         id: id_of(dir),
         directory: abbreviate_home(dir),
         command: session.map_or_else(Vec::new, |session| session.cmd.clone()),
         is_running,
-        state: state.into(),
+        state,
         detail: detail.into(),
     }
 }
@@ -382,12 +387,12 @@ pub async fn start(
     upgrade: bool,
 ) -> Result<Answered<ReplSession>, Error> {
     let dir = directory(cx, cwd).await?;
-    let mut lease = match Lease::take(&dir, "warming") {
+    let mut lease = match Lease::take(&dir, ReplState::Warming) {
         Ok(lease) => lease,
         Err(_) if upgrade => return Err(live_upgrade()),
         Err(state) => {
             return Ok(Answered {
-                result: session_of(&dir, None, state, state),
+                result: session_of(&dir, None, state, state.wire()),
                 prepared: Prepared::Ready,
                 python: None,
             });
@@ -427,7 +432,7 @@ pub async fn start(
     };
     await_startup(cx, session).await?;
     Ok(Answered {
-        result: session_of(&dir, Some(session), "ready", "running"),
+        result: session_of(&dir, Some(session), ReplState::Ready, "running"),
         prepared: ready.prepared,
         python: Some(session.python.clone()),
     })
@@ -512,12 +517,12 @@ async fn await_startup(cx: &CallContext, session: &mut Session) -> Result<(), Er
 /// The host refused a step.
 pub async fn status(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     let dir = directory(cx, cwd).await?;
-    let mut lease = match Lease::take(&dir, "busy") {
+    let mut lease = match Lease::take(&dir, ReplState::Busy) {
         Ok(lease) => lease,
-        Err(state) => return Ok(session_of(&dir, None, state, state)),
+        Err(state) => return Ok(session_of(&dir, None, state, state.wire())),
     };
     let Some(session) = lease.session.as_mut() else {
-        return Ok(session_of(&dir, None, "stopped", "not running"));
+        return Ok(session_of(&dir, None, ReplState::Stopped, "not running"));
     };
     probe(cx, session).await
 }
@@ -530,22 +535,22 @@ async fn probe(cx: &CallContext, session: &mut Session) -> Result<ReplSession, E
             .wait(Some(Duration::from_millis(5)))
             .await?
         {
-            ("stopped", "not running")
+            (ReplState::Stopped, "not running")
         } else {
-            ("warming", "warming")
+            (ReplState::Warming, "warming")
         }
     } else {
         match session.ping(cx, STATUS_LIMIT).await {
             Ok(true) => {
                 session.stuck = false;
-                ("ready", "running")
+                (ReplState::Ready, "running")
             }
             Ok(false) => {
                 session.stuck = true;
-                ("busy", BUSY)
+                (ReplState::Busy, BUSY)
             }
             Err(error) if session.is_alive(cx) => return Err(error),
-            Err(_) => ("stopped", "not running"),
+            Err(_) => (ReplState::Stopped, "not running"),
         }
     };
     Ok(session_of(&session.cwd, Some(session), state, detail))
@@ -557,12 +562,13 @@ async fn probe(cx: &CallContext, session: &mut Session) -> Result<ReplSession, E
 /// A call already holds the interpreter, or the host refused the stop.
 pub async fn stop(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     let dir = directory(cx, cwd).await?;
-    let mut lease = Lease::take(&dir, "busy").map_err(|state| {
+    let mut lease = Lease::take(&dir, ReplState::Busy).map_err(|state| {
         errors::failed(format!(
-            "The Python REPL is {state}; wait for the active call before stopping it."
+            "The Python REPL is {}; wait for the active call before stopping it.",
+            state.wire()
         ))
     })?;
-    let answer = session_of(&dir, lease.session.as_ref(), "stopped", "stopped");
+    let answer = session_of(&dir, lease.session.as_ref(), ReplState::Stopped, "stopped");
     if let Some(session) = lease.session.as_mut() {
         let mut attached = attach(&mut session.handle, cx)?;
         let task = attached.task()?;
@@ -586,7 +592,7 @@ pub async fn eval(
     timeout: Duration,
 ) -> Result<Answered<ReplResult>, Error> {
     let dir = directory(cx, cwd).await?;
-    let mut lease = Lease::take(&dir, "busy").map_err(|_| errors::failed(BUSY))?;
+    let mut lease = Lease::take(&dir, ReplState::Busy).map_err(|_| errors::failed(BUSY))?;
     let (mut prepared, mut python) = (Prepared::Ready, None);
     if lease.session.is_none()
         && !STARTED.with(|seen| seen.borrow().contains(&lease.id))
@@ -633,7 +639,7 @@ pub async fn refresh(
         modules: Some(modules),
         ..Request::default()
     };
-    let lease = Lease::take(&dir, "busy").map_err(|_| errors::failed(BUSY))?;
+    let lease = Lease::take(&dir, ReplState::Busy).map_err(|_| errors::failed(BUSY))?;
     run_request(cx, lease, "", request, timeout).await
 }
 
@@ -649,16 +655,24 @@ async fn run_request(
         return Err(gone());
     }
     if session.stuck {
-        match probe(cx, session).await?.state.as_str() {
-            "busy" => return Err(errors::failed(BUSY)),
-            "stopped" => return Err(gone()),
-            _ => {}
+        match probe(cx, session).await?.state {
+            ReplState::Busy => return Err(errors::failed(BUSY)),
+            ReplState::Stopped => return Err(gone()),
+            ReplState::Warming | ReplState::Ready => {}
         }
     }
     if !session.answer.file_exists() {
-        ACTIVE.with(|active| active.borrow_mut().insert(lease.id.clone(), "warming"));
+        ACTIVE.with(|active| {
+            active
+                .borrow_mut()
+                .insert(lease.id.clone(), ReplState::Warming)
+        });
         await_startup(cx, session).await?;
-        ACTIVE.with(|active| active.borrow_mut().insert(lease.id.clone(), "busy"));
+        ACTIVE.with(|active| {
+            active
+                .borrow_mut()
+                .insert(lease.id.clone(), ReplState::Busy)
+        });
     }
     // If the caller is cancelled, the interpreter can still be evaluating.
     session.stuck = true;
@@ -770,12 +784,12 @@ mod tests {
     #[test]
     fn repl_states_match_liveness() {
         for (state, alive) in [
-            ("warming", true),
-            ("ready", true),
-            ("busy", true),
-            ("stopped", false),
+            (ReplState::Warming, true),
+            (ReplState::Ready, true),
+            (ReplState::Busy, true),
+            (ReplState::Stopped, false),
         ] {
-            let row = session_of(Path::new("/project"), None, state, state);
+            let row = session_of(Path::new("/project"), None, state, state.wire());
             assert_eq!(row.state, state);
             assert_eq!(row.is_running, alive);
         }
@@ -784,10 +798,13 @@ mod tests {
     #[test]
     fn an_active_lease_reserves_its_project() {
         let root = Path::new("/project");
-        let lease = Lease::take(root, "warming").unwrap();
-        assert_eq!(Lease::take(root, "busy").err(), Some("warming"));
+        let lease = Lease::take(root, ReplState::Warming).unwrap();
+        assert_eq!(
+            Lease::take(root, ReplState::Busy).err(),
+            Some(ReplState::Warming)
+        );
         drop(lease);
-        assert!(Lease::take(root, "busy").is_ok());
+        assert!(Lease::take(root, ReplState::Busy).is_ok());
     }
 
     fn python() -> Option<String> {

@@ -94,6 +94,36 @@
       ],
       "type": "string"
     },
+    "sdk_5_0": {
+      "description": "What a kept REPL does now.",
+      "enum": [
+        "warming",
+        "ready",
+        "busy",
+        "stopped"
+      ],
+      "type": "string"
+    },
+    "sdk_6_0": {
+      "description": "What a kept REPL does now.",
+      "enum": [
+        "warming",
+        "ready",
+        "busy",
+        "stopped"
+      ],
+      "type": "string"
+    },
+    "sdk_7_0": {
+      "description": "What a kept REPL does now.",
+      "enum": [
+        "warming",
+        "ready",
+        "busy",
+        "stopped"
+      ],
+      "type": "string"
+    },
     "sdk_8_0": {
       "description": "A place that never ran.",
       "properties": {
@@ -504,7 +534,7 @@
               },
               "chosen_by": {
                 "default": "",
-                "description": "Who chose the command: project, global, or preset:<name>.",
+                "description": "Who chose the command: project, global, or `preset:<name>`.",
                 "type": "string"
               },
               "command": {
@@ -829,8 +859,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "One of warming, ready, busy or stopped.",
-                "type": "string"
+                "$ref": "#/$defs/sdk_5_0"
               }
             },
             "required": [
@@ -893,8 +922,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "One of warming, ready, busy or stopped.",
-                "type": "string"
+                "$ref": "#/$defs/sdk_6_0"
               }
             },
             "required": [
@@ -957,8 +985,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "One of warming, ready, busy or stopped.",
-                "type": "string"
+                "$ref": "#/$defs/sdk_7_0"
               }
             },
             "required": [

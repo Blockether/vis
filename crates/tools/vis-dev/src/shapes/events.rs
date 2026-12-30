@@ -99,7 +99,7 @@ fn turn(item: &Item) -> Option<&'static str> {
         return None;
     };
     let turn = fields.iter().find(|field| field.name == "turn_id")?;
-    Some(if turn.is_required && !turn.is_nullable {
+    Some(if turn.is_required() && !turn.is_nullable {
         "Some(&event.turn_id)"
     } else {
         "event.turn_id.as_ref()"

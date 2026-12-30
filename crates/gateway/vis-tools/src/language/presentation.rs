@@ -231,20 +231,12 @@ fn dirname(path: &str) -> &str {
     }
 }
 
-fn rank(severity: Level) -> u8 {
-    match severity {
-        Level::Error => 0,
-        Level::Warning => 1,
-        Level::Info => 2,
-    }
-}
-
 fn tally(rows: &[&Diagnostic]) -> String {
-    [Level::Error, Level::Warning, Level::Info]
-        .into_iter()
-        .filter_map(|severity| {
-            let n = rows.iter().filter(|row| row.level == severity).count();
-            (n > 0).then(|| count(n, severity.as_str()))
+    Level::ALL
+        .iter()
+        .filter_map(|level| {
+            let n = rows.iter().filter(|row| row.level == *level).count();
+            (n > 0).then(|| count(n, level.wire()))
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -261,7 +253,7 @@ fn findings(rows: &[&Diagnostic], grouped: bool) -> Vec<Content> {
             };
             vec![
                 location(path, row.line),
-                row.level.as_str().into(),
+                row.level.wire().into(),
                 row.rule.clone(),
                 row.message.clone(),
             ]
@@ -305,14 +297,14 @@ fn found(label: &str, rows: &[Diagnostic], checked: u32, mut after: Vec<Content>
     };
     let mut rows: Vec<_> = rows.iter().collect();
     // A long list of warnings must not hide an error.
-    rows.sort_by_key(|row| rank(row.level));
+    rows.sort_by_key(|row| row.level);
     let summary = format!("{} in {where_}", tally(&rows));
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for &row in &rows {
         groups.entry(dirname(&row.path)).or_default().push(row);
     }
     let mut groups: Vec<_> = groups.into_iter().collect();
-    groups.sort_by_key(|(_, rows)| rows.first().map(|row| rank(row.level)));
+    groups.sort_by_key(|(_, rows)| rows.first().map(|row| row.level));
     let mut content = Vec::new();
     if groups.len() == 1 {
         content = findings(&rows, false);

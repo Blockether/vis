@@ -45,6 +45,14 @@ const fn runtime_session(pointer: &'static str, name: &'static str) -> Shape {
     }
 }
 
+/// The result of a language tool, or a shape inside one.
+const fn language(pointer: &'static str, name: &'static str) -> Shape {
+    Shape {
+        module: "language",
+        ..shape("language-result", pointer, name)
+    }
+}
+
 /// A shape of the frames between the gateway and an extension worker.
 const fn worker(pointer: &'static str, name: &'static str) -> Shape {
     Shape {
@@ -63,6 +71,11 @@ const fn package_tool(pointer: &'static str, name: &'static str) -> Shape {
 
 /// The files whose readers refuse an unknown key: both ends of a frame come from one contract.
 pub(super) const STRICT: &[&str] = &["runtime-protocol"];
+
+/// The files whose types are the results of tools. A tool declares the schema of its type, so the
+/// notes of the contract are a part of the declaration, and the place in the contract is not. The
+/// writer sends a field with a `default` always, and a reader may miss it.
+pub(super) const DECLARED: &[&str] = &["language-result"];
 
 /// The shapes whose readers refuse an unknown key in a file that takes others. A wrong permission
 /// must not count as none, and a wrong key of a provider does nothing.
@@ -159,6 +172,41 @@ pub(super) const FORMS: &[(&str, &str, &str)] = &[
 ];
 
 pub(super) const SHAPES: &[Shape] = &[
+    // The results of language tools that travel as they stand in memory.
+    Shape {
+        derives: &["Default", "Ord", "PartialOrd"],
+        ..language("/$defs/level", "Level")
+    },
+    Shape {
+        derives: &["Default"],
+        ..language("/$defs/gap_kind", "GapKind")
+    },
+    language("/$defs/repl_state", "ReplState"),
+    Shape {
+        derives: &["Default"],
+        ..language("/$defs/format_result", "FormatResult")
+    },
+    Shape {
+        derives: &["Default"],
+        ..language("/$defs/coverage_result", "CoverageResult")
+    },
+    Shape {
+        derives: &["Default"],
+        ..language("/$defs/coverage_gap", "CoverageGap")
+    },
+    Shape {
+        derives: &["Default"],
+        ..language("/$defs/file_coverage", "FileCoverage")
+    },
+    Shape {
+        derives: &["Default"],
+        ..language("/$defs/build_artifact", "BuildArtifact")
+    },
+    Shape {
+        derives: &["Default"],
+        ..language("/$defs/repl_result", "ReplResult")
+    },
+    language("/$defs/repl_session", "ReplSession"),
     // What an extension declares about itself in its `vis-extension.json`.
     shape("extension", "", "Manifest"),
     shape(

@@ -970,9 +970,9 @@ pub enum Component {
     #[serde(rename = "select")]
     Select(Box<ComponentSelect>),
     /// Repeats its children for each item of the `items` list. The client builds one copy per item,
-    /// keyed by the `key` path of the item; a child's id becomes `<each id\>/\<key\>/\<child id\>`.
-    /// A press in a copy sends the template id and `copy`: the each id and the item key. Only
-    /// buttons and cards act in a copy. At most 500 items show.
+    /// keyed by the `key` path of the item; a child's id becomes `<each id>/<key>/<child id>`. A
+    /// press in a copy sends the template id and `copy`: the each id and the item key. Only buttons
+    /// and cards act in a copy. At most 500 items show.
     #[serde(rename = "each")]
     Each(Box<ComponentEach>),
     /// Shows one child at a time. Each child is a tab, named by its label. Switching tabs is local:
@@ -3636,7 +3636,7 @@ pub struct ComponentEach {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<EachSort>,
     /// True when the person can drag an item to a new place. The client sends a `reorder` action;
-    /// the owner checks it and sets the new `items`. Needs literal `items`: `{"$lit": \[...\]}`.
+    /// the owner checks it and sets the new `items`. Needs literal `items`: `{"$lit": [...]}`.
     /// Bounds: `default` false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_reorderable: Option<bool>,

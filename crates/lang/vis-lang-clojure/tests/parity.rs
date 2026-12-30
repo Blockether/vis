@@ -6,6 +6,7 @@
 
 use serde_json::{Value, json};
 use vis_extension::Error;
+use vis_lang::ReplState;
 use vis_lang_clojure::{
     answer::{Repl, read},
     declaration, map,
@@ -260,7 +261,7 @@ fn a_stopped_repl_says_why_its_last_start_failed() {
     let entry = case("repl_status", "repl:status");
     let session = map::session(read(entry["answers"]["repl:status"].clone()), "/project");
     assert!(!session.is_running);
-    assert_eq!(session.state, "stopped");
+    assert_eq!(session.state, ReplState::Stopped);
     assert!(
         session.detail.contains("last start failed (exit 7)"),
         "{}",
@@ -271,10 +272,10 @@ fn a_stopped_repl_says_why_its_last_start_failed() {
 #[test]
 fn a_repl_session_reports_all_four_states() {
     for (status, state, is_running) in [
-        ("starting", "warming", false),
-        ("up", "ready", true),
-        ("busy", "busy", true),
-        ("down", "stopped", false),
+        ("starting", ReplState::Warming, false),
+        ("up", ReplState::Ready, true),
+        ("busy", ReplState::Busy, true),
+        ("down", ReplState::Stopped, false),
     ] {
         let session = map::session(
             read(json!({"result": "status", "status": status})),

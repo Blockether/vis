@@ -25,6 +25,13 @@ pub(super) struct Item {
     pub form: Form,
 }
 
+impl Item {
+    /// Whether a tool declares the schema of this type.
+    pub(super) fn is_declared(&self) -> bool {
+        list::DECLARED.contains(&self.place.file.as_str())
+    }
+}
+
 pub(super) enum Form {
     Structure {
         fields: Vec<Field>,
@@ -94,7 +101,7 @@ impl Variant {
     /// A variant that can leave fields out has its own struct, so that code can make one from
     /// the required fields.
     pub(super) fn is_struct(&self) -> bool {
-        self.name.is_some() || self.fields.iter().any(|field| !field.is_required)
+        self.name.is_some() || self.fields.iter().any(|field| !field.is_required())
     }
 }
 
@@ -139,10 +146,30 @@ pub(super) struct Field {
     pub name: String,
     pub doc: Option<String>,
     pub bounds: Vec<String>,
-    pub is_required: bool,
+    pub presence: Presence,
     pub is_nullable: bool,
     pub print: Print,
     pub kind: Kind,
+}
+
+/// What an absent field means.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Presence {
+    Required,
+    /// An absent field has its own value.
+    Optional,
+    /// An absent field has the empty value of its type.
+    Default,
+}
+
+impl Field {
+    pub(super) fn is_required(&self) -> bool {
+        self.presence == Presence::Required
+    }
+
+    pub(super) fn has_default(&self) -> bool {
+        self.presence == Presence::Default
+    }
 }
 
 /// What `Debug` shows of a field.
@@ -648,11 +675,19 @@ impl<'a> Types<'a> {
             let most = format!("`maximum` {}", u32::MAX);
             read.bounds.retain(|bound| *bound != most);
         }
+        let presence = if is_required {
+            Presence::Required
+        } else if self.has_default(&at, &read.kind)? {
+            read.bounds.retain(|bound| !bound.starts_with("`default` "));
+            Presence::Default
+        } else {
+            Presence::Optional
+        };
         Ok(Field {
             name: name.to_owned(),
             doc: read.doc,
             bounds: read.bounds,
-            is_required,
+            presence,
             // Null is one of the values of any JSON.
             is_nullable: read.is_nullable || read.kind == Kind::Any,
             print: match self.documents.value(&at)?.get("writeOnly") {
@@ -661,6 +696,27 @@ impl<'a> Types<'a> {
             },
             kind: read.kind,
         })
+    }
+
+    /// Whether the field at `at` of a declared type has a `default`. Rust writes the empty value.
+    fn has_default(&self, at: &At, kind: &Kind) -> Result<bool> {
+        let default = self.documents.value(at)?.get("default");
+        let Some(default) = default.filter(|_| list::DECLARED.contains(&at.file.as_str())) else {
+            return Ok(false);
+        };
+        let empty = match self.json(kind) {
+            Some(Json::Text) => "".into(),
+            Some(Json::Number) => 0.into(),
+            Some(Json::Flag) => false.into(),
+            Some(Json::List) => Value::Array(Vec::new()),
+            Some(Json::Object) | None => Value::Null,
+        };
+        if *default == empty {
+            Ok(true)
+        } else {
+            at.child("default")
+                .refuse("this is not the empty value of the type")
+        }
     }
 
     /// The field whose words tell the objects at `rows` apart.
@@ -907,13 +963,13 @@ impl<'a> Types<'a> {
             let is_equal = |a: &Field, b: &Field| {
                 a.name == b.name
                     && a.kind == b.kind
-                    && (a.is_required, a.is_nullable) == (b.is_required, b.is_nullable)
+                    && (a.is_required(), a.is_nullable) == (b.is_required(), b.is_nullable)
             };
             let has = |rows: &[Field], field: &Field| rows.iter().any(|row| is_equal(row, field));
             let lost = copies.iter().find(|field| !has(&fields, field));
             let new = fields
                 .iter()
-                .find(|field| field.is_required && !has(&copies, field));
+                .find(|field| field.is_required() && !has(&copies, field));
             if let Some(field) = lost.or(new) {
                 return copy.refuse(format_args!(
                     "{:?} is not the same as in {shape}",

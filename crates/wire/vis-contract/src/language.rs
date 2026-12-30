@@ -1,5 +1,9 @@
 //! Results of language tools: a format, a lint, a test run, a build or a REPL evaluation. Each
 //! language answers with the same fields. Coverage percentages are accessors, not fields.
+//!
+//! `vis-gen` writes the types that travel as they stand in memory. The results with findings stand
+//! here: on the wire, a finding that repeats travels once (`grouped`). A test compares their
+//! declared schema with the contract.
 
 pub mod grouped;
 use serde::{Deserialize, Serialize};
@@ -14,28 +18,7 @@ macro_rules! shape {
     };
 }
 
-// The worst comes first in the order. The doc comment is a part of each tool declaration.
-/// How bad a finding is.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[cfg_attr(feature = "manifest", derive(schemars::JsonSchema))]
-#[serde(rename_all = "lowercase")]
-pub enum Level {
-    #[default]
-    Error,
-    Warning,
-    Info,
-}
-
-impl Level {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Error => "error",
-            Self::Warning => "warning",
-            Self::Info => "info",
-        }
-    }
-}
+include!("language_gen.rs");
 
 shape! {
     /// One located finding from a linter, compiler or formatter.
@@ -71,7 +54,7 @@ impl fmt::Display for Diagnostic {
             }
         }
         row.push(' ');
-        row.push_str(self.level.as_str());
+        row.push_str(self.level.wire());
         if !self.rule.is_empty() {
             row.push(' ');
             row.push_str(&self.rule);
@@ -92,35 +75,6 @@ pub fn counts(diagnostics: &[Diagnostic]) -> (u32, u32) {
             Level::Warning => (errors, warnings.saturating_add(1)),
             Level::Info => (errors, warnings),
         })
-}
-
-shape! {
-    /// What formatting changed.
-    pub struct FormatResult {
-        pub language: String,
-        /// Files whose contents were rewritten.
-        pub changed: Vec<String>,
-        /// Files that were already formatted.
-        pub unchanged: Vec<String>,
-        /// Formatted text when a source string was formatted.
-        #[serde(default)]
-        pub source: String,
-        /// Whether the files on disk were rewritten.
-        #[serde(default)]
-        pub is_written: bool,
-        /// Lines formatting added, over every file or the source string.
-        #[serde(default)]
-        pub lines_added: u64,
-        /// Lines formatting removed; a changed line counts as removed and added.
-        #[serde(default)]
-        pub lines_removed: u64,
-        /// Command that ran, as argv; empty when the tool does not say.
-        #[serde(default)]
-        pub command: Vec<String>,
-        /// Who chose the command: project, global, or preset:<name>.
-        #[serde(default)]
-        pub chosen_by: String,
-    }
 }
 
 shape! {
@@ -202,85 +156,6 @@ shape! {
         pub line: u32,
         /// Why it failed: the reason first, its details below.
         pub message: String,
-    }
-}
-
-/// What a coverage gap is.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "manifest", derive(schemars::JsonSchema))]
-#[serde(rename_all = "lowercase")]
-pub enum GapKind {
-    #[default]
-    Line,
-    Branch,
-    Expression,
-}
-
-impl GapKind {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Line => "line",
-            Self::Branch => "branch",
-            Self::Expression => "expression",
-        }
-    }
-}
-
-shape! {
-    /// A place that never ran.
-    pub struct CoverageGap {
-        /// 1-based first line, or 0 when the tool located nothing.
-        pub line: u32,
-        /// 1-based last line; equal to `line` for one line.
-        pub end_line: u32,
-        pub kind: GapKind,
-        /// What never ran, such as the source text or `12 -> 14`.
-        pub detail: String,
-    }
-}
-
-shape! {
-    /// How much of one source file the tests ran, and where they did not.
-    pub struct FileCoverage {
-        pub path: String,
-        /// Measured points that ran: lines, or expressions.
-        pub covered: u64,
-        /// Measured points in the file.
-        pub total: u64,
-        #[serde(default)]
-        pub branches_covered: u64,
-        #[serde(default)]
-        pub branches_total: u64,
-        /// Places that never ran, in line order.
-        #[serde(default)]
-        pub gaps: Vec<CoverageGap>,
-    }
-}
-
-shape! {
-    /// Coverage of one test run.
-    pub struct CoverageResult {
-        pub language: String,
-        /// What the tool counts: lines, or expressions.
-        pub unit: String,
-        pub covered: u64,
-        pub total: u64,
-        /// Measured files, least covered first.
-        pub files: Vec<FileCoverage>,
-        /// Report file the run wrote, for other tools to read.
-        #[serde(default)]
-        pub report: String,
-        #[serde(default)]
-        pub branches_covered: u64,
-        #[serde(default)]
-        pub branches_total: u64,
-        /// Source files that the run did not measure. The counts leave them out.
-        #[serde(default)]
-        pub unmeasured: Vec<String>,
-        /// Whether the call selected some of the tests. Others can cover the gaps.
-        #[serde(default)]
-        pub is_partial: bool,
     }
 }
 
@@ -426,18 +301,6 @@ impl Serialize for TestResult {
 }
 
 shape! {
-    /// One file a build wrote.
-    pub struct BuildArtifact {
-        pub path: String,
-        /// What it is: wheel, sdist, jar, uberjar, binary or archive.
-        pub kind: String,
-        /// Size of the file in bytes, or 0 when unknown.
-        #[serde(default)]
-        pub size_bytes: u64,
-    }
-}
-
-shape! {
     /// What a build did.
     pub struct BuildResult {
         pub language: String,
@@ -459,53 +322,10 @@ pub diagnostics: Vec<Diagnostic>,
     }
 }
 
-shape! {
-    /// One evaluation in a kept REPL.
-    pub struct ReplResult {
-        pub language: String,
-        /// Stable id of the REPL, usually its project directory.
-        pub id: String,
-        /// Printed value of the last expression.
-        pub value: String,
-        /// Anything the evaluation printed.
-        pub output: String,
-        /// Error text; empty when the evaluation succeeded.
-        pub error: String,
-        pub duration_ms: u64,
-        /// Whether the REPL is still available.
-        pub is_running: bool,
-        /// The evaluated code, pretty-printed when it parses.
-        #[serde(default)]
-        pub code: String,
-        /// Structural repairs made to the code before it was evaluated.
-        #[serde(default)]
-        pub repairs: Vec<String>,
-    }
-}
-
-/// A kept REPL process.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "manifest", derive(schemars::JsonSchema))]
-pub struct ReplSession {
-    pub language: String,
-    pub id: String,
-    /// Directory the REPL runs in.
-    pub directory: String,
-    /// Command that launched it.
-    pub command: Vec<String>,
-    /// One of warming, ready, busy or stopped.
-    pub state: String,
-    /// Whether the process is alive now.
-    pub is_running: bool,
-    /// What happened, for the transcript.
-    #[serde(default)]
-    pub detail: String,
-}
-
 impl grouped::Finding for Diagnostic {
     type Site = grouped::DiagnosticSite;
     fn key(&self) -> (&str, &str, &str) {
-        (self.level.as_str(), &self.rule, &self.message)
+        (self.level.wire(), &self.rule, &self.message)
     }
     fn site(&self, position: usize) -> Self::Site {
         Self::Site {

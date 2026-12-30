@@ -19,7 +19,7 @@ use vis_extension::{
     CallContext, Error, Result,
     services::{HostService, ShellHandle, ShellTask},
 };
-use vis_lang::{ReplResult, ReplSession, Var};
+use vis_lang::{ReplResult, ReplSession, ReplState, Var};
 use vis_lang::{fs::PathExt as _, json::or_default};
 
 /// The oldest Node of a REPL: its driver needs `module.stripTypeScriptTypes`.
@@ -201,11 +201,11 @@ pub(crate) async fn call(
         Ok(active) => active,
         Err(_) if op == Op::Status => {
             let state = if project.warming.get() {
-                "warming"
+                ReplState::Warming
             } else {
-                "busy"
+                ReplState::Busy
             };
-            return session(id, state, vec![], state.into());
+            return session(id, state, vec![], state.wire().into());
         }
         Err(_) => return Err(Error::Busy),
     };
@@ -277,7 +277,12 @@ pub(crate) async fn call(
                         .await?
                 {
                     let live = active.as_ref().ok_or(Error::Closed)?;
-                    return session(id, "warming", live.command.clone(), "warming".into());
+                    return session(
+                        id,
+                        ReplState::Warming,
+                        live.command.clone(),
+                        "warming".into(),
+                    );
                 }
                 // A failed automatic launch should appear stopped, not break status.
                 let _ = finish_start(cx, &project, &mut active).await;
@@ -292,16 +297,16 @@ pub(crate) async fn call(
         })
         .unwrap_or_else(|| (vec![], "stopped".into()));
     let state = match active.as_ref() {
-        None => "stopped",
+        None => ReplState::Stopped,
         Some(live)
             if live
                 .outstanding
                 .as_ref()
                 .is_some_and(|path| !path.entry_exists()) =>
         {
-            "busy"
+            ReplState::Busy
         }
-        Some(_) => "ready",
+        Some(_) => ReplState::Ready,
     };
     noted(shown(id, state, command, detail), told)
 }
@@ -319,17 +324,17 @@ fn running(ready: &Ready) -> String {
     detail
 }
 
-fn session(id: String, state: &str, command: Vec<String>, detail: String) -> Result<Value> {
+fn session(id: String, state: ReplState, command: Vec<String>, detail: String) -> Result<Value> {
     encoded(shown(id, state, command, detail))
 }
 
-fn shown(id: String, state: &str, command: Vec<String>, detail: String) -> ReplSession {
+fn shown(id: String, state: ReplState, command: Vec<String>, detail: String) -> ReplSession {
     ReplSession {
         language: "javascript".into(),
         directory: id.clone(),
         id,
-        is_running: state != "stopped",
-        state: state.into(),
+        is_running: state != ReplState::Stopped,
+        state,
         command,
         detail,
     }
@@ -604,11 +609,12 @@ mod tests {
 
     #[test]
     fn sessions_keep_their_state_in_the_printable_result() {
-        for state in ["warming", "ready", "busy", "stopped"] {
-            let shown = session("project".into(), state, Vec::new(), state.into()).unwrap();
-            assert_eq!(shown["state"], state);
-            assert_eq!(shown["is_running"], state != "stopped");
-            assert_eq!(shown["text"], format!("javascript · {state}"));
+        for state in ReplState::ALL.iter().copied() {
+            let word = state.wire();
+            let shown = session("project".into(), state, Vec::new(), word.into()).unwrap();
+            assert_eq!(shown["state"], word);
+            assert_eq!(shown["is_running"], state != ReplState::Stopped);
+            assert_eq!(shown["text"], format!("javascript · {word}"));
         }
     }
 }

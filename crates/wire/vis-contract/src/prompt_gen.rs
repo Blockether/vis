@@ -217,7 +217,7 @@ pub struct PromptPart {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PromptResolveRequest {
-    /// What closed the decision: `done in \<sha\>`, or `rejected: why`.
+    /// What closed the decision: `done in <sha>`, or `rejected: why`.
     pub note: String,
 }
 

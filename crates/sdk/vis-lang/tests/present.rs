@@ -2,8 +2,8 @@
 use serde_json::{Value, json};
 use vis_lang::{
     BuildArtifact, BuildResult, CoverageGap, CoverageResult, Diagnostic, FileCoverage,
-    FormatResult, GapKind, Level, LintResult, Present, ReplResult, ReplSession, TestFailure,
-    TestResult, elapsed_label, present, time_reply,
+    FormatResult, GapKind, Level, LintResult, Present, ReplResult, ReplSession, ReplState,
+    TestFailure, TestResult, elapsed_label, present, time_reply,
 };
 
 /// The answer of the tool. Beside its text it is the plain result, field for field.
@@ -475,18 +475,19 @@ fn an_evaluation_shows_what_it_printed_and_gave() {
 
 #[test]
 fn a_session_shows_its_language_and_state() {
-    for state in ["warming", "ready", "busy", "stopped"] {
+    for state in ReplState::ALL.iter().copied() {
         let session = ReplSession {
             language: "rust".into(),
             id: "/repo".into(),
             directory: "/repo".into(),
             command: names(&["driver"]),
-            state: state.into(),
-            is_running: state != "stopped",
+            state,
+            is_running: state != ReplState::Stopped,
             detail: "bindings kept".into(),
         };
-        assert_eq!(text(session.clone()), format!("rust · {state}"));
-        assert_eq!(timed(session, 5), format!("rust · {state} · 5ms"));
+        let word = state.wire();
+        assert_eq!(text(session.clone()), format!("rust · {word}"));
+        assert_eq!(timed(session, 5), format!("rust · {word} · 5ms"));
     }
 }
 

@@ -30,32 +30,43 @@
     }
   ],
   "$defs": {
+    "level": {
+      "$comment": "The worst comes first in the order.",
+      "description": "How bad a finding is.",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ]
+    },
     "diagnostic": {
+      "description": "One located finding from a linter, compiler or formatter.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "path": {
+          "description": "File the finding is about; empty for a source string.",
           "type": "string"
         },
         "line": {
+          "description": "1-based line, or 0 when the tool located nothing.",
           "type": "integer",
           "minimum": 0
         },
         "column": {
+          "description": "1-based column, or 0 when the tool located nothing.",
           "type": "integer",
           "minimum": 0
         },
         "level": {
-          "enum": [
-            "error",
-            "warning",
-            "info"
-          ]
+          "$ref": "#/$defs/level"
         },
         "message": {
+          "description": "What the tool reported.",
           "type": "string"
         },
         "rule": {
+          "description": "Rule that fired; empty when the tool names none.",
           "type": "string"
         },
         "count": {
@@ -111,6 +122,7 @@
       }
     },
     "format_result": {
+      "description": "What formatting changed.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -118,39 +130,53 @@
           "type": "string"
         },
         "changed": {
+          "description": "Files whose contents were rewritten.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "unchanged": {
+          "description": "Files that were already formatted.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "source": {
-          "type": "string"
+          "description": "Formatted text when a source string was formatted.",
+          "type": "string",
+          "default": ""
         },
         "is_written": {
-          "type": "boolean"
+          "description": "Whether the files on disk were rewritten.",
+          "type": "boolean",
+          "default": false
         },
         "lines_added": {
+          "description": "Lines formatting added, over every file or the source string.",
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "default": 0
         },
         "lines_removed": {
+          "description": "Lines formatting removed; a changed line counts as removed and added.",
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "default": 0
         },
         "command": {
+          "description": "Command that ran, as argv; empty when the tool does not say.",
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "default": []
         },
         "chosen_by": {
-          "type": "string"
+          "description": "Who chose the command: project, global, or `preset:<name>`.",
+          "type": "string",
+          "default": ""
         }
       },
       "required": [
@@ -160,6 +186,7 @@
       ]
     },
     "lint_result": {
+      "description": "What a linter found.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -167,24 +194,29 @@
           "type": "string"
         },
         "files": {
+          "description": "Number of files the linter read.",
           "type": "integer",
           "minimum": 0
         },
         "errors": {
+          "description": "Findings at error level.",
           "type": "integer",
           "minimum": 0
         },
         "warnings": {
+          "description": "Findings at warning level.",
           "type": "integer",
           "minimum": 0
         },
         "diagnostics": {
+          "description": "The findings, in file order.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/diagnostic"
           }
         },
         "is_clean": {
+          "description": "Whether the linter reported nothing at all.",
           "type": "boolean"
         },
         "command": {
@@ -207,6 +239,7 @@
       ]
     },
     "syntax_result": {
+      "description": "Whether sources parse.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -214,16 +247,19 @@
           "type": "string"
         },
         "files": {
+          "description": "Number of files or source strings the parser read.",
           "type": "integer",
           "minimum": 0
         },
         "diagnostics": {
+          "description": "The first error in each source that does not parse, in file order.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/diagnostic"
           }
         },
         "is_clean": {
+          "description": "Whether every source parsed.",
           "type": "boolean"
         }
       },
@@ -235,20 +271,25 @@
       ]
     },
     "test_failure": {
+      "description": "One failing test.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "test": {
+          "description": "Test name as the runner spells it, nested names joined with ' › '.",
           "type": "string"
         },
         "path": {
+          "description": "File containing the test; empty when unknown.",
           "type": "string"
         },
         "line": {
+          "description": "1-based line, or 0 when the runner located nothing.",
           "type": "integer",
           "minimum": 0
         },
         "message": {
+          "description": "Why it failed: the reason first, its details below.",
           "type": "string"
         },
         "count": {
@@ -301,26 +342,36 @@
         ]
       }
     },
+    "gap_kind": {
+      "description": "What a coverage gap is.",
+      "enum": [
+        "line",
+        "branch",
+        "expression"
+      ]
+    },
     "coverage_gap": {
+      "description": "A place that never ran.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "line": {
+          "description": "1-based first line, or 0 when the tool located nothing.",
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 4294967295
         },
         "end_line": {
+          "description": "1-based last line; equal to `line` for one line.",
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 4294967295
         },
         "kind": {
-          "enum": [
-            "line",
-            "branch",
-            "expression"
-          ]
+          "$ref": "#/$defs/gap_kind"
         },
         "detail": {
+          "description": "What never ran, such as the source text or `12 -> 14`.",
           "type": "string"
         }
       },
@@ -332,6 +383,7 @@
       ]
     },
     "file_coverage": {
+      "description": "How much of one source file the tests ran, and where they did not.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -339,43 +391,32 @@
           "type": "string"
         },
         "covered": {
+          "description": "Measured points that ran: lines, or expressions.",
           "type": "integer",
           "minimum": 0
         },
         "total": {
+          "description": "Measured points in the file.",
           "type": "integer",
           "minimum": 0
         },
         "branches_covered": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "default": 0
         },
         "branches_total": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "default": 0
         },
         "gaps": {
+          "description": "Places that never ran, in line order.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/coverage_gap"
-          }
-        },
-        "percent": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100
-        },
-        "branch_percent": {
-          "anyOf": [
-            {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 100
-            },
-            {
-              "type": "null"
-            }
-          ]
+          },
+          "default": []
         }
       },
       "required": [
@@ -385,6 +426,7 @@
       ]
     },
     "coverage_result": {
+      "description": "Coverage of one test run.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -392,6 +434,7 @@
           "type": "string"
         },
         "unit": {
+          "description": "What the tool counts: lines, or expressions.",
           "type": "string"
         },
         "covered": {
@@ -403,47 +446,39 @@
           "minimum": 0
         },
         "files": {
+          "description": "Measured files, least covered first.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/file_coverage"
           }
         },
         "report": {
-          "type": "string"
+          "description": "Report file the run wrote, for other tools to read.",
+          "type": "string",
+          "default": ""
         },
         "branches_covered": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "default": 0
         },
         "branches_total": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "default": 0
         },
         "unmeasured": {
+          "description": "Source files that the run did not measure. The counts leave them out.",
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "default": []
         },
         "is_partial": {
-          "type": "boolean"
-        },
-        "percent": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100
-        },
-        "branch_percent": {
-          "anyOf": [
-            {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 100
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "description": "Whether the call selected some of the tests. Others can cover the gaps.",
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
@@ -455,6 +490,7 @@
       ]
     },
     "test_result": {
+      "description": "What a test run did.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -462,6 +498,7 @@
           "type": "string"
         },
         "total": {
+          "description": "Tests the runner executed.",
           "type": "integer",
           "minimum": 0
         },
@@ -470,6 +507,7 @@
           "minimum": 0
         },
         "failed": {
+          "description": "Tests that failed or errored.",
           "type": "integer",
           "minimum": 0
         },
@@ -478,6 +516,7 @@
           "minimum": 0
         },
         "duration_ms": {
+          "description": "Wall time of the run in milliseconds.",
           "type": "integer",
           "minimum": 0
         },
@@ -488,12 +527,15 @@
           }
         },
         "output": {
+          "description": "Tail of the runner's own output. A clean run leaves it out, except a note that there is no coverage.",
           "type": "string"
         },
         "is_passed": {
+          "description": "Whether the run finished with no failure.",
           "type": "boolean"
         },
         "coverage": {
+          "description": "Coverage of the run; absent unless it was asked for.",
           "anyOf": [
             {
               "$ref": "#/$defs/coverage_result"
@@ -516,6 +558,7 @@
       ]
     },
     "build_artifact": {
+      "description": "One file a build wrote.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -523,11 +566,14 @@
           "type": "string"
         },
         "kind": {
+          "description": "What it is: wheel, sdist, jar, uberjar, binary or archive.",
           "type": "string"
         },
         "size_bytes": {
+          "description": "Size of the file in bytes, or 0 when unknown.",
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "default": 0
         }
       },
       "required": [
@@ -536,6 +582,7 @@
       ]
     },
     "build_result": {
+      "description": "What a build did.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -543,6 +590,7 @@
           "type": "string"
         },
         "target": {
+          "description": "What was built, as the toolchain names it.",
           "type": "string"
         },
         "artifacts": {
@@ -570,9 +618,11 @@
           "minimum": 0
         },
         "output": {
+          "description": "Tail of the toolchain's own output.",
           "type": "string"
         },
         "is_built": {
+          "description": "Whether the build finished without an error.",
           "type": "boolean"
         }
       },
@@ -587,6 +637,7 @@
       ]
     },
     "repl_result": {
+      "description": "One evaluation in a kept REPL.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -594,15 +645,19 @@
           "type": "string"
         },
         "id": {
+          "description": "Stable id of the REPL, usually its project directory.",
           "type": "string"
         },
         "value": {
+          "description": "Printed value of the last expression.",
           "type": "string"
         },
         "output": {
+          "description": "Anything the evaluation printed.",
           "type": "string"
         },
         "error": {
+          "description": "Error text; empty when the evaluation succeeded.",
           "type": "string"
         },
         "duration_ms": {
@@ -610,16 +665,21 @@
           "minimum": 0
         },
         "is_running": {
+          "description": "Whether the REPL is still available.",
           "type": "boolean"
         },
         "code": {
-          "type": "string"
+          "description": "The evaluated code, pretty-printed when it parses.",
+          "type": "string",
+          "default": ""
         },
         "repairs": {
+          "description": "Structural repairs made to the code before it was evaluated.",
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "default": []
         }
       },
       "required": [
@@ -632,7 +692,17 @@
         "is_running"
       ]
     },
+    "repl_state": {
+      "description": "What a kept REPL does now.",
+      "enum": [
+        "warming",
+        "ready",
+        "busy",
+        "stopped"
+      ]
+    },
     "repl_session": {
+      "description": "A kept REPL process.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -643,22 +713,27 @@
           "type": "string"
         },
         "directory": {
+          "description": "Directory the REPL runs in.",
           "type": "string"
         },
         "command": {
+          "description": "Command that launched it.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "state": {
-          "type": "string"
+          "$ref": "#/$defs/repl_state"
         },
         "is_running": {
+          "description": "Whether the process is alive now.",
           "type": "boolean"
         },
         "detail": {
-          "type": "string"
+          "description": "What happened, for the transcript.",
+          "type": "string",
+          "default": ""
         }
       },
       "required": [
