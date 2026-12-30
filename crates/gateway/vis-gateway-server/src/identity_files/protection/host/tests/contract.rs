@@ -1,0 +1,399 @@
+//! One identity contract, two real host fixtures. No socket or running gateway.
+use crate::{
+    client_proof::{
+        portal::hex,
+        site::{Installation, Site},
+    },
+    server::identity::{self, local::LocalHttp},
+};
+use http_body_util::{BodyExt, Full};
+use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
+use hyper_util::rt::TokioIo;
+use vis_crypto::IdentityId;
+use vis_gateway_core::Header;
+
+#[derive(serde::Serialize)]
+pub struct Begin<'a> {
+    pub client: &'a [u8; 32],
+}
+#[derive(serde::Deserialize)]
+pub struct Challenge {
+    pub attempt: [u8; 32],
+    pub document: String,
+}
+#[derive(serde::Serialize)]
+pub struct Finish {
+    pub attempt: [u8; 32],
+    pub proof: String,
+}
+#[derive(serde::Deserialize)]
+struct Login {
+    ticket: String,
+}
+#[derive(serde::Deserialize)]
+struct Session {
+    human: [u8; 32],
+    role: String,
+}
+#[derive(serde::Deserialize)]
+struct Status {
+    gateway: [u8; 32],
+    claimed: bool,
+}
+#[derive(serde::Deserialize)]
+struct People {
+    people: Vec<Person>,
+}
+#[derive(serde::Deserialize)]
+struct Person {
+    human: String,
+    role: String,
+}
+
+pub enum Http<'a, 'slot> {
+    Local(LocalHttp<'a, 'slot>),
+    Remote,
+}
+
+pub trait Fixture {
+    fn visit<T>(&self, run: impl AsyncFnOnce(&Http<'_, '_>) -> T) -> T;
+    fn revoke(&self, device: IdentityId);
+}
+
+pub struct Device<'a> {
+    pub id: IdentityId,
+    pub sign: &'a dyn Fn(&[u8]) -> Vec<u8>,
+}
+
+// Use the authenticated Site with isolated session pins, not a public data route.
+pub fn resources_and_expiry<I: Installation>(
+    site: &mut Site<I>,
+    phone: Device<'_>,
+    root: &std::path::Path,
+) {
+    use crate::{
+        client_proof::session::{Members, Sessions},
+        identity_files::bootstrap::SessionPins,
+    };
+    use std::{fs, os::unix::fs::DirBuilderExt};
+    use vis_store::{NavigationStore, NewProject, NewSession};
+    use vis_store_sqlite::{
+        SqliteStore,
+        ownership::session::{
+            Binding,
+            browse::{Item, Query, View},
+            provision,
+        },
+    };
+    let device = phone.id.as_bytes();
+    let (attempt, document) = site.begin_login(device).unwrap();
+    let proof = (phone.sign)(&document);
+    let mut credential = site.finish_login(&attempt, &proof).unwrap();
+    let (state, target, _) = site.resume(device, credential.ticket()).unwrap();
+    let parties = state.people.parties(target).unwrap();
+    let store = SqliteStore::memory().unwrap();
+    let directory = root.join("contract-pins");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&directory)
+        .unwrap();
+    let pins = SessionPins::open(&directory, target.gateway, |id| id == target.human).unwrap();
+    pins.provision(&store, target.human).unwrap();
+    let own = pins.owner(target.gateway, target.human).unwrap();
+    let sessions = Sessions {
+        authority: &*state.authority,
+        store: &store,
+        members: &pins,
+    };
+    let input = NewSession {
+        root: "/private".into(),
+        ..Default::default()
+    };
+    let private = sessions
+        .create(&credential, target, &parties, &input)
+        .unwrap();
+    assert!(
+        sessions
+            .resume(&credential, target, &parties, &private)
+            .is_ok()
+    );
+    let other = Binding {
+        row: provision(&store, "another-person").unwrap(),
+        subject: "another-person".into(),
+    };
+    let hidden = other
+        .create(
+            &store,
+            &NewSession {
+                root: "/hidden".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        sessions
+            .resume(&credential, target, &parties, &hidden)
+            .is_err()
+    );
+    let group = |row: &str, name: &str, id: &str, root: &str| {
+        let project = store
+            .project_create(&NewProject {
+                owner_id: Some(row.into()),
+                root: Some(root.into()),
+                name: name.into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let space = store.space_create(Some(row), name, None).unwrap();
+        store.session_set_project(id, Some(&project.id)).unwrap();
+        assert!(store.space_add_session(&space.id, id).unwrap());
+        (project.id, space.id)
+    };
+    let visible = sessions
+        .create(&credential, target, &parties, &input)
+        .unwrap();
+    let (project, space) = group(&own, "Visible", &visible, &input.root);
+    let (foreign, restricted) = group(&other.row, "Hidden", &hidden, "/hidden");
+    assert!(store.space_add_session(&restricted, &visible).is_err());
+    let query = Query {
+        view: View::Groups,
+        project: None,
+        group: None,
+        session: None,
+        text: "",
+        limit: 10,
+        offset: 0,
+    };
+    let browse = |q| sessions.browse(&credential, target, &parties, q).unwrap();
+    assert_eq!(
+        browse(query).items,
+        [Item::Group {
+            id: space.clone(),
+            name: "Visible".into(),
+            sessions: 1
+        }]
+    );
+    let page = Query {
+        view: View::Sessions,
+        project: Some(&project),
+        group: Some(&space),
+        ..query
+    };
+    assert!(matches!(browse(page).items.as_slice(), [Item::Session{id,..}] if id == &visible));
+    assert_eq!(
+        browse(Query {
+            project: Some(&foreign),
+            ..query
+        })
+        .total,
+        0
+    );
+    assert_eq!(
+        browse(Query {
+            group: Some(&restricted),
+            ..query
+        })
+        .total,
+        0
+    );
+    state.authority.expire(&mut credential);
+    // Reconstruct from the expired ticket just as Site does on the next request.
+    // Refresh remains possible, but resource access must fail.
+    let expired = state
+        .authority
+        .resume(target, &parties, credential.ticket())
+        .unwrap();
+    assert!(sessions.browse(&expired, target, &parties, page).is_err());
+    assert!(
+        sessions
+            .resume(&expired, target, &parties, &private)
+            .is_err()
+    );
+    assert!(site.resume(device, credential.ticket()).is_err());
+}
+
+pub async fn post(
+    http: &Http<'_, '_>,
+    path: &str,
+    headers: &[(Header, &str)],
+    body: &[u8],
+    expected: StatusCode,
+) -> Bytes {
+    let mut builder = Request::post(path)
+        .header(Header::Host.name(), "127.0.0.1")
+        .header(Header::ContentType.name(), "application/json");
+    for (name, value) in headers {
+        builder = builder.header(name.name(), *value);
+    }
+    let request = builder
+        .body(Full::new(Bytes::copy_from_slice(body)))
+        .unwrap();
+    let (status, headers, body) = match http {
+        Http::Remote => {
+            assert!(identity::accepts(path));
+            let (status, headers, bytes) = identity::probe(request).await;
+            (
+                StatusCode::from_u16(status).unwrap(),
+                headers,
+                Bytes::from(bytes),
+            )
+        }
+        Http::Local(http) => local_request(http, request).await,
+    };
+    assert_eq!(status, expected, "{path}");
+    assert_eq!(headers[hyper::header::CACHE_CONTROL], "no-store");
+    if expected == StatusCode::FORBIDDEN {
+        assert!(body.is_empty());
+    }
+    body
+}
+
+async fn local_request(
+    http: &LocalHttp<'_, '_>,
+    request: Request<Full<Bytes>>,
+) -> (StatusCode, hyper::HeaderMap, Bytes) {
+    // Buffer the complete genesis even if the server refuses at the header boundary.
+    let (client, server) = tokio::io::duplex(128 * 1024);
+    let request = async {
+        let (mut sender, connection) = http1::handshake(TokioIo::new(client)).await.unwrap();
+        let send = async {
+            let (parts, body) = sender.send_request(request).await.unwrap().into_parts();
+            (
+                parts.status,
+                parts.headers,
+                body.collect().await.unwrap().to_bytes(),
+            )
+        };
+        let (result, bytes) = tokio::join!(connection, send);
+        result.unwrap();
+        bytes
+    };
+    let (_idle, first) = tokio::io::duplex(128);
+    let mut sockets = [first, server].into_iter();
+    let serve = http.serve(async || match sockets.next() {
+        Some(stream) => Ok(stream),
+        None => std::future::pending().await,
+    });
+    tokio::select! {
+        result = serve => panic!("LOCAL stopped: {result:?}"),
+        result = tokio::time::timeout(std::time::Duration::from_secs(5), request) =>
+            result.expect("idle peer blocked HTTP"),
+    }
+}
+const SESSION: &str = "/v1/identity/session";
+const PEOPLE: &str = "/v1/identity/people";
+const BEGIN: &str = "/v1/identity/login/begin";
+const FINISH: &str = "/v1/identity/login/finish";
+
+fn begin(id: IdentityId) -> Vec<u8> {
+    vis_codec::json::to_vec(&Begin {
+        client: id.as_bytes(),
+    })
+    .unwrap()
+}
+
+async fn challenge(http: &Http<'_, '_>, id: IdentityId) -> Challenge {
+    serde_json::from_slice(&post(http, BEGIN, &[], &begin(id), StatusCode::OK).await).unwrap()
+}
+
+fn proof(challenge: &Challenge, phone: &Device<'_>) -> Vec<u8> {
+    vis_codec::json::to_vec(&Finish {
+        attempt: challenge.attempt,
+        proof: String::from_utf8((phone.sign)(challenge.document.as_bytes())).unwrap(),
+    })
+    .unwrap()
+}
+
+pub async fn login(http: &Http<'_, '_>, phone: &Device<'_>) -> String {
+    let finish = proof(&challenge(http, phone.id).await, phone);
+    let body = post(http, FINISH, &[], &finish, StatusCode::OK).await;
+    let login: Login = serde_json::from_slice(&body).unwrap();
+    post(http, FINISH, &[], &finish, StatusCode::FORBIDDEN).await;
+    format!("Vis-Identity {}.{}", hex(phone.id.as_bytes()), login.ticket)
+}
+
+async fn access(http: &Http<'_, '_>, ticket: &str, owner: IdentityId) {
+    let headers = [(Header::Authorization, ticket)];
+    let bytes = post(http, SESSION, &headers, b"{}", StatusCode::OK).await;
+    let session: Session = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(&session.human, owner.as_bytes());
+    assert_eq!(session.role, "Owner");
+    let bytes = post(http, PEOPLE, &headers, b"{}", StatusCode::OK).await;
+    let people: People = serde_json::from_slice(&bytes).unwrap();
+    let [person] = people.people.as_slice() else {
+        panic!("expected only the owner")
+    };
+    assert_eq!(person.human, hex(owner.as_bytes()));
+    assert_eq!(person.role, "Owner");
+}
+
+async fn denied(http: &Http<'_, '_>, headers: &[(Header, &str)]) {
+    for path in [
+        SESSION,
+        PEOPLE,
+        "/v1/identity/projects",
+        "/v1/identity/logout",
+    ] {
+        post(http, path, headers, b"{}", StatusCode::FORBIDDEN).await;
+    }
+}
+
+pub fn lifecycle(
+    fixture: &impl Fixture,
+    gateway: IdentityId,
+    owner: IdentityId,
+    phone: Device<'_>,
+    other: Device<'_>,
+) {
+    let ticket = fixture.visit(async |http| {
+        let body = post(http, "/v1/identity/status", &[], b"{}", StatusCode::OK).await;
+        let status: Status = serde_json::from_slice(&body).unwrap();
+        assert_eq!(&status.gateway, gateway.as_bytes());
+        assert!(status.claimed);
+        for unknown in [owner, other.id] {
+            post(http, BEGIN, &[], &begin(unknown), StatusCode::FORBIDDEN).await;
+        }
+        let attempt = challenge(http, phone.id).await;
+        for signer in [&other, &phone] {
+            post(
+                http,
+                FINISH,
+                &[],
+                &proof(&attempt, signer),
+                StatusCode::FORBIDDEN,
+            )
+            .await;
+        }
+        let ticket = login(http, &phone).await;
+        let auth = (Header::Authorization, ticket.as_str());
+        denied(http, &[]).await;
+        denied(http, &[(Header::Authorization, "Bearer legacy")]).await;
+        denied(http, &[auth, (Header::Origin, "https://elsewhere")]).await;
+        let forged = format!(
+            "Vis-Identity {}.{}",
+            hex(phone.id.as_bytes()),
+            "0".repeat(128)
+        );
+        let swapped = ticket.replace(&hex(phone.id.as_bytes()), &hex(other.id.as_bytes()));
+        for invalid in [&forged, &swapped] {
+            denied(http, &[(Header::Authorization, invalid)]).await;
+        }
+        access(http, &ticket, owner).await;
+        ticket
+    });
+    fixture.visit(async |http| {
+        access(http, &ticket, owner).await;
+        let headers = [(Header::Authorization, ticket.as_str())];
+        post(http, "/v1/identity/logout", &headers, b"{}", StatusCode::OK).await;
+        denied(http, &headers).await;
+    });
+    let current = fixture.visit(async |http| {
+        denied(http, &[(Header::Authorization, &ticket)]).await;
+        login(http, &phone).await
+    });
+    fixture.revoke(phone.id);
+    fixture.visit(async |http| {
+        denied(http, &[(Header::Authorization, &current)]).await;
+        post(http, BEGIN, &[], &begin(phone.id), StatusCode::FORBIDDEN).await;
+    });
+}

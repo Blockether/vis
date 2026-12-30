@@ -86,6 +86,15 @@ impl Host {
             .unwrap()
     }
 
+    fn enroll(&self, client: &Client) {
+        self.unlocked(|devices| {
+            let doc = devices.begin(client.genesis.clone(), [4; 32])?.to_vec();
+            devices.test_finish(&client.proof(&doc), |_| Ok(sha256_hex(&doc)))?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
     fn unlocked<T>(
         &self,
         action: impl FnOnce(&mut LocalDevices<'_>) -> Result<T, StoreError>,
@@ -183,12 +192,7 @@ fn local_site_restores_only_approved_devices_and_honors_revocation() {
     let pair = host.initialize().installation;
     let client = Client::new(22);
     let other = Client::new(26);
-    host.unlocked(|devices| {
-        let doc = devices.begin(client.genesis.clone(), [4; 32])?.to_vec();
-        devices.test_finish(&client.proof(&doc), |_| Ok(sha256_hex(&doc)))?;
-        Ok(())
-    })
-    .unwrap();
+    host.enroll(&client);
     let reads = std::cell::Cell::new(0);
     let read = |input| {
         assert!(matches!(input, Input::Unlock));
@@ -202,6 +206,15 @@ fn local_site_restores_only_approved_devices_and_honors_revocation() {
             assert!(
                 site.begin_claim(Zeroizing::new([0; 32]), [vec![], vec![]], [1; 32])
                     .is_err()
+            );
+            use crate::identity_files::protection::host::tests::contract;
+            contract::resources_and_expiry(
+                site,
+                contract::Device {
+                    id: client.id,
+                    sign: &|doc| client.proof(doc),
+                },
+                &host.root,
             );
             assert!(site.begin_login(other.id.as_bytes()).is_err());
             let (attempt, doc) = site.begin_login(client.id.as_bytes()).unwrap();

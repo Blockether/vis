@@ -192,21 +192,14 @@ fn a_ticket_past_its_access_period_is_refused() {
     let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
     let mut site = Site::open(installed(&host), &host.root).unwrap();
     claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
-    let device = phone.id.as_bytes();
-    let (attempt, document) = site.begin_login(device).unwrap();
-    let proof = phone.sign(Purpose::ClientProof, &document);
-    let mut credential = site.finish_login(&attempt, &proof).unwrap();
-    let (state, target, _) = site.resume(device, credential.ticket()).unwrap();
-    state.authority.expire(&mut credential);
-    // Still inside the refresh period, so only the access check can refuse it.
-    let parties = state.people.parties(target).unwrap();
-    assert!(
-        state
-            .authority
-            .resume(target, &parties, credential.ticket())
-            .is_ok()
+    super::contract::resources_and_expiry(
+        &mut site,
+        super::contract::Device {
+            id: phone.id,
+            sign: &|doc| phone.sign(Purpose::ClientProof, doc),
+        },
+        &host.root,
     );
-    assert!(site.resume(device, credential.ticket()).is_err());
 }
 
 /// One request through the HTTP entry. `None` is a refusal.
@@ -264,29 +257,18 @@ async fn the_signer_is_served_only_by_an_activated_gateway_that_embeds_it() {
     crate::server::identity::close();
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn the_owner_claims_logs_in_and_logs_out_over_http() {
-    let _turn = crate::server::identity::alone().await;
+async fn claim_over_http(
+    host: &Host,
+    secret: &[u8; 32],
+    gateway: IdentityId,
+    alice: &Key,
+    phone: &Key,
+) {
     use serde_json::json;
-    let (host, secret, gateway) = remote("site-http");
-    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
     let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
     assert!(!crate::server::identity::accepts("/v1/identity/status"));
-    // The vault outlives the portal only here; the real one opens the platform store.
-    let vault: &'static Memory = Box::leak(Box::new(Memory(vis_codec::lock::Lock::new(
-        host.vault
-            .0
-            .lock()
-            .iter()
-            .map(|(k, v)| (*k, v.clone()))
-            .collect(),
-    ))));
-    let open = || {
-        crate::server::identity::close();
-        let installed = Installed::new(&host.root, &host.home, move |_: &str| Ok(vault));
-        crate::server::identity::install(Box::new(Site::open(installed, &host.root).unwrap()));
-    };
-    open();
+    let _portal = crate::server::identity::PortalGuard;
+    restart(host);
     let status = post("status", &[], json!({})).await.unwrap();
     assert_eq!(
         status,
@@ -302,7 +284,7 @@ async fn the_owner_claims_logs_in_and_logs_out_over_http() {
     let same = [("origin", "https://vis.test")];
     let reply = post("claim/begin", &same, begin.clone()).await.unwrap();
     let document = reply["document"].as_str().unwrap().as_bytes();
-    let challenge = Startup::owner_challenge(gateway, &secret).unwrap();
+    let challenge = Startup::owner_challenge(gateway, secret).unwrap();
     let junk = json!({"attempt": vec![0; 32], "owner": "", "human": "", "client": ""});
     assert!(post("claim/finish", &[], junk).await.is_none());
     let finish = json!({
@@ -314,67 +296,56 @@ async fn the_owner_claims_logs_in_and_logs_out_over_http() {
     assert!(post("claim/finish", &[], finish.clone()).await.is_some());
     assert!(post("claim/finish", &[], finish).await.is_none());
     assert!(post("claim/begin", &[], begin).await.is_none());
+}
 
-    // Restart, then log in with the device key alone.
-    open();
-    let stranger = json!({"client": alice.id.as_bytes()});
-    assert!(post("login/begin", &[], stranger).await.is_none());
-    let attempt = |signer: &Key, reply: &serde_json::Value| {
-        let document = reply["document"].as_str().unwrap().as_bytes();
-        json!({"attempt": reply["attempt"], "proof": text(signer.sign(Purpose::ClientProof, document))})
-    };
-    let reply = post("login/begin", &[], login.clone()).await.unwrap();
-    assert!(
-        post("login/finish", &[], attempt(&alice, &reply))
-            .await
-            .is_none()
-    );
-    // A failed proof consumes the attempt.
-    assert!(
-        post("login/finish", &[], attempt(&phone, &reply))
-            .await
-            .is_none()
-    );
-    let reply = post("login/begin", &[], login).await.unwrap();
-    let done = post("login/finish", &[], attempt(&phone, &reply))
-        .await
+struct Remote<'a> {
+    host: &'a Host,
+    runtime: &'a tokio::runtime::Runtime,
+}
+impl super::contract::Fixture for Remote<'_> {
+    fn visit<T>(&self, run: impl AsyncFnOnce(&super::contract::Http<'_, '_>) -> T) -> T {
+        restart(self.host);
+        let _portal = crate::server::identity::PortalGuard;
+        self.runtime.block_on(run(&super::contract::Http::Remote))
+    }
+    fn revoke(&self, device: IdentityId) {
+        let mut site = reopened(self.host);
+        let authority = &site.state().unwrap().authority;
+        authority
+            .revoke(authority.approved(device).unwrap())
+            .unwrap();
+    }
+}
+
+#[test]
+fn owner_contract_remote() {
+    use super::contract::{Device, lifecycle};
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
         .unwrap();
-    assert!(
-        post("login/finish", &[], attempt(&phone, &reply))
-            .await
-            .is_none()
+    let _turn = runtime.block_on(crate::server::identity::alone());
+    let (host, secret, gateway) = remote("site-contract");
+    let alice = Key::new(Kind::Human, 7);
+    let phone = Key::new(Kind::Client, 40);
+    let other = Key::new(Kind::Client, 60);
+    runtime.block_on(claim_over_http(&host, &secret, gateway, &alice, &phone));
+    lifecycle(
+        &Remote {
+            host: &host,
+            runtime: &runtime,
+        },
+        gateway,
+        alice.id,
+        Device {
+            id: phone.id,
+            sign: &|doc| phone.sign(Purpose::ClientProof, doc),
+        },
+        Device {
+            id: other.id,
+            sign: &|doc| other.sign(Purpose::ClientProof, doc),
+        },
     );
-
-    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
-    let ticket = done["ticket"].as_str().unwrap();
-    let bearer = format!("Vis-Identity {}.{ticket}", hex(phone.id.as_bytes()));
-    let signed = [("authorization", bearer.as_str())];
-    let session = post("session", &signed, json!({})).await.unwrap();
-    assert_eq!(
-        session,
-        json!({"human": alice.id.as_bytes(), "role": "Owner"})
-    );
-    assert!(post("session", &[], json!({})).await.is_none());
-    let crossed = [signed[0], foreign[0]];
-    assert!(post("session", &crossed, json!({})).await.is_none());
-    let forged = format!(
-        "Vis-Identity {}.{}",
-        hex(phone.id.as_bytes()),
-        "0".repeat(128)
-    );
-    assert!(
-        post("session", &[("authorization", forged.as_str())], json!({}))
-            .await
-            .is_none()
-    );
-
-    // The ticket survives a restart, but never a logout.
-    open();
-    assert!(post("session", &signed, json!({})).await.is_some());
-    assert!(post("logout", &signed, json!({})).await.is_some());
-    assert!(post("session", &signed, json!({})).await.is_none());
-    open();
-    assert!(post("session", &signed, json!({})).await.is_none());
 }
 
 #[test]

@@ -1,3 +1,4 @@
+pub(super) mod contract;
 mod local;
 pub(super) use local::activation::{
     redirected_activation, terminal_activation, terminal_operator, terminal_recovery,
