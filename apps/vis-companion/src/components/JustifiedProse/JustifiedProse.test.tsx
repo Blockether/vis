@@ -190,6 +190,7 @@ beforeEach(() => {
 
 afterEach(() => {
   window.getSelection()?.removeAllRanges();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   if (originalFonts) Object.defineProperty(document, 'fonts', originalFonts);
@@ -442,6 +443,22 @@ describe('justified prose', () => {
     expect(endings(prose)[0]).toBe('start');
   });
 
+  it('leaves the observed box intact until the frame after a resize', async () => {
+    const view = render(<Markdown>{coded}</Markdown>);
+    await settle();
+    const prose = view.getByRole('paragraph');
+    const line = prose.firstChild;
+    const measured = reads.mock.calls.length;
+    width = 400;
+    delivered(prose);
+    delivered(prose);
+    expect(prose.firstChild).toBe(line);
+    expect(reads.mock.calls.length).toBe(measured);
+    await frame();
+    expect(prose).not.toHaveAttribute('data-justified-lines');
+    expect(reads.mock.calls.length).toBeGreaterThan(measured);
+  });
+
   it('reads one step of its column again and returns to native lines that read well', async () => {
     const view = render(<Markdown>{coded}</Markdown>);
     await settle();
@@ -451,10 +468,12 @@ describe('justified prose', () => {
     expect(prose).toHaveAttribute('data-justified-lines');
     width = 400;
     delivered(prose);
+    await frame();
     expect(prose).not.toHaveAttribute('data-justified-lines');
     width = 240;
     await frame(100);
     delivered(prose);
+    await frame();
     expect(endings(prose)).toEqual(['start', 'justify', 'justify', 'start']);
   });
 
@@ -473,6 +492,7 @@ describe('justified prose', () => {
       // The next width is a single step, not a drag.
       width = 240;
       delivered(prose);
+      await frame();
       expect(endings(prose)).toEqual(['start', 'justify', 'justify', 'start']);
     } finally {
       root.removeProperty('--edge');
@@ -480,17 +500,20 @@ describe('justified prose', () => {
   });
 
   it('rides native lines while its column moves and reads them where it rests', async () => {
+    // Keep the two frames inside the drag interval even on a busy runner.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     const view = render(<Markdown>{coded}</Markdown>);
     await settle();
     const prose = view.getByRole('paragraph');
     delivered(prose);
     width = 400;
     delivered(prose);
+    await act(() => vi.advanceTimersByTimeAsync(16));
     width = 240;
     delivered(prose);
+    await act(() => vi.advanceTimersByTimeAsync(16));
     expect(prose).not.toHaveAttribute('data-justified-lines');
-    await frame(120);
-    await frame();
+    await act(() => vi.advanceTimersByTimeAsync(120));
     expect(endings(prose)).toEqual(['start', 'justify', 'justify', 'start']);
   });
 
@@ -507,6 +530,7 @@ describe('justified prose', () => {
     const markup = prose.innerHTML;
     width = 400;
     delivered(prose);
+    await frame();
     expect(prose.innerHTML).toBe(markup);
     expect(window.getSelection()!.toString()).toBe(codedText);
     window.getSelection()!.removeAllRanges();

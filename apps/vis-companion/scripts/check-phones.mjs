@@ -49,9 +49,29 @@ async function hitArea(control) {
   assert.deepEqual(hits, [true, true, true], String(control));
 }
 
+// ResizeObserver reports skipped notifications through window.error, even when
+// Playwright sees no uncaught exception.
+function watchPreviewResize() {
+  window.resizeErrors = [];
+  window.addEventListener('error', event => {
+    if (event.message?.includes('ResizeObserver')) {
+      window.resizeErrors.push(`${innerWidth}x${innerHeight} ${event.message}`);
+    }
+  });
+}
+
+async function checkPreviewResize(page) {
+  const errors = await page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return window.resizeErrors;
+  });
+  assert.deepEqual(errors, [], 'Resizing the Settings preview must not skip layout notifications');
+}
+
 export async function checkPhones(browser, base) {
   const page = await browser.newPage({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
   try {
+    await page.addInitScript(watchPreviewResize);
     await page.addInitScript(() => localStorage.setItem('CapacitorStorage.vis.themePref', 'modern-light'));
     await page.goto(base + 'tests/pages/index.html?page=Settings&state=navigation&theme=modern-light');
     await page.waitForSelector('body[data-page-ready=navigation]');
@@ -119,12 +139,14 @@ export async function checkPhones(browser, base) {
     for (const button of await mode.getByRole('radio').all()) await hitArea(button);
     await page.getByRole('button', { name: 'All settings' }).click();
     await search.waitFor();
+    await checkPreviewResize(page);
   } finally {
     await page.close();
   }
 
   const desktop = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   try {
+    await desktop.addInitScript(watchPreviewResize);
     await desktop.goto(base + 'tests/pages/index.html?page=Settings&state=navigation&theme=blockether-light');
     await desktop.getByRole('button', { name: 'Application', exact: true }).click();
     await desktop.locator('th[scope=row]').first().waitFor();
@@ -154,6 +176,7 @@ export async function checkPhones(browser, base) {
     await checkApplicationRows(desktop, 34);
     await shared.evaluate((el) => el.remove());
     await checkApplicationRows(desktop, 28);
+    await checkPreviewResize(desktop);
   } finally {
     await desktop.close();
   }

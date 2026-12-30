@@ -203,8 +203,8 @@ type Paragraph = {
   revert: () => void;
   /** Read the native lines; the returned call commits them. */
   read: (width: number) => () => void;
-  /** Its box changed size: `step` reads it again now, `ride` keeps native lines meanwhile. */
-  resized: () => 'step' | 'ride' | null;
+  /** A step reads the new lines. A drag keeps native lines until the width settles. */
+  resized: (width: number) => 'step' | 'ride' | null;
   fontsChanged: () => void;
   isSelected: () => boolean;
 };
@@ -214,6 +214,8 @@ type View = { top: number; bottom: number };
 const paragraphs = new Map<Element, Paragraph>();
 /** Registered by the current commit, placed after all of its layout effects. */
 const placing = new Set<Paragraph>();
+/** Keep the last width actually reported, even if a theme change runs before the frame. */
+const resized = new Map<Paragraph, number>();
 /** Near and stale: read by `pump`, nearest to the reader first. */
 const waiting = new Set<Paragraph>();
 /** Left as they stand while a native selection covers them. */
@@ -383,7 +385,10 @@ function schedulePump() {
 
 /** Read waiting prose nearest to the reader first, within one frame's budget. */
 function pump() {
+  // Width checks can add to `waiting`. Keep this frame scheduled until they finish.
+  if (resized.size) flushResizes();
   frame = 0;
+  if (!waiting.size) return;
   const views = new Map<Element | null, View>();
   const ready: [paragraph: Paragraph, distance: number][] = [];
   for (const paragraph of waiting) {
@@ -403,19 +408,25 @@ function pump() {
   );
 }
 
-/**
- * One observer reports every paragraph that changed size in this frame, after layout and
- * before paint. Their lines are read together, on one layout.
- */
+// Replacing line spans can resize both the paragraph and its observed parent.
+// Only collect here. Writing during delivery would skip their next notifications.
 function resizedAll(entries: ResizeObserverEntry[]) {
-  const steps: Paragraph[] = [];
-  const rides: Paragraph[] = [];
   for (const entry of entries) {
     const paragraph = paragraphs.get(entry.target);
-    const change = paragraph?.resized();
-    if (change === 'step') steps.push(paragraph!);
-    else if (change === 'ride') rides.push(paragraph!);
+    if (paragraph) resized.set(paragraph, parseFloat(getComputedStyle(entry.target).width) || 0);
   }
+  if (resized.size) schedulePump();
+}
+
+function flushResizes() {
+  const steps: Paragraph[] = [];
+  const rides: Paragraph[] = [];
+  for (const [paragraph, width] of resized) {
+    const change = paragraph.resized(width);
+    if (change === 'step') steps.push(paragraph);
+    else if (change === 'ride') rides.push(paragraph);
+  }
+  resized.clear();
   if (rides.length)
     flushSync(() => {
       for (const paragraph of rides) paragraph.revert();
@@ -495,6 +506,7 @@ function unregister(paragraph: Paragraph) {
   paragraph.disposed = true;
   if (paragraphs.get(paragraph.element) === paragraph) paragraphs.delete(paragraph.element);
   placing.delete(paragraph);
+  resized.delete(paragraph);
   waiting.delete(paragraph);
   held.delete(paragraph);
   sizes?.unobserve(paragraph.element);
@@ -632,12 +644,11 @@ export function JustifiedProse({
         };
       },
       /**
-       * A single step of the column is read again before it paints. During a burst the
+       * A single step of the column is read in the next frame. During a burst the
        * paragraph rides on its native lines, which fit every frame, and is read again
        * where the width comes to rest.
        */
-      resized: () => {
-        const width = parseFloat(getComputedStyle(element).width) || 0;
+      resized: (width) => {
         if (width === seenWidth) {
           // A delivery that keeps the width may still bring a new font size or style.
           request(paragraph);
