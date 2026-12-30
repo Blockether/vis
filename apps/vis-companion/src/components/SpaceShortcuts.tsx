@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { ConversationHeader } from './ConversationLayout';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { changeSessionSharing, permissionRight, type SharedSession, type SessionShareAction, type SpaceAudience } from '../lib/identity-chat';
 import type { SpacePermission, SpaceRight } from '../lib/wire.generated';
 import { DropdownChevronIcon } from './icons';
@@ -40,7 +41,9 @@ function PersonRights({ person, title, pending, permissions, initialRight = 'sen
 type Row = { id: string; title?: string | null };
 export type Shortcuts = { load: (signal: AbortSignal) => Promise<Row[]>; open: (id: string) => void };
 
-export function SpaceShortcuts({ source, space, members, paused, sessions, failed, catalogEpoch, onOpen, onChange, onRefusal }: {
+export function SpaceShortcuts({ title, refresh, source, space, members, paused, sessions, failed, catalogEpoch, onOpen, onChange, onRefusal }: {
+  title: ReactNode;
+  refresh: ReactNode;
   source?: Shortcuts;
   space: string;
   members?: SpaceAudience;
@@ -54,12 +57,15 @@ export function SpaceShortcuts({ source, space, members, paused, sessions, faile
 }) {
   const [open, setOpen] = useState(false);
   return <>
-    <Button variant="outline" aria-expanded={open && Boolean(members) && !paused} disabled={!members || paused} onClick={() => {
-      if (!open) onOpen();
-      setOpen(!open);
-    }}>
-      <span className="flex items-center gap-(--layout-xs)">Sessions<DropdownChevronIcon className={open ? 'size-(--vis-icon-mark)! rotate-180' : 'size-(--vis-icon-mark)!'} /></span>
-    </Button>
+    <ConversationHeader title={title} actions={<>
+      <Button variant="outline" aria-expanded={open && Boolean(members) && !paused} disabled={!members || paused} onClick={() => {
+        if (!open) onOpen();
+        setOpen(!open);
+      }}>
+        <span className="flex items-center gap-(--layout-xs)">Sessions<DropdownChevronIcon className={open ? 'size-(--vis-icon-mark)! rotate-180' : 'size-(--vis-icon-mark)!'} /></span>
+      </Button>
+      {refresh}
+    </>} />
     {open && members && <SessionSharing key={JSON.stringify([space, members.audience, catalogEpoch])} {...{ source, space, members, paused, sessions, failed, onChange, onRefusal }} />}
   </>;
 }
@@ -145,7 +151,7 @@ function SessionSharing({ source, space, members, paused, sessions, failed, onCh
   // Keep the selected panel's state during a failed check, but no catalog row or
   // private content. An authoritative roster or a refusal still drops access.
   const listed = sessions ?? (selection ? [selection] : []);
-  return <section hidden={paused} aria-label="Session sharing" className="order-last max-h-[45dvh] w-full overflow-y-auto overscroll-contain border-t border-edge pt-(--layout-sm) [&_button[data-shaped]:focus-visible]:ring-inset">
+  return <section hidden={paused} aria-label="Session sharing" className="max-h-[45dvh] w-full overflow-y-auto overscroll-contain border-t border-edge pt-(--layout-sm) [&_button[data-shaped]:focus-visible]:ring-inset">
     <h4 className="type-navigation-section">Share in this Space</h4>
     <p className="type-label-compact text-dialog-hint">Attach an existing session, then invite people to each right separately. Send allows room mentions. Direct allows private messages. Read shows session questions, final answers, and turn status, without tools or files. Interrupt can stop a running turn you can see. Approve actions are not available here yet.</p>
     {unconfirmed && <p role="alert">Could not confirm the change. Check the current access before trying again.</p>}

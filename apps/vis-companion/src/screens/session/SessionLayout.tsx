@@ -1,4 +1,5 @@
 import { BrowserComposer } from '../../lib/browser-composer';
+import { ConversationLayout } from '../../components/ConversationLayout';
 import { TeamView } from '../../components/team-view';
 import { ExportChoices } from '../../components/SessionExportMenu';
 import { BrowserSession, BrowserDock } from '../../components/BrowserSession';
@@ -292,26 +293,15 @@ export function SessionLayout({ model }: { model: SessionViewModel }) {
         <SessionAppsReadContext.Provider value={isAppsRead}>
           <AppRevealContext.Provider value={revealApp}>
             <SessionRootsContext.Provider value={sessionRoots}>
-              <div className="relative flex h-full min-h-0 w-full">
-                <section
-                  // Every layer that belongs to THIS session — an opened run, the paste editor —
-                  // stands in here, so it covers the pane and never the desk beside it. The pane
-                  // has no entry fade: every switch remounts it, and a fade from blank is a flicker.
-                  data-session-surface
-                  ref={surfaceRef}
-                  // A hover note, such as the task of an agent, stays in this pane below its header.
-                  data-hover-note-bounds
-                  className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-ink`}
-                >
-                  <SessionTopBar model={model} />
-
-                  <TeamView.Provider value="mix">
-                    <TranscriptPane model={model} />
-                    <SessionFooter model={model} hideComposer={!!composer?.hiddenBy && model.reviewPanel.isPanelOpen} />
-                  </TeamView.Provider>
-                </section>
-                <BrowserComposer.Provider value={composer}><SessionPanels model={model} /></BrowserComposer.Provider>
-              </div>
+              <ConversationLayout
+                surfaceRef={surfaceRef}
+                header={<SessionTopBar model={model} />}
+                transcript={<TeamView.Provider value="mix"><TranscriptPane model={model} /></TeamView.Provider>}
+                composer={<TeamView.Provider value="mix">
+                  <SessionFooter model={model} hideComposer={!!composer?.hiddenBy && model.reviewPanel.isPanelOpen} />
+                </TeamView.Provider>}
+                panel={<BrowserComposer.Provider value={composer}><SessionPanels model={model} /></BrowserComposer.Provider>}
+              />
             </SessionRootsContext.Provider>
           </AppRevealContext.Provider>
         </SessionAppsReadContext.Provider>

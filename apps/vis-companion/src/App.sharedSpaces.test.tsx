@@ -48,6 +48,10 @@ it.each([
     expect(chat.closest('[role="dialog"]')).toBeNull();
     expect(await within(chat).findByText('No messages in this chat.')).toBeVisible();
     const composer = within(chat).getByRole('textbox', { name: 'Message' });
+    expect(chat).toHaveAttribute('data-conversation');
+    expect(chat).not.toHaveAttribute('data-session-surface');
+    expect(chat.querySelector('header')).toContainElement(within(chat).getByRole('button', { name: 'Refresh chat' }));
+    expect(composer.closest('[data-composer-card]')).toContainElement(within(chat).getByRole('button', { name: 'Send message' }));
     const pane = composer.closest('main > div');
     if (desk) {
       expect(pane).toHaveClass('flex-1');

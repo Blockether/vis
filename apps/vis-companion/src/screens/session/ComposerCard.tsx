@@ -5,10 +5,15 @@ import { ComposerPayloadShelf } from '../../components/ComposerPayloadShelf';
 import { ComposerResponseControls } from '../../components/ComposerResponseControls';
 import { ComposerSuggestions } from '../../components/ComposerSuggestions';
 import { NativeRecorder } from '../../components/NativeRecorder';
-import { SendIcon, StopIcon } from '../../components/icons';
+import {
+  ComposerSendButton,
+  ConversationComposerActions,
+  ConversationComposerBody,
+  ConversationComposerFrame,
+} from '../../components/ConversationComposer';
+import { StopIcon } from '../../components/icons';
 import { downloadArtifact } from '../../lib/artifact-share';
-import { keepKeyboard, keepKeyboardInside } from '../../lib/keyboard';
-import { useHoldPress } from '../../lib/use-hold-press';
+import { keepKeyboard } from '../../lib/keyboard';
 import { MemberModelPicker } from '../RouterScreen';
 import { DraftEditor } from './DraftEditor';
 import type { SessionViewModel } from './model';
@@ -104,14 +109,10 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
   const { send, cancel } = model.sessionSubmission;
   const { responseControls } = model.responseControls;
   const { activeWork } = model.sessionTeam;
-  // The composer stays focused, so iOS keeps one stable keyboard and
-  // viewport while the answer starts streaming.
-  const press = useHoldPress(() => void send(), running ? () => void send({ isNow: true }) : undefined);
-
   return (
     <>
       {/* No control carries a box of its own: one gap spaces both groups. */}
-      <div className="composer-actions flex items-center icon-row">
+      <ConversationComposerActions>
         {/* +, microphone and live voice carry no box of their own: the gap spaces them. */}
         <div className="flex items-center icon-row">
           <ComposerAttachmentPicker
@@ -158,24 +159,15 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
             </Button>
           </div>
         )}
-        <Button
-          variant="composer-send"
-          // The one filled control in the card: send is the main action.
-          className="text-accent-ink enabled:hover:text-white disabled:text-muted"
-          onMouseDown={keepKeyboard}
-          {...press}
-          // Android opens a menu on a long press, which would cancel the hold.
-          onContextMenu={(event) => event.preventDefault()}
-          // Native keyboard edits can precede React's change event. An
-          // empty React snapshot must not block the press that reads the
-          // live textarea; send() already rejects genuinely empty input.
+        <ComposerSendButton
+          onSend={() => void send()}
+          onHold={running ? () => void send({ isNow: true }) : undefined}
+          // Read the live draft even if a native keyboard edit has not reached React yet.
           disabled={inVoice || voicePhase !== 'idle' || nativeBusy || isArchived}
-          aria-label={running ? 'Queue message' : 'Send message'}
+          label={running ? 'Queue message' : 'Send message'}
           title={running ? 'Queue behind the running turn. Ctrl+Enter or ⌘Enter sends it now' : 'Send'}
-        >
-          <SendIcon />
-        </Button>
-      </div>
+        />
+      </ConversationComposerActions>
     </>
   );
 }
@@ -195,7 +187,7 @@ export function ComposerCard({ model }: { model: SessionViewModel }) {
         screen. Its own ground sets it apart from the transcript. The completion lists join its top edge.
         A press that misses a control keeps the draft focused: a closing keyboard moves the
         composer and nothing is sent. */}
-      <div data-composer-card className="relative bg-input transition-colors sm:border sm:border-field-edge" onMouseDown={keepKeyboardInside}>
+      <ConversationComposerFrame>
         <ComposerSuggestions
           kind="files"
           items={fileMatches}
@@ -221,16 +213,9 @@ export function ComposerCard({ model }: { model: SessionViewModel }) {
 
           <ComposerNotice model={model} />
 
-          {/* The draft on top; attach and voice on the left under it, then the
-          model, stop and send on the right. One gutter at the sides, 8px above and below.
-          A full-width rule parts the draft from the controls. */}
-          <div className="flex flex-col gap-(--layout-composer-gap) edge-inner py-(--layout-composer-padding)">
-            <DraftEditor model={model} />
-
-            <ComposerActions model={model} />
-          </div>
+          <ConversationComposerBody editor={<DraftEditor model={model} />} actions={<ComposerActions model={model} />} />
         </div>
-      </div>
+      </ConversationComposerFrame>
     </>
   );
 }

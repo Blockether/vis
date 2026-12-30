@@ -12,7 +12,9 @@ import { Button } from './ui/button';
 import { SharedTranscriptMessage } from './ChatContent';
 import { transcriptColumnClass } from './transcript-column';
 import { TRANSCRIPT_SCROLLER_CLASS } from './transcript-layout';
-import { audienceClass, composerClass } from './space-composer';
+import { audienceClass } from './space-composer';
+import { ConversationLayout } from './ConversationLayout';
+import { ComposerSendButton, ConversationComposerActions, ConversationComposerBody, ConversationComposerFrame } from './ConversationComposer';
 import { spaceTurnStatusLabel } from './space-turn-status';
 import { Textarea } from './ui/textarea';
 
@@ -236,25 +238,26 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
     setRevision(value => value + 1);
   }
 
-  return <section aria-label={checking ? 'Chat' : `Chat in ${space.name}`} className="flex min-h-0 min-w-0 flex-1 flex-col gap-(--layout-sm) wrap-anywhere">
-    <div className="flex shrink-0 flex-wrap items-center gap-(--layout-sm) border-b border-edge pb-(--layout-sm)">
-      <h3 ref={heading} tabIndex={-1} className="type-navigation-title min-w-0 flex-1 truncate" title={space.name}><bdi>{checking ? 'Chat' : space.name}</bdi></h3>
-      <SpaceShortcuts key={generation} source={shortcuts} space={space.id} members={checking ? undefined : history} paused={stale} catalogEpoch={catalogEpoch}
-        sessions={currentSessions?.rows} failed={Boolean(currentSessions && !currentSessions.rows)} onRefusal={deny}
-        onOpen={() => { setWantSessions(true); setSessionCheck(value => value + 1); }}
-        onChange={signal => {
-          // A lost response does not imply the server kept the previous permissions.
-          setChangingCatalog(catalogScope);
-          setSessionCheck(value => value + 1);
-          return () => {
-            if (pinnedCatalog.current !== catalogScope) return;
-            setChangingCatalog(undefined);
-            if (!signal.aborted && !read.current) void reload();
-          };
-        }} />
-      <Button variant="ghost" size="icon" className="min-w-(--vis-touch-target) mouse:min-w-0" aria-label="Refresh chat" title="Refresh chat" disabled={!checking && loading}
-        onClick={checking ? retryAccess : () => requestHistory()}><RefreshIcon isBusy={!checking && loading} /></Button>
-    </div>
+  const header = (
+    <SpaceShortcuts key={generation}
+      title={<h3 ref={heading} tabIndex={-1} className="type-navigation-title min-w-0 flex-1 truncate" title={space.name}><bdi>{checking ? 'Chat' : space.name}</bdi></h3>}
+      refresh={<Button variant="ghost" size="icon" className="min-w-(--vis-touch-target) mouse:min-w-0" aria-label="Refresh chat" title="Refresh chat" disabled={!checking && loading}
+        onClick={checking ? retryAccess : () => requestHistory()}><RefreshIcon isBusy={!checking && loading} /></Button>}
+      source={shortcuts} space={space.id} members={checking ? undefined : history} paused={stale} catalogEpoch={catalogEpoch}
+      sessions={currentSessions?.rows} failed={Boolean(currentSessions && !currentSessions.rows)} onRefusal={deny}
+      onOpen={() => { setWantSessions(true); setSessionCheck(value => value + 1); }}
+      onChange={signal => {
+        // A lost response does not imply the server kept the previous permissions.
+        setChangingCatalog(catalogScope);
+        setSessionCheck(value => value + 1);
+        return () => {
+          if (pinnedCatalog.current !== catalogScope) return;
+          setChangingCatalog(undefined);
+          if (!signal.aborted && !read.current) void reload();
+        };
+      }} />
+  );
+  const transcript = <>
     {unconfirmed && <div role="alert">
       Could not confirm withdrawal. The file may still be shared. Refresh chat to check.
       <Button variant="ghost" onClick={() => setUnconfirmed(false)}>Dismiss</Button>
@@ -270,7 +273,8 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
           <MessageRow onRefusal={deny} stale={stale} key={message.id} space={space.id} message={message} onWithdraw={withdraw} />)}</ol>}
       {!checking && history?.more && <Button variant="outline" disabled={loading} onClick={() => requestHistory(true)}>Load more messages</Button>}
     </div>
-    {space.publish && <MessageComposer key={space.id} space={space.id} members={members}
+  </>;
+  const composer = space.publish && <MessageComposer key={space.id} space={space.id} members={members}
       sessions={currentSessions?.rows} sessionUnavailable={Boolean(currentSessions && !currentSessions.rows)}
       onMention={() => setWantSessions(true)}
       loading={loading} onRefusal={deny} refresh={id => {
@@ -278,8 +282,9 @@ export function SpaceConversation({ space, through, shortcuts, checking = false,
         else setHistory(undefined);
         target.current = id;
         setRevision(value => value + 1);
-      }} />}
-  </section>;
+      }} />;
+  return <ConversationLayout label={checking ? 'Chat' : `Chat in ${space.name}`}
+    header={header} transcript={transcript} composer={composer} />;
 }
 
 type PersonChoice = SpaceAudience['people'][number];
@@ -504,8 +509,7 @@ function MessageComposer({ space, members, sessions, sessionUnavailable, onMenti
   }
 
   if (!members && !draft && !pending) return null;
-  return <form className={composerClass}
-    onSubmit={event => { event.preventDefault(); void send(); }}>
+  const editorField = (
     <div className="relative min-w-0">
       {!!suggestions.length && <div id={pickerId} role="listbox" aria-label="Mention a person or session"
         className="absolute inset-x-0 bottom-full z-10 flex max-h-[30dvh] flex-col overflow-y-auto border border-edge bg-ink">
@@ -514,7 +518,7 @@ function MessageComposer({ space, members, sessions, sessionUnavailable, onMenti
           className="min-h-(--vis-touch-target) shrink-0 justify-start aria-selected:bg-hover mouse:min-h-(--layout-button-height)" onMouseDown={event => event.preventDefault()}
           onClick={() => choose(person)}><bdi className="truncate">{person.name}</bdi>{'session' in person && <span className="type-navigation-section ml-auto text-dialog-hint">Session</span>}</Button>)}
       </div>}
-      <Textarea ref={editor} aria-label="Message" placeholder="Write a message · @ to mention" autoGrow dir="auto" value={draft}
+      <Textarea ref={editor} aria-label="Message" placeholder="Write a message · @ to mention" autoGrow className="max-h-[28dvh] px-0" dir="auto" value={draft}
         aria-autocomplete="list" aria-controls={suggestions.length ? pickerId : undefined}
         aria-activedescendant={suggestions.length ? `${pickerId}-${index}` : undefined}
         disabled={sending || Boolean(pending)} onChange={({ currentTarget, nativeEvent }) => {
@@ -543,33 +547,43 @@ function MessageComposer({ space, members, sessions, sessionUnavailable, onMenti
           event.stopPropagation();
         }} />
     </div>
-    {unselectedSession && !suggestions.length && <p className={audienceClass} role="status">Choose a session from the @ menu or remove the session address.</p>}
-    {targets.length > 1 && <p role="alert">Mention only one session per message.</p>}
-    {invalidSession && sessions && !loading && <p role="alert">Choose the session again or remove the outdated mention.</p>}
-    {target && sessionUnavailable && <p role="alert">Could not confirm session access. Refresh chat to try again.</p>}
-    {mentions.length > MENTION_LIMIT && <p role="alert">Up to {MENTION_LIMIT} mentions per message.</p>}
-    <p className={audienceClass}>{members ? <>
-      Visible to everyone in this Space{others.length ? ': ' : '.'}
-      {others.map((person, i) => <span key={person.id}>{i > 0 && ', '}<bdi>{person.name}</bdi></span>)}
-      {others.length > 0 && ' and you.'}
-    </> : 'Refresh the chat to confirm who can see this message.'}</p>
-    {count > MESSAGE_LIMIT && <p role="alert">Messages can be up to {MESSAGE_LIMIT.toLocaleString()} characters.</p>}
-    {pending && !sending ? <p role="alert">Message delivery is unknown. {changed
-      ? 'The audience changed, so this message cannot be retried.'
-      : invalidSession ? 'This session is no longer available for retry.' : 'Retrying uses the same request.'}</p> : (changed || refused) && <p role="alert">
-      {changed ? 'The audience changed. Review who can see your message.' : 'The message was refused. Review the audience before trying again.'}
-    </p>}
-    {members && invalidMention && !changed && !refused && !pending &&
-      <p role="alert">Remove outdated mentions before sending to this audience.</p>}
-    {(changed || refused) && !pending && members && <Button type="button" className="self-start" variant="outline"
-      disabled={loading || sending} onClick={() => {
-        setReviewed(members.audience);
-        setRefused(false);
-      }}>Use this audience</Button>}
-    <div className="flex flex-wrap gap-(--layout-sm)">
-      <Button type="submit" disabled={!canSend}>{sending ? 'Sending…' : pending ? 'Retry message' : 'Send message'}</Button>
+  );
+  const label = sending ? 'Sending…' : pending ? 'Retry message' : 'Send message';
+  const actions = (
+    <ConversationComposerActions>
       {pending && <Button type="button" variant="ghost" disabled={sending} onClick={clearDraft}>Discard retry</Button>}
-    </div>
+      <div className="min-w-0 flex-1" />
+      <ComposerSendButton type="submit" disabled={!canSend} label={label} title={label} />
+    </ConversationComposerActions>
+  );
+  return <form className="min-w-0 shrink-0 wrap-anywhere" onSubmit={event => { event.preventDefault(); void send(); }}>
+    <ConversationComposerFrame>
+      <ConversationComposerBody editor={editorField} actions={actions}>
+        {unselectedSession && !suggestions.length && <p className={audienceClass} role="status">Choose a session from the @ menu or remove the session address.</p>}
+        {targets.length > 1 && <p role="alert">Mention only one session per message.</p>}
+        {invalidSession && sessions && !loading && <p role="alert">Choose the session again or remove the outdated mention.</p>}
+        {target && sessionUnavailable && <p role="alert">Could not confirm session access. Refresh chat to try again.</p>}
+        {mentions.length > MENTION_LIMIT && <p role="alert">Up to {MENTION_LIMIT} mentions per message.</p>}
+        <p className={`${audienceClass} max-h-[16dvh] overflow-y-auto overscroll-contain`}>{members ? <>
+          Visible to everyone in this Space{others.length ? ': ' : '.'}
+          {others.map((person, i) => <span key={person.id}>{i > 0 && ', '}<bdi>{person.name}</bdi></span>)}
+          {others.length > 0 && ' and you.'}
+        </> : 'Refresh the chat to confirm who can see this message.'}</p>
+        {count > MESSAGE_LIMIT && <p role="alert">Messages can be up to {MESSAGE_LIMIT.toLocaleString()} characters.</p>}
+        {pending && !sending ? <p role="alert">Message delivery is unknown. {changed
+          ? 'The audience changed, so this message cannot be retried.'
+          : invalidSession ? 'This session is no longer available for retry.' : 'Retrying uses the same request.'}</p> : (changed || refused) && <p role="alert">
+          {changed ? 'The audience changed. Review who can see your message.' : 'The message was refused. Review the audience before trying again.'}
+        </p>}
+        {members && invalidMention && !changed && !refused && !pending &&
+          <p role="alert">Remove outdated mentions before sending to this audience.</p>}
+        {(changed || refused) && !pending && members && <Button type="button" className="self-start" variant="outline"
+          disabled={loading || sending} onClick={() => {
+            setReviewed(members.audience);
+            setRefused(false);
+          }}>Use this audience</Button>}
+      </ConversationComposerBody>
+    </ConversationComposerFrame>
   </form>;
 }
 

@@ -6,7 +6,7 @@ import { StateIcon } from './StateIcon';
 import { goalDuration, GOAL_MARKS } from './goal-marks';
 import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { Popover, PopoverContent } from '@/components/ui/popover';
-import { sessionBarClass } from './session-bar';
+import { ConversationHeader } from './ConversationLayout';
 import { Input } from '@/components/ui/input';
 import { type MouseEvent, type ReactNode, type Ref, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
@@ -324,16 +324,8 @@ export function SessionHeader({
     copyReset.current = window.setTimeout(() => setCopy(null), 1_500);
   }
   return (
-    /* On iPhone the entire session row sits below the island, with the header
-       background extending behind it. iPad has no island; browsers keep their
-       visible status-bar inset. */
-    <header
-      data-session-header
-      data-tauri-drag-region
-      className={`z-10 pane-header-height gap-0 window-top:min-h-(--layout-touch) ${sessionBarClass()}`}
-    >
-      {navigation}
-      <div className="flex min-w-0 flex-1 items-center gap-(--layout-xs) px-(--layout-md) py-(--layout-xs) mouse:py-0">
+    <ConversationHeader navigation={navigation}
+      title={<>
         <div className="flex min-w-0 items-center gap-(--layout-xs)" data-session-title>
           <SessionTitle model={model} rename={renaming ? commands.rename : undefined}
             stopRename={() => setRenaming(false)} openMenu={openMenu} expanded={menu !== null} />
@@ -355,8 +347,8 @@ export function SessionHeader({
             {model.route}
           </div>
         )}
-      </div>
-      <div className="edge-end flex min-w-0 max-w-1/2 shrink items-center gap-(--layout-icon-gap) self-center pl-(--layout-xs)">
+      </>}
+      actions={<>
         {model.goal && <GoalMark key={model.sessionId} goal={model.goal} commands={commands} />}
         {model.goal && panel && <span aria-hidden="true" data-goal-rule className="h-3.5 shrink-0 border-l border-field-edge" />}
         {panel && (
@@ -365,7 +357,8 @@ export function SessionHeader({
             <LivePanelIcon className={iconSize.action} />
           </Button>
         )}
-      </div>
+      </>}
+    >
       {menu && (
         <DropdownMenu open onOpenChange={closeMenu}><DropdownMenuContent label="Session actions" at={menu}>
           <SessionMenuLinks {...{ commands, closeMenu, setRenaming, apps }} />
@@ -387,7 +380,7 @@ export function SessionHeader({
       {attachmentSession && (
         <SessionAttachments {...attachmentSession} onClose={() => setAttachmentSession(null)} />
       )}
-    </header>
+    </ConversationHeader>
   );
 }
 

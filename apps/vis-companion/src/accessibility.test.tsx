@@ -4,6 +4,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
+import { ConversationComposerFrame } from './components/ConversationComposer';
 import { Dialog, DialogContent } from './components/ui/dialog';
 import { Popover, PopoverContent } from './components/ui/popover';
 import { stampViewport } from './lib/host';
@@ -103,9 +104,10 @@ it('frames the composer and its bands only from the sm width up', () => {
     expect(frame, file).toEqual(expect.arrayContaining(['border-b', 'border-edge', 'sm:border', 'sm:border-field-edge']));
     expect(frame, file).not.toContain('border');
   }
-  const card = /data-composer-card className="([^"]*)"/.exec(read('src/screens/session/ComposerCard.tsx'))?.[1];
-  expect(card?.split(' ')).toEqual(expect.arrayContaining(['sm:border', 'sm:border-field-edge']));
-  expect(card).not.toMatch(/(^| )border/);
+  const { container } = render(<ConversationComposerFrame />);
+  const card = container.querySelector('[data-composer-card]');
+  expect(card).toHaveClass('sm:border', 'sm:border-field-edge');
+  expect(card).not.toHaveClass('border');
 });
 
 function Opener({ kind }: { kind: 'dialog' | 'popover' }) {
