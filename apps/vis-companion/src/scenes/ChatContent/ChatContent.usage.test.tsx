@@ -28,6 +28,26 @@ function footerWidth(width: number) {
 }
 
 describe('goal usage footer', () => {
+  it.each(['openai-codex', 'anthropic-coding-plan'])(
+    'keeps the complete %s route at every width',
+    (provider) => {
+      const meta_summary = provider + '/model · 100→20 (cached 70) · 42.6 tok/s · ~$0.0123 · 1.2s';
+      for (const width of [640, 200, 40]) {
+        footerWidth(width);
+        const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
+        const button = view.queryByRole('button', { name: 'Usage details' });
+        if (button) fireEvent.click(button);
+        const footer = view.container.querySelector('footer')!.textContent;
+        const details = view.queryByRole('dialog')?.textContent ?? '';
+        // The narrowest footer can move the entire route into the details.
+        const route = [footer, details].join(' ');
+        expect(route.split(provider)).toHaveLength(2);
+        expect(route.split('model')).toHaveLength(2);
+        view.unmount();
+      }
+    },
+  );
+
   it.each(['openai-codex', 'anthropic-coding-plan', ])(
     'keeps the visible %s route, cost and time out of the popup',
     (provider) => {
