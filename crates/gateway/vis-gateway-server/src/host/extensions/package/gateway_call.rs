@@ -2,12 +2,18 @@
 
 use crate::client::refusal;
 use serde::{
-    Deserialize, Deserializer, Serialize,
+    Deserialize, Serialize,
     de::{DeserializeOwned, IgnoredAny},
 };
 use serde_json::{Map, Value};
 use vis_codec::wire::canonical_json_str;
-use vis_contract::base64::{base64_decode, base64_encode};
+use vis_contract::{
+    base64::{base64_decode, base64_encode},
+    extension_host::{GatewayReply, GatewayRequest},
+    foreign,
+    nullable::Nullable,
+    worker::GatewayHeaders,
+};
 use vis_gateway_core::{ApiError, Body, QueryText, Request, Response, services::ShellCall};
 
 /// A payload of a known shape. Serde also fills a struct from an array: refuse that.
@@ -16,30 +22,8 @@ pub(in crate::host::extensions) fn shaped<T: DeserializeOwned>(payload: Value) -
     serde_json::from_value(payload).ok()
 }
 
-/// A key that a worker can leave out, but not send as null when `T` has none.
-pub(super) fn given<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    from: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(from).map(Some)
-}
-
-/// The payload of `gateway-request_service` in `extension-host.json`.
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::host::extensions) struct GatewayCall {
-    pub method: String,
-    pub route: String,
-    #[serde(default, deserialize_with = "given")]
-    query: Option<String>,
-    #[serde(default, deserialize_with = "given")]
-    body: Option<Value>,
-    #[serde(default, deserialize_with = "given")]
-    body_json: Option<String>,
-    #[serde(default, deserialize_with = "given")]
-    content: Option<String>,
-    #[serde(default, deserialize_with = "given")]
-    headers: Option<Map<String, Value>>,
-}
+/// A gateway request of a worker.
+pub(in crate::host::extensions) struct GatewayCall(pub GatewayRequest);
 
 pub(super) fn invalid() -> ApiError {
     ApiError::new(400, "invalid-request", "Check the SDK request arguments.")
@@ -60,33 +44,33 @@ fn below(tail: &str, name: &str) -> bool {
 
 impl GatewayCall {
     pub(crate) fn read(payload: Value) -> Result<Self, ApiError> {
-        shaped(payload).ok_or_else(invalid)
+        shaped(payload).map(Self).ok_or_else(invalid)
     }
 
     /// The session of a route `/v1/sessions/<session>/<tail>`, and the tail.
     fn in_session(&self) -> Option<(&str, &str)> {
-        self.route.strip_prefix("/v1/sessions/")?.split_once('/')
+        self.0.route.strip_prefix("/v1/sessions/")?.split_once('/')
     }
 
     const fn has_body(&self) -> bool {
-        self.body.is_some() || self.body_json.is_some()
+        !self.0.body.is_absent() || self.0.body_json.is_some()
     }
 
     /// No call here takes headers, and only an upload takes content.
     const fn is_plain(&self) -> bool {
-        self.content.is_none() && self.headers.is_none()
+        self.0.content.is_none() && self.0.headers.is_none()
     }
 
     /// Run local inference or read the catalogs. Extensions cannot install models.
     pub(super) fn is_inference(&self) -> bool {
-        if !self.is_plain() || self.query.is_some() {
+        if !self.is_plain() || self.0.query.is_some() {
             return false;
         }
-        match (self.method.as_str(), self.route.as_str()) {
+        match (self.0.method.as_str(), self.0.route.as_str()) {
             ("GET", "/v1/decisions/models" | "/v1/generate/models") => !self.has_body(),
             ("POST", "/v1/systemone" | "/v1/generate") => matches!(
-                (&self.body, &self.body_json),
-                (Some(Value::Object(_)), None) | (None, Some(_))
+                (&self.0.body, &self.0.body_json),
+                (Nullable::Value(Value::Object(_)), None) | (Nullable::Absent, Some(_))
             ),
             _ => false,
         }
@@ -100,9 +84,9 @@ impl GatewayCall {
 
     /// A bound extension can read its own session record and public context.
     pub(super) fn is_own_session_read(&self, session: &str) -> bool {
-        let route = self.route.strip_prefix("/v1/sessions/");
+        let route = self.0.route.strip_prefix("/v1/sessions/");
         let tail = route.and_then(|route| route.strip_prefix(session));
-        self.method == "GET"
+        self.0.method == "GET"
             && matches!(tail, Some("" | "/context" | "/prompt"))
             && self.is_plain()
             && !self.has_body()
@@ -111,7 +95,7 @@ impl GatewayCall {
     /// A bound runtime or extension reaches the prompt audit of a session: its own, or the
     /// session that it audits. The route checks which.
     pub(super) fn is_audit(&self) -> bool {
-        matches!(self.method.as_str(), "GET" | "POST")
+        matches!(self.0.method.as_str(), "GET" | "POST")
             && self.is_plain()
             && self
                 .in_session()
@@ -119,13 +103,13 @@ impl GatewayCall {
     }
 
     pub(super) fn is_signal(&self) -> bool {
-        self.route == "/v1/events"
+        self.0.route == "/v1/events"
     }
 
     /// The JSON body, if the call has one.
     fn into_body(self) -> Result<Option<Value>, ApiError> {
-        match (self.body, self.body_json) {
-            (Some(body), _) => Ok(Some(body)),
+        match (self.0.body.given(), self.0.body_json) {
+            (Some(body), _) => Ok(Some(body.unwrap_or_default())),
             (None, Some(raw)) => serde_json::from_str(&raw).map(Some).map_err(|_| invalid()),
             (None, None) => Ok(None),
         }
@@ -138,8 +122,8 @@ impl GatewayCall {
             let message = "Use the extension's bound session.";
             return Err(ApiError::new(403, "forbidden-session", message).public(message));
         }
-        let (method, tail) = (self.method.clone(), tail.to_owned());
-        let query = self.query.clone().unwrap_or_default();
+        let (method, tail) = (self.0.method.clone(), tail.to_owned());
+        let query = self.0.query.clone().unwrap_or_default();
         ShellCall::route(&method, &tail, QueryText(&query), || {
             Ok(self
                 .into_body()?
@@ -149,8 +133,8 @@ impl GatewayCall {
 
     /// The same call of the bound session, marked as a call of an agent.
     pub(super) fn into_request(mut self, sid: &str) -> Result<Request, ApiError> {
-        let mut request = Request::new(&self.method, &self.route);
-        if let Some(query) = self.query.take() {
+        let mut request = Request::new(&self.0.method, &self.0.route);
+        if let Some(query) = self.0.query.take() {
             request.raw_query = Some(query);
         }
         let request = match self.into_body()? {
@@ -162,10 +146,14 @@ impl GatewayCall {
 
     /// The body of `events.publish`. The host names the session, not the worker.
     pub(super) fn into_signal(self, session: Option<&str>) -> Result<Value, ApiError> {
-        if self.method != "POST" || !self.is_signal() || !self.is_plain() || self.query.is_some() {
+        if self.0.method != "POST"
+            || !self.is_signal()
+            || !self.is_plain()
+            || self.0.query.is_some()
+        {
             return Err(denied());
         }
-        if self.body.is_some() && self.body_json.is_some() {
+        if !self.0.body.is_absent() && self.0.body_json.is_some() {
             return Err(invalid());
         }
         let body = self.into_body()?.ok_or_else(invalid)?;
@@ -184,16 +172,16 @@ impl GatewayCall {
 
     /// An upload to the bound session.
     pub(super) fn into_upload(self, session: &str) -> Result<Request, ApiError> {
-        if self.method != "POST"
+        if self.0.method != "POST"
             || self.in_session() != Some((session, "attachments"))
             || self.has_body()
-            || self.headers.is_some()
+            || self.0.headers.is_some()
         {
             return Err(self.refused());
         }
-        let content = self.content.as_deref().and_then(base64_decode);
+        let content = self.0.content.as_deref().and_then(base64_decode);
         let mut request = Request::new("POST", "").with_body(content.ok_or_else(invalid)?);
-        request.raw_query = Some(self.query.ok_or_else(invalid)?);
+        request.raw_query = Some(self.0.query.ok_or_else(invalid)?);
         Ok(request)
     }
 
@@ -202,7 +190,7 @@ impl GatewayCall {
         let message = format!(
             "An installed extension cannot call {} {}. It can publish signals, upload to its \
              session and read its session.",
-            self.method, self.route
+            self.0.method, self.0.route
         );
         ApiError::new(403, "permission-denied", message.clone()).public(message)
     }
@@ -211,7 +199,7 @@ impl GatewayCall {
 /// A signal of a worker. The host knows the session, so the worker can only repeat it.
 #[derive(Deserialize)]
 struct OwnSignal {
-    #[serde(default, deserialize_with = "given")]
+    #[serde(default, deserialize_with = "foreign::given")]
     session: Option<Value>,
     #[serde(flatten)]
     signal: Map<String, Value>,
@@ -247,37 +235,19 @@ pub(super) fn session_answer(reply: Response) -> Result<(u16, Value), ApiError> 
     Err(ApiError::new(status, "session-read", message))
 }
 
-/// The answer of `gateway-request_service` in `extension-host.json`.
-#[derive(Serialize)]
-pub(in crate::host::extensions) struct SdkResponse {
-    status: u16,
-    headers: SdkHeaders,
-    /// The body in base64.
-    content: String,
-}
-
-/// The headers of an answer that the SDK reads.
-#[derive(Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub(super) struct SdkHeaders {
-    pub(super) content_type: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) cache_control: Option<&'static str>,
-}
-
 /// The answer in the form that the SDK reads.
 pub(in crate::host::extensions) fn sdk_response(
     result: Result<(u16, impl Serialize), ApiError>,
-) -> SdkResponse {
+) -> GatewayReply {
     let (status, body) = match result {
         Ok((status, body)) => (status, canonical_json_str(&body)),
         Err(error) => (error.status, canonical_json_str(&error.envelope())),
     };
-    SdkResponse {
-        status,
-        headers: SdkHeaders {
-            content_type: "application/json",
-            cache_control: None,
+    GatewayReply {
+        status: status.into(),
+        headers: GatewayHeaders {
+            content_type: Some("application/json".to_owned()),
+            ..GatewayHeaders::default()
         },
         content: base64_encode(body.as_bytes()),
     }

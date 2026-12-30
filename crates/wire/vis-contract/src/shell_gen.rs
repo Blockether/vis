@@ -29,6 +29,13 @@ crate::vocab::vocabulary! {
     }
 }
 
+/// `extension-host.json` `/$defs/shell_options/properties/stdin/anyOf/1`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Base64 {
+    pub base64: String,
+}
+
 /// The part of a stream to read.
 /// `shell-result.json` `/$defs/shell_range`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -111,4 +118,29 @@ pub struct ShellText {
     pub next: u64,
     /// The bytes of the whole stream so far.
     pub size: u64,
+}
+
+/// `extension-host.json` `/$defs/shell_options/properties/stdin`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged, try_from = "crate::open::Any")]
+pub enum Stdin {
+    Text(String),
+    Object(Box<Base64>),
+}
+
+impl TryFrom<crate::open::Any> for Stdin {
+    type Error = String;
+
+    fn try_from(value: crate::open::Any) -> Result<Self, String> {
+        match value {
+            crate::open::Any::String(_) => crate::open::exact(value).map(Self::Text),
+            crate::open::Any::Object(_) => crate::open::exact(value).map(Self::Object),
+            crate::open::Any::Null
+            | crate::open::Any::Bool(_)
+            | crate::open::Any::Number(_)
+            | crate::open::Any::Array(_) => {
+                Err("The value is not one of: text, object.".to_owned())
+            }
+        }
+    }
 }

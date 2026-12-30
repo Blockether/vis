@@ -1,7 +1,6 @@
 //! Pull bytes from one session feed in gateway tasks.
 
-use crate::host::extensions::package::gateway_call::{SdkHeaders, given, shaped};
-use serde::{Deserialize, Serialize};
+use crate::host::extensions::package::gateway_call::shaped;
 use serde_json::Value;
 use std::{
     future::poll_fn,
@@ -14,7 +13,11 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     base64::base64_encode,
     open::fields_of,
-    worker::{CallId, MAX_ID, Refusal, RefusalCode},
+    worker::{
+        CallId, GatewayHeaders, MAX_ID, Refusal, RefusalCode, StreamOpened, StreamOpening,
+        StreamRead, StreamReadChunk, StreamReadError, StreamReadErrorError,
+        StreamReadErrorErrorCode, StreamRef,
+    },
 };
 use vis_gateway_core::{
     events::{ByteStream, ExtensionSession},
@@ -47,58 +50,6 @@ fn invalid(door: Door) -> HostResult {
     )
 }
 
-/// The payload of `gateway-stream-open_service` in `extension-host.json`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Opening {
-    #[serde(default)]
-    cursor: u64,
-    #[serde(default, rename = "replay", deserialize_with = "given")]
-    _replay: Option<Replay>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Replay {
-    Full,
-}
-
-/// The payload of the services that read and close a stream.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StreamRef {
-    stream: u64,
-}
-
-/// `gateway_stream_open_result` in `runtime-protocol.json`.
-#[derive(Serialize)]
-struct Opened {
-    stream: u64,
-    status: u16,
-    headers: SdkHeaders,
-}
-
-/// `gateway_stream_read_result` in `runtime-protocol.json`.
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum Read {
-    /// The next bytes in base64.
-    Chunk {
-        data: String,
-    },
-    Pending,
-    End,
-    Error {
-        error: Fault,
-    },
-}
-
-#[derive(Serialize)]
-struct Fault {
-    code: &'static str,
-    message: &'static str,
-}
-
 fn fault(code: RefusalCode, message: &str) -> HostResult {
     HostResult::Error {
         error: message.into(),
@@ -113,9 +64,10 @@ fn unavailable() -> HostResult {
     )
 }
 
-fn terminal(code: &'static str, message: &'static str) -> Read {
-    let error = Fault { code, message };
-    Read::Error { error }
+fn terminal(code: StreamReadErrorErrorCode, message: &str) -> StreamRead {
+    let message = message.to_owned();
+    let error = StreamReadErrorError { code, message };
+    StreamRead::Error(StreamReadError { error })
 }
 
 #[cfg(test)]
@@ -164,7 +116,7 @@ impl Drop for Row {
 }
 
 impl Row {
-    fn poll_chunk(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Read, ()>>> {
+    fn poll_chunk(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<StreamRead, ()>>> {
         if self.offset == self.frame.len() {
             // read() admits a row only after its source is set.
             let Some(source) = self.source.as_mut() else {
@@ -195,7 +147,7 @@ impl Row {
             self.frame = Vec::new();
             self.offset = 0;
         }
-        Poll::Ready(Some(Ok(Read::Chunk { data })))
+        Poll::Ready(Some(Ok(StreamRead::Chunk(StreamReadChunk { data }))))
     }
 }
 
@@ -266,13 +218,11 @@ impl Streams {
         source: impl FnOnce(i64) -> F,
     ) -> HostResult {
         if matches!(door, Door::Open) {
-            let opening = shaped(payload).filter(|row: &Opening| row.cursor <= MAX_ID);
-            let Some(opening) = opening else {
+            let opening = shaped(payload).map(|row: StreamOpening| row.cursor.unwrap_or_default());
+            let Some(cursor) = opening.filter(|cursor| *cursor <= MAX_ID) else {
                 return invalid(door);
             };
-            return self
-                .open(call, current, source(opening.cursor as i64))
-                .await;
+            return self.open(call, current, source(cursor as i64)).await;
         }
         let row = shaped(payload).filter(|row: &StreamRef| (1..=MAX_ID).contains(&row.stream));
         let Some(StreamRef { stream: id }) = row else {
@@ -359,12 +309,13 @@ impl Streams {
             row.idle_timer = Some(tokio::spawn(work).abort_handle());
         }
         reservation.keep = true;
-        HostResult::value(Opened {
+        HostResult::value(StreamOpened {
             stream: id,
-            status,
-            headers: SdkHeaders {
-                content_type: mime,
-                cache_control: Some("no-cache"),
+            status: status.into(),
+            headers: GatewayHeaders {
+                content_type: Some(mime.to_owned()),
+                cache_control: Some("no-cache".to_owned()),
+                ..GatewayHeaders::default()
             },
         })
     }
@@ -404,11 +355,17 @@ impl Streams {
                 row.silent_since = None;
                 return HostResult::value(chunk);
             }
-            Ok(Some(Some(Err(())))) => terminal("stream-io", "The source stream failed."),
-            Ok(Some(None)) => Read::End,
+            Ok(Some(Some(Err(())))) => terminal(
+                StreamReadErrorErrorCode::StreamIo,
+                "The source stream failed.",
+            ),
+            Ok(Some(None)) => StreamRead::End,
             Ok(None) => return unavailable(),
-            Err(_) if Instant::now() < deadline => return HostResult::value(Read::Pending),
-            Err(_) => terminal("stream-idle", "The stream stopped sending bytes."),
+            Err(_) if Instant::now() < deadline => return HostResult::value(StreamRead::Pending),
+            Err(_) => terminal(
+                StreamReadErrorErrorCode::StreamIdle,
+                "The stream stopped sending bytes.",
+            ),
         };
         table.remove(id);
         HostResult::value(response)

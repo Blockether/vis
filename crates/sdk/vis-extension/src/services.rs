@@ -19,6 +19,7 @@ pub use speech::*;
 
 use std::path::PathBuf;
 
+use vis_contract::{extension_host::StateKey, extensions::StateUpdate};
 pub use vis_contract::{extensions::Caller, ids::SessionId, worker::HostService};
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -27,19 +28,9 @@ use serde_json::{Map, Value};
 use crate::{CallContext, Result};
 
 #[derive(Serialize)]
-struct Key<'a> {
-    key: &'a str,
-}
-
-#[derive(Serialize)]
 struct StateValue<'a, T> {
     key: &'a str,
     value: T,
-}
-
-#[derive(Serialize)]
-struct StateUpdate {
-    values: Map<String, Value>,
 }
 
 #[derive(Serialize)]
@@ -56,7 +47,8 @@ impl CallContext {
     }
 
     pub async fn state_get<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
-        self.host_call(HostService::StateGet, Key { key }).await
+        self.host_call(HostService::StateGet, StateKey { key: key.into() })
+            .await
     }
 
     pub async fn state_set(&self, key: &str, value: impl Serialize) -> Result<()> {
@@ -65,11 +57,13 @@ impl CallContext {
     }
 
     pub async fn state_delete(&self, key: &str) -> Result<()> {
-        self.host_call(HostService::StateDelete, Key { key }).await
+        self.host_call(HostService::StateDelete, StateKey { key: key.into() })
+            .await
     }
 
     pub async fn state_pop<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
-        self.host_call(HostService::StatePop, Key { key }).await
+        self.host_call(HostService::StatePop, StateKey { key: key.into() })
+            .await
     }
 
     pub async fn state_keys(&self) -> Result<Vec<String>> {

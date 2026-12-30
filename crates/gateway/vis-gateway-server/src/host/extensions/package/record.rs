@@ -1,9 +1,10 @@
 //! The files that the installer keeps beside a package.
 
-use super::{gateway_call::given, version_ok};
+use super::version_ok;
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 use vis_config::document::{self, Key};
+use vis_contract::foreign::given;
 
 /// The packages that a configuration layer declares, by the name that the user gave.
 pub(super) fn declared(layer: &Value) -> impl Iterator<Item = (&String, &Value)> {

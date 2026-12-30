@@ -1,8 +1,8 @@
 //! A Shell process: the request that starts it and the result of each call. `vis-gen` writes
 //! the result from `contract/schema`.
 //!
-//! The request is written by hand: it refuses unknown keys and null flags, which the generated
-//! types let through. HTTP clients, extension workers and the Rust SDK send this one shape.
+//! The request is written by hand: an absent flag reads as its default. HTTP clients, extension
+//! workers and the Rust SDK send this one shape.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -133,20 +133,6 @@ impl LaunchOp {
     }
 }
 
-/// First bytes for stdin: text, or `{"base64": text}`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(untagged)]
-pub enum Stdin {
-    Text(String),
-    Base64(Base64),
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Base64 {
-    pub base64: String,
-}
-
 #[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "serde skip_serializing_if passes a reference"
@@ -272,9 +258,9 @@ mod tests {
         .unwrap();
         assert_eq!(
             ok.stdin,
-            Some(Stdin::Base64(Base64 {
+            Some(Stdin::Object(Box::new(Base64 {
                 base64: "aGk=".into()
-            }))
+            })))
         );
         assert_eq!(ok.timeout, Some(2.0));
         assert!(ok.inherit_env);

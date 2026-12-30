@@ -3,11 +3,13 @@
 use super::contracts::{self, Definition, Schema, render};
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Number, Value, json};
-use std::{borrow::Cow, collections::BTreeMap, sync::LazyLock};
+use std::{collections::BTreeMap, sync::LazyLock};
 use vis_contract::{
     base64::{base64_decode, base64_encode},
+    extension_host::{MediaFields, MediaType},
     foreign::{given, present},
     open::Object,
+    view::{MediaMediaType, Picture, PictureMediaType},
 };
 
 /// The parts of `view.json` that describe pictures and media.
@@ -358,7 +360,7 @@ fn declared_picture(rule: &Rule, mut declared: Declared) -> Result<Declared, Str
 pub(in crate::host) enum Fields {
     Picture(Shown),
     Canvas(Box<CanvasPicture>),
-    Media(Media),
+    Media(MediaFields),
 }
 
 #[derive(Serialize)]
@@ -367,13 +369,8 @@ pub(in crate::host) enum Shown {
     /// A picture as the worker declared it.
     Declared(Box<Declared>),
     /// The media type of raw bytes, when the caller asks for nothing else.
-    Found(Option<Found>),
-    Raw(Picture),
-}
-
-#[derive(Serialize)]
-pub(in crate::host) struct Found {
-    media_type: &'static str,
+    Found(Option<MediaType>),
+    Raw(Box<Picture>),
 }
 
 /// The `canvas_picture` of `view.json`.
@@ -385,35 +382,16 @@ pub(in crate::host) struct CanvasPicture {
     words: Canvas,
 }
 
-/// The `picture` of `view.json`.
-#[derive(Serialize)]
-pub(in crate::host) struct Picture {
-    media_type: &'static str,
-    width: u32,
-    height: u32,
-    data: String,
-}
-
-/// The `media` of `view.json`: a link, or the data. The kind of a link can be any text, and the
-/// contract checks it.
-#[derive(Serialize)]
-pub(in crate::host) struct Media {
-    kind: Cow<'static, str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    media_type: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    data: Option<String>,
-}
-
 /// Tagged bytes: find the type from the magic number and read the dimensions.
 fn raw_picture(rule: &'static Rule, request: &Request) -> Result<Shown, String> {
     let (encoded, bytes) = rule.raw(request)?;
     let mut types = rule.types().iter().map(String::as_str);
     let found = types.find(|kind| rule.matches(&bytes, kind));
     if request.type_only == Some(true) {
-        return Ok(Shown::Found(found.map(|media_type| Found { media_type })));
+        let found = found.and_then(PictureMediaType::from_wire);
+        return Ok(Shown::Found(
+            found.map(|media_type| MediaType { media_type }),
+        ));
     }
     let requested = rule.requested(request)?;
     let kind = found.ok_or_else(|| rule.unknown())?;
@@ -424,12 +402,14 @@ fn raw_picture(rule: &'static Rule, request: &Request) -> Result<Shown, String> 
         ));
     }
     let (width, height) = checked_dimensions(rule, &bytes, kind)?;
-    Ok(Shown::Raw(Picture {
-        media_type: kind,
-        width,
-        height,
-        data: canonical_data(encoded, &bytes),
-    }))
+    let media_type = PictureMediaType::from_wire(kind).ok_or_else(|| rule.unknown())?;
+    Ok(Shown::Raw(Box::new(Picture {
+        media_type,
+        bytes: None,
+        data: Some(canonical_data(encoded, &bytes)),
+        width: Some(width.into()),
+        height: Some(height.into()),
+    })))
 }
 
 fn picture(rule: &'static Rule, mut request: Request) -> Result<Fields, String> {
@@ -491,10 +471,10 @@ fn media(rule: &'static Rule, request: &Request) -> Result<Fields, String> {
     let url = request.url.as_deref();
     if let Some(url) = url.filter(|url| url.starts_with("https://") || url.starts_with("http://")) {
         let kind = kind.ok_or_else(|| render(&errors.url_kind, &[]))?;
-        return Ok(Fields::Media(Media {
-            kind: kind.to_owned().into(),
+        return Ok(Fields::Media(MediaFields {
+            kind: kind.to_owned(),
             url: Some(url.to_owned()),
-            media_type: requested,
+            media_type: requested.and_then(MediaMediaType::from_wire),
             data: None,
         }));
     }
@@ -513,10 +493,10 @@ fn media(rule: &'static Rule, request: &Request) -> Result<Fields, String> {
         let kind = ("kind", kind.into());
         return Err(render(&errors.kind, &[("media_type", found.into()), kind]));
     }
-    Ok(Fields::Media(Media {
-        kind: found_kind.into(),
+    Ok(Fields::Media(MediaFields {
+        kind: found_kind.to_owned(),
         url: None,
-        media_type: Some(found),
+        media_type: MediaMediaType::from_wire(found),
         data: Some(canonical_data(encoded, &bytes)),
     }))
 }

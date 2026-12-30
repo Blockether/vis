@@ -116,7 +116,7 @@ pub(super) fn command(
     approved: &Approved,
     pin: &Program,
     dirs: &Dirs,
-    input: &Request,
+    input: &HostExec,
     network: &BTreeMap<String, String>,
 ) -> io::Result<Command> {
     let parent = pin
@@ -133,8 +133,13 @@ pub(super) fn command(
         .filter_map(|key| vis_contract::env::read(key).map(|value| (key, value)));
     let mut command = Command::new(&pin.path);
     command
-        .args(&input.args)
-        .current_dir(cwd(approved, pin, dirs, input.cwd.as_deref())?)
+        .args(input.args.iter().flatten())
+        .current_dir(cwd(
+            approved,
+            pin,
+            dirs,
+            input.cwd.as_deref().map(Path::new),
+        )?)
         .env_clear()
         .env(Var::Home, &dirs.home)
         .env(Var::Path, path)
@@ -146,7 +151,7 @@ pub(super) fn command(
     command
         .envs(crate::shell_profile::config_dirs(&dirs.home))
         .envs(inherited)
-        .envs(&input.env)
+        .envs(input.env.iter().flatten())
         .envs(network);
     Ok(command)
 }

@@ -263,32 +263,39 @@ pub struct Executable {
     /// Run the program in the Vis jail. false runs it outside the jail, with the files and network
     /// of the user.
     /// Bounds: `default` true.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jail: Option<bool>,
     /// Bounds: `default` `private`.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub home: Option<HomeMode>,
     /// Gateway environment names to copy at call time.
     /// Bounds: `maxItems` 32, `uniqueItems` true, `default` \[\].
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub env: Option<Vec<String>>,
     /// Files that the jailed program may read or write. Its private home and temporary folder are
     /// always writable.
     /// Bounds: `maxItems` 64, `uniqueItems` true, `default` \[\].
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<Grant>>,
     /// Hosts that the jailed program may reach: \["*"\] for every host, or host names. Absent means
     /// no network.
     /// Bounds: `minItems` 1, `maxItems` 64, `uniqueItems` true.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub network: Option<Vec<String>>,
     /// The program may open windows.
     /// Bounds: `default` false.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display: Option<bool>,
     /// Processes that the program starts may keep running after the call, until the extension
     /// stops.
     /// Bounds: `default` false.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<bool>,
 }
@@ -642,14 +649,17 @@ impl TryFrom<crate::open::Any> for ParameterTypes {
 pub struct Permissions {
     /// Files that the extension worker may read or write.
     /// Bounds: `maxItems` 128, `uniqueItems` true.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<Grant>>,
     /// Gateway environment names that the extension worker may read.
     /// Bounds: `maxItems` 128, `uniqueItems` true.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub env: Option<Vec<String>>,
     /// Host programs that the extension may start, by program name.
     /// Bounds: `maxProperties` 16, each key `$ref` `"#/$defs/executable_name"`.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executables: Option<std::collections::BTreeMap<String, Executable>>,
 }
@@ -744,24 +754,32 @@ pub struct ProviderCallbacks {
 #[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderPreset {
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_models: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api_style: Option<String>,
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub responses_path: Option<String>,
     /// The headers of each request. A header can hold a key.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub llm_headers: Option<std::collections::BTreeMap<String, String>>,
     /// The provider defines these fields. The gateway puts them into each request.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extra_body: Option<crate::open::Object>,
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub network: Option<crate::config::NetworkTimeout>,
     /// The provider and model lists of a session leave the provider out until `providers` in the
     /// configuration names it.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_hidden: Option<bool>,
 }

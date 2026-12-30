@@ -24,8 +24,8 @@ pub(super) use relay::{Relay, WorkerPeer};
 pub(super) use shells::Shells;
 
 use crate::{host::extensions::package::gateway_call::shaped, store::NativeStore};
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde::Serialize;
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     sync::{
@@ -33,7 +33,11 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use vis_contract::worker::{CallId, HostService};
+use vis_contract::{
+    extension_host::{StateEntry, StateKey},
+    extensions::StateUpdate,
+    worker::{CallId, HostService},
+};
 use vis_gateway_core::{ApiError, extensions::AuthPrint, turns::State};
 use vis_tools::worker::HostResult;
 use vis_tools::worker::host::{CallbackCancel, HostCalls, HostFailure, HostRequest};
@@ -236,7 +240,7 @@ impl Service {
 
     fn operation(self, payload: Value) -> Option<State> {
         let key = |payload| {
-            let Key { key } = shaped(payload)?;
+            let StateKey { key } = shaped(payload)?;
             (!key.trim().is_empty()).then_some(key)
         };
         Some(match self {
@@ -244,37 +248,16 @@ impl Service {
             Self::Clear if payload.is_null() => State::Clear,
             Self::Get => State::Get(key(payload)?),
             Self::Set => {
-                let Entry { key, value } = shaped(payload)?;
-                State::Set(Some(key).filter(|key| !key.trim().is_empty())?, value)
+                let StateEntry { key, value } = shaped(payload)?;
+                let key = Some(key).filter(|key| !key.trim().is_empty())?;
+                State::Set(key, value.unwrap_or_default())
             }
             Self::Delete => State::Delete(key(payload)?),
-            Self::Update => State::Update(shaped::<Entries>(payload)?.values),
+            Self::Update => State::Update(shaped::<StateUpdate>(payload)?.values),
             Self::Pop => State::Pop(key(payload)?, Value::Null),
             _ => return None,
         })
     }
-}
-
-/// The payload of the state services that name one key.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Key {
-    key: String,
-}
-
-/// The payload of `state-set_service`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Entry {
-    key: String,
-    value: Value,
-}
-
-/// The payload of `state-update_service`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Entries {
-    values: Map<String, Value>,
 }
 
 impl Services {

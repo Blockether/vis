@@ -632,15 +632,17 @@
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
+    "state_key": {
+      "description": "One key of the state of an extension.",
+      "type": "object",
+      "properties": {"key": {"$ref": "common.json#/$defs/non_blank_string"}},
+      "additionalProperties": false,
+      "required": ["key"]
+    },
     "state-get_service": {
       "type": "object",
       "properties": {
-        "payload": {
-          "type": "object",
-          "properties": {"key": {"$ref": "common.json#/$defs/non_blank_string"}},
-          "additionalProperties": false,
-          "required": ["key"]
-        },
+        "payload": {"$ref": "#/$defs/state_key"},
         "result": {"description": "The extension keeps this value. It can be any JSON."}
       },
       "additionalProperties": false,
@@ -663,12 +665,7 @@
     "state-delete_service": {
       "type": "object",
       "properties": {
-        "payload": {
-          "type": "object",
-          "properties": {"key": {"$ref": "common.json#/$defs/non_blank_string"}},
-          "additionalProperties": false,
-          "required": ["key"]
-        },
+        "payload": {"$ref": "#/$defs/state_key"},
         "result": {"type": "null"}
       },
       "additionalProperties": false,
@@ -709,12 +706,7 @@
     "state-pop_service": {
       "type": "object",
       "properties": {
-        "payload": {
-          "type": "object",
-          "properties": {"key": {"$ref": "common.json#/$defs/non_blank_string"}},
-          "additionalProperties": false,
-          "required": ["key"]
-        },
+        "payload": {"$ref": "#/$defs/state_key"},
         "result": {"description": "The extension keeps this value. It can be any JSON."}
       },
       "additionalProperties": false,
@@ -859,6 +851,16 @@
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
+    "process_options": {
+      "description": "How a program of a loose extension starts.",
+      "type": "object",
+      "properties": {
+        "dir": {"type": ["string", "null"]},
+        "timeout_ms": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "env": {"anyOf": [{"$ref": "#/$defs/string_env"}, {"type": "null"}]}
+      },
+      "additionalProperties": false
+    },
     "process_service": {
       "type": "object",
       "properties": {
@@ -867,15 +869,7 @@
           "minItems": 2,
           "prefixItems": [
             {"type": "array", "items": {"type": "string"}, "minItems": 1},
-            {
-              "type": "object",
-              "properties": {
-                "dir": {"type": ["string", "null"]},
-                "timeout_ms": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
-                "env": {"anyOf": [{"$ref": "#/$defs/string_env"}, {"type": "null"}]}
-              },
-              "additionalProperties": false
-            }
+            {"$ref": "#/$defs/process_options"}
           ],
           "items": false
         },
@@ -883,6 +877,44 @@
       },
       "additionalProperties": false,
       "required": ["payload", "result"]
+    },
+    "shell_options": {
+      "description": "How a shell of a loose extension starts.",
+      "type": "object",
+      "properties": {
+        "cwd": {"type": ["string", "null"]},
+        "env": {"anyOf": [{"$ref": "#/$defs/string_env"}, {"type": "null"}]},
+        "wait_ms": {"type": "integer", "minimum": 0, "maximum": 30000},
+        "shell_id": {"type": ["string", "null"]},
+        "read_only": {
+          "anyOf": [
+            {"type": "array", "items": {"$ref": "common.json#/$defs/non_blank_string"}},
+            {"type": "null"}
+          ]
+        },
+        "read_write": {
+          "anyOf": [
+            {"type": "array", "items": {"$ref": "common.json#/$defs/non_blank_string"}},
+            {"type": "null"}
+          ]
+        },
+        "stdin": {
+          "anyOf": [
+            {"type": "string"},
+            {
+              "type": "object",
+              "properties": {"base64": {"type": "string"}},
+              "required": ["base64"],
+              "additionalProperties": false
+            },
+            {"type": "null"}
+          ]
+        },
+        "is_tty": {"type": ["boolean", "null"]},
+        "is_stdin_open": {"type": ["boolean", "null"], "default": false},
+        "timeout_ms": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]}
+      },
+      "additionalProperties": false
     },
     "shell_service": {
       "type": "object",
@@ -892,43 +924,7 @@
           "minItems": 2,
           "prefixItems": [
             {"type": "string"},
-            {
-              "type": "object",
-              "properties": {
-                "cwd": {"type": ["string", "null"]},
-                "env": {"anyOf": [{"$ref": "#/$defs/string_env"}, {"type": "null"}]},
-                "wait_ms": {"type": "integer", "minimum": 0, "maximum": 30000},
-                "shell_id": {"type": ["string", "null"]},
-                "read_only": {
-                  "anyOf": [
-                    {"type": "array", "items": {"$ref": "common.json#/$defs/non_blank_string"}},
-                    {"type": "null"}
-                  ]
-                },
-                "read_write": {
-                  "anyOf": [
-                    {"type": "array", "items": {"$ref": "common.json#/$defs/non_blank_string"}},
-                    {"type": "null"}
-                  ]
-                },
-                "stdin": {
-                  "anyOf": [
-                    {"type": "string"},
-                    {
-                      "type": "object",
-                      "properties": {"base64": {"type": "string"}},
-                      "required": ["base64"],
-                      "additionalProperties": false
-                    },
-                    {"type": "null"}
-                  ]
-                },
-                "is_tty": {"type": ["boolean", "null"]},
-                "is_stdin_open": {"type": ["boolean", "null"], "default": false},
-                "timeout_ms": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]}
-              },
-              "additionalProperties": false
-            }
+            {"$ref": "#/$defs/shell_options"}
           ],
           "items": false
         },
@@ -1241,12 +1237,7 @@
           },
           "required": ["topic", "data", "scope"]
         },
-        "result": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {"delivered": {"type": "integer", "minimum": 0}},
-          "required": ["delivered"]
-        }
+        "result": {"$ref": "gateway.json#/$defs/sdk_event_receipt"}
       },
       "additionalProperties": false,
       "required": ["payload", "result"]
@@ -1386,7 +1377,7 @@
                 "op": {"const": "validate"},
                 "id": {"$ref": "common.json#/$defs/non_blank_string"},
                 "validation_id": {"type": "string", "format": "uuid"},
-                "verdict": {"type": ["null", "boolean", "string"], "maxLength": 4096}
+                "verdict": {"type": ["null", "boolean", "string"], "maxLength": 4096, "writeOnly": true}
               },
               "required": ["op", "id", "validation_id", "verdict"]
             }
@@ -1566,7 +1557,7 @@
         "result": {
           "type": "object",
           "additionalProperties": false,
-          "properties": {"status": {"type": "integer"}, "headers": {"$ref": "runtime-protocol.json#/$defs/gateway_headers"}, "content": {"type": "string"}},
+          "properties": {"status": {"type": "integer", "minimum": 100, "maximum": 599}, "headers": {"$ref": "runtime-protocol.json#/$defs/gateway_headers"}, "content": {"type": "string"}},
           "required": ["status", "headers", "content"]
         }
       },

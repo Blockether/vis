@@ -4,39 +4,15 @@ pub(super) mod workflow;
 
 use crate::{
     client::{PROTOCOL, escaped, refusal},
-    host::extensions::package::gateway_call::{given, shaped},
+    host::extensions::package::gateway_call::shaped,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use vis_contract::base64::base64_encode;
+use vis_contract::{
+    base64::base64_encode,
+    extension_host::{SpeechAudio, SpeechJobRef, SpeechModelRef, VoiceSampleRef},
+};
 use vis_gateway_core::{Body, Gateway, Header, Request, Response};
 use vis_tools::worker::HostResult;
-
-/// The payload of `speech-events_service` and `speech-transcription-events_service`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct JobRef {
-    job_id: String,
-}
-
-/// The payload of `speech-model_service`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ModelRef {
-    #[serde(default, deserialize_with = "given")]
-    engine: Option<String>,
-    #[serde(default)]
-    prepare: bool,
-}
-
-/// The payload of `voice-sample_service`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SampleRef {
-    #[serde(default, deserialize_with = "given")]
-    engine: Option<String>,
-    voice_id: String,
-}
 
 /// An id as one part of a path.
 fn segment(id: &str) -> Option<String> {
@@ -55,7 +31,7 @@ impl Door {
     fn request(self, payload: Value) -> Option<Request> {
         let (prepare, engine, path) = match self {
             Self::Job | Self::Transcription => {
-                let JobRef { job_id } = shaped(payload)?;
+                let SpeechJobRef { job_id } = shaped(payload)?;
                 let base = if matches!(self, Self::Job) {
                     "speech"
                 } else {
@@ -68,11 +44,12 @@ impl Door {
                 )
             }
             Self::Model => {
-                let ModelRef { engine, prepare } = shaped(payload)?;
+                let SpeechModelRef { engine, prepare } = shaped(payload)?;
+                let prepare = prepare.unwrap_or_default();
                 (prepare, engine, "/v1/speech/model".into())
             }
             Self::Sample => {
-                let SampleRef { engine, voice_id } = shaped(payload)?;
+                let VoiceSampleRef { engine, voice_id } = shaped(payload)?;
                 let path = format!("/v1/speech/voices/{}/sample", segment(&voice_id)?);
                 (false, engine, path)
             }
@@ -111,7 +88,7 @@ impl Door {
             );
         };
         if matches!(self, Self::Sample) && reply.status == 200 {
-            return HostResult::value(Audio::new(&bytes));
+            return HostResult::value(audio(&bytes));
         }
         let value: Value = match serde_json::from_slice(&bytes) {
             Ok(value) => value,
@@ -144,16 +121,9 @@ fn error(status: u16, error: String) -> HostResult {
 }
 
 /// The bytes of a recording for a worker.
-#[derive(Serialize)]
-struct Audio {
-    base64: String,
-}
-
-impl Audio {
-    fn new(bytes: &[u8]) -> Self {
-        Self {
-            base64: base64_encode(bytes),
-        }
+fn audio(bytes: &[u8]) -> SpeechAudio {
+    SpeechAudio {
+        base64: base64_encode(bytes),
     }
 }
 

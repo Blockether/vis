@@ -3,7 +3,6 @@
 use super::{
     approval::Programs,
     bad,
-    gateway_call::given,
     session::{grants, services::contracts::broken_part},
 };
 use serde::{Deserialize, de::IgnoredAny};
@@ -14,6 +13,7 @@ use vis_contract::{
         self, Grant, JsonType, Keybinding, Manifest, ManifestImplementations, ParameterTypes,
         SettingCallbacks, Skill,
     },
+    foreign::given,
     open::Object,
 };
 
@@ -354,6 +354,7 @@ mod tests {
             Value::Null,
             json!([]),
             json!([[{"path":"~/data","mode":"read","reason":"Read data."}]]),
+            json!({"files":null}),
             json!({"files":{}}),
             json!({"files":[{"path":"~/data","mode":"write","reason":"Write data."}]}),
             json!({"files":[{"path":"~/data","mode":"read"}]}),

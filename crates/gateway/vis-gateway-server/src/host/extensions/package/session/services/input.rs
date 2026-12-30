@@ -1,15 +1,18 @@
 //! Match input receipts and masked answers to the admitted worker call.
 
 use super::Relay;
-use crate::host::extensions::package::gateway_call::{given, shaped};
+use crate::host::extensions::package::gateway_call::shaped;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, Weak},
 };
 use vis_codec::lock::Lock;
-use vis_contract::worker::CallId;
+use vis_contract::{
+    extension_host::{InputCall, InputCallCancel, InputCallOpen, InputCallPoll, InputCallValidate},
+    worker::CallId,
+};
 use vis_gateway_core::{
     ApiError, Gateway,
     views::{FormOpening, InputDelivery, InputNews, Owner, WorkerReceipt},
@@ -35,34 +38,6 @@ pub(super) struct Inputs {
     secrets: Secrets,
 }
 
-/// The payload of `input-cancel_service` in `extension-host.json`.
-#[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum InputCall {
-    Open(Opening),
-    Poll {
-        id: String,
-        #[serde(default)]
-        wait_ms: u64,
-    },
-    Cancel {
-        id: String,
-    },
-    Validate {
-        id: String,
-        validation_id: String,
-        verdict: Value,
-    },
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Opening {
-    request: Map<String, Value>,
-    #[serde(default, deserialize_with = "given")]
-    validators: Option<Map<String, Value>>,
-}
-
 /// The answer of `input-cancel_service`.
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -75,10 +50,7 @@ pub(super) enum InputReply {
 
 /// Whether a payload answers a validation. Such an answer can hold a masked text.
 pub(super) fn is_verdict(payload: &Value) -> bool {
-    matches!(
-        InputCall::deserialize(payload),
-        Ok(InputCall::Validate { .. })
-    )
+    matches!(InputCall::deserialize(payload), Ok(InputCall::Validate(_)))
 }
 
 fn invalid() -> ApiError {
@@ -165,8 +137,9 @@ impl Inputs {
         }
         match shaped(payload).ok_or_else(invalid)? {
             InputCall::Open(opening) => self.open(&gw, caller, relay, call, opening, cancel).await,
-            InputCall::Poll { id, wait_ms } if wait_ms <= 60_000 => {
+            InputCall::Poll(InputCallPoll { id, wait_ms }) if wait_ms <= Some(60_000) => {
                 let receipt = self.owned(&id, call)?;
+                let wait_ms = wait_ms.unwrap_or_default();
                 let clock = &*gw.ports().clock;
                 let delivery = tokio::select! {
                     biased;
@@ -178,17 +151,18 @@ impl Inputs {
                 }
                 self.secrets.deliver(call, cancel, delivery)
             }
-            InputCall::Cancel { id } => {
+            InputCall::Cancel(InputCallCancel { id }) => {
                 let receipt = self.owned(&id, call)?;
                 let is_cancelled = receipt.input.close(&gw, false).await?;
                 Ok(InputReply::Cancelled { is_cancelled })
             }
-            InputCall::Validate {
+            InputCall::Validate(InputCallValidate {
                 id,
                 validation_id,
                 verdict,
-            } if relay.can_validate() => {
+            }) if relay.can_validate() => {
                 let receipt = self.owned(&id, call)?;
+                let verdict = verdict.unwrap_or_default();
                 if verdict.as_str().is_some_and(|v| v.chars().count() > 4096) {
                     return Err(invalid());
                 }
@@ -202,7 +176,7 @@ impl Inputs {
                 receipt.input.validate(clock, &validation_id, &verdict)?;
                 Ok(InputReply::Validated { is_validated: true })
             }
-            InputCall::Poll { .. } | InputCall::Validate { .. } => Err(invalid()),
+            InputCall::Poll(_) | InputCall::Validate(_) => Err(invalid()),
         }
     }
 
@@ -212,10 +186,10 @@ impl Inputs {
         (sid, owner): (&str, &str),
         relay: &Relay,
         call: &CallId,
-        opening: Opening,
+        opening: InputCallOpen,
         cancel: &CallbackCancel,
     ) -> Result<InputReply, ApiError> {
-        let Opening {
+        let InputCallOpen {
             request,
             validators,
         } = opening;

@@ -4,7 +4,7 @@
 //! `vis-gen` writes the types of the values. The frames around them are written by hand.
 
 use crate::{open::Object, package::Role};
-use serde::{Deserialize, Serialize};
+
 use serde_json::Value;
 use std::num::NonZeroU64;
 
@@ -36,25 +36,25 @@ pub const STATE_BYTES: u32 = 256 * 1024 * 1024;
 pub const MAX_ID: u64 = 9_007_199_254_740_991;
 
 /// The session whose names a worker holds.
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(transparent)]
 pub struct Namespace(pub String);
 
 /// The two peers have separate ID sequences. An ID is not a block call ID.
 pub type FrameId = NonZeroU64;
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(transparent)]
 pub struct CallId(pub String);
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Request {
     pub id: FrameId,
     #[serde(flatten)]
     pub op: Operation,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     Hello(Hello),
@@ -86,35 +86,35 @@ impl Operation {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum Frame {
     Request(Request),
     Reply(Reply),
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Reply {
     Value { id: FrameId, value: Value },
     Error { id: FrameId, error: Fault },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CallKind {
     Tool,
     Callback,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum Problem {
     Message(String),
     Fault(Fault),
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hello {
     pub protocol_version: u8,
@@ -134,7 +134,7 @@ impl HelloLimits {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Discover {
     pub package_dir: String,
@@ -150,13 +150,13 @@ pub fn discovery_entry(entry: &str) -> bool {
         && !entry.bytes().any(|b| b.is_ascii_control())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BindOrigin {
     Discovered,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bind {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,7 +175,7 @@ pub struct Bind {
     pub access_requests: Option<bool>,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Call {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -202,7 +202,7 @@ impl CallContext {
 
 /// Why a runtime request or a host call failed. The worker protocol and the session
 /// protocol send this same object; `data` is `None` when there are no more details.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fault {
     pub code: String,
@@ -225,7 +225,7 @@ impl Fault {
 }
 
 /// The answer to `hello`.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
     pub protocol_version: u8,
@@ -240,7 +240,7 @@ impl Capabilities {
 }
 
 /// The answer to `bind`: the targets that the worker can run.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bound {
     pub bound: Vec<String>,

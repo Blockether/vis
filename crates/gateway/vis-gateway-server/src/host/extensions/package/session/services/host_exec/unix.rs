@@ -1,6 +1,5 @@
 use super::{Approved, CallbackCancel, HostValue, Value};
 use crate::host::extensions::approval::{self, Program};
-use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
@@ -12,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::signal::{Signal, first};
+use vis_contract::extension_host::{HostExec, HostExecOutput};
 use vis_tools::worker::host::{StopScope, WorkerProcess, exit};
 
 const OUTPUT_BYTES: u64 = 512 * 1024;
@@ -20,49 +20,25 @@ const SIZE_LOOK: Duration = Duration::from_millis(50);
 /// The last output of a program that ended can still be on its way.
 const DRAIN: Duration = Duration::from_millis(1);
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    name: String,
-    #[serde(default)]
-    args: Vec<String>,
-    cwd: Option<PathBuf>,
-    #[serde(default)]
-    env: BTreeMap<String, String>,
-    stdin: Option<String>,
-    timeout_ms: Option<u64>,
-}
-
-/// The answer of `host-exec_service` in `extension-host.json`. The SDK reads it as
-/// `ExecOutput`.
-#[derive(Serialize)]
-struct Answer {
-    path: String,
-    home_mode: vis_contract::extension::HomeMode,
-    jailed: bool,
-    exit_code: Option<i32>,
-    stdout: String,
-    stderr: String,
-    duration_ms: u64,
-}
-
 fn short(text: &str, max: usize) -> bool {
     text.len() <= max && !text.contains('\0')
 }
 
-impl Request {
-    fn bounds(&self) -> bool {
-        self.args.len() <= 256
-            && self.args.iter().all(|a| short(a, 16_384))
-            && self
-                .cwd
-                .as_deref()
-                .is_none_or(|p| p.is_absolute() && p.to_str().is_some_and(|s| short(s, 4096)))
-            && self.env.len() <= 32
-            && self.env.values().all(|v| short(v, 16_384))
-            && self.stdin.as_ref().is_none_or(|s| s.len() <= 256 * 1024)
-            && self.timeout_ms.is_none_or(|ms| (1..=910_000).contains(&ms))
-    }
+fn is_bounded(input: &HostExec) -> bool {
+    let is_short = |args: &Vec<String>| args.len() <= 256 && args.iter().all(|a| short(a, 16_384));
+    let is_small = |env: &BTreeMap<String, String>| {
+        env.len() <= 32 && env.values().all(|value| short(value, 16_384))
+    };
+    input.args.as_ref().is_none_or(is_short)
+        && input
+            .cwd
+            .as_ref()
+            .is_none_or(|dir| Path::new(dir).is_absolute() && short(dir, 4096))
+        && input.env.as_ref().is_none_or(is_small)
+        && input.stdin.as_ref().is_none_or(|s| s.len() <= 256 * 1024)
+        && input
+            .timeout_ms
+            .is_none_or(|ms| (1..=910_000).contains(&ms))
 }
 
 pub(super) fn run(
@@ -70,8 +46,8 @@ pub(super) fn run(
     payload: Value,
     cancel: &CallbackCancel,
 ) -> io::Result<HostValue> {
-    let input: Request = serde_json::from_value(payload)?;
-    if !input.bounds() {
+    let input: HostExec = serde_json::from_value(payload)?;
+    if !is_bounded(&input) {
         return Err(io::Error::other(
             "Invalid host-exec arguments, cwd, environment, stdin or timeout.",
         ));
@@ -79,11 +55,8 @@ pub(super) fn run(
     let pin = approved.programs.get(&input.name).ok_or_else(|| {
         io::Error::other("The program is not declared in permissions.executables and approved.")
     })?;
-    if let Some(key) = input
-        .env
-        .keys()
-        .find(|key| !approval::allowed_host_env(key))
-    {
+    let mut names = input.env.iter().flat_map(BTreeMap::keys);
+    if let Some(key) = names.find(|key| !approval::allowed_host_env(key)) {
         return Err(io::Error::other(format!(
             "Forbidden host-exec environment name {key:?}."
         )));
@@ -294,7 +267,7 @@ async fn execute(
     approved: &Approved,
     pin: &Program,
     dirs: &Dirs,
-    input: Request,
+    input: HostExec,
     cancel: &CallbackCancel,
 ) -> io::Result<HostValue> {
     let begin = Instant::now();
@@ -377,11 +350,11 @@ fn answer(
 ) -> io::Result<HostValue> {
     let path = pin.path.to_str();
     let path = path.ok_or_else(|| io::Error::other("The path of the host program is not text."))?;
-    Ok(HostValue::new(Answer {
+    Ok(HostValue::new(HostExecOutput {
         path: path.to_owned(),
         home_mode: pin.home,
         jailed,
-        exit_code: status.code(),
+        exit_code: status.code().map(i64::from),
         stdout,
         stderr,
         duration_ms: u64::try_from(begin.elapsed().as_millis()).unwrap_or(u64::MAX),

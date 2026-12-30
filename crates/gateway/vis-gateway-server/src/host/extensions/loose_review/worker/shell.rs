@@ -2,12 +2,13 @@
 
 use super::{Access, Launch};
 use crate::{
-    host::extensions::package::gateway_call::{GatewayCall, SdkResponse, sdk_response, shaped},
+    host::extensions::package::gateway_call::{GatewayCall, sdk_response, shaped},
     server::{NativeClock, NativeRandom},
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde::Serialize;
+use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
@@ -16,7 +17,9 @@ use std::{
 };
 use vis_contract::{
     env::Var,
-    shell::{ShellResult, ShellStart, ShellStatus, Stdin},
+    extension_host::{GatewayReply, ProcessOptions, ShellOptions},
+    nullable::Nullable,
+    shell::{ShellResult, ShellStart, ShellStatus},
     worker::HostService,
 };
 use vis_gateway_core::{
@@ -214,51 +217,21 @@ impl Launcher for ShellJail {
     }
 }
 
-/// The options of `shell_service` in `extension-host.json`.
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct ShellOptions {
-    cwd: Option<String>,
-    env: Option<Map<String, Value>>,
-    wait_ms: u64,
-    shell_id: Option<String>,
-    read_only: Option<Vec<String>>,
-    read_write: Option<Vec<String>>,
-    stdin: Option<Stdin>,
-    is_tty: Option<bool>,
-    is_stdin_open: Option<bool>,
-    timeout_ms: Option<u64>,
-}
-
-impl ShellOptions {
-    /// The start of a jailed shell. The worker has its grants, so it cannot ask for others.
-    fn start(self, command: String) -> Result<ShellStart, String> {
-        let is_empty = |paths: &Option<Vec<String>>| paths.as_ref().is_none_or(Vec::is_empty);
-        if !is_empty(&self.read_only) || !is_empty(&self.read_write) {
-            return Err(GRANTS.into());
-        }
-        own_place(
-            self.cwd.as_deref(),
-            self.env.is_none_or(|env| env.is_empty()),
-        )?;
-        Ok(ShellStart {
-            id: self.shell_id,
-            stdin: self.stdin,
-            is_tty: self.is_tty.unwrap_or_default(),
-            is_stdin_open: self.is_stdin_open.unwrap_or_default(),
-            timeout: self.timeout_ms.map(seconds),
-            ..ShellStart::new(command)
-        })
+/// The start of a jailed shell. The worker has its grants, so it cannot ask for others.
+fn shell_start(command: String, options: ShellOptions) -> Result<ShellStart, String> {
+    let is_empty = |paths: &Nullable<Vec<String>>| paths.value().is_none_or(Vec::is_empty);
+    if !is_empty(&options.read_only) || !is_empty(&options.read_write) {
+        return Err(GRANTS.into());
     }
-}
-
-/// The options of `process_service` in `extension-host.json`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ProcessOptions {
-    dir: Option<String>,
-    env: Option<Map<String, Value>>,
-    timeout_ms: Option<u64>,
+    own_place(options.cwd.value(), options.env.value())?;
+    Ok(ShellStart {
+        id: options.shell_id.into_value(),
+        stdin: options.stdin.into_value(),
+        is_tty: options.is_tty.into_value().unwrap_or_default(),
+        is_stdin_open: options.is_stdin_open.into_value().unwrap_or_default(),
+        timeout: options.timeout_ms.into_value().map(seconds),
+        ..ShellStart::new(command)
+    })
 }
 
 /// What a service answers to a loose worker. The id of a shell is the name that the worker gave
@@ -296,8 +269,11 @@ const COMMAND: &str = "Give a short, single shell command for the loose extensio
 const GRANTS: &str = "A loose extension shell uses only the worker's declared grants.";
 
 /// The shell of a loose worker starts in its scratch with the environment of the worker.
-fn own_place(dir: Option<&str>, is_env_empty: bool) -> Result<(), String> {
-    if dir.is_none_or(str::is_empty) && is_env_empty {
+fn own_place(
+    dir: Option<&String>,
+    env: Option<&BTreeMap<String, Option<String>>>,
+) -> Result<(), String> {
+    if dir.is_none_or(String::is_empty) && env.is_none_or(BTreeMap::is_empty) {
         Ok(())
     } else {
         Err(GRANTS.into())
@@ -532,8 +508,8 @@ impl Shells {
             .map_err(|_| "Give a shell command and absolute paths for shell grants.")?;
         let command = self.command(access, command.as_str().ok_or(COMMAND)?)?;
         let options: ShellOptions = shaped(options).ok_or("Check the Shell options.")?;
-        let wait = options.wait_ms.min(30_000);
-        self.run(options.start(command)?, wait, cancel)
+        let wait = options.wait_ms.unwrap_or_default().min(30_000);
+        self.run(shell_start(command, options)?, wait, cancel)
             .map(Answer::shell)
     }
 
@@ -559,11 +535,8 @@ impl Shells {
         if args.iter().any(|text| text.contains('\0')) {
             return Err("Give literal command arguments.".into());
         }
-        own_place(
-            options.dir.as_deref(),
-            options.env.is_none_or(|env| env.is_empty()),
-        )?;
-        let wait = options.timeout_ms.filter(|ms| *ms > 0);
+        own_place(options.dir.value(), options.env.value())?;
+        let wait = options.timeout_ms.into_value().filter(|ms| *ms > 0);
         let wait = wait.unwrap_or(30_000).min(600_000);
         let start = ShellStart {
             timeout: Some(seconds(wait)),
@@ -578,12 +551,11 @@ impl Shells {
         access: &Access,
         call: GatewayCall,
         cancel: &CallbackCancel,
-    ) -> Result<SdkResponse, String> {
+    ) -> Result<GatewayReply, String> {
         let call = match call.shell(&self.session) {
             Ok(ShellCall::Start(start)) => {
                 let command = self.command(access, &start.command)?;
-                let env = start.env.as_ref();
-                own_place(start.cwd.as_deref(), env.is_none_or(|env| env.is_empty()))?;
+                own_place(start.cwd.as_ref(), start.env.as_ref())?;
                 if let Err(error) = writable_paths(&self.writable, &start) {
                     return Ok(sdk_response(Err::<(u16, ShellReply), _>(error)));
                 }
@@ -851,7 +823,7 @@ mod write_tests {
     fn a_loose_shell_takes_no_place_and_no_grants_from_the_options() {
         let start = |options: Value| {
             let options: ShellOptions = shaped(options).ok_or("shape")?;
-            options.start("true".into())
+            shell_start("true".into(), options)
         };
         let options = json!({"cwd":null,"env":{},"read_only":[],"read_write":null,
             "shell_id":"b1","wait_ms":5,"stdin":"hi","is_tty":true,"timeout_ms":1500});

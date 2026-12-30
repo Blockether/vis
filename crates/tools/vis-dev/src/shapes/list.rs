@@ -21,6 +21,14 @@ const fn gateway(module: &'static str, pointer: &'static str, name: &'static str
     }
 }
 
+/// What an extension worker sends to a host service, or what it gets.
+const fn host_service(pointer: &'static str, name: &'static str) -> Shape {
+    Shape {
+        module: "extension_host",
+        ..shape("extension-host", pointer, name)
+    }
+}
+
 /// The payload of a session event, or a shape inside one.
 const fn event(file: &'static str, pointer: &'static str, name: &'static str) -> Shape {
     Shape {
@@ -55,6 +63,59 @@ pub(super) const STRICT_SHAPES: &[(&str, &str)] = &[
     ("extension", "/$defs/executable"),
     ("extension", "/$defs/permissions"),
     ("extension", "/$defs/provider_preset"),
+    (
+        "extension-host",
+        "/$defs/access-request_service/properties/payload",
+    ),
+    ("extension-host", "/$defs/ask_service/properties/payload"),
+    ("extension-host", "/$defs/attachment_upload"),
+    (
+        "extension-host",
+        "/$defs/bus-publish_service/properties/payload",
+    ),
+    (
+        "extension-host",
+        "/$defs/bus-subscribe_service/properties/payload",
+    ),
+    (
+        "extension-host",
+        "/$defs/gateway-request_service/properties/payload",
+    ),
+    (
+        "extension-host",
+        "/$defs/host-exec_service/properties/payload",
+    ),
+    (
+        "extension-host",
+        "/$defs/input-cancel_service/properties/payload",
+    ),
+    (
+        "extension-host",
+        "/$defs/model-list_service/properties/payload",
+    ),
+    ("extension-host", "/$defs/process_options"),
+    (
+        "extension-host",
+        "/$defs/setting_service/properties/payload/anyOf/1",
+    ),
+    ("extension-host", "/$defs/shell_options"),
+    (
+        "extension-host",
+        "/$defs/speech-events_service/properties/payload",
+    ),
+    (
+        "extension-host",
+        "/$defs/speech-model_service/properties/payload",
+    ),
+    (
+        "extension-host",
+        "/$defs/state-set_service/properties/payload",
+    ),
+    ("extension-host", "/$defs/state_key"),
+    (
+        "extension-host",
+        "/$defs/voice-sample_service/properties/payload",
+    ),
     ("extension-release", "/$defs/protocol_range"),
     ("symbol", "/$defs/callable"),
     ("symbol", "/$defs/parameter"),
@@ -1521,6 +1582,97 @@ pub(super) const SHAPES: &[Shape] = &[
         module: "worker",
         ..shape("extension-host", "/$defs/host_service", "HostService")
     },
+    // What an extension worker asks its host for, and the answers.
+    host_service(
+        "/$defs/access-request_service/properties/payload",
+        "AccessRequest",
+    ),
+    host_service(
+        "/$defs/access-request_service/properties/payload/properties/kind",
+        "AccessKind",
+    ),
+    host_service(
+        "/$defs/access-request_service/properties/result",
+        "AccessAnswer",
+    ),
+    host_service("/$defs/ask_service/properties/payload", "Question"),
+    host_service("/$defs/ask_service/properties/result", "QuestionAnswer"),
+    host_service(
+        "/$defs/ask_service/properties/result/properties/status",
+        "QuestionStatus",
+    ),
+    host_service(
+        "/$defs/ask_service/properties/result/properties/value",
+        "QuestionValue",
+    ),
+    host_service("/$defs/attachment_upload", "AttachmentUpload"),
+    host_service(
+        "/$defs/bus-publish_service/properties/payload",
+        "BusPublication",
+    ),
+    host_service("/$defs/bus-subscribe_service/properties/payload", "BusCall"),
+    host_service(
+        "/$defs/gateway-request_service/properties/payload",
+        "GatewayRequest",
+    ),
+    host_service(
+        "/$defs/gateway-request_service/properties/result",
+        "GatewayReply",
+    ),
+    host_service("/$defs/host-exec_service/properties/payload", "HostExec"),
+    host_service(
+        "/$defs/host-exec_service/properties/result",
+        "HostExecOutput",
+    ),
+    host_service(
+        "/$defs/input-cancel_service/properties/payload",
+        "InputCall",
+    ),
+    host_service("/$defs/media_fields", "MediaFields"),
+    host_service(
+        "/$defs/model-list_service/properties/payload",
+        "ModelFilter",
+    ),
+    host_service("/$defs/process_options", "ProcessOptions"),
+    host_service("/$defs/setting_service/properties/payload", "SettingQuery"),
+    host_service(
+        "/$defs/setting_service/properties/payload/anyOf/1",
+        "SettingDefault",
+    ),
+    host_service("/$defs/shell_options", "ShellOptions"),
+    Shape {
+        module: "shell",
+        ..host_service("/$defs/shell_options/properties/stdin", "Stdin")
+    },
+    Shape {
+        module: "shell",
+        ..host_service("/$defs/shell_options/properties/stdin/anyOf/1", "Base64")
+    },
+    host_service(
+        "/$defs/speech-events_service/properties/payload",
+        "SpeechJobRef",
+    ),
+    host_service(
+        "/$defs/speech-model_service/properties/payload",
+        "SpeechModelRef",
+    ),
+    host_service("/$defs/speech_audio", "SpeechAudio"),
+    host_service("/$defs/speech_options", "SpeechOptions"),
+    host_service(
+        "/$defs/speech_service/properties/payload/prefixItems/0",
+        "SpeechOperation",
+    ),
+    host_service("/$defs/speech_transcript", "SpeechTranscript"),
+    host_service("/$defs/state-set_service/properties/payload", "StateEntry"),
+    host_service("/$defs/state_key", "StateKey"),
+    host_service(
+        "/$defs/ui-media_service/properties/result/anyOf/3",
+        "MediaType",
+    ),
+    host_service(
+        "/$defs/voice-sample_service/properties/payload",
+        "VoiceSampleRef",
+    ),
     Shape {
         module: "extensions",
         ..shape("symbol", "/$defs/callable", "Callable")
@@ -1672,6 +1824,11 @@ pub(super) const SHAPES: &[Shape] = &[
     shape("automations", "/$defs/secret_request", "SecretRequest"),
     gateway("decisions", "/$defs/decision_load", "DecisionLoad"),
     worker("/$defs/hello_limits", "HelloLimits"),
+    worker("/$defs/gateway_headers", "GatewayHeaders"),
+    worker("/$defs/gateway_stream_open_payload", "StreamOpening"),
+    worker("/$defs/gateway_stream_open_result", "StreamOpened"),
+    worker("/$defs/gateway_stream_handle", "StreamRef"),
+    worker("/$defs/gateway_stream_read_result", "StreamRead"),
     worker("/$defs/call_context", "CallContext"),
     worker("/$defs/call_session", "CallSession"),
     // The words of the query parameters.
@@ -1760,6 +1917,33 @@ pub(super) const PLAIN: &[(&str, &str, Kind)] = &[
     ("extension", "/$defs/tool/properties/result", Kind::Any),
     // Vis leaves out a setting that it does not know, and keeps the extension.
     ("extension", "/$defs/setting", Kind::Object),
+    // The form code names what is wrong in a form or in a verdict, and the speech route in a text
+    // or a seed.
+    (
+        "extension-host",
+        "/$defs/input-cancel_service/properties/payload/oneOf/0/properties/validators",
+        Kind::Object,
+    ),
+    (
+        "extension-host",
+        "/$defs/input-cancel_service/properties/payload/oneOf/3/properties/verdict",
+        Kind::Any,
+    ),
+    (
+        "extension-host",
+        "/$defs/input-cancel_service/properties/payload/oneOf/0/properties/request",
+        Kind::Object,
+    ),
+    (
+        "extension-host",
+        "/$defs/speech_options/properties/text",
+        Kind::Any,
+    ),
+    (
+        "extension-host",
+        "/$defs/speech_options/properties/seed",
+        Kind::Any,
+    ),
     // The type of a parameter in its language goes to the runtime as it came.
     ("symbol", "/$defs/type", Kind::Object),
     // The config code reads a server and names each wrong key.

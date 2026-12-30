@@ -1,10 +1,6 @@
 //! Read only the setting IDs of the approved package.
 
-use crate::host::extensions::package::{
-    gateway_call::{given, shaped},
-    manifest::Declaration,
-};
-use serde::Deserialize;
+use crate::host::extensions::package::manifest::Declaration;
 use serde_json::Value;
 use std::{
     borrow::Cow,
@@ -16,7 +12,7 @@ use vis_config::{
     Config, ConfigSources, SettingSpec, Tier,
     settings::{Layer, ToggleRow},
 };
-use vis_contract::settings::SettingScope;
+use vis_contract::{extension_host::SettingQuery, settings::SettingScope};
 use vis_gateway_core::{Gateway, store::SettingOwner};
 use vis_tools::worker::host::HostFailure;
 
@@ -25,24 +21,6 @@ pub(in super::super) struct Settings {
     session_root: Option<String>,
     specs: Vec<SettingSpec>,
     reads: Option<mpsc::Sender<Read>>,
-}
-
-/// A setting that a worker reads, with its own default value.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Wanted {
-    id: String,
-    #[serde(deserialize_with = "given")]
-    default: Option<Value>,
-}
-
-impl Wanted {
-    fn read(payload: Value) -> Option<Self> {
-        match payload {
-            Value::String(id) => Some(Self { id, default: None }),
-            payload => shaped(payload),
-        }
-    }
 }
 
 struct Read {
@@ -151,13 +129,15 @@ impl Settings {
     }
 
     pub(super) fn read(&self, payload: Value) -> Result<Value, HostFailure> {
-        let wanted = Wanted::read(payload).ok_or(HostFailure)?;
-        let Some(spec) = self.specs.iter().rev().find(|spec| spec.id == wanted.id) else {
+        let (id, default) = match serde_json::from_value(payload).map_err(|_| HostFailure)? {
+            SettingQuery::Text(id) => (id, None),
+            SettingQuery::Object(query) => (query.id, Some(query.default.unwrap_or_default())),
+        };
+        let Some(spec) = self.specs.iter().rev().find(|spec| spec.id == id) else {
             return Ok(Value::Null);
         };
         if spec.is_external {
-            return Ok(wanted
-                .default
+            return Ok(default
                 .and_then(|value| spec.coerce(&value).map(Cow::into_owned))
                 .unwrap_or_else(|| spec.default.clone()));
         }

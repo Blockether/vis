@@ -228,6 +228,13 @@ pub(crate) fn boxed<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     T::deserialize(fields).map(Box::new)
 }
 
+/// The fields of a variant that has none.
+pub(crate) fn nothing<'de, D: Deserializer<'de>>(fields: D) -> Result<(), D::Error> {
+    let fields = Object::deserialize(fields)?;
+    let refuse = |key: &String| Err(D::Error::unknown_field(key, &[]));
+    fields.keys().next().map_or(Ok(()), refuse)
+}
+
 /// Give a field the value of an operation, when it has one.
 pub(crate) fn put<T: Clone>(field: &mut T, given: Option<&T>) {
     if let Some(given) = given {

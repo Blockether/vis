@@ -1,6 +1,6 @@
 //! Run the installed worker speech workflow through fixed local routes.
 
-use super::{Audio, segment};
+use super::{audio, segment};
 use crate::{
     client::{PROTOCOL, escaped, refusal},
     host::extensions::package::gateway_call::shaped,
@@ -11,11 +11,11 @@ use std::{future::pending, time::Duration};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use vis_contract::{
     base64::base64_decode,
-    nullable::Nullable,
+    extension_host::{SpeechOperation, SpeechOptions, SpeechTranscript},
     open::fields_of,
     voice::{
-        Forgotten, ImportedVoice, SpeechJob, SpeechJobSpeechSpans, SpeechModelState,
-        SpeechModelStatus, SpeechVoices, VoiceEdit,
+        Forgotten, ImportedVoice, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoices,
+        VoiceEdit,
     },
 };
 use vis_gateway_core::{Body, Gateway, Header, Request, Response};
@@ -74,36 +74,7 @@ struct Route<'a> {
     deadline: Instant,
 }
 
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum Operation {
-    Voices,
-    Speak,
-    Transcribe,
-    AddVoice,
-    UpdateVoice,
-    RemoveVoice,
-}
-
-/// The options of `speech_service` in `extension-host.json`. Each operation reads its own.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Options {
-    engine: Option<String>,
-    timeout: Option<f64>,
-    voice: Option<String>,
-    language: Nullable<String>,
-    /// The speech route checks the text and the seed.
-    text: Value,
-    seed: Option<Value>,
-    base64: Option<String>,
-    preserve_audio: Option<bool>,
-    voice_id: Option<String>,
-    name: Nullable<String>,
-    transcript: Nullable<String>,
-}
-
-/// The body of `/v1/speech`.
+/// The body of `/v1/speech`. The route checks the text and the seed.
 #[derive(Serialize)]
 struct SpeechBody<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -112,16 +83,16 @@ struct SpeechBody<'a> {
     seed: Option<&'a Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     language: Option<&'a String>,
-    text: &'a Value,
+    text: Option<&'a Value>,
 }
 
-impl<'a> From<&'a Options> for SpeechBody<'a> {
-    fn from(opts: &'a Options) -> Self {
+impl<'a> From<&'a SpeechOptions> for SpeechBody<'a> {
+    fn from(opts: &'a SpeechOptions) -> Self {
         Self {
             voice: opts.voice.as_deref(),
-            seed: opts.seed.as_ref(),
+            seed: opts.seed.value(),
             language: opts.language.value(),
-            text: &opts.text,
+            text: opts.text.value(),
         }
     }
 }
@@ -147,7 +118,7 @@ fn id(value: Option<&str>) -> Result<String> {
         .ok_or_else(|| Failure::new("Give a speech or voice ID."))
 }
 
-fn upload(opts: &Options) -> Result<(Vec<u8>, &'static str)> {
+fn upload(opts: &SpeechOptions) -> Result<(Vec<u8>, &'static str)> {
     let data = opts
         .base64
         .as_deref()
@@ -185,18 +156,11 @@ impl Reply {
 
     fn audio(self) -> Result<HostValue> {
         if self.status == 200 {
-            return Ok(HostValue::new(Audio::new(&self.bytes)));
+            return Ok(HostValue::new(audio(&self.bytes)));
         }
         self.read::<Value>()?;
         Err(Failure::new("The gateway did not return speech audio."))
     }
-}
-
-/// The answer of a transcription.
-#[derive(Serialize)]
-struct Transcript {
-    text: Option<String>,
-    speech_spans: Option<Vec<SpeechJobSpeechSpans>>,
 }
 
 fn request(method: &str, path: &str, body: Option<(Vec<u8>, &'static str)>) -> Request {
@@ -278,7 +242,7 @@ impl Route<'_> {
                 continue;
             }
             if !speak {
-                return Ok(HostValue::new(Transcript {
+                return Ok(HostValue::new(SpeechTranscript {
                     text: job.text,
                     speech_spans: job.speech_spans,
                 }));
@@ -298,7 +262,7 @@ impl Route<'_> {
         value
     }
 
-    async fn run(&self, op: Operation, opts: Options) -> Result<HostValue> {
+    async fn run(&self, op: SpeechOperation, opts: SpeechOptions) -> Result<HostValue> {
         let engine = ("engine", opts.engine.as_deref());
         let voices = "/v1/speech/voices";
         let voice = || {
@@ -306,13 +270,13 @@ impl Route<'_> {
             Ok(query(&format!("{voices}/{voice}"), &[engine]))
         };
         match op {
-            Operation::Speak => self.media(true, &opts).await,
-            Operation::Transcribe => self.media(false, &opts).await,
-            Operation::Voices => {
+            SpeechOperation::Speak => self.media(true, &opts).await,
+            SpeechOperation::Transcribe => self.media(false, &opts).await,
+            SpeechOperation::Voices => {
                 let reply = self.call("GET", &query(voices, &[engine]), None).await?;
                 Ok(HostValue::new(reply.read::<SpeechVoices>()?.voices))
             }
-            Operation::AddVoice => {
+            SpeechOperation::AddVoice => {
                 let path = query(
                     voices,
                     &[
@@ -325,7 +289,7 @@ impl Route<'_> {
                 let reply = self.call("POST", &path, Some(upload(&opts)?)).await?;
                 Ok(HostValue::new(reply.read::<ImportedVoice>()?.voice))
             }
-            Operation::UpdateVoice => {
+            SpeechOperation::UpdateVoice => {
                 let path = voice()?;
                 let changes = VoiceEdit {
                     name: opts.name,
@@ -337,7 +301,7 @@ impl Route<'_> {
                     .await?;
                 Ok(HostValue::new(reply.read::<ImportedVoice>()?.voice))
             }
-            Operation::RemoveVoice => {
+            SpeechOperation::RemoveVoice => {
                 let reply = self.call("DELETE", &voice()?, None).await?;
                 Ok(HostValue::new(
                     reply.status != 404 && reply.read::<Forgotten>()?.is_forgotten,
@@ -347,7 +311,7 @@ impl Route<'_> {
     }
 
     /// Speak text or transcribe audio: prepare the model, then wait for the job.
-    async fn media(&self, speak: bool, opts: &Options) -> Result<HostValue> {
+    async fn media(&self, speak: bool, opts: &SpeechOptions) -> Result<HostValue> {
         let engine = ("engine", opts.engine.as_deref());
         let base = if speak { "/v1/speech" } else { "/v1/voice" };
         let body = if speak {
@@ -387,9 +351,9 @@ pub(in super::super) async fn call(
         if !opts.is_object() {
             return Err(map());
         }
-        let op =
-            Operation::deserialize(op).map_err(|_| Failure::new("Unknown speech operation."))?;
-        let opts: Options =
+        let op = SpeechOperation::deserialize(op)
+            .map_err(|_| Failure::new("Unknown speech operation."))?;
+        let opts: SpeechOptions =
             shaped(opts).ok_or_else(|| Failure::new("Give valid speech options."))?;
         let seconds = Some(opts.timeout.unwrap_or(600.0))
             .filter(|n| n.is_finite() && *n >= 0.0)
@@ -418,7 +382,10 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
     use vis_codec::lock::Lock;
-    use vis_contract::{base64::base64_encode, voice::SpeechDirection};
+    use vis_contract::{
+        base64::base64_encode,
+        voice::{SpeechDirection, SpeechJobSpeechSpans},
+    };
     use vis_gateway_core::{
         Config, Ports,
         ports::{
@@ -527,7 +494,7 @@ mod tests {
 
     #[test]
     fn speech_body_keeps_the_spoken_language() {
-        let body = |opts: Value| json!(SpeechBody::from(&shaped::<Options>(opts).unwrap()));
+        let body = |opts: Value| json!(SpeechBody::from(&shaped::<SpeechOptions>(opts).unwrap()));
         let mut opts = json!({"text":"Cześć","voice":"M1","language":"pl"});
         assert_eq!(body(opts.clone()), opts);
         opts["language"] = Value::Null;

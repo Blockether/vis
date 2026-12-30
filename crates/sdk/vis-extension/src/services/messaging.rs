@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use vis_contract::activity::{Content, Section, TextFormat, Verdict};
+use vis_contract::extensions::EventReceipt;
 
 use super::HostService;
 use crate::{CallContext, Result};
@@ -106,10 +107,6 @@ struct Publish<'a, T> {
 }
 
 #[derive(Deserialize)]
-struct Published {
-    delivered: u64,
-}
-#[derive(Deserialize)]
 struct Polled {
     signal: Option<Signal>,
 }
@@ -138,7 +135,7 @@ impl CallContext {
         data: impl Serialize,
         scope: Scope,
     ) -> Result<u64> {
-        let reply: Published = self
+        let reply: EventReceipt = self
             .host_call(HostService::BusPublish, Publish { topic, data, scope })
             .await?;
         Ok(reply.delivered)
@@ -186,9 +183,9 @@ impl CallContext {
 #[cfg(test)]
 mod tests {
     use super::{NoticeLevel, Scope};
-    use crate::services::files::AttachmentAudience;
+    use crate::{HomeMode, services::files::AttachmentAudience, services::input::AskStatus};
     use serde_json::json;
-    use vis_contract::{event, sessions, turns};
+    use vis_contract::{event, extension, extension_host::QuestionStatus, sessions, turns};
 
     /// The words that authors use are their own types, so a change of the wire does not
     /// change the public API. A new word on the wire needs a decision here.
@@ -208,5 +205,17 @@ mod tests {
             json!([Both, User, Model]),
             json!(turns::AttachmentAudience::ALL)
         );
+        assert_eq!(
+            json!([HomeMode::Private, HomeMode::User]),
+            json!(extension::HomeMode::ALL)
+        );
+        for word in QuestionStatus::ALL {
+            let status = serde_json::from_value(json!(word)).unwrap();
+            assert!(matches!(
+                (word, status),
+                (QuestionStatus::Answered, AskStatus::Answered)
+                    | (QuestionStatus::Cancelled, AskStatus::Cancelled)
+            ));
+        }
     }
 }

@@ -4,10 +4,10 @@ use super::{gateway_stream, refusal, shells::Shells, speech};
 use crate::{
     client::{PROTOCOL, escaped},
     host::extensions::package::gateway_call::{
-        GatewayCall, denied, given, invalid, json_answer, sdk_response, session_answer, shaped,
+        GatewayCall, denied, invalid, json_answer, sdk_response, session_answer, shaped,
     },
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::sync::{
     Arc, Mutex, PoisonError, Weak,
@@ -17,6 +17,7 @@ use tokio::sync::{mpsc, oneshot};
 use vis_codec::signal::{Signal, WeakSignal, first};
 use vis_contract::{
     base64::base64_decode,
+    extension_host::{AttachmentUpload, ModelFilter},
     provider::{CatalogModel, ModelsCatalog},
     turns::Upload as Staged,
     worker::CallId,
@@ -118,7 +119,7 @@ impl Binding {
 
     async fn upload(&self, gateway: &Gateway, payload: Value) -> Result<HostValue, ApiError> {
         let sid = self.session()?;
-        let upload = shaped::<Upload>(payload).ok_or_else(invalid)?.request()?;
+        let upload = upload_request(&shaped(payload).ok_or_else(invalid)?)?;
         let saved = gateway.stage_session_upload(sid, &upload).await?;
         Ok(HostValue::new(saved))
     }
@@ -183,7 +184,7 @@ impl Binding {
         }
         if call.is_own_session_read(sid) {
             let scope = gateway.extension_session(sid, request.current_later())?;
-            let answer = scope.read(&call.route).await;
+            let answer = scope.read(&call.0.route).await;
             let answer = answer.unwrap_or_else(|error| error.response());
             return session_answer(answer).map(json);
         }
@@ -432,23 +433,11 @@ impl Bus {
     }
 }
 
-/// The payload of `model-list_service`: the models to keep.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ModelFilter {
-    #[serde(default, deserialize_with = "given")]
-    provider: Option<String>,
-    #[serde(default, deserialize_with = "given")]
-    is_available: Option<bool>,
-}
-
-impl ModelFilter {
-    fn keeps(&self, model: &CatalogModel) -> bool {
-        let provider = self.provider.as_ref();
-        let is_available = self.is_available;
-        provider.is_none_or(|provider| *provider == model.provider)
-            && is_available.is_none_or(|is_available| is_available == model.is_available)
-    }
+fn keeps(filter: &ModelFilter, model: &CatalogModel) -> bool {
+    let provider = filter.provider.as_ref();
+    let is_available = filter.is_available;
+    provider.is_none_or(|provider| *provider == model.provider)
+        && is_available.is_none_or(|is_available| is_available == model.is_available)
 }
 
 async fn model_list(gateway: &Gateway, payload: Value) -> Result<HostValue, ApiError> {
@@ -462,30 +451,19 @@ async fn model_list(gateway: &Gateway, payload: Value) -> Result<HostValue, ApiE
         let message = "The gateway returned an invalid model catalog.";
         return Err(ApiError::new(500, "internal-error", message));
     };
-    models.retain(|model| filter.keeps(model));
+    models.retain(|model| keeps(&filter, model));
     Ok(HostValue::new(models))
 }
 
-/// The payload of `attachment-upload_service`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Upload {
-    filename: String,
-    media_type: String,
-    base64: String,
-}
-
-impl Upload {
-    fn request(&self) -> Result<vis_gateway_core::Request, ApiError> {
-        let content = base64_decode(&self.base64).ok_or_else(invalid)?;
-        let mut upload = vis_gateway_core::Request::new("POST", "").with_body(content);
-        upload.raw_query = Some(format!(
-            "filename={}&media_type={}",
-            escaped(&self.filename),
-            escaped(&self.media_type)
-        ));
-        Ok(upload)
-    }
+fn upload_request(file: &AttachmentUpload) -> Result<vis_gateway_core::Request, ApiError> {
+    let content = base64_decode(&file.base64).ok_or_else(invalid)?;
+    let mut upload = vis_gateway_core::Request::new("POST", "").with_body(content);
+    upload.raw_query = Some(format!(
+        "filename={}&media_type={}",
+        escaped(&file.filename),
+        escaped(&file.media_type)
+    ));
+    Ok(upload)
 }
 
 #[cfg(test)]
@@ -498,7 +476,7 @@ mod tests {
     use vis_gateway_core::QueryKey;
 
     fn upload(payload: Value) -> Option<vis_gateway_core::Request> {
-        shaped::<Upload>(payload)?.request().ok()
+        upload_request(&shaped(payload)?).ok()
     }
 
     #[test]
@@ -528,7 +506,7 @@ mod tests {
     #[test]
     fn a_model_filter_takes_only_its_two_keys() {
         let model = vis_gateway_core::testing::catalog_model("one", "m", true);
-        let keeps = |filter: Value| shaped::<ModelFilter>(filter).map(|row| row.keeps(&model));
+        let keeps = |filter: Value| shaped(filter).map(|filter| super::keeps(&filter, &model));
         assert_eq!(keeps(json!({})), Some(true));
         assert_eq!(
             keeps(json!({"provider":"one","is_available":true})),

@@ -243,7 +243,7 @@ fn millis(seconds: f64) -> u64 {
 fn stdin(data: Stdin) -> Result<Vec<u8>, Error> {
     match data {
         Stdin::Text(text) => Some(text.into_bytes()),
-        Stdin::Base64(data) => base64_decode(&data.base64),
+        Stdin::Object(data) => base64_decode(&data.base64),
     }
     .ok_or_else(bad_stdin)
 }

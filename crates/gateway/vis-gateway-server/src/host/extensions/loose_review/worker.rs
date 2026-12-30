@@ -11,25 +11,22 @@ use crate::host::extensions::package::{
     gateway_call::{GatewayCall, shaped},
     manifest::Permissions,
 };
-use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     sync::Arc,
     time::{Duration, Instant},
 };
-use vis_contract::{env::Var, worker::HostService};
+use vis_contract::{
+    env::Var,
+    extension_host::{AccessAnswer, AccessRequest},
+    worker::HostService,
+};
 use vis_policy::Policy;
 use vis_tools::worker::HostResult;
 use vis_tools::worker::HostValue;
 use vis_tools::worker::host::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 
 const REQUESTS_PER_SECOND: u8 = 64;
-
-/// The answer to `access-request_service` in `extension-host.json`.
-#[derive(Serialize)]
-struct Approval {
-    is_approved: bool,
-}
 
 fn declared_requests<'a>(
     identity: &'a Identity,
@@ -352,14 +349,13 @@ impl HostCalls for Services {
         }
         let result = match service {
             HostService::AccessRequest => {
-                let ask: AccessRequest = shaped(payload.clone()).ok_or(HostFailure)?;
-                if !matches!(ask.kind.as_str(), "exec" | "network" | "env" | "write") {
-                    Err("Invalid loose extension access request.".into())
-                } else {
+                if let Some(AccessRequest { kind, name, .. }) = shaped(payload.clone()) {
                     self.access
-                        .request(&ask.kind, &ask.name)
-                        .map(|is_approved| HostValue::new(Approval { is_approved }))
+                        .request(kind.wire(), &name)
+                        .map(|is_approved| HostValue::new(AccessAnswer { is_approved }))
                         .map_err(|error| error.to_string())
+                } else {
+                    Err("Invalid loose extension access request.".into())
                 }
             }
             HostService::Env | HostService::HostEnv => {
@@ -412,17 +408,6 @@ pub(in crate::host::extensions) fn handles_service(service: HostService) -> bool
             | HostService::ToolCall
             | HostService::GatewayRequest
     ) || shell::Door::of(service).is_some()
-}
-
-/// The payload of `access-request_service` in `extension-host.json`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AccessRequest {
-    /// The worker names itself here. The host knows which worker asks.
-    #[serde(rename = "extension")]
-    _extension: Option<String>,
-    kind: String,
-    name: String,
 }
 
 /// A `tool-call` is the name, the arguments and the options of a tool.

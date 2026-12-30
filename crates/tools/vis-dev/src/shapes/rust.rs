@@ -30,15 +30,20 @@ struct Printer {
     names: BTreeMap<At, (String, String)>,
     floats: BTreeSet<At>,
     requests: BTreeSet<At>,
+    /// The shapes whose readers take only what the contract has.
+    strict: BTreeSet<At>,
     /// The type that the printer writes now is a part of a request.
     is_request: bool,
+    /// The type that the printer writes now takes only what the contract has.
+    is_strict: bool,
     out: String,
 }
 
 /// The file name and the source of each module.
 pub(super) fn print(
     items: &[Item],
-    requests: BTreeSet<At>,
+    requests: &BTreeSet<At>,
+    strict: BTreeSet<At>,
     targets: &Targets,
 ) -> Vec<(String, String)> {
     let mut modules: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
@@ -51,8 +56,10 @@ pub(super) fn print(
     let mut printer = Printer {
         names: names.collect(),
         floats: floats(items),
-        requests: of_requests(items, requests),
+        requests: of_requests(items, requests.union(&strict).cloned().collect()),
+        strict: of_requests(items, strict),
         is_request: false,
+        is_strict: false,
         out: String::new(),
     };
     modules
@@ -66,7 +73,17 @@ pub(super) fn print(
         .collect()
 }
 
-/// The bodies of the requests and each type that only they have.
+/// The variant is only its word.
+const fn is_empty(variant: &Variant) -> bool {
+    !variant.is_open && variant.fields.is_empty()
+}
+
+/// The value of this field must not get into a log.
+fn is_secret(field: &Field) -> bool {
+    field.print == Print::Nothing
+}
+
+/// These places and each type that only they have.
 fn of_requests(items: &[Item], bodies: BTreeSet<At>) -> BTreeSet<At> {
     let from = |starts: BTreeSet<At>| {
         let mut found = starts;
@@ -109,6 +126,10 @@ impl Printer {
                     is_open,
                     others,
                 } => self.structure(item, fields, *is_open, others.as_ref()),
+                // The fields of all variants together would let one have a key of another.
+                Form::Tagged { tag, variants, .. } if self.strict.contains(&item.place) => {
+                    self.tagged_by_word(item, tag, variants, false);
+                }
                 Form::Tagged {
                     tag,
                     variants,
@@ -118,7 +139,7 @@ impl Printer {
                     tag,
                     variants,
                     reader: Reader::Word,
-                } => self.tagged_by_word(item, tag, variants),
+                } => self.tagged_by_word(item, tag, variants, true),
                 Form::Either(branches) => self.either(item, branches),
             }
         }
@@ -152,6 +173,7 @@ impl Printer {
         // A client gets to know that it misspelt a field. An answer can have fields of a newer
         // gateway.
         self.is_request = self.requests.contains(&item.place);
+        self.is_strict = self.strict.contains(&item.place);
         if !is_open && self.is_request {
             self.line("#[serde(deny_unknown_fields)]");
         }
@@ -180,11 +202,12 @@ impl Printer {
             self.line(&format!("    pub others: {kind},"));
         }
         self.is_request = false;
+        self.is_strict = false;
         self.line("}");
         if others.is_none() {
             self.constructor(&item.name, &item.module, fields);
         }
-        if fields.iter().any(|field| field.print == Print::Nothing) {
+        if fields.iter().any(is_secret) {
             self.quiet_debug(&item.name);
         }
     }
@@ -302,9 +325,11 @@ impl Printer {
         self.read_variants(name, tag, variants, fields);
     }
 
-    /// A union of so many fields that Rust reads its word first. Each variant has its own struct.
-    fn tagged_by_word(&mut self, item: &Item, tag: &str, variants: &[Variant]) {
+    /// A union whose word Rust reads first. Each variant has its own struct, and a big one is in
+    /// a box.
+    fn tagged_by_word(&mut self, item: &Item, tag: &str, variants: &[Variant], is_boxed: bool) {
         let name = &item.name;
+        let is_bare = |variant: &Variant| !is_boxed && is_empty(variant);
         self.out.push('\n');
         self.about(item, "");
         self.derive(item, item.derives, &["serde::Serialize"]);
@@ -314,31 +339,22 @@ impl Printer {
             self.doc("    ", variant.doc.as_deref());
             let variant_name = title(&plain(&variant.wire));
             self.line(&format!("    #[serde(rename = {:?})]", variant.wire));
-            self.line(&format!("    {variant_name}(Box<{name}{variant_name}>),"));
+            self.line(&if is_bare(variant) {
+                format!("    {variant_name},")
+            } else if is_boxed {
+                format!("    {variant_name}(Box<{name}{variant_name}>),")
+            } else {
+                format!("    {variant_name}({name}{variant_name}),")
+            });
         }
         self.line("}");
-        for variant in variants {
+        self.is_strict = self.strict.contains(&item.place);
+        for variant in variants.iter().filter(|variant| !is_bare(variant)) {
             let serde = ["serde::Serialize", "serde::Deserialize"];
             self.variant_struct(item, variant, &serde);
         }
-        self.line("\ncrate::vocab::vocabulary! {");
-        self.line(&format!("    /// The word that tells what a `{name}` is."));
-        self.line(&format!("    {name}Word {{"));
-        for Variant { wire, .. } in variants {
-            self.line(&format!("        {} => {wire:?},", title(&plain(wire))));
-        }
-        self.line("    }\n}");
-        self.line(&format!("\nimpl {name} {{"));
-        self.line("    #[must_use]");
-        self.line(&format!("    pub const fn word(&self) -> {name}Word {{"));
-        self.line("        match self {");
-        for Variant { wire, .. } in variants {
-            let word = title(&plain(wire));
-            self.line(&format!(
-                "            Self::{word}(_) => {name}Word::{word},"
-            ));
-        }
-        self.line("        }\n    }\n}");
+        self.is_strict = false;
+        self.variant_words(name, variants, is_bare);
         self.line(&format!("\nimpl crate::open::Tagged for {name} {{"));
         self.line(&format!("    type Word = {name}Word;"));
         self.line(&format!("    const TAG: &'static str = {tag:?};\n"));
@@ -346,11 +362,16 @@ impl Printer {
         self.line(&format!("        word: {name}Word,"));
         self.line("        fields: D,\n    ) -> Result<Self, D::Error> {");
         self.line("        match word {");
-        for Variant { wire, .. } in variants {
-            let word = title(&plain(wire));
-            self.line(&format!(
-                "            {name}Word::{word} => crate::open::boxed(fields).map(Self::{word}),"
-            ));
+        for variant in variants {
+            let word = title(&plain(&variant.wire));
+            let read = if is_bare(variant) {
+                format!("crate::open::nothing(fields).map(|()| Self::{word})")
+            } else if is_boxed {
+                format!("crate::open::boxed(fields).map(Self::{word})")
+            } else {
+                format!("serde::Deserialize::deserialize(fields).map(Self::{word})")
+            };
+            self.line(&format!("            {name}Word::{word} => {read},"));
         }
         self.line("        }\n    }\n}");
         self.line(&format!(
@@ -362,18 +383,53 @@ impl Printer {
         self.line("        crate::open::tagged(from)\n    }\n}");
     }
 
+    /// The words of a union, and the word of each value.
+    fn variant_words(
+        &mut self,
+        name: &str,
+        variants: &[Variant],
+        is_bare: impl Fn(&Variant) -> bool,
+    ) {
+        self.line("\ncrate::vocab::vocabulary! {");
+        self.line(&format!("    /// The word that tells what a `{name}` is."));
+        self.line(&format!("    {name}Word {{"));
+        for Variant { wire, .. } in variants {
+            self.line(&format!("        {} => {wire:?},", title(&plain(wire))));
+        }
+        self.line("    }\n}");
+        self.line(&format!("\nimpl {name} {{"));
+        self.line("    #[must_use]");
+        self.line(&format!("    pub const fn word(&self) -> {name}Word {{"));
+        self.line("        match self {");
+        for variant in variants {
+            let word = title(&plain(&variant.wire));
+            let fields = if is_bare(variant) { "" } else { "(_)" };
+            self.line(&format!(
+                "            Self::{word}{fields} => {name}Word::{word},"
+            ));
+        }
+        self.line("        }\n    }\n}");
+    }
+
     fn variant_struct(&mut self, item: &Item, variant: &Variant, serde: &[&str]) {
         let Item { name, module, .. } = item;
         let variant_name = title(&plain(&variant.wire));
         let own = format!("{name}{variant_name}");
         self.line(&format!("\n/// The fields of `{name}::{variant_name}`."));
-        self.derive(item, item.derives, serde);
+        let is_quiet = variant.fields.iter().any(is_secret);
+        self.derive_as(item, item.derives, serde, is_quiet);
+        if self.is_strict && !variant.is_open {
+            self.line("#[serde(deny_unknown_fields)]");
+        }
         self.line(&format!("pub struct {own} {{"));
         for field in &variant.fields {
             self.field(module, field, "    ", "pub ");
         }
         self.line("}");
         self.constructor(&own, module, &variant.fields);
+        if is_quiet {
+            self.quiet_debug(&own);
+        }
     }
 
     /// The fields of a variant on one line, where `rustfmt` puts them there.
@@ -573,9 +629,13 @@ impl Printer {
     }
 
     fn derive(&mut self, item: &Item, more: &[&str], serde: &[&str]) {
-        let is_exact = !self.floats.contains(&item.place);
         let is_quiet = matches!(&item.form, Form::Structure { fields, .. }
-            if fields.iter().any(|field| field.print == Print::Nothing));
+            if fields.iter().any(is_secret));
+        self.derive_as(item, more, serde, is_quiet);
+    }
+
+    fn derive_as(&mut self, item: &Item, more: &[&str], serde: &[&str], is_quiet: bool) {
+        let is_exact = !self.floats.contains(&item.place);
         let has = |name: &&&str| match **name {
             "Clone" | "PartialEq" => true,
             "Debug" => !is_quiet,
@@ -598,6 +658,14 @@ impl Printer {
                 ));
             }
             (true, _) => {}
+            (false, false) if self.is_strict => {
+                self.line(&format!(
+                    "{indent}#[serde(default, deserialize_with = \"crate::foreign::given\")]"
+                ));
+                self.line(&format!(
+                    "{indent}#[serde(skip_serializing_if = \"Option::is_none\")]"
+                ));
+            }
             (false, false) => self.line(&format!(
                 "{indent}#[serde(skip_serializing_if = \"Option::is_none\")]"
             )),

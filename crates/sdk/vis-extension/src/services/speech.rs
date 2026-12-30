@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize, Serializer, de::DeserializeOwned};
+use vis_contract::extension_host::{SpeechAudio, SpeechOperation, SpeechOptions};
 
 use super::HostService;
 use crate::{CallContext, Error, Result, base64};
@@ -276,25 +277,6 @@ impl Voice {
     }
 }
 
-#[derive(Serialize)]
-struct Voices<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    engine: Option<&'a str>,
-}
-
-#[derive(Serialize)]
-struct RemoveVoice<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    engine: Option<&'a str>,
-    voice_id: &'a str,
-}
-
-/// The answer to `speak`.
-#[derive(Deserialize)]
-struct Spoken {
-    base64: String,
-}
-
 /// Synthesized audio, as the engine wrote it: WAV for the local engines.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Audio {
@@ -332,12 +314,16 @@ pub struct Speech<'a> {
 impl Speech<'_> {
     /// The voices of one engine, or of the selected engine.
     pub async fn voices(&self, engine: Option<&str>) -> Result<Vec<Voice>> {
-        self.call(Operation::Voices, Voices { engine }).await
+        let options = SpeechOptions {
+            engine: engine.map(str::to_owned),
+            ..SpeechOptions::default()
+        };
+        self.call(SpeechOperation::Voices, options).await
     }
 
     /// Speak text.
     pub async fn speak(&self, speak: Speak) -> Result<Audio> {
-        let spoken: Spoken = self.call(Operation::Speak, speak).await?;
+        let spoken: SpeechAudio = self.call(SpeechOperation::Speak, speak).await?;
         base64::decode(&spoken.base64)
             .map(|bytes| Audio { bytes })
             .ok_or(Error::InvalidResult)
@@ -345,40 +331,36 @@ impl Speech<'_> {
 
     /// Transcribe WAV audio.
     pub async fn transcribe(&self, transcribe: Transcribe) -> Result<Transcription> {
-        self.call(Operation::Transcribe, transcribe).await
+        self.call(SpeechOperation::Transcribe, transcribe).await
     }
 
     /// Clone a voice from a recording.
     pub async fn add_voice(&self, voice: AddVoice) -> Result<Voice> {
-        self.call(Operation::AddVoice, voice).await
+        self.call(SpeechOperation::AddVoice, voice).await
     }
 
     /// Change a cloned voice.
     pub async fn update_voice(&self, voice: UpdateVoice) -> Result<Voice> {
-        self.call(Operation::UpdateVoice, voice).await
+        self.call(SpeechOperation::UpdateVoice, voice).await
     }
 
     /// Delete a cloned voice. False means that the engine had no such voice.
     pub async fn remove_voice(&self, voice_id: &str, engine: Option<&str>) -> Result<bool> {
-        let voice = RemoveVoice { engine, voice_id };
-        self.call(Operation::RemoveVoice, voice).await
+        let options = SpeechOptions {
+            engine: engine.map(str::to_owned),
+            voice_id: Some(voice_id.to_owned()),
+            ..SpeechOptions::default()
+        };
+        self.call(SpeechOperation::RemoveVoice, options).await
     }
 
-    async fn call<T: DeserializeOwned>(&self, op: Operation, options: impl Serialize) -> Result<T> {
+    async fn call<T: DeserializeOwned>(
+        &self,
+        op: SpeechOperation,
+        options: impl Serialize,
+    ) -> Result<T> {
         self.cx.host_call(HostService::Speech, (op, options)).await
     }
-}
-
-/// The first argument of the host service `speech`.
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "kebab-case")]
-enum Operation {
-    Voices,
-    Speak,
-    Transcribe,
-    AddVoice,
-    UpdateVoice,
-    RemoveVoice,
 }
 
 /// Wire a time limit as seconds.

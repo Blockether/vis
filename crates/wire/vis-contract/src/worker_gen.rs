@@ -68,6 +68,13 @@ crate::vocab::vocabulary! {
         GatewayStreamClose => "gateway-stream-close",
         GatewayRequest => "gateway-request",
     }
+    /// `runtime-protocol.json`
+    /// `/$defs/gateway_stream_read_result/oneOf/2/properties/error/properties/code`.
+    StreamReadErrorErrorCode {
+        StreamIdle => "stream-idle",
+        StreamIo => "stream-io",
+        Cancelled => "cancelled",
+    }
 }
 
 /// The facts of one call. They prove no permission.
@@ -75,9 +82,11 @@ crate::vocab::vocabulary! {
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CallContext {
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<CallSession>,
     /// The session can keep a file of this call.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub has_attachment_store: Option<bool>,
 }
@@ -91,19 +100,161 @@ pub struct CallSession {
     pub id: String,
 }
 
+/// The headers of a gateway answer that a worker gets.
+/// `runtime-protocol.json` `/$defs/gateway_headers`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GatewayHeaders {
+    /// Bounds: `maxLength` 512.
+    #[serde(rename = "content-type")]
+    #[serde(default, deserialize_with = "crate::foreign::given")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+    /// Bounds: `maxLength` 512.
+    #[serde(rename = "cache-control")]
+    #[serde(default, deserialize_with = "crate::foreign::given")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_control: Option<String>,
+    /// Bounds: `maxLength` 512.
+    #[serde(rename = "last-event-id")]
+    #[serde(default, deserialize_with = "crate::foreign::given")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_event_id: Option<String>,
+}
+
 /// What the host allows this worker.
 /// `runtime-protocol.json` `/$defs/hello_limits`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HelloLimits {
     /// The `true` and `false` settings of the runtime, by their names.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<std::collections::BTreeMap<String, bool>>,
     /// The worker can read a gateway answer in parts.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gateway_stream: Option<bool>,
     /// The most bytes of one frame.
     /// Bounds: `minimum` 1.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame_bytes: Option<u64>,
+}
+
+/// `runtime-protocol.json` `/$defs/gateway_stream_open_result`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StreamOpened {
+    /// A positive integer from the request counter of the sender.
+    /// Bounds: `minimum` 1, `maximum` 9007199254740991.
+    pub stream: u64,
+    /// Bounds: `minimum` 100, `maximum` 599.
+    pub status: u64,
+    pub headers: GatewayHeaders,
+}
+
+/// `runtime-protocol.json` `/$defs/gateway_stream_open_payload`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StreamOpening {
+    /// Bounds: `maximum` 9007199254740991.
+    #[serde(default, deserialize_with = "crate::foreign::given")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<u64>,
+}
+
+/// `runtime-protocol.json` `/$defs/gateway_stream_read_result`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(tag = "kind")]
+pub enum StreamRead {
+    #[serde(rename = "chunk")]
+    Chunk(StreamReadChunk),
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "end")]
+    End,
+    #[serde(rename = "error")]
+    Error(StreamReadError),
+}
+
+/// The fields of `StreamRead::Chunk`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StreamReadChunk {
+    /// Standard padded base64 for 1 to 8192 bytes. Check the decoded length.
+    /// Bounds: `minLength` 4, `maxLength` 10924, `pattern`
+    /// `^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$(?![\s\S])`, a rule in
+    /// `if`.
+    pub data: String,
+}
+
+/// The fields of `StreamRead::Error`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StreamReadError {
+    pub error: StreamReadErrorError,
+}
+
+crate::vocab::vocabulary! {
+    /// The word that tells what a `StreamRead` is.
+    StreamReadWord {
+        Chunk => "chunk",
+        Pending => "pending",
+        End => "end",
+        Error => "error",
+    }
+}
+
+impl StreamRead {
+    #[must_use]
+    pub const fn word(&self) -> StreamReadWord {
+        match self {
+            Self::Chunk(_) => StreamReadWord::Chunk,
+            Self::Pending => StreamReadWord::Pending,
+            Self::End => StreamReadWord::End,
+            Self::Error(_) => StreamReadWord::Error,
+        }
+    }
+}
+
+impl crate::open::Tagged for StreamRead {
+    type Word = StreamReadWord;
+    const TAG: &'static str = "kind";
+
+    fn read<'de, D: serde::Deserializer<'de>>(
+        word: StreamReadWord,
+        fields: D,
+    ) -> Result<Self, D::Error> {
+        match word {
+            StreamReadWord::Chunk => serde::Deserialize::deserialize(fields).map(Self::Chunk),
+            StreamReadWord::Pending => crate::open::nothing(fields).map(|()| Self::Pending),
+            StreamReadWord::End => crate::open::nothing(fields).map(|()| Self::End),
+            StreamReadWord::Error => serde::Deserialize::deserialize(fields).map(Self::Error),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for StreamRead {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        crate::open::tagged(from)
+    }
+}
+
+/// `runtime-protocol.json` `/$defs/gateway_stream_read_result/oneOf/2/properties/error`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StreamReadErrorError {
+    pub code: StreamReadErrorErrorCode,
+    /// Bounds: `maxLength` 256, `minLength` 1, `pattern` `\S`.
+    pub message: String,
+}
+
+/// `runtime-protocol.json` `/$defs/gateway_stream_handle`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StreamRef {
+    /// A positive integer from the request counter of the sender.
+    /// Bounds: `minimum` 1, `maximum` 9007199254740991.
+    pub stream: u64,
 }

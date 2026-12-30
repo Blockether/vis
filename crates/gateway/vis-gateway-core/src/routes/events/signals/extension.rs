@@ -2,41 +2,12 @@
 
 use super::*;
 use serde::Serialize;
-use vis_contract::{extensions::EventReceipt, foreign};
+use vis_contract::{
+    extension_host::{BusCall, BusCallClose, BusCallOpen, BusCallPoll, BusPublication},
+    extensions::EventReceipt,
+};
 
 const MAX_STREAMS: usize = 64;
-
-/// A stream operation of a package worker.
-#[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum SignalOp {
-    Open {
-        pattern: String,
-        #[serde(default)]
-        scope: Sent<String>,
-    },
-    Poll {
-        id: String,
-        #[serde(default)]
-        wait_ms: u64,
-    },
-    Close {
-        id: String,
-    },
-}
-
-/// A signal of a package worker. `data_json` has the data as text.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Publication {
-    topic: String,
-    #[serde(default)]
-    scope: Sent<String>,
-    #[serde(default, deserialize_with = "foreign::given")]
-    data: Option<Value>,
-    #[serde(default)]
-    data_json: Sent<String>,
-}
 
 /// Authority for a signal request. The host fills all fields from trusted state.
 #[derive(Debug)]
@@ -91,13 +62,13 @@ impl Gateway {
                     if owner == name && connection == peer && token.as_deref() == call)
         };
         match strict(body).map_err(|_| invalid())? {
-            SignalOp::Open { pattern, scope } => {
+            BusCall::Open(BusCallOpen { pattern, scope }) => {
                 if !valid_topic(&pattern, true) {
                     return Err(invalid());
                 }
-                let scope = (!scope.is_absent())
-                    .then(|| parse_scope(&scope, session))
-                    .transpose()?;
+                if scope.is_some_and(|scope| !can_reach(scope, session)) {
+                    return Err(invalid());
+                }
                 let mut rows = self.subscriptions.0.lock();
                 if rows
                     .values()
@@ -133,7 +104,8 @@ impl Gateway {
                 );
                 Ok(SignalReply::Opened { id })
             }
-            SignalOp::Poll { id, wait_ms } => {
+            BusCall::Poll(BusCallPoll { id, wait_ms }) => {
+                let wait_ms = wait_ms.unwrap_or_default();
                 if id.is_empty() || wait_ms > 60_000 {
                     return Err(invalid());
                 }
@@ -144,7 +116,7 @@ impl Gateway {
                 let read = self.subscriptions.read(self, &id, &owned, wait_ms).await;
                 Ok(SignalReply::Received(read.unwrap_or_default()))
             }
-            SignalOp::Close { id } => {
+            BusCall::Close(BusCallClose { id }) => {
                 if id.is_empty() {
                     return Err(invalid());
                 }
@@ -172,12 +144,11 @@ impl Gateway {
         session: Option<&str>,
         body: Value,
     ) -> Result<SignalReply, ApiError> {
-        let body: Publication = strict(body).map_err(|_| invalid())?;
-        let topic = body.topic.as_str();
-        if !valid_topic(topic, false) {
+        let BusPublication { topic, data, scope } = strict(body).map_err(|_| invalid())?;
+        let topic = topic.as_str();
+        if !valid_topic(topic, false) || !can_reach(scope, session) {
             return Err(invalid());
         }
-        let scope = parse_scope(&body.scope, session)?;
         if topic.split('.').next() == Some("vis") {
             return Err(public(
                 403,
@@ -185,19 +156,10 @@ impl Gateway {
                 &format!("vis.bus: only Vis publishes a topic that starts with 'vis.': {topic:?}"),
             ));
         }
-        let data = match body.data_json {
-            Sent::Value(raw) if raw.len() <= MAX_DATA => {
-                serde_json::from_str(&raw).map_err(|_| invalid())?
-            }
-            Sent::Value(_) | Sent::Null | Sent::Wrong => return Err(invalid()),
-            Sent::Absent => {
-                let data = body.data.ok_or_else(invalid)?;
-                if vis_codec::wire::canonical_json_len(&data) > MAX_DATA {
-                    return Err(invalid());
-                }
-                data
-            }
-        };
+        let data = data.unwrap_or_default();
+        if vis_codec::wire::canonical_json_len(&data) > MAX_DATA {
+            return Err(invalid());
+        }
         let signal = self.signal(topic, data, scope);
         let mut delivered = 0;
         for row in self.subscriptions.0.lock().values_mut() {
@@ -221,11 +183,8 @@ fn extension_peer(row: &Row, peer: &str, call: Option<&str>) -> bool {
 }
 
 /// A worker outside a session reaches only all sessions.
-fn parse_scope(scope: &Sent<String>, session: Option<&str>) -> Result<Reach, ApiError> {
-    let scope = scope.value().map(String::as_str).map(reach).transpose()?;
-    scope
-        .filter(|scope| *scope == Reach::Global || session.is_some())
-        .ok_or_else(invalid)
+fn can_reach(scope: Reach, session: Option<&str>) -> bool {
+    scope == Reach::Global || session.is_some()
 }
 
 fn not_owned() -> ApiError {

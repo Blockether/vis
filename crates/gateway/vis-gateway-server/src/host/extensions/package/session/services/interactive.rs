@@ -11,7 +11,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::sync::{Arc, Weak};
 use tokio::sync::{mpsc, oneshot};
-use vis_contract::{foreign, view::InputValue, worker::CallId};
+use vis_contract::{
+    extension_host::{Question, QuestionAnswer, QuestionStatus, QuestionValue},
+    foreign,
+    nullable::Nullable,
+    view::InputValue,
+    worker::CallId,
+};
 use vis_gateway_core::{
     ApiError, Gateway,
     views::{ExtensionViewBinding, FormOpening, Owner},
@@ -19,26 +25,6 @@ use vis_gateway_core::{
 use vis_tools::worker::HostResult;
 use vis_tools::worker::HostValue;
 use vis_tools::worker::host::{CallbackCancel, HostFailure};
-
-/// The answer of `ask_service` in `extension-host.json`.
-#[derive(Serialize)]
-struct Asked {
-    status: AskStatus,
-    value: Option<InputValue>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "snake_case")]
-enum AskStatus {
-    Answered,
-    Cancelled,
-}
-
-impl Asked {
-    const fn new(status: AskStatus, value: Option<InputValue>) -> Self {
-        Self { status, value }
-    }
-}
 
 #[derive(Clone, Copy)]
 pub(super) enum Door {
@@ -193,48 +179,39 @@ fn ended() -> ApiError {
     ApiError::new(410, "view-wait-ended", "The call that waited ended.")
 }
 
-/// The payload of `ask_service` in `extension-host.json`: one question to the person.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Question {
-    prompt: String,
-    title: Option<String>,
-    is_confirmation: Option<bool>,
-    is_masked: Option<bool>,
-    timeout_ms: Option<u64>,
+/// One question to the person.
+fn question(payload: Value) -> Result<Question, ApiError> {
+    shaped(payload)
+        .filter(|question: &Question| !question.prompt.trim().is_empty())
+        .ok_or_else(invalid)
 }
 
-impl Question {
-    fn read(payload: Value) -> Result<Self, ApiError> {
-        shaped(payload)
-            .filter(|question: &Self| !question.prompt.trim().is_empty())
-            .ok_or_else(invalid)
-    }
+fn confirms(question: &Question) -> bool {
+    question.is_confirmation.value() == Some(&true)
+}
 
-    fn confirms(&self) -> bool {
-        self.is_confirmation == Some(true)
-    }
-
-    /// The same question as a form with one field.
-    fn form(&self) -> FormOpening {
-        let kind = if self.confirms() {
-            "checkbox"
-        } else if self.is_masked == Some(true) {
-            "password"
-        } else {
-            "plaintext"
-        };
-        let title = self.title.as_deref().unwrap_or("Input needed").to_owned();
-        let field = Field {
-            kind,
-            id: ANSWER,
-            label: &self.prompt,
-        };
-        let form = FormOpening::new(title, [field]);
-        match self.timeout_ms {
-            Some(timeout) => form.timeout_ms(timeout),
-            None => form,
-        }
+/// The same question as a form with one field.
+fn form(question: &Question) -> FormOpening {
+    let kind = if confirms(question) {
+        "checkbox"
+    } else if question.is_masked.value() == Some(&true) {
+        "password"
+    } else {
+        "plaintext"
+    };
+    let title = question
+        .title
+        .value()
+        .map_or("Input needed", String::as_str);
+    let field = Field {
+        kind,
+        id: ANSWER,
+        label: &question.prompt,
+    };
+    let form = FormOpening::new(title.to_owned(), [field]);
+    match question.timeout_ms.value() {
+        Some(timeout) => form.timeout_ms(*timeout),
+        None => form,
     }
 }
 
@@ -320,10 +297,10 @@ async fn run(
         return Err(invalid());
     }
     let question = matches!(door, Door::Ask)
-        .then(|| Question::read(payload.take()))
+        .then(|| question(payload.take()))
         .transpose()?;
     let form = if let Some(question) = &question {
-        question.form()
+        form(question)
     } else {
         let OwnForm { session_id, form } = shaped(payload).ok_or_else(invalid)?;
         if session_id.is_some_and(|given| given != sid) {
@@ -350,14 +327,25 @@ async fn run(
     let Some(question) = question else {
         return Ok(HostValue::new(answer));
     };
-    if !answer.is_submitted {
-        return Ok(HostValue::new(Asked::new(AskStatus::Cancelled, None)));
-    }
-    let mut value = answer.values.and_then(|mut values| values.remove(ANSWER)?);
-    if question.confirms() {
-        value = Some(InputValue::Flag(value == Some(InputValue::Flag(true))));
-    }
-    Ok(HostValue::new(Asked::new(AskStatus::Answered, value)))
+    let value = answer.values.and_then(|mut values| values.remove(ANSWER)?);
+    let (status, value) = if !answer.is_submitted {
+        (QuestionStatus::Cancelled, None)
+    } else if confirms(&question) {
+        let is_confirmed = value == Some(InputValue::Flag(true));
+        (
+            QuestionStatus::Answered,
+            Some(QuestionValue::Flag(is_confirmed)),
+        )
+    } else {
+        // The one field is a text field, so its value is a text.
+        let text = value.and_then(|value| match value {
+            InputValue::Text(text) => Some(QuestionValue::Text(text)),
+            InputValue::Flag(_) | InputValue::Number(_) | InputValue::List(_) => None,
+        });
+        (QuestionStatus::Answered, text)
+    };
+    let value = value.map_or(Nullable::Null, Nullable::Value);
+    Ok(HostValue::new(QuestionAnswer { status, value }))
 }
 
 #[cfg(test)]
