@@ -6,8 +6,11 @@ const pending = new Map<HTMLElement, () => void>();
 let frame: number | undefined;
 let immediate: HTMLElement | undefined;
 
-function visible(button: HTMLElement, rect: DOMRect) {
-  const scroller = button.closest('[data-keeps-reading-position]')?.getBoundingClientRect();
+function scrollBox(button: HTMLElement) {
+  return button.closest('[data-keeps-reading-position]')?.getBoundingClientRect();
+}
+
+function visible(rect: DOMRect, scroller: DOMRect | undefined) {
   return rect.bottom > Math.max(0, scroller?.top ?? 0)
     && rect.top < Math.min(window.innerHeight, scroller?.bottom ?? Infinity);
 }
@@ -19,7 +22,7 @@ function drain() {
   const shown: HTMLElement[] = [];
   const rest: HTMLElement[] = [];
   for (const button of pending.keys()) {
-    if (visible(button, button.getBoundingClientRect())) shown.push(button);
+    if (visible(button.getBoundingClientRect(), scrollBox(button))) shown.push(button);
     else if (rest.length < perFrame) rest.push(button);
     if (shown.length === perFrame) break;
   }
@@ -44,8 +47,18 @@ function cancel(button: HTMLElement | null) {
 function enqueue(button: HTMLElement, mount: () => void) {
   const rect = button.getBoundingClientRect();
   if (!rect.height && !button.ownerDocument.documentElement.clientHeight) return false;
+  const scroller = scrollBox(button);
+  const onScreen = visible(rect, scroller);
+  const step = button.closest<HTMLElement>('[data-step-fold]');
+  if (step && scroller) {
+    // Keep any padding already above the viewport there when the row sticks.
+    // The button itself must remain visible, even after a jump into the step.
+    const top = onScreen ? step.getBoundingClientRect().top - Math.min(rect.top, scroller.top) : 0;
+    if (top < 0) step.style.setProperty('--step-row-top', top + 'px');
+    else step.style.removeProperty('--step-row-top');
+  }
   frame ??= requestAnimationFrame(drain);
-  if (!immediate && visible(button, rect)) {
+  if (!immediate && onScreen) {
     immediate = button;
     return false;
   }

@@ -2084,7 +2084,7 @@ function StepDigest({
         'isolate flex min-w-0 items-center gap-x-(--layout-gap) py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)',
         // An open step can be many screens long. Its row stays in reach to close it.
         // The code under it paints to the edges of the column, so the row does too.
-        isOpen && 'sticky top-0 z-10 min-h-(--step-row-min-height) bg-ink bleed',
+        isOpen && 'sticky top-(--step-row-top) z-10 min-h-(--step-row-min-height) bg-ink bleed',
         enters && transcriptEnterClass,
       )}
       data-digest-row

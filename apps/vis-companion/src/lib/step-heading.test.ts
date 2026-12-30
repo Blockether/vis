@@ -44,5 +44,8 @@ describe('stuck step headings', () => {
     expect(stepHeadingHeight(text)).toBe(62);
     expect(stepHeadingHeight(row)).toBe(0);
     expect(stepHeadingHeight(scroller)).toBe(0);
+    row.parentElement!.style.setProperty('--step-row-top', '-3px');
+    expect(stepHeadingHeight(text)).toBe(59);
+    expect(stepHeadingHeight(row)).toBe(0);
   });
 });

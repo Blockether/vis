@@ -89,6 +89,30 @@ describe('gateway runs', () => {
     expect(row.parentElement).toContainElement(tabs);
   });
 
+  it('keeps clipped top padding out of view when opening a digest', () => {
+    const view = render(<div data-keeps-reading-position>
+      <StepTrace whole steps={storySteps([{ id: 'one', blocks: [{ code: 'check()' }] }])} />
+    </div>);
+    const viewport = view.container.firstElementChild!;
+    const button = view.container.querySelector<HTMLButtonElement>('[data-step-digest]')!;
+    const fold = button.closest<HTMLElement>('[data-step-fold]')!;
+    let top = 29;
+    viewport.getBoundingClientRect = () => new DOMRect(0, 32, 618, 741);
+    fold.getBoundingClientRect = () => new DOMRect(12, top, 594, 38);
+    button.getBoundingClientRect = () => new DOMRect(12, top + 7, 504, 24);
+    fireEvent.click(button);
+    expect(fold.style.getPropertyValue('--step-row-top')).toBe('-3px');
+    fireEvent.click(button);
+    // At most the padding can stay hidden, never the button itself.
+    top = 21;
+    fireEvent.click(button);
+    expect(fold.style.getPropertyValue('--step-row-top')).toBe('-7px');
+    fireEvent.click(button);
+    top = 120;
+    fireEvent.click(button);
+    expect(fold.style.getPropertyValue('--step-row-top')).toBe('');
+  });
+
   it('keeps the original space when a slide reverses before opening finishes', () => {
     const { result } = renderHook(() => useTranscriptFold());
     const viewport = document.createElement('div');

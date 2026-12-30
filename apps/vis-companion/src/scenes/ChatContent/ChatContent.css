@@ -86,7 +86,8 @@
 /* An open step can grow past one line when its counters wrap. */
 [data-step-fold] {
   --step-row-min-height: calc(var(--layout-xxl) + 2 * var(--layout-fixed-7));
-  --step-row-height: var(--step-row-min-height);
+  --step-row-top: 0px;
+  --step-row-height: calc(var(--step-row-top) + var(--step-row-box, var(--step-row-min-height)));
 }
 
 /* A closed step row is 24px around one 16px line; its touch target grows outside the layout.
