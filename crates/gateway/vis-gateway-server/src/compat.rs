@@ -85,7 +85,7 @@ pub(crate) mod fs {
         (ticks / TICKS).saturating_sub(EPOCH) as i64
     }
     fn nanos(ticks: u64) -> i64 {
-        ((ticks % TICKS) * 100) as i64
+        (ticks % TICKS).saturating_mul(100) as i64
     }
     impl MetadataExt for Metadata {
         fn dev(&self) -> u64 {

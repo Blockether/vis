@@ -98,13 +98,7 @@ impl Save {
             return Err(bad("Refusing a symbolic extension-save lock"));
         }
         let _lock = discovery::lock(&self.lock)?;
-        for (p, original) in &self.snapshots {
-            if read(p)? != *original {
-                return Err(bad(
-                    "Configuration changed during installation; retry --save",
-                ));
-            }
-        }
+        self.check_unchanged()?;
         if existing.is_some() {
             return Ok(());
         }
@@ -127,6 +121,18 @@ impl Save {
             ));
         }
         discovery::write_atomic(path, text.as_bytes())
+    }
+
+    /// Refuse to save over a change that came during the installation.
+    fn check_unchanged(&self) -> io::Result<()> {
+        for (path, original) in &self.snapshots {
+            if read(path)? != *original {
+                return Err(bad(
+                    "Configuration changed during installation; retry --save",
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
