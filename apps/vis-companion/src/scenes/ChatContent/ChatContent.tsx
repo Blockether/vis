@@ -1961,12 +1961,10 @@ function DigestPanels({ chunks, hasRun, thinking, live, onLeave, onShown, childr
   const panel = tabbed && current ? current.id : 'single';
   const start = useRef<HTMLDivElement>(null);
   const picked = useRef(false);
-  // Deep in a long panel the tabs are stuck. The next panel then starts under them.
   const shown = useEffectEvent(() => {
     if (!picked.current) return;
     picked.current = false;
     onShown();
-    if (start.current) showPanelStart(start.current);
   });
   useLayoutEffect(() => shown(), [selected]);
   return (
@@ -1978,7 +1976,12 @@ function DigestPanels({ chunks, hasRun, thinking, live, onLeave, onShown, childr
       selected={panel}
       onSelect={(id) => {
         picked.current = id !== selected;
-        if (picked.current) onLeave();
+        if (picked.current) {
+          // A shorter panel can pull the sticky tabs above the viewport.
+          // Return to their start while the old panel still holds them in place.
+          if (start.current) showPanelStart(start.current);
+          onLeave();
+        }
         setSelected(id);
       }}
       className={tabbed ? 'mt-(--layout-xs) grid gap-(--layout-xs) space-y-0' : 'mt-(--layout-xs) space-y-0'}

@@ -9,6 +9,36 @@ const root = resolve(import.meta.dirname, '..');
 const cases = JSON.parse(readFileSync(resolve(root, 'tests/pages/run-cases.json'), 'utf8'));
 const notes = [...cases.settled, ...cases.live].map((step) => step.assistant_prose).filter(Boolean);
 
+// Near the end of Code the next, shorter panel can end above the sticky tabs.
+async function checkStepTabs(page, device) {
+  const column = page.locator('.transcript-column').first();
+  await column.evaluate(node => {
+    node.setAttribute('data-keeps-reading-position', '');
+    node.style.cssText = 'height:360px; overflow:auto; overflow-anchor:none; padding-block-start:0';
+  });
+  const list = column.getByRole('tablist', { name: 'Step view' }).first();
+  const positions = () => list.evaluate(node => ({
+    heading: node.closest('[data-step-fold]').querySelector('[data-step-digest]').getBoundingClientRect().top,
+    bar: node.getBoundingClientRect().top,
+    start: node.parentElement.getBoundingClientRect().top,
+  }));
+  await list.getByRole('tab', { name: 'Code' }).click();
+  await list.evaluate(node => {
+    const scroller = node.closest('[data-keeps-reading-position]');
+    const end = node.parentElement.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top;
+    scroller.scrollTop += end - parseFloat(getComputedStyle(node).top) - node.offsetHeight - 6;
+  });
+  const before = await positions();
+  assert.ok(before.start < before.bar, device + ': Code tabs must be stuck');
+  for (const name of ['Thinking', 'Activity', 'Code']) {
+    await list.getByRole('tab', { name }).click();
+    const after = await positions();
+    assert.ok(Math.abs(after.bar - before.bar) <= 1, device + ': tab bar jumped on ' + name);
+    assert.ok(Math.abs(after.heading - before.heading) <= 1, device + ': digest jumped on ' + name);
+    assert.ok(Math.abs(after.start - after.bar) <= 1, device + ': skipped the start of ' + name);
+  }
+}
+
 /** Check the icon insets and the full touch area of the first close button. */
 async function checkFileTabs(page, device) {
   await page.goto(`${server.resolvedUrls.local[0]}tests/pages/index.html?page=FilePanel&state=code&theme=blockether-light`);
@@ -298,6 +328,7 @@ try {
       }
       assert.ok(checked >= 7, `${device}/${state}: missing transcript parts`);
       assert.ok(boxes[0].left >= 14, `${device}/${state}: no left gutter`);
+      if (state === 'open') await checkStepTabs(page, device);
       await checkResize(state);
       console.log(`${device}/${state}: ${checked} boundaries, ${expected}px gap`);
     }
