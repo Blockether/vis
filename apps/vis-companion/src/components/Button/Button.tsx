@@ -193,7 +193,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
           !tab && (inline ? 'h-4 w-6 mouse:w-(--layout-lg)' : '-my-(--layout-pixel) pl-(--layout-xs) pr-(--layout-button-inset) sm:pr-(--layout-button-wide-inset) after:absolute after:inset-x-0 after:-inset-y-[6px] mouse:after:content-none'),
         )}
       >
-        {trailingIcon ? <span aria-hidden="true">{trailingIcon}</span>
+        {trailingIcon ? <span className="inline-flex" aria-hidden="true">{trailingIcon}</span>
           : <CloseIcon className={inline ? iconSize.chip : tab ? iconSize.action : iconSize.mark} />}
       </Button>
     </span>

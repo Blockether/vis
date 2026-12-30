@@ -70,8 +70,8 @@ type CopyProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'value' 
   label: string;
   /** Keep the glyph in place and show copy status in ink. */
   fixedIcon?: ReactNode;
-  /** Optional adornments for a labelled copy button. */
-  showIcon?: boolean;
+  /** Pass null to hide the copy glyph on a labelled button. */
+  leadingIcon?: ReactNode;
   trailingIcon?: ReactNode;
   /** An empty message clears the previous failure. */
   onError?: (message: string) => void;
@@ -115,7 +115,7 @@ function CopyValue({ compact, children }: { compact: boolean; children: ReactNod
 export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function CopyButton({
   asChild = false,
   fixedIcon,
-  showIcon = true,
+  leadingIcon,
   trailingIcon,
   value,
   type = 'text/plain',
@@ -171,6 +171,7 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function Copy
   const content = !iconOnly && (asChild
     ? <Slottable child={children}>{(child) => <CopyValue compact={compact}>{child}</CopyValue>}</Slottable>
     : <CopyValue compact={compact}>{children}</CopyValue>);
+  const idleIcon = status === 'idle' ? leadingIcon ?? icon : icon;
   const control = (
     <Button
       asChild={asChild}
@@ -178,7 +179,7 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function Copy
       type={asChild ? undefined : 'button'}
       variant={iconOnly ? 'plain' : compact ? 'ghost' : 'outline'}
       nativeClick={!iconOnly}
-      leadingIcon={iconOnly || asChild || !showIcon ? undefined : icon}
+      leadingIcon={iconOnly || asChild || leadingIcon === null ? undefined : idleIcon}
       trailingIcon={trailingIcon}
       aria-label={statusLabel}
       {...stateProps}

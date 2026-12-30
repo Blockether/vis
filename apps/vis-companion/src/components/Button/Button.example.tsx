@@ -28,7 +28,7 @@ function ButtonRow(sample: typeof buttonSamples[number]) {
       <span data-variant-label className="type-ui emphasis-strong">{variant}</span>
       <div data-sample className="flex items-center">
         {variant === 'outline' ? (
-          <CopyButton value="session-42" label="Copy session ID" showIcon={left.enabled} leadingIcon={leadingIcon} trailingIcon={trailingIcon}>{label}</CopyButton>
+          <CopyButton value="session-42" label="Copy session ID" leadingIcon={leadingIcon ?? null} trailingIcon={trailingIcon}>{label}</CopyButton>
         ) : (
           <Button type="button" variant={variant} leadingIcon={leadingIcon} trailingIcon={trailingIcon}
             trailingAction={canRemove ? { 'aria-label': 'Remove image', onClick: () => setRemoved(true) } : undefined}

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
+import { checkIconPickers } from './check-button-icons.mjs';
 
 const { positionals: only } = parseArgs({ allowPositionals: true });
 const devices = {
@@ -290,6 +291,7 @@ async function check(page) {
     nodes.map(node => ({ text: node.textContent, x: node.getBoundingClientRect().left, weight: Number(getComputedStyle(node).fontWeight) })));
   assert.deepEqual(labels.map(label => label.text), ['default', 'outline', 'cancel', 'ghost', 'danger', 'info']);
   assert.equal(await actions.count(), labels.length + 1);
+  await checkIconPickers(page);
   assert.equal(await page.locator('#textarea [data-preview] textarea').count(), 1);
   const input = page.locator('#input [data-preview]');
   const field = input.getByRole('textbox', { name: 'Project name' });
@@ -377,6 +379,7 @@ try {
         assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       }
       await (only.length ? checkSections(page, only) : check(page));
+      if (only.includes('Button')) await checkIconPickers(page);
       assert.deepEqual(errors, []);
       console.log('Checked', device, theme);
       await page.close();
