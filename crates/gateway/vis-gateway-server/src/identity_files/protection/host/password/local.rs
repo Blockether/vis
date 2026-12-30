@@ -1,4 +1,5 @@
 //! One operation on the local pair under the host grant and startup locks.
+mod cli;
 #[cfg(test)]
 pub(super) mod device;
 mod exchange;
@@ -227,7 +228,13 @@ pub(in crate::identity_files::protection::host) fn with_reader<T>(
     read: Reader<'_>,
     action: impl FnOnce(Startup<'_>, &Path) -> Result<T, StoreError>,
 ) -> Result<T, StoreError> {
-    with_access(root, home, read, recovery::Access::Normal, action)
+    with_access(
+        root,
+        home,
+        read,
+        recovery::Access::Normal,
+        |startup, human, _| action(startup, human),
+    )
 }
 
 fn with_access<T>(
@@ -235,7 +242,7 @@ fn with_access<T>(
     home: &Path,
     read: Reader<'_>,
     access: recovery::Access<'_>,
-    action: impl FnOnce(Startup<'_>, &Path) -> Result<T, StoreError>,
+    action: impl FnOnce(Startup<'_>, &Path, &cli::Vault) -> Result<T, StoreError>,
 ) -> Result<T, StoreError> {
     let gateway = LocalFiles::open(root, Custodian::Gateway)?;
     let (grant, _lock) = if matches!(access, recovery::Access::Recover { .. }) {
@@ -257,7 +264,17 @@ fn with_access<T>(
         .map_err(|_| Conflict)?;
     separate([(root, &gateway.dir), (owner, &human.dir), (home, &home_dir)])?;
     let slot = grant.slot(root, Custodian::Gateway)?;
-    let input = |mode| access.input(&gateway, slot, mode, read);
+    let cli = cli::Vault::default();
+    let input = |mode| {
+        let secret = access.input(&gateway, slot, mode, read)?;
+        if matches!(
+            access,
+            recovery::Access::Initialize(_) | recovery::Access::Cli
+        ) {
+            cli.prepare(secret.clone());
+        }
+        Ok(secret)
+    };
     let pair = Pair {
         gateway: &gateway,
         human: &human,
@@ -282,6 +299,7 @@ fn with_access<T>(
             allow_first_use: grant.allow_first_use,
         },
         owner,
+        &cli,
     )?;
     access.finish(&gateway, slot, read)?;
     Ok(result)

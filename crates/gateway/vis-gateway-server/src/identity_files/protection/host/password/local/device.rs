@@ -171,6 +171,7 @@ impl Client {
 pub(in crate::identity_files::protection::host::password) fn terminal_devices() {
     let host = Host::new();
     host.initialize();
+    let original = host.unlocked(|devices| devices.owner_devices()).unwrap();
     let client = Client::new(18);
     host.unlocked(|devices| {
         let doc = devices.begin(client.genesis.clone(), [4; 32])?.to_vec();
@@ -181,7 +182,7 @@ pub(in crate::identity_files::protection::host::password) fn terminal_devices() 
     .unwrap();
     host.unlocked(|devices| devices.revoke(client.id)).unwrap();
     host.unlocked(|devices| {
-        assert!(devices.owner_devices()?.is_empty());
+        assert_eq!(devices.owner_devices()?, original);
         Ok(())
     })
     .unwrap();
@@ -254,10 +255,20 @@ fn local_site_restores_only_approved_devices_and_honors_revocation() {
 fn lost_client_recovery_checks_exact_attempt_owner_and_device_and_persists_revocation() {
     let host = Host::new();
     let active = host.initialize().installation;
+    let [cli] = host
+        .unlocked(|devices| devices.owner_devices())
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let approved = |device| {
+        let mut ids = vec![cli, device];
+        ids.sort_by_key(|id| *id.as_bytes());
+        ids
+    };
     let old = Client::new(4);
     let replacement = Client::new(12);
     host.unlocked(|devices| {
-        assert!(devices.owner_devices()?.is_empty());
+        assert_eq!(devices.owner_devices()?, [cli]);
         let first = devices.begin(old.genesis.clone(), [1; 32])?.to_vec();
         let second = devices.begin(old.genesis.clone(), [2; 32])?.to_vec();
         assert_ne!(first, second);
@@ -289,7 +300,7 @@ fn lost_client_recovery_checks_exact_attempt_owner_and_device_and_persists_revoc
                 .test_finish(&old.proof(&doc), |_| Ok(sha256_hex(&first)))
                 .is_err()
         );
-        assert!(devices.owner_devices()?.is_empty());
+        assert_eq!(devices.owner_devices()?, [cli]);
         let doc = devices.begin(old.genesis.clone(), [5; 32])?.to_vec();
         let target = devices.test_finish(&old.proof(&doc), |review| {
             assert_eq!(review.target.gateway, active.gateway);
@@ -307,7 +318,7 @@ fn lost_client_recovery_checks_exact_attempt_owner_and_device_and_persists_revoc
     .unwrap();
 
     host.unlocked(|devices| {
-        assert_eq!(devices.owner_devices()?, vec![old.id]);
+        assert_eq!(devices.owner_devices()?, approved(old.id));
         assert!(
             devices
                 .test_revoke(replacement.id, |_| panic!(
@@ -325,7 +336,7 @@ fn lost_client_recovery_checks_exact_attempt_owner_and_device_and_persists_revoc
                 .is_err()
         );
         assert!(devices.test_revoke(old.id, |_| Ok(declined)).is_err());
-        assert_eq!(devices.owner_devices()?, vec![old.id]);
+        assert_eq!(devices.owner_devices()?, approved(old.id));
         devices.test_revoke(old.id, |review| {
             assert_eq!(review.action, DeviceAction::Revoke);
             assert_eq!(review.target.client, old.id);
@@ -337,7 +348,7 @@ fn lost_client_recovery_checks_exact_attempt_owner_and_device_and_persists_revoc
     .unwrap();
 
     host.unlocked(|devices| {
-        assert!(devices.owner_devices()?.is_empty());
+        assert_eq!(devices.owner_devices()?, [cli]);
         assert!(devices.begin(old.genesis.clone(), [6; 32]).is_err());
         let doc = devices
             .begin(replacement.genesis.clone(), [7; 32])?
@@ -351,7 +362,7 @@ fn lost_client_recovery_checks_exact_attempt_owner_and_device_and_persists_revoc
     .unwrap();
     assert_eq!(
         host.unlocked(|devices| devices.owner_devices()).unwrap(),
-        [replacement.id]
+        approved(replacement.id)
     );
 }
 

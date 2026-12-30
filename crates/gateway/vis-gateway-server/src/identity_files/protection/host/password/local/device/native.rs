@@ -3,28 +3,63 @@ use super::*;
 use crate::client_proof::{
     enrollment::Surface,
     native::{NativeClient, Pinned},
-    portal::{Bearer, Reply},
-    site::{Installation, Site},
 };
 use vis_crypto::jws::Invalid;
 
-struct Channel<'a, I>(&'a mut Site<I>);
-impl<I: Installation> Pinned for Channel<'_, I> {
-    fn post(
-        &mut self,
-        path: &'static str,
-        authorization: Option<&str>,
-        body: &[u8],
-    ) -> Result<Vec<u8>, Invalid> {
-        let operation = path.strip_prefix("/v1/identity/").ok_or(Invalid)?;
-        let bearer = authorization
-            .map(|h| Bearer::parse(h).ok_or(Invalid))
-            .transpose()?;
-        let Reply::Ready(answer) = self.0.dispatch_http(operation, bearer, body)? else {
-            return Err(Invalid);
-        };
-        serde_json::to_vec(&answer).map_err(|_| Invalid)
-    }
+use super::super::cli::Channel;
+
+#[test]
+fn fresh_cli_is_independent_and_never_reenrolled_on_reopen() {
+    let host = Host::new();
+    let active = host.initialize().installation;
+    let [id] = host
+        .unlocked(|d| d.owner_devices())
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_ne!(id, active.gateway);
+    assert_ne!(Some(id), active.owner);
+    let read = |input| {
+        assert!(matches!(input, Input::Unlock));
+        Ok(Zeroizing::new(PASSWORD.to_vec()))
+    };
+    let launcher = LocalPassphrase::new(&host.root, &host.home).reading(&read);
+    let run = || launcher.cli_status(&host.database);
+    let expected = run().unwrap();
+    assert_eq!(expected.code, 0);
+    assert!(
+        expected
+            .stdout
+            .contains(&crate::client_proof::portal::hex(id.as_bytes()))
+    );
+    let file = host.root.join("local.cli");
+    let saved = fs::read(&file).unwrap();
+    fs::remove_file(&file).unwrap();
+    assert!(run().is_err());
+    assert!(!file.exists());
+    assert_eq!(
+        launcher.reopen_store(&host.database).unwrap().installation,
+        active
+    );
+    let mut broken = saved.clone();
+    *broken.last_mut().unwrap() ^= 1;
+    File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&file)
+        .unwrap()
+        .write_all(&broken)
+        .unwrap();
+    assert!(run().is_err());
+    assert_eq!(fs::read(&file).unwrap(), broken);
+    fs::write(&file, &saved).unwrap();
+    assert_eq!(run().unwrap(), expected);
+    host.unlocked(|devices| devices.test_revoke(id, |review| Ok(review.confirmation.clone())))
+        .unwrap();
+    assert!(run().is_err());
+    assert!(host.unlocked(|d| d.owner_devices()).unwrap().is_empty());
+    assert_eq!(fs::read(&file).unwrap(), saved);
 }
 
 struct LostRenewal<T>(T);

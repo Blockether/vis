@@ -17,6 +17,7 @@ type Secret = Zeroizing<Vec<u8>>;
 pub(super) type Display<'a> = &'a dyn Fn(&[u8]) -> Result<(), StoreError>;
 pub(super) enum Access<'a> {
     Normal,
+    Cli,
     Initialize(Display<'a>),
     Recover {
         saved: OnceCell<Secret>,
@@ -95,7 +96,7 @@ impl Access<'_> {
                 saved.set(secret.clone()).map_err(|_| Conflict)?;
                 Ok(secret)
             }
-            (Self::Normal, _) => {
+            (Self::Normal | Self::Cli, _) => {
                 if let Some(record) = files.load_named(PASSWORD)? {
                     if !matches!(mode, Input::Unlock) {
                         return Err(Conflict);
@@ -104,7 +105,7 @@ impl Access<'_> {
                         Passphrase::unlock(Gateway, password, &mut read(mode)?, &record)?;
                     return (&provider).open(&record);
                 }
-                if files.load_named(RECOVERY)?.is_some() {
+                if matches!(self, Self::Cli) || files.load_named(RECOVERY)?.is_some() {
                     return Err(Conflict);
                 }
                 read(mode)

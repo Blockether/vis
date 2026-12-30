@@ -70,7 +70,7 @@ pub(crate) fn consent(
             .ok_or(Conflict)
     };
     let notice = format!(
-        "{}\r\nHome: \"{}\"\r\nNew database: \"{}\"\r\nType ACTIVATE to initialize LOCAL: ",
+        "{}\r\nHome: \"{}\"\r\nNew database: \"{}\"\r\nEnroll a new local CLI device as owner.\r\nType ACTIVATE to initialize LOCAL: ",
         plan.notice(),
         escaped(plan.home)?,
         escaped(database)?

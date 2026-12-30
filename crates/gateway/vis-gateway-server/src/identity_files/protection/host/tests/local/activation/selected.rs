@@ -165,6 +165,7 @@ fn recovery_requires_committed_ownership_and_preserves_identity_on_failure() {
         host.owner.join("identity.sealed"),
         host.root.join("installation.pins"),
         host.root.join("local.recovery"),
+        host.root.join("local.cli"),
     ];
     let state = || sealed.each_ref().map(|p| fs::read(p).unwrap());
     let original = state();
@@ -222,6 +223,11 @@ fn recovery_requires_committed_ownership_and_preserves_identity_on_failure() {
             .reopen_store(&db)),
         Ok(active)
     );
+    let output = attempt(&host, Some(Input::Unlock), Some(b"replacement"), |l| {
+        l.cli_status(&db)
+    })
+    .unwrap();
+    assert_eq!(output.code, 0);
     // A repeat recovery is forward-only and preserves the same pair.
     assert_eq!(recover(key, true), Ok(active));
     fs::remove_file(host.root.join("installation.pins")).unwrap();

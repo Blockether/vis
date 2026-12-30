@@ -97,26 +97,93 @@ fn authenticated_human<T>(
 
 fn human_evidence(slot: &Slot<'_>, installation: Installation) -> Result<Vec<u8>, StoreError> {
     authenticated_human(slot, installation, |seed, owner, public| {
-        let (body, recovery): (Vec<u8>, Vec<u8>) =
-            serde_json::from_slice(public).map_err(|_| Corrupt)?;
-        let proof = pair(seed)?
+        signed_evidence(Kind::Human, seed, owner, public)
+    })
+}
+
+fn signed_evidence(
+    kind: Kind,
+    seed: &[u8],
+    owner: IdentityId,
+    public: &[u8],
+) -> Result<Vec<u8>, StoreError> {
+    let (body, recovery): (Vec<u8>, Vec<u8>) =
+        serde_json::from_slice(public).map_err(|_| Corrupt)?;
+    let proof = pair(seed)?
+        .sign(
+            Context {
+                signer: owner,
+                epoch: 0,
+                purpose: Purpose::Genesis,
+            },
+            &body,
+        )
+        .map_err(|_| Corrupt)?;
+    let text = |bytes| String::from_utf8(bytes).map_err(|_| Corrupt);
+    let evidence = vis_codec::json::to_vec(&[text(body)?, text(proof)?, text(recovery)?])
+        .map_err(|_| Corrupt)?;
+    if verify_genesis(kind, &evidence)?.id() != owner {
+        return Err(Conflict);
+    }
+    Ok(evidence)
+}
+
+/// A fresh installation's own interactive Native device. Not an enrollment input.
+pub(in crate::identity_files) struct CliKey {
+    pub(in crate::identity_files) target: Target,
+    pub(in crate::identity_files) keys: vis_crypto::jws::SigningPair,
+    evidence: Vec<u8>,
+}
+
+impl CliKey {
+    pub(in crate::identity_files) fn generate() -> Result<zeroize::Zeroizing<Vec<u8>>, StoreError> {
+        super::generate(Kind::Client, &[]).map(zeroize::Zeroizing::new)
+    }
+
+    pub(in crate::identity_files) fn load(
+        installation: Installation,
+        clear: &[u8],
+    ) -> Result<Self, StoreError> {
+        let client = super::verify(Kind::Client, clear)?.id();
+        let (seed, public) = clear.split_at_checked(64).ok_or(Corrupt)?;
+        let target = Target {
+            gateway: installation.gateway,
+            human: installation.owner.ok_or(Conflict)?,
+            client,
+            surface: Surface::Native,
+            client_purpose: ClientPurpose::Interactive,
+        };
+        Ok(Self {
+            target,
+            keys: pair(seed)?,
+            evidence: signed_evidence(Kind::Client, seed, client, public)?,
+        })
+    }
+
+    fn enroll(self, devices: &mut LocalDevices<'_>) -> Result<(), StoreError> {
+        let mut nonce = [0; 32];
+        getrandom::fill(&mut nonce).map_err(|_| StoreError::EntropyUnavailable)?;
+        let doc = devices.begin_on(self.evidence, nonce, Surface::Native)?;
+        let proof = self
+            .keys
             .sign(
                 Context {
-                    signer: owner,
+                    signer: self.target.client,
                     epoch: 0,
-                    purpose: Purpose::Genesis,
+                    purpose: Purpose::ClientProof,
                 },
-                &body,
+                doc,
             )
-            .map_err(|_| Corrupt)?;
-        let text = |bytes| String::from_utf8(bytes).map_err(|_| Corrupt);
-        let evidence = vis_codec::json::to_vec(&[text(body)?, text(proof)?, text(recovery)?])
-            .map_err(|_| Corrupt)?;
-        if verify_genesis(Kind::Human, &evidence)?.id() != owner {
-            return Err(Conflict);
-        }
-        Ok(evidence)
-    })
+            .map_err(|_| Conflict)?;
+        // ACTIVATE authorized only this freshly generated device. External requests
+        // still require an independent interactive digest confirmation.
+        devices.finish_authorized(&proof, |target, _| {
+            (target == self.target && target.surface == Surface::Native)
+                .then_some(())
+                .ok_or(Conflict)
+        })?;
+        Ok(())
+    }
 }
 
 impl Startup<'_> {
@@ -135,10 +202,11 @@ impl Startup<'_> {
 
     /// Call only from Fresh staging, while holding the installation locks.
     /// A partial or pre-existing directory is never repaired or adopted.
-    pub(crate) fn prepare_local_devices(
+    pub(in crate::identity_files) fn prepare_local_devices(
         &self,
         root: &Path,
         pair: Installation,
+        cli: CliKey,
     ) -> Result<(), StoreError> {
         let root_dir = self.device_root(root)?;
         let owner = pair.owner.ok_or(Conflict)?;
@@ -158,10 +226,7 @@ impl Startup<'_> {
         AdmissionAnchor::provision(&dir.join(ADMISSION_ANCHOR), pair.gateway, owner)?;
         super::CredentialAnchor::provision(&dir.join(LOGIN_ANCHOR), pair.gateway)?;
         Evidence::open(&dir.join(PEOPLE))?.save(Kind::Human, &evidence)?;
-        let admission = AdmissionAnchor::open(&dir.join(ADMISSION_ANCHOR), pair.gateway)?;
-        let login = super::CredentialAnchor::open(&dir.join(LOGIN_ANCHOR), pair.gateway)?;
-        drop(Ledger::open(&dir.join(ADMISSION), scope(pair)?, admission).map_err(|_| Corrupt)?);
-        drop(Credentials::open(&dir.join(LOGIN), login).map_err(|_| Corrupt)?);
+        self.device_registry(root, pair, &|| Ok(()), |devices| cli.enroll(devices))?;
         for name in [ADMISSION, LOGIN, PERSONAL] {
             sync(&dir.join(name))?;
         }
@@ -192,7 +257,7 @@ impl Startup<'_> {
         &self,
         root: &Path,
         host: &impl ActivationHost,
-        run: impl FnOnce(&mut Site<LocalOwner<'_>>) -> Result<T, StoreError>,
+        run: impl FnOnce(&mut Site<LocalOwner<'_>>, Installation) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
         let (active, owner) = self.local_authority(root, host)?;
         let local = LocalOwner {
@@ -206,7 +271,7 @@ impl Startup<'_> {
         if !site.claimed() || site.gateway() != active.installation.gateway {
             return Err(Conflict);
         }
-        run(&mut site)
+        run(&mut site, active.installation)
     }
 
     /// The caller holds the trusted Fresh home and host grant leases for the
@@ -217,8 +282,23 @@ impl Startup<'_> {
         host: &impl ActivationHost,
         run: impl FnOnce(&mut LocalDevices<'_>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        let (activation, owner) = self.local_authority(root, host)?;
-        let installation = activation.installation;
+        let (activation, _) = self.local_authority(root, host)?;
+        self.device_registry(
+            root,
+            activation.installation,
+            &|| host.verify(&activation),
+            run,
+        )
+    }
+
+    fn device_registry<T>(
+        &self,
+        root: &Path,
+        installation: Installation,
+        verify_store: &dyn Fn() -> Result<(), StoreError>,
+        run: impl FnOnce(&mut LocalDevices<'_>) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let owner = installation.owner.ok_or(Conflict)?;
         let slot = self.local.as_ref().ok_or(Conflict)?;
         let dir = owner_dir(root, owner);
         let gateway = self
@@ -250,7 +330,7 @@ impl Startup<'_> {
             evidence,
             roster,
             histories,
-            verify_store: &|| host.verify(&activation),
+            verify_store,
             pending: None,
             spent: false,
         })
@@ -459,6 +539,23 @@ impl LocalDevices<'_> {
         proof: &[u8],
         terminal: impl FnOnce(&DeviceReview) -> Result<String, StoreError>,
     ) -> Result<Target, StoreError> {
+        self.finish_authorized(proof, |target, document| {
+            confirm(
+                terminal,
+                DeviceReview {
+                    action: DeviceAction::Enroll,
+                    target,
+                    confirmation: sha256_hex(document),
+                },
+            )
+        })
+    }
+
+    fn finish_authorized(
+        &mut self,
+        proof: &[u8],
+        authorize: impl FnOnce(Target, &[u8]) -> Result<(), StoreError>,
+    ) -> Result<Target, StoreError> {
         self.available()?;
         let Pending {
             enrollment,
@@ -478,14 +575,7 @@ impl LocalDevices<'_> {
             proof,
         )
         .map_err(|_| Conflict)?;
-        confirm(
-            terminal,
-            DeviceReview {
-                action: DeviceAction::Enroll,
-                target,
-                confirmation: sha256_hex(document),
-            },
-        )?;
+        authorize(target, document)?;
         (self.verify_store)()?;
         let human = self.histories.human(target.human).ok_or(Corrupt)?;
         let (epoch, _) = human.active(&self.roster).ok_or(Conflict)?;

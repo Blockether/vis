@@ -66,6 +66,7 @@ fn source_binding(source: &Path) -> Result<Binding, StoreError> {
 type Consent<'a> = dyn FnMut(&StoragePlan<'_>, &Path) -> Result<(), StoreError> + 'a;
 struct Fresh<'a, 'b> {
     startup: &'a Startup<'a>,
+    cli: &'a super::cli::Vault,
     home: &'a Path,
     root: &'a Path,
     human: &'a Path,
@@ -190,7 +191,8 @@ impl ActivationHost for Fresh<'_, '_> {
             .and_then(|pins| pins.provision(&store, owner))
             .map_err(|_| Conflict)?;
         drop(store);
-        self.startup.prepare_local_devices(self.root, pair)?;
+        let cli = self.cli.create(self.startup.gateway.files, pair)?;
+        self.startup.prepare_local_devices(self.root, pair, cli)?;
         for path in [self.database, self.home] {
             fs::File::open(path)
                 .and_then(|dir| dir.sync_all())
@@ -275,7 +277,21 @@ impl LocalPassphrase<'_> {
         ) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
         self.local_store(database, None, Access::Normal, |store| {
-            store.startup.with_local_site(self.root, &store, run)
+            store
+                .startup
+                .with_local_site(self.root, &store, |site, _| run(site))
+        })
+    }
+
+    /// One authenticated status call. No caller code runs under the agent lease.
+    /// Existing installations without a CLI key must not gain one on unlock.
+    pub fn cli_status(&self, database: &Path) -> Result<vis_cli::Output, StoreError> {
+        self.local_store(database, None, Access::Cli, |store| {
+            store
+                .startup
+                .with_local_site(self.root, &store, |site, pair| {
+                    store.cli.status(store.startup.gateway.files, pair, site)
+                })
         })
     }
 
@@ -292,30 +308,37 @@ impl LocalPassphrase<'_> {
         {
             return Err(Conflict);
         }
-        with_access(self.root, self.home, self.read, access, |startup, human| {
-            let home = LocalFiles::open(self.home, Custodian::Gateway)?;
-            home.dir.try_lock().map_err(|_| Conflict)?;
-            let id = |dir: &fs::File| -> Result<Binding, StoreError> {
-                let m = dir.metadata().map_err(|_| Unreadable)?;
-                Ok((m.dev(), m.ino()))
-            };
-            let store = Fresh {
-                startup: &startup,
-                home: self.home,
-                root: self.root,
-                human,
-                database,
-                directories: [
-                    id(&home.dir)?,
-                    id(&startup.gateway.files.dir)?,
-                    id(&startup.local.as_ref().ok_or(Conflict)?.files.dir)?,
-                ],
-                consent,
-            };
-            store.check()?;
-            // Keep the exclusive home lease until any password publication finishes.
-            action(store).map(|result| (result, home))
-        })
+        with_access(
+            self.root,
+            self.home,
+            self.read,
+            access,
+            |startup, human, cli| {
+                let home = LocalFiles::open(self.home, Custodian::Gateway)?;
+                home.dir.try_lock().map_err(|_| Conflict)?;
+                let id = |dir: &fs::File| -> Result<Binding, StoreError> {
+                    let m = dir.metadata().map_err(|_| Unreadable)?;
+                    Ok((m.dev(), m.ino()))
+                };
+                let store = Fresh {
+                    startup: &startup,
+                    cli,
+                    home: self.home,
+                    root: self.root,
+                    human,
+                    database,
+                    directories: [
+                        id(&home.dir)?,
+                        id(&startup.gateway.files.dir)?,
+                        id(&startup.local.as_ref().ok_or(Conflict)?.files.dir)?,
+                    ],
+                    consent,
+                };
+                store.check()?;
+                // Keep the exclusive home lease until any password publication finishes.
+                action(store).map(|result| (result, home))
+            },
+        )
         .map(|(result, _lease)| result)
     }
 }
