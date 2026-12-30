@@ -6,14 +6,16 @@ const { web_brand_theme: brand } = JSON.parse(read('../../../contract/schema/gat
 const color = new RegExp(brand.properties.colors.propertyNames.pattern);
 const roles = properties(read('../src/tokens.css'), read('../src/lib/themes.generated.css'));
 for (const role of roles) {
-  if (role.startsWith('--vis-color-') && !color.test(role)) throw new Error('Invalid gateway theme role: ' + role);
+  if (role.startsWith('--palette-') && !color.test(role.replace('--palette-', '--vis-color-'))) throw new Error('Invalid gateway theme role: ' + role);
 }
 
 // Only names travel with the SDK. Theme, brand and device density resolve in the host.
 const source = [
   '// Generated from the public CSS roles of Companion. Run npm run gen:plugin-theme to update.',
-  'export type ThemeProperty =',
-  roles.sort().map(role => "  | '" + role + "'").join('\n') + ';',
+  'export const themeProperties = [',
+  roles.sort().map(role => "  '" + role + "',").join('\n'),
+  '] as const;',
+  'export type ThemeProperty = typeof themeProperties[number];',
   '',
 ].join('\n');
 const output = new URL('../../../plugins/sdk/theme.generated.ts', import.meta.url);

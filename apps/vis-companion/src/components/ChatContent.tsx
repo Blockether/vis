@@ -587,7 +587,7 @@ const ToolCard = memo(function ToolCard({
         className={`${CARD_BAND} ${isCopyable ? 'px-(--layout-sm)' : 'pl-(--layout-fixed-15) sm:pl-(--layout-fixed-17) pr-0'} list-none cursor-pointer select-none text-code-result mouse:hover:text-accent-ink [&::-webkit-details-marker]:hidden`}
       >
         <ChevronIcon
-          className="size-(--vis-icon-mark) shrink-0 group-open:rotate-90 text-accent-ink"
+          className="size-(--icon-mark) shrink-0 group-open:rotate-90 text-accent-ink"
         />
         {headline}
         {isCopyable && <CopyButton value={body} label="Copy result" className="shrink-0" />}
@@ -917,7 +917,7 @@ const BlockTrace = memo(function BlockTrace({
           )}
           {pending && (
             <span aria-label="Running" className="flex min-h-6 items-center justify-end">
-              <LoadingIcon className="size-(--vis-icon-row)" />
+              <LoadingIcon className="size-(--icon-row)" />
             </span>
           )}
         </div>
@@ -1246,7 +1246,7 @@ function RecordingTile({ client, sid, attachment, name, media }: MediaTileProps)
     >
       {failed ? (
         <span className="flex min-w-0 items-center gap-(--layout-compact) face-app type-trace-badge text-footer-muted">
-          <AlertIcon className="size-(--vis-icon-mark)" />
+          <AlertIcon className="size-(--icon-mark)" />
           <span className="min-w-0 truncate">{name}</span>
         </span>
       ) : !url ? (
@@ -1277,7 +1277,7 @@ function PictureContent({ name, media, layout, galleryAt, onSize }: MediaTilePro
         isTile ? 'justify-center' : 'px-(--layout-sm)'
       }`}
     >
-      <AlertIcon className="size-(--vis-icon-mark)" />
+      <AlertIcon className="size-(--icon-mark)" />
       {isTile ? null : <span className="min-w-0 truncate">{name}</span>}
     </div>
   );
@@ -1357,7 +1357,7 @@ const AttachmentTile = memo(function AttachmentTile(props: AttachmentTileProps) 
   if (!isPlayable || !iterationId) {
     return (
       <div className="mt-(--layout-sm) flex min-w-0 items-center gap-(--layout-compact) face-app type-trace-badge text-footer-muted">
-        <ArrowOutIcon className="size-(--vis-icon-mark)" />
+        <ArrowOutIcon className="size-(--icon-mark)" />
         <span className="min-w-0 truncate">{name}</span>
       </div>
     );
@@ -1643,12 +1643,12 @@ export const AttachmentRail = memo(function AttachmentRail({
       {head && (
         <div className="mt-(--layout-sm) min-w-0">
           <CollapsibleTrigger open={open} onClick={() => setOpen((current) => !current)}>
-            <ArrowOutIcon className="size-(--vis-icon-mark) shrink-0 opacity-(--vis-secondary-opacity)" />
+            <ArrowOutIcon className="size-(--icon-mark) shrink-0 opacity-(--secondary-opacity)" />
             <span className="min-w-0 truncate">
               {head.name}
               {head.count > 1 ? ` ×${head.count}` : ''}
             </span>
-            {rest > 0 && <span className="shrink-0 opacity-(--vis-secondary-opacity)">+{rest} more</span>}
+            {rest > 0 && <span className="shrink-0 opacity-(--secondary-opacity)">+{rest} more</span>}
           </CollapsibleTrigger>
           <CollapsibleContent open={open}>
             <ul className="grid min-w-0 gap-(--layout-hairline) pl-(--layout-lg)">
@@ -4159,7 +4159,7 @@ function TapTime({ date }: { date: Date }) {
 
 // The icon row splits each gap between the neighbouring actions.
 const messageAction =
-  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-(--vis-icon-mark) [&_.fork-mark]:size-(--vis-icon-mark)';
+  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-(--icon-mark) [&_.fork-mark]:size-(--icon-mark)';
 
 /** Copy and fork as small icons right under a message; the header keeps only who and when. */
 function MessageActions({ text, base, onFork, isForking = false }: {
@@ -5305,7 +5305,7 @@ function InlineChip({
       onPointerLeave={leave}
     >
       {council && !sender && (
-        <span className="whitespace-nowrap group-hover/reply:underline">{replyIcon ? <ReplyIcon className="size-(--vis-icon-row)" /> : 'in reply to '}</span>
+        <span className="whitespace-nowrap group-hover/reply:underline">{replyIcon ? <ReplyIcon className="size-(--icon-row)" /> : 'in reply to '}</span>
       )}
       <InlineButton
         aria-label={replyIcon && sender ? label : undefined}
@@ -5332,7 +5332,7 @@ function InlineChip({
         className={chipFace(council, !!sender)}
       >
         {icon}
-        {replyIcon && sender ? <ReplyIcon className="size-(--vis-icon-row)" /> : label}
+        {replyIcon && sender ? <ReplyIcon className="size-(--icon-row)" /> : label}
       </InlineButton>
       {sender && <>{' '}{sender}</>}
       {hidden}

@@ -141,7 +141,7 @@ function ItemExample() {
           {isAsking
             ? <ItemConfirm question="Remove project?" cost="The files stay on disk." confirmLabel="Yes, remove"
               onKeep={() => setAsking(false)} onConfirm={() => setAsking(false)} />
-            : <Item onClick={() => setAsking(true)}><TrashIcon className="size-(--vis-icon-row)" /><Text variant="option" ink="inherit">Remove project</Text></Item>}
+            : <Item onClick={() => setAsking(true)}><TrashIcon className="size-(--icon-row)" /><Text variant="option" ink="inherit">Remove project</Text></Item>}
         </div>
         <Item size="sm" disabled><Text variant="option" ink="inherit">Small, disabled</Text></Item>
       </div>
@@ -181,12 +181,12 @@ function DropdownMenuExample() {
   const [at, setAt] = useState<MenuPosition | null>(null);
   const close = () => setAt(null);
   const items: readonly DropdownMenuEntry[] = [
-    { id: 'rename', label: 'Rename', icon: <PencilIcon className="size-(--vis-icon-row)" /> },
+    { id: 'rename', label: 'Rename', icon: <PencilIcon className="size-(--icon-row)" /> },
     { id: 'wrap', label: 'Wrap lines', checked: isWrapped, indicator: 'checkbox' },
     { id: 'move', label: 'Move to', children: projects.map((label) => ({ id: label, label })) },
     { id: 'archive', label: 'Archive', disabled: true },
     { id: 'line', label: '', isSeparator: true },
-    { id: 'delete', label: 'Delete', variant: 'destructive', icon: <TrashIcon className="size-(--vis-icon-row)" /> },
+    { id: 'delete', label: 'Delete', variant: 'destructive', icon: <TrashIcon className="size-(--icon-row)" /> },
   ];
   const select = (id: string) => {
     setLast(id);
@@ -196,7 +196,7 @@ function DropdownMenuExample() {
     <Example id="dropdown-menu" title="Dropdown menu" summary="Commands with levels, checks and hints." files={['dropdown-menu']}>
       <DropdownMenu label="Actions" items={items} onSelect={select} />
       <DropdownMenu label="Spacious" items={items} onSelect={select} spacious />
-      <DropdownMenu label="More actions" icon={<MoreIcon className="size-(--vis-icon-action)" />} items={items} onSelect={select} />
+      <DropdownMenu label="More actions" icon={<MoreIcon className="size-(--icon-action)" />} items={items} onSelect={select} />
       <DropdownMenu label="Disabled" items={items} onSelect={select} disabled />
       <Button onClick={(event) => setAt(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}>Detailed menu</Button>
       <span className={hint} role="status">Last: {last}</span>
@@ -249,7 +249,7 @@ function DialogExample() {
     <Example id="dialog" title="Dialog" summary="A modal task. Its size follows the content." files={['dialog']}>
       {dialogs.map((name) => <Button key={name} aria-haspopup="dialog" onClick={() => setVariant(name)}>{name}</Button>)}
       <DialogPaneHeader className="w-full border border-edge" title="Pane header" subtitle="Beside the chat"
-        actions={<Button variant="ghost" size="icon" aria-label="Copy"><CopyIcon className="size-(--vis-icon-action)" /></Button>} />
+        actions={<Button variant="ghost" size="icon" aria-label="Copy"><CopyIcon className="size-(--icon-action)" /></Button>} />
       {variant && (
         <Dialog variant={variant} onOpenChange={close}>
           <DialogContent title={`Dialog: ${variant}`} subtitle="Example" manageFocus onClose={close} footer="Escape closes this dialog.">
@@ -323,7 +323,7 @@ export function Surfaces() {
         <IconText className={hint}><FolderIcon open={false} />Companion</IconText>
         <div className="flex w-full items-center gap-(--layout-gap) border-t border-edge pt-(--layout-sm)">
           <Text variant="label">Running</Text>
-          <PhaseMeta iteration={4} time="42s" controls={<Button variant="ghost" size="icon" aria-label="Refresh"><RefreshIcon className="size-(--vis-icon-action)" /></Button>} />
+          <PhaseMeta iteration={4} time="42s" controls={<Button variant="ghost" size="icon" aria-label="Refresh"><RefreshIcon className="size-(--icon-action)" /></Button>} />
         </div>
         <div className="flex w-full items-center gap-(--layout-gap)"><Text variant="label">Waiting</Text><PhaseMeta iteration={2} time="8s" /></div>
       </Example>

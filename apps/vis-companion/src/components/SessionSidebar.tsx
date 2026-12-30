@@ -188,8 +188,8 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
   const minHeight = Math.max(...boxes.map(box => 100 / box.h));
   return <div ref={root} className="min-h-0 flex-1 overflow-auto">
     <div className="relative h-full" style={boxes.length === 1 ? undefined : {
-      minWidth: 'calc(var(--vis-icon-action) * 14 * ' + minWidth + ')',
-      minHeight: 'calc(var(--vis-header-height) * 4 * ' + minHeight + ')',
+      minWidth: 'calc(var(--icon-action) * 14 * ' + minWidth + ')',
+      minHeight: 'calc(var(--header-height) * 4 * ' + minHeight + ')',
     }}>
     {plugins && <PluginInstaller catalog={catalog} />}
     {cells.map(({ node, box }) => {
@@ -259,7 +259,7 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
           {current.kind === 'files' && current.id !== 'files' && fileGroup ? fileGroup(current.id)
             : !isPanelTool(current.kind) && panels[current.kind]}
         </ConversationTabs>
-        {moving && preview?.group.id === group.id && <div className="pointer-events-none absolute inset-x-0 bottom-0 top-(--vis-header-height) z-20">
+        {moving && preview?.group.id === group.id && <div className="pointer-events-none absolute inset-x-0 bottom-0 top-(--header-height) z-20">
           <div className={cn('pointer-events-none absolute inset-0 bg-accent/20',
             preview.edge === 'left' && 'right-1/2', preview.edge === 'right' && 'left-1/2',
             preview.edge === 'top' && 'bottom-1/2', preview.edge === 'bottom' && 'top-1/2')} />
@@ -272,7 +272,7 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
         className={cn('pointer-events-none absolute flex flex-col', !active && 'hidden')}
         onFocusCapture={() => { if (focused !== group) activate(tree, tab.id); }}
         onPointerDownCapture={() => { if (focused !== group) activate(tree, tab.id); }}>
-        <div className="h-[var(--vis-session-header-height,var(--vis-header-height))] shrink-0" />
+        <div className="h-[var(--session-header-height,var(--header-height))] shrink-0" />
         <div className={cn('flex min-h-0 flex-1 flex-col overflow-auto', !moving && 'pointer-events-auto')}>
           {isPlugin(tab.kind) ? (
             <Suspense fallback={<PanelLoading label={'Loading ' + title(tab.kind) + '…'} />}>

@@ -206,7 +206,7 @@ function PresetPicker({ model }: { model: PresetEditorModel }) {
           disabled={locked || isFull || draft !== null || isDeleteAsked}
           onClick={() => begin()}
         >
-          <PlusIcon className="size-(--vis-icon-action)" />
+          <PlusIcon className="size-(--icon-action)" />
         </Button>
         {custom && (
           <>
@@ -230,7 +230,7 @@ function PresetPicker({ model }: { model: PresetEditorModel }) {
               disabled={locked || draft !== null || isDeleteAsked}
               onClick={() => setDeleteAsked(true)}
             >
-              <TrashIcon className="size-(--vis-icon-action)" />
+              <TrashIcon className="size-(--icon-action)" />
             </Button>
           </>
         )}

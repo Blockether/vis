@@ -593,7 +593,7 @@ function MessageComposer({ insert, layout, space, members, sessions, sessionUnav
         className="absolute inset-x-0 bottom-full z-10 flex max-h-[30dvh] flex-col overflow-y-auto border border-edge bg-ink">
         {suggestions.map((person, at) => <Button key={'session' in person ? `session:${person.session}` : `person:${person.id}`} id={`${pickerId}-${at}`} type="button"
           role="option" aria-label={'session' in person ? `${person.name} · Session` : person.name} tabIndex={-1} aria-selected={at === index} variant="ghost"
-          className="min-h-(--vis-touch-target) shrink-0 justify-start aria-selected:bg-hover mouse:min-h-(--layout-button-height)" onMouseDown={event => event.preventDefault()}
+          className="min-h-(--touch-target) shrink-0 justify-start aria-selected:bg-hover mouse:min-h-(--layout-button-height)" onMouseDown={event => event.preventDefault()}
           onClick={() => choose(person)}><bdi className="truncate">{person.name}</bdi>{'session' in person && <span className="type-navigation-section ml-auto text-dialog-hint">Session</span>}</Button>)}
       </div>}
       <ComposerEditor editorRef={editor} aria-label="Message" placeholder="Write a message · @ to mention"

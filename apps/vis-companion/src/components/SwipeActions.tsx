@@ -28,7 +28,7 @@ import { hasHardwarePointer } from '../lib/pointer';
 import { cn } from '@/lib/utils';
 
 const SWIPE_ACTION_CLASS =
-  'flex min-w-0 flex-1 flex-col items-center justify-center gap-(--layout-xs) border-l border-edge-strong px-(--layout-compact) face-app type-swipe-action emphasis-strong casing-heading spacing-action transition-colors focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none';
+  'flex min-w-0 flex-1 flex-col items-center justify-center gap-(--layout-xs) border-l border-edge-strong px-(--layout-compact) face-app type-swipe-action emphasis-strong casing-heading spacing-action transition-colors focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none';
 
 // Pair each fill with legible ink. Neutral actions use the row's hover fill.
 const SWIPE_ACTION_TONE_CLASS = {
@@ -73,8 +73,8 @@ export interface SwipeAction {
    * means nothing in colour, so it takes the row's own hover paper and the
    * theme's ink, and ONE rule — the list's `edge-strong` — divides every cell.
    *
-   * Neither slab lends its own colour to the 9px caption on it. `--vis-color-accent`
-   * (#ffc420) and `--vis-color-err` (#dc2626) are FILLS: as text on their own 15% tint
+   * Neither slab lends its own colour to the 9px caption on it. `--palette-accent`
+   * (#ffc420) and `--palette-err` (#dc2626) are FILLS: as text on their own 15% tint
    * they measure 1.37:1 and 3.50:1, under the 4.5:1 a caption owes, and the
    * amber one arrived as a smear rather than a word. The palette splits each
    * one for exactly this — `accent-ink` reads 6.4:1 and `err-ink` 5.4:1 on the
@@ -230,7 +230,7 @@ function RowActionMenu({
         aria-expanded={at !== null}
         onClick={(event) => openFrom(event.currentTarget.getBoundingClientRect())}
       >
-        <DotsIcon className="size-(--vis-icon-action)" />
+        <DotsIcon className="size-(--icon-action)" />
       </Button>
       {at && (
         <DropdownMenu open onOpenChange={dismiss}><DropdownMenuContent label={label ? `${label} actions` : 'Row actions'} at={compact ? { ...at, width } : at}>

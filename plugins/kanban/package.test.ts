@@ -25,7 +25,7 @@ it('mounts the distributed view on a private port, sends actions and keeps draft
     const input = await screen.findByRole('textbox', { name: 'New task' });
     fireEvent.change(input, { target: { value: 'Ship' } });
     render('white');
-    await waitFor(() => expect(document.documentElement.style.getPropertyValue('--vis-color-fg')).toBe('white'));
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue('--palette-fg')).toBe('white'));
     const changed = vi.fn();
     port.onmessage = event => changed(event.data);
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));

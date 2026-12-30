@@ -237,7 +237,7 @@ function SessionRowSurface({
       type="button"
       aria-current={isCurrent ? 'page' : isPreviewed ? 'true' : undefined}
       aria-pressed={onSelectionClick ? isSelected : undefined}
-      className={cn('data-pressed:bg-hover active:bg-hover focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge', layout)}
+      className={cn('data-pressed:bg-hover active:bg-hover focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge', layout)}
       data-session-id={sessionId}
       data-row-surface=""
       data-pressed={isPressed ? '' : undefined}
@@ -336,7 +336,7 @@ function SessionStatusDot({ status }: { status: string }) {
       data-session-status-dot
       aria-hidden="true"
       className={cn(
-        'size-(--vis-status-mark-size)',
+        'size-(--status-mark-size)',
         status === 'IDLE' ? 'border border-current' : 'bg-current',
         pulse && 'animate-pulse motion-reduce:animate-none',
       )}
@@ -360,10 +360,10 @@ function SessionStatusMark({ status, inProject, renameBusy }: {
           ? "Unsent message waiting in this session's composer"
           : inputDescription ?? status
       }
-      className={`grid shrink-0 place-items-center ${inProject ? 'size-(--vis-icon-row)' : 'size-(--vis-status-mark-size)'} ${sessionStatusTone(status)}`}
+      className={`grid shrink-0 place-items-center ${inProject ? 'size-(--icon-row)' : 'size-(--status-mark-size)'} ${sessionStatusTone(status)}`}
     >
       {inProject && status === 'LIVE' ? (
-        <LoadingIcon className="size-(--vis-icon-row) text-dialog-hint" />
+        <LoadingIcon className="size-(--icon-row) text-dialog-hint" />
       ) : (
         <SessionStatusDot status={status} />
       )}
@@ -403,12 +403,12 @@ function SessionRowContent({
         <span className="col-start-2 row-start-1 inline-flex shrink-0 items-center gap-(--layout-gap) justify-self-end">
           <span
             data-session-favorite-slot
-            className="grid size-(--vis-icon-row) shrink-0 place-items-center"
+            className="grid size-(--icon-row) shrink-0 place-items-center"
             aria-hidden={!isStarred}
           >
             {isStarred && (
               <>
-                <PinIcon filled className="size-(--vis-icon-mark)" />
+                <PinIcon filled className="size-(--icon-mark)" />
                 <span className="sr-only">Pinned</span>
               </>
             )}
@@ -843,8 +843,8 @@ function formatDuration(value?: number): string {
 
 // The list has nothing to paint yet. Two rules keep this honest:
 //
-// 1. Colour: the previous skeleton was drawn in panel tints — and `--vis-color-panel2`
-//    EQUALS `--vis-color-surface` in the shipped themes (light: both #faf3eb), so it
+// 1. Colour: the previous skeleton was drawn in panel tints — and `--palette-panel2`
+//    EQUALS `--palette-surface` in the shipped themes (light: both #faf3eb), so it
 //    rendered as invisible boxes. Bars use `--color-muted`, a mid grey that
 //    separates from every gateway surface, and the Braille spinner says it in
 //    words — the same one the transcript and the TUI use.
@@ -1064,7 +1064,7 @@ function filingActions({ commands, space, isPutAway, toggleArchive, session, con
           key: 'archive',
           menuGroup: 3,
           label: isPutAway ? 'Unarchive' : 'Archive',
-          icon: <ArchiveIcon className="size-(--vis-icon-row)" />,
+          icon: <ArchiveIcon className="size-(--icon-row)" />,
           onSelect: toggleArchive,
         },
       ]
@@ -1074,14 +1074,14 @@ function filingActions({ commands, space, isPutAway, toggleArchive, session, con
     key: 'spaces',
     menuGroup: 1,
     label: 'Spaces…',
-    icon: <FolderPlusIcon className="size-(--vis-icon-row)" />,
+    icon: <FolderPlusIcon className="size-(--icon-row)" />,
     onSelect: (anchor, onBack) => commands.chooseSpaces?.(session, conn, anchor, onBack),
   });
   if (space && commands.leaveSpace) filing.push({
     key: 'leave-space',
     menuGroup: 1,
     label: 'Remove from Space',
-    icon: <ProjectsIcon className="size-(--vis-icon-row)" />,
+    icon: <ProjectsIcon className="size-(--icon-row)" />,
     onSelect: () => commands.leaveSpace?.(session, conn, space.id),
   });
   // WHAT THIS ROW STANDS, measured as the question is asked. The two answers carry
@@ -1389,7 +1389,7 @@ function useRowActions({
       {
         key: 'favorite',
         label: isStarred ? 'Unpin' : 'Pin',
-        icon: <PinIcon filled={isStarred} className="size-(--vis-icon-row)" />,
+        icon: <PinIcon filled={isStarred} className="size-(--icon-row)" />,
         // The favorite keeps its accent fill; the caption uses readable ink.
         tone: 'accent',
         onSelect: toggleFavorite,
@@ -1397,7 +1397,7 @@ function useRowActions({
       {
         key: 'rename',
         label: 'Rename',
-        icon: <PencilIcon className="size-(--vis-icon-row)" />,
+        icon: <PencilIcon className="size-(--icon-row)" />,
         onSelect: beginRename,
       },
       ...(commands.fork
@@ -1406,7 +1406,7 @@ function useRowActions({
               key: 'fork',
               menuGroup: 2,
               label: forkBusy ? 'Forking...' : 'Fork',
-              icon: <ForkIcon className="size-(--vis-icon-row)" />,
+              icon: <ForkIcon className="size-(--icon-row)" />,
               onSelect: () => void forkSession(),
             },
           ]
@@ -1417,7 +1417,7 @@ function useRowActions({
             {
               key: 'export',
               label: 'Export',
-              icon: <DownloadIcon className="size-(--vis-icon-row)" />,
+              icon: <DownloadIcon className="size-(--icon-row)" />,
               onSelect: (anchor: HTMLElement, onBack?: () => void) => commands.exportSession?.(session, conn, anchor, onBack),
             },
           ]
@@ -1426,7 +1426,7 @@ function useRowActions({
         key: 'copy-id',
         label: 'Copy ID',
         name: 'Copy session id',
-        icon: <CopyIcon className="size-(--vis-icon-row)" />,
+        icon: <CopyIcon className="size-(--icon-row)" />,
         onSelect: () => void copySessionId(),
       },
       ...filing,
@@ -1435,7 +1435,7 @@ function useRowActions({
         key: 'delete',
         menuGroup: 3,
         label: 'Delete',
-        icon: <TrashIcon className="size-(--vis-icon-row)" />,
+        icon: <TrashIcon className="size-(--icon-row)" />,
         tone: 'danger',
         onSelect: requestDelete,
       },
@@ -1490,7 +1490,7 @@ function rowClass(inProject: boolean, selected: boolean, current: boolean, carri
   return cn(
     inProject && 'group/session mx-(--layout-gutter)',
     selected ? 'bg-accent/15' : current && 'bg-standing',
-    carried && 'opacity-(--vis-drag-opacity)',
+    carried && 'opacity-(--drag-opacity)',
     !deleting && OFFSCREEN_ROW_CLASS,
   );
 }

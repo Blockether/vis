@@ -16,7 +16,7 @@ export function TimeLabel({ clock, divided, transcript, inheritTypography, child
   return (
     <IconText as="time" data-slot="time-label" {...props} className={cn(style, 'text-code-duration',
       divided && 'border-l border-code-duration/40 pl-(--layout-sm)')}>
-      <Clock aria-hidden="true" className="size-(--vis-icon-row)" />
+      <Clock aria-hidden="true" className="size-(--icon-row)" />
       {children}
     </IconText>
   );

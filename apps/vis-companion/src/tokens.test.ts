@@ -2,45 +2,52 @@ import { globSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { buttonVariants } from './components/ui/button-variants';
 import { iconControlClass, iconSize } from './components/ui/classes';
+import { properties } from './design/properties';
 import { THEMES } from './lib/themes.generated';
 
 const tokens = readFileSync('src/tokens.css', 'utf8');
 const palettes = readFileSync('src/lib/themes.generated.css', 'utf8');
-const names = (css: string) => new Set(Array.from(css.matchAll(/(--vis-[\w-]+):/g), ([, name]) => name));
+const names = (css: string) => new Set(properties(css));
 const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], { exclude: ['**/*.test.*'] })
   .map((file) => ({ file: file.replaceAll('\\', '/'), source: readFileSync(file, 'utf8') }));
 const values = (css: string) =>
-  new Map(Array.from(css.matchAll(/(--vis-[\w-]+): --spacing\(([\d.]+)\);/g), ([, name, value]) => [name, Number(value)]));
+  new Map(Array.from(css.matchAll(/(--[\w-]+): --spacing\(([\d.]+)\);/g), ([, name, value]) => [name, Number(value)]));
 const [common, modern] = tokens.split(":root[data-style='modern']");
 const [touch, fine, mouse] = common.split(':root {')[1].split(/@variant (?:pointer-fine|mouse) \{/).map(values);
 
 it('sets each public variable in tokens.css or a theme, and uses each one', () => {
   const known = new Set([...names(tokens), ...names(palettes)]);
-  const used = new Set(Array.from(tokens.matchAll(/var\((--vis-[\w-]+)/g), ([, name]) => name));
+  const used = new Set(Array.from(tokens.matchAll(/var\((--[\w-]+)/g), ([, name]) => name));
+  const declared = new Set<string>();
+  const references = new Map<string, string>();
   const wrong: string[] = [];
   for (const { file, source } of sources) {
-    if (file === 'src/tokens.css' || file === 'src/lib/themes.generated.css') continue;
-    if (/--vis-[\w-]+['"]?\s*:|setProperty\(\s*['"]--vis-/.test(source)) wrong.push(`${file} sets a public variable`);
-    for (const [name] of source.matchAll(/--vis-[\w-]*\w(?![\w-])/g)) {
-      used.add(name);
-      if (!known.has(name)) wrong.push(`${file} ${name} is not public`);
+    const registry = file === 'src/tokens.css' || file === 'src/lib/themes.generated.css';
+    for (const [, declaration, setter] of source.matchAll(/(--[\w-]+)['"]?\s*:|setProperty\(\s*['"](--[\w-]+)/g)) {
+      const name = declaration ?? setter;
+      declared.add(name);
+      if (!registry && known.has(name)) wrong.push(file + ' sets ' + name);
     }
+    for (const [, name] of source.matchAll(/(?:var|[\w]+-)\((--[a-z][\w-]*)\)/g)) references.set(name, file);
+    if (!registry) for (const [name] of source.matchAll(/--[\w-]+/g)) used.add(name);
+  }
+  for (const [name, file] of references) {
+    if (!declared.has(name)) wrong.push(file + ' references an undeclared variable ' + name);
   }
   expect(wrong).toEqual([]);
-  expect([...used].filter((name) => !known.has(name))).toEqual([]);
   expect([...known].filter((name) => !used.has(name))).toEqual([]);
 });
 
 it('maps every text step to a public size and a line height usable in layout', () => {
   const typography = readFileSync('src/typography.css', 'utf8');
   const scale = typography.split('@theme {')[1].split('}')[0];
-  const steps = Array.from(scale.matchAll(/--text-([a-z]+):/g), ([, name]) => name);
+  const steps = Array.from(scale.matchAll(/--text-scale-([a-z]+):/g), ([, name]) => name);
   expect(steps).toContain('body');
   for (const step of steps) {
-    expect(scale).toContain(`--text-${step}: var(--vis-text-${step});`);
-    expect(scale).toContain(`--text-${step}--line-height: var(--vis-leading-${step});`);
+    expect(scale).toContain(`--text-scale-${step}: var(--text-${step});`);
+    expect(scale).toContain(`--text-scale-${step}--line-height: var(--leading-${step});`);
     for (const role of ['text', 'leading']) {
-      const prefix = `--vis-${role}-${step}: `;
+      const prefix = `--${role}-${step}: `;
       const sizes = tokens.split(prefix).slice(1).map((part) => part.split(';')[0]);
       expect(sizes.length, prefix).toBeGreaterThan(0);
       for (const size of sizes) expect(size, prefix).toMatch(/^[1-9]\d*(?:\.\d+)?(?:px|rem)$/);
@@ -50,11 +57,11 @@ it('maps every text step to a public size and a line height usable in layout', (
 
 it('keeps colours in the themes, and the same names in the gateway', () => {
   const colours = names(palettes);
-  expect([...colours].filter((name) => !name.startsWith('--vis-color-'))).toEqual([]);
-  expect([...names(tokens)].filter((name) => name.startsWith('--vis-color-'))).toEqual([]);
+  expect([...colours].filter((name) => !name.startsWith('--palette-'))).toEqual([]);
+  expect([...names(tokens)].filter((name) => name.startsWith('--palette-'))).toEqual([]);
   const gateway = readFileSync('../../crates/gateway/vis-gateway-core/src/routes/web.rs', 'utf8');
   const accepted = /const COLORS: &str = "([^"]*)"/.exec(gateway)![1].split(' ');
-  expect(accepted.map((name) => `--vis-color-${name}`).sort()).toEqual([...colours].sort());
+  expect(accepted.map((name) => `--palette-${name}`).sort()).toEqual([...colours].sort());
 });
 
 // User decision: a user changes a few main colours and the rest follows.
@@ -62,7 +69,7 @@ it('derives every colour from the main colours of a theme', () => {
   const main = ['bg', 'surface', 'fg', 'primary', 'primary-fg', 'ok', 'err', 'warning', 'link-fg'];
   const blocks = Array.from(palettes.matchAll(/([^{}]*)\{([^{}]*)\}/g), ([, selector, body]) => ({
     selector,
-    colours: Array.from(body.matchAll(/--vis-color-([\w-]+): ([^;]+);/g), ([, name, value]) => ({ name, value })),
+    colours: Array.from(body.matchAll(/--palette-([\w-]+): ([^;]+);/g), ([, name, value]) => ({ name, value })),
   })).filter(({ colours }) => colours.length);
   const [shared, ...themes] = blocks;
   expect(shared.selector).toMatch(/:root,\s*\[data-theme\]\s*$/);
@@ -74,7 +81,7 @@ it('derives every colour from the main colours of a theme', () => {
     expect(colours.filter(({ value }) => /^#[\da-f]{6}$/i.test(value)).map(({ name }) => name), selector).toEqual(main);
   }
   const loose = blocks.flatMap(({ selector, colours }) => colours
-    .filter(({ name, value }) => !main.includes(name) && !value.includes('var(--vis-color-'))
+    .filter(({ name, value }) => !main.includes(name) && !value.includes('var(--palette-'))
     .map(({ name }) => `${selector.trim()} ${name}`));
   expect(loose).toEqual([]);
 });
@@ -86,7 +93,7 @@ it('gives links a readable colour in every theme', () => {
       .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
-  const themes = Array.from(palettes.matchAll(/--vis-color-bg: (#\w{6});[\s\S]*?--vis-color-link-fg: (#\w{6});/g));
+  const themes = Array.from(palettes.matchAll(/--palette-bg: (#\w{6});[\s\S]*?--palette-link-fg: (#\w{6});/g));
   expect(themes).toHaveLength(THEMES.length);
   for (const [, page, link] of themes) {
     const [low, high] = [light(page), light(link)].sort((a, b) => a - b);
@@ -95,26 +102,26 @@ it('gives links a readable colour in every theme', () => {
 });
 
 it('uses square defaults and keeps the Modern radii independent of spacing', () => {
-  for (const [, name, value] of common.matchAll(/(--vis-[\w-]+-radius): ([^;]+);/g)) {
-    expect(value, name).toBe(['--vis-control-radius', '--vis-surface-radius', '--vis-composer-radius'].includes(name)
+  for (const [, name, value] of common.matchAll(/(--[\w-]+-radius): ([^;]+);/g)) {
+    expect(value, name).toBe(['--control-radius', '--surface-radius', '--composer-radius'].includes(name)
       ? '0px' : 'initial');
   }
-  expect(modern).toContain('--vis-control-radius: 0.5rem;');
-  expect(modern).toContain('--vis-surface-radius: 0.75rem;');
+  expect(modern).toContain('--control-radius: 0.5rem;');
+  expect(modern).toContain('--surface-radius: 0.75rem;');
 });
 
 it('keeps the larger touch defaults and uses pointer-only sizing for list rows', () => {
   // User report: menu rows grew in a narrow window with a mouse. Their size follows the pointer only.
-  expect([...fine.keys()].sort()).toEqual(['--vis-menu-padding', '--vis-menu-row-height', '--vis-row-height']);
+  expect([...fine.keys()].sort()).toEqual(['--menu-padding', '--menu-row-height', '--row-height']);
   expect([...mouse.keys()].sort()).toEqual([
     'action-row-height', 'compact-height', 'control-height', 'disclosure-height', 'header-height', 'icon-action', 'icon-chip',
     'icon-mark', 'icon-row', 'inline-button-height', 'item-small-height',
     'model-picker-row-height', 'slider-height', 'touch-target',
-  ].map((role) => `--vis-${role}`));
+  ].map((role) => `--${role}`));
   for (const [name, value] of [...mouse, ...fine]) expect(touch.get(name), name).toBeGreaterThanOrEqual(value);
   // User report: the smaller gap of the desktop put the header arrows too close together.
-  expect(touch.get('--vis-action-gap')).toBe(3);
-  expect(mouse.has('--vis-action-gap')).toBe(false);
+  expect(touch.get('--action-gap')).toBe(3);
+  expect(mouse.has('--action-gap')).toBe(false);
 });
 
 // An icon names its role. The density of the device sets its size.
@@ -131,7 +138,7 @@ it('catches a hand-written icon size', () => {
   expect(handSizes('<PlusIcon className="size-4" />')).toEqual(['size-4']);
   expect(handSizes("import { Eye } from 'lucide-react'; <Eye className=\"mouse:size-3\" />")).toEqual(['size-3']);
   expect(handSizes('[&_svg]:size-3.5')).toEqual(['size-3.5']);
-  expect(handSizes('<PlusIcon className="size-(--vis-icon-row)" />')).toEqual([]);
+  expect(handSizes('<PlusIcon className="size-(--icon-row)" />')).toEqual([]);
 });
 
 it('sizes each icon of Companion by role', () => {
@@ -141,13 +148,13 @@ it('sizes each icon of Companion by role', () => {
 
 // User report: the search, header and composer icons had different sizes and gaps.
 it('gives the icon controls of every bar one size and one gap', () => {
-  expect(iconControlClass).toContain('[&_svg]:size-(--vis-icon-action)');
+  expect(iconControlClass).toContain('[&_svg]:size-(--icon-action)');
   for (const variant of ['close', 'composer', 'composer-send', 'sidebar', 'external-link'] as const) {
-    expect(buttonVariants({ variant }), variant).toContain('size-(--vis-icon-action)');
+    expect(buttonVariants({ variant }), variant).toContain('size-(--icon-action)');
   }
-  expect(buttonVariants({ variant: 'ghost', size: 'icon' })).toContain('[&_svg]:size-(--vis-icon-action)');
+  expect(buttonVariants({ variant: 'ghost', size: 'icon' })).toContain('[&_svg]:size-(--icon-action)');
   const css = readFileSync('src/layout.css', 'utf8');
-  expect(css).toContain('--layout-icon-gap: var(--vis-action-gap);');
+  expect(css).toContain('--layout-icon-gap: var(--action-gap);');
   // User report: the left icons of the preview bar stood further apart than the right ones.
   const ownGap = css.split('@utility ').slice(1).filter((rule) => rule.includes('--layout-icon-gap:')).map((rule) => rule.split(' ')[0]);
   expect(ownGap).toEqual(['crop-tools']);
@@ -170,7 +177,7 @@ function checkComponent(name: string, source: string, css: string) {
   if (marker ? !source.includes(marker) : !/(?:data-slot=|['"]data-slot['"]:\s*)['"][\w-]+['"]/.test(source)) {
     return 'missing component marker';
   }
-  if (!css.includes('var(--vis-' + role + '-')) return 'missing component variable';
+  if (!css.includes('var(--' + role + '-')) return 'missing component variable';
 }
 
 it('requires a theme binding even when a new UI file forgets its slot', () => {
@@ -188,7 +195,7 @@ it('requires a theme binding even when a new UI file forgets its slot', () => {
 // reason to stay fixed. A phone still needs the full touch target of a tablet.
 it('accounts for every component size at both phone widths', () => {
   const [base, phone, narrow] = common.split(/@media \(width < (?:40|22\.5)rem\) \{/);
-  const sizes = (block: string) => new Map(Array.from(block.matchAll(/--vis-([\w-]+):\s*([^;]+);/g),
+  const sizes = (block: string) => new Map(Array.from(block.matchAll(/--([\w-]+):\s*([^;]+);/g),
     ([, key, value]) => [key, value]));
   const defaults = sizes(base.split('@variant pointer-fine')[0]);
   const regular = sizes(phone);
@@ -205,7 +212,8 @@ it('accounts for every component size at both phone widths', () => {
     'focus-width', 'focus-thin-width', 'diff-add-rail-width',
     'selection-edge-width', 'file-bar-edge-width',
   ]);
-  const dimensions = [...defaults].filter(([key, value]) => value !== 'initial' &&
+  const publicNames = names(tokens);
+  const dimensions = [...defaults].filter(([key, value]) => publicNames.has('--' + key) && value !== 'initial' &&
     /(?:-(?:height|size|width)$|^icon-(?:action|row|mark|chip)$|^settings-close-icon$|^touch-target$)/.test(key));
   const shared = dimensions.map(([name]) => name).filter((name) => !regular.has(name));
   expect(shared.sort()).toEqual([...fixed].sort());
@@ -228,11 +236,11 @@ it('gives every named component a public theme control', () => {
   for (const slot of slots) {
     const role = componentRoles.get(slot) ?? slot;
     expect(bindings.some(([, selector, body]) =>
-      selector.includes('data-slot="' + slot + '"') && body.includes('var(--vis-' + role + '-')), slot).toBe(true);
+      selector.includes('data-slot="' + slot + '"') && body.includes('var(--' + role + '-')), slot).toBe(true);
   }
   for (const [, selector, body] of bindings) {
     if (!selector.includes('data-slot=')) continue;
-    expect(body, selector).toMatch(/var\(--vis-[\w-]+, (?:var\(--vis-[\w-]+, )?revert-layer\)/);
+    expect(body, selector).toMatch(/var\(--[\w-]+, (?:var\(--[\w-]+, )?revert-layer\)/);
   }
 });
 

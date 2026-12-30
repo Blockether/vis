@@ -101,7 +101,7 @@ export function ClearBrowsingData({ host, call, recent, close }: Props) {
         <div className="mb-(--layout-md) flex flex-wrap items-center gap-(--layout-compact)">
           <ToggleGroup type="single" variant="spaced" className="contents" aria-label="Time range" disabled={pending} value={period.id} onValueChange={change}>
             {visible.map(item => <ToggleGroupItem key={item.id} value={item.id}>
-              {item === period && <CheckIcon className="size-(--vis-icon-mark)" />}{item.label}
+              {item === period && <CheckIcon className="size-(--icon-mark)" />}{item.label}
             </ToggleGroupItem>)}
           </ToggleGroup>
           <DropdownMenu label="More" variant="outline" className="min-h-(--layout-control-height) px-(--layout-sm) type-compact-control"

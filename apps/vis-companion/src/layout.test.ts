@@ -85,7 +85,7 @@ it('keeps all component corners in the shared layout', () => {
     const code = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ''));
     // Only the shared layout can use a corner role. Never allow a literal radius.
     const classic = file === 'src/layout.css'
-      ? code.replace(/^ {2}border-radius: var\(--vis-[a-z]+-radius(?:, var\(--vis-(?:control|surface)-radius\))?\);$/gm, '')
+      ? code.replace(/^ {2}border-radius: var\(--[a-z]+-radius(?:, var\(--(?:control|surface)-radius\))?\);$/gm, '')
         .replace(/^ {2}border-(?:start|end)-(?:start|end)-radius: var\(--layout-segment-radius\);$/gm, '')
       : code;
     classic.split('\n').forEach((line, index) => {
@@ -208,8 +208,8 @@ it('gives every bar the shared edge', () => {
 // User report: a taller phone header must not make the footer rows taller.
 it('keeps the header height apart from the footer rows', () => {
   const css = readFileSync('src/layout.css', 'utf8');
-  expect(css).toContain('--layout-header: var(--vis-header-height);');
-  expect(css).toContain('--layout-footer-height: var(--vis-footer-height, var(--layout-field));');
+  expect(css).toContain('--layout-header: var(--header-height);');
+  expect(css).toContain('--layout-footer-height: var(--footer-height, var(--layout-field));');
   expect(css).toMatch(/@utility footer-row-height \{[^}]*height: calc\(var\(--layout-footer-height\) - var\(--layout-pixel\)\);/);
 });
 

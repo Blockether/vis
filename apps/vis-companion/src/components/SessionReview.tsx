@@ -204,7 +204,7 @@ export function SessionReview({ client, sid, lastSettledTurnId, target, onPrompt
           onPrompt(reviewPrompt(scope, comments));
           setDrafts([]);
         }}>
-          <MessageIcon className="size-(--vis-icon-action) @[30rem]/app-header:hidden" />
+          <MessageIcon className="size-(--icon-action) @[30rem]/app-header:hidden" />
           <span className="hidden whitespace-nowrap @[30rem]/app-header:inline">Add to prompt</span>
         </Button>}
         <div className="contents" ref={setBand} />

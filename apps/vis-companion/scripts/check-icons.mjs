@@ -44,12 +44,12 @@ export async function checkControlIcons(page, width, mouse) {
     '[aria-label=Column] svg',
     '.transcript-column .lucide-copy',
   ], [row, row, mark, row, row, mark, row, mark], [
-    ['--vis-icon-row: 19px; --vis-icon-mark: 15px;', [19, 19, 15, 19, 19, 15, 19, 15]],
-    ['--vis-transcript-icon-row: 17px; --vis-transcript-icon-mark: 13px;', [row, row, mark, row, 17, 13, 17, 13]],
-    ['--vis-search-icon-row: 21px; --vis-search-icon-mark: 11px;', [21, 21, 11, row, 21, 11, row, mark]],
-    ['--vis-settings-search-icon-row: 20px; --vis-search-icon-row: 17px;', [20, 17, mark, row, 17, mark, row, mark]],
-    ['--vis-copy-button-icon-mark: 15px;', [row, row, mark, row, row, mark, row, 15]],
-    ['--vis-picker-icon-row: 15px;', [row, row, mark, 15, row, mark, 15, mark]],
+    ['--icon-row: 19px; --icon-mark: 15px;', [19, 19, 15, 19, 19, 15, 19, 15]],
+    ['--transcript-icon-row: 17px; --transcript-icon-mark: 13px;', [row, row, mark, row, 17, 13, 17, 13]],
+    ['--search-icon-row: 21px; --search-icon-mark: 11px;', [21, 21, 11, row, 21, 11, row, mark]],
+    ['--settings-search-icon-row: 20px; --search-icon-row: 17px;', [20, 17, mark, row, 17, mark, row, mark]],
+    ['--copy-button-icon-mark: 15px;', [row, row, mark, row, row, mark, row, 15]],
+    ['--picker-icon-row: 15px;', [row, row, mark, 15, row, mark, 15, mark]],
   ]);
 }
 
@@ -62,13 +62,13 @@ export async function checkSessionIcons(page, width, touch) {
     header, '[data-session-header] .lucide-chevron-down', send, '[data-composer-card] .lucide-square',
     '[data-live-phase] .lucide-clock', '[data-live-phase] .lucide-list-plus',
   ], [action, row, action, action, row, row], [
-    ['--vis-header-icon-action: 22px; --vis-header-icon-row: 18px;', [22, 18, action, action, row, row]],
-    ['--vis-composer-icon-action: 24px;', [action, row, 24, 24, row, row]],
-    ['--vis-transcript-icon-row: 18px;', [action, row, action, action, 18, 18]],
-    ['--vis-transcript-icon-row: 18px; --vis-status-icon-row: 15px;', [action, row, action, action, 15, 15]],
+    ['--header-icon-action: 22px; --header-icon-row: 18px;', [22, 18, action, action, row, row]],
+    ['--composer-icon-action: 24px;', [action, row, 24, 24, row, row]],
+    ['--transcript-icon-row: 18px;', [action, row, action, action, 18, 18]],
+    ['--transcript-icon-row: 18px; --status-icon-row: 15px;', [action, row, action, action, 15, 15]],
   ]);
   for (const size of [12, 28]) {
-    const style = await page.addStyleTag({ content: ':root { --vis-icon-action: ' + size + 'px; }' });
+    const style = await page.addStyleTag({ content: ':root { --icon-action: ' + size + 'px; }' });
     try {
       assert.deepEqual(await sizes(page, [header, send]), [size, size]);
       for (const selector of [header, send]) {
@@ -87,7 +87,7 @@ export async function checkModelIcons(page, width, mouse) {
   const { action, row } = expectedScale(width, mouse);
   await check(page, ['.search-band .lucide-search', '.search-band .lucide-x', '.picker-add svg', '.picker-model svg'],
     [row, action, row, row], [
-      ['--vis-search-icon-action: 17px; --vis-search-icon-row: 18px;', [18, 17, row, row]],
-      ['--vis-model-picker-icon-row: 19px;', [row, action, 19, 19]],
+      ['--search-icon-action: 17px; --search-icon-row: 18px;', [18, 17, row, row]],
+      ['--model-picker-icon-row: 19px;', [row, action, 19, 19]],
     ]);
 }

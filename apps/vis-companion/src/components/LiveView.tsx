@@ -897,7 +897,7 @@ function LogRows({
           }
         }}
         // The frame shows that the pane scrolls: its paper alone is 1.0-1.15:1 on the page.
-        className="max-h-64 overflow-auto overscroll-contain whitespace-pre-wrap break-all border border-edge-strong bg-code px-(--layout-md) py-(--layout-sm) face-app type-media-detail text-dialog-hint focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-accent-edge"
+        className="max-h-64 overflow-auto overscroll-contain whitespace-pre-wrap break-all border border-edge-strong bg-code px-(--layout-md) py-(--layout-sm) face-app type-media-detail text-dialog-hint focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-accent-edge"
       >
         {search ? (
           result && (
@@ -1583,7 +1583,7 @@ function LinkRows({ node }: { node: LiveNodeOf<'link'> }) {
           </span>
           {link.target_kind === 'url' && (
             <span className="flex h-[1lh] shrink-0 items-center text-dialog-hint">
-              <ArrowOutIcon className="size-(--vis-icon-mark)" />
+              <ArrowOutIcon className="size-(--icon-mark)" />
             </span>
           )}
         </li>
@@ -1810,12 +1810,12 @@ function ActionButton({
     return (
       <Button {...control} variant={node.is_selected === undefined ? BUTTON_RANK[node.variant] : 'ghost'}
         size="icon" aria-pressed={node.is_selected} className="aria-pressed:text-accent-ink">
-        <Icon className="size-(--vis-icon-row)" />
+        <Icon className="size-(--icon-row)" />
         <NodeKey shortcut={shortcut} />
       </Button>
     );
   }
-  const content = <>{Icon && <Icon className="size-(--vis-icon-row)" />}{node.label}<NodeKey shortcut={shortcut} /></>;
+  const content = <>{Icon && <Icon className="size-(--icon-row)" />}{node.label}<NodeKey shortcut={shortcut} /></>;
   if (node.is_selected !== undefined) return <Toggle {...control} pressed={node.is_selected}>{content}</Toggle>;
   return (
     <Button {...control} variant={BUTTON_RANK[node.variant]} className={isIconOnly ? 'flex items-center justify-center' : undefined}>
@@ -1894,7 +1894,7 @@ function NodeLayout({ node, load, onSelect, presentation }: Pick<NodeCellProps, 
   if (node.type === 'flex') return <ViewFlex direction={node.direction} is_wrapping={node.is_wrapping} gap={node.gap} align={node.align} justify={node.justify}>{children}</ViewFlex>;
   if (node.type === 'grid') return <ViewGrid columns={node.columns} min_width={node.min_width} gap={node.gap}>{children}</ViewGrid>;
   const Icon = node.icon && COMMAND_ICONS[node.icon];
-  const icon = Icon && <Icon className="size-(--vis-icon-row) shrink-0" />;
+  const icon = Icon && <Icon className="size-(--icon-row) shrink-0" />;
   if (node.type === 'section') {
     return <ViewSection label={node.label} description={node.description} icon={icon}><ViewFlex>{children}</ViewFlex></ViewSection>;
   }

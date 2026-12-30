@@ -60,22 +60,22 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
                 </span>
                 <Button size="icon" variant="ghost" aria-label={`Move ${nameOf(entry)} up`}
                   disabled={index === 0} onClick={() => swap(entry, models[index - 1])}>
-                  <MoveUpIcon className="size-(--vis-icon-action)" />
+                  <MoveUpIcon className="size-(--icon-action)" />
                 </Button>
                 <Button size="icon" variant="ghost" aria-label={`Move ${nameOf(entry)} down`}
                   disabled={index === models.length - 1} onClick={() => swap(entry, models[index + 1])}>
-                  <MoveDownIcon className="size-(--vis-icon-action)" />
+                  <MoveDownIcon className="size-(--icon-action)" />
                 </Button>
                 <Button size="icon" variant="remove" aria-label={`Remove ${nameOf(entry)}`}
                   onClick={() => update(order.filter((item) => !sameChoice(item, entry)))}>
-                  <TrashIcon className="size-(--vis-icon-action)" />
+                  <TrashIcon className="size-(--icon-action)" />
                 </Button>
               </li>
             ))}
           </ol>
           {!models.length && <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-lg)">No models available in this list.</Text>}
           <Item className="gap-(--layout-gap)" onClick={onAdd}>
-            <PlusIcon className="size-(--vis-icon-row)" /> Add model
+            <PlusIcon className="size-(--icon-row)" /> Add model
           </Item>
         </>
       )}

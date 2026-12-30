@@ -220,7 +220,7 @@ function ReadOnlySession({ row, catalogue, selection }: { row: Session; catalogu
   return <Button id={openerId(catalogue.scope, selection)} variant="plain" nativeClick type="button" aria-haspopup="dialog"
     className={inSpace
       ? 'session-row-height flex w-full min-w-0 justify-start px-(--layout-gutter) type-navigation-detail hover:bg-panel-2'
-      : 'flex session-row-height w-full min-w-0 items-center pl-layout-rail-wide pr-(--layout-gutter) text-left hover:bg-hover focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge'}
+      : 'flex session-row-height w-full min-w-0 items-center pl-layout-rail-wide pr-(--layout-gutter) text-left hover:bg-hover focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge'}
     onClick={() => catalogue.select(selection)}>
     <bdi className={inSpace ? 'min-w-0 truncate' : 'min-w-0 truncate type-navigation-copy'} title={sessionTitle(row.title)}>{sessionTitle(row.title)}</bdi>
   </Button>;
@@ -246,7 +246,7 @@ export function SharedProjects() {
     {catalogue.groups.map(group => <section key={group.id}>
       <SectionHeader>
         <div className="flex min-w-0 items-center gap-(--layout-gap) pl-(--layout-gutter) pr-(--layout-gutter)">
-          <span className={LIST_MARK} aria-hidden="true"><ShareIcon className="size-(--vis-icon-row)" /></span>
+          <span className={LIST_MARK} aria-hidden="true"><ShareIcon className="size-(--icon-row)" /></span>
           <div className="min-w-0">
             <h3 className="truncate type-navigation-detail emphasis-heading" title={group.name}><bdi>{group.name}</bdi></h3>
             <p className="truncate type-caption text-dialog-hint" title={group.attribution}>{group.attribution}</p>

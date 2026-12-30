@@ -34,7 +34,7 @@ import { AppIcon, CheckIcon, ImageIcon, PencilIcon, PlayIcon, PlusIcon, SpeakerI
 
 // Keep the comment mark above the item as it grows against the camera.
 const CANVAS_COMMENT_CLASS =
-  'absolute -right-2.5 bottom-[calc(100%+2px)] z-10 flex items-center text-[color:var(--cv-ink)] hover:text-accent-ink aria-expanded:text-accent-ink focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-offset-(--vis-focus-width) focus-visible:outline-accent-edge motion-reduce:transition-none origin-[calc(100%-0.625rem)_100%] scale-[var(--cv-mark,1)] after:absolute after:left-1/2 after:top-1/2 after:min-h-full after:min-w-full after:w-[calc(44px*var(--cv-hit,1))] after:h-[calc(44px*var(--cv-hit,1))] after:-translate-x-1/2 after:-translate-y-1/2 mouse:after:w-[calc(24px*var(--cv-hit,1))] mouse:after:h-[calc(24px*var(--cv-hit,1))]';
+  'absolute -right-2.5 bottom-[calc(100%+2px)] z-10 flex items-center text-[color:var(--cv-ink)] hover:text-accent-ink aria-expanded:text-accent-ink focus-visible:outline-(length:--focus-width) focus-visible:outline-offset-(--focus-width) focus-visible:outline-accent-edge motion-reduce:transition-none origin-[calc(100%-0.625rem)_100%] scale-[var(--cv-mark,1)] after:absolute after:left-1/2 after:top-1/2 after:min-h-full after:min-w-full after:w-[calc(44px*var(--cv-hit,1))] after:h-[calc(44px*var(--cv-hit,1))] after:-translate-x-1/2 after:-translate-y-1/2 mouse:after:w-[calc(24px*var(--cv-hit,1))] mouse:after:h-[calc(24px*var(--cv-hit,1))]';
 
 // Show the add mark on focus, hover, or while the person adds comments.
 const CANVAS_ADD_COMMENT_CLASS =
@@ -46,7 +46,7 @@ const CANVAS_COMMENTS_CLASS =
 
 // The selection surface follows the shape of the item.
 const CANVAS_SELECT_CLASS =
-  'absolute inset-0 hover:bg-white/5 focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-offset-(--vis-focus-width) focus-visible:outline-accent-edge transition-colors motion-reduce:transition-none';
+  'absolute inset-0 hover:bg-white/5 focus-visible:outline-(length:--focus-width) focus-visible:outline-offset-(--focus-width) focus-visible:outline-accent-edge transition-colors motion-reduce:transition-none';
 
 /** The mark of a tone, with its word for a screen reader. */
 export type CanvasToneMark = (tone: ViewTone, className?: string) => ReactNode;
@@ -136,7 +136,7 @@ function ItemPicture({ picture, isLoose = false }: { picture: LiveCanvasPicture;
       <span
         className={`flex items-center gap-(--layout-compact) ${edge} border-[var(--cv-edge)] px-(--layout-md) py-(--layout-sm) text-left type-media-caption ${HINT}`}
       >
-        <ImageIcon className="size-(--vis-icon-row) shrink-0" />
+        <ImageIcon className="size-(--icon-row) shrink-0" />
         <span className="min-w-0 truncate">{picture.alt}</span>
         <span className="ml-auto shrink-0 face-app figures-table">{pictureFacts(picture)}</span>
       </span>
@@ -219,7 +219,7 @@ function MediaPlayer({ media }: { media: ViewCanvasMedia }) {
       >
         {media.alt}
       </span>
-      {!isVideo && <SpeakerIcon className={`size-(--vis-icon-row) shrink-0 ${HINT}`} />}
+      {!isVideo && <SpeakerIcon className={`size-(--icon-row) shrink-0 ${HINT}`} />}
     </Button>
   );
 }
@@ -291,7 +291,7 @@ function TalkMark({
         style={corner}
         onClick={onOpen}
       >
-        <PlusIcon className="size-(--vis-icon-action)" />
+        <PlusIcon className="size-(--icon-action)" />
       </Button>
     );
   }
@@ -309,11 +309,11 @@ function TalkMark({
       onClick={onOpen}
     >
       {state === 'resolved' ? (
-        <CheckIcon className="size-(--vis-icon-mark)" />
+        <CheckIcon className="size-(--icon-mark)" />
       ) : state === 'draft' ? (
-        <PencilIcon className="size-(--vis-icon-mark)" />
+        <PencilIcon className="size-(--icon-mark)" />
       ) : (
-        <AppIcon name="chat" className="size-(--vis-icon-mark)" />
+        <AppIcon name="chat" className="size-(--icon-mark)" />
       )}
       {count}
     </Button>
@@ -385,7 +385,7 @@ function Heading({
 }) {
   return (
     <span className="flex min-w-0 items-center gap-(--layout-compact)">
-      {card.icon && <AppIcon name={card.icon} className={`size-(--vis-icon-row) shrink-0 ${INK}`} />}
+      {card.icon && <AppIcon name={card.icon} className={`size-(--icon-row) shrink-0 ${INK}`} />}
       {card.tone && mark(card.tone)}
       <span className={`min-w-0 truncate emphasis-heading ${titleClass}`}>{card.title}</span>
       {card.meta && <ItemMeta meta={card.meta} className="ml-auto max-w-[45%] pl-(--layout-sm)" />}
@@ -449,7 +449,7 @@ function NoteFace({ card, mark }: { card: LiveCanvasCard; mark: CanvasToneMark }
       />
       <span
         aria-hidden="true"
-        className="absolute bottom-0 right-0 bg-[color-mix(in_oklab,var(--cv-fill)_72%,var(--vis-color-fg))]"
+        className="absolute bottom-0 right-0 bg-[color-mix(in_oklab,var(--cv-fill)_72%,var(--palette-fg))]"
         style={{ width: fold, height: fold, clipPath: 'polygon(0 0, 100% 0, 0 100%)' }}
       />
       <span className="relative block">
@@ -476,7 +476,7 @@ function TextFace({ card }: { card: LiveCanvasCard }) {
   return (
     <span className={`block ${MOVES}`}>
       <span className="flex min-w-0 items-center gap-(--layout-gap)">
-        {card.icon && <AppIcon name={card.icon} className={`size-(--vis-icon-row) shrink-0 ${INK}`} />}
+        {card.icon && <AppIcon name={card.icon} className={`size-(--icon-row) shrink-0 ${INK}`} />}
         <span
           className={`min-w-0 [overflow-wrap:anywhere] ${HEADING_SIZE[card.size]} ${card.color ? INK : TITLE}`}
         >
@@ -502,7 +502,7 @@ function ShapeFace({ card, mark }: { card: LiveCanvasCard; mark: CanvasToneMark 
   return (
     <span className={`relative flex min-w-0 max-w-full flex-col items-center text-center ${MOVES}`}>
       <span className={`flex min-w-0 max-w-full items-center gap-(--layout-compact) ${NEAR}`}>
-        {card.icon && <AppIcon name={card.icon} className={`size-(--vis-icon-row) shrink-0 ${INK}`} />}
+        {card.icon && <AppIcon name={card.icon} className={`size-(--icon-row) shrink-0 ${INK}`} />}
         {card.tone && mark(card.tone)}
         <span className={`min-w-0 emphasis-heading [overflow-wrap:anywhere] ${TITLE_SIZE[card.size]} ${TITLE}`}>
           {card.title}

@@ -166,7 +166,7 @@ export function DictateControl({ disabled, active, onClick }: { disabled?: boole
       title={label}
       onClick={onClick}
     >
-      <MicIcon className="size-(--vis-icon-action)" />
+      <MicIcon className="size-(--icon-action)" />
     </Button>
   );
 }

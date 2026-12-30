@@ -1021,7 +1021,7 @@ function FieldContainer({ field, isCompact, values, errors, disabled, onChange, 
     </div>
   ));
   const Icon = field.icon && COMMAND_ICONS[field.icon];
-  const icon = Icon && <Icon className="size-(--vis-icon-row) shrink-0" />;
+  const icon = Icon && <Icon className="size-(--icon-row) shrink-0" />;
   switch (field.type) {
     case 'flex':
       return <ViewFlex direction={field.direction} is_wrapping={field.is_wrapping} gap={field.gap} align={field.align} justify={field.justify}>{children}</ViewFlex>;
@@ -1074,7 +1074,7 @@ function ToggleField({ field, value, controlId, isInline, error, describedBy, on
               aria-label={Icon ? option.label : undefined}
               title={Icon ? option.label : undefined}
             >
-              {Icon ? <Icon className="size-(--vis-icon-row) shrink-0" /> : <span className="truncate">{option.label}</span>}
+              {Icon ? <Icon className="size-(--icon-row) shrink-0" /> : <span className="truncate">{option.label}</span>}
             </ToggleGroupItem>
           );
         })}
@@ -1252,7 +1252,7 @@ function SingleLineField({ field, controlId, isInline, error, disabled, text, de
       <Input
         id={controlId}
         type={field.type === 'password' ? 'password' : 'text'}
-        {...(Icon ? { icon: <Icon className="size-(--vis-icon-row)" /> } : {})}
+        {...(Icon ? { icon: <Icon className="size-(--icon-row)" /> } : {})}
         disabled={disabled}
         value={text}
         aria-describedby={describedBy}

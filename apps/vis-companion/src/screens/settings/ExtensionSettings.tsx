@@ -202,7 +202,7 @@ export function ExtensionsPanel({
             disabled={busy}
             onClick={() => void reload()}
           >
-            <RefreshIcon isBusy={busy} className="size-(--vis-icon-action)" />
+            <RefreshIcon isBusy={busy} className="size-(--icon-action)" />
           </Button>
         ) : undefined
       }

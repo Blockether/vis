@@ -123,7 +123,7 @@ export const DiffBlock = memo(function DiffBlock({
     >
       {!frameless && (
         <div data-code-copy className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} absolute right-(--layout-md) top-(--layout-compact) z-10 box-content flex h-[1lh] items-center bg-code py-(--layout-pixel)`}>
-          <CopyButton className="[&_svg]:size-(--vis-icon-mark)" value={value} label="Copy code" />
+          <CopyButton className="[&_svg]:size-(--icon-mark)" value={value} label="Copy code" />
         </div>
       )}
       <div
@@ -286,7 +286,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
           body, so a frameless block does not add a second, third, … chip. */}
       {!frameless && (
         <div data-code-copy className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} absolute right-(--layout-md) top-(--layout-compact) z-10 box-content flex h-[1lh] items-center bg-code`}>
-          <CopyButton className="[&_svg]:size-(--vis-icon-mark)" value={copyValue ?? source} label="Copy code" />
+          <CopyButton className="[&_svg]:size-(--icon-mark)" value={copyValue ?? source} label="Copy code" />
         </div>
       )}
       {/* Long lines wrap instead of scrolling sideways. Reported: scrolling a session with long

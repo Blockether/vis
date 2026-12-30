@@ -13,16 +13,16 @@ const primary = ['bg', 'surface', 'fg', 'primary', 'primary-fg', 'ok', 'err', 'w
 const scale = [
   'type-display', 'type-head', 'type-subhead', 'type-message', 'type-title', 'type-body', 'type-ui',
 ].map(role => ({ role, name: role.slice('type-'.length) }));
-const scaleVariables = scale.flatMap(({ name }) => ['--vis-text-' + name, '--vis-leading-' + name]);
+const scaleVariables = scale.flatMap(({ name }) => ['--text-' + name, '--leading-' + name]);
 
-const spacing = ['xs', 'sm', 'md', 'lg', 'xl', 'xxl'].map(size => '--vis-space-' + size);
+const spacing = ['xs', 'sm', 'md', 'lg', 'xl', 'xxl'].map(size => '--space-' + size);
 
 export function Foundations() {
   return <>
-    <Example id="palette" title="Colours" summary="Nine colours define each theme. The remaining roles follow the palette." variables={roles('color')}>
+    <Example id="palette" title="Colours" summary="Nine colours define each theme. The remaining roles follow the palette." variables={roles('palette')}>
       <div className="grid w-full grid-cols-3 gap-(--layout-sm) lg:grid-cols-9">
         {primary.map(role => <div key={role} className="min-w-0 type-control-caption">
-          <div className="mb-(--layout-sm) h-(--layout-tray) border border-edge" style={{ backgroundColor: 'var(--vis-color-' + role + ')' }} />
+          <div className="mb-(--layout-sm) h-(--layout-tray) border border-edge" style={{ backgroundColor: 'var(--palette-' + role + ')' }} />
           {role}
         </div>)}
       </div>
@@ -39,7 +39,7 @@ export function Foundations() {
     <Example id="spacing" title="Spacing" summary="Gaps and insets." variables={spacing}>
       <dl className="grid w-full gap-(--layout-md)">
         {spacing.map(name => <div key={name} className="flex items-center gap-(--layout-md)">
-          <dt className="w-20 shrink-0 emphasis-strong">{name.slice('--vis-space-'.length).toUpperCase()}</dt>
+          <dt className="w-20 shrink-0 emphasis-strong">{name.slice('--space-'.length).toUpperCase()}</dt>
           <dd className="flex min-w-0 flex-1 items-center justify-between">
             <span aria-hidden="true" className="h-(--layout-sm) bg-accent" style={{ width: 'var(' + name + ')' }} />
             <code className="text-dialog-hint">{name}</code>
@@ -49,7 +49,7 @@ export function Foundations() {
     </Example>
     <Example id="layout" title="Layout" summary="Control height follows the pointer and viewport. The same row can have a larger touch area." variables={names.filter(name => /height|width|gap|target|radius|inset|margin|padding|edge/.test(name))}>
       {['control-height', 'compact-height', 'touch-target', 'row-height', 'header-height'].map(role =>
-        <div className="flex items-center border border-edge-strong px-(--layout-sm)" key={role} style={{ height: 'var(--vis-' + role + ')' }}>{role}</div>)}
+        <div className="flex items-center border border-edge-strong px-(--layout-sm)" key={role} style={{ height: 'var(--' + role + ')' }}>{role}</div>)}
     </Example>
     <Example id="icons" title="Icons" summary="Choose a size by its use in the interface." variables={roles('icon')}>
       {Object.entries(iconSize).map(([name, size]) => <div className="flex items-center gap-(--layout-sm)" key={name}>

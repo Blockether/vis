@@ -68,7 +68,7 @@
           root.dataset.theme = theme.base;
           root.dataset.style = 'classic';
           for (var name in theme.colors || {}) {
-            if (name.indexOf('--') === 0) root.style.setProperty(name, String(theme.colors[name]));
+            if (name.indexOf('--vis-color-') === 0) root.style.setProperty(name.replace('--vis-color-', '--palette-'), String(theme.colors[name]));
           }
           chrome = (theme.colors || {})['--vis-color-bg'] || null;
         }

@@ -1,14 +1,16 @@
 import { expect, it } from 'vitest';
 import { properties } from './properties';
+import { themeProperties } from '../../../../plugins/sdk/theme.generated';
 import { readFileSync } from 'node:fs';
 
 it('reads each public property once across themes and ignores references and comments', () => {
-  expect(properties('/* --vis-demo: initial; */ :root { --vis-one: var(--vis-unused); }',
-    ':root { --vis-one: initial; --vis-two: initial; }')).toEqual(['--vis-one', '--vis-two']);
+  expect(properties('/* --demo: initial; */ :root { --one: var(--unused); }',
+    ':root { --one: initial; --two: initial; }')).toEqual(['--one', '--two']);
 });
 
-it('uses the same names as the plugin SDK', () => {
+it('exposes every SDK role with a short CSS name', () => {
   const sheets = ['src/tokens.css', 'src/lib/themes.generated.css'].map(path => readFileSync(path, 'utf8'));
-  const sdk = readFileSync('../../plugins/sdk/theme.generated.ts', 'utf8');
-  expect(properties(...sheets).sort()).toEqual(sdk.match(/--vis-[\w-]+/g));
+  const names = properties(...sheets);
+  expect(names.some(name => name.startsWith('--vis-'))).toBe(false);
+  expect(names.sort()).toEqual(themeProperties);
 });

@@ -41,7 +41,7 @@ it('types the draft at the size of the messages on a phone', () => {
 it('types a comment at the size of the messages on a phone', () => {
   const coarse = read('src/typography.css').split('@media (pointer: coarse)').slice(1).join('');
   expect(coarse).toContain('textarea:not(.diff-draft > textarea)');
-  expect(coarse).toMatch(/\.diff-draft > textarea \{\s*font-size: var\(--text-body\);/);
+  expect(coarse).toMatch(/\.diff-draft > textarea \{\s*font-size: var\(--text-scale-body\);/);
 });
 
 // User request: the model button in the composer has no fill of its own.
@@ -68,25 +68,25 @@ it.each([[IPHONE, true], [ANDROID, false]])('stops the zoom on focus only on iOS
 it('gives stacked menu rows the same touch floor as lists and keeps compact pointer menus', () => {
   const layout = read('src/layout.css');
   const tokens = read('src/tokens.css').split('@variant pointer-fine')[0];
-  expect(tokens).toContain('--vis-row-height: --spacing(11);');
-  expect(layout).toContain('--layout-row: var(--vis-row-height);');
+  expect(tokens).toContain('--row-height: --spacing(11);');
+  expect(layout).toContain('--layout-row: var(--row-height);');
   // A mouse gets the same compact menu at every width. Adjacent touch targets cannot overlap.
-  expect(read('src/tokens.css')).toMatch(/@variant pointer-fine \{[^}]*--vis-menu-row-height: --spacing\(6\);/);
-  expect(tokens).toContain('--vis-menu-row-height: --spacing(8);');
-  expect(layout).toContain('--layout-stacked-min: var(--vis-touch-target);');
-  expect(layout).toContain('--layout-menu-row: max(var(--layout-stacked-min), var(--vis-menu-row-height));');
+  expect(read('src/tokens.css')).toMatch(/@variant pointer-fine \{[^}]*--menu-row-height: --spacing\(6\);/);
+  expect(tokens).toContain('--menu-row-height: --spacing(8);');
+  expect(layout).toContain('--layout-stacked-min: var(--touch-target);');
+  expect(layout).toContain('--layout-menu-row: max(var(--layout-stacked-min), var(--menu-row-height));');
   expect(layout).toMatch(/@variant pointer-fine \{\s*--layout-stacked-min: 0px;/);
-  expect(layout).toContain('--layout-navigation-row: var(--vis-navigation-row-height, var(--layout-row));');
-  expect(layout).toContain('--layout-project-row: var(--vis-project-row-height, var(--layout-navigation-row));');
-  expect(layout).toContain('--layout-project-row: var(--vis-settings-row-height, var(--layout-navigation-row));');
-  expect(layout).toContain('--layout-session-row: var(--vis-session-row-height, var(--layout-navigation-row));');
+  expect(layout).toContain('--layout-navigation-row: var(--navigation-row-height, var(--layout-row));');
+  expect(layout).toContain('--layout-project-row: var(--project-row-height, var(--layout-navigation-row));');
+  expect(layout).toContain('--layout-project-row: var(--settings-row-height, var(--layout-navigation-row));');
+  expect(layout).toContain('--layout-session-row: var(--session-row-height, var(--layout-navigation-row));');
 });
 
 it('gives the search row, the project options and the machine switch the reach of a finger', () => {
   const trigger = (file: string, mark: string) => read(file).split(mark)[1].slice(0, 700);
   expect(trigger('src/components/ui/search-input.tsx', 'function SearchTrigger')).toContain('cn(searchRow,');
   expect(trigger('src/layout.css', '@utility picker-height')).toContain('height: var(--layout-compact-height)');
-  expect(read('src/layout.css')).toContain('--layout-compact-min: var(--vis-touch-target);');
+  expect(read('src/layout.css')).toContain('--layout-compact-min: var(--touch-target);');
   expect(trigger('src/components/SessionNavigator.tsx', 'label="Project list options"')).toContain('project-row-height');
   expect(trigger('src/components/SessionNavigator.tsx', 'MACHINE_TAB_CLASS =')).toContain('session-row-height');
 });

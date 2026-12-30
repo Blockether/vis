@@ -5,8 +5,8 @@
 - Progress or a failure above the composer: add a line in `PhaseAndQueue` of `SessionFooter.tsx`.
   A running turn folds it into the ring beside the queue. Never a new row component.
 - Use shared corner roles. Keep square defaults outside Modern. No pills.
-- Public style variables: `src/tokens.css` only, named `--vis-<role>`, with a touch and a mouse value.
-  Colours: `--vis-color-<role>` in `src/lib/themes.generated.css`. The gateway accepts the same names.
+- Public style variables: `src/tokens.css` only, named `--<role>`, with a touch and a mouse value.
+  Colours: `--palette-<role>` in `src/lib/themes.generated.css`. Gateway branding uses `--vis-color-<role>` on the wire.
   A theme sets nine main colours. Derive all others from them with `var`, `color-mix` or `oklab(from ...)`, never a plain value.
   Icons take a role (`iconSize`), never a size.
 - Keep label weight fixed on hover, focus, press, preview and selection.
@@ -96,13 +96,13 @@ Set public names on `:root` in an unlayered rule or on the root style. Remove an
 the active theme. `src/tokens.css` holds the defaults in `@layer base`, including Modern.
 `src/typography.css` maps them to the existing type roles.
 
-- Set `--vis-font-app` and `--vis-font-code` to font stacks. Modern uses the desktop system font.
-  Set `--vis-font-size-adjust` to the x-height ratio or `none`. Modern matches JetBrains Mono at 0.55.
-- Pair `--vis-text-<step>` with `--vis-leading-<step>`. Use lengths for both. Layout uses the line
+- Set `--font-app` and `--font-code` to font stacks. Modern uses the desktop system font.
+  Set `--font-size-adjust` to the x-height ratio or `none`. Modern matches JetBrains Mono at 0.55.
+- Pair `--text-<step>` with `--leading-<step>`. Use lengths for both. Layout uses the line
   heights in calculations. The steps are chip, meta, ui, body, title, message, subhead, head and display.
-- Set `--vis-weight-<role>` for regular, label, heading, strong, brand and display.
+- Set `--weight-<role>` for regular, label, heading, strong, brand and display.
 - Each of transcript, composer, search, picker and model-picker has a font, text, leading and weight
-  override. Use `--vis-picker-selected-weight` for the selected value. A picker includes its menu.
+  override. Use `--picker-selected-weight` for the selected value. A picker includes its menu.
   On phones the small transcript labels still use the ui step. Code keeps its own face.
 - Diagrams, visualization frames and image annotations read separate roles in `tokens.css`.
   Visualization frames take their font when the frame opens.
@@ -111,10 +111,10 @@ For example, set the body size for the app and use a larger draft. Keep the tran
 
 ```css
 :root {
-  --vis-text-body: 14px;
-  --vis-leading-body: 21px;
-  --vis-composer-text: 16px;
-  --vis-composer-leading: 24px;
+  --text-body: 14px;
+  --leading-body: 21px;
+  --composer-text: 16px;
+  --composer-leading: 24px;
 }
 ```
 
@@ -129,18 +129,18 @@ Set lengths on `:root` as for typography. Remove them to restore the current the
 Keep component defaults at `initial` when they inherit a shared value. Resolve fallbacks in
 `src/layout.css`. Components use the private `--layout-*` names for spacing.
 
-- `--vis-space-*` sets the shared scale. Use `--vis-edge`, `--vis-row-gap` and `--vis-section-gap`
-  for pane insets and gaps. Override one component with names such as `--vis-search-margin`,
-  `--vis-transcript-inset` or `--vis-composer-inset`. The queue and draft share the composer inset.
-- `--vis-control-height` sizes buttons. `--vis-compact-height` sizes search,
-  single-line inputs and standard selects. Override inputs with `--vis-field-height`
-  or search with `--vis-search-height`. Use `--vis-choice-height` for checkboxes, segments and ranges.
-  Settings, projects, sessions and files share `--vis-navigation-row-height`.
+- `--space-*` sets the shared scale. Use `--edge`, `--row-gap` and `--section-gap`
+  for pane insets and gaps. Override one component with names such as `--search-margin`,
+  `--transcript-inset` or `--composer-inset`. The queue and draft share the composer inset.
+- `--control-height` sizes buttons. `--compact-height` sizes search,
+  single-line inputs and standard selects. Override inputs with `--field-height`
+  or search with `--search-height`. Use `--choice-height` for checkboxes, segments and ranges.
+  Settings, projects, sessions and files share `--navigation-row-height`.
   The default is 44px on touch and 32px with a fine pointer. Use
-  `--vis-settings-row-height`, `--vis-project-row-height` or `--vis-session-row-height`
+  `--settings-row-height`, `--project-row-height` or `--session-row-height`
   to override one group. File rows follow sessions.
-- `--vis-control-radius` and `--vis-surface-radius` set the two corner defaults. Use a component
-  role such as `--vis-button-radius` or `--vis-menu-radius` for exceptions. The composer starts
+- `--control-radius` and `--surface-radius` set the two corner defaults. Use a component
+  role such as `--button-radius` or `--menu-radius` for exceptions. The composer starts
   square in every theme. Icon buttons and full screens stay flat.
 - A fine pointer shortens list rows even in a narrow window. Compact desktop controls need both
   a fine pointer and 640px of width. Section gaps follow width alone. Preserve safe areas and
@@ -148,9 +148,9 @@ Keep component defaults at `initial` when they inherit a shared value. Resolve f
 
 ```css
 :root {
-  --vis-edge: 14px;
-  --vis-control-height: 36px;
-  --vis-search-radius: 6px;
+  --edge: 14px;
+  --control-height: 36px;
+  --search-radius: 6px;
 }
 ```
 
@@ -162,7 +162,7 @@ Set the default scale and both phone widths in `src/tokens.css`. The breakpoint 
 viewport width. A narrow desktop window gets the same visible controls as a phone.
 List density follows the pointer. A wide desktop keeps its compact controls even
 when the conversation is narrow. Settings, the list, the session and its sidebar
-align their headers to the viewport. Set `--vis-session-header-height` to override
+align their headers to the viewport. Set `--session-header-height` to override
 the session bars together. On touch tablets the transcript and composer use the
 conversation width and the same two phone steps. Below 480px of height a wide
 touch conversation also uses the phone step.
@@ -179,21 +179,21 @@ Below 640px the chip and small label steps are 10px and the meta step is 11px. T
 These are CSS pixels at the default root size. Keep 44px of vertical reach for touch.
 The model picker is the exception: on a phone its rows are 36px and its sliders 28px.
 Reserve space between rows for the invisible part. In Application, Theme, Mode and
-Diagnostics share `--vis-application-row-height` (28px) at every viewport size.
+Diagnostics share `--application-row-height` (28px) at every viewport size.
 Search settings shares it when the appearance controls are visible.
-An explicit `--vis-picker-height` overrides this height. Use `--vis-diagnostics-row-height`
-or `--vis-search-height` to override only the table or search. A diagnostics row has no hit target.
-Theme and Mode share `--vis-settings-picker-width` (176px, 160px below 360px).
+An explicit `--picker-height` overrides this height. Use `--diagnostics-row-height`
+or `--search-height` to override only the table or search. A diagnostics row has no hit target.
+Theme and Mode share `--settings-picker-width` (176px, 160px below 360px).
 They stack in one column when their panel is narrower than 32rem.
 
 The composer actions and status line use the conversation's compact height.
-Override them separately with `--vis-composer-action-height` and `--vis-footer-height`.
-`--vis-composer-model-inset` moves the model label and its divider together.
-Expanded queue rows use the navigation height unless `--vis-queue-row-height` is set.
-Steer is as tall as a chip (16px) unless `--vis-queue-action-height` is set.
-Message headings, answer actions and tool rows share `--vis-transcript-row-height`.
+Override them separately with `--composer-action-height` and `--footer-height`.
+`--composer-model-inset` moves the model label and its divider together.
+Expanded queue rows use the navigation height unless `--queue-row-height` is set.
+Steer is as tall as a chip (16px) unless `--queue-action-height` is set.
+Message headings, answer actions and tool rows share `--transcript-row-height`.
 Their default leaves room for the gaps on both sides of the touch target.
-Use `--vis-activity-row-height` for tool rows alone. Their icons follow the row centre.
+Use `--activity-row-height` for tool rows alone. Their icons follow the row centre.
 The available width of the activity list determines where step details appear.
 
 - Give each new shared UI file a named slot and a public variable for its role.
@@ -215,19 +215,19 @@ Resolve local and density fallbacks at the control. A matching pixel count alone
 make two roles interchangeable.
 
 - Use the spacing scale for gaps and insets. Keep row heights, minimum widths and touch
-  targets independent. Changing `--vis-space-action` must not resize a field or a settings row.
-  Use `--vis-pane-header-height` for pane headers and `--vis-status-mark-size` for status dots.
-- A range uses `--vis-range-thumb-size` and `--vis-range-track-size`. Derive the offset from
+  targets independent. Changing `--space-action` must not resize a field or a settings row.
+  Use `--pane-header-height` for pane headers and `--status-mark-size` for status dots.
+- A range uses `--range-thumb-size` and `--range-track-size`. Derive the offset from
   both dimensions. For a virtual list or a menu, keep the JavaScript measurement and the CSS
   dimension together before exposing a new setting.
-- Set `--vis-float-shadow` once. Menus, popovers, dialogs, windows, tooltips and toasts can
+- Set `--float-shadow` once. Menus, popovers, dialogs, windows, tooltips and toasts can
   override it. Use `data-shadow` for a custom layer that needs only the matching shadow.
   Focus, selection, the crop mask and the added-line rail have separate roles.
-- Use `--vis-focus-width` and `--vis-focus-thin-width` for keyboard focus. The two-tone
+- Use `--focus-width` and `--focus-thin-width` for keyboard focus. The two-tone
   inset uses twice the focus width for its outer edge. Keep focus indicators separate from structural borders.
-- `--vis-disabled-opacity` sets the shared default for dimmed controls. A role such as
-  `--vis-disabled-choice-opacity` wins over it. Keep disabled states with full contrast intact.
-- CSS transitions use `--vis-control-duration` by default. Panels, sheets and zoom have
+- `--disabled-opacity` sets the shared default for dimmed controls. A role such as
+  `--disabled-choice-opacity` wins over it. Keep disabled states with full contrast intact.
+- CSS transitions use `--control-duration` by default. Panels, sheets and zoom have
   separate durations. Keep reduced motion. A transition that drives a state change must
   support a zero duration before a theme can own it.
 
@@ -240,25 +240,25 @@ Use the five icon roles in `components/ui/classes.ts`. Action is a toolbar glyph
 Mark is a small indicator. Chip sits next to a short label. Text follows the local font size.
 The icon size and the hit target are independent.
 
-- Set `--vis-icon-action`, `--vis-icon-row`, `--vis-icon-mark`, `--vis-icon-chip` or `--vis-icon-text`
+- Set `--icon-action`, `--icon-row`, `--icon-mark`, `--icon-chip` or `--icon-text`
   on the root. The transcript and live status inherit the width scale once.
-- Use `--vis-<component>-icon-<role>` for an exact size. A nested control inherits the surrounding
+- Use `--<component>-icon-<role>` for an exact size. A nested control inherits the surrounding
   size by default. Keep the role bindings in `tokens.css`. Check the rendered glyph and its button.
 - Every named slot needs a colour control in `component-colors.css`. Use a foreground, background,
   border or accent that the component paints. Leave the default at `initial` in `tokens.css`.
   Use `revert-layer` to restore the palette and state. Icon buttons keep their bare faces.
-  Only the shared palette uses the gateway prefix `--vis-color-*`.
+  The host translates palette names at the gateway boundary.
 - Run `npm run test:layout` for component isolation, nested icons, hit targets and reset.
   Use the families in `appearance.ts`. Hide Mode for E-Ink. Keep gateway branding bases out of the picker.
   Match the first frame in `index.html` to the catalog.
 
 ```css
 :root {
-  --vis-icon-row: 16px;
-  --vis-search-icon-row: 18px;
-  --vis-composer-icon-action: 20px;
-  --vis-select-trigger-foreground: var(--vis-color-fg);
-  --vis-search-background: var(--vis-color-surface);
+  --icon-row: 16px;
+  --search-icon-row: 18px;
+  --composer-icon-action: 20px;
+  --select-trigger-foreground: var(--palette-fg);
+  --search-background: var(--palette-surface);
 }
 ```
 

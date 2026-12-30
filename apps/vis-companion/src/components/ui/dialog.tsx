@@ -84,7 +84,7 @@ const DialogLayer = forwardRef<HTMLDivElement, DialogLayerProps>(function Dialog
       data-screen={variant === 'screen' || undefined}
       className={cn(
         position,
-        'inset-0 z-50 flex justify-center transition-opacity duration-(--vis-panel-duration) starting:opacity-0 motion-reduce:transition-none sm:items-center sm:pb-(--layout-safe-bottom-lg) sm:pl-(--layout-safe-left-lg) sm:pr-(--layout-safe-right-lg) sm:pt-(--layout-safe-top-lg)',
+        'inset-0 z-50 flex justify-center transition-opacity duration-(--panel-duration) starting:opacity-0 motion-reduce:transition-none sm:items-center sm:pb-(--layout-safe-bottom-lg) sm:pl-(--layout-safe-left-lg) sm:pr-(--layout-safe-right-lg) sm:pt-(--layout-safe-top-lg)',
         stopsAtContent ? 'items-end' : 'items-stretch',
         variant === 'screen' && 'sm:pt-0 sm:pr-(--layout-safe-right) sm:pb-0 sm:pl-(--layout-safe-left)',
         className,
@@ -146,7 +146,7 @@ export const DialogPaneHeader = forwardRef<HTMLElement, DialogPaneHeaderProps>(f
       {...props}
       ref={ref}
       data-slot="dialog-pane-header"
-      className={cn('pane-header edge-start edge-end flex shrink-0 items-center icon-row text-fg', wrapActions ? 'app-header-wrap min-h-(--vis-pane-header-height)' : 'h-(--vis-pane-header-height)', className)}
+      className={cn('pane-header edge-start edge-end flex shrink-0 items-center icon-row text-fg', wrapActions ? 'app-header-wrap min-h-(--pane-header-height)' : 'h-(--pane-header-height)', className)}
     >
       {leading}
       <DialogTitle className="pane-header-title flex h-6 min-w-0 shrink items-center bg-hover px-(--layout-sm) type-pane-title rhythm-row emphasis-label">
@@ -364,7 +364,7 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
       className={cn(
         'flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-t border-accent bg-panel',
         !isContentSheet && 'pt-(--layout-safe-top)',
-        'pb-(--layout-safe-bottom) transition-[opacity,transform,translate,scale,rotate] duration-(--vis-sheet-duration) ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-full starting:opacity-0 motion-reduce:transition-none sm:border sm:border-dialog-edge sm:duration-(--vis-panel-duration) sm:starting:translate-y-2',
+        'pb-(--layout-safe-bottom) transition-[opacity,transform,translate,scale,rotate] duration-(--sheet-duration) ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-full starting:opacity-0 motion-reduce:transition-none sm:border sm:border-dialog-edge sm:duration-(--panel-duration) sm:starting:translate-y-2',
         isScreen ? 'sm:border-0' : 'sm:pt-0 sm:pb-0 sm:shadow-float',
         keepsFocus && 'outline-none',
         wrapActions && 'app-header-container',

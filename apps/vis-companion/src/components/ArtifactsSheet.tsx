@@ -83,7 +83,7 @@ export type { PreviewLine } from './artifact-preview';
 
 // Use the full cell width so long artifact names truncate inside it.
 const ARTIFACT_TILE_CLASS =
-  'flex min-h-11 w-full min-w-0 flex-col border border-field-edge bg-panel text-left group/artifact transition-colors focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-accent-edge';
+  'flex min-h-11 w-full min-w-0 flex-col border border-field-edge bg-panel text-left group/artifact transition-colors focus-visible:outline-(length:--focus-width) focus-visible:outline-accent-edge';
 
 /**
  * `v3 · PNG · 214KB · turn 6` — the line that makes an artifact citable.
@@ -456,7 +456,7 @@ function Thumb({
               className="pointer-events-none absolute inset-0 h-full w-full object-cover"
             />
             <span className="absolute right-1 bottom-1 grid place-items-center bg-dialog-title p-(--layout-hairline) text-dialog-title-foreground">
-              <PlayIcon className="size-(--vis-icon-mark)" />
+              <PlayIcon className="size-(--icon-mark)" />
             </span>
           </>
         ) : (
@@ -522,7 +522,7 @@ function Tile({
         aria-haspopup="menu"
         onClick={() => onVersions(artifact)}
       >
-        <DotsIcon className="size-(--vis-icon-action)" />
+        <DotsIcon className="size-(--icon-action)" />
       </Button>
     </span>
   );

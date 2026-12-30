@@ -8,7 +8,7 @@ const searchRow = 'picker-height search-band rail-list-row m-(--layout-search-ma
 function SearchMark() {
   return (
     <span className="rail-icon pointer-events-none">
-      <SearchIcon className="size-(--vis-icon-row) text-current" />
+      <SearchIcon className="size-(--icon-row) text-current" />
     </span>
   );
 }
@@ -81,7 +81,7 @@ export function SearchInput({
       {(value || onCloseSearch || actions) && (
         <div className="search-actions">
           {value && (
-            <Button variant="ghost" size="icon" className="[&_svg]:size-(--vis-icon-mark)" aria-label={clearLabel} title={clearLabel} onClick={() => {
+            <Button variant="ghost" size="icon" className="[&_svg]:size-(--icon-mark)" aria-label={clearLabel} title={clearLabel} onClick={() => {
               onClear();
               field.current?.focus();
             }}>

@@ -142,11 +142,11 @@ function ThreadMessages({ thread, isEditing }: { thread: ViewThread; isEditing: 
     <>
       {thread.is_resolved && (
         <p className="flex items-center gap-(--layout-compact) border-b border-edge px-(--layout-control) py-(--layout-xs) face-app type-media-caption emphasis-strong text-ok">
-          <CheckIcon className="size-(--vis-icon-mark)" />
+          <CheckIcon className="size-(--icon-mark)" />
           Resolved
         </p>
       )}
-      <ol className={`px-(--layout-control) py-(--layout-control) ${thread.is_resolved ? 'opacity-(--vis-secondary-opacity)' : ''}`}>
+      <ol className={`px-(--layout-control) py-(--layout-control) ${thread.is_resolved ? 'opacity-(--secondary-opacity)' : ''}`}>
         {thread.messages.map((message, at) => (
           <Message key={message.id} message={message} isLast={at === count - 1 && !hasDraft} />
         ))}
@@ -377,7 +377,7 @@ export function CanvasThreads({
       }}
     >
       <header className="flex min-w-0 shrink-0 items-center gap-(--layout-gap) border-b border-edge-strong px-(--layout-gutter) py-(--layout-xs)">
-        <AppIcon name="chat" className="size-(--vis-icon-row) shrink-0 text-dialog-hint" />
+        <AppIcon name="chat" className="size-(--icon-row) shrink-0 text-dialog-hint" />
         <h3 className="min-w-0 flex-1 truncate face-app type-media-detail emphasis-strong text-dialog-foreground">{title}</h3>
         {item && node.threads.length > (byItem.get(item.id)?.length ?? 0) && (
           <Button variant="ghost" size="sm" onClick={() => onOpen(null)}>

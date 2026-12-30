@@ -44,7 +44,7 @@ import {
 
 // The crumb has extra touch reach inside the path field.
 const FOLDER_CRUMB_CLASS =
-  'relative max-w-40 shrink-0 truncate px-(--layout-hairline) transition-colors after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none mouse:after:content-none';
+  'relative max-w-40 shrink-0 truncate px-(--layout-hairline) transition-colors after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none mouse:after:content-none';
 
 /** How many crumbs stay on screen. A path too long for 390px elides from the LEFT. */
 const CRUMB_TAIL = 3;
@@ -311,7 +311,7 @@ function FolderBrowser({
   const row = (entry: FsEntry) => (
     <DropdownMenuItem
       key={entry.path}
-      icon={<ProjectsIcon className="size-(--vis-icon-row)" />}
+      icon={<ProjectsIcon className="size-(--icon-row)" />}
       title={`${entry.name}/`}
       meta={entryMeta(entry)}
       badge={knownRoots.has(entry.path) ? 'project' : undefined}
@@ -527,7 +527,7 @@ function FolderSearch({
             disabled={saving}
             onClick={create}
           >
-            <FolderPlusIcon className="size-(--vis-icon-row)" />
+            <FolderPlusIcon className="size-(--icon-row)" />
             Create
           </Button>
         )}
@@ -590,7 +590,7 @@ function FolderResults({
               {places.map(([place, count]) => (
                 <DropdownMenuItem
                   key={place}
-                  icon={<ProjectsIcon className="size-(--vis-icon-row)" />}
+                  icon={<ProjectsIcon className="size-(--icon-row)" />}
                   title={`${homeify(place, home).replace(/\/$/, '')}/`}
                   meta={`${count} ${count === 1 ? 'project' : 'projects'}`}
                   isNavigation

@@ -41,11 +41,11 @@ async function checkColors(page) {
   });
   const initial = await read();
   await override(page, `
-    --vis-search-background: rgb(8 15 38);
-    --vis-input-foreground: rgb(188 230 245);
-    --vis-button-border: rgb(60 127 200);
-    --vis-toggle-group-item-selected-background: rgb(18 38 66);
-    --vis-switch-thumb-background: rgb(229 239 200);
+    --search-background: rgb(8 15 38);
+    --input-foreground: rgb(188 230 245);
+    --button-border: rgb(60 127 200);
+    --toggle-group-item-selected-background: rgb(18 38 66);
+    --switch-thumb-background: rgb(229 239 200);
   `, async () => {
     const expected = structuredClone(initial);
     expected.search[1] = 'rgb(8, 15, 38)';
@@ -79,7 +79,7 @@ async function checkSearchInsets(page, mouse) {
   await page.getByRole('button', { name: 'Clear settings search' }).click();
   assert.equal(await page.locator('.settings-view kbd').isVisible(), mouse);
   await aligned();
-  await override(page, '--vis-search-inset: 9px; --vis-search-icon-row: 13px;', aligned);
+  await override(page, '--search-inset: 9px; --search-icon-row: 13px;', aligned);
 }
 
 async function checkEffects(page) {
@@ -93,14 +93,14 @@ async function checkEffects(page) {
   await button.focus();
   const ring = () => button.evaluate((node) => getComputedStyle(node).boxShadow);
   assert.match(await ring(), /0px 0px 0px 2px/);
-  await override(page, '--vis-focus-width: 5px;', async () => assert.match(await ring(), /0px 0px 0px 5px/));
+  await override(page, '--focus-width: 5px;', async () => assert.match(await ring(), /0px 0px 0px 5px/));
   assert.match(await ring(), /0px 0px 0px 2px/);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   try {
     await control.focus();
     const initial = await read();
     assert.deepEqual(initial, ['2px', '2px', '0.15s']);
-    await override(page, '--vis-focus-width: 3px; --vis-control-duration: 0ms;', async () => {
+    await override(page, '--focus-width: 3px; --control-duration: 0ms;', async () => {
       assert.deepEqual(await read(), ['3px', '3px', '0s']);
     });
     assert.deepEqual(await read(), initial);
@@ -112,9 +112,9 @@ async function checkEffects(page) {
   await control.evaluate((node) => { node.disabled = true; });
   try {
     assert.equal(await opacity(), '0.45');
-    await override(page, '--vis-disabled-opacity: 0.7;', async () => {
+    await override(page, '--disabled-opacity: 0.7;', async () => {
       assert.equal(await opacity(), '0.7');
-      await override(page, '--vis-disabled-choice-opacity: 0.8;', async () => {
+      await override(page, '--disabled-choice-opacity: 0.8;', async () => {
         assert.equal(await opacity(), '0.8');
       });
     });
@@ -166,7 +166,7 @@ async function checkControls(page, width, touch, modern) {
   });
   const inline = page.getByRole('button', { name: 'Edit', exact: true });
   assert.equal(await inline.evaluate((el) => el.offsetHeight), mouse ? 20 : 24);
-  await override(page, '--vis-space-sm: 10px; --vis-control-height: 38px; --vis-inline-button-height: 30px;', async () => {
+  await override(page, '--space-sm: 10px; --control-height: 38px; --inline-button-height: 30px;', async () => {
     const shared = await read();
     assert.deepEqual(shared.theme, [28, 10, radius]);
     assert.deepEqual(shared.select, [compact, 10, radius]);
@@ -175,7 +175,7 @@ async function checkControls(page, width, touch, modern) {
     assert.equal(await inline.evaluate((el) => el.offsetHeight), 30);
     assert.equal(await page.locator('button.search-band').evaluate((el) => el.parentElement.clientWidth - el.offsetWidth), 20);
   });
-  await override(page, '--vis-window-radius: 9px;', async () => {
+  await override(page, '--window-radius: 9px;', async () => {
     assert.deepEqual(await page.evaluate(() => {
       const frame = document.createElement('div');
       frame.dataset.slot = 'floating-window';
@@ -188,7 +188,7 @@ async function checkControls(page, width, touch, modern) {
     }), ['9px', 'clip']);
   });
   if (!mouse) {
-    await override(page, '--vis-control-height: 18px; --vis-field-height: 16px; --vis-compact-height: 20px;', async () => {
+    await override(page, '--control-height: 18px; --field-height: 16px; --compact-height: 20px;', async () => {
       const adjusted = await read();
       const floor = width < 640 ? 32 : 44;
       for (const name of ['search', 'trigger', 'field', 'select']) assert.equal(adjusted[name][0], floor);
@@ -200,14 +200,14 @@ async function checkControls(page, width, touch, modern) {
   const preview = page.locator('[data-transcript-preview]');
   const corner = (node) => node.evaluate((el) => getComputedStyle(el).borderTopLeftRadius);
   assert.equal(await corner(preview), modern ? '12px' : '0px');
-  await override(page, '--vis-control-radius: 6px; --vis-surface-radius: 15px; --vis-compact-height: 48px; --vis-edge: 16px;', async () => {
+  await override(page, '--control-radius: 6px; --surface-radius: 15px; --compact-height: 48px; --edge: 16px;', async () => {
     const edited = await read();
     assert.deepEqual(edited.search, [48, 16, 6]);
     assert.deepEqual(edited.mode, [28, 0, 6]);
     assert.deepEqual(edited.field, [48, 16, 6]);
     assert.deepEqual(edited.icon, initial.icon);
     assert.equal(await corner(preview), '15px');
-    await override(page, '--vis-search-margin: 11px; --vis-search-height: 50px; --vis-search-inset: 17px; --vis-search-radius: 3px;', async () => {
+    await override(page, '--search-margin: 11px; --search-height: 50px; --search-inset: 17px; --search-radius: 3px;', async () => {
       const search = [50, 17, 3];
       assert.deepEqual(await read(), { ...edited, search, trigger: search });
       const trigger = page.locator('button.search-band');
@@ -217,8 +217,8 @@ async function checkControls(page, width, touch, modern) {
     assert.deepEqual(await read(), edited);
   });
   await override(page, `
-    --vis-picker-height: 46px; --vis-picker-inset: 13px; --vis-picker-radius: 5px;
-    --vis-menu-row-height: 38px; --vis-menu-inset: 17px; --vis-menu-radius: 7px;
+    --picker-height: 46px; --picker-inset: 13px; --picker-radius: 5px;
+    --menu-row-height: 38px; --menu-inset: 17px; --menu-radius: 7px;
   `, async () => {
     assert.deepEqual(await read(), { ...initial, theme: [46, 13, 5], mode: [46, 0, 5], select: [46, 13, 5] });
     const options = page.locator('button.type-picker-value');
@@ -231,9 +231,9 @@ async function checkControls(page, width, touch, modern) {
     assert.equal(await corner(menu), '7px');
     const shadow = () => menu.evaluate((el) => getComputedStyle(el).boxShadow);
     assert.equal(await shadow(), 'none');
-    await override(page, '--vis-float-shadow: 0 3px 8px currentColor;', async () => {
+    await override(page, '--float-shadow: 0 3px 8px currentColor;', async () => {
       assert.match(await shadow(), /3px 8px/);
-      await override(page, '--vis-menu-shadow: none;', async () => assert.equal(await shadow(), 'none'));
+      await override(page, '--menu-shadow: none;', async () => assert.equal(await shadow(), 'none'));
       assert.match(await shadow(), /3px 8px/);
     });
     assert.equal(await shadow(), 'none');
@@ -242,9 +242,9 @@ async function checkControls(page, width, touch, modern) {
     await page.keyboard.press('Escape');
   });
   await override(page, `
-    --vis-field-height: 40px; --vis-field-inset: 19px; --vis-field-radius: 4px;
-    --vis-button-height: 36px; --vis-button-inset: 14px; --vis-button-radius: 2px;
-    --vis-switch-height: 24px; --vis-switch-radius: 9px;
+    --field-height: 40px; --field-inset: 19px; --field-radius: 4px;
+    --button-height: 36px; --button-inset: 14px; --button-radius: 2px;
+    --switch-height: 24px; --switch-radius: 9px;
   `, async () => {
     assert.deepEqual(await read(), { ...initial, field: [!mouse && width >= 640 ? 44 : 40, 19, 4], button: [36, 14, 2],
       track: [24, 2, 9], thumb: [20, 0, 9] });
@@ -323,10 +323,10 @@ async function checkStates(page) {
   const current = '[role=tab][aria-selected=true]';
   const rest = '[role=tab][aria-selected=false]';
   const active = await background(current);
-  await override(page, '--vis-tab-background: rgb(4 5 6);', async () => {
+  await override(page, '--tab-background: rgb(4 5 6);', async () => {
     assert.equal(await background(rest), 'rgb(4, 5, 6)');
     assert.equal(await background(current), active);
-    await override(page, '--vis-tab-selected-background: rgb(7 8 9);', async () => {
+    await override(page, '--tab-selected-background: rgb(7 8 9);', async () => {
       assert.equal(await background(current), 'rgb(7, 8, 9)');
     });
   });
@@ -334,12 +334,12 @@ async function checkStates(page) {
   await scene('SessionStatus', 'rows');
   const row = '[data-session-row]';
   const base = await background(row);
-  await override(page, '--vis-session-background: rgb(11 22 33);', async () => {
+  await override(page, '--session-background: rgb(11 22 33);', async () => {
     assert.equal(await background(row), 'rgb(11, 22, 33)');
     for (const state of ['current', 'selected']) {
       await page.locator(row).first().evaluate((el, name) => { el.dataset.sessionState = name; }, state);
       assert.equal(await background(row), base);
-      await override(page, '--vis-session-' + state + '-background: rgb(33 22 11);', async () => {
+      await override(page, '--session-' + state + '-background: rgb(33 22 11);', async () => {
         assert.equal(await background(row), 'rgb(33, 22, 11)');
       });
     }
@@ -362,9 +362,9 @@ async function checkSession(page, width, touch) {
   const border = width < 640 ? 0 : 1;
   assert.deepEqual(initial, ['12px', border ? '11px' : '12px', '8px', border ? '8px' : '6px', '0px', '28px', '84px']);
   await override(page, `
-    --vis-transcript-inset: 17px; --vis-composer-gap: 11px; --vis-composer-padding: 7px;
-    --vis-composer-inset: 20px; --vis-composer-radius: 6px;
-    --vis-composer-min-height: 34px; --vis-composer-line-padding: 9px;
+    --transcript-inset: 17px; --composer-gap: 11px; --composer-padding: 7px;
+    --composer-inset: 20px; --composer-radius: 6px;
+    --composer-min-height: 34px; --composer-line-padding: 9px;
   `, async () => {
     assert.deepEqual(await session(), ['17px', (20 - border) + 'px', '7px', '11px', '6px', '34px', '90px']);
   });
@@ -403,8 +403,8 @@ async function checkSession(page, width, touch) {
   };
   assert.deepEqual(await rows(), defaults);
   await override(page, `
-    --vis-session-row-height: 50px; --vis-project-row-height: 48px; --vis-section-gap: 14px;
-    --vis-settings-row-height: 46px; --vis-settings-header-height: 56px; --vis-choice-height: 52px;
+    --session-row-height: 50px; --project-row-height: 48px; --section-gap: 14px;
+    --settings-row-height: 46px; --settings-header-height: 56px; --choice-height: 52px;
   `, async () => {
     assert.deepEqual(await rows(), { session: 50, project: 48, settings: 46, header: 56, section: 14, choice: 52 });
   });
@@ -429,8 +429,8 @@ async function checkModels(page, width, touch) {
   const slider = isTablet ? 44 : mouse ? 32 : 28;
   assert.deepEqual(initial, [row + 'px', '12px', '12px', provider, slider + 1, slider]);
   await override(page, `
-    --vis-model-picker-row-height: 45px; --vis-model-picker-inset: 8px; --vis-model-picker-gap: 9px;
-    --vis-provider-row-height: 51px; --vis-slider-height: 40px;
+    --model-picker-row-height: 45px; --model-picker-inset: 8px; --model-picker-gap: 9px;
+    --provider-row-height: 51px; --slider-height: 40px;
   `, async () => {
     assert.deepEqual(await read(), ['45px', '9px', '8px', 51, isTablet ? 45 : 41, isTablet ? 44 : 40]);
   });

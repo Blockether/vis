@@ -31,7 +31,7 @@ import { SessionRootsContext } from '../lib/session-roots';
 
 // A parent session name fits in the export path.
 const SUBAGENT_PATH_CLASS =
-  'min-w-0 truncate rounded-none text-left hover:underline focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge';
+  'min-w-0 truncate rounded-none text-left hover:underline focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-accent-edge';
 
 /** One opened subagent session of an export, and the scroll offset of its parent at the click. */
 type OpenedAgent = Readonly<{ sid: string; parentTop: number }>;
@@ -62,14 +62,14 @@ export function TranscriptExport({ data, client }: { data: TranscriptExportData;
       {opened.length > 0 && (
         <nav
           aria-label="Subagent path"
-          className="flex min-h-(--vis-pane-header-height) shrink-0 items-stretch border-b border-edge-strong bg-panel-2"
+          className="flex min-h-(--pane-header-height) shrink-0 items-stretch border-b border-edge-strong bg-panel-2"
         >
           <Button
             variant="sidebar"
             aria-label="Back to the parent session"
             onClick={() => openDepth(opened.length - 1)}
           >
-            <ChevronIcon back className="size-(--vis-icon-action)" aria-hidden />
+            <ChevronIcon back className="size-(--icon-action)" aria-hidden />
           </Button>
           <ol className="flex min-w-0 flex-1 flex-wrap items-center gap-x-(--layout-gap) self-center py-(--layout-compact) pr-(--layout-lg) type-pane-heading emphasis-heading text-white">
             {[LEADER_STEP, ...steps].map((step, depth) => (

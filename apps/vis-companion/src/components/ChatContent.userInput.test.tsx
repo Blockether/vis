@@ -43,7 +43,7 @@ it('renders a leading command beside a paste without changing the text', () => {
   for (const chip of chips) {
     expect(chip).toHaveClass('inline-flex', 'h-4', 'border-transparent', 'py-(--layout-pixel)', 'items-center');
     expect(chip).not.toHaveClass('mx-(--layout-hairline)');
-    expect(chip.querySelector('svg')).toHaveClass('size-(--vis-icon-chip)');
+    expect(chip.querySelector('svg')).toHaveClass('size-(--icon-chip)');
   }
   expect(container.querySelector('[data-paste] [data-slot="inline-button"]')?.textContent).toContain('Pasted #2');
   rerender(<UserMessage>/goal check this</UserMessage>);
@@ -129,7 +129,7 @@ describe('a queued message delivered into the turn', () => {
       expect(queued.className).toBe(sent.className);
       expect(sent).toHaveClass('transcript-row-height', 'mb-(--layout-sm)');
       const copies = [sent, queued].map((header) => header.querySelector('[data-slot="copy-button"]')!);
-      for (const copy of copies) expect(copy).toHaveClass('[&_svg]:size-(--vis-icon-mark)');
+      for (const copy of copies) expect(copy).toHaveClass('[&_svg]:size-(--icon-mark)');
       await act(async () => { fireEvent.click(copies[1]); });
       expect(writeText).toHaveBeenCalledExactlyOnceWith('First.\n\nSecond.');
     } finally {

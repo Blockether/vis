@@ -23,7 +23,7 @@ async function checkFileTabs(page, device) {
     });
     assert.ok(reachable, device + '/file tab: 36 by 44 close target');
   }
-  for (const tokens of ['', '--vis-space-compact: 8px;', '--vis-tab-icon-row: 15px;']) {
+  for (const tokens of ['', '--space-compact: 8px;', '--tab-icon-row: 15px;']) {
     const style = await page.addStyleTag({ content: `:root { ${tokens} }` });
     const tabs = await page.getByRole('tablist', { name: 'Open files' }).locator('[data-slot="closable"]').evaluateAll((items) =>
       items.map((item) => {

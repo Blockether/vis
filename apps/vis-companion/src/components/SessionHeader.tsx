@@ -337,7 +337,7 @@ export function SessionHeader({
           className="shrink-0"
           onClick={openMenu}
         >
-          <DropdownChevronIcon className="size-(--vis-icon-row)!" />
+          <DropdownChevronIcon className="size-(--icon-row)!" />
         </Button>
         </div>
         {model.route && (
@@ -359,7 +359,7 @@ export function SessionHeader({
             <DropdownMenuItem
               size="sm"
               title="Attachments"
-              icon={<ClipIcon className="size-(--vis-icon-row)" />}
+              icon={<ClipIcon className="size-(--icon-row)" />}
               onSelect={() => {
                 closeMenu();
                 setAttachmentSession({ client: sentAttachments, sid: model.sessionId });
@@ -387,7 +387,7 @@ function SessionMenuLinks({ commands, closeMenu, setRenaming, apps }: {
     <>
       {commands.pin && (
         <DropdownMenuItem size="sm" title={commands.pin.isPinned ? 'Unpin' : 'Pin'} meta="P"
-          icon={<PinIcon filled={commands.pin.isPinned} className="size-(--vis-icon-row)" />}
+          icon={<PinIcon filled={commands.pin.isPinned} className="size-(--icon-row)" />}
           onSelect={() => { closeMenu(); commands.pin?.toggle(); }} />
       )}
       {commands.spaces && (
@@ -398,7 +398,7 @@ function SessionMenuLinks({ commands, closeMenu, setRenaming, apps }: {
         />
       )}
       {commands.rename && (
-        <DropdownMenuItem size="sm" title="Rename" meta="R" icon={<PencilIcon className="size-(--vis-icon-row)" />}
+        <DropdownMenuItem size="sm" title="Rename" meta="R" icon={<PencilIcon className="size-(--icon-row)" />}
           onSelect={() => { closeMenu(); setRenaming(true); }} />
       )}
       {(commands.pin || commands.rename) && <DropdownMenuSeparator />}
@@ -412,7 +412,7 @@ function SessionMenuLinks({ commands, closeMenu, setRenaming, apps }: {
             key={app.id}
             title={app.title}
             badge={isOpen ? 'open' : isRefused ? appStateWord(app) : undefined}
-            icon={<AppIcon name={app.icon} className="size-(--vis-icon-row)" />}
+            icon={<AppIcon name={app.icon} className="size-(--icon-row)" />}
             disabled={isRefused}
             onSelect={() => {
               if (isRefused) return;
@@ -445,7 +445,7 @@ function SessionMenuArtifacts({ model, produced, closeMenu, commands, shortId, c
           // rather than a badge: "Artifacts" with a bare "3" welded to it is what a
           // screen reader would have read out as one token.
           title={`${model.artifacts.isOpen ? 'Hide' : 'Open'} artifacts${produced ? ` (${produced})` : ''}`}
-          icon={<ClipIcon className="size-(--vis-icon-row)" />}
+          icon={<ClipIcon className="size-(--icon-row)" />}
           onSelect={() => {
             closeMenu();
             commands.toggleArtifacts?.();
@@ -461,11 +461,11 @@ function SessionMenuArtifacts({ model, produced, closeMenu, commands, shortId, c
         meta={shortId}
         icon={
           copy === 'copied' ? (
-            <CheckIcon className="size-(--vis-icon-row) text-ok" />
+            <CheckIcon className="size-(--icon-row) text-ok" />
           ) : copy === 'failed' ? (
-            <AlertIcon className="size-(--vis-icon-row) text-err-ink" />
+            <AlertIcon className="size-(--icon-row) text-err-ink" />
           ) : (
-            <CopyIcon className="size-(--vis-icon-row)" />
+            <CopyIcon className="size-(--icon-row)" />
           )
         }
         onSelect={() => {
@@ -494,7 +494,7 @@ function SessionMenuActions({ commands, kebab, openMenu, closeMenu, deleteArmed,
         <DropdownMenuItem
           size="sm"
           title="Export"
-          icon={<DownloadIcon className="size-(--vis-icon-row)" />}
+          icon={<DownloadIcon className="size-(--icon-row)" />}
           isNavigation
           onSelect={() => {
             // The formats hang from the same control as this menu, which stays on screen.
@@ -507,7 +507,7 @@ function SessionMenuActions({ commands, kebab, openMenu, closeMenu, deleteArmed,
       {commands.fork && (
         <>
           <DropdownMenuSeparator />
-          <DropdownMenuItem size="sm" title="Fork" icon={<ForkIcon className="size-(--vis-icon-row)" />}
+          <DropdownMenuItem size="sm" title="Fork" icon={<ForkIcon className="size-(--icon-row)" />}
             onSelect={() => { closeMenu(); commands.fork?.(); }} />
         </>
       )}
@@ -516,7 +516,7 @@ function SessionMenuActions({ commands, kebab, openMenu, closeMenu, deleteArmed,
         <DropdownMenuItem
           size="sm"
           title="Prompt audit"
-          icon={<LogIcon className="size-(--vis-icon-row)" />}
+          icon={<LogIcon className="size-(--icon-row)" />}
           onSelect={() => {
             closeMenu();
             commands.promptAudit?.();
@@ -524,19 +524,19 @@ function SessionMenuActions({ commands, kebab, openMenu, closeMenu, deleteArmed,
         />
       )}
       {commands.settings && (
-        <DropdownMenuItem size="sm" title="Settings" icon={<SettingsIcon className="size-(--vis-icon-row)" />} onSelect={() => { closeMenu(); commands.settings?.(); }} />
+        <DropdownMenuItem size="sm" title="Settings" icon={<SettingsIcon className="size-(--icon-row)" />} onSelect={() => { closeMenu(); commands.settings?.(); }} />
       )}
       {(commands.archive || commands.remove) && <DropdownMenuSeparator />}
       {commands.archive && (
         <DropdownMenuItem size="sm" title={commands.archive.isArchived ? 'Unarchive' : 'Archive'} meta="A"
-          icon={<ArchiveIcon className="size-(--vis-icon-row)" />}
+          icon={<ArchiveIcon className="size-(--icon-row)" />}
           onSelect={() => { closeMenu(); commands.archive?.toggle(); }} />
       )}
       {/* Delete asks twice in place: the first press arms it, the second deletes. */}
       {commands.remove && (
         <DropdownMenuItem size="sm" variant="destructive"
           title={deleteArmed ? 'Delete for good?' : 'Delete'}
-          icon={<TrashIcon className="size-(--vis-icon-row)" />}
+          icon={<TrashIcon className="size-(--icon-row)" />}
           onSelect={() => {
             if (!deleteArmed) { setDeleteArmed(true); return; }
             closeMenu();

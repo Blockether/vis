@@ -40,7 +40,7 @@ export function StepsRows({ steps }: { steps: ViewStep[] }) {
         return (
           <li key={step.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-(--layout-control)">
             <span className="flex flex-col items-center">
-              <LineMark tone={step.tone} className="size-(--vis-icon-row)" />
+              <LineMark tone={step.tone} className="size-(--icon-row)" />
               {!isLast && (
                 <span aria-hidden="true" className="w-px flex-1 bg-edge-strong" />
               )}

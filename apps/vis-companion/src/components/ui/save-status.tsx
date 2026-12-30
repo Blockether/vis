@@ -19,10 +19,10 @@ export function SaveIndicator({ status = 'idle', label }: {
   }
   return (
     <span role="status" aria-label={`${label}: ${message}`} title={message} data-save-status={status}
-      className={`inline-flex shrink-0 items-center justify-center align-middle ml-(--layout-xs) size-(--vis-icon-row) ${ink}`}>
-      {status === 'saving' ? <LoadingIcon className="size-(--vis-icon-row)" />
-        : status === 'error' ? <AlertIcon className="size-(--vis-icon-row)" />
-        : <span aria-hidden="true" className="size-(--vis-status-mark-size) bg-current" />}
+      className={`inline-flex shrink-0 items-center justify-center align-middle ml-(--layout-xs) size-(--icon-row) ${ink}`}>
+      {status === 'saving' ? <LoadingIcon className="size-(--icon-row)" />
+        : status === 'error' ? <AlertIcon className="size-(--icon-row)" />
+        : <span aria-hidden="true" className="size-(--status-mark-size) bg-current" />}
     </span>
   );
 }

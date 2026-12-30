@@ -381,7 +381,7 @@ describe('native composer input', () => {
     // User report: on a phone the × was larger than the icon that leads the chip.
     for (const chip of composer.querySelectorAll('[data-mark]'))
       for (const icon of chip.querySelectorAll('svg'))
-        expect(icon.classList.contains('size-(--vis-icon-chip)') || icon.closest('span')!.classList.contains('[&_svg]:size-(--vis-icon-chip)')).toBe(true);
+        expect(icon.classList.contains('size-(--icon-chip)') || icon.closest('span')!.classList.contains('[&_svg]:size-(--icon-chip)')).toBe(true);
     fireEvent.click(screen.getAllByRole('button', { name: /Remove pasted block/ })[0]);
     expect(composer.value.slice(composer.selectionStart)).toBe(' b');
     fireEvent.click(screen.getByRole('button', { name: /Remove pasted block/ }));

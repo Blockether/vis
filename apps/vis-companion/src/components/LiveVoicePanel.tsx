@@ -377,7 +377,7 @@ export function LiveVoicePanelContent({
     >
       {face && (
         <div className="flex min-h-11 items-center gap-(--layout-gap) mouse:min-h-7">
-          <face.Icon className={`size-(--vis-icon-row) shrink-0 ${face.ink}`} />
+          <face.Icon className={`size-(--icon-row) shrink-0 ${face.ink}`} />
           <div role="status" className="min-w-0 flex-1">
             <p className={`type-detail emphasis-strong ${face.ink}`}>{face.title}</p>
             {details.length > 0 && (
@@ -488,7 +488,7 @@ function VoiceActions({
           {toolbar ? <face.Icon /> : status.muted ? <MicIcon /> : <MicOffIcon />}
         </Button>
       ) : toolbar ? (
-        <LoadingIcon className="size-(--vis-icon-row) text-accent-ink" />
+        <LoadingIcon className="size-(--icon-row) text-accent-ink" />
       ) : null}
       {stoppable && (
         <Button size="icon" variant="ghost" aria-label="Stop speech" onClick={onStopSpeech}>
@@ -559,13 +559,13 @@ function VoiceOptions({ live, menu, setMenu, view, onOutputMute, cancelTarget, o
               setMenu(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))
             }
           >
-            <MoreIcon className="size-(--vis-icon-action)" />
+            <MoreIcon className="size-(--icon-action)" />
           </Button>
           {menu && view && (
             <DropdownMenu open onOpenChange={() => setMenu(null)}><DropdownMenuContent label="More voice controls" at={menu}>
               {view.speaks && <DropdownMenuItem
                 title={view.outputMuted ? 'Unmute speech' : 'Mute speech'}
-                icon={<SpeakerIcon className="size-(--vis-icon-row)" />}
+                icon={<SpeakerIcon className="size-(--icon-row)" />}
                 onSelect={() => {
                   setMenu(null);
                   onOutputMute(!view.outputMuted);
@@ -573,7 +573,7 @@ function VoiceOptions({ live, menu, setMenu, view, onOutputMute, cancelTarget, o
               />}
               <DropdownMenuItem
                 title="Cancel voice task"
-                icon={<CloseIcon className="size-(--vis-icon-row)" />}
+                icon={<CloseIcon className="size-(--icon-row)" />}
                 variant="destructive"
                 disabled={!cancelTarget}
                 onSelect={() => {

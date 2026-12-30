@@ -19,7 +19,7 @@ export function SessionArchivedBar({ archivedAt, isUnarchiving, error, onUnarchi
       data-archived-bar
       className="box-content flex pane-header-height items-center gap-(--layout-gap) border-t border-edge bg-panel-2 px-(--layout-edge) face-app text-dialog-foreground"
     >
-      <ArchiveIcon aria-hidden className="size-(--vis-icon-row) shrink-0 text-accent-ink" />
+      <ArchiveIcon aria-hidden className="size-(--icon-row) shrink-0 text-accent-ink" />
       <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-(--layout-gap)">
         <div role="status" aria-label="Archived" className="type-detail text-dialog-hint">
           {at && (
@@ -36,7 +36,7 @@ export function SessionArchivedBar({ archivedAt, isUnarchiving, error, onUnarchi
         disabled={isUnarchiving}
         onClick={onUnarchive}
       >
-        <ArchiveRestoreIcon aria-hidden className="size-(--vis-icon-chip)" />
+        <ArchiveRestoreIcon aria-hidden className="size-(--icon-chip)" />
         {isUnarchiving ? 'Unarchiving…' : 'Unarchive'}
       </Button>
     </div>

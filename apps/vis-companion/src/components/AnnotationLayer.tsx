@@ -792,11 +792,11 @@ function SelectionBox({ stroke, width, height, zoom }: { stroke: Stroke; width: 
 }
 
 const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
-  { tool: 'select', label: 'Move', icon: <SelectToolIcon className="size-(--vis-icon-action)" /> },
-  { tool: 'pen', label: 'Pen', icon: <PenToolIcon className="size-(--vis-icon-action)" /> },
-  { tool: 'text', label: 'Text', icon: <TextToolIcon className="size-(--vis-icon-action)" /> },
+  { tool: 'select', label: 'Move', icon: <SelectToolIcon className="size-(--icon-action)" /> },
+  { tool: 'pen', label: 'Pen', icon: <PenToolIcon className="size-(--icon-action)" /> },
+  { tool: 'text', label: 'Text', icon: <TextToolIcon className="size-(--icon-action)" /> },
   { tool: 'shape', label: 'Rectangle', icon: null },
-  { tool: 'eraser', label: 'Eraser', icon: <EraserToolIcon className="size-(--vis-icon-action)" /> },
+  { tool: 'eraser', label: 'Eraser', icon: <EraserToolIcon className="size-(--icon-action)" /> },
 ];
 
 const CHOSEN = 'aria-pressed:text-accent-ink';
@@ -830,7 +830,7 @@ function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
         onContextMenu={(event) => { event.preventDefault(); onShapes(); }}
         onClick={onShapes}
       >
-        <svg viewBox="0 0 24 24" className="size-(--vis-icon-row)" fill="none" stroke="currentColor" strokeWidth="2"><path d={current.path} /></svg>
+        <svg viewBox="0 0 24 24" className="size-(--icon-row)" fill="none" stroke="currentColor" strokeWidth="2"><path d={current.path} /></svg>
       </Button>
       {shapesOpen && (
         <DropdownMenuContent size="sm" label="Shapes" style={{ width: COMPACT_MENU.width }}
@@ -838,9 +838,9 @@ function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
           {figures.map((item) => (
             <DropdownMenuItem key={item.tool} size="sm" className={COMPACT_MENU.item}
               aria-label={item.label} aria-pressed={current === item} onSelect={() => { setLastShape(item); onTool(item.tool); }}>
-              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-(--vis-icon-mark) text-dialog-hint" fill="none" stroke="currentColor" strokeWidth="2"><path d={item.path} /></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-(--icon-mark) text-dialog-hint" fill="none" stroke="currentColor" strokeWidth="2"><path d={item.path} /></svg>
               {item.label}
-              {current === item && <CheckIcon className="ml-auto size-(--vis-icon-mark) text-accent-ink" />}
+              {current === item && <CheckIcon className="ml-auto size-(--icon-mark) text-accent-ink" />}
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
@@ -899,7 +899,7 @@ export function HistoryButtons({
         onClick={onUndo}
         disabled={!canUndo}
       >
-        <UndoIcon className="size-(--vis-icon-action)" />
+        <UndoIcon className="size-(--icon-action)" />
       </Button>
       <Button
         type="button"
@@ -911,7 +911,7 @@ export function HistoryButtons({
         onClick={onRedo}
         disabled={!canRedo}
       >
-        <RedoIcon className="size-(--vis-icon-action)" />
+        <RedoIcon className="size-(--icon-action)" />
       </Button>
     </div>
   );
@@ -933,9 +933,9 @@ export function EditorSlider({
   return (
     <div title={label} className="flex h-full flex-col items-center gap-(--layout-sm) face-app type-media-detail">
       {label === 'Font size' ? (
-        <TextSizeIcon className="size-(--vis-icon-action) shrink-0" />
+        <TextSizeIcon className="size-(--icon-action) shrink-0" />
       ) : (
-        <svg aria-hidden="true" className="size-(--vis-icon-row) shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor">
+        <svg aria-hidden="true" className="size-(--icon-row) shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor">
           <path d="M1 2.5h14" />
           <path d="M1 7h14" strokeWidth="2" />
           <path d="M1 12.5h14" strokeWidth="3" />

@@ -184,7 +184,7 @@ export async function checkSidebars(browser, base) {
       }
       await panel.getByRole('button', { name: 'Close routes.ts' }).click();
       await resize(widths.at(-1));
-      const style = await page.addStyleTag({ content: ':root { --vis-navigation-row-height: 48px; --vis-session-header-height: 52px; --vis-sidebar-icon-row: 17px; }' });
+      const style = await page.addStyleTag({ content: ':root { --navigation-row-height: 48px; --session-header-height: 52px; --sidebar-icon-row: 17px; }' });
       assert.deepEqual(await panel.evaluate((node) => [
         node.querySelector('header').offsetHeight, node.querySelector('nav button').offsetHeight,
         node.querySelector('nav button .lucide-folder').getBoundingClientRect().width,

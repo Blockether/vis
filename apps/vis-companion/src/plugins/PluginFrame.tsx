@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from 'react';
+import { themeBindings } from '../../../../plugins/sdk/theme';
 import { randomUuid } from '../lib/uuid';
 import type { PluginManifest } from '../lib/wire.generated';
 import type { FrameMessage, HostMessage, PluginAction, PluginState } from './client';
@@ -9,7 +10,7 @@ function frameDocument(web: string) {
   const nonce = randomUuid();
   const head = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<style>html,body,#root,iframe{border:0;margin:0;height:100%;width:100%;display:block}body{overflow:hidden;background:var(--vis-color-bg,transparent);color:var(--vis-color-fg);font-family:var(--vis-font-app)}</style>
+<style>html,body,#root,iframe{border:0;margin:0;height:100%;width:100%;display:block}body{overflow:hidden;background:var(--palette-bg,transparent);color:var(--palette-fg);font-family:var(--font-app)}</style>
 <script nonce="${nonce}">
   addEventListener('message', event => {
     if (event.source !== parent || event.data?.kind !== 'viewport') return;
@@ -38,8 +39,9 @@ function frameDocument(web: string) {
 function themeValues() {
   const styles = getComputedStyle(document.documentElement);
   const theme: Record<string, string> = {};
-  for (const name of Array.from(styles)) {
-    if (name.startsWith('--vis-')) theme[name] = styles.getPropertyValue(name);
+  for (const { name, key } of themeBindings) {
+    const value = styles.getPropertyValue(name);
+    if (value) theme[key] = value;
   }
   return theme;
 }

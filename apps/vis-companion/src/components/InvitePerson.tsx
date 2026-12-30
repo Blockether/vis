@@ -118,7 +118,7 @@ function Invitation({ access, onBack }: Props) {
 
   return <>
     {onBack && <Button nativeClick variant="link" className="self-start" disabled={busy} onClick={onBack}>
-      <ChevronIcon back className="size-(--vis-icon-row)" />
+      <ChevronIcon back className="size-(--icon-row)" />
       Back to People
     </Button>}
     <section aria-label="People" className="flex min-w-0 flex-col gap-(--layout-gap) [overflow-wrap:anywhere]">

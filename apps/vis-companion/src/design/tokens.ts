@@ -9,7 +9,7 @@ export const names = properties(tokens, colors);
 export const source = (stem: string) => files['../components/ui/' + stem + '.tsx'];
 
 export function roles(...prefixes: string[]) {
-  return names.filter(name => prefixes.some(prefix => name.startsWith('--vis-' + prefix + '-')));
+  return names.filter(name => prefixes.some(prefix => name.startsWith('--' + prefix + '-')));
 }
 
 // Some component families share roles across slots.
@@ -28,6 +28,6 @@ export function componentRoles(stems: string[]) {
   const prefixes = [...stems, ...slots, ...stems.flatMap(stem => shared[stem] ?? [])];
   const styles = bindings.filter(([, selector]) => slots.some(slot => selector.includes('data-slot="' + slot + '"')))
     .map(([, , body]) => body).join('\n');
-  const direct = (sources + '\n' + styles).match(/--vis-[\w-]+/g) ?? [];
+  const direct = (sources + '\n' + styles).match(/--[\w-]+/g) ?? [];
   return [...new Set([...roles(...prefixes), ...direct.filter(name => names.includes(name))])].sort();
 }

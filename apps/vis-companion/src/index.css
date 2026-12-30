@@ -7,7 +7,7 @@
 @import './level-slider.css';
 
 @theme inline {
-  --default-transition-duration: var(--vis-control-duration);
+  --default-transition-duration: var(--control-duration);
 }
 /* The app does not use the `container` class. Tailwind finds the word in comments and
    makes the class, with media queries at 80rem and 96rem. In Blink, each change of a
@@ -63,7 +63,7 @@
     width: 8px;
   }
   [data-app-surface]:has(> * .app-diff)::-webkit-scrollbar-thumb {
-    background: var(--vis-color-dialog-border);
+    background: var(--palette-dialog-border);
   }
   [data-app-surface]:has(> * .app-diff)::-webkit-scrollbar-track {
     margin-top: var(--diff-toolbar-height, 0px);
@@ -134,7 +134,7 @@
    keeps its whole height. */
 :where([data-theme^='paper'], [data-theme^='high-contrast-']) .meter-track,
 :where([data-theme^='paper'], [data-theme^='high-contrast-']) progress.meter-track::-webkit-progress-bar {
-  background: linear-gradient(var(--vis-color-fg), var(--vis-color-fg)) center / 100% 1px no-repeat;
+  background: linear-gradient(var(--palette-fg), var(--palette-fg)) center / 100% 1px no-repeat;
 }
 :where([data-theme^='paper'], [data-theme^='high-contrast-']) rect.meter-track {
   transform: scaleY(0.25);
@@ -156,18 +156,18 @@
 }
 /* The part of a recording that is not played yet is hollow there. */
 :where([data-theme^='paper'], [data-theme^='high-contrast-']) rect.meter-rest {
-  fill: var(--vis-color-bg);
-  stroke: var(--vis-color-fg);
+  fill: var(--palette-bg);
+  stroke: var(--palette-fg);
   stroke-width: 1px;
   vector-effect: non-scaling-stroke;
 }
 /* The series of a bar chart differ by pattern there: solid, hatched, hollow. */
 :where([data-theme^='paper'], [data-theme^='high-contrast-']) .chart-series-1 {
-  background: repeating-linear-gradient(135deg, var(--vis-color-fg) 0 2px, var(--vis-color-bg) 2px 4px);
+  background: repeating-linear-gradient(135deg, var(--palette-fg) 0 2px, var(--palette-bg) 2px 4px);
 }
 :where([data-theme^='paper'], [data-theme^='high-contrast-']) .chart-series-2 {
-  background: var(--vis-color-bg);
-  box-shadow: inset 0 0 0 1px var(--vis-color-fg);
+  background: var(--palette-bg);
+  box-shadow: inset 0 0 0 1px var(--palette-fg);
 }
 /* Monochrome pages change in place. This removes CSS motion, not streamed DOM
    updates or hardware ghosting; those need a separate reader/display policy. */
@@ -568,15 +568,15 @@ ol.markdown-list:has(> li:only-child) + p + ul.markdown-list {
   box-sizing: border-box;
   width: 1.5ch;
   height: 1.5ch;
-  border: 1px solid var(--vis-color-field-edge);
-  opacity: var(--vis-secondary-opacity);
+  border: 1px solid var(--palette-field-edge);
+  opacity: var(--secondary-opacity);
   content: '';
 }
 
 [data-task='done']::before {
   display: grid;
   place-content: center;
-  background: var(--vis-color-accent);
+  background: var(--palette-accent);
   color: var(--color-accent-foreground);
   opacity: 1;
   content: '\2713';
@@ -751,18 +751,18 @@ iframe[data-scaled-preview] {
 
   * {
     -webkit-tap-highlight-color: transparent;
-    /* THE TRACK IS NOT A SURFACE. Painted `--vis-color-bg`, it striped page paper down the
+    /* THE TRACK IS NOT A SURFACE. Painted `--palette-bg`, it striped page paper down the
        inside of the list and straight across every sticky project band it passed
        under; transparent, the thumb travels alone over whatever it happens to be
        over. The lane that keeps it off the words is padding on the scroller. */
-    scrollbar-color: var(--vis-color-dialog-border) transparent;
+    scrollbar-color: var(--palette-dialog-border) transparent;
     scrollbar-width: thin;
   }
 
   ::selection {
     /* WebKit dims an opaque selection colour; 99% keeps it equal to selected chips. */
-    background: color-mix(in srgb, var(--vis-color-primary) 99%, transparent);
-    color: var(--vis-color-primary-fg);
+    background: color-mix(in srgb, var(--palette-primary) 99%, transparent);
+    color: var(--palette-primary-fg);
   }
 
   button,
@@ -794,7 +794,7 @@ iframe[data-scaled-preview] {
      line. It skips a chip that opens a wrapped line, so that chip paints the same band: from 1px
      below its font box top to 1px below its bottom, the last part as a shadow under the chip. */
   [data-bare] {
-    --band: color-mix(in srgb, var(--vis-color-primary) 20%, transparent);
+    --band: color-mix(in srgb, var(--palette-primary) 20%, transparent);
     --pad: max(0px, calc((1lh - 1.32em) / 2));
     background: linear-gradient(var(--band), var(--band)) bottom / 100% calc(100% - var(--pad) - 1px) no-repeat;
     box-shadow: 0 max(0px, calc(1px - var(--pad))) 0 var(--band);
@@ -851,13 +851,13 @@ iframe[data-scaled-preview] {
   text-align: right;
   user-select: none;
   background: var(--diff-paper);
-  color: var(--vis-color-dialog-hint);
+  color: var(--palette-dialog-hint);
 }
 .diff-code {
   padding-left: var(--layout-sm);
   padding-right: var(--layout-lg);
   white-space: pre;
-  color: var(--vis-color-fg);
+  color: var(--palette-fg);
 }
 .diff-line-button {
   position: absolute;
@@ -879,7 +879,7 @@ iframe[data-scaled-preview] {
 }
 .diff-gutter[data-kind='add'] {
   color: var(--color-diff-add-ink);
-  box-shadow: inset var(--vis-diff-add-rail-width) 0 var(--color-diff-add);
+  box-shadow: inset var(--diff-add-rail-width) 0 var(--color-diff-add);
 }
 .diff-gutter[data-kind='remove'] {
   color: var(--color-diff-del-ink);
@@ -891,7 +891,7 @@ iframe[data-scaled-preview] {
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
   /* The page ink, not the code ink: it keeps 4.5:1 on the tint in every shipped theme. */
-  color: var(--vis-color-fg);
+  color: var(--palette-fg);
   background-image: linear-gradient(var(--diff-word-tint), var(--diff-word-tint));
   background-position: center;
   background-size: 100% 14px;
@@ -936,7 +936,7 @@ iframe[data-scaled-preview] {
    Above a team card, its blank lower half widens the gap. The row gives it back, so the card
    stands as far from the step text as from the answer. */
 [data-before-card] > section:last-child > [data-step-fold]:last-child > [data-digest-row] {
-  margin-bottom: calc((var(--text-ui--line-height) - var(--layout-xxl)) / 2);
+  margin-bottom: calc((var(--text-scale-ui--line-height) - var(--layout-xxl)) / 2);
 }
 [data-before-card]:has(> section:last-child > [data-step-fold] > [data-digest-row] > button:first-child[aria-expanded="false"]):has(
   + [data-transcript-part] > [data-team-line]:first-child
@@ -981,7 +981,7 @@ iframe[data-scaled-preview] {
 .app-diff[data-split='true'] .diff-gutter:nth-child(3) {
   left: 50%;
   right: calc(50% - var(--diff-number-width, 49px));
-  border-left: 1px solid var(--vis-color-line2);
+  border-left: 1px solid var(--palette-line2);
 }
 /* Unwrapped split sides share one scroller, so a sticky number would lie over the other side. */
 .app-diff[data-split='true'][data-wrap='false'] .diff-gutter {
@@ -1020,7 +1020,7 @@ iframe[data-scaled-preview] {
   overflow: hidden;
   align-items: center;
   gap: var(--layout-sm);
-  color: var(--vis-color-dialog-hint);
+  color: var(--palette-dialog-hint);
 }
 .app-header-container {
   container: app-header / inline-size;
@@ -1067,14 +1067,14 @@ iframe[data-scaled-preview] {
 /* A pane header draws its verbs as bare icons. Their reach is invisible. */
 .pane-header button:not([data-app-header] button, [data-diff-band] button) {
   align-self: center;
-  color: var(--vis-color-dialog-hint);
+  color: var(--palette-dialog-hint);
 }
 .pane-header button:not([data-app-header] button, [data-diff-band] button):hover:not(:disabled) {
-  color: var(--vis-color-fg);
+  color: var(--palette-fg);
 }
 .diff-base {
   flex: 0 100 auto;
-  color: var(--vis-color-dialog-hint);
+  color: var(--palette-dialog-hint);
   white-space: nowrap;
 }
 .diff-commands {
@@ -1102,12 +1102,12 @@ iframe[data-scaled-preview] {
   align-items: center;
   gap: var(--layout-xs);
   padding: 0 var(--layout-fixed-7);
-  color: var(--vis-color-fg);
+  color: var(--palette-fg);
   white-space: nowrap;
 }
 .diff-toolbar button.diff-command:hover:not(:disabled),
 .diff-toolbar button.diff-command[aria-expanded='true'] {
-  background: var(--vis-color-hover);
+  background: var(--palette-hover);
 }
 .diff-toolbar button.diff-command[data-variant='primary'] {
   color: var(--color-accent-ink);
@@ -1116,7 +1116,7 @@ iframe[data-scaled-preview] {
   color: var(--color-err-ink);
 }
 .diff-toolbar button.diff-command:disabled {
-  opacity: var(--vis-disabled-item-opacity);
+  opacity: var(--disabled-item-opacity);
 }
 .diff-toolbar button:not(.diff-command, [data-view-control] button):is(:enabled:hover, [aria-pressed='true'], [aria-checked='true']) {
   color: var(--color-accent-ink);
@@ -1133,7 +1133,7 @@ iframe[data-scaled-preview] {
 .diff-file-tree {
   min-width: 0;
   overflow: hidden;
-  border-left: 1px solid var(--vis-color-line2);
+  border-left: 1px solid var(--palette-line2);
   padding: 0;
 }
 .diff-with-tree {
@@ -1182,14 +1182,14 @@ iframe[data-scaled-preview] {
 .app-focus-peer:focus-visible ~ .app-focus-ring {
   outline: none;
   box-shadow:
-    inset 0 0 0 var(--vis-focus-width) var(--absolute-white),
-    inset 0 0 0 calc(2 * var(--vis-focus-width)) var(--absolute-black);
+    inset 0 0 0 var(--focus-width) var(--absolute-white),
+    inset 0 0 0 calc(2 * var(--focus-width)) var(--absolute-black);
 }
 
 /* A code row is one body line high; touch controls keep the app's 44px floor. A selected
    line takes the amber pair of the theme. */
 .diff-table td {
-  height: var(--text-body--line-height);
+  height: var(--text-scale-body--line-height);
 }
 /* A drag over the line numbers selects lines, not text. */
 .app-diff[data-dragging] {
@@ -1209,7 +1209,7 @@ iframe[data-scaled-preview] {
   touch-action: none;
   position: absolute;
   right: -4.08px;
-  top: calc((var(--text-body--line-height) - 16px) / 2);
+  top: calc((var(--text-scale-body--line-height) - 16px) / 2);
   z-index: 5;
   width: 16px;
   height: 16px;
@@ -1218,7 +1218,7 @@ iframe[data-scaled-preview] {
   color: var(--color-accent-ink);
 }
 .diff-add-comment:hover {
-  color: var(--vis-color-fg);
+  color: var(--palette-fg);
 }
 /* The reach keeps the target a row high and wider than the block. */
 .diff-add-comment::after {
@@ -1264,13 +1264,13 @@ iframe[data-scaled-preview] {
   white-space: nowrap;
 }
 .diff-old-path {
-  opacity: var(--vis-secondary-opacity);
+  opacity: var(--secondary-opacity);
 }
 .diff-change-modified {
   color: var(--color-accent-ink);
 }
 .diff-change-renamed {
-  color: var(--warn);
+  color: var(--palette-warning);
 }
 .diff-change-added {
   color: var(--color-ok-ink);
@@ -1284,7 +1284,7 @@ iframe[data-scaled-preview] {
   place-items: center;
   width: 44px;
   height: 44px;
-  color: var(--vis-color-dialog-hint);
+  color: var(--palette-dialog-hint);
 }
 /* A context band is a strip, 8px in from the sides of its file. */
 .diff-context {
@@ -1302,7 +1302,7 @@ iframe[data-scaled-preview] {
   display: grid;
   place-items: center;
   background: var(--color-diff-hunk);
-  color: var(--vis-color-dialog-hint);
+  color: var(--palette-dialog-hint);
 }
 .diff-hunk {
   display: flex;
@@ -1324,7 +1324,7 @@ iframe[data-scaled-preview] {
   padding: 0 var(--layout-sm);
 }
 .diff-tree-header span {
-  color: var(--vis-color-dialog-hint);
+  color: var(--palette-dialog-hint);
 }
 .diff-tree-folder,
 .diff-tree-file {
@@ -1338,7 +1338,7 @@ iframe[data-scaled-preview] {
   text-align: left;
 }
 .diff-tree-folder {
-  color: var(--vis-color-dialog-hint);
+  color: var(--palette-dialog-hint);
 }
 .diff-tree-modified {
   color: var(--color-accent-ink);
@@ -1350,10 +1350,10 @@ iframe[data-scaled-preview] {
   color: var(--color-err-ink);
 }
 .diff-tree-renamed {
-  color: var(--warn);
+  color: var(--palette-warning);
 }
 .diff-tree-file:hover {
-  background: var(--vis-color-hover);
+  background: var(--palette-hover);
 }
 .diff-tree-file[aria-current='true'] {
   background: var(--color-accent-surface);
@@ -1364,7 +1364,7 @@ iframe[data-scaled-preview] {
   min-height: 160px;
   place-items: center;
   /* The quiet ink at full strength: at 70% it measured 4.05:1 in the dark theme. */
-  color: var(--vis-color-dialog-hint);
+  color: var(--palette-dialog-hint);
 }
 .comment-panel:has(> .diff-draft:only-child) {
   padding: 0;
@@ -1522,8 +1522,8 @@ iframe[data-scaled-preview] {
   gap: var(--layout-xs);
   align-items: center;
   padding: var(--layout-xs) var(--layout-gutter) var(--layout-xs) 0;
-  background: var(--vis-color-surface);
-  border: 1px solid var(--vis-color-line2);
+  background: var(--palette-surface);
+  border: 1px solid var(--palette-line2);
 }
 .diff-search > button {
   min-height: 44px;
@@ -1555,7 +1555,7 @@ iframe[data-scaled-preview] {
   width: 4px;
   height: 4px;
   background: currentColor;
-  opacity: var(--vis-muted-opacity);
+  opacity: var(--muted-opacity);
 }
 
 .diff-code mark[data-search-hit] {
@@ -1563,7 +1563,7 @@ iframe[data-scaled-preview] {
   color: var(--color-accent-foreground);
 }
 .diff-search > button[aria-pressed='true'] {
-  background: var(--vis-color-hover);
+  background: var(--palette-hover);
   box-shadow: inset 0 -2px currentColor;
 }
 

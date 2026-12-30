@@ -415,7 +415,7 @@ function VoiceList({ model }: { model: VoiceLibraryModel }) {
                 : model?.status === 'failed'
                   ? `Retry download ${name}`
                   : `Download ${name}`,
-              icon: <DownloadIcon className="size-(--vis-icon-mark)" />,
+              icon: <DownloadIcon className="size-(--icon-mark)" />,
               disabled: isDownloading || pending === `install:${voice.id}`,
               onClick: () => {
                 cancelAudition();
@@ -428,9 +428,9 @@ function VoiceList({ model }: { model: VoiceLibraryModel }) {
             ? {
                 label: isPlaying ? `Stop the sample of ${name}` : `Play a sample of ${name}`,
                 icon: isPlaying ? (
-                  <StopIcon className="size-(--vis-icon-mark)" />
+                  <StopIcon className="size-(--icon-mark)" />
                 ) : (
-                  <PlayIcon className="size-(--vis-icon-mark)" />
+                  <PlayIcon className="size-(--icon-mark)" />
                 ),
                 onClick: () => {
                   if (isPlaying) cancelAudition();
@@ -557,7 +557,7 @@ function VoiceImport({ model }: { model: VoiceLibraryModel }) {
                       onClick={() => void stopRecording()}
                     >
                       <span className="flex items-center gap-(--layout-gap)">
-                        <StopIcon className="size-(--vis-icon-mark)" />
+                        <StopIcon className="size-(--icon-mark)" />
                         Stop recording
                       </span>
                     </Button>
@@ -570,7 +570,7 @@ function VoiceImport({ model }: { model: VoiceLibraryModel }) {
                 <div className="flex flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-xl)">
                   <Button variant="outline" size="panel" onClick={() => void recordClip()}>
                     <span className="flex items-center gap-(--layout-gap)">
-                      <MicIcon className="size-(--vis-icon-mark)" />
+                      <MicIcon className="size-(--icon-mark)" />
                       Record your voice
                     </span>
                   </Button>
@@ -683,7 +683,7 @@ export function VoicesPanel(props: VoicesPanelProps) {
                 onClick={() => cancelAudition()}
               >
                 <span className="flex items-center gap-(--layout-gap)">
-                  <StopIcon className="size-(--vis-icon-mark)" />
+                  <StopIcon className="size-(--icon-mark)" />
                   Stop test
                 </span>
               </Button>
@@ -696,7 +696,7 @@ export function VoicesPanel(props: VoicesPanelProps) {
                 disabled={!canTest}
               >
                 <span className="flex items-center gap-(--layout-gap)">
-                  <PlayIcon className="size-(--vis-icon-mark)" />
+                  <PlayIcon className="size-(--icon-mark)" />
                   Test
                 </span>
               </Button>
@@ -1146,7 +1146,7 @@ function ListeningEngines({ model }: { model: SpeechEnginesModel }) {
   return (
     <div>
       <SettingsDisclosure
-        icon={<MicIcon className="size-(--vis-icon-row)" />}
+        icon={<MicIcon className="size-(--icon-row)" />}
         label="Speech to text" status={asrSave.status}
         value={asrLabel}
         isOpen={open === 'asr'}
@@ -1242,9 +1242,9 @@ function DeviceSpeech({ model }: { model: SpeechEnginesModel }) {
                       : 'Play a sample of System default',
                   icon:
                     playingDeviceVoice === null ? (
-                      <StopIcon className="size-(--vis-icon-mark)" />
+                      <StopIcon className="size-(--icon-mark)" />
                     ) : (
-                      <PlayIcon className="size-(--vis-icon-mark)" />
+                      <PlayIcon className="size-(--icon-mark)" />
                     ),
                   onClick: () => {
                     if (playingDeviceVoice === null) cancelDeviceAudition();
@@ -1271,9 +1271,9 @@ function DeviceSpeech({ model }: { model: SpeechEnginesModel }) {
                         ? `Stop the sample of ${voice.label}`
                         : `Play a sample of ${voice.label}`,
                       icon: isPlaying ? (
-                        <StopIcon className="size-(--vis-icon-mark)" />
+                        <StopIcon className="size-(--icon-mark)" />
                       ) : (
-                        <PlayIcon className="size-(--vis-icon-mark)" />
+                        <PlayIcon className="size-(--icon-mark)" />
                       ),
                       onClick: () => {
                         if (isPlaying) cancelDeviceAudition();
@@ -1338,7 +1338,7 @@ export function SpeechEnginesPanel(props: SpeechEnginesPanelProps) {
       <ListeningEngines model={model} />
       <div>
         <SettingsDisclosure
-          icon={<SpeakerIcon className="size-(--vis-icon-row)" />}
+          icon={<SpeakerIcon className="size-(--icon-row)" />}
           label="Text to speech" status={ttsSave.status}
           value={ttsLabel}
           isOpen={open === 'tts'}

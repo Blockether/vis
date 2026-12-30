@@ -47,7 +47,7 @@ function VariantLabel({ name, count, isReserve = false }: { name: string; count:
 }
 
 function IconPlace() {
-  return <span aria-hidden="true" data-icon-place className="size-(--vis-icon-action) shrink-0" />;
+  return <span aria-hidden="true" data-icon-place className="size-(--icon-action) shrink-0" />;
 }
 
 type SelectionProps = {

@@ -257,7 +257,7 @@ function Selects() {
 function ColorPickers() {
   const palette = getComputedStyle(document.documentElement);
   const pens = ['err', 'primary', 'ok', 'link-fg'].map(role => ({
-    value: palette.getPropertyValue('--vis-color-' + role).trim(),
+    value: palette.getPropertyValue('--palette-' + role).trim(),
     label: role,
   }));
   const [color, setColor] = useState(pens[3].value);

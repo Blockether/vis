@@ -301,7 +301,7 @@ export function AudioWaveform({
         aria-valuetext={valueText}
         aria-disabled={isDisabled || undefined}
         tabIndex={isDisabled ? -1 : 0}
-        className="flex h-5 w-full min-w-0 touch-none items-center aria-disabled:cursor-default cursor-pointer focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-accent-edge"
+        className="flex h-5 w-full min-w-0 touch-none items-center aria-disabled:cursor-default cursor-pointer focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-accent-edge"
         onPointerDown={(event) => {
           if (isDisabled) return;
           event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -423,7 +423,7 @@ function RecordingPlayButton({
       aria-busy={isLoading}
       aria-label={isLoading ? 'Loading recording' : hasError ? 'Retry playback' : isPlaying ? 'Pause' : 'Play'}
     >
-      {isLoading ? <Spinner variant="accent" /> : isPlaying ? <PauseIcon className="size-(--vis-icon-action)" /> : <PlayIcon className="size-(--vis-icon-action)" />}
+      {isLoading ? <Spinner variant="accent" /> : isPlaying ? <PauseIcon className="size-(--icon-action)" /> : <PlayIcon className="size-(--icon-action)" />}
     </Button>
   );
 }

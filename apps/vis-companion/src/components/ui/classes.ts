@@ -1,24 +1,24 @@
 // The role of an icon. `tokens.css` sets the size of each role for a finger and for a mouse.
 export const iconSize = {
-  action: 'size-(--vis-icon-action)',
-  row: 'size-(--vis-icon-row)',
-  mark: 'size-(--vis-icon-mark)',
-  chip: 'size-(--vis-icon-chip)',
-  text: 'size-(--vis-icon-text)',
+  action: 'size-(--icon-action)',
+  row: 'size-(--icon-row)',
+  mark: 'size-(--icon-mark)',
+  chip: 'size-(--icon-chip)',
+  text: 'size-(--icon-text)',
 } as const;
 
 // The button owns the whole hit area, including the ink of its icon.
 export const buttonControlClass =
   'cursor-pointer disabled:cursor-not-allowed aria-disabled:cursor-not-allowed [&_svg]:pointer-events-none';
 // A short action keeps a readable width even in a shrink-to-fit group.
-export const textControlWidth = 'min-w-[max(var(--layout-compact-min),var(--vis-control-min-width,4rem))]';
+export const textControlWidth = 'min-w-[max(var(--layout-compact-min),var(--control-min-width,4rem))]';
 export const pickerFrame = 'picker-height border border-field-edge';
 
 // Icon controls never draw an enclosing border, ring or circular face. Keyboard
 // focus adds an underline. The hit target remains independent of the glyph. The control
 // sets the size of its glyph, so two controls in one bar cannot differ.
 export const iconControlClass =
-  'icon-control relative p-0 [&_svg]:size-(--vis-icon-action) bg-transparent border-0 rounded-none focus-visible:outline-none before:pointer-events-none before:absolute focus-visible:before:inset-x-1 focus-visible:before:bottom-0 focus-visible:before:border-b focus-visible:before:border-current focus-visible:before:content-[""]';
+  'icon-control relative p-0 [&_svg]:size-(--icon-action) bg-transparent border-0 rounded-none focus-visible:outline-none before:pointer-events-none before:absolute focus-visible:before:inset-x-1 focus-visible:before:bottom-0 focus-visible:before:border-b focus-visible:before:border-current focus-visible:before:content-[""]';
 
 /** One font for the footer titles: the phase line, `Queued` and `Team`. */
 export const FOOTER_TITLE = 'face-app type-turn-meta emphasis-regular slant-aside';

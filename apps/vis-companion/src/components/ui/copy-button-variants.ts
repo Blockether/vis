@@ -8,7 +8,7 @@ export const copyEdgeClass = [
 ];
 
 export const copyValueVariants = cva(
-  'relative inline-flex h-(--layout-control-height) items-center justify-center gap-(--layout-xs) border px-(--layout-sm) text-center face-app type-compact-control transition-colors after:absolute after:inset-x-0 after:-top-[7px] after:-bottom-[7px] after:content-[""] focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-accent-edge motion-reduce:transition-none mouse:h-(--layout-control-height) mouse:after:content-none',
+  'relative inline-flex h-(--layout-control-height) items-center justify-center gap-(--layout-xs) border px-(--layout-sm) text-center face-app type-compact-control transition-colors after:absolute after:inset-x-0 after:-top-[7px] after:-bottom-[7px] after:content-[""] focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-accent-edge motion-reduce:transition-none mouse:h-(--layout-control-height) mouse:after:content-none',
   {
     variants: {
       size: {

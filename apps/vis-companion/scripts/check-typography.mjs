@@ -21,7 +21,7 @@ async function check(page, width, modern) {
       const style = getComputedStyle(node);
       return [style.fontSize, style.lineHeight, style.fontWeight, style.fontFamily.split(',')[0].replaceAll(/["']/g, '')];
     };
-    const steps = ['text-chip', 'small-label-text', 'text-meta', 'text-ui'].map((name) => getComputedStyle(document.documentElement).getPropertyValue('--vis-' + name).trim());
+    const steps = ['text-chip', 'small-label-text', 'text-meta', 'text-ui'].map((name) => getComputedStyle(document.documentElement).getPropertyValue('--' + name).trim());
     return {
       steps,
       body: type('body'),
@@ -88,8 +88,8 @@ async function check(page, width, modern) {
   assert.deepEqual(await embedded(), [title, detail]);
 
   const baseEdit = await page.addStyleTag({ content: `
-    :root { --vis-text-body: 15px; --vis-leading-body: 23px; --vis-font-app: serif;
-            --vis-weight-regular: 450; --vis-weight-strong: 750; --vis-font-code: monospace; }
+    :root { --text-body: 15px; --leading-body: 23px; --font-app: serif;
+            --weight-regular: 450; --weight-strong: 750; --font-code: monospace; }
   ` });
   const edited = await read();
   assert.deepEqual(edited.body, ['15px', '23px', '450', 'serif']);
@@ -104,8 +104,8 @@ async function check(page, width, modern) {
     picker: ['theme', 'mode', 'active'],
   })) {
     const css = await page.addStyleTag({ content: `:root {
-      --vis-${component}-text: 14px; --vis-${component}-leading: 19px;
-      --vis-${component}-font: sans-serif; --vis-${component}-weight: 500;
+      --${component}-text: 14px; --${component}-leading: 19px;
+      --${component}-font: sans-serif; --${component}-weight: 500;
     }` });
     const result = await read();
     for (const [key, before] of Object.entries(edited)) {
@@ -119,7 +119,7 @@ async function check(page, width, modern) {
     if (component === 'search') assert.deepEqual((await embedded())[0], ['14px', '19px']);
     if (component === 'picker') {
       assert.deepEqual((await embedded())[1], ['14px', '19px']);
-      const selected = await page.addStyleTag({ content: ':root { --vis-picker-selected-weight: 850; }' });
+      const selected = await page.addStyleTag({ content: ':root { --picker-selected-weight: 850; }' });
       const heavier = await read();
       assert.equal(heavier.theme[2], '850');
       assert.equal(heavier.active[2], '850');
@@ -140,14 +140,14 @@ async function check(page, width, modern) {
   assert.deepEqual(await read(), initial);
 
   const renderer = await page.addStyleTag({ content: `
-    :root { --vis-diagram-text: 1.25rem; --vis-diagram-font: serif;
-            --vis-annotation-font: monospace; --vis-annotation-weight: 550;
-            --vis-visualization-font: sans-serif; --vis-visualization-text: 16px; }
+    :root { --diagram-text: 1.25rem; --diagram-font: serif;
+            --annotation-font: monospace; --annotation-weight: 550;
+            --visualization-font: sans-serif; --visualization-text: 16px; }
   ` });
   assert.deepEqual(await page.evaluate(() => {
     const css = getComputedStyle(document.documentElement);
     return ['--diagram-size', '--diagram-family', '--diagram-face', '--annotation-family',
-      '--annotation-weight', '--visualization-font'].map((name) => css.getPropertyValue(name).trim());
+      '--annotation-weight', '--visualization-frame-font'].map((name) => css.getPropertyValue(name).trim());
   }), ['20px', 'serif', 'serif', 'monospace', '550', '16px/1.5 sans-serif']);
   await renderer.evaluate((node) => node.remove());
 }
@@ -184,8 +184,8 @@ async function checkModels(page) {
   await page.goto(server.resolvedUrls.local[0] + 'design.html?scene=ModelPicker&state=balanced');
   const before = await search.evaluate((node) => getComputedStyle(node).font);
   await page.addStyleTag({ content: `
-    :root { --vis-model-picker-text: 15px; --vis-model-picker-leading: 21px;
-            --vis-model-picker-weight: 500; --vis-model-picker-font: serif; }
+    :root { --model-picker-text: 15px; --model-picker-leading: 21px;
+            --model-picker-weight: 500; --model-picker-font: serif; }
   ` });
   assert.deepEqual(await model.evaluate((node) => {
     const style = getComputedStyle(node);

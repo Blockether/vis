@@ -74,7 +74,7 @@ function PictureFacts({ picture, alt, isBroken = false }: { picture: ViewPicture
       style={box}
     >
       <span aria-hidden className="flex flex-col items-center gap-(--layout-xs) text-center face-app type-media-caption text-dialog-hint">
-        <ImageIcon className="size-(--vis-icon-row)" />
+        <ImageIcon className="size-(--icon-row)" />
         <span>{pictureFacts(picture)}</span>
         <span className="text-white">{alt}</span>
         {isBroken && <span className="text-err-ink">The preview could not be decoded</span>}
@@ -156,7 +156,7 @@ function Swipe({ node, before }: { node: LiveNodeOf<'image'>; before: ViewPictur
         className="pointer-events-none absolute top-1/2 grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center border border-field-edge bg-panel text-accent-ink app-focus-ring"
         style={{ left: `${position}%` }}
       >
-        <SwipeHandleIcon className="size-(--vis-icon-row)" />
+        <SwipeHandleIcon className="size-(--icon-row)" />
       </span>
     </div>
   );
@@ -179,7 +179,7 @@ function CompareModes({
     }}>
       {IMAGE_COMPARE_MODES.map((one) => (
         <ToggleGroupItem key={one} value={one}>
-          {one === 'side' ? <SideBySideIcon className="size-(--vis-icon-row)" /> : <SwipeIcon className="size-(--vis-icon-row)" />}
+          {one === 'side' ? <SideBySideIcon className="size-(--icon-row)" /> : <SwipeIcon className="size-(--icon-row)" />}
           {IMAGE_COMPARE_WORDS[one]}
         </ToggleGroupItem>
       ))}

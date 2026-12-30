@@ -14,13 +14,13 @@ export const toggleGroupVariants = cva('flex max-w-full', {
 });
 
 export const toggleGroupItemVariants = cva(
-  'relative items-center justify-center face-app focus-visible:z-[2] focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge disabled:opacity-(--vis-disabled-choice-opacity)',
+  'relative items-center justify-center face-app focus-visible:z-[2] focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge disabled:opacity-(--disabled-choice-opacity)',
   {
     variants: {
       variant: {
         picker: 'inline-flex h-full flex-1 type-picker-value px-(--layout-segment-inset)',
-        default: '-ml-(--layout-pixel) border type-ui inline-flex h-(--layout-control-height) min-w-0 px-(--layout-control) focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-accent-edge mouse:h-(--layout-control-height)',
-        segments: '-ml-(--layout-pixel) border type-ui -mt-(--layout-pixel) flex min-h-(--layout-choice-height) min-w-16 px-(--layout-md) transition-colors focus-visible:border-accent-edge focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge motion-reduce:transition-none mouse:min-h-(--layout-choice-height)',
+        default: '-ml-(--layout-pixel) border type-ui inline-flex h-(--layout-control-height) min-w-0 px-(--layout-control) focus-visible:ring-(length:--focus-width) focus-visible:ring-accent-edge mouse:h-(--layout-control-height)',
+        segments: '-ml-(--layout-pixel) border type-ui -mt-(--layout-pixel) flex min-h-(--layout-choice-height) min-w-16 px-(--layout-md) transition-colors focus-visible:border-accent-edge focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-accent-edge motion-reduce:transition-none mouse:min-h-(--layout-choice-height)',
       },
       pressed: {
         true: 'z-[1] bg-accent text-accent-foreground',

@@ -42,14 +42,14 @@ async function check(page) {
     const sample = row.querySelector('dd');
     const css = getComputedStyle(sample);
     const root = getComputedStyle(document.documentElement);
-    return css.fontSize === root.getPropertyValue('--vis-text-' + names[i]).trim()
-      && css.lineHeight === root.getPropertyValue('--vis-leading-' + names[i]).trim()
+    return css.fontSize === root.getPropertyValue('--text-' + names[i]).trim()
+      && css.lineHeight === root.getPropertyValue('--leading-' + names[i]).trim()
       && sample.offsetHeight === parseFloat(css.lineHeight) && row.scrollWidth <= row.clientWidth;
   }), steps), 'Each sample must fit one line and use its own scale step');
   const typeVariables = typography.getByRole('button', { name: 'Variables' });
   await typeVariables.click();
   assert.deepEqual(await typography.locator('[data-variable]').evaluateAll(nodes => nodes.map(n => n.dataset.variable)),
-    steps.flatMap(name => ['--vis-text-' + name, '--vis-leading-' + name]));
+    steps.flatMap(name => ['--text-' + name, '--leading-' + name]));
   await typeVariables.click();
   const spacing = page.locator('#spacing');
   const sizes = ['XS', 'SM', 'MD', 'LG', 'XL', 'XXL'];
@@ -59,8 +59,11 @@ async function check(page) {
   const spacingVariables = spacing.getByRole('button', { name: 'Variables' });
   await spacingVariables.click();
   assert.deepEqual(await spacing.locator('[data-variable]').evaluateAll(nodes => nodes.map(n => n.dataset.variable)),
-    sizes.map(size => '--vis-space-' + size.toLowerCase()));
+    sizes.map(size => '--space-' + size.toLowerCase()));
   await spacingVariables.click();
+  assert.equal(await page.locator('#variables [data-variable^="--vis-"]').count(), 0);
+  assert.deepEqual(await spacing.locator('[data-preview] code').allTextContents(),
+    sizes.map(size => '--space-' + size.toLowerCase()));
   const screens = sections.filter(item => item.id.startsWith('screen-')).map(item => item.id.slice(7));
   assert.deepEqual(screens.sort(), ['ImageViewer', 'ModelPicker', 'SessionArchived', 'SessionFooter', 'Sessions', 'Settings', 'Tasks'],
     'Only current Companion screens and dialogs belong in the catalogue');
@@ -168,9 +171,9 @@ async function check(page) {
   const widths = page.locator('#button [data-preview] > div:first-child button:not([aria-label]), #toggle [data-preview] button');
   const measure = () => widths.evaluateAll(nodes => nodes.map(node => node.offsetWidth));
   assert((await measure()).every(width => width >= 64), 'Short labels need a minimum width');
-  await page.locator('main').evaluate(node => node.style.setProperty('--vis-control-min-width', '86px'));
+  await page.locator('main').evaluate(node => node.style.setProperty('--control-min-width', '86px'));
   assert((await measure()).every(width => width >= 86));
-  await page.locator('main').evaluate(node => node.style.removeProperty('--vis-control-min-width'));
+  await page.locator('main').evaluate(node => node.style.removeProperty('--control-min-width'));
   assert.equal(await page.locator('#settings-search').count(), 0);
   const settings = page.locator('#search-input').getByRole('searchbox', { name: 'Search settings' });
   await settings.fill('Test');
@@ -189,7 +192,7 @@ async function check(page) {
   await levels.getByRole('tab', { name: 'Plain' }).click();
   assert.equal(await levels.getByRole('slider').getAttribute('aria-label'), 'Effort');
   const palette = await page.locator('#color-picker').getAttribute('data-roles');
-  assert(palette.includes('--vis-swatch-picker-foreground') && palette.includes('--vis-swatch-editor-background'));
+  assert(palette.includes('--swatch-picker-foreground') && palette.includes('--swatch-editor-background'));
   const navigation = page.getByRole('button', { name: 'Design navigation' });
   if (await navigation.isVisible()) await navigation.click();
   await page.locator('nav a[href="#button"]').click();
@@ -201,7 +204,7 @@ async function check(page) {
   await save.focus();
   assert(await save.evaluate(node => node === document.activeElement));
   await button.getByRole('button', { name: 'Variables' }).click();
-  await button.locator('[data-variable="--vis-button-height"]').waitFor();
+  await button.locator('[data-variable="--button-height"]').waitFor();
   await page.locator('#dialog [data-preview] button').first().click();
   await page.getByRole('dialog').first().waitFor();
   await page.keyboard.press('Escape');

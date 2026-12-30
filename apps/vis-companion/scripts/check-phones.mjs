@@ -131,7 +131,7 @@ export async function checkPhones(browser, base) {
     await desktop.evaluate(() => document.fonts.ready);
     await checkApplicationRows(desktop, 28);
     const narrow = await desktop.addStyleTag({ content: `
-      :root { --vis-settings-picker-width: 192px; }
+      :root { --settings-picker-width: 192px; }
       .settings-content > div { max-width: 419px; }
     ` });
     await checkApplicationRows(desktop, 28);
@@ -140,9 +140,9 @@ export async function checkPhones(browser, base) {
       return [theme.width, mode.width, mode.top > theme.top];
     }), [192, 192, true], 'A narrow panel stacks both controls on a wide desktop');
     await narrow.evaluate((el) => el.remove());
-    const override = await desktop.addStyleTag({ content: ':root { --vis-picker-height: 38px; }' });
+    const override = await desktop.addStyleTag({ content: ':root { --picker-height: 38px; }' });
     await checkApplicationRows(desktop, 38);
-    const table = await desktop.addStyleTag({ content: ':root { --vis-diagnostics-row-height: 28px; }' });
+    const table = await desktop.addStyleTag({ content: ':root { --diagnostics-row-height: 28px; }' });
     await checkApplicationRows(desktop, 38, 28);
     await table.evaluate((el) => el.remove());
     await override.evaluate((el) => el.remove());
@@ -150,7 +150,7 @@ export async function checkPhones(browser, base) {
       await desktop.setViewportSize({ width, height });
       await checkApplicationRows(desktop, 28);
     }
-    const shared = await desktop.addStyleTag({ content: ':root { --vis-application-row-height: 34px; }' });
+    const shared = await desktop.addStyleTag({ content: ':root { --application-row-height: 34px; }' });
     await checkApplicationRows(desktop, 34);
     await shared.evaluate((el) => el.remove());
     await checkApplicationRows(desktop, 28);

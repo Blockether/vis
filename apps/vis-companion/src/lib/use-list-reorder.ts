@@ -13,7 +13,7 @@ export const dropMarkClass = 'relative '
   + 'data-[drop=before]:after:-top-px data-[drop=after]:after:-bottom-px';
 
 /** The look of a row in a reorderable list. The dragged row dims in place. */
-export const reorderRowClass = `${dropMarkClass} data-dragging:bg-hover data-dragging:opacity-(--vis-drag-opacity)`;
+export const reorderRowClass = `${dropMarkClass} data-dragging:bg-hover data-dragging:opacity-(--drag-opacity)`;
 
 /** Drop the click that ends a drag, so the control under the pointer stays unpressed. */
 function swallowClick() {

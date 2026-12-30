@@ -2,7 +2,7 @@ import { cva } from 'class-variance-authority';
 
 // ListRow: unframed uses default, framed uses outline. Regular uses default, compact uses sm.
 export const itemVariants = cva(
-  'flex w-full min-w-0 items-center gap-(--layout-gap) text-left transition-colors enabled:hover:text-accent-ink enabled:active:bg-hover focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge disabled:opacity-(--vis-disabled-item-opacity) motion-reduce:transition-none',
+  'flex w-full min-w-0 items-center gap-(--layout-gap) text-left transition-colors enabled:hover:text-accent-ink enabled:active:bg-hover focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge disabled:opacity-(--disabled-item-opacity) motion-reduce:transition-none',
   {
     variants: {
       variant: { default: '', outline: 'border' },
@@ -23,7 +23,7 @@ export const itemVariants = cva(
 
 // ChoiceRow keeps its row, card and bare variants.
 export const itemChoiceVariants = cva(
-  'relative flex min-h-(--layout-choice-height) min-w-0 items-center gap-(--layout-gap) border text-left face-app type-ui transition-colors focus-visible:z-[2] focus-visible:border-accent-edge focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge disabled:text-muted motion-reduce:transition-none mouse:min-h-(--layout-choice-height)',
+  'relative flex min-h-(--layout-choice-height) min-w-0 items-center gap-(--layout-gap) border text-left face-app type-ui transition-colors focus-visible:z-[2] focus-visible:border-accent-edge focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-accent-edge disabled:text-muted motion-reduce:transition-none mouse:min-h-(--layout-choice-height)',
   {
     variants: {
       variant: {

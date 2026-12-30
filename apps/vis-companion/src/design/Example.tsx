@@ -7,7 +7,7 @@ import { Tabs } from '../components/ui/tabs';
 import { CopyButton } from '../components/ui/copy-button';
 import { componentRoles, source } from './tokens';
 
-const copySize = 'size-(--vis-icon-chip) [&_svg]:size-(--vis-icon-chip)';
+const copySize = 'size-(--icon-chip) [&_svg]:size-(--icon-chip)';
 
 export function Variables({ names }: { names: string[] }) {
   const [values, setValues] = useState<string[]>([]);
@@ -25,7 +25,7 @@ export function Variables({ names }: { names: string[] }) {
   return <dl className="w-full divide-y divide-edge type-ui">
     {names.map((name, index) => <div key={name} data-variable={name} className="flex flex-wrap items-center justify-between gap-(--layout-sm) py-(--layout-sm)">
       <dt className="flex min-w-0 items-center gap-(--layout-sm)">
-        {name.startsWith('--vis-color-') && <span className="size-(--vis-icon-action) shrink-0 border border-edge" style={{ backgroundColor: 'var(' + name + ')' }} />}
+        {name.startsWith('--palette-') && <span className="size-(--icon-action) shrink-0 border border-edge" style={{ backgroundColor: 'var(' + name + ')' }} />}
         <code className="break-all">{name}</code>
         <CopyButton size="sm" className={copySize} label={'Copy ' + name} value={'var(' + name + ')'} />
       </dt>
@@ -59,7 +59,7 @@ export function Example({ id, title, summary, children, files = [], variables = 
     const Icon = name === 'Variables' ? ViewOptionsIcon : CodeIcon;
     return <ButtonBase type="button" aria-label={name} title={name} aria-pressed={detail === name}
       aria-controls={id + '-detail'} onClick={() => setDetail(detail === name ? undefined : name)}
-      className="app-focus-ring inline-flex h-(--vis-touch-target) px-(--layout-xs) sm:px-(--layout-sm) items-center justify-center gap-(--layout-xs) type-ui emphasis-strong text-dialog-hint hover:text-accent-ink aria-pressed:text-accent-ink mouse:h-(--vis-control-height)">
+      className="app-focus-ring inline-flex h-(--touch-target) px-(--layout-xs) sm:px-(--layout-sm) items-center justify-center gap-(--layout-xs) type-ui emphasis-strong text-dialog-hint hover:text-accent-ink aria-pressed:text-accent-ink mouse:h-(--control-height)">
       <Icon className={iconSize.mark} />{name}
     </ButtonBase>;
   }
@@ -67,7 +67,7 @@ export function Example({ id, title, summary, children, files = [], variables = 
     <div className="ml-auto flex shrink-0 items-center">
       {variables.length > 0 && action('Variables')}
       {variables.length > 0 && files.length > 0 &&
-        <span role="separator" aria-orientation="vertical" className="h-(--vis-icon-row) border-l border-edge-strong" />}
+        <span role="separator" aria-orientation="vertical" className="h-(--icon-row) border-l border-edge-strong" />}
       {files.length > 0 && action('Script')}
     </div>
   );
@@ -102,7 +102,7 @@ export function Example({ id, title, summary, children, files = [], variables = 
       {variants ? <Tabs label={title + ' variants'} choices={variants.choices} selected={variants.selected}
         onSelect={value => { setDetail(undefined); variants.onSelect(value); }}
         className="space-y-0" bar={{ actions, className: 'flex flex-wrap items-stretch border-b border-edge [&>[role=tablist]]:flex-auto',
-          tabClassName: 'min-h-(--vis-touch-target) min-w-11 px-(--layout-xs) emphasis-strong sm:min-w-16 sm:px-(--layout-md) mouse:min-h-(--vis-control-height)' }}>
+          tabClassName: 'min-h-(--touch-target) min-w-11 px-(--layout-xs) emphasis-strong sm:min-w-16 sm:px-(--layout-md) mouse:min-h-(--control-height)' }}>
         {preview}
       </Tabs> : preview}
     </div>

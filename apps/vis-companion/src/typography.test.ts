@@ -6,11 +6,11 @@ const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], {
   exclude: ['**/*.test.*', 'src/typography.css'],
 }).map((file) => ({ file, source: readFileSync(file, 'utf8') }));
 
-const scale = Array.from(catalog.matchAll(/^\s*--text-([a-z0-9-]+):/gm), ([, name]) => name);
+const scale = Array.from(catalog.matchAll(/^\s*--text-scale-([a-z0-9-]+):/gm), ([, name]) => name);
 const local = [
-  /--text-[\w-]+['"]?\s*:|setProperty\(\s*['"]--text-/,
+  /--text-scale-[\w-]+['"]?\s*:|setProperty\(\s*['"]--text-scale-/,
   /\b(?:fontSize|fontWeight|fontFamily|letterSpacing|lineHeight)\s*=\s*\{\s*['"`\d]/,
-  new RegExp(String.raw`(?<![\w-])text-(?:${scale.join('|')}|xs|sm|base|lg|\d*xl)(?![\w-])`),
+  new RegExp(String.raw`(?<![\w-])text-(?:scale-)?(?:${scale.join('|')}|xs|sm|base|lg|\d*xl)(?![\w-])`),
   /(?<![\w-])(?:text-\[(?!color:)|text-\(length:|font-(?:mono|sans|serif|thin|extralight|light|normal|medium|semibold|bold|extrabold|black)\b|font-[[(]|leading-[\d[(a-z]|tracking-[[(a-z])/,
   /(?:fontSize|fontWeight|fontFamily|letterSpacing|lineHeight)['"]?\s*[:=]\s*['"`\d]/,
   /(?:font-(?:size|weight|family)|line-height|letter-spacing)\s*:(?!\s*var\()|\bfont:\s*\d/,
@@ -23,8 +23,8 @@ function localType(line: string) {
 it('loads the type catalog and catches direct sizes even behind variants', () => {
   expect(readFileSync('src/index.css', 'utf8')).toContain("@import './typography.css'");
   expect(scale).toContain('message');
-  for (const token of ['sm:text-message', 'text-[length:13px]', 'text-[.8rem]', 'hover:font-[650]',
-    'fontWeight={600}', '--text-body: 23px', 'font-thin', 'leading-(--other)', 'el.style.fontSize = "15px"', 'fontWeight: 700']) {
+  for (const token of ['sm:text-scale-message', 'text-[length:13px]', 'text-[.8rem]', 'hover:font-[650]',
+    'fontWeight={600}', '--text-scale-body: 23px', 'font-thin', 'leading-(--other)', 'el.style.fontSize = "15px"', 'fontWeight: 700']) {
     expect(localType(token), token).toBeDefined();
   }
   for (const token of ['type-message', 'text-message-body', 'text-[color:var(--ink)]', 'fontSize: measured']) {
@@ -52,9 +52,9 @@ it('keeps screen typography in typography.css', () => {
 it('defines every typography role used by the app', () => {
   const roles = new Set(Array.from(catalog.matchAll(/(?:@utility |\.)([\w-]+)/g), (match) => match[1]));
   const missing = new Set<string>();
-  const tokens = new Set(scale.map((name) => `--text-${name}`));
+  const tokens = new Set(scale.map((name) => `--text-scale-${name}`));
   for (const { source } of sources) {
-    for (const [token] of source.matchAll(/--text-[\w-]+/g)) {
+    for (const [token] of source.matchAll(/--text-scale-[\w-]+/g)) {
       if (!tokens.has(token)) missing.add(token);
     }
     for (const [name] of source.matchAll(/(?<![\w-])(?:type|spacing|face|emphasis|slant|rhythm|casing|figures)-[a-z-]+/g)) {
@@ -68,12 +68,12 @@ it('defines every typography role used by the app', () => {
 it('reads the whole transcript at one size', () => {
   const column = /\.transcript-column\s*\{([^}]*\{[^}]*\}[^}]*)\}/.exec(catalog)?.[1] ?? '';
   for (const name of ['chip', 'meta']) {
-    expect(column).toContain(`--text-${name}: var(--text-ui);`);
-    expect(column).toContain(`--text-${name}--line-height: var(--text-ui--line-height);`);
+    expect(column).toContain(`--text-scale-${name}: var(--text-scale-ui);`);
+    expect(column).toContain(`--text-scale-${name}--line-height: var(--text-scale-ui--line-height);`);
   }
   // User report: on a phone the steps, times and footers were a little too large.
-  expect(column).toMatch(/@variant sm \{\s*--text-ui: var\(--text-body\);/);
-  expect(catalog).toMatch(/\.type-turn-meta\s*\{ @apply text-ui sm:text-body; \}/);
+  expect(column).toMatch(/@variant sm \{\s*--text-scale-ui: var\(--text-scale-body\);/);
+  expect(catalog).toMatch(/\.type-turn-meta\s*\{ @apply text-scale-ui sm:text-scale-body; \}/);
 });
 
 it('keeps label weight stable when controls change state', () => {
@@ -91,6 +91,6 @@ it('keeps label weight stable when controls change state', () => {
 });
 
 it('keeps Council and speaker labels on the session title scale at every width', () => {
-  expect(catalog).toMatch(/@utility type-navigation-copy\s*\{\s*@apply text-body;/);
+  expect(catalog).toMatch(/@utility type-navigation-copy\s*\{\s*@apply text-scale-body;/);
   expect(catalog).not.toContain('.type-turn-meta.emphasis-strong > span:first-child');
 });

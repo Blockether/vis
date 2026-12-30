@@ -277,8 +277,8 @@ export function FilePanel({
     return (
       <Button variant="ghost" size="icon" ref={back ? leftArrow : rightArrow} aria-label={label} title={label}
         disabled={back ? !edges.left : !edges.right} onClick={scroll}
-        className={cn("disabled:opacity-(--vis-disabled-file-opacity)", back ? "ml-(--layout-edge)" : "narrow-glyph")}>
-        <ChevronIcon back={back} className="size-(--vis-icon-action)" />
+        className={cn("disabled:opacity-(--disabled-file-opacity)", back ? "ml-(--layout-edge)" : "narrow-glyph")}>
+        <ChevronIcon back={back} className="size-(--icon-action)" />
       </Button>
     );
   }
@@ -360,7 +360,7 @@ export function FilePanel({
         {files.length > 1 && overflow && (
           <DropdownMenu label="List open files" align="end"
             className="narrow-glyph text-dialog-hint"
-            icon={<ChevronIcon open className="size-(--vis-icon-action)" />}
+            icon={<ChevronIcon open className="size-(--icon-action)" />}
             items={files.map((file) => ({
               id: file.path,
               label: files.some((other) => other !== file && fileName(other.path) === fileName(file.path))

@@ -13,7 +13,7 @@ it.each([['js', 'files.filter(test)'], ['diff', '--- a/x\n+++ b/x\n@@ -1 +1 @@\n
   render(<Markdown>{`\`\`\`${language}\n${code}\n\`\`\``}</Markdown>);
   const corner = screen.getByRole('button', { name: 'Copy code' }).closest('[data-code-copy]');
   expect(corner).toHaveClass('type-trace-detail', 'h-[1lh]', 'items-center', 'top-(--layout-compact)', 'right-(--layout-md)');
-  expect(corner!.querySelector('button')).toHaveClass('[&_svg]:size-(--vis-icon-mark)');
+  expect(corner!.querySelector('button')).toHaveClass('[&_svg]:size-(--icon-mark)');
   const body = corner!.parentElement!.querySelector('.py-\\(--layout-compact\\)');
   expect(body).toHaveClass('type-trace-detail');
 });

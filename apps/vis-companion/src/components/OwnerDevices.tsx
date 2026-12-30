@@ -52,7 +52,7 @@ export function OwnerDevices({ access, onBack, decisionPending }: {
 
   return <section aria-label="My devices" className="mx-auto flex min-w-0 max-w-2xl flex-col gap-(--layout-lg) [overflow-wrap:anywhere]">
     <Button nativeClick variant="link" className="self-start" disabled={busy || decisionPending} onClick={onBack}>
-      <ChevronIcon back className="size-(--vis-icon-row)" />
+      <ChevronIcon back className="size-(--icon-row)" />
       Back to People
     </Button>
     <h2 className="type-navigation-title">My devices</h2>

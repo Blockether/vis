@@ -133,7 +133,7 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
           <>
             <ComposerResponseControls controls={responseControls} />
             {/* Take back the button's padding so both sides have one gap. */}
-            <span data-composer-rule aria-hidden="true" className="-ml-(--layout-composer-model-inset) h-(--vis-icon-mark) w-px shrink-0 bg-edge" />
+            <span data-composer-rule aria-hidden="true" className="-ml-(--layout-composer-model-inset) h-(--icon-mark) w-px shrink-0 bg-edge" />
           </>
         )}
         {/* The stop affordance retires the moment the cancel is

@@ -39,7 +39,7 @@ export function QueueEditTools({ onFiles, ...voice }: QueueEditToolsProps) {
         title="Attach files"
         onClick={() => picker.current?.click()}
       >
-        <PlusIcon className="size-(--vis-icon-action)" />
+        <PlusIcon className="size-(--icon-action)" />
       </Button>
       <DictateButton {...voice} onWaiting={setWaiting} />
     </>

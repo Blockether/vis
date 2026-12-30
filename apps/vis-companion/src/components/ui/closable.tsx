@@ -36,13 +36,13 @@ const name = cva('items-center gap-(--layout-xs)', {
 const cross = cva('group/close shrink-0 items-center justify-center', {
   variants: {
     face: {
-      tab: 'relative flex pr-(--layout-compact) pointer-coarse:after:absolute pointer-coarse:after:inset-y-0 pointer-coarse:after:right-0 pointer-coarse:after:w-9 focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge',
-      chip: 'inline-flex h-4 w-6 mouse:w-(--layout-lg) hover:opacity-(--vis-hover-opacity)',
+      tab: 'relative flex pr-(--layout-compact) pointer-coarse:after:absolute pointer-coarse:after:inset-y-0 pointer-coarse:after:right-0 pointer-coarse:after:w-9 focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge',
+      chip: 'inline-flex h-4 w-6 mouse:w-(--layout-lg) hover:opacity-(--hover-opacity)',
     },
     selected: { true: '', false: '' },
   },
   compoundVariants: [
-    { face: 'tab', selected: true, className: 'text-accent-foreground hover:text-[color:color-mix(in_oklab,var(--vis-color-err)_60%,var(--color-accent-foreground))]' },
+    { face: 'tab', selected: true, className: 'text-accent-foreground hover:text-[color:color-mix(in_oklab,var(--palette-err)_60%,var(--color-accent-foreground))]' },
     { face: 'tab', selected: false, className: 'text-dialog-hint hover:text-err-ink' },
   ],
 });
@@ -89,7 +89,7 @@ export function Closable({ face, icon, label, selected = false, open, close, ref
     <span ref={ref} data-slot="closable" className={box({ face, selected })}>
       <Button variant="plain" {...tab} {...open} className={cn(name({ face, selected }), open.className)}>
         <span aria-hidden="true" className={cn('contents [&_svg]:shrink-0', face === 'tab'
-          ? '[&_svg]:size-(--vis-icon-row)' : '[&_svg]:size-(--vis-icon-chip)')}>{icon}</span>
+          ? '[&_svg]:size-(--icon-row)' : '[&_svg]:size-(--icon-chip)')}>{icon}</span>
         <span className={cn('truncate', face === 'tab' ? 'min-w-0' : 'max-w-[46vw]')}>{label}</span>
       </Button>
       <CloseAction face={face} selected={selected} {...close} />

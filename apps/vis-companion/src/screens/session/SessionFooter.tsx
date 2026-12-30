@@ -20,7 +20,7 @@ import { runningTurnIteration, runningTurnPhase } from './turn-phase';
 
 // The floating transcript action returns to the newest messages.
 const JUMP_TO_LATEST_CLASS =
-  'inline-flex vertical-target min-h-(--layout-composer-action-height) items-center gap-(--layout-xs) rounded-none border border-edge bg-input px-(--layout-md) mouse:px-(--layout-sm) face-app type-session-caption emphasis-strong text-dialog-foreground hover:bg-hover transition-[opacity,transform,translate,scale,rotate,background-color] focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-accent-edge active:scale-[0.97] starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none';
+  'inline-flex vertical-target min-h-(--layout-composer-action-height) items-center gap-(--layout-xs) rounded-none border border-edge bg-input px-(--layout-md) mouse:px-(--layout-sm) face-app type-session-caption emphasis-strong text-dialog-foreground hover:bg-hover transition-[opacity,transform,translate,scale,rotate,background-color] focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-accent-edge active:scale-[0.97] starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none';
 
 const LiveVoicePanel = liveVoicePanel.Screen;
 const stopReading = () => speechOutput.stop();
@@ -240,7 +240,7 @@ export function SessionFooter({ model, hideComposer }: { model: SessionViewModel
             className={cn(JUMP_TO_LATEST_CLASS, 'absolute bottom-full left-1/2 z-20 mb-(--layout-sm) -translate-x-1/2')}
             onClick={() => scrollToEnd('smooth')}
           >
-            <ArrowDownIcon className="size-(--vis-icon-row)" />
+            <ArrowDownIcon className="size-(--icon-row)" />
             {remainingMessages} {remainingMessages === 1 ? 'message' : 'messages'}
           </Button>
         )}

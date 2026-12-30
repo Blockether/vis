@@ -59,7 +59,7 @@ Copy the Kanban directory and change its source files. For an app in
 - In `web.tsx`, default-export a React view with the generated props
   `state`, `busy` and `dispatch`. It runs in a sandboxed frame. The SDK
   uses a MessageChannel for state, actions and theme changes. Use
-  `theme('color-fg')` from `../sdk/theme` or `var(--vis-color-fg)` in CSS.
+  `theme('palette-fg')` from `../sdk/theme` or `var(--palette-fg)` in CSS.
   Vis maintainers refresh the public theme types with
   `npm run gen:plugin-theme` in `apps/vis-companion`.
 

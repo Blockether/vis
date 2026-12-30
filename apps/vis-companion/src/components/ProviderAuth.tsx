@@ -132,7 +132,7 @@ export function ProviderSummary({
         </Text>
       )}
       {isOpen !== undefined && (
-        <ChevronIcon open={isOpen} className="size-(--vis-icon-row) shrink-0 text-dialog-hint" aria-hidden />
+        <ChevronIcon open={isOpen} className="size-(--icon-row) shrink-0 text-dialog-hint" aria-hidden />
       )}
     </>
   );
@@ -341,10 +341,10 @@ export function AddProviderButton({
       aria-expanded={isOpen}
       onClick={onToggle}
     >
-      <PlusIcon className="size-(--vis-icon-row) text-dialog-hint" />
+      <PlusIcon className="size-(--icon-row) text-dialog-hint" />
       <Text variant="label">More providers</Text>
       <Text variant="setting-value" className="ml-auto">{presets.length} available</Text>
-      <ChevronIcon open={isOpen} className="size-(--vis-icon-row) text-dialog-hint" />
+      <ChevronIcon open={isOpen} className="size-(--icon-row) text-dialog-hint" />
     </Button>
   );
 }
@@ -432,7 +432,7 @@ function ProviderThinkingMenu({
           title={levelName(choice)}
           isCurrent={choice === current}
           badge={choice === current ? 'in use' : undefined}
-          icon={<ThinkingLevelIcon className="size-(--vis-icon-row)" />}
+          icon={<ThinkingLevelIcon className="size-(--icon-row)" />}
           onSelect={() => onSelect(setting, choice)}
         />
       ))}
@@ -552,7 +552,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
           actions.push({
             key: 'refresh',
             label: 'Refresh',
-            icon: <RefreshIcon isBusy={isProbing} className="size-(--vis-icon-row)" />,
+            icon: <RefreshIcon isBusy={isProbing} className="size-(--icon-row)" />,
             onSelect: () => {
               if (!pending) void auth.recheck(provider.id);
             },
@@ -561,7 +561,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
           actions.push({
             key: 'sign-in-again',
             label: 'Reconnect',
-            icon: <ReconnectIcon className="size-(--vis-icon-row)" />,
+            icon: <ReconnectIcon className="size-(--icon-row)" />,
             onSelect: () => {
               if (!pending) void auth.signIn(provider);
             },
@@ -576,7 +576,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
               cloud === 'linked'
                 ? 'Disconnect the Alibaba Cloud account'
                 : 'Connect the Alibaba Cloud account',
-            icon: <AccountKeyIcon className="size-(--vis-icon-row)" />,
+            icon: <AccountKeyIcon className="size-(--icon-row)" />,
             onSelect: () => {
               if (pending) return;
               if (cloud === 'linked') void auth.disconnectConsole(provider);
@@ -590,14 +590,14 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
             key: 'thinking',
             label: 'Thinking',
             name: 'Thinking level',
-            icon: <ThinkingLevelIcon className="size-(--vis-icon-row)" />,
+            icon: <ThinkingLevelIcon className="size-(--icon-row)" />,
             onSelect: (anchor) => openThinking(provider, anchor),
           });
         if (!provider.is_managed)
           actions.push({
             key: 'remove',
             label: 'Remove',
-            icon: <TrashIcon className="size-(--vis-icon-row)" />,
+            icon: <TrashIcon className="size-(--icon-row)" />,
             tone: 'danger',
             onSelect: () => setRemoving(provider.id),
           });
@@ -619,7 +619,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                       aria-label={`${rejected ? 'Connect' : 'Sign in to'} ${provider.label}`}
                       onClick={() => void auth.signIn(provider)}
                     >
-                      <SignInIcon className="size-(--vis-icon-action)" />
+                      <SignInIcon className="size-(--icon-action)" />
                     </Button>
                   </span>
                 )
@@ -851,7 +851,7 @@ function validEndpoint(chosen: ProviderPreset, url: string, id: string, models: 
 /** An API format that a provider without a preset can have. */
 type ApiStyle = NonNullable<ProviderAdd['api_style']>;
 
-const providerField = 'w-full border border-dialog-hint/65 bg-ink focus:border-accent-ink focus:ring-(length:--vis-focus-thin-width) focus:ring-accent-ink';
+const providerField = 'w-full border border-dialog-hint/65 bg-ink focus:border-accent-ink focus:ring-(length:--focus-thin-width) focus:ring-accent-ink';
 
 function ProviderEndpoint({auth, chosen, onBack, onClose}: {
   auth: ProviderAuth;

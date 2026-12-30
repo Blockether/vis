@@ -48,7 +48,7 @@ function SingleLineInput(field: Extract<FieldProps, { multiline?: false }>) {
         setRevealed(!visible);
       }}
     >
-      <VisibilityIcon shown={!visible} className="size-(--vis-icon-action)" />
+      <VisibilityIcon shown={!visible} className="size-(--icon-action)" />
     </Button>
   ) : action;
   return (

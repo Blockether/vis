@@ -1,3 +1,4 @@
+import { themeBindings } from './theme';
 import { type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -32,8 +33,10 @@ export function mount<State, Action>(
     if (!event.data) return;
     const message = event.data;
     if (message.kind === 'render' && isState(message.state)) {
-      for (const [name, value] of Object.entries(message.theme)) {
-        if (name.startsWith('--vis-')) document.documentElement.style.setProperty(name, value);
+      for (const { name, key } of themeBindings) {
+        const value = message.theme[key];
+        if (value) document.documentElement.style.setProperty(name, value);
+        else document.documentElement.style.removeProperty(name);
       }
       root.render(<View state={message.state} busy={message.busy} dispatch={dispatch} />);
     } else if (message.kind === 'result') {

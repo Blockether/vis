@@ -83,7 +83,7 @@ function StatusDots({ agents }: { agents: readonly AgentsAgent[] }) {
     <span className="flex shrink-0 items-baseline gap-(--layout-compact)" data-team-dots>
       <span role="img" aria-label={rows.map((agent) => `${agent.title} ${agentStatus(agent).text}`).join(', ')} className="flex translate-y-[calc(0.1875rem_-_0.5cap)] items-center gap-(--layout-xs)">
         {rows.slice(0, MAX_DOTS).map((agent) => (
-          <span key={agent.session_id} className={`size-(--vis-status-mark-size) ${STATUS_DOT[agentStatus(agent).text]}`} />
+          <span key={agent.session_id} className={`size-(--status-mark-size) ${STATUS_DOT[agentStatus(agent).text]}`} />
         ))}
       </span>
       {rest > 0 && <span aria-hidden="true" className="whitespace-nowrap text-dialog-hint">+{rest} more</span>}
@@ -143,7 +143,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
           onToggle();
         }}
         className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
-        <Users className="size-(--vis-icon-row) shrink-0 text-white" />
+        <Users className="size-(--icon-row) shrink-0 text-white" />
         <span id={label} className={cn(FOOTER_TITLE, 'text-code-duration', !dock && 'slant-upright')}>Team</span>
       </CollapsibleTrigger>
       {hasGraph && (
@@ -154,7 +154,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
             stages.setOpen(!expanded);
             if (!open) onToggle();
           }}>
-          <Workflow aria-hidden="true" className="size-(--vis-icon-row)" />
+          <Workflow aria-hidden="true" className="size-(--icon-row)" />
           <span className="hidden @min-[18rem]/team:inline">Graph</span>
         </Button>
       )}
@@ -433,7 +433,7 @@ function DependencyLines({ tracks, index, rows }: {
     const arrow = mode === 'flow' || fork ? end : origin;
     const elbow = fork && origin && !!rows[source].after?.length;
     const delta = end ? (fork ? 0 : offset) : elbow ? 14 : 0;
-    const joint = `calc(var(--layout-compact) + var(--text-ui--line-height) / 2 + ${delta}px)`;
+    const joint = `calc(var(--layout-compact) + var(--text-scale-ui--line-height) / 2 + ${delta}px)`;
     const edge = mode === 'flow' ? `${rows[source].id}-${rows[target].id}` : `${rows[target].id}-${rows[source].id}`;
     return (
       <span key={edge} aria-hidden="true" className="pointer-events-none absolute inset-y-0 text-dialog-hint"
@@ -573,7 +573,7 @@ function TeamStages({ graph, highlight, active, sources }: {
               : upstream(row) ? 'indirect' : 'idle';
             return target.inputs.map((input, index) => (
               <path key={target.key + input.key} data-stage-edge={kind} d={path(input, target, index)}
-                className={kind === 'idle' ? 'opacity-(--vis-subtle-opacity)' : 'text-role-research'}
+                className={kind === 'idle' ? 'opacity-(--subtle-opacity)' : 'text-role-research'}
                 strokeWidth={kind === 'direct' ? 1.8 : 1.2} strokeDasharray={kind === 'indirect' ? '4 3' : undefined} />
             ));
           })}
@@ -587,7 +587,7 @@ function TeamStages({ graph, highlight, active, sources }: {
           const after = agent.after?.length ? ', after ' + agent.after.join(', ').toUpperCase() : '';
           return (
             <Button style={style} key={node.key} type="button" variant="plain"
-              className={`absolute inline-flex min-h-11 min-w-11 justify-center items-center gap-(--layout-xs) mouse:min-h-6 hover:underline focus-visible:underline ${active === agent ? 'underline' : active && !upstream(agent) ? 'opacity-(--vis-muted-opacity)' : ''} ${status.ink}`}
+              className={`absolute inline-flex min-h-11 min-w-11 justify-center items-center gap-(--layout-xs) mouse:min-h-6 hover:underline focus-visible:underline ${active === agent ? 'underline' : active && !upstream(agent) ? 'opacity-(--muted-opacity)' : ''} ${status.ink}`}
               aria-label={label + ', ' + status.text + after}
               onPointerEnter={event => { if (event.pointerType !== 'touch') highlight(agent); }}
               onPointerLeave={event => { if (event.pointerType !== 'touch') highlight(); }}
@@ -622,9 +622,9 @@ function AgentReply({ agent, label, onSelect, dock, children }: {
 }
 
 const ROLE_ICONS = new Map([
-  ['research', <Search key="research" aria-hidden="true" className="size-(--vis-icon-mark)" />],
-  ['implement', <Wrench key="implement" aria-hidden="true" className="size-(--vis-icon-mark)" />],
-  ['verify', <Eye key="verify" aria-hidden="true" className="size-(--vis-icon-mark)" />],
+  ['research', <Search key="research" aria-hidden="true" className="size-(--icon-mark)" />],
+  ['implement', <Wrench key="implement" aria-hidden="true" className="size-(--icon-mark)" />],
+  ['verify', <Eye key="verify" aria-hidden="true" className="size-(--icon-mark)" />],
 ]);
 
 function AgentRoleIcon({ agent }: { agent: AgentsAgent }) {
@@ -633,7 +633,7 @@ function AgentRoleIcon({ agent }: { agent: AgentsAgent }) {
   return <>
     <span aria-hidden="true" className="h-3.5 shrink-0 border-l border-field-edge" />
     <span role="img" aria-label={role.text} className={role.ink}>
-      {ROLE_ICONS.get(role.text) ?? <User aria-hidden="true" className="size-(--vis-icon-mark)" />}
+      {ROLE_ICONS.get(role.text) ?? <User aria-hidden="true" className="size-(--icon-mark)" />}
     </span>
   </>;
 }
@@ -1020,7 +1020,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
         if (!isTimelineOn) setOpen(true);
       }}
     >
-      <TimelineIcon className="size-(--vis-icon-row)" />
+      <TimelineIcon className="size-(--icon-row)" />
     </Button>
   ) : undefined;
   if (placement === 'dock') return table;
@@ -1047,7 +1047,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
             variant="team-fold"
           />
           <span className="pointer-events-none relative flex min-w-0 flex-1 items-baseline gap-(--layout-gap)">
-            <ChevronIcon open={isOpen} className={`size-(--vis-icon-mark) shrink-0 text-dialog-hint ${MARK_NUDGE}`} />
+            <ChevronIcon open={isOpen} className={`size-(--icon-mark) shrink-0 text-dialog-hint ${MARK_NUDGE}`} />
             <TeamLine agents={rows} clock={clock} action={toggle} labelId={line} />
           </span>
         </div>

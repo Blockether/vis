@@ -165,7 +165,7 @@ export function FloatingWindow({
           {actions}
           <CloseButton
             aria-label={`Close ${title.toLowerCase()}`}
-            className="size-(--vis-touch-target) self-center"
+            className="size-(--touch-target) self-center"
             onClick={onClose}
           />
         </header>
@@ -176,11 +176,11 @@ export function FloatingWindow({
             aria-label="Resize window"
             aria-orientation="horizontal"
             tabIndex={0}
-            className="absolute right-0 bottom-0 grid size-(--vis-touch-target) cursor-nwse-resize touch-none place-items-end text-dialog-hint focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge"
+            className="absolute right-0 bottom-0 grid size-(--touch-target) cursor-nwse-resize touch-none place-items-end text-dialog-hint focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-accent-edge"
             onPointerDown={size}
             onKeyDown={sizeByKey}
           >
-            <svg viewBox="0 0 16 16" aria-hidden className="size-(--vis-icon-action) p-(--layout-hairline)" fill="none" stroke="currentColor">
+            <svg viewBox="0 0 16 16" aria-hidden className="size-(--icon-action) p-(--layout-hairline)" fill="none" stroke="currentColor">
               <path d="M15 6 6 15M15 10l-5 5M15 14l-1 1" strokeWidth="1.5" />
             </svg>
           </div>

@@ -32,11 +32,11 @@ import { HEADER_TRAIL, sessionStatusTone } from './navigator-style';
 
 // Put the focus ring around the full project title cell.
 const PROJECT_DISCLOSURE_CLASS =
-  'absolute inset-0 focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-white';
+  'absolute inset-0 focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-inset focus-visible:ring-white';
 
 // The strip clips the tab, so put the focus outline inside its frame.
 const MACHINE_TAB_CLASS =
-  "relative inline-flex session-row-height shrink-0 items-center gap-(--layout-compact) rounded-none px-(--layout-sm) first:pl-0 face-app type-navigation-copy transition-colors after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-(length:--vis-focus-width) focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:after:content-none";
+  "relative inline-flex session-row-height shrink-0 items-center gap-(--layout-compact) rounded-none px-(--layout-sm) first:pl-0 face-app type-navigation-copy transition-colors after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-(length:--focus-width) focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:after:content-none";
 
 const HEADER_TYPE = 'type-navigation-title';
 
@@ -58,7 +58,7 @@ const LIST_TRAIL = 'flex shrink-0 items-stretch gap-(--layout-gap) self-stretch 
 export const CONTEXT_TRIGGER = 'mouse:not-focus-visible:sr-only mouse:not-focus-visible:pointer-events-none';
 
 /** Machine and project headers align their identity and disclosure marks. */
-export const LIST_MARK = 'grid size-(--vis-icon-row) shrink-0 place-items-center';
+export const LIST_MARK = 'grid size-(--icon-row) shrink-0 place-items-center';
 
 /** A mark a pointer sees only while it is over its header (`group/header`), or focused in it. */
 export const HOVER_MARK =
@@ -116,7 +116,7 @@ export function SectionHeader({
       className={`${HEADER_BAND} group/header sticky top-0 flex ${
         isSelected
           ? 'bg-[color-mix(in_srgb,var(--color-accent)_15%,var(--color-project-header))] [--row-hover:color-mix(in_srgb,var(--color-accent)_20%,var(--color-project-header))]'
-          : 'bg-panel [--row-hover:color-mix(in_srgb,var(--vis-color-fg)_5%,var(--color-panel))]'
+          : 'bg-panel [--row-hover:color-mix(in_srgb,var(--palette-fg)_5%,var(--color-panel))]'
       } mouse:focus-within:bg-hover mouse:has-[[aria-haspopup=dialog][aria-expanded=true]]:bg-hover`}
       onContextMenu={onContextMenu}
     >
@@ -342,7 +342,7 @@ export function ProjectCrumb({
         />
       )}
       <span role={hasNews ? 'img' : undefined} aria-label={hasNews ? 'New' : undefined} aria-hidden={!hasNews}
-        className={`pointer-events-none mr-(--layout-gap) ${LIST_MARK} [&_svg]:size-(--vis-icon-row)`}>
+        className={`pointer-events-none mr-(--layout-gap) ${LIST_MARK} [&_svg]:size-(--icon-row)`}>
         <FolderIcon open={disclosure?.isOpen ?? false} hasNews={hasNews} />
       </span>
       <span className="pointer-events-none relative mr-auto min-w-0 max-w-[var(--project-title-width)] flex-1 truncate type-navigation-detail emphasis-heading text-white" title={name}>
@@ -389,7 +389,7 @@ export function Pager({
       onClick={() => onPage(target)}
       disabled={disabled || target < 1 || target > pageCount}
     >
-      <ChevronIcon back={isBack} className="mx-auto size-(--vis-icon-action)" />
+      <ChevronIcon back={isBack} className="mx-auto size-(--icon-action)" />
     </Button>
   );
   return (
@@ -659,7 +659,7 @@ export function MachineTab({
         MACHINE_TAB_CLASS,
         'emphasis-label',
         // The status mark is a pseudo-element, so the name stays the tab's first child.
-        "before:size-(--vis-status-mark-size) before:shrink-0 before:content-['']",
+        "before:size-(--status-mark-size) before:shrink-0 before:content-['']",
         isDown
           ? 'before:bg-err text-err-ink focus-visible:outline-err-ink'
           : isOn
@@ -690,7 +690,7 @@ export function MachineTab({
         </span>
       )}
       {hasUnread && <span className="sr-only">{unread} unread</span>}
-      {note && <span className={isNoteError ? 'text-err' : 'opacity-(--vis-note-opacity)'}>{note}</span>}
+      {note && <span className={isNoteError ? 'text-err' : 'opacity-(--note-opacity)'}>{note}</span>}
     </Button>
   );
 }
@@ -722,7 +722,7 @@ export function MachineProjectsButton({
       title={title}
       onClick={(event) => onPress(event.currentTarget)}
     >
-      <FolderPlusIcon className="size-(--vis-icon-action)" />
+      <FolderPlusIcon className="size-(--icon-action)" />
     </Button>
   );
 }
@@ -752,10 +752,10 @@ export function NewSessionRow({
       aria-busy={isBusy || undefined}
       title={where ? `New session in ${where}` : 'New session'}
       onClick={onPress}
-      className="flex session-row-height w-full items-center gap-(--layout-gap) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-(--vis-disabled-action-opacity) mouse:hover:bg-hover"
+      className="flex session-row-height w-full items-center gap-(--layout-gap) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-(--disabled-action-opacity) mouse:hover:bg-hover"
     >
       <span className={LIST_MARK}>
-        {isBusy ? <LoadingIcon className="size-(--vis-icon-row)" /> : <NewSessionIcon className="size-(--vis-icon-row)" />}
+        {isBusy ? <LoadingIcon className="size-(--icon-row)" /> : <NewSessionIcon className="size-(--icon-row)" />}
       </span>
       New session
     </Button>
@@ -795,10 +795,10 @@ export function ProjectsHeader({
           variant="band"
           align="start"
           className="project-row-height gap-(--layout-xs) face-app type-navigation-section emphasis-label text-dialog-hint"
-          icon={<span className="flex items-center gap-(--layout-xs)">Projects<DropdownChevronIcon className="size-(--vis-icon-mark)!" /></span>}
+          icon={<span className="flex items-center gap-(--layout-xs)">Projects<DropdownChevronIcon className="size-(--icon-mark)!" /></span>}
           items={[
-            { id: 'collapse', label: 'Collapse all projects', icon: <CollapseAllIcon className="size-(--vis-icon-row)" /> },
-            { id: 'expand', label: 'Expand all projects', icon: <ExpandAllIcon className="size-(--vis-icon-row)" /> },
+            { id: 'collapse', label: 'Collapse all projects', icon: <CollapseAllIcon className="size-(--icon-row)" /> },
+            { id: 'expand', label: 'Expand all projects', icon: <ExpandAllIcon className="size-(--icon-row)" /> },
           ]}
           onSelect={(id) => onFoldAll(id === 'expand')}
         />

@@ -1,587 +1,589 @@
 // Generated from the public CSS roles of Companion. Run npm run gen:plugin-theme to update.
-export type ThemeProperty =
-  | '--vis-action-gap'
-  | '--vis-action-row-height'
-  | '--vis-activity-row-height'
-  | '--vis-activity-verb-width'
-  | '--vis-alert-background'
-  | '--vis-alert-border'
-  | '--vis-alert-foreground'
-  | '--vis-alert-height'
-  | '--vis-alert-icon-action'
-  | '--vis-alert-icon-row'
-  | '--vis-alert-radius'
-  | '--vis-annotation-font'
-  | '--vis-annotation-line'
-  | '--vis-annotation-weight'
-  | '--vis-application-row-height'
-  | '--vis-artifact-scrim'
-  | '--vis-avatar-background'
-  | '--vis-avatar-foreground'
-  | '--vis-avatar-large-size'
-  | '--vis-avatar-size'
-  | '--vis-avatar-small-size'
-  | '--vis-badge-opacity'
-  | '--vis-button-background'
-  | '--vis-button-border'
-  | '--vis-button-foreground'
-  | '--vis-button-height'
-  | '--vis-button-icon-action'
-  | '--vis-button-icon-mark'
-  | '--vis-button-icon-row'
-  | '--vis-button-inset'
-  | '--vis-button-padding'
-  | '--vis-button-radius'
-  | '--vis-calendar-day-height'
-  | '--vis-canvas-title-text'
-  | '--vis-checkbox-background'
-  | '--vis-checkbox-border'
-  | '--vis-checkbox-foreground'
-  | '--vis-checkbox-icon-mark'
-  | '--vis-chip-line'
-  | '--vis-choice-height'
-  | '--vis-choice-mark-size'
-  | '--vis-closable-background'
-  | '--vis-closable-border'
-  | '--vis-closable-foreground'
-  | '--vis-close-button-foreground'
-  | '--vis-close-icon-action'
-  | '--vis-code-background'
-  | '--vis-code-border'
-  | '--vis-code-radius'
-  | '--vis-collapsible-content-background'
-  | '--vis-collapsible-content-foreground'
-  | '--vis-collapsible-trigger-foreground'
-  | '--vis-color-accent'
-  | '--vis-color-ai-bubble-bg'
-  | '--vis-color-ai-bubble-fg'
-  | '--vis-color-ai-role-fg'
-  | '--vis-color-answer-bg'
-  | '--vis-color-answer-fg'
-  | '--vis-color-answer-sep-fg'
-  | '--vis-color-bg'
-  | '--vis-color-box-bg'
-  | '--vis-color-box-fg'
-  | '--vis-color-button-bg'
-  | '--vis-color-button-fg'
-  | '--vis-color-cancelled-bg'
-  | '--vis-color-cancelled-fg'
-  | '--vis-color-code-bg'
-  | '--vis-color-code-border'
-  | '--vis-color-code-duration'
-  | '--vis-color-code-err-bg'
-  | '--vis-color-code-error'
-  | '--vis-color-code-error-result'
-  | '--vis-color-code-fg'
-  | '--vis-color-code-ok-bg'
-  | '--vis-color-code-result'
-  | '--vis-color-code-success'
-  | '--vis-color-code-syntax-comment'
-  | '--vis-color-code-syntax-keyword'
-  | '--vis-color-code-syntax-number'
-  | '--vis-color-code-syntax-special'
-  | '--vis-color-code-syntax-string'
-  | '--vis-color-dialog-border'
-  | '--vis-color-dialog-fg'
-  | '--vis-color-dialog-hint'
-  | '--vis-color-dialog-hint-key'
-  | '--vis-color-dialog-title-bg'
-  | '--vis-color-dialog-title-fg'
-  | '--vis-color-dim'
-  | '--vis-color-err'
-  | '--vis-color-err-edge'
-  | '--vis-color-err-surface'
-  | '--vis-color-fg'
-  | '--vis-color-field-edge'
-  | '--vis-color-footer-error'
-  | '--vis-color-footer-fg'
-  | '--vis-color-footer-muted'
-  | '--vis-color-footer-spinner'
-  | '--vis-color-footer-strong'
-  | '--vis-color-footer-warning'
-  | '--vis-color-hover'
-  | '--vis-color-input-field-bg'
-  | '--vis-color-level-machine'
-  | '--vis-color-level-project'
-  | '--vis-color-line'
-  | '--vis-color-line2'
-  | '--vis-color-link-fg'
-  | '--vis-color-link-hover-fg'
-  | '--vis-color-md-h1-fg'
-  | '--vis-color-md-h2-fg'
-  | '--vis-color-md-h3-fg'
-  | '--vis-color-ok'
-  | '--vis-color-ok-surface'
-  | '--vis-color-page'
-  | '--vis-color-panel2'
-  | '--vis-color-primary'
-  | '--vis-color-primary-fg'
-  | '--vis-color-project-header'
-  | '--vis-color-project-header-active'
-  | '--vis-color-project-header-border'
-  | '--vis-color-result-bg'
-  | '--vis-color-result-path-bg'
-  | '--vis-color-result-path-fg'
-  | '--vis-color-set-sessions'
-  | '--vis-color-set-spaces'
-  | '--vis-color-standing'
-  | '--vis-color-surface'
-  | '--vis-color-turn-separator-bg'
-  | '--vis-color-turn-separator-fg'
-  | '--vis-color-user-bubble-bg'
-  | '--vis-color-user-bubble-fg'
-  | '--vis-color-user-role-fg'
-  | '--vis-color-warning'
-  | '--vis-color-warning-bg'
-  | '--vis-color-warning-border'
-  | '--vis-commit-input-background'
-  | '--vis-commit-input-foreground'
-  | '--vis-compact-height'
-  | '--vis-composer-action-height'
-  | '--vis-composer-background'
-  | '--vis-composer-border'
-  | '--vis-composer-font'
-  | '--vis-composer-foreground'
-  | '--vis-composer-gap'
-  | '--vis-composer-icon-action'
-  | '--vis-composer-icon-chip'
-  | '--vis-composer-icon-mark'
-  | '--vis-composer-icon-row'
-  | '--vis-composer-icon-text'
-  | '--vis-composer-inset'
-  | '--vis-composer-leading'
-  | '--vis-composer-line-padding'
-  | '--vis-composer-min-height'
-  | '--vis-composer-model-inset'
-  | '--vis-composer-padding'
-  | '--vis-composer-radius'
-  | '--vis-composer-text'
-  | '--vis-composer-weight'
-  | '--vis-confirm-height'
-  | '--vis-control-duration'
-  | '--vis-control-height'
-  | '--vis-control-min-width'
-  | '--vis-control-radius'
-  | '--vis-copy-button-foreground'
-  | '--vis-copy-button-icon-action'
-  | '--vis-copy-button-icon-mark'
-  | '--vis-crop-scrim'
-  | '--vis-diagnostics-row-height'
-  | '--vis-diagram-font'
-  | '--vis-diagram-text'
-  | '--vis-dialog-content-background'
-  | '--vis-dialog-content-border'
-  | '--vis-dialog-content-foreground'
-  | '--vis-dialog-description-foreground'
-  | '--vis-dialog-foreground'
-  | '--vis-dialog-header-background'
-  | '--vis-dialog-header-border'
-  | '--vis-dialog-header-foreground'
-  | '--vis-dialog-height'
-  | '--vis-dialog-pane-header-background'
-  | '--vis-dialog-pane-header-border'
-  | '--vis-dialog-pane-header-foreground'
-  | '--vis-dialog-radius'
-  | '--vis-dialog-shadow'
-  | '--vis-dialog-title-foreground'
-  | '--vis-dictate-foreground'
-  | '--vis-dictate-icon-action'
-  | '--vis-diff-add-rail-width'
-  | '--vis-diff-detail-text'
-  | '--vis-diff-hunk-leading'
-  | '--vis-diff-leading'
-  | '--vis-diff-text'
-  | '--vis-diff-tree-leading'
-  | '--vis-digest-tab-height'
-  | '--vis-disabled-action-opacity'
-  | '--vis-disabled-choice-opacity'
-  | '--vis-disabled-file-opacity'
-  | '--vis-disabled-item-opacity'
-  | '--vis-disabled-muted-opacity'
-  | '--vis-disabled-opacity'
-  | '--vis-disabled-pager-opacity'
-  | '--vis-disclosure-height'
-  | '--vis-divider-opacity'
-  | '--vis-draft-actions-background'
-  | '--vis-draft-actions-border'
-  | '--vis-draft-actions-icon-action'
-  | '--vis-drag-opacity'
-  | '--vis-dropdown-menu-content-background'
-  | '--vis-dropdown-menu-content-border'
-  | '--vis-dropdown-menu-content-foreground'
-  | '--vis-dropdown-menu-item-actions-foreground'
-  | '--vis-dropdown-menu-item-background'
-  | '--vis-dropdown-menu-item-foreground'
-  | '--vis-dropdown-menu-item-selected-background'
-  | '--vis-dropdown-menu-item-selected-foreground'
-  | '--vis-dropdown-menu-label-foreground'
-  | '--vis-dropdown-menu-note-foreground'
-  | '--vis-dropdown-menu-separator-background'
-  | '--vis-dropdown-menu-trigger-foreground'
-  | '--vis-edge'
-  | '--vis-field-height'
-  | '--vis-field-icon-action'
-  | '--vis-field-icon-row'
-  | '--vis-field-inset'
-  | '--vis-field-padding'
-  | '--vis-field-radius'
-  | '--vis-file-bar-edge-width'
-  | '--vis-file-tab-icon-chip'
-  | '--vis-float-shadow'
-  | '--vis-floating-window-background'
-  | '--vis-floating-window-bar-background'
-  | '--vis-floating-window-bar-border'
-  | '--vis-floating-window-bar-foreground'
-  | '--vis-floating-window-border'
-  | '--vis-floating-window-foreground'
-  | '--vis-focus-thin-width'
-  | '--vis-focus-width'
-  | '--vis-font-app'
-  | '--vis-font-code'
-  | '--vis-font-size-adjust'
-  | '--vis-footer-height'
-  | '--vis-form-label-foreground'
-  | '--vis-header-background'
-  | '--vis-header-border'
-  | '--vis-header-foreground'
-  | '--vis-header-height'
-  | '--vis-header-icon-action'
-  | '--vis-header-icon-mark'
-  | '--vis-header-icon-row'
-  | '--vis-hover-opacity'
-  | '--vis-icon-action'
-  | '--vis-icon-button-foreground'
-  | '--vis-icon-chip'
-  | '--vis-icon-mark'
-  | '--vis-icon-row'
-  | '--vis-icon-text'
-  | '--vis-icon-text-foreground'
-  | '--vis-inactive-sort-opacity'
-  | '--vis-inline-button-foreground'
-  | '--vis-inline-button-height'
-  | '--vis-inline-icon-row'
-  | '--vis-input-background'
-  | '--vis-input-foreground'
-  | '--vis-input-wrapper-foreground'
-  | '--vis-item-background'
-  | '--vis-item-choice-background'
-  | '--vis-item-choice-border'
-  | '--vis-item-choice-cell-background'
-  | '--vis-item-choice-cell-foreground'
-  | '--vis-item-choice-cell-layout-background'
-  | '--vis-item-choice-foreground'
-  | '--vis-item-confirm-background'
-  | '--vis-item-confirm-foreground'
-  | '--vis-item-foreground'
-  | '--vis-item-group-background'
-  | '--vis-item-height'
-  | '--vis-item-icon-action'
-  | '--vis-item-icon-mark'
-  | '--vis-item-icon-row'
-  | '--vis-item-option-background'
-  | '--vis-item-option-foreground'
-  | '--vis-item-small-height'
-  | '--vis-kbd-background'
-  | '--vis-kbd-border'
-  | '--vis-kbd-foreground'
-  | '--vis-kbd-radius'
-  | '--vis-leading-body'
-  | '--vis-leading-chip'
-  | '--vis-leading-display'
-  | '--vis-leading-head'
-  | '--vis-leading-message'
-  | '--vis-leading-meta'
-  | '--vis-leading-subhead'
-  | '--vis-leading-title'
-  | '--vis-leading-ui'
-  | '--vis-level-slider-background'
-  | '--vis-level-slider-fill-background'
-  | '--vis-level-slider-foreground'
-  | '--vis-load-more-foreground'
-  | '--vis-menu-action-height'
-  | '--vis-menu-gap'
-  | '--vis-menu-icon-action'
-  | '--vis-menu-icon-mark'
-  | '--vis-menu-icon-row'
-  | '--vis-menu-inset'
-  | '--vis-menu-padding'
-  | '--vis-menu-radius'
-  | '--vis-menu-row-height'
-  | '--vis-menu-shadow'
-  | '--vis-model-picker-background'
-  | '--vis-model-picker-font'
-  | '--vis-model-picker-foreground'
-  | '--vis-model-picker-gap'
-  | '--vis-model-picker-icon-row'
-  | '--vis-model-picker-inset'
-  | '--vis-model-picker-leading'
-  | '--vis-model-picker-row-height'
-  | '--vis-model-picker-selected-background'
-  | '--vis-model-picker-selected-foreground'
-  | '--vis-model-picker-text'
-  | '--vis-model-picker-weight'
-  | '--vis-muted-opacity'
-  | '--vis-navigation-row-height'
-  | '--vis-note-opacity'
-  | '--vis-option-height'
-  | '--vis-pane-header-height'
-  | '--vis-panel-duration'
-  | '--vis-phase-meta-foreground'
-  | '--vis-phase-meta-icon-row'
-  | '--vis-picker-font'
-  | '--vis-picker-gap'
-  | '--vis-picker-height'
-  | '--vis-picker-icon-mark'
-  | '--vis-picker-icon-row'
-  | '--vis-picker-inset'
-  | '--vis-picker-leading'
-  | '--vis-picker-radius'
-  | '--vis-picker-selected-weight'
-  | '--vis-picker-text'
-  | '--vis-picker-weight'
-  | '--vis-popover-content-background'
-  | '--vis-popover-content-border'
-  | '--vis-popover-content-foreground'
-  | '--vis-popover-icon-action'
-  | '--vis-popover-icon-mark'
-  | '--vis-popover-icon-row'
-  | '--vis-popover-radius'
-  | '--vis-popover-shadow'
-  | '--vis-preview-background'
-  | '--vis-preview-border'
-  | '--vis-preview-radius'
-  | '--vis-project-item-height'
-  | '--vis-project-row-height'
-  | '--vis-provider-row-height'
-  | '--vis-provider-selected-background'
-  | '--vis-queue-action-height'
-  | '--vis-queue-background'
-  | '--vis-queue-editor-height'
-  | '--vis-queue-foreground'
-  | '--vis-queue-icon-action'
-  | '--vis-queue-icon-mark'
-  | '--vis-queue-icon-row'
-  | '--vis-queue-paste-height'
-  | '--vis-queue-row-height'
-  | '--vis-queue-scrim'
-  | '--vis-radio-accent'
-  | '--vis-radio-group-foreground'
-  | '--vis-radio-row-height'
-  | '--vis-range-slider-accent'
-  | '--vis-range-slider-thumb-background'
-  | '--vis-range-slider-track-background'
-  | '--vis-range-thumb-size'
-  | '--vis-range-track-size'
-  | '--vis-result-title-foreground'
-  | '--vis-row-gap'
-  | '--vis-row-height'
-  | '--vis-save-status-foreground'
-  | '--vis-save-status-icon-row'
-  | '--vis-search-background'
-  | '--vis-search-border'
-  | '--vis-search-font'
-  | '--vis-search-foreground'
-  | '--vis-search-gap'
-  | '--vis-search-height'
-  | '--vis-search-icon-action'
-  | '--vis-search-icon-mark'
-  | '--vis-search-icon-row'
-  | '--vis-search-inset'
-  | '--vis-search-leading'
-  | '--vis-search-margin'
-  | '--vis-search-radius'
-  | '--vis-search-text'
-  | '--vis-search-weight'
-  | '--vis-secondary-opacity'
-  | '--vis-section-gap'
-  | '--vis-select-content-background'
-  | '--vis-select-content-border'
-  | '--vis-select-content-foreground'
-  | '--vis-select-item-background'
-  | '--vis-select-item-foreground'
-  | '--vis-select-item-selected-background'
-  | '--vis-select-item-selected-foreground'
-  | '--vis-select-trigger-background'
-  | '--vis-select-trigger-foreground'
-  | '--vis-selection-box-border'
-  | '--vis-selection-edge-width'
-  | '--vis-session-background'
-  | '--vis-session-current-background'
-  | '--vis-session-foreground'
-  | '--vis-session-header-height'
-  | '--vis-session-icon-action'
-  | '--vis-session-icon-mark'
-  | '--vis-session-icon-row'
-  | '--vis-session-row-height'
-  | '--vis-session-selected-background'
-  | '--vis-setting-info-foreground'
-  | '--vis-setting-info-icon-action'
-  | '--vis-settings-close-icon'
-  | '--vis-settings-gap'
-  | '--vis-settings-header-height'
-  | '--vis-settings-icon-action'
-  | '--vis-settings-icon-mark'
-  | '--vis-settings-icon-row'
-  | '--vis-settings-picker-width'
-  | '--vis-settings-row-height'
-  | '--vis-settings-search-background'
-  | '--vis-settings-search-border'
-  | '--vis-settings-search-icon-action'
-  | '--vis-settings-search-icon-mark'
-  | '--vis-settings-search-icon-row'
-  | '--vis-sheet-background'
-  | '--vis-sheet-duration'
-  | '--vis-sheet-scrim'
-  | '--vis-sidebar-icon-action'
-  | '--vis-sidebar-icon-mark'
-  | '--vis-sidebar-icon-row'
-  | '--vis-sidebar-search-background'
-  | '--vis-sidebar-toggle-foreground'
-  | '--vis-skeleton-background'
-  | '--vis-slider-height'
-  | '--vis-small-action-size'
-  | '--vis-small-label-text'
-  | '--vis-space-action'
-  | '--vis-space-button'
-  | '--vis-space-compact'
-  | '--vis-space-control'
-  | '--vis-space-control-wide'
-  | '--vis-space-hairline'
-  | '--vis-space-hero'
-  | '--vis-space-lg'
-  | '--vis-space-md'
-  | '--vis-space-panel'
-  | '--vis-space-rail'
-  | '--vis-space-sheet'
-  | '--vis-space-sm'
-  | '--vis-space-tab'
-  | '--vis-space-touch'
-  | '--vis-space-tray'
-  | '--vis-space-wide'
-  | '--vis-space-xl'
-  | '--vis-space-xs'
-  | '--vis-space-xxl'
-  | '--vis-spinner-foreground'
-  | '--vis-status-background'
-  | '--vis-status-foreground'
-  | '--vis-status-icon-action'
-  | '--vis-status-icon-mark'
-  | '--vis-status-icon-row'
-  | '--vis-status-mark-size'
-  | '--vis-subtle-opacity'
-  | '--vis-surface-radius'
-  | '--vis-swatch-editor-background'
-  | '--vis-swatch-editor-foreground'
-  | '--vis-swatch-picker-foreground'
-  | '--vis-switch-background'
-  | '--vis-switch-checked-background'
-  | '--vis-switch-height'
-  | '--vis-switch-inset'
-  | '--vis-switch-radius'
-  | '--vis-switch-small-height'
-  | '--vis-switch-thumb-background'
-  | '--vis-tab-background'
-  | '--vis-tab-foreground'
-  | '--vis-tab-icon-mark'
-  | '--vis-tab-icon-row'
-  | '--vis-tab-selected-background'
-  | '--vis-tab-selected-foreground'
-  | '--vis-table-background'
-  | '--vis-table-border'
-  | '--vis-table-radius'
-  | '--vis-tabs-background'
-  | '--vis-tabs-foreground'
-  | '--vis-team-icon-action'
-  | '--vis-team-icon-mark'
-  | '--vis-team-icon-row'
-  | '--vis-text-body'
-  | '--vis-text-chip'
-  | '--vis-text-display'
-  | '--vis-text-foreground'
-  | '--vis-text-head'
-  | '--vis-text-message'
-  | '--vis-text-meta'
-  | '--vis-text-subhead'
-  | '--vis-text-title'
-  | '--vis-text-ui'
-  | '--vis-textarea-background'
-  | '--vis-textarea-foreground'
-  | '--vis-textarea-grow-max'
-  | '--vis-textarea-grow-min'
-  | '--vis-textarea-height'
-  | '--vis-time-label-foreground'
-  | '--vis-time-label-icon-row'
-  | '--vis-toast-background'
-  | '--vis-toast-border'
-  | '--vis-toast-foreground'
-  | '--vis-toast-meter-size'
-  | '--vis-toast-radius'
-  | '--vis-toast-shadow'
-  | '--vis-toggle-background'
-  | '--vis-toggle-foreground'
-  | '--vis-toggle-group-background'
-  | '--vis-toggle-group-border'
-  | '--vis-toggle-group-item-background'
-  | '--vis-toggle-group-item-foreground'
-  | '--vis-toggle-group-item-selected-background'
-  | '--vis-toggle-group-item-selected-foreground'
-  | '--vis-toggle-radius'
-  | '--vis-toggle-selected-background'
-  | '--vis-toggle-selected-foreground'
-  | '--vis-tooltip-content-background'
-  | '--vis-tooltip-content-border'
-  | '--vis-tooltip-content-foreground'
-  | '--vis-tooltip-radius'
-  | '--vis-tooltip-shadow'
-  | '--vis-tooltip-trigger-foreground'
-  | '--vis-touch-target'
-  | '--vis-tracking-action'
-  | '--vis-tracking-band'
-  | '--vis-tracking-brand'
-  | '--vis-tracking-display'
-  | '--vis-tracking-group'
-  | '--vis-tracking-heading'
-  | '--vis-tracking-headline'
-  | '--vis-tracking-wordmark'
-  | '--vis-transcript-background'
-  | '--vis-transcript-font'
-  | '--vis-transcript-foreground'
-  | '--vis-transcript-icon-action'
-  | '--vis-transcript-icon-chip'
-  | '--vis-transcript-icon-mark'
-  | '--vis-transcript-icon-row'
-  | '--vis-transcript-icon-text'
-  | '--vis-transcript-inset'
-  | '--vis-transcript-leading'
-  | '--vis-transcript-row-height'
-  | '--vis-transcript-text'
-  | '--vis-transcript-weight'
-  | '--vis-viewer-bar-background'
-  | '--vis-viewer-bar-foreground'
-  | '--vis-viewer-file-actions-foreground'
-  | '--vis-viewer-float-background'
-  | '--vis-viewer-float-foreground'
-  | '--vis-viewer-footer-background'
-  | '--vis-viewer-footer-foreground'
-  | '--vis-viewer-icon-action'
-  | '--vis-viewer-icon-row'
-  | '--vis-viewer-island-background'
-  | '--vis-viewer-island-foreground'
-  | '--vis-viewer-size-foreground'
-  | '--vis-viewer-stage-background'
-  | '--vis-visualization-font'
-  | '--vis-visualization-inset'
-  | '--vis-visualization-leading'
-  | '--vis-visualization-text'
-  | '--vis-weight-brand'
-  | '--vis-weight-display'
-  | '--vis-weight-heading'
-  | '--vis-weight-label'
-  | '--vis-weight-regular'
-  | '--vis-weight-strong'
-  | '--vis-window-bar-height'
-  | '--vis-window-icon-action'
-  | '--vis-window-icon-row'
-  | '--vis-window-radius'
-  | '--vis-window-shadow'
-  | '--vis-zoom-duration';
+export const themeProperties = [
+  '--action-gap',
+  '--action-row-height',
+  '--activity-row-height',
+  '--activity-verb-width',
+  '--alert-background',
+  '--alert-border',
+  '--alert-foreground',
+  '--alert-height',
+  '--alert-icon-action',
+  '--alert-icon-row',
+  '--alert-radius',
+  '--annotation-font',
+  '--annotation-line',
+  '--annotation-weight',
+  '--application-row-height',
+  '--artifact-scrim',
+  '--avatar-background',
+  '--avatar-foreground',
+  '--avatar-large-size',
+  '--avatar-size',
+  '--avatar-small-size',
+  '--badge-opacity',
+  '--button-background',
+  '--button-border',
+  '--button-foreground',
+  '--button-height',
+  '--button-icon-action',
+  '--button-icon-mark',
+  '--button-icon-row',
+  '--button-inset',
+  '--button-padding',
+  '--button-radius',
+  '--calendar-day-height',
+  '--canvas-title-text',
+  '--checkbox-background',
+  '--checkbox-border',
+  '--checkbox-foreground',
+  '--checkbox-icon-mark',
+  '--chip-line',
+  '--choice-height',
+  '--choice-mark-size',
+  '--closable-background',
+  '--closable-border',
+  '--closable-foreground',
+  '--close-button-foreground',
+  '--close-icon-action',
+  '--code-background',
+  '--code-border',
+  '--code-radius',
+  '--collapsible-content-background',
+  '--collapsible-content-foreground',
+  '--collapsible-trigger-foreground',
+  '--commit-input-background',
+  '--commit-input-foreground',
+  '--compact-height',
+  '--composer-action-height',
+  '--composer-background',
+  '--composer-border',
+  '--composer-font',
+  '--composer-foreground',
+  '--composer-gap',
+  '--composer-icon-action',
+  '--composer-icon-chip',
+  '--composer-icon-mark',
+  '--composer-icon-row',
+  '--composer-icon-text',
+  '--composer-inset',
+  '--composer-leading',
+  '--composer-line-padding',
+  '--composer-min-height',
+  '--composer-model-inset',
+  '--composer-padding',
+  '--composer-radius',
+  '--composer-text',
+  '--composer-weight',
+  '--confirm-height',
+  '--control-duration',
+  '--control-height',
+  '--control-min-width',
+  '--control-radius',
+  '--copy-button-foreground',
+  '--copy-button-icon-action',
+  '--copy-button-icon-mark',
+  '--crop-scrim',
+  '--diagnostics-row-height',
+  '--diagram-font',
+  '--diagram-text',
+  '--dialog-content-background',
+  '--dialog-content-border',
+  '--dialog-content-foreground',
+  '--dialog-description-foreground',
+  '--dialog-foreground',
+  '--dialog-header-background',
+  '--dialog-header-border',
+  '--dialog-header-foreground',
+  '--dialog-height',
+  '--dialog-pane-header-background',
+  '--dialog-pane-header-border',
+  '--dialog-pane-header-foreground',
+  '--dialog-radius',
+  '--dialog-shadow',
+  '--dialog-title-foreground',
+  '--dictate-foreground',
+  '--dictate-icon-action',
+  '--diff-add-rail-width',
+  '--diff-detail-text',
+  '--diff-hunk-leading',
+  '--diff-leading',
+  '--diff-text',
+  '--diff-tree-leading',
+  '--digest-tab-height',
+  '--disabled-action-opacity',
+  '--disabled-choice-opacity',
+  '--disabled-file-opacity',
+  '--disabled-item-opacity',
+  '--disabled-muted-opacity',
+  '--disabled-opacity',
+  '--disabled-pager-opacity',
+  '--disclosure-height',
+  '--divider-opacity',
+  '--draft-actions-background',
+  '--draft-actions-border',
+  '--draft-actions-icon-action',
+  '--drag-opacity',
+  '--dropdown-menu-content-background',
+  '--dropdown-menu-content-border',
+  '--dropdown-menu-content-foreground',
+  '--dropdown-menu-item-actions-foreground',
+  '--dropdown-menu-item-background',
+  '--dropdown-menu-item-foreground',
+  '--dropdown-menu-item-selected-background',
+  '--dropdown-menu-item-selected-foreground',
+  '--dropdown-menu-label-foreground',
+  '--dropdown-menu-note-foreground',
+  '--dropdown-menu-separator-background',
+  '--dropdown-menu-trigger-foreground',
+  '--edge',
+  '--field-height',
+  '--field-icon-action',
+  '--field-icon-row',
+  '--field-inset',
+  '--field-padding',
+  '--field-radius',
+  '--file-bar-edge-width',
+  '--file-tab-icon-chip',
+  '--float-shadow',
+  '--floating-window-background',
+  '--floating-window-bar-background',
+  '--floating-window-bar-border',
+  '--floating-window-bar-foreground',
+  '--floating-window-border',
+  '--floating-window-foreground',
+  '--focus-thin-width',
+  '--focus-width',
+  '--font-app',
+  '--font-code',
+  '--font-size-adjust',
+  '--footer-height',
+  '--form-label-foreground',
+  '--header-background',
+  '--header-border',
+  '--header-foreground',
+  '--header-height',
+  '--header-icon-action',
+  '--header-icon-mark',
+  '--header-icon-row',
+  '--hover-opacity',
+  '--icon-action',
+  '--icon-button-foreground',
+  '--icon-chip',
+  '--icon-mark',
+  '--icon-row',
+  '--icon-text',
+  '--icon-text-foreground',
+  '--inactive-sort-opacity',
+  '--inline-button-foreground',
+  '--inline-button-height',
+  '--inline-icon-row',
+  '--input-background',
+  '--input-foreground',
+  '--input-wrapper-foreground',
+  '--item-background',
+  '--item-choice-background',
+  '--item-choice-border',
+  '--item-choice-cell-background',
+  '--item-choice-cell-foreground',
+  '--item-choice-cell-layout-background',
+  '--item-choice-foreground',
+  '--item-confirm-background',
+  '--item-confirm-foreground',
+  '--item-foreground',
+  '--item-group-background',
+  '--item-height',
+  '--item-icon-action',
+  '--item-icon-mark',
+  '--item-icon-row',
+  '--item-option-background',
+  '--item-option-foreground',
+  '--item-small-height',
+  '--kbd-background',
+  '--kbd-border',
+  '--kbd-foreground',
+  '--kbd-radius',
+  '--leading-body',
+  '--leading-chip',
+  '--leading-display',
+  '--leading-head',
+  '--leading-message',
+  '--leading-meta',
+  '--leading-subhead',
+  '--leading-title',
+  '--leading-ui',
+  '--level-slider-background',
+  '--level-slider-fill-background',
+  '--level-slider-foreground',
+  '--load-more-foreground',
+  '--menu-action-height',
+  '--menu-gap',
+  '--menu-icon-action',
+  '--menu-icon-mark',
+  '--menu-icon-row',
+  '--menu-inset',
+  '--menu-padding',
+  '--menu-radius',
+  '--menu-row-height',
+  '--menu-shadow',
+  '--model-picker-background',
+  '--model-picker-font',
+  '--model-picker-foreground',
+  '--model-picker-gap',
+  '--model-picker-icon-row',
+  '--model-picker-inset',
+  '--model-picker-leading',
+  '--model-picker-row-height',
+  '--model-picker-selected-background',
+  '--model-picker-selected-foreground',
+  '--model-picker-text',
+  '--model-picker-weight',
+  '--muted-opacity',
+  '--navigation-row-height',
+  '--note-opacity',
+  '--option-height',
+  '--palette-accent',
+  '--palette-ai-bubble-bg',
+  '--palette-ai-bubble-fg',
+  '--palette-ai-role-fg',
+  '--palette-answer-bg',
+  '--palette-answer-fg',
+  '--palette-answer-sep-fg',
+  '--palette-bg',
+  '--palette-box-bg',
+  '--palette-box-fg',
+  '--palette-button-bg',
+  '--palette-button-fg',
+  '--palette-cancelled-bg',
+  '--palette-cancelled-fg',
+  '--palette-code-bg',
+  '--palette-code-border',
+  '--palette-code-duration',
+  '--palette-code-err-bg',
+  '--palette-code-error',
+  '--palette-code-error-result',
+  '--palette-code-fg',
+  '--palette-code-ok-bg',
+  '--palette-code-result',
+  '--palette-code-success',
+  '--palette-code-syntax-comment',
+  '--palette-code-syntax-keyword',
+  '--palette-code-syntax-number',
+  '--palette-code-syntax-special',
+  '--palette-code-syntax-string',
+  '--palette-dialog-border',
+  '--palette-dialog-fg',
+  '--palette-dialog-hint',
+  '--palette-dialog-hint-key',
+  '--palette-dialog-title-bg',
+  '--palette-dialog-title-fg',
+  '--palette-dim',
+  '--palette-err',
+  '--palette-err-edge',
+  '--palette-err-surface',
+  '--palette-fg',
+  '--palette-field-edge',
+  '--palette-footer-error',
+  '--palette-footer-fg',
+  '--palette-footer-muted',
+  '--palette-footer-spinner',
+  '--palette-footer-strong',
+  '--palette-footer-warning',
+  '--palette-hover',
+  '--palette-input-field-bg',
+  '--palette-level-machine',
+  '--palette-level-project',
+  '--palette-line',
+  '--palette-line2',
+  '--palette-link-fg',
+  '--palette-link-hover-fg',
+  '--palette-md-h1-fg',
+  '--palette-md-h2-fg',
+  '--palette-md-h3-fg',
+  '--palette-ok',
+  '--palette-ok-surface',
+  '--palette-page',
+  '--palette-panel2',
+  '--palette-primary',
+  '--palette-primary-fg',
+  '--palette-project-header',
+  '--palette-project-header-active',
+  '--palette-project-header-border',
+  '--palette-result-bg',
+  '--palette-result-path-bg',
+  '--palette-result-path-fg',
+  '--palette-set-sessions',
+  '--palette-set-spaces',
+  '--palette-standing',
+  '--palette-surface',
+  '--palette-turn-separator-bg',
+  '--palette-turn-separator-fg',
+  '--palette-user-bubble-bg',
+  '--palette-user-bubble-fg',
+  '--palette-user-role-fg',
+  '--palette-warning',
+  '--palette-warning-bg',
+  '--palette-warning-border',
+  '--pane-header-height',
+  '--panel-duration',
+  '--phase-meta-foreground',
+  '--phase-meta-icon-row',
+  '--picker-font',
+  '--picker-gap',
+  '--picker-height',
+  '--picker-icon-mark',
+  '--picker-icon-row',
+  '--picker-inset',
+  '--picker-leading',
+  '--picker-radius',
+  '--picker-selected-weight',
+  '--picker-text',
+  '--picker-weight',
+  '--popover-content-background',
+  '--popover-content-border',
+  '--popover-content-foreground',
+  '--popover-icon-action',
+  '--popover-icon-mark',
+  '--popover-icon-row',
+  '--popover-radius',
+  '--popover-shadow',
+  '--preview-background',
+  '--preview-border',
+  '--preview-radius',
+  '--project-item-height',
+  '--project-row-height',
+  '--provider-row-height',
+  '--provider-selected-background',
+  '--queue-action-height',
+  '--queue-background',
+  '--queue-editor-height',
+  '--queue-foreground',
+  '--queue-icon-action',
+  '--queue-icon-mark',
+  '--queue-icon-row',
+  '--queue-paste-height',
+  '--queue-row-height',
+  '--queue-scrim',
+  '--radio-accent',
+  '--radio-group-foreground',
+  '--radio-row-height',
+  '--range-slider-accent',
+  '--range-slider-thumb-background',
+  '--range-slider-track-background',
+  '--range-thumb-size',
+  '--range-track-size',
+  '--result-title-foreground',
+  '--row-gap',
+  '--row-height',
+  '--save-status-foreground',
+  '--save-status-icon-row',
+  '--search-background',
+  '--search-border',
+  '--search-font',
+  '--search-foreground',
+  '--search-gap',
+  '--search-height',
+  '--search-icon-action',
+  '--search-icon-mark',
+  '--search-icon-row',
+  '--search-inset',
+  '--search-leading',
+  '--search-margin',
+  '--search-radius',
+  '--search-text',
+  '--search-weight',
+  '--secondary-opacity',
+  '--section-gap',
+  '--select-content-background',
+  '--select-content-border',
+  '--select-content-foreground',
+  '--select-item-background',
+  '--select-item-foreground',
+  '--select-item-selected-background',
+  '--select-item-selected-foreground',
+  '--select-trigger-background',
+  '--select-trigger-foreground',
+  '--selection-box-border',
+  '--selection-edge-width',
+  '--session-background',
+  '--session-current-background',
+  '--session-foreground',
+  '--session-header-height',
+  '--session-icon-action',
+  '--session-icon-mark',
+  '--session-icon-row',
+  '--session-row-height',
+  '--session-selected-background',
+  '--setting-info-foreground',
+  '--setting-info-icon-action',
+  '--settings-close-icon',
+  '--settings-gap',
+  '--settings-header-height',
+  '--settings-icon-action',
+  '--settings-icon-mark',
+  '--settings-icon-row',
+  '--settings-picker-width',
+  '--settings-row-height',
+  '--settings-search-background',
+  '--settings-search-border',
+  '--settings-search-icon-action',
+  '--settings-search-icon-mark',
+  '--settings-search-icon-row',
+  '--sheet-background',
+  '--sheet-duration',
+  '--sheet-scrim',
+  '--sidebar-icon-action',
+  '--sidebar-icon-mark',
+  '--sidebar-icon-row',
+  '--sidebar-search-background',
+  '--sidebar-toggle-foreground',
+  '--skeleton-background',
+  '--slider-height',
+  '--small-action-size',
+  '--small-label-text',
+  '--space-action',
+  '--space-button',
+  '--space-compact',
+  '--space-control',
+  '--space-control-wide',
+  '--space-hairline',
+  '--space-hero',
+  '--space-lg',
+  '--space-md',
+  '--space-panel',
+  '--space-rail',
+  '--space-sheet',
+  '--space-sm',
+  '--space-tab',
+  '--space-touch',
+  '--space-tray',
+  '--space-wide',
+  '--space-xl',
+  '--space-xs',
+  '--space-xxl',
+  '--spinner-foreground',
+  '--status-background',
+  '--status-foreground',
+  '--status-icon-action',
+  '--status-icon-mark',
+  '--status-icon-row',
+  '--status-mark-size',
+  '--subtle-opacity',
+  '--surface-radius',
+  '--swatch-editor-background',
+  '--swatch-editor-foreground',
+  '--swatch-picker-foreground',
+  '--switch-background',
+  '--switch-checked-background',
+  '--switch-height',
+  '--switch-inset',
+  '--switch-radius',
+  '--switch-small-height',
+  '--switch-thumb-background',
+  '--tab-background',
+  '--tab-foreground',
+  '--tab-icon-mark',
+  '--tab-icon-row',
+  '--tab-selected-background',
+  '--tab-selected-foreground',
+  '--table-background',
+  '--table-border',
+  '--table-radius',
+  '--tabs-background',
+  '--tabs-foreground',
+  '--team-icon-action',
+  '--team-icon-mark',
+  '--team-icon-row',
+  '--text-body',
+  '--text-chip',
+  '--text-display',
+  '--text-foreground',
+  '--text-head',
+  '--text-message',
+  '--text-meta',
+  '--text-subhead',
+  '--text-title',
+  '--text-ui',
+  '--textarea-background',
+  '--textarea-foreground',
+  '--textarea-grow-max',
+  '--textarea-grow-min',
+  '--textarea-height',
+  '--time-label-foreground',
+  '--time-label-icon-row',
+  '--toast-background',
+  '--toast-border',
+  '--toast-foreground',
+  '--toast-meter-size',
+  '--toast-radius',
+  '--toast-shadow',
+  '--toggle-background',
+  '--toggle-foreground',
+  '--toggle-group-background',
+  '--toggle-group-border',
+  '--toggle-group-item-background',
+  '--toggle-group-item-foreground',
+  '--toggle-group-item-selected-background',
+  '--toggle-group-item-selected-foreground',
+  '--toggle-radius',
+  '--toggle-selected-background',
+  '--toggle-selected-foreground',
+  '--tooltip-content-background',
+  '--tooltip-content-border',
+  '--tooltip-content-foreground',
+  '--tooltip-radius',
+  '--tooltip-shadow',
+  '--tooltip-trigger-foreground',
+  '--touch-target',
+  '--tracking-action',
+  '--tracking-band',
+  '--tracking-brand',
+  '--tracking-display',
+  '--tracking-group',
+  '--tracking-heading',
+  '--tracking-headline',
+  '--tracking-wordmark',
+  '--transcript-background',
+  '--transcript-font',
+  '--transcript-foreground',
+  '--transcript-icon-action',
+  '--transcript-icon-chip',
+  '--transcript-icon-mark',
+  '--transcript-icon-row',
+  '--transcript-icon-text',
+  '--transcript-inset',
+  '--transcript-leading',
+  '--transcript-row-height',
+  '--transcript-text',
+  '--transcript-weight',
+  '--viewer-bar-background',
+  '--viewer-bar-foreground',
+  '--viewer-file-actions-foreground',
+  '--viewer-float-background',
+  '--viewer-float-foreground',
+  '--viewer-footer-background',
+  '--viewer-footer-foreground',
+  '--viewer-icon-action',
+  '--viewer-icon-row',
+  '--viewer-island-background',
+  '--viewer-island-foreground',
+  '--viewer-size-foreground',
+  '--viewer-stage-background',
+  '--visualization-font',
+  '--visualization-inset',
+  '--visualization-leading',
+  '--visualization-text',
+  '--weight-brand',
+  '--weight-display',
+  '--weight-heading',
+  '--weight-label',
+  '--weight-regular',
+  '--weight-strong',
+  '--window-bar-height',
+  '--window-icon-action',
+  '--window-icon-row',
+  '--window-radius',
+  '--window-shadow',
+  '--zoom-duration',
+] as const;
+export type ThemeProperty = typeof themeProperties[number];

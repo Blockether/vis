@@ -126,7 +126,7 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
         <ButtonBase
           type="button"
           autoFocus
-          className="flex flex-1 items-center justify-center bg-panel-2 face-app type-ui emphasis-strong text-dialog-hint transition-colors enabled:hover:text-fg enabled:active:bg-hover focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none"
+          className="flex flex-1 items-center justify-center bg-panel-2 face-app type-ui emphasis-strong text-dialog-hint transition-colors enabled:hover:text-fg enabled:active:bg-hover focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none"
           onClick={onKeep}
         >
           {keepLabel}
@@ -134,7 +134,7 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
         <ButtonBase
           type="button"
           disabled={isBusy}
-          className="flex flex-1 items-center justify-center border-l border-err-edge bg-err-surface face-app type-ui emphasis-strong text-err-ink transition-colors active:bg-err active:text-white focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-err/70 disabled:opacity-(--vis-disabled-action-opacity) motion-reduce:transition-none"
+          className="flex flex-1 items-center justify-center border-l border-err-edge bg-err-surface face-app type-ui emphasis-strong text-err-ink transition-colors active:bg-err active:text-white focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-err/70 disabled:opacity-(--disabled-action-opacity) motion-reduce:transition-none"
           onClick={onConfirm}
         >
           {confirmLabel}
@@ -264,9 +264,9 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
       data-slot="item-choice-cell"
       aria-pressed={selected}
       className={cn(
-        'flex min-h-(--vis-touch-target) min-w-0 items-center gap-(--layout-md) text-left transition-[background-color,color,transform,translate,scale,rotate] focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge active:scale-[0.99] disabled:opacity-(--vis-disabled-choice-opacity) motion-reduce:transition-none',
+        'flex min-h-(--touch-target) min-w-0 items-center gap-(--layout-md) text-left transition-[background-color,color,transform,translate,scale,rotate] focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge active:scale-[0.99] disabled:opacity-(--disabled-choice-opacity) motion-reduce:transition-none',
         inset,
-        isLeaf ? 'mouse:min-h-(--vis-touch-target)' : 'justify-between py-(--layout-sm) mouse:min-h-(--vis-row-height)',
+        isLeaf ? 'mouse:min-h-(--touch-target)' : 'justify-between py-(--layout-sm) mouse:min-h-(--row-height)',
         fill,
         className,
       )}
@@ -284,7 +284,7 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
         aria-label={leadingAction.label}
         disabled={leadingAction.disabled}
         onClick={leadingAction.onClick}
-        className={cn(iconControlClass, 'grid min-h-(--vis-touch-target) place-items-center transition-colors disabled:opacity-(--vis-disabled-choice-opacity) motion-reduce:transition-none mouse:min-h-(--vis-touch-target)', selected ? 'text-accent-ink hover:text-white' : 'text-dialog-hint hover:text-accent-ink')}
+        className={cn(iconControlClass, 'grid min-h-(--touch-target) place-items-center transition-colors disabled:opacity-(--disabled-choice-opacity) motion-reduce:transition-none mouse:min-h-(--touch-target)', selected ? 'text-accent-ink hover:text-white' : 'text-dialog-hint hover:text-accent-ink')}
       >
         {leadingAction.icon}
       </ButtonBase>

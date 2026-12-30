@@ -45,9 +45,9 @@ const ZOOM_SETTLE_MS = 120;
 
 /** The paper of the board for each pattern. `plain` has none. */
 const PAPER: Record<ViewCanvasPattern, string | undefined> = {
-  dots: 'radial-gradient(var(--vis-color-line2) 1px, transparent 1px)',
-  grid: 'linear-gradient(var(--vis-color-line) 1px, transparent 1px), linear-gradient(90deg, var(--vis-color-line) 1px, transparent 1px)',
-  lines: 'linear-gradient(var(--vis-color-line) 1px, transparent 1px)',
+  dots: 'radial-gradient(var(--palette-line2) 1px, transparent 1px)',
+  grid: 'linear-gradient(var(--palette-line) 1px, transparent 1px), linear-gradient(90deg, var(--palette-line) 1px, transparent 1px)',
+  lines: 'linear-gradient(var(--palette-line) 1px, transparent 1px)',
   plain: undefined,
 };
 
@@ -815,7 +815,7 @@ function CanvasToolbar({
             aria-expanded={isTalkOpen}
             onClick={(event) => toggleBoardTalk(event.currentTarget)}
           >
-            <AppIcon name="chat" className="size-(--vis-icon-mark)" />
+            <AppIcon name="chat" className="size-(--icon-mark)" />
             {node.threads.length}
           </Button>
           {canComment && (
@@ -829,7 +829,7 @@ function CanvasToolbar({
               aria-pressed={isCommenting}
               onClick={() => setCommenting((held) => !held)}
             >
-              <PlusIcon className="size-(--vis-icon-mark)" />
+              <PlusIcon className="size-(--icon-mark)" />
               Comment
             </Button>
           )}
@@ -842,14 +842,14 @@ function CanvasToolbar({
           className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center border border-dialog-edge bg-ink shadow-float"
         >
           <Button size="icon" variant="outline" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>
-            <MinusIcon className="size-(--vis-icon-action)" />
+            <MinusIcon className="size-(--icon-action)" />
           </Button>
           <Button
             variant="ghost"
             size="sm"
             pressEffect="none"
             className="min-w-11 figures-table"
-            style={{ color: 'var(--vis-color-fg)' }}
+            style={{ color: 'var(--palette-fg)' }}
             aria-label="Full size"
             title="Full size"
             onClick={() => zoomBy()}
@@ -857,14 +857,14 @@ function CanvasToolbar({
             <span ref={label}>100%</span>
           </Button>
           <Button size="icon" variant="outline" aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>
-            <PlusIcon className="size-(--vis-icon-action)" />
+            <PlusIcon className="size-(--icon-action)" />
           </Button>
           <Button
             variant="ghost"
             size="sm"
             pressEffect="none"
             className="min-w-11"
-            style={{ color: 'var(--vis-color-fg)' }}
+            style={{ color: 'var(--palette-fg)' }}
             aria-label="Fit the board"
             title="Fit the board"
             onClick={fit}

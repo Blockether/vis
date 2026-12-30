@@ -475,7 +475,7 @@ function useSettingsDialog({
             : 'session-row-height type-navigation-detail emphasis-label',
         )}
       >
-        {machine && <Icon className="size-(--vis-icon-row) shrink-0" />}
+        {machine && <Icon className="size-(--icon-row) shrink-0" />}
         <span className="truncate">{label}</span>
       </Button>
     );
@@ -526,7 +526,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
           <span className="min-w-0 flex-1 truncate type-navigation-detail text-err" title={label}>Remove {label}?</span>
           <Button size="icon" variant="cancel" aria-label="Cancel" title="Cancel" disabled={busy}
             onClick={() => setRemoving(undefined)}>
-            <CloseIcon className="size-(--vis-icon-action)" />
+            <CloseIcon className="size-(--icon-action)" />
           </Button>
           <Button size="icon" variant="ghost" aria-label="Confirm removal" title="Remove from this device"
             className="text-err" disabled={busy} onClick={async () => {
@@ -539,7 +539,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
               }
               setBusy(false);
             }}>
-            <CheckIcon className="size-(--vis-icon-action)" />
+            <CheckIcon className="size-(--icon-action)" />
           </Button>
         </div>
         {removeError && <p role="alert">{removeError}</p>}
@@ -550,7 +550,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
         label: 'Remove',
         name: 'Remove machine',
         tone: 'danger',
-        icon: <TrashIcon className="size-(--vis-icon-row)" />,
+        icon: <TrashIcon className="size-(--icon-row)" />,
         onSelect: () => {
           setRemoveError(undefined);
           setRemoving(id);
@@ -566,10 +566,10 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
                 'flex project-row-height min-w-0 flex-1 items-center gap-(--layout-gap) text-left type-navigation-detail emphasis-label aria-expanded:text-foreground',
                 navigationState,
               )}>
-              {unavailable ? <CircleAlertIcon className="size-(--vis-icon-row) shrink-0 text-err" />
-                : <AddressIcon className="size-(--vis-icon-row) shrink-0" />}
+              {unavailable ? <CircleAlertIcon className="size-(--icon-row) shrink-0 text-err" />
+                : <AddressIcon className="size-(--icon-row) shrink-0" />}
               <span className="min-w-0 truncate">{label}</span>
-              {!unavailable && <ChevronIcon open={open} className="size-(--vis-icon-row) shrink-0" />}
+              {!unavailable && <ChevronIcon open={open} className="size-(--icon-row) shrink-0" />}
             </Button>
           )}
           {unavailable && (
@@ -594,7 +594,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
                   <Text variant="meta">Offline</Text>
                 </>
               )}
-              <RefreshIcon isBusy={checking} className="size-(--vis-icon-row) shrink-0" />
+              <RefreshIcon isBusy={checking} className="size-(--icon-row) shrink-0" />
             </Button>
           )}
         </div>
@@ -655,7 +655,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
                   setIsAdding((open) => !open);
                   clearSearchText();
                 }}>
-                <AddIcon className="size-(--vis-icon-row)" />
+                <AddIcon className="size-(--icon-row)" />
               </Button>
             </div>
             {machineList}
@@ -825,7 +825,7 @@ function SettingsBreadcrumb({ model, title, showPage }: { model: SettingsDialogM
           model.setIsAdding(false);
           setIsPageShown(false);
         }}>
-          <ChevronIcon back className="mx-(--layout-pixel) size-(--vis-icon-action)" />
+          <ChevronIcon back className="mx-(--layout-pixel) size-(--icon-action)" />
         </Button>
       )}
       <Text as="p" variant="label" className="flex min-w-0 overflow-hidden whitespace-pre rhythm-row">

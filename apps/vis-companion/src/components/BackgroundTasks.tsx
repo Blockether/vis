@@ -259,7 +259,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
                   setSelectedId(task.id);
                   setDetail(choosing ? 'output' : 'list');
                 }}>
-                <ChevronIcon open={!choosing} className="size-(--vis-icon-row) shrink-0" />
+                <ChevronIcon open={!choosing} className="size-(--icon-row) shrink-0" />
                 <span className="truncate">{name}</span>
               </Button>
               {!ended && (
@@ -269,7 +269,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
                     disabled={stopping} onClick={() => void cancel(task)}>
                     <StopIcon className={iconSize.mark} />
                   </Button>
-                  <span aria-hidden data-stop-rule className="h-(--vis-icon-row) w-px shrink-0 bg-edge-strong" />
+                  <span aria-hidden data-stop-rule className="h-(--icon-row) w-px shrink-0 bg-edge-strong" />
                 </>
               )}
               <span className="inline-flex shrink-0 justify-end min-w-[7ch] whitespace-nowrap type-trace-caption figures-table text-dialog-hint">
@@ -405,7 +405,7 @@ function TaskOutput({ client, sid, task, ended, onOpenView }: OutputProps) {
         <CopyButton label="Copy output" value={text} disabled={!text} size="sm" />
         {!expanded && (
           <Button variant="ghost" size="icon" aria-label="Expand output" title="Expand output" onClick={() => setExpanded(true)}>
-            <FullScreenIcon className="size-(--vis-icon-action)" />
+            <FullScreenIcon className="size-(--icon-action)" />
           </Button>
         )}
       </div>

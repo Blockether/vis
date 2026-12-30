@@ -88,7 +88,7 @@ async function checkActivity(page, base, touch) {
     assert.ok(measured.length);
     for (const group of measured) assert.deepEqual(group, [Math.max(mouse ? 20 : 28, compact - 8), row, 0, 0], 'Activity at ' + width);
   }
-  const override = await page.addStyleTag({ content: ':root { --vis-activity-row-height: 48px; --vis-transcript-icon-row: 18px; }' });
+  const override = await page.addStyleTag({ content: ':root { --activity-row-height: 48px; --transcript-icon-row: 18px; }' });
   const group = page.locator('[data-activity-group]').first();
   assert.deepEqual(await group.evaluate((node) => [node.querySelector('button').offsetHeight, node.firstElementChild.offsetWidth]), [48, 18]);
   await override.evaluate((node) => node.remove());
@@ -189,8 +189,8 @@ export async function checkSessionSizes(browser, base) {
       }
       await page.setViewportSize({ width: 320, height: 640 });
       const override = await page.addStyleTag({ content: `:root {
-        --vis-transcript-row-height: 34px; --vis-composer-action-height: 48px;
-        --vis-composer-model-inset: 10px; --vis-footer-height: 46px;
+        --transcript-row-height: 34px; --composer-action-height: 48px;
+        --composer-model-inset: 10px; --footer-height: 46px;
       }` });
       assert.deepEqual(await page.evaluate(() => {
         const model = document.querySelector('[data-composer-controls]');

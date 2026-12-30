@@ -143,7 +143,7 @@ function InputMarks({ inputs, className }: { inputs?: string[]; className: strin
   const label = `Reads ${inputs.join(', ')}`;
   return (
     <span role="img" aria-label={label} title={label} className={`flex shrink-0 items-center gap-(--layout-gap) ${className}`}>
-      {inputs.map((kind) => <ModalityIcon key={kind} kind={kind} className="size-(--vis-icon-row)" />)}
+      {inputs.map((kind) => <ModalityIcon key={kind} kind={kind} className="size-(--icon-row)" />)}
     </span>
   );
 }
@@ -156,7 +156,7 @@ function matchesQuery(provider: RouterProvider, model: string, words: string[]):
 
 
 /** A provider or model that opens settings instead of a pick. */
-const BLOCKED = 'opacity-(--vis-disabled-item-opacity) grayscale';
+const BLOCKED = 'opacity-(--disabled-item-opacity) grayscale';
 
 function usePicker({ client, sid, onClose, onPicked, onChoose, onManageProvider, pin, anchor }: Props) {
   const { fleet, pref, pick, picking } = useModelSelection({ client, sid, pin, onChoose, onPicked, onClose });
@@ -314,7 +314,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
                 onClick={() => manage()}
                 className="app-focus-ring picker-add"
               >
-                <PlusIcon className="size-(--vis-icon-row)" />
+                <PlusIcon className="size-(--icon-row)" />
                 <span className="truncate type-composer-copy emphasis-strong max-sm:hidden">Add provider</span>
               </ButtonBase>
             )}
@@ -527,7 +527,7 @@ function ModelDialog({ picker, options }: { picker: PickerView; options: Props }
         {providers !== null && onManageProvider && (
           <div className="sticky bottom-0 z-10 mt-auto shrink-0 border-t border-edge-strong bg-panel-2">
             <Item className="min-h-9 min-w-0 gap-(--layout-md) py-0 text-muted mouse:min-h-8" onClick={() => manage()}>
-              <PlusIcon className="size-(--vis-icon-action)" />
+              <PlusIcon className="size-(--icon-action)" />
               Add provider
             </Item>
           </div>
@@ -678,7 +678,7 @@ function ModelControls({ reasoning, knobs = [] }: Pick<Props, 'reasoning' | 'kno
           <div key={id} role="group" aria-label={label} className="border-t border-dialog-edge">
             <LevelSlider
               label={label}
-              icon={<Icon className="size-(--vis-icon-row) shrink-0" />}
+              icon={<Icon className="size-(--icon-row) shrink-0" />}
               levels={choices}
               value={value}
               name={levelName}
@@ -812,7 +812,7 @@ function PanelRow({
       aria-pressed={isActive}
       onClick={onPick}
       className={cn(
-        'app-focus-ring flex min-h-(--layout-model-height) w-full items-center gap-(--layout-model-gap) px-(--layout-model-inset) text-left picker-model disabled:opacity-(--vis-disabled-action-opacity)',
+        'app-focus-ring flex min-h-(--layout-model-height) w-full items-center gap-(--layout-model-gap) px-(--layout-model-inset) text-left picker-model disabled:opacity-(--disabled-action-opacity)',
         isBlocked && BLOCKED,
       )}
     >
@@ -871,7 +871,7 @@ function ModelRow({
       )}
       <InputMarks inputs={inputs} className="text-muted" />
       <span className="flex w-4 shrink-0 justify-center text-accent-ink" aria-hidden>
-        {isActive && <CheckIcon className="size-(--vis-icon-row)" />}
+        {isActive && <CheckIcon className="size-(--icon-row)" />}
       </span>
     </Item>
   );

@@ -44,14 +44,14 @@
 @utility level-slider-edge {
   position: absolute;
   inset: 0;
-  background: var(--vis-color-fg);
+  background: var(--palette-fg);
   clip-path: inset(0 calc((1 - var(--level-at)) * 100%) 0 calc(var(--level-at) * 100% - 3px));
 }
 
 /* A tick ends where the share of its level ends, as the edge does. It is cut in the middle,
    so it never crosses a word. */
 @utility level-slider-stop {
-  --stop-color: var(--vis-color-fg);
+  --stop-color: var(--palette-fg);
   position: absolute;
   inset-block: 0;
   width: 2px;
@@ -88,6 +88,6 @@
   align-items: center;
   gap: var(--layout-md);
   padding-inline: var(--layout-gutter);
-  color: var(--vis-color-fg);
+  color: var(--palette-fg);
   pointer-events: none;
 }

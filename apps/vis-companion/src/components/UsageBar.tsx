@@ -133,7 +133,7 @@ export function UsageBar({ client, sessionId, onManage, compact = false }: {
                     <span className="w-[4ch] figures-table" title={`${lowest.row.presentation?.label} left`}>{lowest.left}%</span>
                     <span className="ml-(--layout-sm) flex w-[calc(7ch+1rem)] items-center gap-(--layout-xs) whitespace-nowrap type-caption text-muted" title={reset && reset > now ? 'Resets in' : undefined}>
                       {reset && reset > now ? <>
-                        <AppIcon name="clock" className="size-(--vis-icon-mark) shrink-0" />
+                        <AppIcon name="clock" className="size-(--icon-mark) shrink-0" />
                         {resetIn(reset - now)}
                       </> : null}
                     </span>
@@ -144,7 +144,7 @@ export function UsageBar({ client, sessionId, onManage, compact = false }: {
           </div>
           <ButtonBase type="button" className="app-focus-ring flex min-h-10 shrink-0 items-center justify-between border-t border-edge px-(--layout-lg) hover:bg-hover"
             onClick={() => manage()}>
-            Manage Accounts…<ChevronIcon className="size-(--vis-icon-mark) text-muted" />
+            Manage Accounts…<ChevronIcon className="size-(--icon-mark) text-muted" />
           </ButtonBase>
         </PopoverContent>
       </Popover>

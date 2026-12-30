@@ -173,7 +173,7 @@ it('updates the inline transcript and switches presets in Application', async ()
 it('uses the Codex desktop font and the shared type scale in Modern', () => {
   const css = readFileSync('src/tokens.css', 'utf8');
   const modern = css.match(/:root\[data-style='modern'\]\s*\{([^}]+)\}/)?.[1];
-  expect(modern).toContain('--vis-font-app: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;');
-  expect(modern).not.toMatch(/--vis-(text|leading)-/);
-  expect(modern).toContain("--vis-font-code: 'JetBrains Mono Variable', monospace");
+  expect(modern).toContain('--font-app: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;');
+  expect(modern).not.toMatch(/--(text|leading)-/);
+  expect(modern).toContain("--font-code: 'JetBrains Mono Variable', monospace");
 });

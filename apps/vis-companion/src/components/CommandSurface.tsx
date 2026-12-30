@@ -327,7 +327,7 @@ export function CommandPalette({
                   role="option"
                   aria-selected={index === at}
                   aria-disabled={!isAvailable || undefined}
-                  className={`flex min-w-0 cursor-pointer items-baseline gap-(--layout-md) px-(--layout-gutter) py-(--layout-compact) ${index === at ? 'bg-dialog-title text-dialog-title-foreground' : 'text-dialog-foreground'} ${isAvailable ? '' : 'cursor-default opacity-(--vis-disabled-action-opacity)'}`}
+                  className={`flex min-w-0 cursor-pointer items-baseline gap-(--layout-md) px-(--layout-gutter) py-(--layout-compact) ${index === at ? 'bg-dialog-title text-dialog-title-foreground' : 'text-dialog-foreground'} ${isAvailable ? '' : 'cursor-default opacity-(--disabled-action-opacity)'}`}
                   onMouseMove={() => setActive(index)}
                   onClick={() => run(verb)}
                 >

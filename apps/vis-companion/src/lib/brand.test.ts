@@ -84,11 +84,11 @@ describe('the theme of a white label', () => {
     setGatewayBrand({ theme });
     expect(paintStoredTheme()).toEqual({ ...dark, label: 'Acme Night' });
     expect(root.dataset.theme).toBe(dark.id);
-    expect(root.style.getPropertyValue('--vis-color-bg')).toBe('#101010');
+    expect(root.style.getPropertyValue('--palette-bg')).toBe('#101010');
 
     setGatewayBrand({});
     expect(paintStoredTheme()).toEqual(light);
-    expect(root.style.getPropertyValue('--vis-color-bg')).toBe('');
+    expect(root.style.getPropertyValue('--palette-bg')).toBe('');
   });
 
   it('paints from the saved brand during parse, before the bundle loads', () => {
@@ -101,6 +101,6 @@ describe('the theme of a white label', () => {
     new Function('document', 'localStorage', inline)(document, localStorage);
 
     expect(root.dataset.theme).toBe(dark.id);
-    expect(root.style.getPropertyValue('--vis-color-bg')).toBe('#101010');
+    expect(root.style.getPropertyValue('--palette-bg')).toBe('#101010');
   });
 });

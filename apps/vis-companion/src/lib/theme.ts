@@ -32,11 +32,12 @@ export function applyTheme(theme: ThemeChoice): void {
   // A brand theme is its base palette with some variables replaced on the root.
   const brand = currentBrand().theme;
   const colors = brand?.base === theme.id ? (brand.colors ?? {}) : {};
-  for (const name of brandColors) if (!(name in colors)) root.style.removeProperty(name);
-  for (const [name, color] of Object.entries(colors)) root.style.setProperty(name, color);
-  brandColors = Object.keys(colors);
+  const palette = new Map(Object.entries(colors).map(([name, value]) => [name.replace('--vis-color-', '--palette-'), value]));
+  for (const name of brandColors) if (!palette.has(name)) root.style.removeProperty(name);
+  for (const [name, color] of palette) root.style.setProperty(name, color);
+  brandColors = [...palette.keys()];
 
-  const chrome = colors['--vis-color-bg'] ?? theme.chrome;
+  const chrome = palette.get('--palette-bg') ?? theme.chrome;
   const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (themeMeta && themeMeta.content !== chrome) themeMeta.content = chrome;
 }

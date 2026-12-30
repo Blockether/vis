@@ -12,8 +12,8 @@ function rule(selector: string): string {
 describe('blockether-dark set surfaces', () => {
   it('does not wash set headers with the amber accent', () => {
     // Amber mixed into the dark paper reads as brown.
-    const spaces = /--vis-color-set-spaces:\s*([^;]+);/.exec(rule("[data-theme='blockether-dark']"))?.[1];
+    const spaces = /--palette-set-spaces:\s*([^;]+);/.exec(rule("[data-theme='blockether-dark']"))?.[1];
     expect(spaces).toBeDefined();
-    expect(spaces).not.toContain('--vis-color-primary');
+    expect(spaces).not.toContain('--palette-primary');
   });
 });

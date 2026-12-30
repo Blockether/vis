@@ -14,11 +14,11 @@ const SETTINGS_CHOICE_DISCLOSURE_CLASS =
 
 // With no separate action, the full settings header is the fold target.
 const SETTINGS_HEADER_CLASS =
-  'w-full text-left transition-colors enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none';
+  'w-full text-left transition-colors enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none';
 
 // The settings choice list opens from the row that shows the current value.
 const SETTINGS_DISCLOSURE_CLASS =
-  'flex min-h-(--layout-row) w-full min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter) text-left transition-colors enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none';
+  'flex min-h-(--layout-row) w-full min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter) text-left transition-colors enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none';
 
 export function SettingsItemList({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div className={cn('min-w-0', className)} {...props} />;
@@ -51,14 +51,14 @@ export function SettingsChoiceDisclosure({
         aria-expanded={isOpen}
         aria-controls={controls}
         onClick={onToggle}
-        className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2.5rem] text-left text-white enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge sm:grid-cols-[minmax(0,1fr)_3rem]"
+        className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2.5rem] text-left text-white enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge sm:grid-cols-[minmax(0,1fr)_3rem]"
       >
         <span className="flex min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter)">
           <Text variant="option" ink="inherit" className="min-w-0 truncate">{title}</Text>
           <Text variant="setting-value" className="ml-auto min-w-0 truncate" aria-live="polite">{sub}</Text>
         </span>
         <span className={cn(SETTINGS_CHOICE_DISCLOSURE_CLASS, 'text-dialog-hint')}>
-          <ChevronIcon open={isOpen} className="mx-(--layout-pixel) size-(--vis-icon-row) shrink-0" />
+          <ChevronIcon open={isOpen} className="mx-(--layout-pixel) size-(--icon-row) shrink-0" />
         </span>
       </Button>
     );
@@ -87,7 +87,7 @@ export function SettingsChoiceDisclosure({
           isSelected ? 'text-accent-ink enabled:hover:text-white' : 'text-dialog-hint enabled:hover:text-accent-ink',
         )}
       >
-        <ChevronIcon open={isOpen} className="mx-(--layout-pixel) size-(--vis-icon-action) shrink-0" />
+        <ChevronIcon open={isOpen} className="mx-(--layout-pixel) size-(--icon-action) shrink-0" />
       </Button>
     </div>
   );
@@ -152,7 +152,7 @@ export function SettingsHeader({
           chevrons end on the gutter; icon actions move their glyphs onto the
           chevron rail while retaining the full touch box. */}
       <span className="-my-(--layout-xs) flex shrink-0 items-center justify-end self-stretch empty:hidden">
-        {disclosure ? <ChevronIcon open={disclosure.isOpen} className="mx-(--layout-pixel) size-(--vis-icon-row)" /> : action}
+        {disclosure ? <ChevronIcon open={disclosure.isOpen} className="mx-(--layout-pixel) size-(--icon-row)" /> : action}
       </span>
     </>
   );
@@ -163,7 +163,7 @@ export function SettingsHeader({
           variant="plain"
           nativeClick
           // The fold target sits below the separate action in a settings header.
-          className="peer absolute inset-0 focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge"
+          className="peer absolute inset-0 focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-inset focus-visible:ring-accent-edge"
           aria-label={disclosure.label}
           aria-expanded={disclosure.isOpen}
           onClick={disclosure.onToggle}
@@ -173,7 +173,7 @@ export function SettingsHeader({
         </span>
         <span className="relative -my-(--layout-xs) flex shrink-0 items-center justify-end self-stretch">{action}</span>
         <span className="pointer-events-none flex shrink-0 items-center transition-colors peer-hover:text-accent-ink motion-reduce:transition-none">
-          <ChevronIcon open={disclosure.isOpen} className="mx-(--layout-pixel) size-(--vis-icon-row)" />
+          <ChevronIcon open={disclosure.isOpen} className="mx-(--layout-pixel) size-(--icon-row)" />
         </span>
       </div>
     );
@@ -227,7 +227,7 @@ export function SettingsDisclosure({
           {value}
         </Text>
       </span>
-      <ChevronIcon open={isOpen} className="mx-(--layout-pixel) size-(--vis-icon-row) shrink-0 text-dialog-hint" />
+      <ChevronIcon open={isOpen} className="mx-(--layout-pixel) size-(--icon-row) shrink-0 text-dialog-hint" />
     </Button>
   );
 }

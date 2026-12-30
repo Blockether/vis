@@ -23,7 +23,7 @@ export function TraceRow({ agentId, open, toggle, preview, action, onJump, child
         data-disclosure-toggle={preview ? true : undefined} onClick={toggle}
         className="relative col-start-1 row-start-1 w-full min-w-0 items-center gap-x-(--layout-gap) py-(--layout-compact) enabled:hover:bg-transparent! disabled:opacity-100 grid grid-cols-[auto_minmax(0,1fr)] pl-(--layout-xl)">
         {children}
-        {preview && <ChevronIcon open={open} className="size-(--vis-icon-mark) text-dialog-hint group-hover:text-accent-ink absolute left-0" />}
+        {preview && <ChevronIcon open={open} className="size-(--icon-mark) text-dialog-hint group-hover:text-accent-ink absolute left-0" />}
       </Button>
       {onJump && <TraceJump action={action} onJump={onJump} className="col-start-3 row-start-1" />}
       {preview && <div className="col-span-full row-start-2 min-w-0 px-(--layout-xl)">
@@ -42,7 +42,7 @@ function TraceJump({ action, onJump, className = '' }: { action: string; onJump:
       <span role="separator" aria-orientation="vertical" className="h-3.5 border-l border-field-edge" />
       <Button variant="ghost" size="icon" aria-label={action} title={action}
         className="text-dialog-hint" onClick={onJump}>
-        <ArrowUpRight className="size-(--vis-icon-row)" />
+        <ArrowUpRight className="size-(--icon-row)" />
       </Button>
     </span>
   );

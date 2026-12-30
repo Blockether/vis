@@ -108,14 +108,14 @@ export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: 
           variant="plain"
           nativeClick
           type="button"
-          className="absolute inset-0 focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset focus-visible:ring-white"
+          className="absolute inset-0 focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-inset focus-visible:ring-white"
           aria-expanded={isOpen}
           aria-label={`${isOpen ? 'Collapse' : 'Expand'} pinned sessions`}
           onClick={toggle}
         />
         <span className="pointer-events-none face-app type-navigation-section emphasis-label text-dialog-hint">Pinned</span>
         <span className={`pointer-events-none ml-(--layout-sm) ${LIST_MARK} ${HOVER_MARK}`}>
-          <ChevronIcon open={isOpen} className="size-(--vis-icon-row) text-dialog-hint" />
+          <ChevronIcon open={isOpen} className="size-(--icon-row) text-dialog-hint" />
         </span>
         <span className="pointer-events-none ml-auto min-w-3.5 text-center face-app type-badge text-dialog-hint">{rows.length}</span>
       </div>
@@ -508,7 +508,7 @@ export const MachineSpaces = memo(function MachineSpaces({ projects, shared, ...
           }}
         >
           Spaces
-          <ChevronIcon open={open} className="size-(--vis-icon-row)" />
+          <ChevronIcon open={open} className="size-(--icon-row)" />
         </Button>
         <HeaderActions align="center">
           <Button
@@ -520,7 +520,7 @@ export const MachineSpaces = memo(function MachineSpaces({ projects, shared, ...
             aria-expanded={menu?.step.kind === 'root'}
             onClick={(event) => openMenu(event.currentTarget, { kind: 'root' })}
           >
-            <DotsIcon className="size-(--vis-icon-action)" />
+            <DotsIcon className="size-(--icon-action)" />
           </Button>
         </HeaderActions>
       </div>

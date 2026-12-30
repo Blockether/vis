@@ -54,7 +54,7 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
   // end the hint moves into the light, to its left.
   const end = (level + 1) / levels.length;
   const nameShift = end > 0 && end <= 1 / 3
-    ? `calc(${end * 100}cqw - var(--layout-gutter) - var(--vis-icon-row))` : undefined;
+    ? `calc(${end * 100}cqw - var(--layout-gutter) - var(--icon-row))` : undefined;
   const hintShift = end > 0.7 && end < 1 ? `calc(${(1 - end) * 100}% + 8px)` : undefined;
 
   function read(event: PointerEvent): Press {

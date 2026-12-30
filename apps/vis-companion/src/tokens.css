@@ -1,5 +1,5 @@
-/* THE PUBLIC VARIABLES of Companion. This file is the one place that sets a `--vis-*` name,
-   except the colours: each theme sets `--vis-color-*` in `lib/themes.generated.css`.
+/* THE PUBLIC VARIABLES of Companion. Set the public roles here,
+   except the colours: each theme sets `--palette-*` in `lib/themes.generated.css`.
    A name says the role of a thing, never its value. The other style files read these names
    and keep their own variables private. Keep one section for each subject.
 
@@ -7,558 +7,558 @@
 @layer base {
   :root {
     /* === Typography === */
-    --vis-font-app: 'JetBrains Mono Variable', monospace;
-    --vis-font-size-adjust: none;
-    --vis-font-code: 'Fira Code Variable', 'JetBrains Mono Variable', monospace;
+    --font-app: 'JetBrains Mono Variable', monospace;
+    --font-size-adjust: none;
+    --font-code: 'Fira Code Variable', 'JetBrains Mono Variable', monospace;
 
     /* Layout uses these line heights as lengths. */
-    --vis-text-chip: 8px;
-    --vis-leading-chip: 14px;
-    --vis-text-meta: 10px;
-    --vis-leading-meta: 16px;
-    --vis-text-ui: 11px;
-    --vis-leading-ui: 16px;
-    --vis-text-body: 12px;
-    --vis-leading-body: 18px;
-    --vis-text-title: 13px;
-    --vis-leading-title: 20px;
-    --vis-text-message: 14px;
-    --vis-leading-message: 22px;
-    --vis-text-subhead: 15px;
-    --vis-leading-subhead: 22px;
-    --vis-text-head: 17px;
-    --vis-leading-head: 24px;
-    --vis-text-display: 24px;
-    --vis-leading-display: 30px;
+    --text-chip: 8px;
+    --leading-chip: 14px;
+    --text-meta: 10px;
+    --leading-meta: 16px;
+    --text-ui: 11px;
+    --leading-ui: 16px;
+    --text-body: 12px;
+    --leading-body: 18px;
+    --text-title: 13px;
+    --leading-title: 20px;
+    --text-message: 14px;
+    --leading-message: 22px;
+    --text-subhead: 15px;
+    --leading-subhead: 22px;
+    --text-head: 17px;
+    --leading-head: 24px;
+    --text-display: 24px;
+    --leading-display: 30px;
 
-    --vis-weight-regular: 400;
-    --vis-weight-label: 500;
-    --vis-weight-heading: 600;
-    --vis-weight-strong: 700;
-    --vis-weight-brand: 800;
-    --vis-weight-display: 900;
+    --weight-regular: 400;
+    --weight-label: 500;
+    --weight-heading: 600;
+    --weight-strong: 700;
+    --weight-brand: 800;
+    --weight-display: 900;
 
-    --vis-small-label-text: 9px;
-    --vis-canvas-title-text: 18px;
-    --vis-chip-line: 12px;
-    --vis-annotation-line: 1.2;
-    --vis-diff-text: initial;
-    --vis-diff-leading: initial;
-    --vis-diff-detail-text: initial;
-    --vis-diff-hunk-leading: 20px;
-    --vis-diff-tree-leading: 24px;
+    --small-label-text: 9px;
+    --canvas-title-text: 18px;
+    --chip-line: 12px;
+    --annotation-line: 1.2;
+    --diff-text: initial;
+    --diff-leading: initial;
+    --diff-detail-text: initial;
+    --diff-hunk-leading: 20px;
+    --diff-tree-leading: 24px;
 
-    --vis-tracking-action: 0.04em;
-    --vis-tracking-band: 0.06em;
-    --vis-tracking-brand: 0.14em;
-    --vis-tracking-display: 0.2em;
-    --vis-tracking-group: 0.08em;
-    --vis-tracking-heading: -0.01em;
-    --vis-tracking-headline: -0.015em;
-    --vis-tracking-wordmark: 0.15em;
+    --tracking-action: 0.04em;
+    --tracking-band: 0.06em;
+    --tracking-brand: 0.14em;
+    --tracking-display: 0.2em;
+    --tracking-group: 0.08em;
+    --tracking-heading: -0.01em;
+    --tracking-headline: -0.015em;
+    --tracking-wordmark: 0.15em;
 
     /* Leave component overrides unset so the local role picks its responsive default. */
-    --vis-transcript-font: initial;
-    --vis-transcript-text: initial;
-    --vis-transcript-leading: initial;
-    --vis-transcript-weight: initial;
-    --vis-composer-font: initial;
-    --vis-composer-text: initial;
-    --vis-composer-leading: initial;
-    --vis-composer-weight: initial;
-    --vis-search-font: initial;
-    --vis-search-text: initial;
-    --vis-search-leading: initial;
-    --vis-search-weight: initial;
-    --vis-picker-font: initial;
-    --vis-picker-text: initial;
-    --vis-picker-leading: initial;
-    --vis-picker-weight: initial;
-    --vis-picker-selected-weight: initial;
-    --vis-model-picker-font: initial;
-    --vis-model-picker-text: initial;
-    --vis-model-picker-leading: initial;
-    --vis-model-picker-weight: initial;
+    --transcript-font: initial;
+    --transcript-text: initial;
+    --transcript-leading: initial;
+    --transcript-weight: initial;
+    --composer-font: initial;
+    --composer-text: initial;
+    --composer-leading: initial;
+    --composer-weight: initial;
+    --search-font: initial;
+    --search-text: initial;
+    --search-leading: initial;
+    --search-weight: initial;
+    --picker-font: initial;
+    --picker-text: initial;
+    --picker-leading: initial;
+    --picker-weight: initial;
+    --picker-selected-weight: initial;
+    --model-picker-font: initial;
+    --model-picker-text: initial;
+    --model-picker-leading: initial;
+    --model-picker-weight: initial;
 
     /* Separate renderers measure text outside the app's normal flow. */
-    --vis-diagram-font: initial;
-    --vis-diagram-text: 14px;
-    --vis-visualization-font: ui-monospace, monospace;
-    --vis-visualization-text: 14px;
-    --vis-visualization-leading: 1.5;
-    --vis-annotation-font: system-ui, -apple-system, "Segoe UI", sans-serif;
-    --vis-annotation-weight: 600;
+    --diagram-font: initial;
+    --diagram-text: 14px;
+    --visualization-font: ui-monospace, monospace;
+    --visualization-text: 14px;
+    --visualization-leading: 1.5;
+    --annotation-font: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --annotation-weight: 600;
 
     /* === Spacing === */
-    --vis-space-hairline: --spacing(0.5);
-    --vis-space-xs: --spacing(1);
-    --vis-space-compact: --spacing(1.5);
-    --vis-space-sm: --spacing(2);
-    --vis-space-tab: --spacing(2.25);
-    --vis-space-control: --spacing(2.5);
-    --vis-space-md: --spacing(3);
-    --vis-space-wide: --spacing(3.5);
-    --vis-space-lg: --spacing(4);
-    --vis-space-control-wide: --spacing(4.5);
-    --vis-space-xl: --spacing(5);
-    --vis-space-xxl: --spacing(6);
-    --vis-space-rail: --spacing(7);
-    --vis-space-action: --spacing(8);
-    --vis-space-button: --spacing(10);
-    --vis-space-touch: --spacing(12);
-    --vis-space-tray: --spacing(14);
-    --vis-space-panel: --spacing(16);
-    --vis-space-sheet: --spacing(20);
-    --vis-space-hero: --spacing(24);
-    --vis-edge: initial;
-    --vis-section-gap: initial;
-    --vis-row-gap: initial;
-    --vis-transcript-inset: initial;
-    --vis-transcript-row-height: initial;
-    --vis-activity-row-height: initial;
-    --vis-activity-verb-width: initial;
-    --vis-visualization-inset: 8px;
+    --space-hairline: --spacing(0.5);
+    --space-xs: --spacing(1);
+    --space-compact: --spacing(1.5);
+    --space-sm: --spacing(2);
+    --space-tab: --spacing(2.25);
+    --space-control: --spacing(2.5);
+    --space-md: --spacing(3);
+    --space-wide: --spacing(3.5);
+    --space-lg: --spacing(4);
+    --space-control-wide: --spacing(4.5);
+    --space-xl: --spacing(5);
+    --space-xxl: --spacing(6);
+    --space-rail: --spacing(7);
+    --space-action: --spacing(8);
+    --space-button: --spacing(10);
+    --space-touch: --spacing(12);
+    --space-tray: --spacing(14);
+    --space-panel: --spacing(16);
+    --space-sheet: --spacing(20);
+    --space-hero: --spacing(24);
+    --edge: initial;
+    --section-gap: initial;
+    --row-gap: initial;
+    --transcript-inset: initial;
+    --transcript-row-height: initial;
+    --activity-row-height: initial;
+    --activity-verb-width: initial;
+    --visualization-inset: 8px;
 
     /* === Rows and controls === */
-    --vis-row-height: --spacing(11);
-    --vis-navigation-row-height: initial;
-    --vis-project-row-height: initial;
-    --vis-project-item-height: initial;
-    --vis-session-row-height: initial;
-    --vis-settings-row-height: initial;
-    --vis-application-row-height: --spacing(7);
-    --vis-diagnostics-row-height: initial;
-    --vis-settings-header-height: initial;
-    --vis-session-header-height: --spacing(8);
-    --vis-settings-gap: initial;
-    --vis-settings-picker-width: initial;
-    --vis-footer-height: initial;
-    --vis-queue-row-height: initial;
-    --vis-queue-action-height: initial;
-    --vis-control-height: --spacing(8);
-    --vis-compact-height: --spacing(11);
-    --vis-choice-height: initial;
-    --vis-button-height: initial;
-    --vis-button-inset: initial;
-    --vis-button-padding: initial;
-    --vis-inline-button-height: --spacing(6);
-    --vis-field-height: initial;
-    --vis-field-inset: initial;
-    --vis-field-padding: initial;
-    --vis-switch-height: --spacing(5);
-    --vis-switch-small-height: --spacing(4);
-    --vis-switch-inset: --spacing(0.5);
+    --row-height: --spacing(11);
+    --navigation-row-height: initial;
+    --project-row-height: initial;
+    --project-item-height: initial;
+    --session-row-height: initial;
+    --settings-row-height: initial;
+    --application-row-height: --spacing(7);
+    --diagnostics-row-height: initial;
+    --settings-header-height: initial;
+    --session-header-height: --spacing(8);
+    --settings-gap: initial;
+    --settings-picker-width: initial;
+    --footer-height: initial;
+    --queue-row-height: initial;
+    --queue-action-height: initial;
+    --control-height: --spacing(8);
+    --compact-height: --spacing(11);
+    --choice-height: initial;
+    --button-height: initial;
+    --button-inset: initial;
+    --button-padding: initial;
+    --inline-button-height: --spacing(6);
+    --field-height: initial;
+    --field-inset: initial;
+    --field-padding: initial;
+    --switch-height: --spacing(5);
+    --switch-small-height: --spacing(4);
+    --switch-inset: --spacing(0.5);
 
-    --vis-control-min-width: initial;
-    --vis-pane-header-height: --spacing(13);
-    --vis-choice-mark-size: --spacing(4);
-    --vis-range-thumb-size: --spacing(3);
-    --vis-range-track-size: --spacing(1);
-    --vis-textarea-height: --spacing(20);
-    --vis-textarea-grow-min: initial;
-    --vis-textarea-grow-max: --spacing(40);
-    --vis-avatar-small-size: --spacing(6);
-    --vis-avatar-size: --spacing(9);
-    --vis-avatar-large-size: --spacing(12);
-    --vis-item-height: --spacing(12);
-    --vis-item-small-height: --spacing(9);
-    --vis-disclosure-height: --spacing(8);
-    --vis-action-row-height: --spacing(9);
-    --vis-small-action-size: --spacing(6);
-    --vis-confirm-height: initial;
-    --vis-option-height: initial;
-    --vis-radio-row-height: --spacing(9);
-    --vis-digest-tab-height: initial;
-    --vis-window-bar-height: initial;
-    --vis-dialog-height: initial;
-    --vis-queue-editor-height: initial;
-    --vis-queue-paste-height: initial;
-    --vis-calendar-day-height: initial;
-    --vis-menu-action-height: initial;
-    --vis-alert-height: initial;
-    --vis-toast-meter-size: --spacing(1);
-    --vis-status-mark-size: --spacing(1.5);
+    --control-min-width: initial;
+    --pane-header-height: --spacing(13);
+    --choice-mark-size: --spacing(4);
+    --range-thumb-size: --spacing(3);
+    --range-track-size: --spacing(1);
+    --textarea-height: --spacing(20);
+    --textarea-grow-min: initial;
+    --textarea-grow-max: --spacing(40);
+    --avatar-small-size: --spacing(6);
+    --avatar-size: --spacing(9);
+    --avatar-large-size: --spacing(12);
+    --item-height: --spacing(12);
+    --item-small-height: --spacing(9);
+    --disclosure-height: --spacing(8);
+    --action-row-height: --spacing(9);
+    --small-action-size: --spacing(6);
+    --confirm-height: initial;
+    --option-height: initial;
+    --radio-row-height: --spacing(9);
+    --digest-tab-height: initial;
+    --window-bar-height: initial;
+    --dialog-height: initial;
+    --queue-editor-height: initial;
+    --queue-paste-height: initial;
+    --calendar-day-height: initial;
+    --menu-action-height: initial;
+    --alert-height: initial;
+    --toast-meter-size: --spacing(1);
+    --status-mark-size: --spacing(1.5);
 
     /* === Search, pickers and menus === */
-    --vis-search-height: initial;
-    --vis-search-margin: initial;
-    --vis-search-inset: initial;
-    --vis-search-gap: initial;
-    --vis-picker-height: initial;
-    --vis-picker-inset: initial;
-    --vis-picker-gap: initial;
-    --vis-menu-row-height: --spacing(8);
-    --vis-menu-inset: initial;
-    --vis-menu-gap: initial;
-    --vis-menu-padding: --spacing(1);
-    --vis-model-picker-row-height: --spacing(9);
-    --vis-model-picker-inset: initial;
-    --vis-model-picker-gap: initial;
-    --vis-provider-row-height: initial;
-    --vis-provider-selected-background: initial;
-    --vis-slider-height: --spacing(9);
+    --search-height: initial;
+    --search-margin: initial;
+    --search-inset: initial;
+    --search-gap: initial;
+    --picker-height: initial;
+    --picker-inset: initial;
+    --picker-gap: initial;
+    --menu-row-height: --spacing(8);
+    --menu-inset: initial;
+    --menu-gap: initial;
+    --menu-padding: --spacing(1);
+    --model-picker-row-height: --spacing(9);
+    --model-picker-inset: initial;
+    --model-picker-gap: initial;
+    --provider-row-height: initial;
+    --provider-selected-background: initial;
+    --slider-height: --spacing(9);
 
     /* === Composer === */
-    --vis-composer-gap: initial;
-    --vis-composer-action-height: initial;
-    --vis-composer-model-inset: initial;
-    --vis-composer-padding: initial;
-    --vis-composer-inset: initial;
-    --vis-composer-line-padding: initial;
-    --vis-composer-min-height: --spacing(7);
+    --composer-gap: initial;
+    --composer-action-height: initial;
+    --composer-model-inset: initial;
+    --composer-padding: initial;
+    --composer-inset: initial;
+    --composer-line-padding: initial;
+    --composer-min-height: --spacing(7);
 
     /* === Emphasis and depth === */
-    --vis-focus-width: 2px;
-    --vis-focus-thin-width: 1px;
-    --vis-diff-add-rail-width: 4px;
-    --vis-selection-edge-width: 2px;
-    --vis-file-bar-edge-width: 1px;
-    --vis-float-shadow: none;
-    --vis-menu-shadow: initial;
-    --vis-dialog-shadow: initial;
-    --vis-tooltip-shadow: initial;
-    --vis-popover-shadow: initial;
-    --vis-toast-shadow: initial;
-    --vis-window-shadow: initial;
-    --vis-sheet-scrim: initial;
-    --vis-queue-scrim: initial;
-    --vis-crop-scrim: initial;
-    --vis-artifact-scrim: initial;
+    --focus-width: 2px;
+    --focus-thin-width: 1px;
+    --diff-add-rail-width: 4px;
+    --selection-edge-width: 2px;
+    --file-bar-edge-width: 1px;
+    --float-shadow: none;
+    --menu-shadow: initial;
+    --dialog-shadow: initial;
+    --tooltip-shadow: initial;
+    --popover-shadow: initial;
+    --toast-shadow: initial;
+    --window-shadow: initial;
+    --sheet-scrim: initial;
+    --queue-scrim: initial;
+    --crop-scrim: initial;
+    --artifact-scrim: initial;
 
-    --vis-secondary-opacity: 0.7;
-    --vis-muted-opacity: 0.6;
-    --vis-subtle-opacity: 0.4;
-    --vis-hover-opacity: 0.8;
-    --vis-drag-opacity: 0.4;
-    --vis-badge-opacity: 0.75;
-    --vis-note-opacity: 0.8;
-    --vis-divider-opacity: 0.3;
-    --vis-inactive-sort-opacity: 0.5;
+    --secondary-opacity: 0.7;
+    --muted-opacity: 0.6;
+    --subtle-opacity: 0.4;
+    --hover-opacity: 0.8;
+    --drag-opacity: 0.4;
+    --badge-opacity: 0.75;
+    --note-opacity: 0.8;
+    --divider-opacity: 0.3;
+    --inactive-sort-opacity: 0.5;
 
     /* One override can dim all disabled controls. Preserve the contrast of each role by default. */
-    --vis-disabled-opacity: initial;
-    --vis-disabled-action-opacity: var(--vis-disabled-opacity, 0.6);
-    --vis-disabled-pager-opacity: var(--vis-disabled-opacity, 0.55);
-    --vis-disabled-item-opacity: var(--vis-disabled-opacity, 0.5);
-    --vis-disabled-choice-opacity: var(--vis-disabled-opacity, 0.45);
-    --vis-disabled-muted-opacity: var(--vis-disabled-opacity, 0.4);
-    --vis-disabled-file-opacity: var(--vis-disabled-opacity, 0.3);
+    --disabled-opacity: initial;
+    --disabled-action-opacity: var(--disabled-opacity, 0.6);
+    --disabled-pager-opacity: var(--disabled-opacity, 0.55);
+    --disabled-item-opacity: var(--disabled-opacity, 0.5);
+    --disabled-choice-opacity: var(--disabled-opacity, 0.45);
+    --disabled-muted-opacity: var(--disabled-opacity, 0.4);
+    --disabled-file-opacity: var(--disabled-opacity, 0.3);
 
     /* === Transitions === */
-    --vis-control-duration: 150ms;
-    --vis-panel-duration: 200ms;
-    --vis-sheet-duration: 300ms;
-    --vis-zoom-duration: 100ms;
+    --control-duration: 150ms;
+    --panel-duration: 200ms;
+    --sheet-duration: 300ms;
+    --zoom-duration: 100ms;
 
     /* === Corners === */
     /* Shape is independent of the spacing scale. */
-    --vis-control-radius: 0px;
-    --vis-surface-radius: 0px;
-    --vis-composer-radius: 0px;
-    --vis-button-radius: initial;
-    --vis-field-radius: initial;
-    --vis-search-radius: initial;
-    --vis-picker-radius: initial;
-    --vis-toggle-radius: initial;
-    --vis-switch-radius: initial;
-    --vis-kbd-radius: initial;
-    --vis-tooltip-radius: initial;
-    --vis-code-radius: initial;
-    --vis-preview-radius: initial;
-    --vis-table-radius: initial;
-    --vis-window-radius: initial;
-    --vis-dialog-radius: initial;
-    --vis-menu-radius: initial;
-    --vis-popover-radius: initial;
-    --vis-alert-radius: initial;
-    --vis-toast-radius: initial;
+    --control-radius: 0px;
+    --surface-radius: 0px;
+    --composer-radius: 0px;
+    --button-radius: initial;
+    --field-radius: initial;
+    --search-radius: initial;
+    --picker-radius: initial;
+    --toggle-radius: initial;
+    --switch-radius: initial;
+    --kbd-radius: initial;
+    --tooltip-radius: initial;
+    --code-radius: initial;
+    --preview-radius: initial;
+    --table-radius: initial;
+    --window-radius: initial;
+    --dialog-radius: initial;
+    --menu-radius: initial;
+    --popover-radius: initial;
+    --alert-radius: initial;
+    --toast-radius: initial;
 
     /* === Icons === */
     /* A control whose whole face is an icon: header, composer, dialog. */
-    --vis-icon-action: --spacing(5);
+    --icon-action: --spacing(5);
     /* An icon that leads or ends a row or a menu item. */
-    --vis-icon-row: --spacing(4);
+    --icon-row: --spacing(4);
     /* A small mark in a line of text: a chevron, a state. */
-    --vis-icon-mark: --spacing(3.5);
+    --icon-mark: --spacing(3.5);
     /* The icon that leads a chip. The chip text is small, so its icon is too. */
-    --vis-icon-chip: --spacing(3);
+    --icon-chip: --spacing(3);
     /* The icon of a link in running text: as tall as the font, at each size of the text. */
-    --vis-icon-text: 1em;
+    --icon-text: 1em;
 
     /* Keep a component on its enclosing scale until it has an explicit size. */
-    --vis-settings-close-icon: initial;
-    --vis-transcript-icon-action: initial;
-    --vis-transcript-icon-row: initial;
-    --vis-transcript-icon-mark: initial;
-    --vis-transcript-icon-chip: initial;
-    --vis-transcript-icon-text: initial;
-    --vis-status-icon-action: initial;
-    --vis-status-icon-row: initial;
-    --vis-status-icon-mark: initial;
-    --vis-header-icon-action: initial;
-    --vis-header-icon-row: initial;
-    --vis-header-icon-mark: initial;
-    --vis-settings-icon-action: initial;
-    --vis-settings-icon-row: initial;
-    --vis-settings-icon-mark: initial;
-    --vis-sidebar-icon-action: initial;
-    --vis-sidebar-icon-row: initial;
-    --vis-sidebar-icon-mark: initial;
-    --vis-session-icon-action: initial;
-    --vis-session-icon-row: initial;
-    --vis-session-icon-mark: initial;
-    --vis-composer-icon-action: initial;
-    --vis-composer-icon-row: initial;
-    --vis-composer-icon-mark: initial;
-    --vis-composer-icon-chip: initial;
-    --vis-composer-icon-text: initial;
-    --vis-queue-icon-action: initial;
-    --vis-queue-icon-row: initial;
-    --vis-queue-icon-mark: initial;
-    --vis-team-icon-action: initial;
-    --vis-team-icon-row: initial;
-    --vis-team-icon-mark: initial;
-    --vis-search-icon-action: initial;
-    --vis-search-icon-row: initial;
-    --vis-search-icon-mark: initial;
-    --vis-picker-icon-row: initial;
-    --vis-picker-icon-mark: initial;
-    --vis-model-picker-icon-row: initial;
-    --vis-menu-icon-action: initial;
-    --vis-menu-icon-row: initial;
-    --vis-menu-icon-mark: initial;
-    --vis-field-icon-action: initial;
-    --vis-field-icon-row: initial;
-    --vis-checkbox-icon-mark: initial;
-    --vis-tab-icon-row: initial;
-    --vis-tab-icon-mark: initial;
-    --vis-file-tab-icon-chip: initial;
-    --vis-viewer-icon-action: initial;
-    --vis-viewer-icon-row: initial;
-    --vis-window-icon-action: initial;
-    --vis-window-icon-row: initial;
-    --vis-button-icon-action: initial;
-    --vis-button-icon-row: initial;
-    --vis-button-icon-mark: initial;
-    --vis-close-icon-action: initial;
-    --vis-alert-icon-action: initial;
-    --vis-alert-icon-row: initial;
-    --vis-popover-icon-action: initial;
-    --vis-popover-icon-row: initial;
-    --vis-popover-icon-mark: initial;
-    --vis-item-icon-action: initial;
-    --vis-item-icon-row: initial;
-    --vis-item-icon-mark: initial;
+    --settings-close-icon: initial;
+    --transcript-icon-action: initial;
+    --transcript-icon-row: initial;
+    --transcript-icon-mark: initial;
+    --transcript-icon-chip: initial;
+    --transcript-icon-text: initial;
+    --status-icon-action: initial;
+    --status-icon-row: initial;
+    --status-icon-mark: initial;
+    --header-icon-action: initial;
+    --header-icon-row: initial;
+    --header-icon-mark: initial;
+    --settings-icon-action: initial;
+    --settings-icon-row: initial;
+    --settings-icon-mark: initial;
+    --sidebar-icon-action: initial;
+    --sidebar-icon-row: initial;
+    --sidebar-icon-mark: initial;
+    --session-icon-action: initial;
+    --session-icon-row: initial;
+    --session-icon-mark: initial;
+    --composer-icon-action: initial;
+    --composer-icon-row: initial;
+    --composer-icon-mark: initial;
+    --composer-icon-chip: initial;
+    --composer-icon-text: initial;
+    --queue-icon-action: initial;
+    --queue-icon-row: initial;
+    --queue-icon-mark: initial;
+    --team-icon-action: initial;
+    --team-icon-row: initial;
+    --team-icon-mark: initial;
+    --search-icon-action: initial;
+    --search-icon-row: initial;
+    --search-icon-mark: initial;
+    --picker-icon-row: initial;
+    --picker-icon-mark: initial;
+    --model-picker-icon-row: initial;
+    --menu-icon-action: initial;
+    --menu-icon-row: initial;
+    --menu-icon-mark: initial;
+    --field-icon-action: initial;
+    --field-icon-row: initial;
+    --checkbox-icon-mark: initial;
+    --tab-icon-row: initial;
+    --tab-icon-mark: initial;
+    --file-tab-icon-chip: initial;
+    --viewer-icon-action: initial;
+    --viewer-icon-row: initial;
+    --window-icon-action: initial;
+    --window-icon-row: initial;
+    --button-icon-action: initial;
+    --button-icon-row: initial;
+    --button-icon-mark: initial;
+    --close-icon-action: initial;
+    --alert-icon-action: initial;
+    --alert-icon-row: initial;
+    --popover-icon-action: initial;
+    --popover-icon-row: initial;
+    --popover-icon-mark: initial;
+    --item-icon-action: initial;
+    --item-icon-row: initial;
+    --item-icon-mark: initial;
 
-    --vis-copy-button-icon-mark: initial;
-    --vis-copy-button-icon-action: initial;
-    --vis-dictate-icon-action: initial;
-    --vis-setting-info-icon-action: initial;
-    --vis-save-status-icon-row: initial;
-    --vis-draft-actions-icon-action: initial;
-    --vis-inline-icon-row: initial;
-    --vis-time-label-icon-row: initial;
-    --vis-phase-meta-icon-row: initial;
-    --vis-settings-search-icon-row: initial;
-    --vis-settings-search-icon-mark: initial;
-    --vis-settings-search-icon-action: initial;
+    --copy-button-icon-mark: initial;
+    --copy-button-icon-action: initial;
+    --dictate-icon-action: initial;
+    --setting-info-icon-action: initial;
+    --save-status-icon-row: initial;
+    --draft-actions-icon-action: initial;
+    --inline-icon-row: initial;
+    --time-label-icon-row: initial;
+    --phase-meta-icon-row: initial;
+    --settings-search-icon-row: initial;
+    --settings-search-icon-mark: initial;
+    --settings-search-icon-action: initial;
 
     /* === Component colours. Unset means the palette and the control decide. === */
 
-    --vis-text-foreground: initial;
-    --vis-avatar-foreground: initial;
-    --vis-avatar-background: initial;
-    --vis-kbd-foreground: initial;
-    --vis-kbd-background: initial;
-    --vis-kbd-border: initial;
-    --vis-result-title-foreground: initial;
-    --vis-spinner-foreground: initial;
-    --vis-alert-foreground: initial;
-    --vis-alert-background: initial;
-    --vis-alert-border: initial;
-    --vis-toast-foreground: initial;
-    --vis-toast-background: initial;
-    --vis-toast-border: initial;
-    --vis-tooltip-trigger-foreground: initial;
-    --vis-tooltip-content-foreground: initial;
-    --vis-tooltip-content-background: initial;
-    --vis-tooltip-content-border: initial;
-    --vis-skeleton-background: initial;
+    --text-foreground: initial;
+    --avatar-foreground: initial;
+    --avatar-background: initial;
+    --kbd-foreground: initial;
+    --kbd-background: initial;
+    --kbd-border: initial;
+    --result-title-foreground: initial;
+    --spinner-foreground: initial;
+    --alert-foreground: initial;
+    --alert-background: initial;
+    --alert-border: initial;
+    --toast-foreground: initial;
+    --toast-background: initial;
+    --toast-border: initial;
+    --tooltip-trigger-foreground: initial;
+    --tooltip-content-foreground: initial;
+    --tooltip-content-background: initial;
+    --tooltip-content-border: initial;
+    --skeleton-background: initial;
 
-    --vis-inline-button-foreground: initial;
-    --vis-close-button-foreground: initial;
-    --vis-sidebar-toggle-foreground: initial;
-    --vis-load-more-foreground: initial;
-    --vis-closable-foreground: initial;
-    --vis-closable-background: initial;
-    --vis-closable-border: initial;
-    --vis-checkbox-foreground: initial;
-    --vis-checkbox-background: initial;
-    --vis-checkbox-border: initial;
-    --vis-input-wrapper-foreground: initial;
-    --vis-input-foreground: initial;
-    --vis-input-background: initial;
-    --vis-commit-input-foreground: initial;
-    --vis-commit-input-background: initial;
-    --vis-textarea-foreground: initial;
-    --vis-textarea-background: initial;
-    --vis-tabs-foreground: initial;
-    --vis-tabs-background: initial;
-    --vis-tab-foreground: initial;
-    --vis-tab-background: initial;
-    --vis-tab-selected-foreground: initial;
-    --vis-tab-selected-background: initial;
-    --vis-toggle-group-background: initial;
-    --vis-toggle-group-border: initial;
-    --vis-switch-thumb-background: initial;
-    --vis-button-foreground: initial;
-    --vis-button-background: initial;
-    --vis-button-border: initial;
-    --vis-icon-button-foreground: initial;
-    --vis-switch-background: initial;
-    --vis-switch-checked-background: initial;
-    --vis-toggle-group-item-foreground: initial;
-    --vis-toggle-group-item-background: initial;
-    --vis-toggle-group-item-selected-foreground: initial;
-    --vis-toggle-group-item-selected-background: initial;
-    --vis-toggle-foreground: initial;
-    --vis-toggle-background: initial;
-    --vis-toggle-selected-foreground: initial;
-    --vis-toggle-selected-background: initial;
+    --inline-button-foreground: initial;
+    --close-button-foreground: initial;
+    --sidebar-toggle-foreground: initial;
+    --load-more-foreground: initial;
+    --closable-foreground: initial;
+    --closable-background: initial;
+    --closable-border: initial;
+    --checkbox-foreground: initial;
+    --checkbox-background: initial;
+    --checkbox-border: initial;
+    --input-wrapper-foreground: initial;
+    --input-foreground: initial;
+    --input-background: initial;
+    --commit-input-foreground: initial;
+    --commit-input-background: initial;
+    --textarea-foreground: initial;
+    --textarea-background: initial;
+    --tabs-foreground: initial;
+    --tabs-background: initial;
+    --tab-foreground: initial;
+    --tab-background: initial;
+    --tab-selected-foreground: initial;
+    --tab-selected-background: initial;
+    --toggle-group-background: initial;
+    --toggle-group-border: initial;
+    --switch-thumb-background: initial;
+    --button-foreground: initial;
+    --button-background: initial;
+    --button-border: initial;
+    --icon-button-foreground: initial;
+    --switch-background: initial;
+    --switch-checked-background: initial;
+    --toggle-group-item-foreground: initial;
+    --toggle-group-item-background: initial;
+    --toggle-group-item-selected-foreground: initial;
+    --toggle-group-item-selected-background: initial;
+    --toggle-foreground: initial;
+    --toggle-background: initial;
+    --toggle-selected-foreground: initial;
+    --toggle-selected-background: initial;
 
-    --vis-collapsible-content-foreground: initial;
-    --vis-collapsible-content-background: initial;
-    --vis-collapsible-trigger-foreground: initial;
-    --vis-item-group-background: initial;
-    --vis-item-foreground: initial;
-    --vis-item-background: initial;
-    --vis-item-choice-foreground: initial;
-    --vis-item-choice-background: initial;
-    --vis-item-choice-border: initial;
-    --vis-item-choice-cell-layout-background: initial;
-    --vis-item-choice-cell-foreground: initial;
-    --vis-item-choice-cell-background: initial;
-    --vis-item-confirm-foreground: initial;
-    --vis-item-confirm-background: initial;
-    --vis-item-option-foreground: initial;
-    --vis-item-option-background: initial;
-    --vis-dropdown-menu-trigger-foreground: initial;
-    --vis-dropdown-menu-content-foreground: initial;
-    --vis-dropdown-menu-content-background: initial;
-    --vis-dropdown-menu-content-border: initial;
-    --vis-dropdown-menu-item-actions-foreground: initial;
-    --vis-dropdown-menu-label-foreground: initial;
-    --vis-dropdown-menu-note-foreground: initial;
-    --vis-dropdown-menu-separator-background: initial;
-    --vis-select-trigger-foreground: initial;
-    --vis-select-trigger-background: initial;
-    --vis-select-content-foreground: initial;
-    --vis-select-content-background: initial;
-    --vis-select-content-border: initial;
-    --vis-select-item-foreground: initial;
-    --vis-select-item-background: initial;
-    --vis-select-item-selected-foreground: initial;
-    --vis-select-item-selected-background: initial;
-    --vis-dropdown-menu-item-foreground: initial;
-    --vis-dropdown-menu-item-background: initial;
-    --vis-dropdown-menu-item-selected-foreground: initial;
-    --vis-dropdown-menu-item-selected-background: initial;
+    --collapsible-content-foreground: initial;
+    --collapsible-content-background: initial;
+    --collapsible-trigger-foreground: initial;
+    --item-group-background: initial;
+    --item-foreground: initial;
+    --item-background: initial;
+    --item-choice-foreground: initial;
+    --item-choice-background: initial;
+    --item-choice-border: initial;
+    --item-choice-cell-layout-background: initial;
+    --item-choice-cell-foreground: initial;
+    --item-choice-cell-background: initial;
+    --item-confirm-foreground: initial;
+    --item-confirm-background: initial;
+    --item-option-foreground: initial;
+    --item-option-background: initial;
+    --dropdown-menu-trigger-foreground: initial;
+    --dropdown-menu-content-foreground: initial;
+    --dropdown-menu-content-background: initial;
+    --dropdown-menu-content-border: initial;
+    --dropdown-menu-item-actions-foreground: initial;
+    --dropdown-menu-label-foreground: initial;
+    --dropdown-menu-note-foreground: initial;
+    --dropdown-menu-separator-background: initial;
+    --select-trigger-foreground: initial;
+    --select-trigger-background: initial;
+    --select-content-foreground: initial;
+    --select-content-background: initial;
+    --select-content-border: initial;
+    --select-item-foreground: initial;
+    --select-item-background: initial;
+    --select-item-selected-foreground: initial;
+    --select-item-selected-background: initial;
+    --dropdown-menu-item-foreground: initial;
+    --dropdown-menu-item-background: initial;
+    --dropdown-menu-item-selected-foreground: initial;
+    --dropdown-menu-item-selected-background: initial;
 
-    --vis-dialog-foreground: initial;
-    --vis-dialog-content-foreground: initial;
-    --vis-dialog-content-background: initial;
-    --vis-dialog-content-border: initial;
-    --vis-dialog-title-foreground: initial;
-    --vis-dialog-description-foreground: initial;
-    --vis-dialog-header-foreground: initial;
-    --vis-dialog-header-background: initial;
-    --vis-dialog-header-border: initial;
-    --vis-dialog-pane-header-foreground: initial;
-    --vis-dialog-pane-header-background: initial;
-    --vis-dialog-pane-header-border: initial;
-    --vis-popover-content-foreground: initial;
-    --vis-popover-content-background: initial;
-    --vis-popover-content-border: initial;
-    --vis-floating-window-foreground: initial;
-    --vis-floating-window-background: initial;
-    --vis-floating-window-border: initial;
-    --vis-floating-window-bar-foreground: initial;
-    --vis-floating-window-bar-background: initial;
-    --vis-floating-window-bar-border: initial;
-    --vis-sidebar-search-background: initial;
-    --vis-viewer-bar-foreground: initial;
-    --vis-viewer-bar-background: initial;
-    --vis-viewer-file-actions-foreground: initial;
-    --vis-viewer-float-foreground: initial;
-    --vis-viewer-float-background: initial;
-    --vis-viewer-footer-foreground: initial;
-    --vis-viewer-footer-background: initial;
-    --vis-viewer-island-foreground: initial;
-    --vis-viewer-island-background: initial;
-    --vis-viewer-size-foreground: initial;
-    --vis-viewer-stage-background: initial;
-    --vis-selection-box-border: initial;
+    --dialog-foreground: initial;
+    --dialog-content-foreground: initial;
+    --dialog-content-background: initial;
+    --dialog-content-border: initial;
+    --dialog-title-foreground: initial;
+    --dialog-description-foreground: initial;
+    --dialog-header-foreground: initial;
+    --dialog-header-background: initial;
+    --dialog-header-border: initial;
+    --dialog-pane-header-foreground: initial;
+    --dialog-pane-header-background: initial;
+    --dialog-pane-header-border: initial;
+    --popover-content-foreground: initial;
+    --popover-content-background: initial;
+    --popover-content-border: initial;
+    --floating-window-foreground: initial;
+    --floating-window-background: initial;
+    --floating-window-border: initial;
+    --floating-window-bar-foreground: initial;
+    --floating-window-bar-background: initial;
+    --floating-window-bar-border: initial;
+    --sidebar-search-background: initial;
+    --viewer-bar-foreground: initial;
+    --viewer-bar-background: initial;
+    --viewer-file-actions-foreground: initial;
+    --viewer-float-foreground: initial;
+    --viewer-float-background: initial;
+    --viewer-footer-foreground: initial;
+    --viewer-footer-background: initial;
+    --viewer-island-foreground: initial;
+    --viewer-island-background: initial;
+    --viewer-size-foreground: initial;
+    --viewer-stage-background: initial;
+    --selection-box-border: initial;
 
-    --vis-search-background: initial;
-    --vis-search-border: initial;
-    --vis-search-foreground: initial;
-    --vis-composer-background: initial;
-    --vis-composer-border: initial;
-    --vis-composer-foreground: initial;
-    --vis-header-foreground: initial;
-    --vis-header-background: initial;
-    --vis-header-border: initial;
-    --vis-session-foreground: initial;
-    --vis-session-background: initial;
-    --vis-session-current-background: initial;
-    --vis-session-selected-background: initial;
-    --vis-transcript-foreground: initial;
-    --vis-transcript-background: initial;
-    --vis-status-foreground: initial;
-    --vis-status-background: initial;
-    --vis-queue-foreground: initial;
-    --vis-queue-background: initial;
-    --vis-model-picker-foreground: initial;
-    --vis-model-picker-background: initial;
-    --vis-model-picker-selected-foreground: initial;
-    --vis-model-picker-selected-background: initial;
-    --vis-preview-background: initial;
-    --vis-preview-border: initial;
-    --vis-table-background: initial;
-    --vis-table-border: initial;
-    --vis-code-background: initial;
-    --vis-code-border: initial;
+    --search-background: initial;
+    --search-border: initial;
+    --search-foreground: initial;
+    --composer-background: initial;
+    --composer-border: initial;
+    --composer-foreground: initial;
+    --header-foreground: initial;
+    --header-background: initial;
+    --header-border: initial;
+    --session-foreground: initial;
+    --session-background: initial;
+    --session-current-background: initial;
+    --session-selected-background: initial;
+    --transcript-foreground: initial;
+    --transcript-background: initial;
+    --status-foreground: initial;
+    --status-background: initial;
+    --queue-foreground: initial;
+    --queue-background: initial;
+    --model-picker-foreground: initial;
+    --model-picker-background: initial;
+    --model-picker-selected-foreground: initial;
+    --model-picker-selected-background: initial;
+    --preview-background: initial;
+    --preview-border: initial;
+    --table-background: initial;
+    --table-border: initial;
+    --code-background: initial;
+    --code-border: initial;
 
-    --vis-copy-button-foreground: initial;
-    --vis-icon-text-foreground: initial;
-    --vis-time-label-foreground: initial;
-    --vis-swatch-editor-foreground: initial;
-    --vis-swatch-editor-background: initial;
-    --vis-swatch-picker-foreground: initial;
-    --vis-draft-actions-background: initial;
-    --vis-draft-actions-border: initial;
-    --vis-phase-meta-foreground: initial;
-    --vis-radio-group-foreground: initial;
-    --vis-radio-accent: initial;
-    --vis-form-label-foreground: initial;
-    --vis-range-slider-accent: initial;
-    --vis-range-slider-thumb-background: initial;
-    --vis-range-slider-track-background: initial;
-    --vis-level-slider-background: initial;
-    --vis-level-slider-fill-background: initial;
-    --vis-level-slider-foreground: initial;
-    --vis-setting-info-foreground: initial;
-    --vis-save-status-foreground: initial;
-    --vis-dictate-foreground: initial;
-    --vis-sheet-background: initial;
-    --vis-settings-search-background: initial;
-    --vis-settings-search-border: initial;
+    --copy-button-foreground: initial;
+    --icon-text-foreground: initial;
+    --time-label-foreground: initial;
+    --swatch-editor-foreground: initial;
+    --swatch-editor-background: initial;
+    --swatch-picker-foreground: initial;
+    --draft-actions-background: initial;
+    --draft-actions-border: initial;
+    --phase-meta-foreground: initial;
+    --radio-group-foreground: initial;
+    --radio-accent: initial;
+    --form-label-foreground: initial;
+    --range-slider-accent: initial;
+    --range-slider-thumb-background: initial;
+    --range-slider-track-background: initial;
+    --level-slider-background: initial;
+    --level-slider-fill-background: initial;
+    --level-slider-foreground: initial;
+    --setting-info-foreground: initial;
+    --save-status-foreground: initial;
+    --dictate-foreground: initial;
+    --sheet-background: initial;
+    --settings-search-background: initial;
+    --settings-search-border: initial;
 
     /* === Controls === */
     /* The invisible reach of an icon control. */
-    --vis-touch-target: --spacing(11);
+    --touch-target: --spacing(11);
     /* The space between two icon controls of a bar. */
-    --vis-action-gap: --spacing(3);
+    --action-gap: --spacing(3);
 
     /* Phone defaults also apply to a narrow conversation on a tablet. */
     --phone-header-height: --spacing(10);
@@ -575,30 +575,30 @@
     --narrow-icon-chip: --spacing(2.75);
 
     /* === Bars === */
-    --vis-header-height: --spacing(11);
+    --header-height: --spacing(11);
 
     /* A narrow window with a mouse still has short list and menu rows. */
     @variant pointer-fine {
-      --vis-row-height: --spacing(9);
-      --vis-menu-row-height: --spacing(6);
-      --vis-menu-padding: --spacing(0.5);
+      --row-height: --spacing(9);
+      --menu-row-height: --spacing(6);
+      --menu-padding: --spacing(0.5);
     }
 
     @variant mouse {
-      --vis-control-height: --spacing(7);
-      --vis-compact-height: --spacing(7);
-      --vis-inline-button-height: --spacing(5);
-      --vis-item-small-height: --spacing(8);
-      --vis-disclosure-height: --spacing(6);
-      --vis-action-row-height: --spacing(7);
-      --vis-model-picker-row-height: --spacing(7);
-      --vis-slider-height: --spacing(8);
-      --vis-icon-action: --spacing(4);
-      --vis-icon-row: --spacing(3.5);
-      --vis-icon-mark: --spacing(3);
-      --vis-icon-chip: --spacing(2.75);
-      --vis-touch-target: --spacing(8);
-      --vis-header-height: --spacing(10);
+      --control-height: --spacing(7);
+      --compact-height: --spacing(7);
+      --inline-button-height: --spacing(5);
+      --item-small-height: --spacing(8);
+      --disclosure-height: --spacing(6);
+      --action-row-height: --spacing(7);
+      --model-picker-row-height: --spacing(7);
+      --slider-height: --spacing(8);
+      --icon-action: --spacing(4);
+      --icon-row: --spacing(3.5);
+      --icon-mark: --spacing(3);
+      --icon-chip: --spacing(2.75);
+      --touch-target: --spacing(8);
+      --header-height: --spacing(10);
     }
   }
 
@@ -606,45 +606,45 @@
      Small windows get the same scale on a phone and on a desktop. */
   @media (width < 40rem) {
     :root {
-      --vis-header-height: var(--phone-header-height);
-      --vis-pane-header-height: --spacing(11);
-      --vis-compact-height: var(--phone-compact-height);
+      --header-height: var(--phone-header-height);
+      --pane-header-height: --spacing(11);
+      --compact-height: var(--phone-compact-height);
       /* A phone has no label below 10px. The line heights stay, so no row grows. */
-      --vis-text-chip: 10px;
-      --vis-small-label-text: 10px;
-      --vis-text-meta: 11px;
-      --vis-icon-action: var(--phone-icon-action);
-      --vis-icon-row: var(--phone-icon-row);
-      --vis-icon-mark: var(--phone-icon-mark);
-      --vis-icon-chip: var(--phone-icon-chip);
-      --vis-slider-height: --spacing(7);
-      --vis-settings-picker-width: --spacing(44);
-      --vis-picker-inset: var(--vis-space-sm);
-      --vis-settings-gap: --spacing(1.5);
+      --text-chip: 10px;
+      --small-label-text: 10px;
+      --text-meta: 11px;
+      --icon-action: var(--phone-icon-action);
+      --icon-row: var(--phone-icon-row);
+      --icon-mark: var(--phone-icon-mark);
+      --icon-chip: var(--phone-icon-chip);
+      --slider-height: --spacing(7);
+      --settings-picker-width: --spacing(44);
+      --picker-inset: var(--space-sm);
+      --settings-gap: --spacing(1.5);
     }
   }
 
   @media (width < 22.5rem) {
     :root {
-      --vis-header-height: var(--narrow-header-height);
-      --vis-pane-header-height: --spacing(10);
-      --vis-compact-height: var(--narrow-compact-height);
-      --vis-icon-action: var(--narrow-icon-action);
-      --vis-icon-row: var(--narrow-icon-row);
-      --vis-icon-mark: var(--narrow-icon-mark);
-      --vis-icon-chip: var(--narrow-icon-chip);
-      --vis-settings-picker-width: --spacing(40);
-      --vis-settings-gap: --spacing(1);
+      --header-height: var(--narrow-header-height);
+      --pane-header-height: --spacing(10);
+      --compact-height: var(--narrow-compact-height);
+      --icon-action: var(--narrow-icon-action);
+      --icon-row: var(--narrow-icon-row);
+      --icon-mark: var(--narrow-icon-mark);
+      --icon-chip: var(--narrow-icon-chip);
+      --settings-picker-width: --spacing(40);
+      --settings-gap: --spacing(1);
     }
   }
 
   :root[data-style='modern'] {
-    --vis-control-radius: 0.5rem;
-    --vis-surface-radius: 0.75rem;
-    --vis-font-app: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --control-radius: 0.5rem;
+    --surface-radius: 0.75rem;
+    --font-app: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     /* Match the x-height of JetBrains Mono without changing line boxes. */
-    --vis-font-size-adjust: 0.55;
-    --vis-font-code: 'JetBrains Mono Variable', monospace;
+    --font-size-adjust: 0.55;
+    --font-code: 'JetBrains Mono Variable', monospace;
   }
 
   /* The top bars share the viewport scale. Only the conversation below
@@ -677,182 +677,182 @@
   /* A nested control inherits the responsive size once. A transcript override
      follows it into a portal. */
   .transcript-column, [data-live-phase] {
-    --vis-icon-action: var(--vis-transcript-icon-action, var(--panel-icon-action, inherit));
-    --vis-icon-row: var(--vis-transcript-icon-row, var(--panel-icon-row, inherit));
-    --vis-icon-mark: var(--vis-transcript-icon-mark, var(--panel-icon-mark, inherit));
-    --vis-icon-chip: var(--vis-transcript-icon-chip, var(--panel-icon-chip, inherit));
-    --vis-icon-text: var(--vis-transcript-icon-text, inherit);
+    --icon-action: var(--transcript-icon-action, var(--panel-icon-action, inherit));
+    --icon-row: var(--transcript-icon-row, var(--panel-icon-row, inherit));
+    --icon-mark: var(--transcript-icon-mark, var(--panel-icon-mark, inherit));
+    --icon-chip: var(--transcript-icon-chip, var(--panel-icon-chip, inherit));
+    --icon-text: var(--transcript-icon-text, inherit);
   }
 
   [data-live-phase] {
-    --vis-icon-action: var(--vis-status-icon-action, var(--vis-transcript-icon-action, var(--panel-icon-action, inherit)));
-    --vis-icon-row: var(--vis-status-icon-row, var(--vis-transcript-icon-row, var(--panel-icon-row, inherit)));
-    --vis-icon-mark: var(--vis-status-icon-mark, var(--vis-transcript-icon-mark, var(--panel-icon-mark, inherit)));
+    --icon-action: var(--status-icon-action, var(--transcript-icon-action, var(--panel-icon-action, inherit)));
+    --icon-row: var(--status-icon-row, var(--transcript-icon-row, var(--panel-icon-row, inherit)));
+    --icon-mark: var(--status-icon-mark, var(--transcript-icon-mark, var(--panel-icon-mark, inherit)));
   }
 
   [data-session-header], [data-slot="dialog-header"], [data-slot="dialog-pane-header"], .sidebar-header, [data-window-band] {
-    --vis-icon-action: var(--vis-header-icon-action, var(--panel-icon-action, inherit));
-    --vis-icon-row: var(--vis-header-icon-row, var(--panel-icon-row, inherit));
-    --vis-icon-mark: var(--vis-header-icon-mark, var(--panel-icon-mark, inherit));
+    --icon-action: var(--header-icon-action, var(--panel-icon-action, inherit));
+    --icon-row: var(--header-icon-row, var(--panel-icon-row, inherit));
+    --icon-mark: var(--header-icon-mark, var(--panel-icon-mark, inherit));
   }
 
   .settings-view {
-    --vis-icon-action: var(--vis-settings-icon-action, inherit);
-    --vis-icon-row: var(--vis-settings-icon-row, inherit);
-    --vis-icon-mark: var(--vis-settings-icon-mark, inherit);
+    --icon-action: var(--settings-icon-action, inherit);
+    --icon-row: var(--settings-icon-row, inherit);
+    --icon-mark: var(--settings-icon-mark, inherit);
   }
 
   .project-list, [data-slot="sidebar-search"], .session-sidebar {
-    --vis-icon-action: var(--vis-sidebar-icon-action, inherit);
-    --vis-icon-row: var(--vis-sidebar-icon-row, inherit);
-    --vis-icon-mark: var(--vis-sidebar-icon-mark, inherit);
+    --icon-action: var(--sidebar-icon-action, inherit);
+    --icon-row: var(--sidebar-icon-row, inherit);
+    --icon-mark: var(--sidebar-icon-mark, inherit);
   }
 
   [data-session-row] {
-    --vis-icon-action: var(--vis-session-icon-action, inherit);
-    --vis-icon-row: var(--vis-session-icon-row, inherit);
-    --vis-icon-mark: var(--vis-session-icon-mark, inherit);
+    --icon-action: var(--session-icon-action, inherit);
+    --icon-row: var(--session-icon-row, inherit);
+    --icon-mark: var(--session-icon-mark, inherit);
   }
 
   .composer-insets {
-    --vis-icon-action: var(--panel-icon-action, inherit);
-    --vis-icon-row: var(--panel-icon-row, inherit);
-    --vis-icon-mark: var(--panel-icon-mark, inherit);
-    --vis-icon-chip: var(--panel-icon-chip, inherit);
+    --icon-action: var(--panel-icon-action, inherit);
+    --icon-row: var(--panel-icon-row, inherit);
+    --icon-mark: var(--panel-icon-mark, inherit);
+    --icon-chip: var(--panel-icon-chip, inherit);
   }
 
   [data-composer-card] {
-    --vis-icon-action: var(--vis-composer-icon-action, var(--panel-icon-action, inherit));
-    --vis-icon-row: var(--vis-composer-icon-row, var(--panel-icon-row, inherit));
-    --vis-icon-mark: var(--vis-composer-icon-mark, var(--panel-icon-mark, inherit));
-    --vis-icon-chip: var(--vis-composer-icon-chip, var(--panel-icon-chip, inherit));
-    --vis-icon-text: var(--vis-composer-icon-text, inherit);
+    --icon-action: var(--composer-icon-action, var(--panel-icon-action, inherit));
+    --icon-row: var(--composer-icon-row, var(--panel-icon-row, inherit));
+    --icon-mark: var(--composer-icon-mark, var(--panel-icon-mark, inherit));
+    --icon-chip: var(--composer-icon-chip, var(--panel-icon-chip, inherit));
+    --icon-text: var(--composer-icon-text, inherit);
   }
 
   [data-chip-frame] {
-    --vis-icon-action: var(--vis-queue-icon-action, inherit);
-    --vis-icon-row: var(--vis-queue-icon-row, inherit);
-    --vis-icon-mark: var(--vis-queue-icon-mark, inherit);
+    --icon-action: var(--queue-icon-action, inherit);
+    --icon-row: var(--queue-icon-row, inherit);
+    --icon-mark: var(--queue-icon-mark, inherit);
   }
 
   [data-agent-dock] {
-    --vis-icon-action: var(--vis-team-icon-action, inherit);
-    --vis-icon-row: var(--vis-team-icon-row, inherit);
-    --vis-icon-mark: var(--vis-team-icon-mark, inherit);
+    --icon-action: var(--team-icon-action, inherit);
+    --icon-row: var(--team-icon-row, inherit);
+    --icon-mark: var(--team-icon-mark, inherit);
   }
 
   .search-band {
-    --vis-icon-action: var(--vis-search-icon-action, inherit);
-    --vis-icon-row: var(--vis-search-icon-row, inherit);
-    --vis-icon-mark: var(--vis-search-icon-mark, inherit);
+    --icon-action: var(--search-icon-action, inherit);
+    --icon-row: var(--search-icon-row, inherit);
+    --icon-mark: var(--search-icon-mark, inherit);
   }
 
   [data-slot="select-trigger"], [data-slot="select-content"] {
-    --vis-icon-row: var(--vis-picker-icon-row, inherit);
-    --vis-icon-mark: var(--vis-picker-icon-mark, inherit);
+    --icon-row: var(--picker-icon-row, inherit);
+    --icon-mark: var(--picker-icon-mark, inherit);
   }
 
   .picker-body {
-    --vis-icon-row: var(--vis-model-picker-icon-row, inherit);
+    --icon-row: var(--model-picker-icon-row, inherit);
   }
 
   [data-slot="dropdown-menu-content"] {
-    --vis-icon-action: var(--vis-menu-icon-action, inherit);
-    --vis-icon-row: var(--vis-menu-icon-row, inherit);
-    --vis-icon-mark: var(--vis-menu-icon-mark, inherit);
+    --icon-action: var(--menu-icon-action, inherit);
+    --icon-row: var(--menu-icon-row, inherit);
+    --icon-mark: var(--menu-icon-mark, inherit);
   }
 
   [data-slot="input-wrapper"] {
-    --vis-icon-action: var(--vis-field-icon-action, inherit);
-    --vis-icon-row: var(--vis-field-icon-row, inherit);
+    --icon-action: var(--field-icon-action, inherit);
+    --icon-row: var(--field-icon-row, inherit);
   }
 
   [data-slot="checkbox"] {
-    --vis-icon-mark: var(--vis-checkbox-icon-mark, inherit);
+    --icon-mark: var(--checkbox-icon-mark, inherit);
   }
 
   [role="tab"] {
-    --vis-icon-row: var(--vis-tab-icon-row, inherit);
-    --vis-icon-mark: var(--vis-tab-icon-mark, inherit);
+    --icon-row: var(--tab-icon-row, inherit);
+    --icon-mark: var(--tab-icon-mark, inherit);
   }
 
   [data-slot="closable"] {
-    --vis-icon-chip: var(--vis-file-tab-icon-chip, inherit);
+    --icon-chip: var(--file-tab-icon-chip, inherit);
   }
 
   [data-slot="viewer-island"], [data-slot="viewer-bar"], [data-slot="viewer-footer"] {
-    --vis-icon-action: var(--vis-viewer-icon-action, inherit);
-    --vis-icon-row: var(--vis-viewer-icon-row, inherit);
+    --icon-action: var(--viewer-icon-action, inherit);
+    --icon-row: var(--viewer-icon-row, inherit);
   }
 
   [data-slot="floating-window-bar"] {
-    --vis-icon-action: var(--vis-window-icon-action, inherit);
-    --vis-icon-row: var(--vis-window-icon-row, inherit);
+    --icon-action: var(--window-icon-action, inherit);
+    --icon-row: var(--window-icon-row, inherit);
   }
 
   [data-shaped] {
-    --vis-icon-action: var(--vis-button-icon-action, inherit);
-    --vis-icon-row: var(--vis-button-icon-row, inherit);
-    --vis-icon-mark: var(--vis-button-icon-mark, inherit);
+    --icon-action: var(--button-icon-action, inherit);
+    --icon-row: var(--button-icon-row, inherit);
+    --icon-mark: var(--button-icon-mark, inherit);
   }
 
   [data-slot="close-button"] {
-    --vis-icon-action: var(--vis-close-icon-action, inherit);
+    --icon-action: var(--close-icon-action, inherit);
   }
 
   [data-slot="alert"] {
-    --vis-icon-action: var(--vis-alert-icon-action, inherit);
-    --vis-icon-row: var(--vis-alert-icon-row, inherit);
+    --icon-action: var(--alert-icon-action, inherit);
+    --icon-row: var(--alert-icon-row, inherit);
   }
 
   [data-slot="popover-content"] {
-    --vis-icon-action: var(--vis-popover-icon-action, inherit);
-    --vis-icon-row: var(--vis-popover-icon-row, inherit);
-    --vis-icon-mark: var(--vis-popover-icon-mark, inherit);
+    --icon-action: var(--popover-icon-action, inherit);
+    --icon-row: var(--popover-icon-row, inherit);
+    --icon-mark: var(--popover-icon-mark, inherit);
   }
 
   [data-slot="item"], [data-slot="item-choice"] {
-    --vis-icon-action: var(--vis-item-icon-action, inherit);
-    --vis-icon-row: var(--vis-item-icon-row, inherit);
-    --vis-icon-mark: var(--vis-item-icon-mark, inherit);
+    --icon-action: var(--item-icon-action, inherit);
+    --icon-row: var(--item-icon-row, inherit);
+    --icon-mark: var(--item-icon-mark, inherit);
   }
 
   [data-slot="copy-button"] {
-    --vis-icon-mark: var(--vis-copy-button-icon-mark, inherit);
-    --vis-icon-action: var(--vis-copy-button-icon-action, inherit);
+    --icon-mark: var(--copy-button-icon-mark, inherit);
+    --icon-action: var(--copy-button-icon-action, inherit);
   }
 
   [data-dictate] {
-    --vis-icon-action: var(--vis-dictate-icon-action, inherit);
+    --icon-action: var(--dictate-icon-action, inherit);
   }
 
   [data-setting-info] {
-    --vis-icon-action: var(--vis-setting-info-icon-action, inherit);
+    --icon-action: var(--setting-info-icon-action, inherit);
   }
 
   [data-save-status] {
-    --vis-icon-row: var(--vis-save-status-icon-row, inherit);
+    --icon-row: var(--save-status-icon-row, inherit);
   }
 
   [data-slot="draft-actions"] {
-    --vis-icon-action: var(--vis-draft-actions-icon-action, inherit);
+    --icon-action: var(--draft-actions-icon-action, inherit);
   }
 
   [data-slot="icon-text"] {
-    --vis-icon-row: var(--vis-inline-icon-row, inherit);
+    --icon-row: var(--inline-icon-row, inherit);
   }
 
   [data-slot="time-label"] {
-    --vis-icon-row: var(--vis-time-label-icon-row, inherit);
+    --icon-row: var(--time-label-icon-row, inherit);
   }
 
   [data-slot="phase-meta"] {
-    --vis-icon-row: var(--vis-phase-meta-icon-row, inherit);
+    --icon-row: var(--phase-meta-icon-row, inherit);
   }
 
   .settings-view .search-band:not([data-transcript-preview] *) {
-    --vis-icon-row: var(--vis-settings-search-icon-row, var(--vis-search-icon-row, inherit));
-    --vis-icon-mark: var(--vis-settings-search-icon-mark, var(--vis-search-icon-mark, inherit));
-    --vis-icon-action: var(--vis-settings-search-icon-action, var(--vis-search-icon-action, inherit));
+    --icon-row: var(--settings-search-icon-row, var(--search-icon-row, inherit));
+    --icon-mark: var(--settings-search-icon-mark, var(--search-icon-mark, inherit));
+    --icon-action: var(--settings-search-icon-action, var(--search-icon-action, inherit));
   }
 }

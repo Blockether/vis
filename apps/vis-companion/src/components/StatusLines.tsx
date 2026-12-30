@@ -65,7 +65,7 @@ export function StatusToggle({ lines, open, onOpenChange, listId }: {
   return (
     <>
       <PhaseToggle label={label} title={failed ? lines.map(line => line.text).join('; ') : label} open={open} onOpenChange={onOpenChange} listId={listId}>
-        {failed ? <CircleXIcon className="size-(--vis-icon-row) text-err-ink" /> :
+        {failed ? <CircleXIcon className="size-(--icon-row) text-err-ink" /> :
           <ProgressRing value={known.length ? known.reduce((sum, value) => sum + value, 0) / known.length : undefined} />}
       </PhaseToggle>
       {/* The folded lines are silent, so their text is announced here. */}

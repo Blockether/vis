@@ -52,7 +52,7 @@ export type { AppViewState } from './app-view';
 
 // A shortcut has a 44px touch target and a 20px pointer face.
 const SHORTCUT_CLASS =
-  'inline-flex h-11 min-h-11 min-w-11 shrink-0 items-center justify-center gap-(--layout-compact) whitespace-nowrap px-(--layout-compact) face-app type-caption emphasis-strong casing-original spacing-default text-dialog-hint hover:text-white data-[lit]:text-accent-ink data-[lit]:hover:text-accent-ink transition-colors focus-visible:outline-none focus-visible:ring-(length:--vis-focus-width) focus-visible:ring-accent-edge motion-reduce:transition-none mouse:-mx-(--layout-xs) mouse:h-5 mouse:min-h-5 mouse:min-w-0 mouse:px-(--layout-xs)';
+  'inline-flex h-11 min-h-11 min-w-11 shrink-0 items-center justify-center gap-(--layout-compact) whitespace-nowrap px-(--layout-compact) face-app type-caption emphasis-strong casing-original spacing-default text-dialog-hint hover:text-white data-[lit]:text-accent-ink data-[lit]:hover:text-accent-ink transition-colors focus-visible:outline-none focus-visible:ring-(length:--focus-width) focus-visible:ring-accent-edge motion-reduce:transition-none mouse:-mx-(--layout-xs) mouse:h-5 mouse:min-h-5 mouse:min-w-0 mouse:px-(--layout-xs)';
 
 /**
  * The focus mark of an app row: a 2px bar in the row's own ink at its start edge.
@@ -149,7 +149,7 @@ function KeyLegend({
  * icon centres itself and keeps the band's leading inset (user report: it stood in the
  * top-left corner, half out of the dialog).
  */
-const BAND_ICON = 'ml-(--layout-gutter) size-(--vis-icon-row) shrink-0 self-center';
+const BAND_ICON = 'ml-(--layout-gutter) size-(--icon-row) shrink-0 self-center';
 
 /**
  * The icon of an app with its connection as one dot, as a chat app shows presence:
@@ -434,7 +434,7 @@ export function AppSurface({
   const logPanel = appLog.isOpen && log ? <AppLogPanel log={log} title={title} isPane={!isFramed} /> : null;
   const backButton = backLabel ? (
     <Button variant="outline" size="icon" className={isPane ? undefined : 'ml-(--layout-gutter)'} title={backLabel} aria-label={backLabel} onClick={onClose}>
-      <ChevronIcon back className="size-(--vis-icon-action)" />
+      <ChevronIcon back className="size-(--icon-action)" />
     </Button>
   ) : undefined;
   if (isFramed) {
@@ -475,13 +475,13 @@ function AppRowButton({ embedded, name, word, open, isOpenable, icon }: {
 }) {
   return embedded ? (
     <Button variant="execution" onClick={open} disabled={!isOpenable} aria-label={`Open app ${name}`}>
-      <AppIcon name={icon} className="size-(--vis-icon-row) shrink-0" />
+      <AppIcon name={icon} className="size-(--icon-row) shrink-0" />
       <span className="min-w-0 flex-1 truncate">{name}</span>
       {word && <span className="shrink-0 type-caption text-footer-muted">{word}</span>}
     </Button>
   ) : (
     <Item onClick={open} disabled={!isOpenable} title={name} aria-label={`Open app ${name}`} className={APP_ROW_FOCUS}>
-      <AppIcon name={icon} className="size-(--vis-icon-row) shrink-0 text-accent-ink" />
+      <AppIcon name={icon} className="size-(--icon-row) shrink-0 text-accent-ink" />
       <span className="min-w-0 flex-1 truncate face-app type-detail text-muted">{name}</span>
       {word && <span className="shrink-0 face-app type-caption text-footer-muted">{word}</span>}
     </Item>
@@ -598,7 +598,7 @@ export function AppListRow({
       aria-label={`Open app ${view.title}`}
       className={APP_ROW_FOCUS}
     >
-      <AppIcon name={view.icon} className="size-(--vis-icon-row) shrink-0 text-accent-ink" />
+      <AppIcon name={view.icon} className="size-(--icon-row) shrink-0 text-accent-ink" />
       <span className="min-w-0 flex-1 truncate face-app type-detail text-white">{view.title}</span>
       {word && <span className="shrink-0 face-app type-caption text-footer-muted">{word}</span>}
     </Item>
@@ -796,7 +796,7 @@ function FramedApp({
         <DialogPaneHeader
           title={title}
           subtitle={subtitle}
-          leading={<>{backButton}<AppMark icon={view?.icon} state={dotState} className="size-(--vis-icon-row) shrink-0" /></>}
+          leading={<>{backButton}<AppMark icon={view?.icon} state={dotState} className="size-(--icon-row) shrink-0" /></>}
           actions={bandActions}
           wrapActions={wrapsHeader}
           {...closeWith(backLabel ? undefined : onClose, leave)}

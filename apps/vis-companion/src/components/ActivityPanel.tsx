@@ -97,7 +97,7 @@ const tallyMarks = { observation: 'files', verification: 'checklist', command: '
 function RunningCount({ count, className }: { count: number; className?: string }) {
   return (
     <span className={cn('inline-flex items-center gap-(--layout-xs) align-middle', className)} title={`${count} running`}>
-      <LoadingIcon className="size-(--vis-icon-row)" />
+      <LoadingIcon className="size-(--icon-row)" />
       {count > 1 && <span data-running-count aria-hidden="true">{count}</span>}
       <span className="sr-only">{count} running</span>
     </span>
@@ -245,7 +245,7 @@ function ActivityPath({ id, label, note, diff }: {
           className="inline-flex w-6 shrink-0 justify-center hover:text-accent-ink"
           onPress={() => review(shown)}
         >
-          <ArrowOutIcon className="size-(--vis-icon-row)" />
+          <ArrowOutIcon className="size-(--icon-row)" />
         </InlineButton>
       </span>
     );
@@ -416,7 +416,7 @@ function ActivityError({ evidence }: { evidence: Exclude<ActivityEvidence, { kin
           still reads as one. */}
       <div className="grid min-w-0 px-(--layout-sm) py-(--layout-xs)">
         {/* Two inks, both measured on THIS tinted paper: the machine's first line
-            wears the error's own red, the trace under it the message ink. --vis-color-dialog-hint
+            wears the error's own red, the trace under it the message ink. --palette-dialog-hint
             is a DIALOG ink and lands 4.4:1 here in both solarized palettes, under the
             4.5 a small line owes; the message ink reads 6.0:1 to 13.4:1. The size is
             meta, not chip: chip is a short tag beside other copy, and here the
@@ -514,7 +514,7 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
             return (
               <h5
                 key={key}
-                className={`${ACTIVITY_TEXT_INSET} type-trace-caption emphasis-strong text-code-result ${index > 0 ? 'mt-(--layout-md)' : 'mt-(--text-meta--line-height)'}`}
+                className={`${ACTIVITY_TEXT_INSET} type-trace-caption emphasis-strong text-code-result ${index > 0 ? 'mt-(--layout-md)' : 'mt-(--text-scale-meta--line-height)'}`}
               >
                 {block.text}
               </h5>
@@ -1026,7 +1026,7 @@ function StepMetadata({ step }: { step: StepDetails }) {
           aria-label="Running"
           className={`ml-auto shrink-0 emphasis-regular text-code-duration ${aside ? '@min-[40rem]/activity:ml-0' : ''}`}
         >
-          <LoadingIcon className="inline-block size-(--vis-icon-row) align-middle" />
+          <LoadingIcon className="inline-block size-(--icon-row) align-middle" />
         </span>
       )}
     </>
@@ -1242,7 +1242,7 @@ function StepBody({ row, step, depth }: StepProps & { depth: number }) {
           running={running}
           className={
             rich ? `${index > 0 || !content?.length ? '' : 'mt-(--layout-md)'} border-t border-edge pt-(--layout-compact)` :
-              index > 0 ? '' : content?.length ? 'mt-(--text-ui--line-height)' : 'mt-(--layout-xs)'
+              index > 0 ? '' : content?.length ? 'mt-(--text-scale-ui--line-height)' : 'mt-(--layout-xs)'
           }
         />
       ))}
@@ -1619,7 +1619,7 @@ function ActivityGroup({
       data-activity-arguments={argumentsId}
     >
       {!repeated && (
-        <span aria-hidden="true" className="activity-icon pointer-events-none absolute left-0 flex size-(--vis-icon-row) items-center bg-ink">
+        <span aria-hidden="true" className="activity-icon pointer-events-none absolute left-0 flex size-(--icon-row) items-center bg-ink">
           <OperationIcon row={group.rows[0]} />
         </span>
       )}

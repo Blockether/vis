@@ -50,7 +50,7 @@ export const ZOOM_FRAME_CLASS = 'select-none overflow-hidden overscroll-none [to
 
 /** The class of the zoomed element: a snap from a button glides, a finger does not. */
 export const ZOOMED_CLASS =
-  'origin-center transform-gpu transition-transform duration-(--vis-zoom-duration) motion-reduce:transition-none';
+  'origin-center transform-gpu transition-transform duration-(--zoom-duration) motion-reduce:transition-none';
 
 /** What a pen needs from the surface it draws on (`AnnotationSurface` is one). */
 export interface ZoomPen {

@@ -13,7 +13,7 @@ function Zoom({ zoom, change, ready }: { zoom: number; change: (value: number) =
   function step(label: string, value: number, icon: ReactNode) {
     const disabled = !ready || value === zoom;
     return <Button data-slot="dropdown-menu-item" role="menuitem" size="icon" variant="ghost" tabIndex={-1}
-      aria-label={label} title={label} aria-disabled={disabled} className="aria-disabled:opacity-(--vis-disabled-item-opacity)"
+      aria-label={label} title={label} aria-disabled={disabled} className="aria-disabled:opacity-(--disabled-item-opacity)"
       onClick={() => { if (!disabled) change(value); }}>{icon}</Button>;
   }
   return <div className="flex items-center gap-(--layout-icon-gap)" onKeyDown={event => {

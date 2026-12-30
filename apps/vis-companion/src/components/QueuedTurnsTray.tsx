@@ -52,7 +52,7 @@ type QueuedTurnsTrayProps = {
 const PRESS_THROUGH = 'disabled:pointer-events-none';
 
 // The icon of a row action. The invisible reach fills the row and meets the next icon halfway.
-const ROW_ICON_CLASS = 'relative flex min-h-(--layout-queue-row) shrink-0 items-center focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-accent-edge disabled:opacity-(--vis-disabled-item-opacity) '
+const ROW_ICON_CLASS = 'relative flex min-h-(--layout-queue-row) shrink-0 items-center focus-visible:outline-(length:--focus-width) focus-visible:outline-accent-edge disabled:opacity-(--disabled-item-opacity) '
   + `after:absolute after:inset-y-0 after:-inset-x-(--layout-sm) after:content-[""] ${PRESS_THROUGH}`;
 
 /** Only plain messages can join another turn; a slash or bang command runs as its own turn. */
@@ -135,7 +135,7 @@ function GatherLine({ count, total, isLast, ...keys }: { count: number; total: n
       className={cn('group absolute inset-x-0 flex h-4 justify-center focus-visible:outline-none', isLast ? 'bottom-0 items-end' : '-top-2 items-center')}
     >
       <span aria-hidden="true" className={cn('absolute inset-x-0 border-t border-accent-ink', isLast ? 'bottom-0' : 'top-1/2')} />
-      <span aria-hidden="true" data-grip className={cn('relative w-7 border border-accent-ink bg-panel group-hover:bg-accent-ink group-focus-visible:bg-accent-ink group-focus-visible:outline-(length:--vis-focus-width) group-focus-visible:outline-accent-edge', isLast ? 'h-1.5' : 'h-2')} />
+      <span aria-hidden="true" data-grip className={cn('relative w-7 border border-accent-ink bg-panel group-hover:bg-accent-ink group-focus-visible:bg-accent-ink group-focus-visible:outline-(length:--focus-width) group-focus-visible:outline-accent-edge', isLast ? 'h-1.5' : 'h-2')} />
     </div>
   );
 }
@@ -149,7 +149,7 @@ export function QueueToggle({ count, open, onOpenChange, listId }: {
 }) {
   return (
     <PhaseToggle label={`Queued, ${count}`} title={`Queued messages: ${count}`} open={open} onOpenChange={onOpenChange} listId={listId}>
-      <ListPlus aria-hidden="true" className="size-(--vis-icon-row)" />
+      <ListPlus aria-hidden="true" className="size-(--icon-row)" />
     </PhaseToggle>
   );
 }
@@ -264,7 +264,7 @@ export function QueuedTurnsTray({
           {!inPhaseLine && <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) edge-inner face-app type-team ${open ? 'border-b border-edge' : ''}`}>
             <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
               aria-label="Queued" title="Queued messages" aria-controls={listId} data-step-digest className="w-auto min-h-0 rhythm-trace after:absolute after:inset-0">
-              <ListPlus aria-hidden="true" className="size-(--vis-icon-row) text-white" />
+              <ListPlus aria-hidden="true" className="size-(--icon-row) text-white" />
             </CollapsibleTrigger>
             {paused && !isReadOnly && (
               <Button
@@ -272,13 +272,13 @@ export function QueuedTurnsTray({
                 aria-label="Continue queue"
                 title="Continue queue"
                 disabled={resuming}
-                className={cn('relative ml-auto shrink-0 text-inherit disabled:opacity-(--vis-disabled-item-opacity)', PRESS_THROUGH)}
+                className={cn('relative ml-auto shrink-0 text-inherit disabled:opacity-(--disabled-item-opacity)', PRESS_THROUGH)}
                 onClick={() => {
                   setResuming(true);
                   void client.resumeQueue(sid).catch(report).finally(() => setResuming(false));
                 }}
               >
-                <ChevronIcon className="size-(--vis-icon-action)" />
+                <ChevronIcon className="size-(--icon-action)" />
               </Button>
             )}
           </div>}
@@ -290,7 +290,7 @@ export function QueuedTurnsTray({
             role="region"
             aria-label="Queued messages"
             tabIndex={0}
-            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-(length:--vis-focus-width) focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[min(30dvh,calc(5*var(--layout-queue-row)))]"
+            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-(length:--focus-width) focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[min(30dvh,calc(5*var(--layout-queue-row)))]"
           >
             <ul role="list" className="m-0 list-none">
               {entries.map((item, place) => {
@@ -321,14 +321,14 @@ export function QueuedTurnsTray({
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
                     {...row(place)}
-                    className={`${reorderRowClass} flex min-h-(--layout-queue-row) items-center gap-(--layout-gap) edge-inner hover:bg-hover/60 transition-[opacity,background-color] motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${ahead === 1 && entries.length > 1 ? ' bg-input' : ''}${above && !isRepeat ? ' border-t border-edge' : ''}${isBusy ? ' opacity-(--vis-disabled-item-opacity)' : ''}`}
+                    className={`${reorderRowClass} flex min-h-(--layout-queue-row) items-center gap-(--layout-gap) edge-inner hover:bg-hover/60 transition-[opacity,background-color] motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${ahead === 1 && entries.length > 1 ? ' bg-input' : ''}${above && !isRepeat ? ' border-t border-edge' : ''}${isBusy ? ' opacity-(--disabled-item-opacity)' : ''}`}
                   >
                     {lastTurn !== undefined && (
                       <span data-turn-label className={cn('shrink-0 whitespace-pre face-app type-trace-copy', ahead < 2 ? 'text-accent-ink' : 'text-dialog-hint', isRepeat && 'opacity-0')}>
                         {`T${lastTurn + ahead}`.padEnd(labelWidth)}
                       </span>
                     )}
-                    <div className="min-w-0 flex-1 face-app type-trace-copy has-[:focus-visible]:outline-(length:--vis-focus-width) has-[:focus-visible]:outline-accent-edge">
+                    <div className="min-w-0 flex-1 face-app type-trace-copy has-[:focus-visible]:outline-(length:--focus-width) has-[:focus-visible]:outline-accent-edge">
                       {isReadOnly ? !rich && <span className="block truncate text-white">{label}</span> : <Button
                         {...(canMove && rowKeys(place))}
                         id={editId}
@@ -396,7 +396,7 @@ export function QueuedTurnsTray({
                             .finally(() => markBusy(item.turnId, false));
                         }}
                       >
-                        <TrashIcon className="size-(--vis-icon-row)" />
+                        <TrashIcon className="size-(--icon-row)" />
                       </Button>
                     </div>}
                   </li>

@@ -552,7 +552,7 @@ function ProjectsList({ view }: { view: SessionsView }) {
   return (
     <div
       ref={listRef}
-      className={`@container project-list min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--vis-color-dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-(--layout-md)' : 'pb-(--layout-safe-bottom-plus-md)'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : ''}`}
+      className={`@container project-list min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--palette-dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-(--layout-md)' : 'pb-(--layout-safe-bottom-plus-md)'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : ''}`}
     >
       {/* The caption over every project, with the plus that adds one. Above it, the
           one verb a person opens this list for: start a session, no menu in the way. */}
@@ -711,7 +711,7 @@ export function SessionsScreen(props: Props) {
   return (
     <section
       aria-label="Sessions"
-      className={`relative flex h-full min-h-0 w-full flex-col pl-(--layout-safe-left) pr-(--layout-safe-right) pt-0 transition-[opacity,transform,translate,scale,rotate] duration-(--vis-panel-duration) starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none select-none [&_input]:select-text`}
+      className={`relative flex h-full min-h-0 w-full flex-col pl-(--layout-safe-left) pr-(--layout-safe-right) pt-0 transition-[opacity,transform,translate,scale,rotate] duration-(--panel-duration) starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none select-none [&_input]:select-text`}
     >
       {/* A pending share belongs to the whole fleet, not the selected machine. */}
       {share && (

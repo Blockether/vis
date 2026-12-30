@@ -39,7 +39,7 @@ export const dropdownMenuLabelVariants = cva('', {
 
 export const dropdownMenuItemVariants = cva([
   dropdownRow,
-  'group/menu-item disabled:opacity-(--vis-disabled-item-opacity)',
+  'group/menu-item disabled:opacity-(--disabled-item-opacity)',
   'aria-checked:bg-accent aria-checked:text-accent-foreground aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground aria-[current=true]:[&_span]:text-inherit',
 ], {
   variants: {

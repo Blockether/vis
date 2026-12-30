@@ -21,15 +21,15 @@ import { pad, localDay } from './calendar-day';
 
 // Each day fills its cell and keeps the focus ring inside it.
 const CALENDAR_DAY_CLASS =
-  'relative grid h-(--layout-calendar-day) place-items-center type-calendar figures-table outline-none transition-colors focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-inset motion-reduce:transition-none';
+  'relative grid h-(--layout-calendar-day) place-items-center type-calendar figures-table outline-none transition-colors focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-inset motion-reduce:transition-none';
 
 // The date and time field keeps its frame marked while the panel is open.
 const DATE_TIME_TRIGGER_CLASS =
-  "relative flex h-(--layout-picker-height) w-full min-w-0 items-center gap-(--layout-gap) rounded-none border border-field-edge bg-input px-(--layout-control) text-left face-app type-ui text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent-edge focus-visible:outline-none focus-visible:ring-(length:--vis-focus-thin-width) focus-visible:ring-accent-edge disabled:text-muted data-[state=open]:border-accent sm:px-(--layout-md) mouse:after:content-none";
+  "relative flex h-(--layout-picker-height) w-full min-w-0 items-center gap-(--layout-gap) rounded-none border border-field-edge bg-input px-(--layout-control) text-left face-app type-ui text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent-edge focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-accent-edge disabled:text-muted data-[state=open]:border-accent sm:px-(--layout-md) mouse:after:content-none";
 
 // Center two digits in a fixed box with no side padding.
 const TIME_SEGMENT_CLASS =
-  'h-(--layout-picker-height) w-9 rounded-none border border-field-edge bg-input text-center face-app type-calendar figures-table text-white transition-[border-color,box-shadow] focus:border-accent-edge focus:outline-none focus:ring-(length:--vis-focus-thin-width) focus:ring-accent-edge disabled:text-muted motion-reduce:transition-none';
+  'h-(--layout-picker-height) w-9 rounded-none border border-field-edge bg-input text-center face-app type-calendar figures-table text-white transition-[border-color,box-shadow] focus:border-accent-edge focus:outline-none focus:ring-(length:--focus-thin-width) focus:ring-accent-edge disabled:text-muted motion-reduce:transition-none';
 
 const DAY_MS = 86_400_000;
 
@@ -204,10 +204,10 @@ export function Calendar({
           aria-label="Previous month"
           onClick={() => setFocus(addMonths(focus, -1))}
         >
-          <ChevronIcon back className="size-(--vis-icon-action)" />
+          <ChevronIcon back className="size-(--icon-action)" />
         </Button>
         <Button variant="calendar-nav" aria-label="Next month" onClick={() => setFocus(addMonths(focus, 1))}>
-          <ChevronIcon className="size-(--vis-icon-action)" />
+          <ChevronIcon className="size-(--icon-action)" />
         </Button>
       </div>
       <div ref={gridRef} role="grid" aria-labelledby={titleId} onKeyDown={onGridKeyDown}>
@@ -233,7 +233,7 @@ export function Calendar({
               const dayFace = isChosen
                 ? 'bg-accent text-accent-foreground'
                 : isUnavailable
-                  ? 'text-muted opacity-(--vis-disabled-item-opacity)'
+                  ? 'text-muted opacity-(--disabled-item-opacity)'
                   : isToday
                     ? 'text-accent-ink'
                     : 'text-white hover:text-accent-ink';
@@ -501,7 +501,7 @@ export function DateTimeField({
           setOpen(true);
         }}
       >
-        <CalendarIcon className="size-(--vis-icon-row) shrink-0 text-dialog-hint" />
+        <CalendarIcon className="size-(--icon-row) shrink-0 text-dialog-hint" />
         <span className={`min-w-0 flex-1 truncate ${day ? '' : 'text-dialog-hint'}`}>
           {day ? (
             <>
@@ -515,7 +515,7 @@ export function DateTimeField({
             'Choose a date and time'
           )}
         </span>
-        <ChevronIcon open className={`size-(--vis-icon-mark) shrink-0 ${isOpen ? 'rotate-180' : ''}`} />
+        <ChevronIcon open className={`size-(--icon-mark) shrink-0 ${isOpen ? 'rotate-180' : ''}`} />
       </Button>
       {isOpen &&
         createPortal(

@@ -5,7 +5,7 @@ import { VISUALIZATION_SETTINGS } from './visualization-settings';
 // The isolated frame cannot inherit typography from the app document.
 export function visualizationPage(html: string): string {
   const style = getComputedStyle(document.documentElement);
-  const font = style.getPropertyValue('--visualization-font');
+  const font = style.getPropertyValue('--visualization-frame-font');
   return VISUALIZATION_SHELL
     .replace('var(--visualization-font)', () => font.replace(/[<>]/g, ''))
     .replace('var(--layout-visualization)', () => style.getPropertyValue('--layout-visualization').replace(/[<>]/g, '')) + html;

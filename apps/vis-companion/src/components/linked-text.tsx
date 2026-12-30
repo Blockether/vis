@@ -19,7 +19,7 @@ export const TEXT_LINK =
   "emphasis-label text-link hover:text-link-hover break-all hyphens-none";
 
 // The mark centres on the capitals: they are 0.73em tall, so a 1em mark starts 0.135em under the baseline.
-const LINK_MARK = "mr-(--layout-word) inline-block size-(--vis-icon-text) align-[-0.135em]";
+const LINK_MARK = "mr-(--layout-word) inline-block size-(--icon-text) align-[-0.135em]";
 
 /**
  * A browser may break a line right after an inline-block mark. So the mark and the first

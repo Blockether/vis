@@ -110,7 +110,7 @@ export function DecisionModelsPanel({ defaultOpen = false, client, search }: {
 
   return (
     <>
-      <ModelDisclosure icon={<DecisionIcon className="size-(--vis-icon-row)" />} label="Decision"
+      <ModelDisclosure icon={<DecisionIcon className="size-(--icon-row)" />} label="Decision"
         count={matches?.length} failed={Boolean(catalogError)}
         isOpen={expanded} onClick={() => setExpanded(!expanded)} />
       {expanded && (
@@ -158,15 +158,15 @@ export function DecisionModelsPanel({ defaultOpen = false, client, search }: {
                           if (needsConsent) updateActivity(model.model_ref, { confirmLicense: true });
                           else void load(model.model_ref);
                         }}>
-                        {kind === 'load' || model.residency === 'loading' ? <LoadingIcon className="size-(--vis-icon-action)" />
-                          : model.installed ? <PlayIcon className="size-(--vis-icon-action)" /> : <DownloadIcon className="size-(--vis-icon-action)" />}
+                        {kind === 'load' || model.residency === 'loading' ? <LoadingIcon className="size-(--icon-action)" />
+                          : model.installed ? <PlayIcon className="size-(--icon-action)" /> : <DownloadIcon className="size-(--icon-action)" />}
                       </Button>
                     )}
                     {model.installed && (
                       <Button variant="ghost" size="icon"
                         aria-label={`Test ${model.model_ref}`} title="Test"
                         aria-busy={kind === 'test'} disabled={busy} onClick={() => void test(model.model_ref)}>
-                        {kind === 'test' ? <LoadingIcon className="size-(--vis-icon-action)" /> : <TestModelIcon className="size-(--vis-icon-action)" />}
+                        {kind === 'test' ? <LoadingIcon className="size-(--icon-action)" /> : <TestModelIcon className="size-(--icon-action)" />}
                       </Button>
                     )}
                   </div>

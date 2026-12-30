@@ -466,7 +466,7 @@ describe('justified prose', () => {
     width = 400;
     const root = document.documentElement.style;
     try {
-      root.setProperty('--vis-edge', '16px');
+      root.setProperty('--edge', '16px');
       await settle();
       await frame();
       delivered(prose);
@@ -475,7 +475,7 @@ describe('justified prose', () => {
       delivered(prose);
       expect(endings(prose)).toEqual(['start', 'justify', 'justify', 'start']);
     } finally {
-      root.removeProperty('--vis-edge');
+      root.removeProperty('--edge');
     }
   });
 
@@ -523,12 +523,12 @@ describe('justified prose', () => {
     const before = reads.mock.calls.length;
     const root = document.documentElement.style;
     try {
-      root.setProperty('--vis-transcript-font', 'serif');
+      root.setProperty('--transcript-font', 'serif');
       await settle();
       await frame();
       expect(reads.mock.calls.length).toBeGreaterThan(before);
     } finally {
-      root.removeProperty('--vis-transcript-font');
+      root.removeProperty('--transcript-font');
     }
   });
 

@@ -3,317 +3,317 @@
 @layer component-colors {
 
   /* Text and feedback */
-  [data-slot="text"] { color: var(--vis-text-foreground, revert-layer); }
+  [data-slot="text"] { color: var(--text-foreground, revert-layer); }
   [data-slot="avatar"] {
-    color: var(--vis-avatar-foreground, revert-layer);
-    background-color: var(--vis-avatar-background, revert-layer);
+    color: var(--avatar-foreground, revert-layer);
+    background-color: var(--avatar-background, revert-layer);
   }
   [data-slot="kbd"] {
-    color: var(--vis-kbd-foreground, revert-layer);
-    background-color: var(--vis-kbd-background, revert-layer);
-    border-color: var(--vis-kbd-border, revert-layer);
+    color: var(--kbd-foreground, revert-layer);
+    background-color: var(--kbd-background, revert-layer);
+    border-color: var(--kbd-border, revert-layer);
   }
-  [data-slot="result-title"] { color: var(--vis-result-title-foreground, revert-layer); }
-  [data-slot="spinner"] { color: var(--vis-spinner-foreground, revert-layer); }
+  [data-slot="result-title"] { color: var(--result-title-foreground, revert-layer); }
+  [data-slot="spinner"] { color: var(--spinner-foreground, revert-layer); }
   [data-slot="alert"] {
-    color: var(--vis-alert-foreground, revert-layer);
-    background-color: var(--vis-alert-background, revert-layer);
-    border-color: var(--vis-alert-border, revert-layer);
+    color: var(--alert-foreground, revert-layer);
+    background-color: var(--alert-background, revert-layer);
+    border-color: var(--alert-border, revert-layer);
   }
   [data-slot="toast"] {
-    color: var(--vis-toast-foreground, revert-layer);
-    background-color: var(--vis-toast-background, revert-layer);
-    border-color: var(--vis-toast-border, revert-layer);
+    color: var(--toast-foreground, revert-layer);
+    background-color: var(--toast-background, revert-layer);
+    border-color: var(--toast-border, revert-layer);
   }
-  [data-slot="tooltip-trigger"] { color: var(--vis-tooltip-trigger-foreground, revert-layer); }
+  [data-slot="tooltip-trigger"] { color: var(--tooltip-trigger-foreground, revert-layer); }
   [data-slot="tooltip-content"] {
-    color: var(--vis-tooltip-content-foreground, revert-layer);
-    background-color: var(--vis-tooltip-content-background, revert-layer);
-    border-color: var(--vis-tooltip-content-border, revert-layer);
+    color: var(--tooltip-content-foreground, revert-layer);
+    background-color: var(--tooltip-content-background, revert-layer);
+    border-color: var(--tooltip-content-border, revert-layer);
   }
-  [data-slot="skeleton"] > * { background-color: var(--vis-skeleton-background, revert-layer); }
+  [data-slot="skeleton"] > * { background-color: var(--skeleton-background, revert-layer); }
 
   /* Controls */
-  [data-slot="inline-button"] { color: var(--vis-inline-button-foreground, revert-layer); }
-  [data-slot="close-button"] { color: var(--vis-close-button-foreground, revert-layer); }
-  [data-slot="sidebar-toggle"] { color: var(--vis-sidebar-toggle-foreground, revert-layer); }
-  [data-slot="load-more"] { color: var(--vis-load-more-foreground, revert-layer); }
+  [data-slot="inline-button"] { color: var(--inline-button-foreground, revert-layer); }
+  [data-slot="close-button"] { color: var(--close-button-foreground, revert-layer); }
+  [data-slot="sidebar-toggle"] { color: var(--sidebar-toggle-foreground, revert-layer); }
+  [data-slot="load-more"] { color: var(--load-more-foreground, revert-layer); }
   [data-slot="closable"] {
-    color: var(--vis-closable-foreground, revert-layer);
-    background-color: var(--vis-closable-background, revert-layer);
-    border-color: var(--vis-closable-border, revert-layer);
+    color: var(--closable-foreground, revert-layer);
+    background-color: var(--closable-background, revert-layer);
+    border-color: var(--closable-border, revert-layer);
   }
   [data-slot="checkbox"] {
-    color: var(--vis-checkbox-foreground, revert-layer);
-    background-color: var(--vis-checkbox-background, revert-layer);
-    border-color: var(--vis-checkbox-border, revert-layer);
+    color: var(--checkbox-foreground, revert-layer);
+    background-color: var(--checkbox-background, revert-layer);
+    border-color: var(--checkbox-border, revert-layer);
   }
-  [data-slot="input-wrapper"] { color: var(--vis-input-wrapper-foreground, revert-layer); }
+  [data-slot="input-wrapper"] { color: var(--input-wrapper-foreground, revert-layer); }
   [data-slot="input"] {
-    color: var(--vis-input-foreground, revert-layer);
-    background-color: var(--vis-input-background, revert-layer);
+    color: var(--input-foreground, revert-layer);
+    background-color: var(--input-background, revert-layer);
   }
   [data-slot="commit-input"] {
-    color: var(--vis-commit-input-foreground, revert-layer);
-    background-color: var(--vis-commit-input-background, revert-layer);
+    color: var(--commit-input-foreground, revert-layer);
+    background-color: var(--commit-input-background, revert-layer);
   }
   [data-slot="textarea"] {
-    color: var(--vis-textarea-foreground, revert-layer);
-    background-color: var(--vis-textarea-background, revert-layer);
+    color: var(--textarea-foreground, revert-layer);
+    background-color: var(--textarea-background, revert-layer);
   }
   [data-slot="tab"][aria-selected="false"] {
-    color: var(--vis-tab-foreground, revert-layer);
-    background-color: var(--vis-tab-background, revert-layer);
+    color: var(--tab-foreground, revert-layer);
+    background-color: var(--tab-background, revert-layer);
   }
   [data-slot="tab"][aria-selected="true"] {
-    color: var(--vis-tab-selected-foreground, revert-layer);
-    background-color: var(--vis-tab-selected-background, revert-layer);
+    color: var(--tab-selected-foreground, revert-layer);
+    background-color: var(--tab-selected-background, revert-layer);
   }
   [data-slot="tabs"] {
-    color: var(--vis-tabs-foreground, revert-layer);
-    background-color: var(--vis-tabs-background, revert-layer);
+    color: var(--tabs-foreground, revert-layer);
+    background-color: var(--tabs-background, revert-layer);
   }
   [data-slot="toggle-group"] {
-    background-color: var(--vis-toggle-group-background, revert-layer);
-    border-color: var(--vis-toggle-group-border, revert-layer);
+    background-color: var(--toggle-group-background, revert-layer);
+    border-color: var(--toggle-group-border, revert-layer);
   }
-  [data-slot="switch-thumb"] { background-color: var(--vis-switch-thumb-background, revert-layer); }
+  [data-slot="switch-thumb"] { background-color: var(--switch-thumb-background, revert-layer); }
   [data-slot="button"][data-shaped]:enabled {
-    color: var(--vis-button-foreground, revert-layer);
-    background-color: var(--vis-button-background, revert-layer);
-    border-color: var(--vis-button-border, revert-layer);
+    color: var(--button-foreground, revert-layer);
+    background-color: var(--button-background, revert-layer);
+    border-color: var(--button-border, revert-layer);
   }
-  [data-slot="button"].icon-control:enabled { color: var(--vis-icon-button-foreground, revert-layer); }
-  [data-slot="switch"][aria-checked="false"] { background-color: var(--vis-switch-background, revert-layer); }
-  [data-slot="switch"][aria-checked="true"] { background-color: var(--vis-switch-checked-background, revert-layer); }
+  [data-slot="button"].icon-control:enabled { color: var(--icon-button-foreground, revert-layer); }
+  [data-slot="switch"][aria-checked="false"] { background-color: var(--switch-background, revert-layer); }
+  [data-slot="switch"][aria-checked="true"] { background-color: var(--switch-checked-background, revert-layer); }
   [data-slot="toggle-group-item"]:not(:is([aria-checked="true"], [aria-pressed="true"])) {
-    color: var(--vis-toggle-group-item-foreground, revert-layer);
-    background-color: var(--vis-toggle-group-item-background, revert-layer);
+    color: var(--toggle-group-item-foreground, revert-layer);
+    background-color: var(--toggle-group-item-background, revert-layer);
   }
   [data-slot="toggle-group-item"]:is([aria-checked="true"], [aria-pressed="true"]) {
-    color: var(--vis-toggle-group-item-selected-foreground, revert-layer);
-    background-color: var(--vis-toggle-group-item-selected-background, revert-layer);
+    color: var(--toggle-group-item-selected-foreground, revert-layer);
+    background-color: var(--toggle-group-item-selected-background, revert-layer);
   }
   [data-slot="toggle"]:not(:is([aria-checked="true"], [aria-pressed="true"])) {
-    color: var(--vis-toggle-foreground, revert-layer);
-    background-color: var(--vis-toggle-background, revert-layer);
+    color: var(--toggle-foreground, revert-layer);
+    background-color: var(--toggle-background, revert-layer);
   }
   [data-slot="toggle"]:is([aria-checked="true"], [aria-pressed="true"]) {
-    color: var(--vis-toggle-selected-foreground, revert-layer);
-    background-color: var(--vis-toggle-selected-background, revert-layer);
+    color: var(--toggle-selected-foreground, revert-layer);
+    background-color: var(--toggle-selected-background, revert-layer);
   }
 
   /* Lists and menus */
   [data-slot="collapsible-content"] {
-    color: var(--vis-collapsible-content-foreground, revert-layer);
-    background-color: var(--vis-collapsible-content-background, revert-layer);
+    color: var(--collapsible-content-foreground, revert-layer);
+    background-color: var(--collapsible-content-background, revert-layer);
   }
-  [data-slot="collapsible-trigger"] { color: var(--vis-collapsible-trigger-foreground, revert-layer); }
-  [data-slot="item-group"] { background-color: var(--vis-item-group-background, revert-layer); }
+  [data-slot="collapsible-trigger"] { color: var(--collapsible-trigger-foreground, revert-layer); }
+  [data-slot="item-group"] { background-color: var(--item-group-background, revert-layer); }
   [data-slot="item"] {
-    color: var(--vis-item-foreground, revert-layer);
-    background-color: var(--vis-item-background, revert-layer);
+    color: var(--item-foreground, revert-layer);
+    background-color: var(--item-background, revert-layer);
   }
   [data-slot="item-choice"] {
-    color: var(--vis-item-choice-foreground, revert-layer);
-    background-color: var(--vis-item-choice-background, revert-layer);
-    border-color: var(--vis-item-choice-border, revert-layer);
+    color: var(--item-choice-foreground, revert-layer);
+    background-color: var(--item-choice-background, revert-layer);
+    border-color: var(--item-choice-border, revert-layer);
   }
-  [data-slot="item-choice-cell-layout"] { background-color: var(--vis-item-choice-cell-layout-background, revert-layer); }
+  [data-slot="item-choice-cell-layout"] { background-color: var(--item-choice-cell-layout-background, revert-layer); }
   [data-slot="item-choice-cell"] {
-    color: var(--vis-item-choice-cell-foreground, revert-layer);
-    background-color: var(--vis-item-choice-cell-background, revert-layer);
+    color: var(--item-choice-cell-foreground, revert-layer);
+    background-color: var(--item-choice-cell-background, revert-layer);
   }
   [data-slot="item-confirm"] {
-    color: var(--vis-item-confirm-foreground, revert-layer);
-    background-color: var(--vis-item-confirm-background, revert-layer);
+    color: var(--item-confirm-foreground, revert-layer);
+    background-color: var(--item-confirm-background, revert-layer);
   }
   [data-slot="item-option"] {
-    color: var(--vis-item-option-foreground, revert-layer);
-    background-color: var(--vis-item-option-background, revert-layer);
+    color: var(--item-option-foreground, revert-layer);
+    background-color: var(--item-option-background, revert-layer);
   }
-  [data-slot="dropdown-menu-trigger"] { color: var(--vis-dropdown-menu-trigger-foreground, revert-layer); }
+  [data-slot="dropdown-menu-trigger"] { color: var(--dropdown-menu-trigger-foreground, revert-layer); }
   [data-slot="dropdown-menu-content"] {
-    color: var(--vis-dropdown-menu-content-foreground, revert-layer);
-    background-color: var(--vis-dropdown-menu-content-background, revert-layer);
-    border-color: var(--vis-dropdown-menu-content-border, revert-layer);
+    color: var(--dropdown-menu-content-foreground, revert-layer);
+    background-color: var(--dropdown-menu-content-background, revert-layer);
+    border-color: var(--dropdown-menu-content-border, revert-layer);
   }
-  [data-slot="dropdown-menu-item-actions"] { color: var(--vis-dropdown-menu-item-actions-foreground, revert-layer); }
-  [data-slot="dropdown-menu-label"] { color: var(--vis-dropdown-menu-label-foreground, revert-layer); }
-  [data-slot="dropdown-menu-note"] { color: var(--vis-dropdown-menu-note-foreground, revert-layer); }
-  [data-slot="dropdown-menu-separator"] { background-color: var(--vis-dropdown-menu-separator-background, revert-layer); }
+  [data-slot="dropdown-menu-item-actions"] { color: var(--dropdown-menu-item-actions-foreground, revert-layer); }
+  [data-slot="dropdown-menu-label"] { color: var(--dropdown-menu-label-foreground, revert-layer); }
+  [data-slot="dropdown-menu-note"] { color: var(--dropdown-menu-note-foreground, revert-layer); }
+  [data-slot="dropdown-menu-separator"] { background-color: var(--dropdown-menu-separator-background, revert-layer); }
   [data-slot="select-trigger"] {
-    color: var(--vis-select-trigger-foreground, revert-layer);
-    background-color: var(--vis-select-trigger-background, revert-layer);
+    color: var(--select-trigger-foreground, revert-layer);
+    background-color: var(--select-trigger-background, revert-layer);
   }
   [data-slot="select-content"] {
-    color: var(--vis-select-content-foreground, revert-layer);
-    background-color: var(--vis-select-content-background, revert-layer);
-    border-color: var(--vis-select-content-border, revert-layer);
+    color: var(--select-content-foreground, revert-layer);
+    background-color: var(--select-content-background, revert-layer);
+    border-color: var(--select-content-border, revert-layer);
   }
   [data-slot="select-item"]:not([aria-selected="true"]) {
-    color: var(--vis-select-item-foreground, revert-layer);
-    background-color: var(--vis-select-item-background, revert-layer);
+    color: var(--select-item-foreground, revert-layer);
+    background-color: var(--select-item-background, revert-layer);
   }
   [data-slot="select-item"][aria-selected="true"] {
-    color: var(--vis-select-item-selected-foreground, revert-layer);
-    background-color: var(--vis-select-item-selected-background, revert-layer);
+    color: var(--select-item-selected-foreground, revert-layer);
+    background-color: var(--select-item-selected-background, revert-layer);
   }
   [data-slot="dropdown-menu-item"]:not(:is([aria-current="true"], [aria-checked="true"])) {
-    color: var(--vis-dropdown-menu-item-foreground, revert-layer);
-    background-color: var(--vis-dropdown-menu-item-background, revert-layer);
+    color: var(--dropdown-menu-item-foreground, revert-layer);
+    background-color: var(--dropdown-menu-item-background, revert-layer);
   }
   [data-slot="dropdown-menu-item"]:is([aria-current="true"], [aria-checked="true"]) {
-    color: var(--vis-dropdown-menu-item-selected-foreground, revert-layer);
-    background-color: var(--vis-dropdown-menu-item-selected-background, revert-layer);
+    color: var(--dropdown-menu-item-selected-foreground, revert-layer);
+    background-color: var(--dropdown-menu-item-selected-background, revert-layer);
   }
 
   /* Panels and windows */
-  [data-slot="dialog"] { color: var(--vis-dialog-foreground, revert-layer); }
+  [data-slot="dialog"] { color: var(--dialog-foreground, revert-layer); }
   [data-slot="dialog-content"] {
-    color: var(--vis-dialog-content-foreground, revert-layer);
-    background-color: var(--vis-dialog-content-background, revert-layer);
-    border-color: var(--vis-dialog-content-border, revert-layer);
+    color: var(--dialog-content-foreground, revert-layer);
+    background-color: var(--dialog-content-background, revert-layer);
+    border-color: var(--dialog-content-border, revert-layer);
   }
-  [data-slot="dialog-title"] { color: var(--vis-dialog-title-foreground, revert-layer); }
-  [data-slot="dialog-description"] { color: var(--vis-dialog-description-foreground, revert-layer); }
+  [data-slot="dialog-title"] { color: var(--dialog-title-foreground, revert-layer); }
+  [data-slot="dialog-description"] { color: var(--dialog-description-foreground, revert-layer); }
   [data-slot="dialog-header"] {
-    color: var(--vis-dialog-header-foreground, revert-layer);
-    background-color: var(--vis-dialog-header-background, revert-layer);
-    border-color: var(--vis-dialog-header-border, revert-layer);
+    color: var(--dialog-header-foreground, revert-layer);
+    background-color: var(--dialog-header-background, revert-layer);
+    border-color: var(--dialog-header-border, revert-layer);
   }
   [data-slot="dialog-pane-header"] {
-    color: var(--vis-dialog-pane-header-foreground, revert-layer);
-    background-color: var(--vis-dialog-pane-header-background, revert-layer);
-    border-color: var(--vis-dialog-pane-header-border, revert-layer);
+    color: var(--dialog-pane-header-foreground, revert-layer);
+    background-color: var(--dialog-pane-header-background, revert-layer);
+    border-color: var(--dialog-pane-header-border, revert-layer);
   }
   [data-slot="popover-content"] {
-    color: var(--vis-popover-content-foreground, revert-layer);
-    background-color: var(--vis-popover-content-background, revert-layer);
-    border-color: var(--vis-popover-content-border, revert-layer);
+    color: var(--popover-content-foreground, revert-layer);
+    background-color: var(--popover-content-background, revert-layer);
+    border-color: var(--popover-content-border, revert-layer);
   }
   [data-slot="floating-window"] {
-    color: var(--vis-floating-window-foreground, revert-layer);
-    background-color: var(--vis-floating-window-background, revert-layer);
-    border-color: var(--vis-floating-window-border, revert-layer);
+    color: var(--floating-window-foreground, revert-layer);
+    background-color: var(--floating-window-background, revert-layer);
+    border-color: var(--floating-window-border, revert-layer);
   }
   [data-slot="floating-window-bar"] {
-    color: var(--vis-floating-window-bar-foreground, revert-layer);
-    background-color: var(--vis-floating-window-bar-background, revert-layer);
-    border-color: var(--vis-floating-window-bar-border, revert-layer);
+    color: var(--floating-window-bar-foreground, revert-layer);
+    background-color: var(--floating-window-bar-background, revert-layer);
+    border-color: var(--floating-window-bar-border, revert-layer);
   }
-  [data-slot="sidebar-search"] { background-color: var(--vis-sidebar-search-background, revert-layer); }
+  [data-slot="sidebar-search"] { background-color: var(--sidebar-search-background, revert-layer); }
   [data-slot="viewer-bar"] {
-    color: var(--vis-viewer-bar-foreground, revert-layer);
-    background-color: var(--vis-viewer-bar-background, revert-layer);
+    color: var(--viewer-bar-foreground, revert-layer);
+    background-color: var(--viewer-bar-background, revert-layer);
   }
-  [data-slot="viewer-file-actions"] { color: var(--vis-viewer-file-actions-foreground, revert-layer); }
+  [data-slot="viewer-file-actions"] { color: var(--viewer-file-actions-foreground, revert-layer); }
   [data-slot="viewer-float"] {
-    color: var(--vis-viewer-float-foreground, revert-layer);
-    background-color: var(--vis-viewer-float-background, revert-layer);
+    color: var(--viewer-float-foreground, revert-layer);
+    background-color: var(--viewer-float-background, revert-layer);
   }
   [data-slot="viewer-footer"] {
-    color: var(--vis-viewer-footer-foreground, revert-layer);
-    background-color: var(--vis-viewer-footer-background, revert-layer);
+    color: var(--viewer-footer-foreground, revert-layer);
+    background-color: var(--viewer-footer-background, revert-layer);
   }
   [data-slot="viewer-island"] {
-    color: var(--vis-viewer-island-foreground, revert-layer);
-    background-color: var(--vis-viewer-island-background, revert-layer);
+    color: var(--viewer-island-foreground, revert-layer);
+    background-color: var(--viewer-island-background, revert-layer);
   }
-  [data-slot="viewer-size"] { color: var(--vis-viewer-size-foreground, revert-layer); }
-  [data-slot="viewer-stage"] { background-color: var(--vis-viewer-stage-background, revert-layer); }
-  [data-slot="selection-box"] { border-color: var(--vis-selection-box-border, revert-layer); }
+  [data-slot="viewer-size"] { color: var(--viewer-size-foreground, revert-layer); }
+  [data-slot="viewer-stage"] { background-color: var(--viewer-stage-background, revert-layer); }
+  [data-slot="selection-box"] { border-color: var(--selection-box-border, revert-layer); }
 
   /* Shared surfaces */
   [data-slot="search-input"], button.search-band {
-    background-color: var(--vis-search-background, revert-layer);
-    border-color: var(--vis-search-border, revert-layer);
+    background-color: var(--search-background, revert-layer);
+    border-color: var(--search-border, revert-layer);
   }
-  [data-slot="search-input"] > input, .search-band .rail-icon, button.search-band { color: var(--vis-search-foreground, revert-layer); }
+  [data-slot="search-input"] > input, .search-band .rail-icon, button.search-band { color: var(--search-foreground, revert-layer); }
   [data-composer-card] {
-    background-color: var(--vis-composer-background, revert-layer);
-    border-color: var(--vis-composer-border, revert-layer);
+    background-color: var(--composer-background, revert-layer);
+    border-color: var(--composer-border, revert-layer);
   }
-  [role="textbox"].type-composer { color: var(--vis-composer-foreground, revert-layer); }
+  [role="textbox"].type-composer { color: var(--composer-foreground, revert-layer); }
   [data-session-header] {
-    color: var(--vis-header-foreground, revert-layer);
-    background-color: var(--vis-header-background, revert-layer);
-    border-color: var(--vis-header-border, revert-layer);
+    color: var(--header-foreground, revert-layer);
+    background-color: var(--header-background, revert-layer);
+    border-color: var(--header-border, revert-layer);
   }
   [data-session-state="current"] {
-    background-color: var(--vis-session-current-background, revert-layer);
+    background-color: var(--session-current-background, revert-layer);
   }
   [data-session-state="selected"] {
-    background-color: var(--vis-session-selected-background, revert-layer);
+    background-color: var(--session-selected-background, revert-layer);
   }
   [data-session-row]:not([data-session-state]) {
-    color: var(--vis-session-foreground, revert-layer);
-    background-color: var(--vis-session-background, revert-layer);
+    color: var(--session-foreground, revert-layer);
+    background-color: var(--session-background, revert-layer);
   }
   .transcript-column {
-    color: var(--vis-transcript-foreground, revert-layer);
-    background-color: var(--vis-transcript-background, revert-layer);
+    color: var(--transcript-foreground, revert-layer);
+    background-color: var(--transcript-background, revert-layer);
   }
   [data-live-phase] {
-    color: var(--vis-status-foreground, revert-layer);
-    background-color: var(--vis-status-background, revert-layer);
+    color: var(--status-foreground, revert-layer);
+    background-color: var(--status-background, revert-layer);
   }
   [data-chip-frame] {
-    color: var(--vis-queue-foreground, revert-layer);
-    background-color: var(--vis-queue-background, revert-layer);
+    color: var(--queue-foreground, revert-layer);
+    background-color: var(--queue-background, revert-layer);
   }
   .picker-body {
-    color: var(--vis-model-picker-foreground, revert-layer);
-    background-color: var(--vis-model-picker-background, revert-layer);
+    color: var(--model-picker-foreground, revert-layer);
+    background-color: var(--model-picker-background, revert-layer);
   }
   .picker-model[aria-pressed="true"] {
-    color: var(--vis-model-picker-selected-foreground, revert-layer);
-    background-color: var(--vis-model-picker-selected-background, revert-layer);
+    color: var(--model-picker-selected-foreground, revert-layer);
+    background-color: var(--model-picker-selected-background, revert-layer);
   }
   [data-transcript-preview] {
-    background-color: var(--vis-preview-background, revert-layer);
-    border-color: var(--vis-preview-border, revert-layer);
+    background-color: var(--preview-background, revert-layer);
+    border-color: var(--preview-border, revert-layer);
   }
   [data-table-frame] {
-    background-color: var(--vis-table-background, revert-layer);
-    border-color: var(--vis-table-border, revert-layer);
+    background-color: var(--table-background, revert-layer);
+    border-color: var(--table-border, revert-layer);
   }
   [data-code-block] {
-    background-color: var(--vis-code-background, revert-layer);
-    border-color: var(--vis-code-border, revert-layer);
+    background-color: var(--code-background, revert-layer);
+    border-color: var(--code-border, revert-layer);
   }
 
   /* Labels, actions and editors */
-  [data-slot="copy-button"] { color: var(--vis-copy-button-foreground, revert-layer); }
-  [data-slot="icon-text"] { color: var(--vis-icon-text-foreground, revert-layer); }
-  [data-slot="time-label"] { color: var(--vis-time-label-foreground, revert-layer); }
+  [data-slot="copy-button"] { color: var(--copy-button-foreground, revert-layer); }
+  [data-slot="icon-text"] { color: var(--icon-text-foreground, revert-layer); }
+  [data-slot="time-label"] { color: var(--time-label-foreground, revert-layer); }
   [data-slot="color-editor"] {
-    color: var(--vis-swatch-editor-foreground, revert-layer);
-    background-color: var(--vis-swatch-editor-background, revert-layer);
+    color: var(--swatch-editor-foreground, revert-layer);
+    background-color: var(--swatch-editor-background, revert-layer);
   }
-  [data-slot="color-picker"] { color: var(--vis-swatch-picker-foreground, revert-layer); }
+  [data-slot="color-picker"] { color: var(--swatch-picker-foreground, revert-layer); }
   [data-slot="draft-actions"] {
-    background-color: var(--vis-draft-actions-background, revert-layer);
-    border-color: var(--vis-draft-actions-border, revert-layer);
+    background-color: var(--draft-actions-background, revert-layer);
+    border-color: var(--draft-actions-border, revert-layer);
   }
-  [data-slot="phase-meta"] { color: var(--vis-phase-meta-foreground, revert-layer); }
-  [data-slot="radio-group"] { color: var(--vis-radio-group-foreground, revert-layer); }
-  [data-slot="radio-group"] input { accent-color: var(--vis-radio-accent, revert-layer); }
-  [data-slot="form-label"] label > [data-slot="text"] { color: var(--vis-form-label-foreground, var(--vis-text-foreground, revert-layer)); }
-  [data-slot="range-slider"] { accent-color: var(--vis-range-slider-accent, revert-layer); }
-  [data-slot="range-slider"]::-webkit-slider-thumb { background-color: var(--vis-range-slider-thumb-background, revert-layer); }
-  [data-slot="range-slider"]::-moz-range-thumb { background-color: var(--vis-range-slider-thumb-background, revert-layer); }
-  [data-slot="range-slider"]::-webkit-slider-runnable-track { background-color: var(--vis-range-slider-track-background, revert-layer); }
-  [data-slot="range-slider"]::-moz-range-track { background-color: var(--vis-range-slider-track-background, revert-layer); }
-  .level-slider { background-color: var(--vis-level-slider-background, revert-layer); }
-  .level-slider-fill { background-color: var(--vis-level-slider-fill-background, revert-layer); }
-  .level-slider-fill .level-slider-words { color: var(--vis-level-slider-foreground, revert-layer); }
-  [data-setting-info] { color: var(--vis-setting-info-foreground, revert-layer); }
-  [data-save-status] { color: var(--vis-save-status-foreground, revert-layer); }
-  [data-dictate] { color: var(--vis-dictate-foreground, revert-layer); }
-  [data-slot="dialog"][data-side] { background-color: var(--vis-sheet-background, revert-layer); }
+  [data-slot="phase-meta"] { color: var(--phase-meta-foreground, revert-layer); }
+  [data-slot="radio-group"] { color: var(--radio-group-foreground, revert-layer); }
+  [data-slot="radio-group"] input { accent-color: var(--radio-accent, revert-layer); }
+  [data-slot="form-label"] label > [data-slot="text"] { color: var(--form-label-foreground, var(--text-foreground, revert-layer)); }
+  [data-slot="range-slider"] { accent-color: var(--range-slider-accent, revert-layer); }
+  [data-slot="range-slider"]::-webkit-slider-thumb { background-color: var(--range-slider-thumb-background, revert-layer); }
+  [data-slot="range-slider"]::-moz-range-thumb { background-color: var(--range-slider-thumb-background, revert-layer); }
+  [data-slot="range-slider"]::-webkit-slider-runnable-track { background-color: var(--range-slider-track-background, revert-layer); }
+  [data-slot="range-slider"]::-moz-range-track { background-color: var(--range-slider-track-background, revert-layer); }
+  .level-slider { background-color: var(--level-slider-background, revert-layer); }
+  .level-slider-fill { background-color: var(--level-slider-fill-background, revert-layer); }
+  .level-slider-fill .level-slider-words { color: var(--level-slider-foreground, revert-layer); }
+  [data-setting-info] { color: var(--setting-info-foreground, revert-layer); }
+  [data-save-status] { color: var(--save-status-foreground, revert-layer); }
+  [data-dictate] { color: var(--dictate-foreground, revert-layer); }
+  [data-slot="dialog"][data-side] { background-color: var(--sheet-background, revert-layer); }
   .settings-view .search-band:not([data-transcript-preview] *) {
-    background-color: var(--vis-settings-search-background, var(--vis-search-background, revert-layer));
-    border-color: var(--vis-settings-search-border, var(--vis-search-border, revert-layer));
+    background-color: var(--settings-search-background, var(--search-background, revert-layer));
+    border-color: var(--settings-search-border, var(--search-border, revert-layer));
   }
 }

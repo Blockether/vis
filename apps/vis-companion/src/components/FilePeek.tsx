@@ -105,7 +105,7 @@ function Files({ files }: Of<'files'>) {
       {keyed(files, (file) => file.name).map(({ item: file, key }) => (
         <div key={key}>
           <p className="flex items-center gap-(--layout-gap)">
-            <FileTypeIcon path={file.name} className="size-(--vis-icon-chip) shrink-0 text-footer-muted" />
+            <FileTypeIcon path={file.name} className="size-(--icon-chip) shrink-0 text-footer-muted" />
             <span className="min-w-0 flex-1 truncate text-white">{file.name}</span>
             <span className="shrink-0 tabular-nums text-footer-muted">{attachmentBytes(file.size)}</span>
           </p>
@@ -171,7 +171,7 @@ export function FilePeekCard({ client, sid, file, at }: { client: GatewayClient;
         {isRead && <p className="truncate type-document-copy text-white">{peek.says}</p>}
         {peek === 'failed' && <p className="type-document-copy text-warn">Cannot load this document.</p>}
         <p className="flex items-center gap-(--layout-gap) type-document-badge text-footer-muted">
-          <FileTypeIcon path={file.name} className="size-(--vis-icon-chip) shrink-0" />
+          <FileTypeIcon path={file.name} className="size-(--icon-chip) shrink-0" />
           <span className="min-w-0 truncate text-muted">{file.name}</span>
           <span className="ml-auto shrink-0">{facts}</span>
         </p>

@@ -62,7 +62,7 @@ export function InlineButton({
         }
       }}
       data-expanded={expanded}
-      className={cn(buttonControlClass, 'select-text has-[:focus-visible]:outline-(length:--vis-focus-width) has-[:focus-visible]:outline-accent-edge', className)}
+      className={cn(buttonControlClass, 'select-text has-[:focus-visible]:outline-(length:--focus-width) has-[:focus-visible]:outline-accent-edge', className)}
     >
       {children}
       <button
@@ -147,7 +147,7 @@ function renderButtonContent(
   isComposer: boolean,
   children: ReactNode,
 ) {
-  if (isComposer) return <span className="relative grid place-items-center [&>svg]:size-(--vis-icon-action)">{children}</span>;
+  if (isComposer) return <span className="relative grid place-items-center [&>svg]:size-(--icon-action)">{children}</span>;
   if (variant === 'band' || variant === 'band-primary') {
     return (
       <span className={cn(
