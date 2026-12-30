@@ -1760,7 +1760,7 @@ function CardTile({
 const BUTTON_RANK = {
   primary: 'default',
   secondary: 'outline',
-  destructive: 'destructive',
+  destructive: 'danger',
 } as const satisfies Record<ViewButtonVariant, ComponentProps<typeof Button>['variant']>;
 
 function buttonLabel(node: LiveNodeOf<'button'>, shortcut: ViewShortcut | undefined, isBare: boolean) {

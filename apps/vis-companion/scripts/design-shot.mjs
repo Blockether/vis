@@ -56,6 +56,55 @@ async function checkCopySize(page) {
   }
 }
 
+async function checkButtonIcons(page) {
+  const rows = page.locator('#button [data-button-example]');
+  assert.equal(await rows.count(), 6);
+  for (const row of await rows.all()) {
+    const switches = row.getByRole('checkbox');
+    const sample = row.locator('[data-sample]');
+    const state = () => switches.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-checked') === 'true'));
+    const expected = await state();
+    assert.equal(expected.length, 2);
+    const height = await sample.evaluate(node => node.firstElementChild.offsetHeight);
+    for (const side of [0, 1, 0, 1]) {
+      await switches.nth(side).click();
+      expected[side] = !expected[side];
+      assert.deepEqual(await state(), expected);
+      const { heights, icons, gaps } = await sample.evaluate(node => {
+        const box = node.firstElementChild.getBoundingClientRect();
+        const glyphs = Array.from(node.querySelectorAll('svg'), svg => svg.getBoundingClientRect());
+        const gaps = [];
+        if (glyphs.length === 2) {
+          const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode();
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const label = range.getBoundingClientRect();
+          gaps.push(label.left - glyphs[0].right, glyphs[1].left - label.right);
+        }
+        return {
+          gaps,
+          heights: Array.from(node.querySelectorAll('button'), button => button.offsetHeight),
+          icons: glyphs.map(r => {
+            return { width: r.width, height: r.height, offset: r.y + r.height / 2 - box.y - box.height / 2,
+              left: r.left - box.left, right: box.right - r.right };
+          }),
+        };
+      });
+      assert(heights.every(h => h === height), 'The label and action must fill the same height');
+      assert.equal(icons.length, expected.filter(Boolean).length);
+      for (const icon of icons) {
+        assert.equal(icon.width, icon.height);
+        assert.equal(icon.height, icons[0].height);
+        assert(Math.abs(icon.offset) < 0.1, 'Icon must be vertically centred');
+      }
+      if (icons.length === 2) {
+        assert(Math.abs(icons[0].left - icons[1].right) < 0.1, 'Icon insets must match');
+        assert(gaps.every(gap => Math.abs(gap - 4) < 0.1), 'Both icons should be one XS space from the label');
+      }
+    }
+  }
+}
+
 async function check(page) {
   const sections = await page.locator('[data-example]').evaluateAll(nodes => nodes.map(node => ({
     id: node.id, files: (node.dataset.files ?? '').split(' '), overflow: node.scrollWidth - node.clientWidth,
@@ -83,7 +132,8 @@ async function check(page) {
   assert.deepEqual(await page.locator('#layout tbody tr td:last-child code').allTextContents(), heights);
   assert.equal(await page.locator('#copy-button, nav a[href="#copy-button"]').count(), 0);
   await checkCopySize(page);
-  const actions = page.locator('#button [data-preview] button');
+  await checkButtonIcons(page);
+  const actions = page.locator('#button [data-sample] button');
   assert.equal(await actions.locator('button').count(), 0);
   assert.equal(await actions.locator('.lucide-copy').count(), 1);
   assert.equal(await actions.locator('.lucide-x').count(), 2);
@@ -100,8 +150,8 @@ async function check(page) {
   const fine = await page.evaluate(() => matchMedia('(pointer: fine)').matches);
   assert.deepEqual(await page.locator('#tabs [role="tab"]').evaluateAll(nodes => [...new Set(nodes.map(n => n.offsetHeight))]),
     [fine ? 28 : 32]);
-  assert.deepEqual(await page.locator('#button [data-preview] button:not([data-button-group] > button), #button [data-button-group]').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
-    Array(7).fill(fine ? 28 : 32));
+  assert.deepEqual(await page.locator('#button [data-sample] > *').evaluateAll(nodes => nodes.map(n => n.offsetHeight)),
+    Array(6).fill(fine ? 28 : 32));
   await page.locator('#button').getByRole('button', { name: 'Image #1' }).click();
   await page.locator('#button').getByRole('button', { name: 'Remove image' }).click();
   await page.locator('#button').getByRole('button', { name: 'Restore' }).click();
@@ -243,8 +293,8 @@ async function check(page) {
   assert.equal(await shared.getAttribute('aria-checked'), 'true');
   const labels = await page.locator('#button [data-variant-label]').evaluateAll(nodes =>
     nodes.map(node => ({ text: node.textContent, x: node.getBoundingClientRect().left, weight: Number(getComputedStyle(node).fontWeight) })));
-  assert.deepEqual(labels.map(label => label.text), ['default', 'outline', 'cancel', 'ghost', 'destructive', 'chip']);
-  assert.equal(await page.locator('#button [data-preview] button').count(), labels.length + 2);
+  assert.deepEqual(labels.map(label => label.text), ['default', 'outline', 'cancel', 'ghost', 'danger', 'info']);
+  assert.equal(await actions.count(), labels.length + 1);
   assert.equal(await page.locator('#textarea [data-preview] textarea').count(), 1);
   const input = page.locator('#input [data-preview]');
   const field = input.getByRole('textbox', { name: 'Project name' });
@@ -260,7 +310,7 @@ async function check(page) {
   const tabs = page.locator('#tabs [role="tablist"]');
   await tabs.nth(1).getByRole('tab', { name: 'Review' }).click();
   assert.deepEqual(await tabs.locator('[aria-selected=true]').allTextContents(), ['Files', 'Review', 'Files']);
-  const widths = page.locator('#button [data-preview] > div:first-child button:not([aria-label]), #toggle [data-preview] button');
+  const widths = page.locator('#button [data-button-example]:first-child [data-sample] button, #toggle [data-preview] button');
   const measure = () => widths.evaluateAll(nodes => nodes.map(node => node.offsetWidth));
   assert((await measure()).every(width => width >= 64), 'Short labels need a minimum width');
   await page.locator('main').evaluate(node => node.style.setProperty('--control-min-width', '86px'));

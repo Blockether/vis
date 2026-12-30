@@ -264,7 +264,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
               </Button>
               {!ended && (
                 <>
-                  <Button variant="destructive" size="icon" className="shrink-0"
+                  <Button variant="danger" size="icon" className="shrink-0"
                     aria-label={`Stop ${name}`} title={stopping ? 'Stopping…' : 'Stop'} aria-keyshortcuts={selected ? 'x' : undefined}
                     disabled={stopping} onClick={() => void cancel(task)}>
                     <StopIcon className={iconSize.mark} />

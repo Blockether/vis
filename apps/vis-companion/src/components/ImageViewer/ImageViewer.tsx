@@ -494,7 +494,7 @@ function SelectionTools({ isText, onEdit, onDelete }: {
       <Button nativeClick size="icon" variant="outline" aria-label={editLabel} title={editLabel} onClick={onEdit}>
         <EditIcon className="size-(--icon-action)" />
       </Button>
-      <Button nativeClick size="icon" variant="destructive" aria-label="Delete selection" title="Delete"
+      <Button nativeClick size="icon" variant="danger" aria-label="Delete selection" title="Delete"
         aria-keyshortcuts="Delete Backspace" onClick={onDelete}>
         <TrashIcon className="size-(--icon-action)" />
       </Button>

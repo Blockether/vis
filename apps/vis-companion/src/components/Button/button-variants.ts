@@ -2,7 +2,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 
 import { BAND_EDGE_CLASS, iconControlClass, textControlWidth } from '@/lib/ui/classes';
 
-export const textFaces = ['default', 'outline', 'cancel', 'ghost', 'chip', 'destructive', 'remove', 'overlay'] as const;
+export const textFaces = ['default', 'outline', 'cancel', 'ghost', 'info', 'danger', 'remove', 'overlay'] as const;
 export const textSizes = ['default', 'sm', 'panel', 'inline'] as const;
 export const iconSizes = ['icon', 'icon-roomy', 'icon-band'] as const;
 const composerVariants = ['composer', 'composer-starting', 'composer-recording', 'composer-send', 'composer-stop'] as const;
@@ -30,7 +30,7 @@ const bandBox =
 const teamFocus = 'rounded-none focus-visible:outline-none focus-visible:ring-(length:--focus-thin-width) focus-visible:ring-inset focus-visible:ring-accent-edge';
 
 // Button and IconButton: primary → default, secondary → outline, quiet → ghost,
-// danger → destructive. Remove and overlay keep their names.
+// Danger, remove and overlay keep their names.
 // TextButton → link (token, band and tally have their own variants).
 // MetaButton → meta or meta-picker. ComposerButton tones → composer and composer-*.
 // SurfaceButton → surface. BandButton → band or band-primary. IconLink → external-link.
@@ -40,12 +40,12 @@ export const buttonVariants = cva('', {
   variants: {
     variant: {
       plain: '',
-      chip: '',
+      info: '',
       default: '',
       outline: '',
       cancel: '',
       ghost: '',
-      destructive: '',
+      danger: '',
       remove: '',
       overlay: '',
       meta: 'text-dialog-hint',
@@ -116,9 +116,9 @@ export const buttonVariants = cva('', {
       class: [textBox, 'relative inline-flex h-(--layout-inline-height) min-h-(--layout-inline-height) self-center items-center justify-center px-(--layout-inline-inset) type-control-caption after:absolute after:inset-x-0 after:-top-(--layout-inline-reach) after:-bottom-(--layout-inline-reach) after:content-[""] mouse:h-(--layout-inline-height) mouse:min-h-(--layout-inline-height) mouse:after:content-none'],
     },
     { variant: [...textFaces], size: [...textSizes], class: 'enabled:active:opacity-(--hover-opacity)' },
-    { variant: 'chip', size: [...textSizes], class: ['border-transparent bg-accent-surface text-accent-ink enabled:hover:underline', dimmed] },
+    { variant: 'info', size: [...textSizes], class: ['border-transparent bg-accent-surface text-accent-ink enabled:hover:underline', dimmed] },
     // Keep the rest ink when a pointer stops on a button after a click. Ghost
-    // brightens, and remove turns red. Destructive keeps a wash behind the ink.
+    // brightens, and remove turns red. Danger keeps a wash behind the ink.
     { variant: 'default', size: [...textSizes], class: ['border-accent bg-accent text-accent-foreground', dimmed] },
     { variant: 'cancel', size: [...textSizes], class: ['border-cancel/50 bg-cancel/10 text-cancel enabled:hover:bg-cancel/20', dimmed] },
     { variant: 'outline', size: [...textSizes], class: ['border-field-edge bg-transparent text-white enabled:hover:bg-white/5', dimmed] },
@@ -126,7 +126,7 @@ export const buttonVariants = cva('', {
       variant: 'ghost', size: [...textSizes],
       class: 'border-transparent bg-transparent text-dialog-hint enabled:hover:text-white disabled:border-transparent disabled:bg-transparent disabled:text-muted',
     },
-    { variant: 'destructive', size: [...textSizes], class: ['border-err/40 bg-err/10 text-err enabled:hover:text-err-ink', dimmed] },
+    { variant: 'danger', size: [...textSizes], class: ['border-err/40 bg-err/10 text-err enabled:hover:text-err-ink', dimmed] },
     // A remove action shares the close action's ink. Keep it legible at rest.
     {
       variant: 'remove', size: [...textSizes],
@@ -151,7 +151,7 @@ export const buttonVariants = cva('', {
     { variant: 'cancel', size: [...iconSizes], class: 'bg-transparent text-cancel enabled:hover:text-white' },
     { variant: 'outline', size: [...iconSizes], class: 'bg-transparent text-white enabled:hover:text-accent-ink' },
     { variant: 'ghost', size: [...iconSizes], class: 'bg-transparent text-dialog-hint enabled:hover:text-white' },
-    { variant: 'destructive', size: [...iconSizes], class: 'bg-transparent text-err-ink' },
+    { variant: 'danger', size: [...iconSizes], class: 'bg-transparent text-err-ink' },
     { variant: 'remove', size: [...iconSizes], class: 'bg-transparent text-white enabled:hover:text-err-ink' },
     { variant: 'overlay', size: [...iconSizes], class: 'text-white enabled:hover:text-accent-ink' },
     { variant: ['meta', 'meta-picker'], class: [metaBox, colorTransition] },
@@ -202,7 +202,7 @@ export const buttonVariants = cva('', {
 type ButtonStyle = VariantProps<typeof buttonVariants>;
 
 export function getButtonBehavior(variant: ButtonStyle['variant'], size: ButtonStyle['size']) {
-  if (variant === 'plain' || variant === 'chip') return 'tap';
+  if (variant === 'plain' || variant === 'info') return 'tap';
   if (textFaces.some((face) => face === variant)) {
     // The text face inherits the native submit default. Icon actions use type=button.
     return iconSizes.some((iconSize) => iconSize === size) ? 'tap' : 'form';

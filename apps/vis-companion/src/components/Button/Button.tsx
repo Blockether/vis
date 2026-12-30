@@ -146,21 +146,22 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 
   const tab = props.role === 'tab';
   const selected = props['aria-selected'] === true;
-  const inline = face === 'chip' && size === 'inline';
+  const inline = face === 'info' && size === 'inline';
   const style = buttonVariants({ variant: face, size, align });
   const primary = (
     <ButtonBase
       asChild={asChild}
       ref={ref}
       data-slot="button"
-      data-shaped={!trailingAction && (behavior === 'form' || (face === 'chip' && !inline)) || undefined}
+      data-shaped={!trailingAction && (behavior === 'form' || (face === 'info' && !inline)) || undefined}
       type={type ?? defaultType}
       disabled={disabled}
       className={cn(
         inline ? inlineChip() : style,
         hasIcons && 'inline-flex items-center justify-center gap-(--layout-xs)',
-        trailingAction && !tab && !inline && 'h-auto min-h-0 self-stretch mouse:min-h-0',
-        trailingAction && !tab && 'min-w-0 flex-1 border-0 bg-transparent pr-(--layout-xs) sm:pr-(--layout-xs) focus-visible:ring-inset',
+        trailingAction && !tab && !inline && '-my-(--layout-pixel) h-auto min-h-0 self-stretch pr-0 sm:pr-0 mouse:min-h-0',
+        trailingAction && !tab && 'min-w-0 flex-1 border-0 bg-transparent focus-visible:ring-inset',
+        inline && trailingAction && 'pr-(--layout-xs)',
         inline && 'hover:underline active:opacity-(--hover-opacity)',
         className,
       )}
@@ -189,7 +190,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
           'relative inline-flex shrink-0 items-center justify-center enabled:hover:opacity-(--hover-opacity) enabled:active:opacity-(--hover-opacity) app-focus-ring',
           tab && 'pr-(--layout-compact) pointer-coarse:after:absolute pointer-coarse:after:inset-y-0 pointer-coarse:after:right-0 pointer-coarse:after:w-9',
           tab && (selected ? 'text-accent-foreground' : 'text-dialog-hint'),
-          !tab && (inline ? 'h-4 w-6 mouse:w-(--layout-lg)' : 'w-(--height-md) after:absolute after:inset-x-0 after:-inset-y-[7px] mouse:after:content-none'),
+          !tab && (inline ? 'h-4 w-6 mouse:w-(--layout-lg)' : '-my-(--layout-pixel) pl-(--layout-xs) pr-(--layout-button-inset) sm:pr-(--layout-button-wide-inset) after:absolute after:inset-x-0 after:-inset-y-[6px] mouse:after:content-none'),
         )}
       >
         {trailingIcon ? <span aria-hidden="true">{trailingIcon}</span>

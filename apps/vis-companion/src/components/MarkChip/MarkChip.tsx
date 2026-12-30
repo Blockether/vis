@@ -38,7 +38,7 @@ export function MarkChip({
   const label = mark.kind === 'image' ? mark.token.slice(1, -1).replace(/^IMAGE/, 'Image') : design ?? `Pasted #${mark.id}`;
   return (
     <Button
-      variant="chip"
+      variant="info"
       size="inline"
       nativeClick
       leadingIcon={<Icon className={iconSize.chip} />}

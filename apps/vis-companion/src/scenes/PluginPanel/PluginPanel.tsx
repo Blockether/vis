@@ -140,7 +140,7 @@ export function PluginPanel({ client, sid, manifest, active, onUninstalled }: Pr
           <p>This removes {manifest.title} from all devices on this gateway. Reinstall it to access your data again.</p>
           <div className="flex flex-wrap justify-end gap-(--layout-sm)">
             <Button variant="cancel" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button>
-            <Button variant="destructive" disabled={busy} onClick={() => {
+            <Button variant="danger" disabled={busy} onClick={() => {
               setConfirm(false);
               void write(() => api.uninstall()).catch(refresh);
             }}>Uninstall</Button>

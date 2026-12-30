@@ -70,6 +70,9 @@ type CopyProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'value' 
   label: string;
   /** Keep the glyph in place and show copy status in ink. */
   fixedIcon?: ReactNode;
+  /** Optional adornments for a labelled copy button. */
+  showIcon?: boolean;
+  trailingIcon?: ReactNode;
   /** An empty message clears the previous failure. */
   onError?: (message: string) => void;
   /** Small joins the screen header. Both sizes keep the same touch height. */
@@ -112,6 +115,8 @@ function CopyValue({ compact, children }: { compact: boolean; children: ReactNod
 export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function CopyButton({
   asChild = false,
   fixedIcon,
+  showIcon = true,
+  trailingIcon,
   value,
   type = 'text/plain',
   label,
@@ -173,7 +178,8 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function Copy
       type={asChild ? undefined : 'button'}
       variant={iconOnly ? 'plain' : compact ? 'ghost' : 'outline'}
       nativeClick={!iconOnly}
-      leadingIcon={iconOnly || asChild ? undefined : icon}
+      leadingIcon={iconOnly || asChild || !showIcon ? undefined : icon}
+      trailingIcon={trailingIcon}
       aria-label={statusLabel}
       {...stateProps}
       onClick={copy}

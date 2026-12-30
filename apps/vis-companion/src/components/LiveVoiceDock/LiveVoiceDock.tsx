@@ -30,7 +30,7 @@ export function LiveVoiceDock({ voice, onOpen }: { voice: LiveVoiceOwner; onOpen
         </Button>
       )}
       <Button
-        variant="destructive"
+        variant="danger"
         size="inline"
         aria-label="End voice mode"
         onClick={() => void voice.session.stop()}

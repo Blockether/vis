@@ -135,7 +135,7 @@ export function ClearBrowsingData({ host, call, recent, close }: Props) {
         <Button key={confirm ? 'back' : 'cancel'} autoFocus disabled={pending} variant="outline" onClick={cancel}>
           {confirm ? 'Back to data types' : 'Cancel'}
         </Button>
-        <Button key={confirm ? 'remove' : 'delete'} variant={confirm ? 'destructive' : 'default'}
+        <Button key={confirm ? 'remove' : 'delete'} variant={confirm ? 'danger' : 'default'}
           disabled={pending || (!history && !sites && !cache && !passwords)} onClick={() => void clear()}>
           {pending ? 'Deleting…' : confirm ? 'Remove passwords' : 'Delete data'}
         </Button>

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { CloseIcon, ImageIcon, PasteIcon, PlusIcon, ThinkingLevelIcon } from '@/components/Icons/Icons';
+import { ArrowOutIcon, CloseIcon, ImageIcon, PlusIcon, SaveIcon, ThinkingLevelIcon, TrashIcon, UndoIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
 import { Checkbox } from '@/components/Checkbox/Checkbox';
 import { iconSize } from '@/lib/ui/classes';
@@ -30,24 +30,50 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   return <Row label={label}><div className="grid w-full min-w-0 max-w-sm">{children}</div></Row>;
 }
 
-function Buttons() {
-  const [image, setImage] = useState(true);
+const buttonSamples = [
+  { variant: 'default', label: 'Save', Icon: SaveIcon },
+  { variant: 'outline', label: 'Copy ID' },
+  { variant: 'cancel', label: 'Cancel', Icon: UndoIcon },
+  { variant: 'ghost', label: 'Skip', Icon: ArrowOutIcon },
+  { variant: 'danger', label: 'Delete', Icon: TrashIcon },
+  { variant: 'info', label: 'Image #1', Icon: ImageIcon },
+] as const;
+
+function ButtonRow(sample: typeof buttonSamples[number]) {
+  const { variant, label } = sample;
+  const [left, setLeft] = useState(variant === 'outline' || variant === 'info');
+  const [right, setRight] = useState(variant === 'cancel' || variant === 'info');
+  const [removed, setRemoved] = useState(false);
+  const close = right ? <CloseIcon className={iconSize.mark} /> : undefined;
   return (
-    <Example id="button" title="Button" summary="Icons can flank the label. A separate action can remove an attachment." files={['Button', 'CopyButton']}>
-      <Row compact label="default"><Button type="button">Save</Button></Row>
-      <Row compact label="outline"><CopyButton value="session-42" label="Copy session ID">Copy ID</CopyButton></Row>
-      <Row compact label="cancel">
-        <Button type="button" variant="cancel" trailingIcon={<CloseIcon className={iconSize.mark} />}>Cancel</Button>
-      </Row>
-      <Row compact label="ghost"><Button type="button" variant="ghost">Skip</Button></Row>
-      <Row compact label="destructive"><Button type="button" variant="destructive">Delete</Button></Row>
-      <Row compact label="chip">
-        <Button variant="chip" leadingIcon={<PasteIcon className={iconSize.chip} />}>Pasted #1</Button>
-        {image ? (
-          <Button variant="chip" leadingIcon={<ImageIcon className={iconSize.chip} />}
-            trailingAction={{ 'aria-label': 'Remove image', onClick: () => setImage(false) }}>Image #1</Button>
-        ) : <Button variant="chip" onClick={() => setImage(true)}>Restore</Button>}
-      </Row>
+    <div data-button-example className="grid w-full grid-cols-[min(8rem,38%)_minmax(0,1fr)] items-center gap-x-(--layout-lg) gap-y-(--layout-sm) @md/preview:grid-cols-[8rem_12rem_auto]">
+      <span data-variant-label className="type-ui emphasis-strong">{variant}</span>
+      <div data-sample className="flex items-center">
+        {variant === 'outline' ? (
+          <CopyButton value="session-42" label="Copy session ID" showIcon={left} trailingIcon={close}>{label}</CopyButton>
+        ) : (
+          <Button type="button" variant={variant}
+            leadingIcon={left ? <sample.Icon className={iconSize.mark} /> : undefined}
+            trailingIcon={close}
+            trailingAction={variant === 'info' && right && !removed
+              ? { 'aria-label': 'Remove image', onClick: () => setRemoved(true) } : undefined}
+            onClick={removed ? () => setRemoved(false) : undefined}>
+            {removed ? 'Restore' : label}
+          </Button>
+        )}
+      </div>
+      <div className="col-start-2 flex items-center gap-(--layout-lg) @md/preview:col-start-3">
+        <Checkbox variant="bare" aria-label={variant + ' left icon'} checked={left} onCheckedChange={setLeft}>Left</Checkbox>
+        <Checkbox variant="bare" aria-label={variant + ' right icon'} checked={right} onCheckedChange={setRight}>Right</Checkbox>
+      </div>
+    </div>
+  );
+}
+
+function Buttons() {
+  return (
+    <Example id="button" title="Button" files={['Button', 'CopyButton']} summary="Toggle the left and right icons independently.">
+      {buttonSamples.map(sample => <ButtonRow key={sample.variant} {...sample} />)}
     </Example>
   );
 }
