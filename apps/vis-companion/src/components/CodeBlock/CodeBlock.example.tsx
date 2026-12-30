@@ -33,7 +33,7 @@ export default function CodeBlockExample() {
       </Row>
       <Row label="failed part">
         <div className="w-full min-w-0">
-          <SyntaxCodeBlock value={failing} language="python" compact startLine={1} failed={[failedAt, failedAt + 'total / 0'.length]} failure="ZeroDivisionError: division by zero" />
+          <SyntaxCodeBlock value={failing} language="python" compact startLine={1} failed={[failedAt, failedAt + 'total / 0'.length]} failure="division by zero" />
         </div>
       </Row>
       <Row label="diff"><div className="w-full min-w-0"><DiffBlock value={diff} compact={false} /></div></Row>
