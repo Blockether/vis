@@ -117,8 +117,8 @@ impl Provider for LocalModel {
         let release = self.release.clone();
         Box::pin(async move {
             let text = match number {
-                1 => r#"{"publish":"Selected answer","files":[]}"#,
-                2..=4 => {
+                1 | 2 => r#"{"publish":"Selected answer","files":[]}"#,
+                3..=5 => {
                     if let Ok(permit) = release.acquire().await {
                         permit.forget();
                     }
@@ -205,16 +205,17 @@ fn only_text(message: &Message) -> &str {
 
 fn assert_shared_requests(model: &LocalModel) {
     let calls = model.calls.lock();
-    let [mention, direct, interrupted, queue] = calls.as_slice() else {
+    let [mention, own, direct, interrupted, queue] = calls.as_slice() else {
         panic!(
-            "expected exactly one mention and three Direct provider requests, got {}",
+            "expected exactly two mentions and three Direct provider requests, got {}",
             calls.len()
         );
     };
+    assert_shared_request(mention, QUESTION, "You are answering a public mention");
     assert_shared_request(
-        mention,
-        QUESTION,
-        "A Space participant is asking this session.",
+        own,
+        "Review the plan.",
+        "You are answering a public mention",
     );
     assert_shared_request(
         direct,

@@ -108,18 +108,30 @@ pub enum Change {
     Detach,
 }
 
-/// Proof of one specific grant, never a bearer token. Revalidate it against
+/// Proof of one active owner link or accepted grant, never a bearer token. Revalidate it against
 /// live facts under the host fences immediately before each protected use.
 #[derive(Clone)]
 pub struct Consent {
     lifetime: Stamp,
-    grant: Grant,
+    basis: Basis,
+}
+
+#[derive(Clone, Copy)]
+enum Basis {
+    OwnerMention(Stamp),
+    Accepted(Grant),
 }
 
 impl fmt::Debug for Consent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Consent")
-            .field("right", &self.grant.right)
+            .field(
+                "right",
+                &match self.basis {
+                    Basis::OwnerMention(_) => Right::Send,
+                    Basis::Accepted(grant) => grant.right,
+                },
+            )
             .finish_non_exhaustive()
     }
 }
@@ -416,10 +428,14 @@ impl Sharing {
         let link = self
             .active(&tx, &store.gateway, scope)?
             .ok_or_else(denied)?;
-        let grant = accepted(&tx, scope, actor, right)?.ok_or_else(denied)?;
+        let basis = if actor == scope.owner && right == Right::Send {
+            Basis::OwnerMention(actor)
+        } else {
+            Basis::Accepted(accepted(&tx, scope, actor, right)?.ok_or_else(denied)?)
+        };
         Ok(Consent {
             lifetime: link.lifetime,
-            grant,
+            basis,
         })
     }
 
@@ -428,10 +444,16 @@ impl Sharing {
         let Some(link) = self.active(&tx, &store.gateway, scope)? else {
             return Ok(false);
         };
-        let grant = consent.grant;
-        Ok(link.lifetime == consent.lifetime
-            && scope.contains(grant.recipient)
-            && accepted(&tx, scope, grant.recipient, grant.right)? == Some(grant))
+        if link.lifetime != consent.lifetime {
+            return Ok(false);
+        }
+        Ok(match consent.basis {
+            Basis::OwnerMention(actor) => actor == scope.owner && scope.contains(actor),
+            Basis::Accepted(grant) => {
+                scope.contains(grant.recipient)
+                    && accepted(&tx, scope, grant.recipient, grant.right)? == Some(grant)
+            }
+        })
     }
 }
 
@@ -548,6 +570,29 @@ mod tests {
     }
 
     #[test]
+    fn owner_mention_requires_a_live_link_not_a_self_invite() {
+        let dir = Directory::new();
+        let mut db = Spaces::open(&dir.0, "host").unwrap();
+        let space = db.create().unwrap();
+        let scope = scope(&space);
+        let mut sharing = Sharing::default();
+        assert!(sharing.authorize(&db, scope, OWNER, Right::Send).is_err());
+        sharing.link(&mut db, scope, OWNER).unwrap();
+        let proof = sharing.authorize(&db, scope, OWNER, Right::Send).unwrap();
+        assert!(sharing.current(&db, scope, &proof).unwrap());
+        assert!(sharing.grants(&db, scope, OWNER).unwrap().is_empty());
+        for right in [Right::Direct, Right::Read, Right::Interrupt, Right::Approve] {
+            assert!(sharing.authorize(&db, scope, OWNER, right).is_err());
+        }
+        sharing
+            .change(&mut db, scope, OWNER, Change::Detach)
+            .unwrap();
+        assert!(!sharing.current(&db, scope, &proof).unwrap());
+        sharing.link(&mut db, scope, OWNER).unwrap();
+        assert!(!sharing.current(&db, scope, &proof).unwrap());
+    }
+
+    #[test]
     fn owner_link_and_recipient_acceptance_are_both_required() {
         let dir = Directory::new();
         let mut db = Spaces::open(&dir.0, "host").unwrap();
@@ -639,7 +684,7 @@ mod tests {
                 .is_err()
         );
         assert!(sharing.authorize(&db, scope, BOB, right).is_ok());
-        assert!(sharing.authorize(&db, scope, OWNER, right).is_err());
+        assert!(sharing.authorize(&db, scope, OWNER, right).is_ok());
         assert!(sharing.authorize(&db, scope, CAROL, right).is_err());
     }
 

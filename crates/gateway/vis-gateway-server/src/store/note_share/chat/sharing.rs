@@ -438,7 +438,7 @@ impl Desk {
             Vec::new()
         };
         let mut permissions = Vec::new();
-        let mut send = false;
+        let mut send = mine && attached;
         for grant in grants {
             if !mine && grant.recipient != room.actor {
                 continue;

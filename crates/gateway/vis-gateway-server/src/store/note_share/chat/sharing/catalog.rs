@@ -312,7 +312,18 @@ mod tests {
             desk.change_session(room, owner, MAIN_OWNER, input).unwrap();
         };
         let member_hex = super::super::hex(member.as_bytes());
+        assert!(!issue(desk).sessions[0].send);
         change(desk, SpaceShareAction::Attach, None);
+        let attached = issue(desk).sessions.remove(0);
+        assert!(attached.mine && attached.send && attached.permissions.is_empty());
+        desk.shared_access(
+            room,
+            owner,
+            &attached.session,
+            &attached.revision,
+            super::super::Right::Send,
+        )
+        .unwrap();
         change(desk, SpaceShareAction::Invite, Some(member_hex.clone()));
         {
             let access = desk

@@ -78,7 +78,7 @@ it.skipIf(!binary)('shares an ordinary Space session over loopback HTTP', async 
     expect(await catalog(member)).toEqual([]);
     await share(owner, initial, 'attach');
     const attached = await ownSession();
-    expect(attached).toMatchObject({ session: initial.session, attached: true, permissions: [] });
+    expect(attached).toMatchObject({ session: initial.session, attached: true, send: true, permissions: [] });
     expect(await catalog(member)).toEqual([]);
     await share(owner, attached, 'invite', human);
     const [invitation] = await catalog(member);
@@ -107,9 +107,24 @@ it.skipIf(!binary)('shares an ordinary Space session over loopback HTTP', async 
       expect(messages[1]).toMatchObject(result);
       expect(JSON.stringify(messages)).not.toContain(privateSession);
     }, { timeout: 8_000 });
+    const memberPost = (await history(owner)).messages;
+    expect(memberPost).toEqual([expect.objectContaining({ id, mine: false }), expect.objectContaining(result)]);
+    expect(memberPost[0]).not.toHaveProperty('status');
+
+    const own = await ownSession();
+    const ownerPost = () => use(owner, () => writeSpaceMessage({
+      ...scope(own), request: '2734ab90-558f-404b-8173-3ce95514bfc5', mentions: [], text: 'Review the plan.',
+    }, signal));
+    const sent = await ownerPost();
+    expect(await ownerPost()).toBe(sent);
+    await vi.waitFor(async () => {
+      const { messages } = await history(owner);
+      expect(messages).toHaveLength(4);
+      expect(messages[2]).toMatchObject({ id: sent, mine: true, target: own.session, status: 'completed' });
+      expect(messages[3]).toMatchObject(result);
+    }, { timeout: 8_000 });
     const publicPage = (await history(owner)).messages;
-    expect(publicPage).toEqual([expect.objectContaining({ id, mine: false }), expect.objectContaining(result)]);
-    expect(publicPage[0]).not.toHaveProperty('status');
+    expect((await history(member)).messages[2]).not.toHaveProperty('status');
 
     await share(owner, await ownSession(), 'invite', human, 'direct');
     const invitedDirect = await memberSession();
