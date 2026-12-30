@@ -151,10 +151,23 @@ fn isolated_worker_profile_is_enforced_by_seatbelt() {
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 int main(int argc, char **argv) {
-    if (argc != 2 && argc != 3) return 10;
+    if (argc != 3 && argc != 4) return 10;
+    struct sockaddr_un address = {0};
+    address.sun_family = AF_UNIX;
+    address.sun_len = sizeof(address);
+    if (strlen(argv[2]) >= sizeof(address.sun_path)) return 19;
+    memcpy(address.sun_path, argv[2], strlen(argv[2]) + 1);
+    int channel = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (channel < 0) return 20;
+    int result = connect(channel, (struct sockaddr *)&address, sizeof(address));
+    int denied = errno == EPERM || errno == EACCES;
+    close(channel);
+    if (argc == 3 ? result != 0 : (result != -1 || !denied)) return 21;
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return 11;
     struct sockaddr_in local = {0};
@@ -164,7 +177,7 @@ int main(int argc, char **argv) {
     int connected = connect(fd, (struct sockaddr *)&local, sizeof(local));
     int refused = errno == EPERM || errno == EACCES;
     close(fd);
-    if (argc == 2) return connected == 0 ? 0 : 12;
+    if (argc == 3) return connected == 0 ? 0 : 12;
     if (connected != -1 || !refused) return 13;
     fd = open("written", O_CREAT | O_WRONLY, 0600);
     if (fd < 0) return 14;
@@ -193,8 +206,20 @@ int main(int argc, char **argv) {
 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port().to_string();
-    assert!(Command::new(&probe).arg(&port).status().unwrap().success());
+    // A private host endpoint outside the worker tree. Verify the positive control
+    // first so missing paths and broken fixtures cannot count as policy denial.
+    let socket = root.join("agent.sock");
+    let agent = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    assert!(
+        Command::new(&probe)
+            .arg(&port)
+            .arg(&socket)
+            .status()
+            .unwrap()
+            .success()
+    );
     let _control = listener.accept().unwrap();
+    let _peer = agent.accept().unwrap();
     let paths = WorkerPaths {
         run_directory: scratch.clone(),
         boot_read_paths: vec![runtime.clone()],
@@ -209,7 +234,9 @@ int main(int argc, char **argv) {
     let mut command = Command::new(&probe);
     command
         .current_dir(&scratch)
-        .args([port.as_str(), "confined"]);
+        .arg(&port)
+        .arg(&socket)
+        .arg("confined");
     let mut child = launcher
         .spawn(
             command,
