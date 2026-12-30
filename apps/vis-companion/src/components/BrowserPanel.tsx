@@ -67,6 +67,7 @@ function webAddress(text: string, engine: BrowserPreferences['searchEngine']): s
   }
 }
 
+type ReadingPosition = { key: number; offset: number; progress: number };
 type History = { pages: string[]; index: number };
 function visit(history: History, url: string): History {
   if (history.pages[history.index] === url) return history;
@@ -111,6 +112,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const privateLink = !invoke && isPrivateLink(url);
   // Keep the frame source stable when the document follows a link or redirects.
   const [{ layout, source: frameSource }, setFrame] = useState<{ layout: PageLayout; source?: string }>({ layout: 'desktop' });
+  const reading = useRef<{ url: string; layout: PageLayout; position: ReadingPosition } | null>(null);
   const firstDocument = useRef(true);
   const changeLayout = useCallback((next: PageLayout) => {
     setFrame(previous => previous.layout === next ? previous : { layout: next });
@@ -167,15 +169,30 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     if (invoke || !url || !allowStorage) return;
     const origin = new URL(url).origin;
     function metadata(event: MessageEvent) {
-      if (event.source !== frame.current?.contentWindow || event.data?.kind !== 'vis.history') return;
+      const target = frame.current?.contentWindow;
+      if (!target || event.source !== target) return;
+      if (event.data?.kind === 'vis.scroll' && proxy) {
+        const { key, offset, progress } = event.data;
+        if (event.data.url === proxied(url) && event.origin === new URL(proxy).origin &&
+            Number.isInteger(key) && Number.isFinite(offset) && Number.isFinite(progress) && progress >= 0 && progress <= 1) {
+          reading.current = { url, layout, position: { key, offset, progress } };
+        }
+        return;
+      }
+      if (event.data?.kind !== 'vis.history') return;
       if (!proxy) {
         if (prefs.history && event.origin === origin && event.data.url === url) {
           recent.describe(url, event.data.title, event.data.icon);
         }
         return;
       }
-      const page = proxyVisit(layout, event.origin, event.data.url, event.data.icon);
+      const page = proxyVisit(event.origin, event.data.url, event.data.icon);
       if (!page || typeof event.data.title !== 'string') return;
+      if (typeof event.data.mobile === 'boolean' && event.data.mobile !== (layout === 'mobile')) return;
+      const saved = reading.current;
+      const position = saved?.url === page.url && saved.layout !== layout ? saved.position : undefined;
+      reading.current = position ? { url: page.url, layout, position } : null;
+      target.postMessage({ kind: 'vis.scroll.init', url: event.data.url, position }, event.origin);
       const replace = firstDocument.current;
       firstDocument.current = false;
       setFrame(previous => previous.source || previous.layout !== layout ? previous : { layout, source: proxy });
@@ -241,6 +258,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       void openPrivateLink(destination).catch(() => setError('Could not open this private link.'));
       return;
     }
+    reading.current = null;
     firstDocument.current = true;
     if (frameSource && frameSource === proxied(destination, layout) && url !== destination) setReload(value => value + 1);
     setFrame({ layout });

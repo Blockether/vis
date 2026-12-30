@@ -19,30 +19,39 @@ type Reply = Response<Full<Bytes>>;
 /// The only gateway with this proxy: the dev instance of `docs/dev/DEV.md`.
 pub(super) const DEV_GATEWAY: u16 = 17890;
 const PORT: u16 = 17891;
-/// After the name of the site in the `Host` header.
+const SUFFIX: &str = ".vis-page.localhost:17891";
+const MOBILE: &str = "__vis_mobile=1";
 #[derive(Clone, Copy, PartialEq)]
 enum Layout {
     Desktop,
     Mobile,
 }
 
+// Keep the site's origin and cookie paths stable. Never forward our layout
+// marker or re-encode the site's query (it can be signed).
 impl Layout {
-    fn suffix(self) -> &'static str {
-        match self {
-            Self::Desktop => ".vis-page.localhost:17891",
-            Self::Mobile => ".vis-mobile.localhost:17891",
+    fn split(path: &str) -> (&str, Self) {
+        if let Some(prefix) = path.strip_suffix(MOBILE)
+            && let Some(clean) = prefix
+                .strip_suffix('?')
+                .or_else(|| prefix.strip_suffix('&').filter(|p| p.contains('?')))
+        {
+            return (clean, Self::Mobile);
         }
+        (path, Self::Desktop)
     }
 
-    fn site(host: &str) -> Option<(&str, Self)> {
-        [Self::Desktop, Self::Mobile]
-            .into_iter()
-            .find_map(|layout| {
-                let name = host.strip_suffix(layout.suffix())?;
-                is_site(name).then_some((name, layout))
-            })
+    fn mark(self, url: &str) -> String {
+        if self == Self::Desktop || url.starts_with('#') || url.is_empty() {
+            return url.to_owned();
+        }
+        let end = url.find('#').unwrap_or(url.len());
+        let (path, hash) = url.split_at(end);
+        let join = if path.contains('?') { '&' } else { '?' };
+        format!("{path}{join}{MOBILE}{hash}")
     }
 }
+
 const DESKTOP_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 /// Who can frame a page: the site itself and the Vis of this machine.
 const FRAMES: &str = "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*";
@@ -115,9 +124,9 @@ fn is_site(host: &str) -> bool {
 }
 
 /// The site that the `Host` header names.
-fn site(headers: &HeaderMap) -> Option<(&str, Layout)> {
+fn site(headers: &HeaderMap) -> Option<&str> {
     let host = headers.get(header::HOST)?.to_str().ok()?;
-    Layout::site(host)
+    host.strip_suffix(SUFFIX).filter(|name| is_site(name))
 }
 
 /// The address in the proxy for an absolute address of a site.
@@ -127,13 +136,14 @@ fn proxied(url: &str, layout: Layout) -> Option<String> {
         .or_else(|| url.strip_prefix("http://"))?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (host, path) = rest.split_at(end);
-    is_site(host).then(|| format!("http://{host}{}{path}", layout.suffix()))
+    is_site(host).then(|| layout.mark(&format!("http://{host}{SUFFIX}{path}")))
 }
 
 /// The address of the site for an address in the proxy.
 fn original(url: &str) -> Option<String> {
     let (host, path) = url.strip_prefix("http://")?.split_once('/')?;
-    let (site, _) = Layout::site(host)?;
+    let site = host.strip_suffix(SUFFIX).filter(|name| is_site(name))?;
+    let (path, _) = Layout::split(path);
     Some(format!("https://{site}/{path}"))
 }
 
@@ -202,7 +212,7 @@ fn upstream(
     }
     headers.insert(Header::AcceptEncoding, "identity");
     // A form of another website gets no origin, so the site can refuse it.
-    let own = format!("http://{site}{}", layout.suffix());
+    let own = format!("http://{site}{SUFFIX}");
     if from
         .get(header::ORIGIN)
         .is_some_and(|origin| *origin == *own)
@@ -222,7 +232,7 @@ async fn answer<B: Body<Error: Into<Box<dyn std::error::Error + Send + Sync>>>>(
     fetch: impl AsyncFnOnce(HttpRequest) -> Result<(u16, Headers, Vec<u8>), PortError>,
 ) -> Reply {
     let (head, body) = request.into_parts();
-    let Some((site, layout)) = site(&head.headers) else {
+    let Some(site) = site(&head.headers) else {
         return reply(StatusCode::NOT_FOUND, "Unknown site");
     };
     let verb = match head.method {
@@ -234,6 +244,7 @@ async fn answer<B: Body<Error: Into<Box<dyn std::error::Error + Send + Sync>>>>(
         return reply(StatusCode::PAYLOAD_TOO_LARGE, "Request too large");
     };
     let path = head.uri.path_and_query().map_or("/", |path| path.as_str());
+    let (path, layout) = Layout::split(path);
     let url = format!("https://{site}{path}");
     let out = upstream(
         verb,
@@ -272,7 +283,7 @@ fn document(status: u16, headers: &Headers, body: Vec<u8>, layout: Layout) -> Re
             | header::X_CONTENT_TYPE_OPTIONS
             | header::REFERRER_POLICY => vec![value.to_owned()],
             _ if name == "accept-ch" => vec![value.to_owned()],
-            header::LOCATION => vec![proxied(value, layout).unwrap_or_else(|| value.to_owned())],
+            header::LOCATION => vec![navigation(value, layout)],
             header::CONTENT_SECURITY_POLICY => value.split(',').map(without_framing).collect(),
             header::SET_COOKIE => cookies(value).into_iter().map(own_cookie).collect(),
             _ => continue,
@@ -367,11 +378,27 @@ fn page(body: Vec<u8>, layout: Layout) -> Vec<u8> {
                 "</style>",
                 "<script>",
                 include_str!("browser_history.js"),
+                include_str!("browser_scroll.js"),
                 "</script>"
             ),
         );
     }
     out.into_bytes()
+}
+
+fn navigation(value: &str, layout: Layout) -> String {
+    if let Some(url) = proxied(value, layout) {
+        return url;
+    }
+    if value.starts_with("//")
+        || value
+            .split(['/', '?', '#'])
+            .next()
+            .is_some_and(|part| part.contains(':'))
+    {
+        return value.to_owned();
+    }
+    layout.mark(value)
 }
 
 fn link(out: &mut String, tag: &str, layout: Layout) {
@@ -385,9 +412,10 @@ fn link(out: &mut String, tag: &str, layout: Layout) {
             out.push_str(before);
             out.push_str("=\"");
             let is_link = name.ends_with("href") || name.ends_with("action");
-            match proxied(value, layout).filter(|_| is_link) {
-                Some(address) => out.push_str(&address),
-                None => out.push_str(value),
+            if is_link {
+                out.push_str(&navigation(value, layout));
+            } else {
+                out.push_str(value);
             }
             out.push('"');
         }
@@ -532,18 +560,21 @@ mod tests {
 
     #[tokio::test]
     async fn frame_width_selects_the_layout_for_any_site() {
-        for (host, mobile) in [
-            ("news.example.vis-mobile.localhost:17891", true),
-            ("www.wp.pl.vis-page.localhost:17891", false),
-        ] {
-            let request = Request::get("/story")
+        let host = "news.example.vis-page.localhost:17891";
+        for mobile in [true, false] {
+            let path = "/story?q=a%20b&x=%2F";
+            let marker = if mobile { "&__vis_mobile=1" } else { "" };
+            let request = Request::get(format!("{path}{marker}"))
                 .header(header::HOST, host)
+                .header(header::COOKIE, "session=abc")
                 .header(header::USER_AGENT, "Desktop")
                 .header(FETCH_DEST, "iframe")
                 .header(MOBILE_HINT, "?0")
                 .body(Full::<Bytes>::default())
                 .unwrap();
             let response = answer(request, async |out| {
+                assert_eq!(out.url, format!("https://news.example{path}"));
+                assert_eq!(out.headers.get_named("cookie"), Some("session=abc"));
                 assert_eq!(
                     out.headers
                         .get(Header::UserAgent)
@@ -561,10 +592,10 @@ mod tests {
             })
             .await;
             assert_eq!(response.status(), StatusCode::FOUND);
-            let suffix = if mobile { "vis-mobile" } else { "vis-page" };
+            let suffix = if mobile { "?__vis_mobile=1" } else { "" };
             assert_eq!(
                 all(&response, header::LOCATION),
-                [format!("http://news.example.{suffix}.localhost:17891/next")]
+                [format!("http://{host}/next{suffix}")]
             );
         }
     }

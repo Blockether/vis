@@ -287,19 +287,36 @@ it('switches the current article at the viewport breakpoint, independently of it
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(720);
   render(<Sidebar sid="fluid" />);
   enter('news.example.org');
-  const origin = 'http://news.example.org.vis-mobile.localhost:17891';
-  expect(page()).toHaveAttribute('src', origin + '/');
+  const origin = 'http://news.example.org.vis-page.localhost:17891';
+  expect(page()).toHaveAttribute('src', origin + '/?__vis_mobile=1');
   const source = (page() as HTMLIFrameElement).contentWindow;
   fireEvent(window, new MessageEvent('message', { source, origin, data: {
-    kind: 'vis.history', url: origin + '/story?q=1', title: 'News',
+    kind: 'vis.history', url: origin + '/story?q=1', mobile: true, title: 'News',
+  } }));
+  const position = { key: 42, offset: 75, progress: 0.4 };
+  fireEvent(window, new MessageEvent('message', { source, origin, data: {
+    kind: 'vis.scroll', url: origin + '/story?q=1', ...position,
   } }));
   width.mockReturnValue(600);
   act(resize);
-  expect(page()).toHaveAttribute('src', origin + '/');
+  expect(page()).toHaveAttribute('src', origin + '/?__vis_mobile=1');
   width.mockReturnValue(1100);
   act(resize);
   await waitFor(() => expect(page()).toHaveAttribute('src', 'http://news.example.org.vis-page.localhost:17891/story?q=1'));
+  const desktop = (page() as HTMLIFrameElement).contentWindow!;
+  const send = vi.spyOn(desktop, 'postMessage');
+  fireEvent(window, new MessageEvent('message', { source: desktop, origin, data: {
+    kind: 'vis.history', url: origin + '/story?q=1', mobile: false, title: 'News',
+  } }));
+  expect(send).toHaveBeenCalledWith({ kind: 'vis.scroll.init', url: origin + '/story?q=1', position }, origin);
   width.mockReturnValue(420);
   act(resize);
-  await waitFor(() => expect(page()).toHaveAttribute('src', origin + '/story?q=1'));
+  await waitFor(() => expect(page()).toHaveAttribute('src', origin + '/story?q=1&__vis_mobile=1'));
+  // Return before the wide document has finished settling.
+  const narrow = (page() as HTMLIFrameElement).contentWindow!;
+  const restore = vi.spyOn(narrow, 'postMessage');
+  fireEvent(window, new MessageEvent('message', { source: narrow, origin, data: {
+    kind: 'vis.history', url: origin + '/story?q=1', mobile: true, title: 'News',
+  } }));
+  expect(restore).toHaveBeenLastCalledWith({ kind: 'vis.scroll.init', url: origin + '/story?q=1', position }, origin);
 });
