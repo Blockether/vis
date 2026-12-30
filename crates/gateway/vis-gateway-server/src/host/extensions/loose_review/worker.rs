@@ -17,7 +17,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vis_contract::env::Var;
+use vis_contract::{env::Var, worker::HostService};
 use vis_policy::Policy;
 use vis_tools::worker::HostResult;
 use vis_tools::worker::HostValue;
@@ -306,8 +306,8 @@ pub(in crate::host::extensions) struct Services {
 }
 
 impl HostCalls for Services {
-    fn allows_extension_service(&self, name: &str) -> bool {
-        handles_service(name) || self.inner.allows_extension_service(name)
+    fn allows_extension_service(&self, service: HostService) -> bool {
+        handles_service(service) || self.inner.allows_extension_service(service)
     }
 
     fn close_extension_signals(&self, call: Option<&vis_contract::worker::CallId>) {
@@ -342,16 +342,16 @@ impl HostCalls for Services {
         if cancel.is_cancelled() {
             return Err(HostFailure);
         }
-        let tool = request.service.as_str();
-        if !handles_service(tool) {
+        let service = request.service;
+        if !handles_service(service) {
             return self.inner.call(request, cancel);
         }
         let payload = &request.payload;
         if self.extension_reply_is_masked(&request.active_block, payload) {
             return Err(HostFailure);
         }
-        let result = match tool {
-            "access-request" => {
+        let result = match service {
+            HostService::AccessRequest => {
                 let ask: AccessRequest = shaped(payload.clone()).ok_or(HostFailure)?;
                 if !matches!(ask.kind.as_str(), "exec" | "network" | "env" | "write") {
                     Err("Invalid loose extension access request.".into())
@@ -362,7 +362,7 @@ impl HostCalls for Services {
                         .map_err(|error| error.to_string())
                 }
             }
-            "env" | "host-env" => {
+            HostService::Env | HostService::HostEnv => {
                 let name = payload.as_str().ok_or(HostFailure)?;
                 if self.access.declared.contains(name) {
                     self.access
@@ -372,10 +372,10 @@ impl HostCalls for Services {
                     Ok(HostValue::new(()))
                 }
             }
-            "tool-call" if is_shell_tool(payload) => {
+            HostService::ToolCall if is_shell_tool(payload) => {
                 Err("Use the shell service to start a shell.".into())
             }
-            "gateway-request" => {
+            HostService::GatewayRequest => {
                 // SDK requests never use the session's shell authority for a loose worker.
                 let call = GatewayCall::read(payload.clone()).ok();
                 let Some(call) = call.filter(GatewayCall::is_shell) else {
@@ -385,7 +385,7 @@ impl HostCalls for Services {
                 answer.map(HostValue::new)
             }
             _ => {
-                let Some(door) = shell::Door::named(tool) else {
+                let Some(door) = shell::Door::of(service) else {
                     return self.inner.call(request, cancel);
                 };
                 let payload = payload.clone();
@@ -403,11 +403,15 @@ impl HostCalls for Services {
     }
 }
 
-pub(in crate::host::extensions) fn handles_service(name: &str) -> bool {
+pub(in crate::host::extensions) fn handles_service(service: HostService) -> bool {
     matches!(
-        name,
-        "access-request" | "env" | "host-env" | "tool-call" | "gateway-request"
-    ) || shell::Door::named(name).is_some()
+        service,
+        HostService::AccessRequest
+            | HostService::Env
+            | HostService::HostEnv
+            | HostService::ToolCall
+            | HostService::GatewayRequest
+    ) || shell::Door::of(service).is_some()
 }
 
 /// The payload of `access-request_service` in `extension-host.json`.

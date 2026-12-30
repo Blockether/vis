@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/extension-host.json",
   "title": "Trusted extension host services",
-  "description": "The host service table and the arguments of the callbacks that the host calls. Each service row gives the payload, result, scope of ownership, and phase (binding, service call, or provider sign-in). The host checks access using its own policy.",
+  "description": "The host service table and the arguments of the callbacks that the host calls. Each service row gives the payload, result, scope of ownership, and phase (service call or provider sign-in). The host checks access using its own policy.",
   "x-vis-services": {
     "host-exec": {
       "payload": {"$ref": "#/$defs/host-exec_service/properties/payload"},
@@ -17,13 +17,6 @@
       "owner": "call",
       "phase": "service",
       "description": "Request access for the bound loose extension. This request does not grant access."
-    },
-    "grant": {
-      "payload": {"$ref": "#/$defs/grant_service/properties/payload"},
-      "result": {"$ref": "#/$defs/grant_service/properties/result"},
-      "owner": "extension",
-      "phase": "bind",
-      "description": "Declare read or read-write paths for the extension jail."
     },
     "setting": {
       "payload": {"$ref": "#/$defs/setting_service/properties/payload"},
@@ -77,19 +70,6 @@
       "payload": {"$ref": "#/$defs/temp-dir_service/properties/payload"},
       "result": {"$ref": "#/$defs/temp-dir_service/properties/result"},
       "owner": "call",
-      "phase": "service"
-    },
-    "config": {
-      "payload": {"$ref": "#/$defs/config_service/properties/payload"},
-      "result": {"$ref": "#/$defs/config_service/properties/result"},
-      "owner": "host",
-      "phase": "service",
-      "description": "Read an allowed key from the effective configuration."
-    },
-    "python-runtime": {
-      "payload": {"$ref": "#/$defs/python-runtime_service/properties/payload"},
-      "result": {"$ref": "#/$defs/python-runtime_service/properties/result"},
-      "owner": "host",
       "phase": "service"
     },
     "state-dir": {
@@ -286,20 +266,20 @@
       "phase": "service"
     },
     "setting-root": {
-      "payload": {"$ref": "#/$defs/setting_root_service/properties/payload"},
-      "result": {"$ref": "#/$defs/setting_root_service/properties/result"},
+      "payload": {"$ref": "#/$defs/setting-root_service/properties/payload"},
+      "result": {"$ref": "#/$defs/setting-root_service/properties/result"},
       "owner": "extension",
       "phase": "service"
     },
     "provider-auth-print": {
-      "payload": {"$ref": "#/$defs/provider_auth_print_service/properties/payload"},
-      "result": {"$ref": "#/$defs/provider_auth_print_service/properties/result"},
+      "payload": {"$ref": "#/$defs/provider-auth-print_service/properties/payload"},
+      "result": {"$ref": "#/$defs/provider-auth-print_service/properties/result"},
       "owner": "extension",
       "phase": "provider-auth"
     },
     "ui-media": {
-      "payload": {"$ref": "#/$defs/ui_media_service/properties/payload"},
-      "result": {"$ref": "#/$defs/ui_media_service/properties/result"},
+      "payload": {"$ref": "#/$defs/ui-media_service/properties/payload"},
+      "result": {"$ref": "#/$defs/ui-media_service/properties/result"},
       "owner": "extension",
       "phase": "service"
     },
@@ -423,6 +403,23 @@
     }
   },
   "$defs": {
+    "host_service": {
+      "description": "A service of the host that an extension worker calls. Its request and answer are in the definition `<name>_service`.",
+      "enum": [
+        "host-exec", "access-request", "setting", "env", "host-env", "hook-env", "caller",
+        "session-root", "vc-files", "project-root", "temp-dir",
+        "state-dir", "state-get", "state-set", "state-delete", "state-keys", "state-items",
+        "state-clear", "state-pop", "state-update", "tool-call", "ask", "ask-form",
+        "secret-reveal", "secret-forget", "attach", "attachment-list", "attachment-get",
+        "attachment-read", "attachment-show", "process", "shell", "shell-attach", "shell-list",
+        "shell-wait", "shell-cancel", "shell-output", "shell-send", "notify", "speech",
+        "activity-publish", "context-provider", "context-detached", "setting-root",
+        "provider-auth-print", "ui-media", "live", "log", "contract-problems", "bus-publish",
+        "bus-subscribe", "attachment-upload", "input-cancel", "speech-events", "speech-model",
+        "speech-transcription-events", "voice-sample", "model-list", "gateway-stream-open",
+        "gateway-stream-read", "gateway-stream-close", "gateway-request"
+      ]
+    },
     "host-exec_service": {
       "type": "object",
       "additionalProperties": false,
@@ -503,7 +500,6 @@
         "preview": {"description": "The tool chooses what it shows of the call.", "type": "object"}, "operation": {"type": "string"}, "path": {"type": "string"}
       }
     },
-    "grant_list": {"$ref": "extension.json#/$defs/permissions/properties/files"},
     "shell_snapshot": {
       "type": "object",
       "properties": {
@@ -544,12 +540,6 @@
     },
     "secret_handle": {"$ref": "view.json#/$defs/secret_handle"},
     "string_env": {"type": "object", "additionalProperties": {"type": ["string", "null"]}},
-    "grant_service": {
-      "type": "object",
-      "properties": {"payload": {"$ref": "#/$defs/grant_list"}, "result": {"type": "null"}},
-      "additionalProperties": false,
-      "required": ["payload", "result"]
-    },
     "setting_service": {
       "type": "object",
       "properties": {
@@ -633,34 +623,6 @@
     "temp-dir_service": {
       "type": "object",
       "properties": {"payload": {"type": "null"}, "result": {"$ref": "common.json#/$defs/non_blank_string"}},
-      "additionalProperties": false,
-      "required": ["payload", "result"]
-    },
-    "config_service": {
-      "type": "object",
-      "properties": {
-        "payload": {"$ref": "common.json#/$defs/non_blank_string"},
-        "result": {"type": "string"}
-      },
-      "additionalProperties": false,
-      "required": ["payload", "result"]
-    },
-    "python-runtime_service": {
-      "type": "object",
-      "properties": {
-        "payload": {"type": "null"},
-        "result": {
-          "type": "object",
-          "properties": {
-            "launcher": {"type": "array", "items": {"$ref": "common.json#/$defs/non_blank_string"}},
-            "python_executable": {"type": ["string", "null"]},
-            "uv_executable": {"type": ["string", "null"]},
-            "shared_packages": {"$ref": "common.json#/$defs/non_blank_string"}
-          },
-          "additionalProperties": false,
-          "required": ["launcher", "python_executable", "uv_executable", "shared_packages"]
-        }
-      },
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
@@ -1153,15 +1115,15 @@
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
-    "setting_root_service": {
+    "setting-root_service": {
       "type": "object", "additionalProperties": false, "required": ["payload", "result"],
       "properties": {"payload": {"type": "null"}, "result": {"type": "string"}}
     },
-    "provider_auth_print_service": {
+    "provider-auth-print_service": {
       "type": "object", "additionalProperties": false, "required": ["payload", "result"],
       "properties": {"payload": {"type": "string", "maxLength": 16384}, "result": {"type": "null"}}
     },
-    "ui_media_service": {
+    "ui-media_service": {
       "type": "object", "additionalProperties": false, "required": ["payload", "result"],
       "properties": {
         "payload": {"type": "array", "minItems": 2, "items": false,

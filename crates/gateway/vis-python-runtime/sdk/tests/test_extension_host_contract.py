@@ -20,7 +20,7 @@ def test_python_operations_in_the_extension_host_contract():
     assert supported_services
     assert supported_services.keys() <= services.keys()
     for service_id, supported in supported_services.items():
-        assert supported.keys() <= {"operations", "doors", "declaration"}, service_id
+        assert supported.keys() <= {"operations", "doors"}, service_id
         assert supported, service_id
         for op in supported.get("operations", []):
             assert op in catalog - denied, op
@@ -31,10 +31,6 @@ def test_python_operations_in_the_extension_host_contract():
             elif isinstance(export, type):
                 export = export.__init__
             assert _ops.require_operation(export).id == op
-        if declaration := supported.get("declaration"):
-            assert services[service_id]["phase"] == "bind", service_id
-            owner, member = declaration.split(".")
-            assert callable(getattr(getattr(vis, owner), member))
 
 
 def test_extension_worker_frame_fixture():

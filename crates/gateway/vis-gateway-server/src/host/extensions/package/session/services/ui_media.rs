@@ -600,7 +600,7 @@ mod tests {
                 assert_eq!(result, Ok(value.clone()), "{name}");
                 vis_testkit::assert_schema(
                     "extension-host",
-                    "ui_media_service",
+                    "ui-media_service",
                     &json!({"payload":[rule,request],"result":value}),
                 );
             } else if let Some(message) = expected.pointer("/error/message").and_then(Value::as_str)

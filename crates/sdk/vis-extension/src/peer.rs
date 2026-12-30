@@ -28,7 +28,7 @@ use crate::{
 };
 use vis_contract::{
     foreign,
-    worker::{CALL_OWNED_BUS, CALL_OWNED_INPUT, Capabilities, PROTOCOL_VERSION},
+    worker::{CALL_OWNED_BUS, CALL_OWNED_INPUT, Capabilities, HostService, PROTOCOL_VERSION},
 };
 
 const MAX_CALLS: usize = 32;
@@ -92,7 +92,7 @@ impl CallContext {
     /// Call a host service not yet covered by a typed SDK method.
     pub async fn host_call<T: DeserializeOwned>(
         &self,
-        service: &str,
+        service: HostService,
         payload: impl Serialize,
     ) -> Result<T> {
         self.check_cancelled()?;
@@ -158,7 +158,7 @@ impl Peer {
     fn host_call(
         &self,
         call: &CallId,
-        service: &str,
+        service: HostService,
         payload: impl Serialize,
     ) -> Result<(Pending<'_>, oneshot::Receiver<Reply>)> {
         let mut pending = self.pending.borrow_mut();

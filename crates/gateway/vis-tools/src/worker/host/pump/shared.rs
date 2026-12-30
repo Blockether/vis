@@ -362,11 +362,12 @@ mod tests {
     use crate::worker::host::HostFailure;
     use serde_json::json;
 
-    struct Service(&'static str);
+    /// A host of the package with this name, which serves only this service.
+    struct Service(&'static str, HostService);
 
     impl HostCalls for Service {
-        fn allows_extension_service(&self, name: &str) -> bool {
-            name == self.0
+        fn allows_extension_service(&self, service: HostService) -> bool {
+            service == self.1
         }
 
         fn call(&self, request: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
@@ -379,7 +380,7 @@ mod tests {
     fn dropped_package_releases_host_but_reserves_name() {
         let (live, mut peer) = pipe_pair_sharing(
             Role::Extension,
-            Arc::new(Service("bootstrap")),
+            Arc::new(Service("bootstrap", HostService::Setting)),
             Sharing::Process(Mutex::default()),
         );
         handshake(&live, &mut peer);
@@ -387,7 +388,7 @@ mod tests {
         let open = |name: &str| {
             process.package(
                 name.into(),
-                Arc::new(Service("test")),
+                Arc::new(Service("test", HostService::Setting)),
                 Namespace(name.into()),
                 BTreeMap::new(),
             )
@@ -406,16 +407,16 @@ mod tests {
     fn late_replies_and_calls_on_a_stopped_package_leave_its_sibling_running() {
         let (live, mut peer) = pipe_pair_sharing(
             Role::Extension,
-            Arc::new(Service("bootstrap")),
+            Arc::new(Service("bootstrap", HostService::Setting)),
             Sharing::Process(Mutex::default()),
         );
         handshake(&live, &mut peer);
         let process = SharedExtension(Arc::new(Worker(live.clone())));
-        let start = |name: &'static str| {
+        let start = |name: &'static str, service: HostService| {
             let lane = process
                 .package(
                     name.into(),
-                    Arc::new(Service(name)),
+                    Arc::new(Service(name, service)),
                     Namespace(name.into()),
                     BTreeMap::new(),
                 )
@@ -433,17 +434,17 @@ mod tests {
             let work = request(&lane.live, call);
             (lane, work)
         };
-        let (first, call_a) = start("first");
+        let (first, call_a) = start("first", HostService::StateKeys);
         let id_a = wire_read(&mut peer)["id"].clone();
-        let (second, call_b) = start("second");
+        let (second, call_b) = start("second", HostService::StateGet);
         let id_b = wire_read(&mut peer)["id"].clone();
         let reverse = |id, package, service| {
             json!({"id":id,"op":"host_call","package":package,
             "call":"call","service":service,"payload":null})
         };
-        wire_send(&mut peer, reverse(1, "first", "second"));
+        wire_send(&mut peer, reverse(1, "first", HostService::StateGet));
         assert_eq!(wire_read(&mut peer)["error"]["code"], "tool_not_bound");
-        wire_send(&mut peer, reverse(2, "first", "first"));
+        wire_send(&mut peer, reverse(2, "first", HostService::StateKeys));
         assert_eq!(wire_read(&mut peer)["value"], "first");
         first.abort();
         assert_eq!(call_a.join().unwrap().unwrap_err().code, "runtime-stopped");
@@ -452,9 +453,9 @@ mod tests {
         assert_eq!(cancel["package"], "first");
         wire_send(&mut peer, json!({"id":cancel["id"], "value":null}));
         wire_send(&mut peer, json!({"id":id_a, "value":null}));
-        wire_send(&mut peer, reverse(3, "first", "first"));
+        wire_send(&mut peer, reverse(3, "first", HostService::StateKeys));
         assert_eq!(wire_read(&mut peer)["error"]["code"], "tool_not_bound");
-        wire_send(&mut peer, reverse(4, "second", "second"));
+        wire_send(&mut peer, reverse(4, "second", HostService::StateGet));
         assert_eq!(wire_read(&mut peer)["value"], "second");
         wire_send(&mut peer, json!({"id":id_b,"value":"finished"}));
         assert_eq!(call_b.join().unwrap().unwrap(), "finished");
@@ -466,7 +467,7 @@ mod tests {
     #[test]
     fn a_shared_worker_finds_the_package_before_it_reads_the_call() {
         let call = json!({"id":1,"op":"host_call","package":"old","call":"call",
-            "service":"test","payload":0});
+            "service":"setting","payload":0});
         for (key, value, code) in [
             ("payload", json!(1), Some("tool_not_bound")),
             ("other", json!(1), None),
@@ -493,13 +494,13 @@ mod tests {
     fn refusal(frame: &Value) -> Option<String> {
         let (live, mut peer) = pipe_pair_sharing(
             Role::Extension,
-            Arc::new(Service("bootstrap")),
+            Arc::new(Service("bootstrap", HostService::Setting)),
             Sharing::Process(Mutex::default()),
         );
         handshake(&live, &mut peer);
         let process = SharedExtension(Arc::new(Worker(live.clone())));
         let open = |name: &str| {
-            let host = Arc::new(Service("test"));
+            let host = Arc::new(Service("test", HostService::Setting));
             let scope = Namespace(name.into());
             process.package(name.into(), host, scope, BTreeMap::new())
         };

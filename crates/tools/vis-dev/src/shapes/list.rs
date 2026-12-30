@@ -1516,6 +1516,10 @@ pub(super) const SHAPES: &[Shape] = &[
         )
     },
     Shape {
+        module: "worker",
+        ..shape("extension-host", "/$defs/host_service", "HostService")
+    },
+    Shape {
         module: "extensions",
         ..shape("symbol", "/$defs/callable", "Callable")
     },

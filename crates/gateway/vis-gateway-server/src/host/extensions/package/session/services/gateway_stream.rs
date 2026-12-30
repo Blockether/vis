@@ -14,7 +14,7 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     base64::base64_encode,
     open::fields_of,
-    worker::{CallId, MAX_ID, Refusal, RefusalCode, StreamService},
+    worker::{CallId, MAX_ID, Refusal, RefusalCode},
 };
 use vis_gateway_core::{
     events::{ByteStream, ExtensionSession},
@@ -28,15 +28,21 @@ const READ: Duration = Duration::from_millis(250);
 const OPEN: Duration = Duration::from_secs(10);
 const IDLE: Duration = Duration::from_secs(60);
 
-fn invalid(service: StreamService) -> HostResult {
+/// What a worker does with one byte stream of the gateway.
+#[derive(Clone, Copy)]
+pub(super) enum Door {
+    Open,
+    Read,
+    Close,
+}
+
+fn invalid(door: Door) -> HostResult {
     fault(
         RefusalCode::ServiceError,
-        match service {
-            StreamService::Open => "Invalid payload for Vis extension service gateway-stream-open.",
-            StreamService::Read => "Invalid payload for Vis extension service gateway-stream-read.",
-            StreamService::Close => {
-                "Invalid payload for Vis extension service gateway-stream-close."
-            }
+        match door {
+            Door::Open => "Invalid payload for Vis extension service gateway-stream-open.",
+            Door::Read => "Invalid payload for Vis extension service gateway-stream-read.",
+            Door::Close => "Invalid payload for Vis extension service gateway-stream-close.",
         },
     )
 }
@@ -234,11 +240,11 @@ impl Streams {
         &self,
         scope: ExtensionSession<'_>,
         call: CallId,
-        service: StreamService,
+        door: Door,
         payload: Value,
         current: &(dyn Fn() -> bool + Send + Sync),
     ) -> HostResult {
-        self.command(call, service, payload, current, |cursor| async move {
+        self.command(call, door, payload, current, |cursor| async move {
             match scope.stream(cursor).await {
                 Ok(stream) => (200, "text/event-stream", Source::Events(stream)),
                 Err(error) => (
@@ -254,15 +260,15 @@ impl Streams {
     async fn command<F: Future<Output = (u16, &'static str, Source)>>(
         &self,
         call: CallId,
-        service: StreamService,
+        door: Door,
         payload: Value,
         current: &(dyn Fn() -> bool + Send + Sync),
         source: impl FnOnce(i64) -> F,
     ) -> HostResult {
-        if matches!(service, StreamService::Open) {
+        if matches!(door, Door::Open) {
             let opening = shaped(payload).filter(|row: &Opening| row.cursor <= MAX_ID);
             let Some(opening) = opening else {
-                return invalid(service);
+                return invalid(door);
             };
             return self
                 .open(call, current, source(opening.cursor as i64))
@@ -270,9 +276,9 @@ impl Streams {
         }
         let row = shaped(payload).filter(|row: &StreamRef| (1..=MAX_ID).contains(&row.stream));
         let Some(StreamRef { stream: id }) = row else {
-            return invalid(service);
+            return invalid(door);
         };
-        if matches!(service, StreamService::Read) {
+        if matches!(door, Door::Read) {
             return self.read(call, id).await;
         }
         let mut table = self.0.lock();
@@ -423,7 +429,7 @@ mod tests {
     use std::collections::VecDeque;
     use vis_contract::{
         base64::base64_decode,
-        worker::{Capabilities, GATEWAY_STREAM, Operation, Reply, Request},
+        worker::{Capabilities, GATEWAY_STREAM, HostService, Operation, Reply, Request},
     };
 
     fn bytes(data: &Value) -> Vec<u8> {
@@ -444,18 +450,18 @@ mod tests {
         else {
             panic!("expected a host call");
         };
+        let door = match service {
+            HostService::GatewayStreamOpen => Door::Open,
+            HostService::GatewayStreamRead => Door::Read,
+            HostService::GatewayStreamClose => Door::Close,
+            other => panic!("expected a stream service, got {other:?}"),
+        };
         let expected_cursor = payload["cursor"].as_i64().unwrap_or_default();
         let result = streams
-            .command(
-                call,
-                StreamService::from_wire(&service).unwrap(),
-                payload,
-                &|| true,
-                |cursor| async move {
-                    assert_eq!(cursor, expected_cursor);
-                    (200, "text/event-stream", Source::Script(VecDeque::new()))
-                },
-            )
+            .command(call, door, payload, &|| true, |cursor| async move {
+                assert_eq!(cursor, expected_cursor);
+                (200, "text/event-stream", Source::Script(VecDeque::new()))
+            })
             .await;
         match result {
             HostResult::Value { value } => json!({"id":id,"value":value.json()}),

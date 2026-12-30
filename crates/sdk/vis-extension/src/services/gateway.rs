@@ -1,5 +1,6 @@
 //! JSON transport shared by the typed gateway services.
 
+use super::HostService;
 use crate::{CallContext, Error, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -28,7 +29,7 @@ pub(super) async fn get<T: DeserializeOwned>(
         query,
         body: None::<()>,
     };
-    let reply: GatewayReply = cx.host_call("gateway-request", request).await?;
+    let reply: GatewayReply = cx.host_call(HostService::GatewayRequest, request).await?;
     reply.read()
 }
 
@@ -43,7 +44,7 @@ pub(super) async fn post<T: DeserializeOwned>(
         query: None,
         body,
     };
-    let reply: GatewayReply = cx.host_call("gateway-request", request).await?;
+    let reply: GatewayReply = cx.host_call(HostService::GatewayRequest, request).await?;
     reply.read()
 }
 

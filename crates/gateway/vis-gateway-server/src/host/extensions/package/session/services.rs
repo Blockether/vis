@@ -33,7 +33,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use vis_contract::worker::{CallId, StreamService};
+use vis_contract::worker::{CallId, HostService};
 use vis_gateway_core::{ApiError, extensions::AuthPrint, turns::State};
 use vis_tools::worker::HostResult;
 use vis_tools::worker::host::{CallbackCancel, HostCalls, HostFailure, HostRequest};
@@ -159,60 +159,79 @@ enum Service {
 }
 
 impl Service {
-    fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "state-get" => Self::Get,
-            "state-set" => Self::Set,
-            "state-delete" => Self::Delete,
-            "state-keys" => Self::Keys,
-            "state-items" => Self::Items,
-            "state-update" => Self::Update,
-            "state-clear" => Self::Clear,
-            "state-pop" => Self::Pop,
-            "setting" => Self::Setting,
-            "setting-root" => Self::SettingRoot,
-            "session-root" | "project-root" => Self::SessionRoot,
-            "vc-files" => Self::VcFiles,
-            "temp-dir" => Self::TempDir,
-            "state-dir" => Self::StateDir,
-            "env" => Self::Env,
-            "host-env" => Self::HostEnv,
-            "host-exec" => Self::HostExec,
-            "log" => Self::Log,
-            "contract-problems" => Self::ContractProblems,
-            "ui-media" => Self::UiMedia,
-            "caller" => Self::Caller,
-            "model-list" => Self::Bus(bus::Door::ModelList),
-            "notify" => Self::Bus(bus::Door::Notify),
-            "context-provider" => Self::ContextProvider,
-            "context-detached" => Self::Bus(bus::Door::ContextDetached),
-            "hook-env" => Self::HookEnv,
-            "provider-auth-print" => Self::ProviderAuthPrint,
-            "tool-call" => Self::ToolCall,
-            vis_contract::services::ACTIVITY_PUBLISH => {
-                Self::Interactive(interactive::Door::Activity)
-            }
-            "live" => Self::Interactive(interactive::Door::Live),
-            "ask-form" => Self::Interactive(interactive::Door::Form),
-            "ask" => Self::Interactive(interactive::Door::Ask),
-            "input-cancel" => Self::Interactive(interactive::Door::Input),
-            "secret-reveal" => Self::SecretReveal,
-            "secret-forget" => Self::SecretForget,
-            "bus-publish" => Self::Bus(bus::Door::Publish),
-            "bus-subscribe" => Self::Bus(bus::Door::Subscribe),
-            "gateway-request" => Self::Bus(bus::Door::SdkRequest),
-            "attachment-upload" => Self::Bus(bus::Door::AttachmentUpload),
-            "speech" => Self::Bus(bus::Door::SpeechWorkflow),
-            _ => {
-                if let Some(door) = speech::Door::named(name) {
-                    Self::Bus(bus::Door::Speech(door))
-                } else if let Some(service) = StreamService::from_wire(name) {
-                    Self::Bus(bus::Door::GatewayStream(service))
-                } else {
-                    Self::Attachment(attachments::Door::named(name)?)
-                }
-            }
+    /// `None` for a service that a package does not get. A loose worker has some of them.
+    fn of(service: HostService) -> Option<Self> {
+        Some(match service {
+            HostService::StateGet => Self::Get,
+            HostService::StateSet => Self::Set,
+            HostService::StateDelete => Self::Delete,
+            HostService::StateKeys => Self::Keys,
+            HostService::StateItems => Self::Items,
+            HostService::StateUpdate => Self::Update,
+            HostService::StateClear => Self::Clear,
+            HostService::StatePop => Self::Pop,
+            HostService::Setting => Self::Setting,
+            HostService::SettingRoot => Self::SettingRoot,
+            HostService::SessionRoot | HostService::ProjectRoot => Self::SessionRoot,
+            HostService::VcFiles => Self::VcFiles,
+            HostService::TempDir => Self::TempDir,
+            HostService::StateDir => Self::StateDir,
+            HostService::Env => Self::Env,
+            HostService::HostEnv => Self::HostEnv,
+            HostService::HostExec => Self::HostExec,
+            HostService::Log => Self::Log,
+            HostService::ContractProblems => Self::ContractProblems,
+            HostService::UiMedia => Self::UiMedia,
+            HostService::Caller => Self::Caller,
+            HostService::ContextProvider => Self::ContextProvider,
+            HostService::HookEnv => Self::HookEnv,
+            HostService::ProviderAuthPrint => Self::ProviderAuthPrint,
+            HostService::SecretReveal => Self::SecretReveal,
+            HostService::SecretForget => Self::SecretForget,
+            HostService::ToolCall => Self::ToolCall,
+            HostService::Attach => Self::Attachment(attachments::Door::Attach),
+            HostService::AttachmentList => Self::Attachment(attachments::Door::List),
+            HostService::AttachmentGet => Self::Attachment(attachments::Door::Get),
+            HostService::AttachmentRead => Self::Attachment(attachments::Door::Read),
+            HostService::AttachmentShow => Self::Attachment(attachments::Door::Show),
+            HostService::ActivityPublish => Self::Interactive(interactive::Door::Activity),
+            HostService::Live => Self::Interactive(interactive::Door::Live),
+            HostService::AskForm => Self::Interactive(interactive::Door::Form),
+            HostService::Ask => Self::Interactive(interactive::Door::Ask),
+            HostService::InputCancel => Self::Interactive(interactive::Door::Input),
+            HostService::ModelList => Self::Bus(bus::Door::ModelList),
+            HostService::Notify => Self::Bus(bus::Door::Notify),
+            HostService::ContextDetached => Self::Bus(bus::Door::ContextDetached),
+            HostService::BusPublish => Self::Bus(bus::Door::Publish),
+            HostService::BusSubscribe => Self::Bus(bus::Door::Subscribe),
+            HostService::GatewayRequest => Self::Bus(bus::Door::SdkRequest),
+            HostService::AttachmentUpload => Self::Bus(bus::Door::AttachmentUpload),
+            HostService::Speech => Self::Bus(bus::Door::SpeechWorkflow),
+            HostService::SpeechEvents => Self::speech(speech::Door::Job),
+            HostService::SpeechTranscriptionEvents => Self::speech(speech::Door::Transcription),
+            HostService::SpeechModel => Self::speech(speech::Door::Model),
+            HostService::VoiceSample => Self::speech(speech::Door::Sample),
+            HostService::GatewayStreamOpen => Self::stream(gateway_stream::Door::Open),
+            HostService::GatewayStreamRead => Self::stream(gateway_stream::Door::Read),
+            HostService::GatewayStreamClose => Self::stream(gateway_stream::Door::Close),
+            HostService::AccessRequest
+            | HostService::Process
+            | HostService::Shell
+            | HostService::ShellAttach
+            | HostService::ShellCancel
+            | HostService::ShellList
+            | HostService::ShellOutput
+            | HostService::ShellSend
+            | HostService::ShellWait => return None,
         })
+    }
+
+    const fn speech(door: speech::Door) -> Self {
+        Self::Bus(bus::Door::Speech(door))
+    }
+
+    const fn stream(door: gateway_stream::Door) -> Self {
+        Self::Bus(bus::Door::GatewayStream(door))
     }
 
     fn operation(self, payload: Value) -> Option<State> {
@@ -393,8 +412,8 @@ impl Services {
 }
 
 impl HostCalls for Services {
-    fn allows_extension_service(&self, name: &str) -> bool {
-        match Service::named(name) {
+    fn allows_extension_service(&self, service: HostService) -> bool {
+        match Service::of(service) {
             Some(Service::Interactive(_)) => {
                 self.interactive.is_some() || self.automation_input.is_some()
             }
@@ -463,7 +482,7 @@ impl HostCalls for Services {
         cancel: CallbackCancel,
     ) -> Result<HostResult, HostFailure> {
         let payload = std::mem::take(&mut request.payload);
-        let service = Service::named(&request.service).ok_or(HostFailure)?;
+        let service = Service::of(request.service).ok_or(HostFailure)?;
         if cancel.is_cancelled() {
             return Err(HostFailure);
         }
@@ -672,16 +691,16 @@ mod tests {
     };
     use vis_testkit::assert_schema;
 
-    fn exchange(services: &Services, name: &str, payload: Value, expected: Value) {
+    fn exchange(services: &Services, name: HostService, payload: Value, expected: Value) {
         let answer = services
-            .state(Service::named(name).unwrap(), payload.clone())
+            .state(Service::of(name).unwrap(), payload.clone())
             .unwrap();
         assert_schema(
             "extension-host",
-            &format!("{name}_service"),
+            &format!("{}_service", name.wire()),
             &json!({"payload":payload,"result":answer}),
         );
-        assert_eq!(answer, expected, "{name}");
+        assert_eq!(answer, expected, "{name:?}");
     }
 
     #[test]
@@ -702,7 +721,7 @@ mod tests {
         .unwrap();
         opened.blocking_recv().unwrap().unwrap();
         let host = Services::new(store, "sample".into());
-        assert!(!host.allows_extension_service("state-dir"));
+        assert!(!host.allows_extension_service(HostService::StateDir));
         let location = |scope| {
             super::super::state_directory::Directory::for_package(
                 &root,
@@ -738,7 +757,7 @@ mod tests {
             );
         }
         let host = host.with_state_directory(Some(path.clone()));
-        assert!(host.allows_extension_service("state-dir"));
+        assert!(host.allows_extension_service(HostService::StateDir));
         let value = host.state_directory(&Value::Null).unwrap();
         assert_schema(
             "extension-host",
@@ -771,7 +790,6 @@ mod tests {
                 &json!({"payload": null, "result": result}),
             );
         }
-        assert!(matches!(Service::named("hook-env"), Some(Service::HookEnv)));
     }
 
     #[test]
@@ -788,10 +806,10 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|name| name.as_str().unwrap())
-                .filter(|name| Service::named(name).is_none())
-                .partition(|name| {
-                    crate::host::extensions::loose_review::worker::handles_service(name)
+                .map(|name| HostService::from_wire(name.as_str().unwrap()).unwrap())
+                .filter(|service| Service::of(*service).is_none())
+                .partition(|service| {
+                    crate::host::extensions::loose_review::worker::handles_service(*service)
                 });
             if !strict {
                 assert_eq!(json!(loose), row["loose_only"], "{runtime}");
@@ -829,7 +847,7 @@ mod tests {
         assert_eq!(*lines, ["Open the sign-in page."]);
         assert_schema(
             "extension-host",
-            "provider_auth_print_service",
+            "provider-auth-print_service",
             &json!({"payload":lines[0],"result":null}),
         );
     }
@@ -885,17 +903,22 @@ mod tests {
         };
         let (store, worker) = open();
         let host = Services::new(store.clone(), "example".into());
-        exchange(&host, "state-get", json!({"key":"old"}), Value::Null);
+        exchange(
+            &host,
+            HostService::StateGet,
+            json!({"key":"old"}),
+            Value::Null,
+        );
         let value = json!({"nested":[false, 0.125, {"$vis":"literal"}]});
         exchange(
             &host,
-            "state-set",
+            HostService::StateSet,
             json!({"key":"old","value":value}),
             Value::Null,
         );
         exchange(
             &host,
-            "state-update",
+            HostService::StateUpdate,
             json!({"values":{"a":42,"absent":null}}),
             Value::Null,
         );
@@ -905,24 +928,39 @@ mod tests {
                 .is_none()
         );
         let other = Services::new(store, "other".into());
-        exchange(&other, "state-items", Value::Null, json!([]));
+        exchange(&other, HostService::StateItems, Value::Null, json!([]));
         drop((host, other));
         worker.join().unwrap();
 
         let (store, worker) = open();
         let host = Services::new(store, "example".into());
-        exchange(&host, "state-keys", Value::Null, json!(["a", "old"]));
         exchange(
             &host,
-            "state-items",
+            HostService::StateKeys,
+            Value::Null,
+            json!(["a", "old"]),
+        );
+        exchange(
+            &host,
+            HostService::StateItems,
             Value::Null,
             json!([["a", 42], ["old", value]]),
         );
-        exchange(&host, "state-pop", json!({"key":"old"}), value);
-        exchange(&host, "state-get", json!({"key":"old"}), Value::Null);
-        exchange(&host, "state-delete", json!({"key":"a"}), Value::Null);
-        exchange(&host, "state-clear", Value::Null, Value::Null);
-        exchange(&host, "state-keys", Value::Null, json!([]));
+        exchange(&host, HostService::StatePop, json!({"key":"old"}), value);
+        exchange(
+            &host,
+            HostService::StateGet,
+            json!({"key":"old"}),
+            Value::Null,
+        );
+        exchange(
+            &host,
+            HostService::StateDelete,
+            json!({"key":"a"}),
+            Value::Null,
+        );
+        exchange(&host, HostService::StateClear, Value::Null, Value::Null);
+        exchange(&host, HostService::StateKeys, Value::Null, json!([]));
         drop(host);
         worker.join().unwrap();
         let mut db = vis_store_sqlite::SqliteStore::open(&path).unwrap();

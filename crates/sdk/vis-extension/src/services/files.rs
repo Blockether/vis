@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::HostService;
 use crate::{CallContext, Result};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -88,11 +89,12 @@ impl CallContext {
         source: AttachmentSource<'_>,
         options: AttachmentOptions<'_>,
     ) -> Result<Attachment> {
-        self.host_call("attach", Attach { source, options }).await
+        self.host_call(HostService::Attach, Attach { source, options })
+            .await
     }
 
     pub async fn attachment_list(&self, filename: Option<&str>) -> Result<Vec<Attachment>> {
-        self.host_call("attachment-list", filename).await
+        self.host_call(HostService::AttachmentList, filename).await
     }
 
     pub async fn attachment_get(
@@ -100,7 +102,8 @@ impl CallContext {
         target: AttachmentTarget<'_>,
         version: Option<i64>,
     ) -> Result<Attachment> {
-        self.host_call("attachment-get", (target, version)).await
+        self.host_call(HostService::AttachmentGet, (target, version))
+            .await
     }
 
     pub async fn attachment_read(
@@ -108,7 +111,8 @@ impl CallContext {
         target: AttachmentTarget<'_>,
         version: Option<i64>,
     ) -> Result<String> {
-        self.host_call("attachment-read", (target, version)).await
+        self.host_call(HostService::AttachmentRead, (target, version))
+            .await
     }
 
     pub async fn attachment_show(
@@ -116,7 +120,8 @@ impl CallContext {
         target: AttachmentTarget<'_>,
         version: Option<i64>,
     ) -> Result<ShownAttachment> {
-        self.host_call("attachment-show", (target, version)).await
+        self.host_call(HostService::AttachmentShow, (target, version))
+            .await
     }
 
     pub async fn attachment_upload(
@@ -126,7 +131,7 @@ impl CallContext {
         base64: &str,
     ) -> Result<UploadReceipt> {
         self.host_call(
-            "attachment-upload",
+            HostService::AttachmentUpload,
             Upload {
                 filename,
                 media_type,

@@ -11,7 +11,10 @@ use std::{
 };
 
 use serde::Serialize;
-use vis_extension::{CallContext, Error, services::ShellHandle};
+use vis_extension::{
+    CallContext, Error,
+    services::{HostService, ShellHandle},
+};
 use vis_lang::{ReplResult, ReplSession, Var, abbreviate_home, tail_lines};
 
 use crate::errors;
@@ -144,7 +147,7 @@ pub fn id_of(owner: &str, dir: &Path) -> String {
 /// # Errors
 /// The directory cannot be created, or the session has no scratch.
 async fn rendezvous(cx: &CallContext, id: &str) -> Result<PathBuf, Error> {
-    let env: BTreeMap<String, String> = cx.host_call("hook-env", ()).await?;
+    let env: BTreeMap<String, String> = cx.host_call(HostService::HookEnv, ()).await?;
     let scratch = env
         .get(Var::SessionTmpDir.name())
         .ok_or_else(|| errors::failed("Missing session scratch"))?;
@@ -292,7 +295,9 @@ async fn launch(
         .map_err(|error| errors::failed(format!("Vis cannot find its own binary: {error}")))?;
     let exe = exe.to_string_lossy().into_owned();
     let scratch = place.join("scratch").to_string_lossy().into_owned();
-    let idle: Option<String> = cx.host_call("host-env", Var::LangIdleS.name()).await?;
+    let idle: Option<String> = cx
+        .host_call(HostService::HostEnv, Var::LangIdleS.name())
+        .await?;
     let limit = idle_limit(idle.as_deref());
     #[cfg(windows)]
     let shell = cx.powershell("&");

@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CallContext, Result};
+use crate::{CallContext, Result, services::HostService};
 
 /// Start a program listed in `permissions.executables` of `vis-extension.json`.
 /// The install review pins it. It runs in its own jail unless the review approved `jail: false`.
@@ -87,6 +87,6 @@ pub struct ExecOutput {
 
 impl CallContext {
     pub async fn host_exec(&self, request: HostExec) -> Result<ExecOutput> {
-        self.host_call("host-exec", request).await
+        self.host_call(HostService::HostExec, request).await
     }
 }

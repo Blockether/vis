@@ -1,14 +1,8 @@
-//! The services of the host that the worker protocol itself knows, and why the host refuses one.
+//! Why the host refuses a call of a worker.
 
 use serde::{Deserialize, Serialize};
 
 crate::vocabulary! {
-    /// A service that reads one byte stream of the gateway.
-    StreamService {
-        Open => "gateway-stream-open",
-        Read => "gateway-stream-read",
-        Close => "gateway-stream-close",
-    }
     /// The code of a refusal.
     RefusalCode {
         /// The peer cannot do this.

@@ -37,17 +37,6 @@ pub(super) enum Door {
 }
 
 impl Door {
-    pub(super) fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "attach" => Self::Attach,
-            "attachment-list" => Self::List,
-            "attachment-get" => Self::Get,
-            "attachment-read" => Self::Read,
-            "attachment-show" => Self::Show,
-            _ => return None,
-        })
-    }
-
     /// The call that the payload of this service means. `None` when it has another shape.
     fn call(self, payload: Value) -> Option<Result<SessionCall, Error>> {
         Some(Ok(match self {
@@ -226,7 +215,6 @@ mod tests {
         }
         let damaged = Door::Attach.call(json!({"base64":"%"}));
         assert!(matches!(damaged, Some(Err(error)) if error.message.contains("base64")));
-        assert!(Door::named("fs.read").is_none());
         let read = Door::Read.call(json!([3, null]));
         assert!(matches!(
             read,

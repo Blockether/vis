@@ -14,7 +14,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use vis_extension::services::Shell;
+use vis_extension::services::{HostService, Shell};
 use vis_extension::{CallContext, Error, Result};
 use vis_lang::{Var, env, run};
 
@@ -118,7 +118,7 @@ pub struct Launch {
 /// after every call, which only costs one classpath resolution.
 pub async fn boot(cx: &CallContext) -> Result<PathBuf> {
     let scratch = match cx
-        .host_call::<BTreeMap<String, String>>("hook-env", serde_json::Value::Null)
+        .host_call::<BTreeMap<String, String>>(HostService::HookEnv, ())
         .await
     {
         Ok(env) => env.get(Var::SessionTmpDir.name()).map(PathBuf::from),

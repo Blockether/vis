@@ -34,13 +34,6 @@
       "value": {"payload": {"op": "cancel", "id": "request"}, "result": {"is_cancelled": true}}
     },
     {
-      "definition": "grant_service",
-      "value": {
-        "payload": [{"path": "~/.m2", "mode": "read", "reason": "Read installed dependencies."}],
-        "result": null
-      }
-    },
-    {
       "definition": "speech_service",
       "value": {"payload": ["voices", {"engine": "pokka-local"}], "result": [{"id": "savannah", "label": "Savannah"}]}
     },

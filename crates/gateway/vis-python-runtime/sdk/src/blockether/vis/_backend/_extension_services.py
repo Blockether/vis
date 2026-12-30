@@ -30,11 +30,26 @@ from blockether.vis._wire import to_wire
 if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
     from blockether.vis._backend import Args
-    from blockether.vis._backend._extension_waits import Invoke, Wait, _Validators
+    from blockether.vis._backend._extension_waits import (
+        HostService,
+        Invoke,
+        Wait,
+        _Validators,
+    )
     from blockether.vis._binding import CallRecord
     from blockether.vis._wire import JSONObject
 
-_CONTEXT = {
+_STATE: dict[str, HostService] = {
+    "state.get": "state-get",
+    "state.set": "state-set",
+    "state.delete": "state-delete",
+    "state.pop": "state-pop",
+    "state.keys": "state-keys",
+    "state.items": "state-items",
+    "state.clear": "state-clear",
+    "state.update": "state-update",
+}
+_CONTEXT: dict[str, HostService] = {
     "context.session_root": "session-root",
     "context.vc_files": "vc-files",
     "context.project_root": "project-root",
@@ -109,10 +124,10 @@ class ServiceBackend(PackageViews):
             )
         return active[:2]
 
-    def _invoke(self, service: str, payload: object = None) -> object:
+    def _invoke(self, service: HostService, payload: object = None) -> object:
         return self._exchanges()[0](service, to_wire(payload))
 
-    async def _await(self, service: str, payload: object) -> object:
+    async def _await(self, service: HostService, payload: object) -> object:
         return await self._exchanges()[1](service, to_wire(payload))
 
     def log(self, level: str, message: str, owner: str | None) -> None:
@@ -212,11 +227,11 @@ class ServiceBackend(PackageViews):
                     "setting", {"id": setting["name"], "default": default}
                 )
             return self._invoke("setting", setting["name"])
-        if op.startswith("state."):
+        if op in _STATE:
             payload = {
                 key: value for key, value in args.items() if key != "default"
             } or None
-            value = self._invoke(op.replace(".", "-"), payload)
+            value = self._invoke(_STATE[op], payload)
             return args.get("default") if value is None else value
         if op in _CONTEXT:
             return self._invoke(_CONTEXT[op])
@@ -327,11 +342,11 @@ class ServiceBackend(PackageViews):
             if _binding.current.get() is not binding:
                 raise errors.NoCall("Read the subscription in the call that opened it.")
 
-        def invoke(service: str, payload: object) -> object:
+        def invoke(service: HostService, payload: object) -> object:
             check()
             return self._invoke(service, payload)
 
-        async def wait(service: str, payload: object) -> object:
+        async def wait(service: HostService, payload: object) -> object:
             check()
             return await self._await(service, payload)
 

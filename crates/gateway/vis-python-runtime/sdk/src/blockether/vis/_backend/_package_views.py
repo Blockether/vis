@@ -43,7 +43,9 @@ class PackageViews(LiveViewRoutes):
             if key.startswith(("apps/", "app_actions/"))
         }
 
-    def _invoke(self, service: str, payload: object = None) -> object:
+    def _invoke(
+        self, service: _types.ExtensionHostHostService, payload: object = None
+    ) -> object:
         raise NotImplementedError
 
     def _live(self, request: _types.AppEnvelope) -> _Answer:

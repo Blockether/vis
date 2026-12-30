@@ -6,7 +6,7 @@ use vis_codec::signal::{Signal, Wait, WeakSignal};
 use vis_contract::worker::Namespace;
 use vis_contract::{
     services::{self, Answer, Refused, SessionCall},
-    worker::{CallId, FrameId},
+    worker::{CallId, FrameId, HostService},
 };
 
 /// Tells the host that the guest no longer waits for its callback.
@@ -50,7 +50,7 @@ pub struct HostRequest {
     pub caller: Namespace,
     pub active_block: CallId,
     pub id: FrameId,
-    pub service: String,
+    pub service: HostService,
     pub payload: Value,
 }
 
@@ -69,9 +69,9 @@ pub struct SessionRequest {
 pub struct HostFailure;
 
 pub trait HostCalls: Send + Sync + 'static {
-    /// Check the exact service name against the authority of an extension worker.
+    /// Whether an extension worker can use this service.
     /// Binding an export does not grant use of a host service.
-    fn allows_extension_service(&self, _name: &str) -> bool {
+    fn allows_extension_service(&self, _service: HostService) -> bool {
         false
     }
 

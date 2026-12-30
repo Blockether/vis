@@ -94,6 +94,7 @@ const NAMED: &[(&str, &str)] = &[
         "extension-host",
         "/$defs/gateway-request_service/properties/result",
     ),
+    ("extension-host", "/$defs/host_service"),
     (
         "extension-host",
         "/$defs/input-cancel_service/properties/payload",

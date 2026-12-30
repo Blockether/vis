@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, TypeAlias, cast
 
 from blockether.vis._backend import WAIT_MS
 
@@ -13,9 +13,11 @@ if TYPE_CHECKING:
     from blockether.vis import _types_generated as _types
     from blockether.vis._entities.view import _Validators
 
-Invoke = Callable[[str, object], object]
-Wait = Callable[[str, object], Awaitable[object]]
-_SERVICE = "input-cancel"
+    HostService: TypeAlias = _types.ExtensionHostHostService
+    Invoke: TypeAlias = Callable[[HostService, object], object]
+    Wait: TypeAlias = Callable[[HostService, object], Awaitable[object]]
+
+_SERVICE: HostService = "input-cancel"
 
 
 @contextmanager

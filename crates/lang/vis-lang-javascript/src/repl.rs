@@ -17,7 +17,7 @@ use std::{
 use tokio::{sync::Mutex, time::sleep};
 use vis_extension::{
     CallContext, Error, Result,
-    services::{ShellHandle, ShellTask},
+    services::{HostService, ShellHandle, ShellTask},
 };
 use vis_lang::{ReplResult, ReplSession, Var};
 use vis_lang::{fs::PathExt as _, json::or_default};
@@ -155,7 +155,7 @@ pub async fn warm(cx: &CallContext, root: &Path) {
     {
         let _warming = Warming::new(&project.warming);
         if let Ok(mut vars) = cx
-            .host_call::<BTreeMap<String, String>>("hook-env", ())
+            .host_call::<BTreeMap<String, String>>(HostService::HookEnv, ())
             .await
             && let Ok(selected) = runtime::select(root, "")
         {
@@ -231,7 +231,7 @@ pub(crate) async fn call(
                 name => runtime::variables(&vis_lang::fs::read_to_string(root.join(name))?),
             };
             vars.extend(
-                cx.host_call::<BTreeMap<String, String>>("hook-env", ())
+                cx.host_call::<BTreeMap<String, String>>(HostService::HookEnv, ())
                     .await?,
             );
             project.attempted.set(true);

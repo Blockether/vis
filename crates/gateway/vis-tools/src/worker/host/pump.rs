@@ -43,9 +43,9 @@ use vis_contract::{
     package::{Descriptor, PackageOperation, Role, non_blank},
     worker::{
         BindOrigin, Bound, CALL_OWNED_BUS, Call, CallId, CallKind, Capabilities, DISCOVER,
-        DISCOVER_BYTES, FRAME_BYTES, Fault, FrameId, GATEWAY_STREAM, HostCall, MAX_ID,
+        DISCOVER_BYTES, FRAME_BYTES, Fault, FrameId, GATEWAY_STREAM, HostCall, HostService, MAX_ID,
         MAX_PENDING_HOST_CALLS, Operation, PROTOCOL_VERSION, Refusal, RefusalCode, Reply, Request,
-        StreamService, VIEW_EVENTS, WorkerFrame, discovery_entry,
+        VIEW_EVENTS, WorkerFrame, discovery_entry,
     },
 };
 
@@ -896,7 +896,7 @@ impl Live {
             return Err(protocol());
         }
         state.accept_reverse(id)?;
-        let bound = self.host.allows_extension_service(&service);
+        let bound = service.filter(|service| self.host.allows_extension_service(*service));
         let owner = state.active.iter().position(|a| a.block == call);
         // Charge invalid callbacks too, even if they name no live call.
         if let Some(active) = state.active.get_mut(owner.unwrap_or_default()) {
@@ -909,8 +909,8 @@ impl Live {
             }
         }
         let cancel = if let Some(active) = owner.and_then(|i| state.active.get_mut(i)) {
-            active.start_callback(bound, &call)?
-        } else if service != "host-exec" {
+            active.start_callback(bound.is_some(), &call)?
+        } else if service != Some(HostService::HostExec) {
             state
                 .binding
                 .clone()
@@ -918,7 +918,7 @@ impl Live {
         } else {
             None
         };
-        let Some(cancel) = cancel.filter(|_| bound) else {
+        let (Some(cancel), Some(service)) = (cancel, bound) else {
             drop(state);
             return self.reply(
                 id,
@@ -973,13 +973,18 @@ impl Live {
         &self,
         id: FrameId,
         call: CallId,
-        service: String,
+        service: HostService,
         payload: Value,
         cancel: &CallbackCancel,
     ) -> Result<HostValue, Fault> {
         let failure = || Fault::new(RefusalCode::ToolFailed.wire(), "The host tool call failed.");
-        let nested_tool = service == "tool-call";
-        let gateway_stream = StreamService::from_wire(&service).is_some();
+        let nested_tool = service == HostService::ToolCall;
+        let gateway_stream = matches!(
+            service,
+            HostService::GatewayStreamOpen
+                | HostService::GatewayStreamRead
+                | HostService::GatewayStreamClose
+        );
         let request = HostRequest {
             caller: self.namespace.clone(),
             id,
@@ -1250,7 +1255,7 @@ mod tests {
     pub(super) struct Peer(pub(super) BufReader<PipeReader>, pub(super) PipeWriter);
 
     #[derive(Debug)]
-    struct Host(mpsc::Sender<String>);
+    struct Host(mpsc::Sender<HostService>);
 
     #[derive(Debug)]
     struct Streams(mpsc::Sender<Option<CallId>>);
@@ -1270,8 +1275,8 @@ mod tests {
     }
 
     impl HostCalls for Host {
-        fn allows_extension_service(&self, service: &str) -> bool {
-            service == "state-keys"
+        fn allows_extension_service(&self, service: HostService) -> bool {
+            service == HostService::StateKeys
         }
 
         fn call(
@@ -1280,7 +1285,7 @@ mod tests {
             _: CallbackCancel,
         ) -> Result<HostResult, crate::worker::host::HostFailure> {
             assert_eq!(req.caller.0, "session-scope");
-            assert_eq!(req.service, "state-keys");
+            assert_eq!(req.service, HostService::StateKeys);
             assert_eq!(req.active_block.0, "fixture-call");
             assert_eq!(req.payload, Value::Null);
             self.0.send(req.service).unwrap();
@@ -1301,7 +1306,7 @@ mod tests {
             .unwrap();
     }
 
-    fn pipe_pair_for(role: Role) -> (Arc<Live>, Peer, mpsc::Receiver<String>) {
+    fn pipe_pair_for(role: Role) -> (Arc<Live>, Peer, mpsc::Receiver<HostService>) {
         let (host, callbacks) = mpsc::channel();
         let (live, guest) = pipe_pair_with(role, Arc::new(Host(host)));
         (live, guest, callbacks)
@@ -1611,7 +1616,7 @@ mod tests {
             json!({"id":3,"op":"host_call","call":"fixture-call","service":"state-keys","payload":null}),
         );
         assert_eq!(wire_read(&mut guest), json!({"id":3,"value":42}));
-        assert_eq!(callbacks.try_recv().unwrap(), "state-keys");
+        assert_eq!(callbacks.try_recv().unwrap(), HostService::StateKeys);
         wire_send(&mut guest, json!({"id":3,"value":"echoed"}));
         assert_eq!(work.join().unwrap().unwrap(), "echoed");
     }

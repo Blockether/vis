@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use vis_contract::activity::{Content, Section, TextFormat, Verdict};
 
+use super::HostService;
 use crate::{CallContext, Result};
 
 #[derive(Debug, Default, Serialize)]
@@ -119,15 +120,16 @@ struct Closed {
 
 impl CallContext {
     pub async fn activity_publish(&self, presentation: Activity<'_>) -> Result<bool> {
-        self.host_call("activity-publish", presentation).await
+        self.host_call(HostService::ActivityPublish, presentation)
+            .await
     }
 
     pub async fn log(&self, level: LogLevel, message: &str) -> Result<()> {
-        self.host_call("log", (level, message)).await
+        self.host_call(HostService::Log, (level, message)).await
     }
 
     pub async fn notify(&self, notice: Notice<'_>) -> Result<()> {
-        self.host_call("notify", notice).await
+        self.host_call(HostService::Notify, notice).await
     }
 
     pub async fn bus_publish(
@@ -137,14 +139,17 @@ impl CallContext {
         scope: Scope,
     ) -> Result<u64> {
         let reply: Published = self
-            .host_call("bus-publish", Publish { topic, data, scope })
+            .host_call(HostService::BusPublish, Publish { topic, data, scope })
             .await?;
         Ok(reply.delivered)
     }
 
     pub async fn bus_subscribe(&self, pattern: &str, scope: Option<Scope>) -> Result<Subscription> {
-        self.host_call("bus-subscribe", Subscribe::Open { pattern, scope })
-            .await
+        self.host_call(
+            HostService::BusSubscribe,
+            Subscribe::Open { pattern, scope },
+        )
+        .await
     }
 
     /// Wait up to `timeout` for a signal. The wire carries at most 65.535 seconds.
@@ -155,7 +160,7 @@ impl CallContext {
     ) -> Result<Option<Signal>> {
         let reply: Polled = self
             .host_call(
-                "bus-subscribe",
+                HostService::BusSubscribe,
                 Subscribe::Poll {
                     id: &subscription.id,
                     wait_ms: u16::try_from(timeout.as_millis()).unwrap_or(u16::MAX),
@@ -168,7 +173,7 @@ impl CallContext {
     pub async fn bus_close(&self, subscription: Subscription) -> Result<bool> {
         let reply: Closed = self
             .host_call(
-                "bus-subscribe",
+                HostService::BusSubscribe,
                 Subscribe::Close {
                     id: &subscription.id,
                 },

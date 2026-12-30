@@ -19,7 +19,7 @@ use vis_contract::{
     base64::base64_decode,
     provider::{CatalogModel, ModelsCatalog},
     turns::Upload as Staged,
-    worker::{CallId, StreamService},
+    worker::CallId,
 };
 use vis_gateway_core::{
     ApiError, Gateway, Header,
@@ -41,7 +41,7 @@ pub(super) enum Door {
     ContextDetached,
     Speech(speech::Door),
     SpeechWorkflow,
-    GatewayStream(StreamService),
+    GatewayStream(gateway_stream::Door),
 }
 
 struct Binding {

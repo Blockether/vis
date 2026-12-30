@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vis_extension::{CallContext, Error, Extension, ExtensionArgs, Result, frame::Frame, tool};
+use vis_extension::{
+    CallContext, Error, Extension, ExtensionArgs, Result, frame::Frame, services::HostService, tool,
+};
 use vis_extension_test::{Step, with_worker};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -36,7 +38,8 @@ struct Empty {}
 
 #[tool]
 async fn waiting(cx: &CallContext, _: Empty) -> Result<()> {
-    cx.host_call::<()>("log", ("debug", "waiting")).await?;
+    cx.host_call::<()>(HostService::Log, ("debug", "waiting"))
+        .await?;
     cx.cancelled().await;
     cx.check_cancelled()
 }

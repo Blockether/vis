@@ -3,7 +3,7 @@ use serde::{
     de::{IgnoredAny, IntoDeserializer},
 };
 use serde_json::{Map, Value};
-use vis_contract::foreign;
+use vis_contract::{foreign, worker::HostService};
 
 use crate::{Error, Fault, Result, frame};
 
@@ -222,7 +222,7 @@ pub(crate) struct HostCall<'a, P> {
     pub(crate) id: u64,
     pub(crate) op: HostOp,
     pub(crate) call: &'a CallId,
-    pub(crate) service: &'a str,
+    pub(crate) service: HostService,
     pub(crate) payload: P,
 }
 

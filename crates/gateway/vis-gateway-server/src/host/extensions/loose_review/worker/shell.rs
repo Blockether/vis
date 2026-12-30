@@ -17,6 +17,7 @@ use std::{
 use vis_contract::{
     env::Var,
     shell::{ShellResult, ShellStart, ShellStatus, Stdin},
+    worker::HostService,
 };
 use vis_gateway_core::{
     ApiError,
@@ -57,16 +58,17 @@ pub(super) enum Door {
 }
 
 impl Door {
-    pub(super) fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "shell" => Self::Shell,
-            "process" => Self::Process,
-            "shell-attach" => Self::Attach,
-            "shell-wait" => Self::Wait,
-            "shell-list" => Self::List,
-            "shell-output" => Self::Output,
-            "shell-send" => Self::Send,
-            "shell-cancel" => Self::Cancel,
+    /// `None` for a service that has nothing to do with a shell.
+    pub(super) fn of(service: HostService) -> Option<Self> {
+        Some(match service {
+            HostService::Shell => Self::Shell,
+            HostService::Process => Self::Process,
+            HostService::ShellAttach => Self::Attach,
+            HostService::ShellWait => Self::Wait,
+            HostService::ShellList => Self::List,
+            HostService::ShellOutput => Self::Output,
+            HostService::ShellSend => Self::Send,
+            HostService::ShellCancel => Self::Cancel,
             _ => return None,
         })
     }

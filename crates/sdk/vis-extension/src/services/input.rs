@@ -3,6 +3,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::HostService;
 use crate::{CallContext, Error, Result};
 
 #[derive(Debug, Serialize, Default)]
@@ -139,15 +140,15 @@ struct Cancelled {
 
 impl CallContext {
     pub async fn ask(&self, request: Ask<'_>) -> Result<AskAnswer> {
-        self.host_call("ask", request).await
+        self.host_call(HostService::Ask, request).await
     }
 
     pub async fn ask_form(&self, request: Form<'_>) -> Result<FormAnswer> {
-        self.host_call("ask-form", request).await
+        self.host_call(HostService::AskForm, request).await
     }
 
     pub async fn input_open(&self, request: Form<'_>) -> Result<Input> {
-        self.host_call("input-cancel", InputRequest::Open { request })
+        self.host_call(HostService::InputCancel, InputRequest::Open { request })
             .await
     }
 
@@ -158,7 +159,7 @@ impl CallContext {
         timeout: std::time::Duration,
     ) -> Result<Option<FormAnswer>> {
         self.host_call(
-            "input-cancel",
+            HostService::InputCancel,
             InputRequest::Poll {
                 id: &input.id,
                 wait_ms: u16::try_from(timeout.as_millis()).unwrap_or(u16::MAX),
@@ -169,16 +170,19 @@ impl CallContext {
 
     pub async fn input_cancel(&self, input: Input) -> Result<bool> {
         let answer: Cancelled = self
-            .host_call("input-cancel", InputRequest::Cancel { id: &input.id })
+            .host_call(
+                HostService::InputCancel,
+                InputRequest::Cancel { id: &input.id },
+            )
             .await?;
         Ok(answer.is_cancelled)
     }
 
     pub async fn secret_reveal(&self, secret: &SecretHandle) -> Result<Option<SecretText>> {
-        self.host_call("secret-reveal", &secret.0).await
+        self.host_call(HostService::SecretReveal, &secret.0).await
     }
 
     pub async fn secret_forget(&self, secret: SecretHandle) -> Result<bool> {
-        self.host_call("secret-forget", secret.0).await
+        self.host_call(HostService::SecretForget, secret.0).await
     }
 }

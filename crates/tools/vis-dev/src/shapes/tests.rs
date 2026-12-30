@@ -517,6 +517,24 @@ fn a_null_that_a_union_would_lose_is_refused() {
     }
 }
 
+#[test]
+fn each_host_service_has_a_row_and_its_messages() {
+    let mut documents = contract();
+    let host = documents.file("extension-host");
+    let definitions = host["$defs"].as_object().unwrap();
+    let messages: BTreeSet<_> = definitions
+        .keys()
+        .filter_map(|name| name.strip_suffix("_service"))
+        .filter(|name| *name != "host")
+        .collect();
+    let names = host["$defs"]["host_service"]["enum"].as_array().unwrap();
+    let names: BTreeSet<_> = names.iter().map(|name| name.as_str().unwrap()).collect();
+    let rows = host["x-vis-services"].as_object().unwrap();
+    let rows: BTreeSet<_> = rows.keys().map(String::as_str).collect();
+    assert_eq!(names, messages);
+    assert_eq!(names, rows);
+}
+
 /// The declaration of the struct with this name in the generated files.
 fn structure(files: &[(String, String)], name: &str) -> String {
     let head = format!("pub struct {name} {{");

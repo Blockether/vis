@@ -52,16 +52,6 @@ pub(super) enum Door {
 }
 
 impl Door {
-    pub(super) fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "speech-events" => Self::Job,
-            "speech-transcription-events" => Self::Transcription,
-            "speech-model" => Self::Model,
-            "voice-sample" => Self::Sample,
-            _ => return None,
-        })
-    }
-
     fn request(self, payload: Value) -> Option<Request> {
         let (prepare, engine, path) = match self {
             Self::Job | Self::Transcription => {

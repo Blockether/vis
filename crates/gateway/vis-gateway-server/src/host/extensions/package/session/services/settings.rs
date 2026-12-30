@@ -318,7 +318,7 @@ mod tests {
         let result = settings.root(&Value::Null).unwrap();
         assert_schema(
             "extension-host",
-            "setting_root_service",
+            "setting-root_service",
             &json!({"payload":null,"result":result}),
         );
         assert_eq!(result, "/fixture");

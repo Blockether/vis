@@ -43,13 +43,14 @@ if TYPE_CHECKING:
     CallRequest: TypeAlias = _types.RuntimeProtocolCallRequest
     BindRequest: TypeAlias = _types.RuntimeProtocolBindRequest
     CallId: TypeAlias = _types.RuntimeProtocolCallId
+    HostService: TypeAlias = _types.ExtensionHostHostService
     Answer: TypeAlias = _types.RuntimeProtocolReply | _types.RuntimeProtocolError
 
     class HostCall(Protocol):
         """Ask the host and block the thread of the call until it answers."""
 
         def __call__(
-            self, call: CallId, service: str, payload: JSONValue
+            self, call: CallId, service: HostService, payload: JSONValue
         ) -> JSONValue: ...
 
 
@@ -704,7 +705,7 @@ class PackageLane:
 
     @contextmanager
     def asking(
-        self, call: CallId, service: str, payload: JSONValue
+        self, call: CallId, service: HostService, payload: JSONValue
     ) -> Iterator[Callable[[bool], Answer | None]]:
         """Send a host call. Give the function that takes its reply, if it is there."""
         worker = self.worker
@@ -756,13 +757,15 @@ class PackageLane:
                     return None
             nested_call(self.dispatch, nested)
 
-    def host_call(self, call: CallId, service: str, payload: JSONValue) -> JSONValue:
+    def host_call(
+        self, call: CallId, service: HostService, payload: JSONValue
+    ) -> JSONValue:
         """Ask the host and block this thread until it answers."""
         with self.asking(call, service, payload) as take:
             return reply_value(take(True))
 
     async def wait_call(
-        self, call: CallId, service: str, payload: JSONValue
+        self, call: CallId, service: HostService, payload: JSONValue
     ) -> JSONValue:
         """Ask the host. The other tasks of the handler run until it answers."""
         loop = asyncio.get_running_loop()

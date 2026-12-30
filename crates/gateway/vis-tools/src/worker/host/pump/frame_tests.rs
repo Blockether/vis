@@ -9,8 +9,8 @@ use std::io::Write;
 struct Service;
 
 impl HostCalls for Service {
-    fn allows_extension_service(&self, name: &str) -> bool {
-        name == "echo"
+    fn allows_extension_service(&self, service: HostService) -> bool {
+        service == HostService::Setting
     }
 
     fn call(&self, request: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
@@ -44,7 +44,7 @@ fn call() -> Operation {
 
 #[test]
 fn a_frame_of_another_shape_stops_the_worker() {
-    let host_call = json!({"id":1,"op":"host_call","call":"call","service":"echo","payload":0});
+    let host_call = json!({"id":1,"op":"host_call","call":"call","service":"setting","payload":0});
     let mut lines: Vec<String> = [
         "5",
         "[]",
@@ -97,7 +97,7 @@ fn a_frame_of_another_shape_stops_the_worker() {
         ("call", json!(" ")),
         ("call", json!(long)),
         ("service", json!(null)),
-        ("service", json!(["echo"])),
+        ("service", json!(["setting"])),
         ("service", json!("")),
         ("service", json!(long)),
         ("package", json!(null)),
@@ -151,7 +151,7 @@ fn the_value_of_a_tool_moves_out_of_the_frame() {
 fn a_refusal_of_the_host_keeps_only_the_codes_that_a_worker_knows() {
     struct Refuse(Value);
     impl HostCalls for Refuse {
-        fn allows_extension_service(&self, _: &str) -> bool {
+        fn allows_extension_service(&self, _: HostService) -> bool {
             true
         }
         fn call(&self, _: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
@@ -177,8 +177,8 @@ fn a_refusal_of_the_host_keeps_only_the_codes_that_a_worker_knows() {
         (stream, json!({"type":"unsupported"}), "service-error"),
         (stream, json!({"type":null}), "service-error"),
         (stream, json!(null), "service-error"),
-        ("echo", json!({"type":"unsupported"}), "tool_failed"),
-        ("echo", json!(null), "tool_failed"),
+        ("setting", json!({"type":"unsupported"}), "tool_failed"),
+        ("setting", json!(null), "tool_failed"),
     ] {
         let host = Arc::new(Refuse(data.clone()));
         let (live, mut worker) = pipe_pair_sharing(Role::Extension, host, Sharing::None);
@@ -189,11 +189,27 @@ fn a_refusal_of_the_host_keeps_only_the_codes_that_a_worker_knows() {
         let frame = json!({"id":1,"op":"host_call","call":"call","service":service,"payload":0});
         writeln!(worker.1, "{frame}").unwrap();
         let mut error = json!({"code":code,"message":"no"});
-        if service == "echo" && !data.is_null() {
+        if service == "setting" && !data.is_null() {
             error["data"] = data;
         }
         assert_eq!(wire_read(&mut worker), json!({"id":1,"error":error}));
         live.close(stopped());
         drop(work.join().unwrap());
     }
+}
+
+#[test]
+fn a_name_that_is_no_service_refuses_only_its_call() {
+    let (live, mut worker) = pipe_pair_sharing(Role::Extension, Arc::new(Service), Sharing::None);
+    handshake(&live, &mut worker);
+    live.state.lock().unwrap().extension = Extension::Bound(BTreeSet::from(["x".into()]));
+    let work = request(&live, call());
+    wire_read(&mut worker);
+    let ask = |id: u64, service: &str| json!({"id":id,"op":"host_call","call":"call","service":service,"payload":id});
+    writeln!(worker.1, "{}", ask(1, "no-such-service")).unwrap();
+    assert_eq!(wire_read(&mut worker)["error"]["code"], "tool_not_bound");
+    writeln!(worker.1, "{}", ask(2, "setting")).unwrap();
+    assert_eq!(wire_read(&mut worker)["value"], 2);
+    live.close(stopped());
+    drop(work.join().unwrap());
 }

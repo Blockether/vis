@@ -5,12 +5,12 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
-use vis_extension::{CallContext, Error};
+use vis_extension::{CallContext, Error, services::HostService};
 use vis_lang::{Var, fs::PathExt as _};
 
 /// Session scratch for the extension and its own child processes.
 pub(crate) async fn session_scratch(cx: &CallContext) -> Result<PathBuf, Error> {
-    let env: BTreeMap<String, String> = cx.host_call("hook-env", ()).await?;
+    let env: BTreeMap<String, String> = cx.host_call(HostService::HookEnv, ()).await?;
     env.get(Var::SessionTmpDir.name())
         .map(PathBuf::from)
         .ok_or_else(|| crate::errors::failed("Missing session scratch"))

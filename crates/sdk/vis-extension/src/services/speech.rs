@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize, Serializer, de::DeserializeOwned};
 
+use super::HostService;
 use crate::{CallContext, Error, Result, base64};
 
 /// The options of one speech call. Build it with [`Speech::speak`] and its setters.
@@ -364,7 +365,7 @@ impl Speech<'_> {
     }
 
     async fn call<T: DeserializeOwned>(&self, op: Operation, options: impl Serialize) -> Result<T> {
-        self.cx.host_call("speech", (op, options)).await
+        self.cx.host_call(HostService::Speech, (op, options)).await
     }
 }
 

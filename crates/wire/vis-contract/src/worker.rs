@@ -11,7 +11,7 @@ use std::num::NonZeroU64;
 mod frame;
 mod service;
 pub use frame::{HostCall, HostOp, Route, WorkerFrame};
-pub use service::{Refusal, RefusalCode, StreamService};
+pub use service::{Refusal, RefusalCode};
 
 include!("worker_gen.rs");
 
@@ -68,7 +68,7 @@ pub enum Operation {
         call: CallId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         package: Option<String>,
-        service: String,
+        service: HostService,
         payload: Value,
     },
     Discover(Discover),

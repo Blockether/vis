@@ -1,6 +1,6 @@
 //! The frames that a worker sends: the answer to a request, or a call to a service of the host.
 
-use super::{CallId, Fault, FrameId, MAX_ID, Reply};
+use super::{CallId, Fault, FrameId, HostService, MAX_ID, Reply};
 use crate::package::non_blank;
 use serde::{
     Deserialize, Deserializer,
@@ -22,7 +22,8 @@ pub struct HostCall {
     /// Only a worker with several packages names one.
     pub package: Option<String>,
     pub call: CallId,
-    pub service: String,
+    /// `None` for a name that the contract does not have. The host refuses only that call.
+    pub service: Option<HostService>,
     /// The arguments. Their shape belongs to the service.
     pub payload: Value,
 }
@@ -125,7 +126,7 @@ impl Fields {
                     id,
                     package,
                     call,
-                    service,
+                    service: HostService::from_wire(&service),
                     payload,
                 }))
             }

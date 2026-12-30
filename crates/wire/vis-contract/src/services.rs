@@ -422,8 +422,6 @@ pub fn activity_presentation(value: &Value) -> bool {
         .is_ok_and(|card| text(card.headline) && text(card.summary) && card.content.is_array())
 }
 
-pub const ACTIVITY_PUBLISH: &str = "activity-publish";
-
 #[cfg(test)]
 mod tests {
     use super::*;
