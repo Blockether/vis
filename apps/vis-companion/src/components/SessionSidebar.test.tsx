@@ -76,3 +76,32 @@ it('starts without a browser, adds browsers from the menu and closes any tab ind
   render(sidebar);
   expect(screen.queryByRole('tab', { name: 'Browser' })).toBeNull();
 });
+
+it('opens Apps on demand and persists its tab only for that session', () => {
+  const sidebar = (sid: string) => <SessionSidebar client={{ suggestFiles: async () => [] }}
+    sid={sid} selected="files" onSelect={vi.fn()} onOpen={vi.fn()} onClose={vi.fn()}
+    files={null} review={null} processes={null} live={null} apps={<input aria-label="Task draft" />} />;
+  const view = render(sidebar('plugins-first'));
+  const apps = () => screen.queryByRole('tab', { name: 'Apps' });
+  const open = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Group actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Apps' }));
+  };
+  expect(apps()).toBeNull();
+  open();
+  const draft = screen.getByRole('textbox', { name: 'Task draft' });
+  fireEvent.change(draft, { target: { value: 'Plan' } });
+  fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
+  expect(draft).not.toBeVisible();
+  open();
+  expect(screen.getByRole('textbox', { name: 'Task draft' })).toHaveValue('Plan');
+  expect(apps()).toHaveAttribute('aria-selected', 'true');
+  view.rerender(sidebar('plugins-second'));
+  expect(apps()).toBeNull();
+  view.rerender(sidebar('plugins-first'));
+  expect(apps()).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Close Apps tab' }));
+  view.rerender(sidebar('plugins-second'));
+  view.rerender(sidebar('plugins-first'));
+  expect(apps()).toBeNull();
+});

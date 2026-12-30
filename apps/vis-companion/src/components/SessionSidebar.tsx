@@ -1,12 +1,12 @@
 import { useWorkspaceDrag } from './use-workspace-drag';
 import { randomUuid } from '../lib/uuid';
-import { change, dock, initial, position, groups, layout, remove, restore, titles, visible, type Edge, type Group, type Kind, type Tab, type Tree } from '../lib/workspace';
+import { change, dock, initial, position, groups, layout, isPanelTool, remove, restore, titles, visible, type Edge, type Group, type Kind, type Tab, type Tree } from '../lib/workspace';
 import { DropdownMenu } from './ui/dropdown-menu';
 import { WorkspaceDivider } from './WorkspaceDivider';
 
 import { BrowserContext } from '../lib/browser-control';
 import { browserScope } from '../lib/browser-profile';
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Activity, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import { cn } from '../lib/utils';
 import { CloseIcon, MoreIcon, SideBySideIcon, SidebarTabIcon, StackedIcon } from './icons';
@@ -27,6 +27,7 @@ type Props = {
   onSelect: (id: string) => void;
   onOpen: (path: string) => void;
   onClose: () => void;
+  apps?: ReactNode;
   files: ReactNode;
   fileGroup?: (id: string) => ReactNode;
   review: ReactNode;
@@ -34,18 +35,19 @@ type Props = {
   live: ReactNode;
 };
 
-export function SessionSidebar({ under, client, sid, spaceIds, selected, onSelect, onOpen, onClose, files, fileGroup, review, processes, live }: Props) {
+export function SessionSidebar({ under, client, sid, spaceIds, selected, onSelect, onOpen, onClose, apps, files, fileGroup, review, processes, live }: Props) {
   const scope = browserScope(client.base, sid, spaceIds);
   const storage = JSON.stringify(['workspace', scope ?? ['loading', client.base], sid]);
   const kinds: Kind[] = ['files'];
   if (review) kinds.push('review');
   kinds.push('browser');
+  if (apps) kinds.push('apps');
   if (processes) kinds.push('processes');
   if (live) kinds.push('live');
   return (
     <ConversationSidebar label="Session sidebar" under={under}>
       <Workspace key={storage} {...{ fileGroup, storage, kinds, scope, selected, onSelect, onClose, sid }}
-        panels={{ processes, review, live, files: <>
+        panels={{ processes, review, live, apps, files: <>
           <FileFinder key={sid} client={client} sid={sid} onOpen={onOpen} hasFiles={!!files} />
           {files && <div className="min-h-0 flex-1">{files}</div>}
         </> }} />
@@ -79,7 +81,7 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
     let next = tree;
     const requested = kinds.find(kind => kind === selected) ?? 'files';
     for (const kind of kinds) {
-      if (kind === 'browser' || previous.current.split(',').includes(kind)) continue;
+      if (isPanelTool(kind) || previous.current.split(',').includes(kind)) continue;
       if (!groups(next).some(group => group.tabs.some(tab => tab.kind === kind))) {
         const first = groups(next)[0];
         next = change(next, first.id, () => ({ ...first, tabs: [...first.tabs, { id: kind, kind }] }));
@@ -117,7 +119,7 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
     if (!next || !rendered) {
       // Closing the sidebar can unmount us before the persistence effect runs.
       try { localStorage.removeItem(storage); } catch { /* In-memory only. */ }
-      setTree(initial(kinds.filter(kind => kind !== 'browser'), 'files'));
+      setTree(initial(kinds.filter(kind => !isPanelTool(kind)), 'files'));
       onSelect('files');
       onClose();
       return;
@@ -169,8 +171,8 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
   const { moving, preview, handlers } = useWorkspaceDrag(list, place);
 
   const cells = layout(shown);
-  const browsers = cells.flatMap(({ node, box }) => 'tabs' in node
-    ? node.tabs.filter(tab => tab.kind === 'browser').map(tab => ({ tab, group: node, box })) : []);
+  const tools = cells.flatMap(({ node, box }) => 'tabs' in node
+    ? node.tabs.filter(tab => isPanelTool(tab.kind)).map(tab => ({ tab, group: node, box })) : []);
   const boxes = cells.flatMap(({ node, box }) => 'tabs' in node ? [box] : []);
   const minWidth = Math.max(...boxes.map(box => 100 / box.w));
   const minHeight = Math.max(...boxes.map(box => 100 / box.h));
@@ -242,7 +244,7 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
                 <CloseButton aria-label="Close right sidebar" onClick={onClose} />}
           </>}>
           {current.kind === 'files' && current.id !== 'files' && fileGroup ? fileGroup(current.id)
-            : current.kind !== 'browser' && panels[current.kind]}
+            : !isPanelTool(current.kind) && panels[current.kind]}
         </ConversationTabs>
         {moving && preview?.group.id === group.id && <div className="pointer-events-none absolute inset-x-0 bottom-0 top-(--vis-header-height) z-20">
           <div className={cn('pointer-events-none absolute inset-0 bg-accent/20',
@@ -251,7 +253,7 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
         </div>}
       </div>;
     })}
-    {browsers.map(({ tab, group, box }) => {
+    {tools.map(({ tab, group, box }) => {
       const active = (control?.visible ?? true) && group.active === tab.id;
       return <div key={tab.id} style={position(box)}
         className={cn('pointer-events-none absolute flex flex-col', !active && 'hidden')}
@@ -259,7 +261,8 @@ function Workspace({ fileGroup, storage, scope, sid, kinds, selected, onSelect, 
         onPointerDownCapture={() => { if (focused !== group) activate(tree, tab.id); }}>
         <div className="h-[var(--vis-session-header-height,var(--vis-header-height))] shrink-0" />
         <div className={cn('flex min-h-0 flex-1 flex-col overflow-auto', !moving && 'pointer-events-auto')}>
-          {scope === null ? <PanelLoading label="Loading Browser…" /> : (
+          {tab.kind === 'apps' ? <Activity mode={active ? 'visible' : 'hidden'}>{panels.apps}</Activity>
+            : scope === null ? <PanelLoading label="Loading Browser…" /> : (
             <BrowserPanel slot={tab.id} session={JSON.stringify(['browser', scope, sid, tab.id])} scope={scope}
               active={active} focused={focused === group} />
           )}

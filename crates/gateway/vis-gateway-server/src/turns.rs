@@ -47,6 +47,7 @@ mod injection;
 mod media;
 mod meter;
 pub(crate) use fold_audit::FoldAudit;
+mod plugins;
 mod pressure;
 mod restart;
 pub(crate) mod task_wait;
@@ -477,6 +478,7 @@ impl Drop for Claim<'_> {
 }
 
 struct Inner {
+    plugin_lock: Mutex<()>,
     store: Arc<NativeStore>,
     events: Arc<NativeEvents>,
     clock: Arc<dyn WallClock>,
@@ -517,6 +519,7 @@ impl NativeTurns {
         factories: Arc<dyn Factories>,
     ) -> Self {
         let turns = Self(Arc::new(Inner {
+            plugin_lock: Default::default(),
             store,
             events,
             owner: vis_store::PendingOwner {
@@ -2068,6 +2071,13 @@ impl Turns for NativeTurns {
             self.0.events.end_dead_turns(abandoned.closed).await;
             Ok(())
         })
+    }
+
+    fn plugin(
+        &self,
+        command: vis_contract::extensions::PluginCommand,
+    ) -> ApiFuture<'_, vis_contract::extensions::PluginSnapshot> {
+        Box::pin(plugins::run(self, command))
     }
 
     fn sdk_state(

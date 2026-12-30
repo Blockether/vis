@@ -103,16 +103,17 @@ describe('bounded reads during session switches', () => {
     vi.stubGlobal('fetch', fetched);
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient({ url: 'http://gateway.example.com' });
-    const [row] = await client.openingTranscript('s1');
-    expect(client.heldTurnSteps('s1', row!)).toBeNull();
-    expect(await client.turnSteps('s1', 't1')).toEqual(steps);
+    const sid = 'revisit-turn-steps';
+    const [row] = await client.openingTranscript(sid);
+    expect(client.heldTurnSteps(sid, row!)).toBeNull();
+    expect(await client.turnSteps(sid, 't1')).toEqual(steps);
     expect(gatewayCall(String(fetched.mock.calls[1]![0]))).toMatchObject({
-      route: 'turnSteps', params: { sid: 's1', tid: 't1' }, query: { positions: '1,2' },
+      route: 'turnSteps', params: { sid, tid: 't1' }, query: { positions: '1,2' },
     });
-    expect(client.heldTurnSteps('s1', row!)).toEqual(steps);
-    expect(await client.turnSteps('s1', 't1')).toEqual(steps);
+    expect(client.heldTurnSteps(sid, row!)).toEqual(steps);
+    expect(await client.turnSteps(sid, 't1')).toEqual(steps);
     expect(fetched).toHaveBeenCalledTimes(2);
-    client.forgetSession('s1');
-    expect(client.heldTurnSteps('s1', row!)).toBeNull();
+    client.forgetSession(sid);
+    expect(client.heldTurnSteps(sid, row!)).toBeNull();
   });
 });

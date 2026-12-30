@@ -2085,6 +2085,11 @@ AppDoorAnswer: TypeAlias = (
 )
 
 
+class PluginSnapshot(TypedDict):
+    installed: bool
+    state: JSONValue
+
+
 class AppViewView(TypedDict):
     view: ViewLiveView
 
@@ -10771,6 +10776,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/mcp/servers/:name/auth/start": "McpAuthFlow",
     "POST /v1/mcp/servers/actions/test": "McpTest",
     "POST /v1/notifications": "EmptyObject",
+    "POST /v1/plugins/actions/run": "PluginSnapshot",
     "POST /v1/projects": "Project",
     "POST /v1/projects/actions/ensure": "Project",
     "POST /v1/providers": "RouterFleet",

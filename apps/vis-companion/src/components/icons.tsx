@@ -257,7 +257,7 @@ export function FolderIcon({ open, hasNews }: { open: boolean; hasNews?: boolean
   return <Mark icon={open ? FolderOpen : Folder} className={hasNews ? 'size-(--vis-icon-row) text-status-new' : 'size-(--vis-icon-row) text-dialog-hint'} />;
 }
 
-const sidebarMarks = { files: FolderOpen, browser: Globe, review: GitPullRequest, processes: Activity, live: Radio };
+const sidebarMarks = { files: FolderOpen, browser: Globe, apps: LayoutGrid, review: GitPullRequest, processes: Activity, live: Radio };
 
 export function SidebarTabIcon({ tab }: { tab: keyof typeof sidebarMarks }) {
   return <Mark icon={sidebarMarks[tab]} className="size-(--vis-icon-row)" />;

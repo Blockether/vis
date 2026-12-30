@@ -1,9 +1,10 @@
 //! Global App routes share the View registry and the producer contract.
 
 use super::{events, views as v};
-use crate::{Handler, Method};
+use crate::{ApiError, Gateway, Handler, Method, Params, Request, Response, ports::BoxFuture};
 
 pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
+    (Method::Post, "/v1/plugins/actions/run", plugin),
     (Method::Get, "/v1/apps", v::list),
     (Method::Post, "/v1/apps", v::app_door),
     (Method::Delete, "/v1/apps/:view-id", v::close),
@@ -30,3 +31,21 @@ pub(super) const ROUTES: &[(Method, &str, Handler)] = &[
     ),
     (Method::Post, "/v1/sessions/:sid/apps", v::app_door),
 ];
+
+fn plugin<'a>(
+    g: &'a Gateway,
+    r: &'a Request,
+    _: Params<'a>,
+) -> BoxFuture<'a, Result<Response, ApiError>> {
+    Box::pin(async move {
+        if !g.is_owner(r)? {
+            return Err(ApiError::new(
+                403,
+                "forbidden",
+                "Only the gateway owner can use installed apps.",
+            ));
+        }
+        let answer = g.services().turns.plugin(r.body().await?).await?;
+        Ok(Response::json(200, &answer))
+    })
+}

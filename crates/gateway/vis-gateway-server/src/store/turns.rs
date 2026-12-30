@@ -1497,6 +1497,14 @@ impl NativeStore {
 }
 
 impl NativeStore {
+    pub(crate) fn plugin_state(
+        &self,
+        id: String,
+        op: vis_gateway_core::turns::State,
+    ) -> StoreFuture<'_, StateAnswer> {
+        self.call(move |worker| state(worker, format!("plugin:{id}"), op, false))
+    }
+
     pub(crate) fn sdk_state(
         &self,
         owner: String,

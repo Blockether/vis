@@ -219,6 +219,13 @@ pub trait Turns: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
+    fn plugin(
+        &self,
+        _command: vis_contract::extensions::PluginCommand,
+    ) -> ApiFuture<'_, vis_contract::extensions::PluginSnapshot> {
+        Box::pin(async { Err(ApiError::new(503, "unavailable", "Apps are unavailable.")) })
+    }
+
     fn sdk_state(&self, _owner: String, _op: State) -> ApiFuture<'_, StateAnswer> {
         Box::pin(async {
             Err(ApiError::new(

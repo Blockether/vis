@@ -11,6 +11,14 @@ crate::vocab::vocabulary! {
         Ok => "ok",
         Error => "error",
     }
+    /// `gateway.json` `/$defs/plugin_command/properties/operation`.
+    PluginCommandOperation {
+        Install => "install",
+        Read => "read",
+        Dispatch => "dispatch",
+        Worker => "worker",
+        Uninstall => "uninstall",
+    }
     /// Which sessions get the prompt. A subagent does not get a `leader` prompt. A leader does not
     /// get a `subagent` prompt.
     /// `gateway.json`
@@ -491,6 +499,51 @@ impl KeybindingRun {
             group: None,
         }
     }
+}
+
+/// `gateway.json` `/$defs/plugin_command`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginCommand {
+    /// Bounds: `minLength` 1, `maxLength` 80.
+    pub id: String,
+    pub operation: PluginCommandOperation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
+    /// The extension defines the fields of its action.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<crate::open::Object>,
+}
+
+impl PluginCommand {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(id: String, operation: PluginCommandOperation) -> Self {
+        Self {
+            id,
+            operation,
+            revision: None,
+            action: None,
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/plugin_invocation`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PluginInvocation {
+    pub id: String,
+    /// The extension defines its state. It can be any JSON.
+    pub state: Option<crate::open::Any>,
+    /// The extension defines the fields of its request.
+    pub request: crate::open::Object,
+}
+
+/// `gateway.json` `/$defs/plugin_snapshot`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PluginSnapshot {
+    pub installed: bool,
+    /// The extension defines its state. It can be any JSON.
+    pub state: Option<crate::open::Any>,
 }
 
 /// `gateway.json` `/$defs/extension_reload/properties/scopes/items`.

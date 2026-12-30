@@ -2167,6 +2167,27 @@
     {
       "audience": "sdk",
       "operations": {
+        "post": {
+          "request": "json",
+          "request_schema": "plugin_command",
+          "response": "json",
+          "response_schema": "plugin_snapshot",
+          "tag": "mutation",
+          "summary": "Use a bundled app",
+          "description": "Install, open, update or uninstall an owner app on this gateway. Uninstall retains its data.",
+          "section": "Apps",
+          "statuses": {
+            "200": {"description": "Installation status and the current state when installed."},
+            "403": {"schema": "error_response", "description": "Only the owner can use gateway apps."},
+            "409": {"schema": "error_response", "description": "The app changed. Read the current state first."}
+          }
+        }
+      },
+      "path": "/v1/plugins/actions/run"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
         "get": {
           "request": "none",
           "response": "json",
@@ -10888,6 +10909,36 @@
         "value"
       ],
       "additionalProperties": false
+    },
+    "plugin_command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "operation"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 80},
+        "operation": {"enum": ["install", "read", "dispatch", "worker", "uninstall"]},
+        "revision": {"type": "integer", "minimum": 0},
+        "action": {"description": "The extension defines the fields of its action.", "type": "object"}
+      }
+    },
+    "plugin_snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["installed", "state"],
+      "properties": {
+        "installed": {"type": "boolean"},
+        "state": {"description": "The extension defines its state. It can be any JSON."}
+      }
+    },
+    "plugin_invocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "state", "request"],
+      "properties": {
+        "id": {"type": "string"},
+        "state": {"description": "The extension defines its state. It can be any JSON."},
+        "request": {"description": "The extension defines the fields of its request.", "type": "object"}
+      }
     },
     "sdk_value": {
       "type": "object",

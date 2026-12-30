@@ -34,6 +34,10 @@
 //   gateway.json/$defs/openapi_document/properties/security/items
 //   gateway.json/$defs/openapi_document/properties/servers/items
 //   gateway.json/$defs/openapi_document/properties/tags/items
+//   gateway.json/$defs/plugin_command/properties/action
+//   gateway.json/$defs/plugin_invocation/properties/request
+//   gateway.json/$defs/plugin_invocation/properties/state
+//   gateway.json/$defs/plugin_snapshot/properties/state
 //   gateway.json/$defs/sdk_event_request/properties/data
 //   gateway.json/$defs/sdk_input_request/properties/nodes/items
 //   gateway.json/$defs/sdk_state_entries/properties/value
@@ -545,6 +549,28 @@ export interface SdkFsMetadata {
 export interface SdkStateEntries {
   /** The extension chooses the keys and the values of its state. */
   value: { [key: string]: JsonValue };
+}
+
+export interface PluginCommand {
+  id: string;
+  operation: 'install' | 'read' | 'dispatch' | 'worker' | 'uninstall';
+  revision?: number;
+  /** The extension defines the fields of its action. */
+  action?: { [key: string]: JsonValue };
+}
+
+export interface PluginSnapshot {
+  installed: boolean;
+  /** The extension defines its state. */
+  state: JsonValue;
+}
+
+export interface PluginInvocation {
+  id: string;
+  /** The extension defines its state. */
+  state: JsonValue;
+  /** The extension defines the fields of its request. */
+  request: { [key: string]: JsonValue };
 }
 
 export interface SdkValue {
@@ -7261,6 +7287,64 @@ export type CouncilEntryId = number;
 
 /** Exclusive entry-ID cursor; zero starts a page. */
 export type CouncilCursor = number;
+
+export interface KanbanPlugin {
+  id: 'kanban';
+  title: string;
+  description: string;
+  version: '1.0.0';
+  actions: string[];
+  surfaces: ('sidebar' | 'fullscreen')[];
+}
+
+export type KanbanColumn = 'todo' | 'doing' | 'done';
+
+export type KanbanId = string;
+
+export type KanbanTitle = string;
+
+export interface KanbanCard {
+  id: KanbanId;
+  title: KanbanTitle;
+  column: KanbanColumn;
+}
+
+export interface KanbanBoard {
+  revision: number;
+  cards: KanbanCard[];
+}
+
+export type KanbanAction =
+  | {
+      kind: 'add';
+      title: KanbanTitle;
+    }
+  | {
+      kind: 'move';
+      id: KanbanId;
+      column: KanbanColumn;
+    }
+  | {
+      kind: 'edit';
+      id: KanbanId;
+      title: KanbanTitle;
+    }
+  | {
+      kind: 'delete';
+      id: KanbanId;
+    };
+
+export type KanbanRequest =
+  | {
+      kind: 'read';
+    }
+  | KanbanAction;
+
+export interface KanbanInvocation {
+  id: 'kanban';
+  state: KanbanBoard | null;
+  request: KanbanRequest;
+}
 
 /** The portable provider vocabulary every SDK renders: the limits report with its rows, windows and sources, and the model catalog with price, billing, capabilities and the limits of each model's provider. */
 export type Provider = ProviderReport;

@@ -1,7 +1,11 @@
 import { randomUuid } from './uuid';
 
-export const titles = { files: 'Files', review: 'Review', browser: 'Browser', processes: 'Tasks', live: 'Live' };
+export const titles = { files: 'Files', review: 'Review', browser: 'Browser', apps: 'Apps', processes: 'Tasks', live: 'Live' };
 export type Kind = keyof typeof titles;
+// Tools are available in the group menu but never open by themselves.
+export function isPanelTool(kind: Kind): kind is 'browser' | 'apps' {
+  return kind === 'browser' || kind === 'apps';
+}
 export type Tab = { id: string; kind: Kind };
 export type Group = { id: string; tabs: Tab[]; active: string };
 export type Split = { id: string; across: boolean; ratio: number; first: Tree; second: Tree };
@@ -101,7 +105,7 @@ export function restore(key: string, kinds: Kind[], selected: string): Saved {
     const saved: Saved = JSON.parse(localStorage.getItem(key) ?? 'null');
     if (saved && typeof saved.available === 'string' && valid(saved.tree)) return saved;
   } catch { /* Storage may be unavailable. */ }
-  const defaults = kinds.filter(kind => kind !== 'browser' || selected === kind);
+  const defaults = kinds.filter(kind => !isPanelTool(kind) || selected === kind);
   return { tree: initial(defaults, selected), focus: 'main', available: kinds.join(',') };
 }
 

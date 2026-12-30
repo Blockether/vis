@@ -69,6 +69,16 @@ pub(super) type Result<T> = std::result::Result<T, String>;
 pub(super) struct Documents(BTreeMap<String, Value>);
 
 impl Documents {
+    pub(super) fn plugins(&self) -> impl Iterator<Item = &String> {
+        self.0.iter().filter_map(|(name, schema)| {
+            (schema
+                .pointer("/$defs/plugin/properties/id/const")
+                .is_some()
+                && schema.pointer("/$defs/invocation").is_some())
+            .then_some(name)
+        })
+    }
+
     pub(super) fn read(root: &Path) -> io::Result<Self> {
         let mut documents = BTreeMap::new();
         for entry in std::fs::read_dir(root.join("contract/schema"))? {

@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/kanban.json",
+  "title": "Kanban",
+  "description": "Organize tasks on a shared board. Move cards from To do to In progress and Done.",
+  "$defs": {
+    "plugin": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "const": "kanban" },
+        "title": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "version": { "const": "1.0.0" },
+        "actions": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "surfaces": { "type": "array", "items": { "enum": ["sidebar", "fullscreen"] } }
+      },
+      "required": ["id", "title", "description", "version", "actions", "surfaces"]
+    },
+    "column": { "enum": ["todo", "doing", "done"] },
+    "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "\\S" },
+    "card": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/title" },
+        "column": { "$ref": "#/$defs/column" }
+      },
+      "required": ["id", "title", "column"]
+    },
+    "board": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "revision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "cards": { "type": "array", "items": { "$ref": "#/$defs/card" }, "maxItems": 500 }
+      },
+      "required": ["revision", "cards"]
+    },
+    "action": {
+      "oneOf": [
+        {
+          "description": "Add a new task to To do.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "kind": { "const": "add" }, "title": { "$ref": "#/$defs/title" } },
+          "required": ["kind", "title"]
+        },
+        {
+          "description": "Move a card by id to todo, doing or done.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "kind": { "const": "move" }, "id": { "$ref": "#/$defs/id" }, "column": { "$ref": "#/$defs/column" } },
+          "required": ["kind", "id", "column"]
+        },
+        {
+          "description": "Rename a card by id.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "kind": { "const": "edit" }, "id": { "$ref": "#/$defs/id" }, "title": { "$ref": "#/$defs/title" } },
+          "required": ["kind", "id", "title"]
+        },
+        {
+          "description": "Delete one card by id.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "kind": { "const": "delete" }, "id": { "$ref": "#/$defs/id" } },
+          "required": ["kind", "id"]
+        }
+      ]
+    },
+    "request": {
+      "oneOf": [
+        {
+          "description": "Read the current Kanban board with card ids and revision.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "kind": { "const": "read" } },
+          "required": ["kind"]
+        },
+        { "$ref": "#/$defs/action" }
+      ]
+    },
+    "invocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/plugin/properties/id" },
+        "state": { "anyOf": [{ "$ref": "#/$defs/board" }, { "type": "null" }] },
+        "request": { "$ref": "#/$defs/request" }
+      },
+      "required": ["id", "state", "request"]
+    }
+  }
+}

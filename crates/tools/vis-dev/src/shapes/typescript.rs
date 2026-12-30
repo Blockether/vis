@@ -155,6 +155,7 @@ fn reached(documents: &Documents) -> Result<Vec<String>> {
     }
     let mut others = BTreeSet::new();
     let mut found: VecDeque<_> = FILES.iter().map(|file| (*file).to_owned()).collect();
+    found.extend(documents.plugins().cloned());
     references(documents.value(&At::new(GATEWAY, ""))?, &mut found);
     while let Some(file) = found.pop_front() {
         if file != GATEWAY && !others.contains(&file) {

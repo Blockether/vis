@@ -1142,6 +1142,10 @@ fn an_sdk_event_has_the_fields_beside_its_union() {
 /// below: give it a schema, or a reason here.
 const OPEN: &[(&str, &[&str])] = &[
     (
+        "Each bundled app validates its own state against its plugin schema.",
+        &["gateway.json/$defs/plugin_snapshot/properties/state"],
+    ),
+    (
         "The person, the extension or the model chooses this data.",
         &[
             "content.json/$defs/block/oneOf/6/properties/error",

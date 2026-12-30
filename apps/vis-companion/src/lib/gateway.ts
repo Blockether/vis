@@ -6,7 +6,7 @@
 // prompt a re-pair.
 
 import { browserExtensions, type BrowserClient } from './browser-control';
-import type { ClientCalls, ClientLease } from './wire.generated';
+import type { ClientCalls, ClientLease, ClientExtensions, PluginCommand, PluginSnapshot } from './wire.generated';
 import { ObjectUrl } from './object-url';
 import { hasPasteFence } from './paste';
 import { getSpeechPrefs } from './storage';
@@ -2362,7 +2362,11 @@ export class GatewayClient {
     return (await this.requestFull<T>(method, path, body, signal, undefined, urgent)).data as T;
   }
 
-  browser(sid: string): BrowserClient {
+  plugin(command: PluginCommand, signal?: AbortSignal): Promise<PluginSnapshot> {
+    return this.request('POST', '/v1/plugins/actions/run', command, signal);
+  }
+
+  browser(sid: string, extensions: ClientExtensions = browserExtensions): BrowserClient {
     const path = '/v1/sessions/' + encodeURIComponent(sid);
     const headers = (id: string) => ({ 'X-Vis-Client-Id': id });
     const release = async (id: string) => {
@@ -2378,7 +2382,7 @@ export class GatewayClient {
         signal.throwIfAborted();
         // Keep the lease response so a late grant can still be released.
         const { client_id: id } = await this.request<ClientLease>('POST', '/v1/clients', {
-          name: 'vis-browser-' + randomUuid(), kind: 'companion',
+          name: (extensions === browserExtensions ? 'vis-browser-' : 'vis-plugin-') + randomUuid(), kind: 'companion',
         });
         const abandon = () => { void release(id).catch(() => {}); };
         if (signal.aborted) {
@@ -2387,7 +2391,7 @@ export class GatewayClient {
         }
         signal.addEventListener('abort', abandon, { once: true });
         try {
-          await this.requestFull('PUT', path + '/client-extensions', browserExtensions, signal, headers(id));
+          await this.requestFull('PUT', path + '/client-extensions', extensions, signal, headers(id));
           signal.throwIfAborted();
           return id;
         } catch (error) {
