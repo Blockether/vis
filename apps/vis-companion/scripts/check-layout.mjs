@@ -170,7 +170,8 @@ async function checkControls(page, width, touch, modern) {
     const shared = await read();
     assert.deepEqual(shared.theme, [38, 10, radius]);
     assert.deepEqual(shared.select, [38, 10, radius]);
-    assert.deepEqual(shared.button, [38, inset, radius]);
+    // Narrow buttons use the midpoint of SM (10px) and MD (12px).
+    assert.deepEqual(shared.button, [38, width < 640 ? 11 : 12, radius]);
     assert.deepEqual(shared.field, [38, 12, radius]);
     assert.equal(await inline.evaluate((el) => el.offsetHeight), 30);
     assert.equal(await page.locator('button.search-band').evaluate((el) => el.parentElement.clientWidth - el.offsetWidth), 20);

@@ -38,6 +38,8 @@ Open [the design system](http://127.0.0.1:15274/) on the dev machine. It shows e
 with Companion's stylesheet, and nothing else: no scenes, no proposals. `#button` opens the section of `Button`.
 Search the left navigation by component, slot or variable. On a phone the sidebar icon opens navigation.
 The header icon cycles through Auto, Light and Dark. Variables shows the theme values and copies CSS references.
+All variables opens with shared defaults and the nine base colours. Search by name to include
+component overrides and derived colours. Clear the query to return to shared defaults.
 Script shows the source. An unset override shows `initial`: the component supplies the fallback.
 
 The example stands beside the component, in `<Name>.example.tsx`:

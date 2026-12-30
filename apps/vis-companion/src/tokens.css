@@ -51,26 +51,12 @@
     --tracking-wordmark: 0.15em;
 
     /* === Spacing === */
-    --space-hairline: --spacing(0.5);
     --space-xs: --spacing(1);
-    --space-compact: --spacing(1.5);
     --space-sm: --spacing(2);
-    --space-tab: --spacing(2.25);
-    --space-control: --spacing(2.5);
     --space-md: --spacing(3);
-    --space-wide: --spacing(3.5);
     --space-lg: --spacing(4);
-    --space-control-wide: --spacing(4.5);
     --space-xl: --spacing(5);
     --space-xxl: --spacing(6);
-    --space-rail: --spacing(7);
-    --space-action: --spacing(8);
-    --space-button: --spacing(10);
-    --space-touch: --spacing(12);
-    --space-tray: --spacing(14);
-    --space-panel: --spacing(16);
-    --space-sheet: --spacing(20);
-    --space-hero: --spacing(24);
     --edge: initial;
     --section-gap: initial;
     --row-gap: initial;

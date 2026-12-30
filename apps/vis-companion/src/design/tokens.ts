@@ -1,5 +1,5 @@
 import { sharedBindings } from './theme-bindings';
-import { properties } from './properties';
+import { properties, settings } from './properties';
 import palette from '../colors.css?raw';
 import layout from '../layout.css?raw';
 import tokens from '../tokens.css?raw';
@@ -13,7 +13,15 @@ export const source = (name: string) => code[`../components/${name}/${name}.tsx`
 /** `SearchInput` is `search-input` in links. */
 export const role = (name: string) => name.replace(/(?<=[a-z])(?=[A-Z])/g, '-').toLowerCase();
 
-export const roles = (prefix: string) => names.filter(name => name.startsWith(`--${prefix}-`));
+export const primary = ['bg', 'surface', 'fg', 'primary', 'primary-fg', 'ok', 'err', 'warning', 'link-fg'];
+export const paletteNames = primary.map(role => '--palette-' + role);
+const defaults = new Set(settings(tokens).filter(setting => setting.value !== 'initial').map(setting => setting.name));
+export const sharedNames = [...defaults, ...paletteNames];
+
+export function directoryNames(query: string) {
+  const filter = query.trim().toLowerCase();
+  return filter ? names.filter(name => name.includes(filter)) : sharedNames;
+}
 
 /** What a private `--layout-*` or `--color-*` name and a shared utility class stand for. */
 const meaning = new Map<string, string>();

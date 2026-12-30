@@ -125,7 +125,15 @@ async function check(page) {
   assert.equal(await toggleDirectory.getAttribute('aria-expanded'), 'false');
   await toggleDirectory.click();
   assert.ok(await directory.getByLabel('Filter variables').isVisible());
-  assert.ok(await directory.locator('[data-variable]').count() > 0);
+  const sharedCount = await directory.locator('[data-variable]').count();
+  assert.ok(sharedCount > 0);
+  assert.equal(await directory.locator('[data-variable="--button-foreground"]').count(), 0);
+  const filter = directory.getByLabel('Filter variables');
+  await filter.fill('--button-foreground');
+  assert.equal(await directory.locator('[data-variable]').count(), 1);
+  assert.ok(await directory.getByText('1 result', { exact: true }).isVisible());
+  await filter.fill('');
+  assert.equal(await directory.locator('[data-variable]').count(), sharedCount);
   const icons = page.locator('#icon-sizes');
   const iconRoles = ['--icon-action', '--icon-row', '--icon-mark'];
   assert.equal(await icons.getAttribute('data-roles'), iconRoles.join(' '));

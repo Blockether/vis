@@ -1,7 +1,7 @@
 import { sharedBindings } from './theme-bindings';
 import { expect, it } from 'vitest';
 import { properties } from './properties';
-import { componentRoles, source } from './tokens';
+import { componentRoles, directoryNames, source } from './tokens';
 import { themeProperties } from '../../../../plugins/sdk/theme.generated';
 import { globSync, readFileSync } from 'node:fs';
 
@@ -41,4 +41,21 @@ it('resolves every shared binding to public variables from the component, child 
       expect(shown, name).toEqual(expect.arrayContaining(componentRoles(binding.component)));
     }
   }
+});
+
+it('exports only the six shared spacing steps to plugins', () => {
+  expect(themeProperties.filter(name => name.startsWith('--space-')).sort()).toEqual(
+    ['xs', 'sm', 'md', 'lg', 'xl', 'xxl'].map(size => '--space-' + size).sort(),
+  );
+});
+
+it('starts with shared defaults and finds component overrides and derived colours by name', () => {
+  const defaults = directoryNames(' ');
+  expect(defaults).toEqual(expect.arrayContaining(['--palette-fg', '--height-sm', '--space-lg']));
+  expect(defaults.filter(name => name.startsWith('--palette-'))).toHaveLength(9);
+  for (const name of ['--button-foreground', '--palette-dialog-hint']) {
+    expect(defaults).not.toContain(name);
+    expect(directoryNames(name.toUpperCase())).toContain(name);
+  }
+  expect(directoryNames('no such variable')).toEqual([]);
 });

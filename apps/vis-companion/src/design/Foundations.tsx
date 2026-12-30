@@ -4,9 +4,8 @@ import { iconSize } from '@/lib/ui/classes';
 import { Button, ButtonBase } from '@/components/Button/Button';
 import { SearchInput } from '@/components/SearchInput/SearchInput';
 import { Section, Variables } from './Example';
-import { names, roles } from './tokens';
+import { directoryNames, paletteNames, primary } from './tokens';
 
-const primary = ['bg', 'surface', 'fg', 'primary', 'primary-fg', 'ok', 'err', 'warning', 'link-fg'];
 const scale = [
   'type-display', 'type-head', 'type-subhead', 'type-message', 'type-title', 'type-body', 'type-ui',
 ].map(role => ({ role, name: role.slice('type-'.length) }));
@@ -28,7 +27,7 @@ const heights = [
 
 export function Foundations() {
   return <>
-    <Section id="palette" title="Colours" summary="Nine colours define each theme. The remaining roles follow the palette." variables={roles('palette')}>
+    <Section id="palette" title="Colours" summary="Nine colours define each theme. The remaining roles follow the palette." variables={paletteNames}>
       <div className="grid w-full grid-cols-3 gap-(--layout-sm) lg:grid-cols-9">
         {primary.map(role => <div key={role} className="min-w-0 type-control-caption">
           <div className="mb-(--layout-sm) h-(--layout-tray) border border-edge" style={{ backgroundColor: 'var(--palette-' + role + ')' }} />
@@ -103,7 +102,9 @@ export function Foundations() {
 function Directory() {
   const [expanded, setExpanded] = useState(false);
   const [query, setQuery] = useState('');
-  const matching = names.filter(name => name.includes(query.toLowerCase().trim()));
+  const matching = directoryNames(query);
+  const count = matching.length;
+  const label = count === 1 ? 'result' : 'results';
   return <article id="variables" data-example="All variables" className="min-w-0 border-b border-edge py-(--layout-xxl)">
     <h3 className="type-subhead emphasis-heading">
       <ButtonBase type="button" aria-expanded={expanded} aria-controls="variable-list" onClick={() => setExpanded(!expanded)}
@@ -112,11 +113,11 @@ function Directory() {
       </ButtonBase>
     </h3>
     <div id="variable-list" hidden={!expanded}>
-      <p className="mb-(--layout-lg) mt-(--layout-xs) text-dialog-hint">Copy a CSS reference. An initial value leaves the choice to the component.</p>
+      <p className="mb-(--layout-lg) mt-(--layout-xs) text-dialog-hint">Search by name to include component overrides and derived colours.</p>
       <div className="border border-edge bg-panel">
         <SearchInput placeholder="Filter variables" aria-label="Filter variables" value={query} onClear={() => setQuery('')} onChange={event => setQuery(event.target.value)} />
         <div className="px-(--layout-sm) pb-(--layout-sm)">
-          <p className="pb-(--layout-sm) text-dialog-hint">{matching.length} of {names.length} variables</p>
+          <p className="pb-(--layout-sm) text-dialog-hint">{count} {query.trim() ? label : 'shared variables'}</p>
           {expanded && <Variables names={matching} />}
         </div>
       </div>

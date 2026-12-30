@@ -2,26 +2,26 @@
 @layer base {
   :root {
     /* Shared scale for control padding, list gaps and content margins. */
-    --layout-hairline: var(--space-hairline);
+    --layout-hairline: calc(var(--space-xs) / 2);
     --layout-xs: var(--space-xs);
-    --layout-compact: var(--space-compact);
+    --layout-compact: calc((var(--space-xs) + var(--space-sm)) / 2);
     --layout-sm: var(--space-sm);
-    --layout-tab: var(--space-tab);
-    --layout-control: var(--space-control);
+    --layout-tab: calc((var(--space-sm) * 3 + var(--space-md)) / 4);
+    --layout-control: calc((var(--space-sm) + var(--space-md)) / 2);
     --layout-md: var(--space-md);
-    --layout-wide: var(--space-wide);
+    --layout-wide: calc((var(--space-md) + var(--space-lg)) / 2);
     --layout-lg: var(--space-lg);
-    --layout-control-wide: var(--space-control-wide);
+    --layout-control-wide: calc((var(--space-lg) + var(--space-xl)) / 2);
     --layout-xl: var(--space-xl);
     --layout-xxl: var(--space-xxl);
-    --layout-rail: var(--space-rail);
-    --layout-action: var(--space-action);
-    --layout-button: var(--space-button);
-    --layout-touch: var(--space-touch);
-    --layout-tray: var(--space-tray);
-    --layout-panel: var(--space-panel);
-    --layout-sheet: var(--space-sheet);
-    --layout-hero: var(--space-hero);
+    --layout-rail: --spacing(7);
+    --layout-action: --spacing(8);
+    --layout-button: --spacing(10);
+    --layout-touch: --spacing(12);
+    --layout-tray: --spacing(14);
+    --layout-panel: --spacing(16);
+    --layout-sheet: --spacing(20);
+    --layout-hero: --spacing(24);
     --layout-pixel: 1px;
     --layout-character: 1ch;
     --layout-marker: 2ch;

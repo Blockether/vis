@@ -28,7 +28,7 @@ port1.onmessage = ({ data }) => {
   for (const [key, value] of Object.entries(data.theme))
     document.documentElement.style.setProperty(key.replace('--vis-color-', '--palette-').replace('--vis-', '--'), value);
   root.style.gap = data.theme['--vis-space-md'];
-  button.style.padding = [data.theme['--vis-space-compact'], data.theme['--vis-space-md']].join(' ');
+  button.style.padding = [data.theme['--vis-space-sm'], data.theme['--vis-space-md']].join(' ');
   text.textContent = 'Count: ' + data.state.count;
   button.disabled = data.busy;
   button.style.opacity = data.busy ? 0.5 : 1;
