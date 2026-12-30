@@ -53,17 +53,16 @@ fn resumed_clients_cannot_swap_tickets_and_policy_keeps_migrated_project_private
         installation,
         migration: migration.stage(installation).unwrap(),
     };
-    migration.verify(&activation).unwrap();
-    let path = fs::read_dir(&home)
-        .unwrap()
-        .flatten()
-        .find(|f| f.file_name().to_string_lossy().starts_with("ownership-"))
-        .unwrap()
-        .path();
-    let graph: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    let row = &graph.as_array().unwrap().last().unwrap()["projects"][0];
-    assert_eq!(row["id"], project.id);
-    let resource_owner = row["owner"]["Installation"].to_string();
+    let snapshot = migration.verified_snapshot(&activation).unwrap();
+    let [row] = snapshot.inventory.projects.as_slice() else {
+        panic!("expected one project")
+    };
+    assert_eq!(row.id, project.id);
+    let vis_store_sqlite::ownership::Owner::Installation(subject) = &row.owner else {
+        panic!("expected the installation owner");
+    };
+    assert_eq!(subject, owner.human.id().as_bytes());
+    let resource_owner = vis_codec::json::to_string(subject).unwrap();
 
     fs::write(db_dir.join("host-slot"), empty_seal()).unwrap();
     let mut db = ledger(&db_dir).unwrap();
@@ -93,7 +92,7 @@ fn resumed_clients_cannot_swap_tickets_and_policy_keeps_migrated_project_private
     assert!(auth.dispatch(&first, b, &member, || Ok(|| Ok(()))).is_err());
 
     assert!(auth.resume(a, &owner, second.ticket()).is_err());
-    let id = |id: IdentityId| serde_json::json!(id.as_bytes()).to_string();
+    let id = |id: IdentityId| vis_codec::json::to_string(id.as_bytes()).unwrap();
     let audience = id(gateway.id());
     let names = [id(a.human), id(b.human)];
     let members = BTreeMap::from([

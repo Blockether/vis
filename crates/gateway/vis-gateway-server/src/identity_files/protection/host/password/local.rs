@@ -1,4 +1,6 @@
 //! One operation on the local pair under the host grant and startup locks.
+mod ownership;
+
 use super::{
     Conflict, Custodian, GROUP, Grant, HostSlot, LocalFiles, Mode, Policy, Protection, Secrets,
     Startup, StoreError, terminal,

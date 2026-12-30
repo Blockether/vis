@@ -54,16 +54,24 @@ fn binding(path: &Path) -> Result<Binding, StoreError> {
     Ok((meta.dev(), meta.ino()))
 }
 
+#[derive(Clone, Copy, Debug)]
+struct LocalSlots<'a> {
+    root: &'a Path,
+    gateway: Binding,
+    owner: Binding,
+}
+
 /// The host supplies approved roots independently of legacy rows. Keep the
 /// handles open across staging. Protect the state and human key directories
 /// even when an approved ancestor contains them.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Migration<'a> {
     pub home: &'a Path,
     pub owner_slot: &'a Path,
     pub approved: &'a [(&'a Path, &'a File)],
     source: std::path::PathBuf,
     pinned: Binding,
+    slots: Option<LocalSlots<'a>>,
 }
 
 fn source_binding(source: &Path) -> Result<Binding, StoreError> {
@@ -75,6 +83,18 @@ fn source_binding(source: &Path) -> Result<Binding, StoreError> {
         return Err(Conflict);
     }
     Ok((meta.dev(), meta.ino()))
+}
+
+fn disjoint(left: &Path, right: &Path) -> Result<(), StoreError> {
+    for (path, other) in [(left, right), (right, left)] {
+        let key = binding(other)?;
+        for ancestor in path.ancestors() {
+            if binding(ancestor)? == key {
+                return Err(Conflict);
+            }
+        }
+    }
+    Ok(())
 }
 
 impl<'a> Migration<'a> {
@@ -103,8 +123,59 @@ impl<'a> Migration<'a> {
             approved,
             source,
             pinned,
+            slots: None,
         })
     }
+    pub(crate) fn file(&self) -> &Path {
+        &self.source
+    }
+
+    pub(crate) fn bind_local<'b>(
+        &'b self,
+        gateway: &'b Path,
+        startup: &super::Startup<'_>,
+    ) -> Result<Migration<'b>, StoreError> {
+        let owner = startup.local.as_ref().ok_or(Conflict)?;
+        let opened = |dir: &File| -> Result<Binding, StoreError> {
+            let meta = dir.metadata().map_err(|_| Unreadable)?;
+            Ok((meta.dev(), meta.ino()))
+        };
+        let mut bound = self.clone();
+        bound.slots = Some(LocalSlots {
+            root: gateway,
+            gateway: opened(&startup.gateway.files.dir)?,
+            owner: opened(&owner.files.dir)?,
+        });
+        if self.home != startup.home || source_binding(&self.source)? != self.pinned {
+            return Err(Conflict);
+        }
+        bound.check_slots()?;
+        let directory = self.source.parent().ok_or(Conflict)?;
+        disjoint(directory, gateway)?;
+        disjoint(directory, self.owner_slot)?;
+        for (root, _) in self.approved {
+            bound.root(root)?;
+        }
+        #[cfg(target_os = "linux")]
+        bound.check_store_mounts(
+            &std::fs::read_to_string("/proc/self/mountinfo").map_err(|_| Unreadable)?,
+        )?;
+        Ok(bound)
+    }
+
+    fn check_slots(&self) -> Result<(), StoreError> {
+        if let Some(LocalSlots {
+            root,
+            gateway,
+            owner,
+        }) = self.slots
+            && (binding(root)? != gateway || binding(self.owner_slot)? != owner)
+        {
+            return Err(Conflict);
+        }
+        Ok(())
+    }
+
     fn root(&self, path: &Path) -> Result<Binding, StoreError> {
         let (_, file) = self
             .approved
@@ -121,28 +192,22 @@ impl<'a> Migration<'a> {
             self.owner_slot,
             self.source.parent().ok_or(Conflict)?,
         ] {
-            let key = binding(protected)?;
-            for ancestor in path.ancestors() {
-                if binding(ancestor)? == key {
-                    return Err(Conflict);
-                }
-            }
-            for ancestor in protected.ancestors() {
-                if binding(ancestor)? == id {
-                    return Err(Conflict);
-                }
-            }
+            disjoint(path, protected)?;
+        }
+        if let Some(slots) = self.slots {
+            disjoint(path, slots.root)?;
         }
         Ok(id)
     }
     #[cfg(any(target_os = "linux", test))]
-    fn check_store_mounts(&self, table: &str) -> Result<(), StoreError> {
+    pub(crate) fn check_store_mounts(&self, table: &str) -> Result<(), StoreError> {
         // SQLite also reads sibling files such as store.db-wal.
         let mut paths = vec![
             self.home,
             self.owner_slot,
             self.source.parent().ok_or(Conflict)?,
         ];
+        paths.extend(self.slots.map(|slots| slots.root));
         paths.extend(self.approved.iter().map(|(path, _)| *path));
         check_mounts(table, &paths)
     }
@@ -152,6 +217,7 @@ impl<'a> Migration<'a> {
         pair: Installation,
         session: Option<&str>,
     ) -> Result<(Vec<u8>, Snapshot), StoreError> {
+        self.check_slots()?;
         let owner = pair.owner.ok_or(Conflict)?;
         #[cfg(target_os = "linux")]
         self.check_store_mounts(
@@ -176,7 +242,8 @@ impl<'a> Migration<'a> {
                 roots.insert(path, self.root(Path::new(path))?);
             }
         }
-        let bytes = vis_codec::json::to_vec(&(
+        self.check_slots()?;
+        let manifest = (
             "vis:local-ownership",
             pair.gateway.as_bytes(),
             owner.as_bytes(),
@@ -186,7 +253,12 @@ impl<'a> Migration<'a> {
             self.pinned.1,
             roots,
             data,
-        ))
+        );
+        // The original launcher keeps gateway keys in home, already bound above.
+        let bytes = match self.slots {
+            Some(slots) => vis_codec::json::to_vec(&(manifest, slots.gateway)),
+            None => vis_codec::json::to_vec(&manifest),
+        }
         .map_err(|_| Corrupt)?;
         Ok((bytes, snapshot))
     }
@@ -230,10 +302,16 @@ impl<'a> Migration<'a> {
     pub fn stage(&self, pair: Installation) -> Result<[u8; 32], StoreError> {
         self.load(pair, None, None).map(|(digest, _)| digest)
     }
+    pub(crate) fn verified_snapshot(
+        &self,
+        activation: &Activation,
+    ) -> Result<Snapshot, StoreError> {
+        self.load(activation.installation, Some(activation.migration), None)
+            .map(|(_, snapshot)| snapshot)
+    }
     /// Call from ActivationHost::verify. Missing snapshots are never recreated.
     pub fn verify(&self, activation: &Activation) -> Result<(), StoreError> {
-        self.load(activation.installation, Some(activation.migration), None)
-            .map(|_| ())
+        self.verified_snapshot(activation).map(|_| ())
     }
 }
 
