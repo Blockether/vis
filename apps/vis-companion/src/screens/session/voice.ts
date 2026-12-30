@@ -10,6 +10,9 @@ import type { WavRecording } from '../../lib/voice';
 import type { SessionParts } from './model';
 import { shelveDictation, trackDictationAudio } from './voice-mailbox';
 
+/** A microphone that opens. `closed` is there while only the pointer is over the button: it settles at the end. */
+export type VoiceAcquisition = { cancelled: boolean; closed?: Promise<void> };
+
 export function useVoiceState({
   route: { client, sid },
   draftAttachments: { setComposerNotice },
@@ -36,7 +39,7 @@ export function useVoiceState({
   const [voiceToolbar, setVoiceToolbar] = useState<HTMLDivElement | null>(null);
   const [voiceControlsTarget, setVoiceControlsTarget] = useState<HTMLDivElement | null>(null);
   const [voiceStarting, setVoiceStarting] = useState(false);
-  const voiceAcquisitionRef = useRef<{ cancelled: boolean } | null>(null);
+  const voiceAcquisitionRef = useRef<VoiceAcquisition | null>(null);
   const voiceHandoffRef = useRef<object | null>(null);
   const voiceVisitRef = useRef(0);
   const voiceMountedRef = useRef(true);

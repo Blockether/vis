@@ -114,6 +114,7 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
           {/* The microphone dictates; live voice sits beside it. Recording is in the + menu. */}
           {!inVoice && !speechDownload && (
             <VoiceControls
+              route={model.route}
               conversation={model.conversation}
               voiceState={model.voiceState}
               voiceCapabilities={model.voiceCapabilities}

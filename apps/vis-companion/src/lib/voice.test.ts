@@ -326,11 +326,11 @@ it('saves outstanding audio while a phrase is in flight and never overtakes it',
   feed(6);
   expect(onSegment).toHaveBeenCalledTimes(1);
   const tail = recording.stop();
-  feed(0.5);
+  feed(1);
   await vi.waitFor(() => expect(onPending).toHaveBeenCalledTimes(1));
-  expect(onPending.mock.calls[0][0].size).toBe(44 + 21.8 * 32000);
+  expect(onPending.mock.calls[0][0].size).toBe(44 + 22.3 * 32000);
   acknowledge();
-  expect((await tail).size).toBe(44 + 7.26 * 32000);
+  expect((await tail).size).toBe(44 + 7.76 * 32000);
 });
 
 // Words still spoken while the finger reaches the mic were cut off: stop waited 150 ms.
@@ -339,13 +339,43 @@ it('keeps the words spoken just after the finish tap', async () => {
   const recording = await startWavRecording({ onSegment: async () => {} });
   feed(2);
   const tail = recording.stop();
-  feed(0.25);
+  feed(0.5);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  feed(0.25);
-  expect((await tail).size).toBe(44 + 3.1 * 32000);
+  feed(0.5);
+  expect((await tail).size).toBe(44 + 3.6 * 32000);
 });
 
-// Every dictation waited the full 500 ms after the tap, also when the last word was long over.
+it('keeps the words after the tap in a recording that is sent as one file', async () => {
+  const feed = dictationAudio();
+  const recording = await startWavRecording();
+  feed(2);
+  const tail = recording.stop();
+  feed(0.5);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  feed(0.5);
+  expect((await tail).size).toBe(44 + 3 * 32000);
+});
+
+// The microphone opens before the press. Only the last second before it belongs to the dictation.
+it('keeps one second before the start and nothing older', async () => {
+  const feed = dictationAudio();
+  const onStream = vi.fn((_pcm: Int16Array, _offset: number) => true);
+  let resolve = () => {};
+  const start = new Promise<void>((done) => { resolve = done; });
+  const recording = await startWavRecording({ start, onStream, onSegment: async () => {} });
+  for (let i = 0; i < 12; i++) feed(0.25, 0.1);
+  expect(onStream).not.toHaveBeenCalled();
+  resolve();
+  await start;
+  feed(0.5, 0.3);
+  const samples = onStream.mock.calls.flatMap(([pcm]) => [...pcm]);
+  expect(samples).toHaveLength(1.5 * 16000);
+  expect(samples[0]).toBe(Math.trunc(0.1 * 0x7fff));
+  expect(onStream.mock.calls[0][1]).toBe(0);
+  await recording.cancel();
+});
+
+// Every dictation waited the full tail after the tap, also when the last word was long over.
 // The microphone gives 2048 samples every 43 ms at 48 kHz, as the worklet does. The tap comes at 0 ms.
 async function tapStop(level: (ms: number) => number, label = 'MacBook Pro Microphone (Built-in)') {
   vi.useFakeTimers();
@@ -378,7 +408,7 @@ async function tapStop(level: (ms: number) => number, label = 'MacBook Pro Micro
 }
 
 const ROOM = 0.001;
-const FULL_TAIL = 512;
+const FULL_TAIL = 1024;
 const pauseFrom = (start: number) => (ms: number) => (ms < start ? 0.2 : ROOM);
 
 it('ends a dictation soon after the tap when the last word was already over', async () => {
@@ -389,13 +419,13 @@ it('waits after the tap only until the pause is clear', async () => {
   expect((await tapStop(pauseFrom(-150))).waited).toBe(256);
 });
 
-it('keeps the whole tail for a word that still sounds at the tap', async () => {
-  expect(await tapStop(pauseFrom(200))).toEqual({ waited: FULL_TAIL, keptMs: 200 });
+it('waits for the end of a word that still sounds at the tap', async () => {
+  expect(await tapStop(pauseFrom(200))).toEqual({ waited: 640, keptMs: 200 });
 });
 
 it('keeps a word that reaches the page just after the tap', async () => {
   const word = (ms: number) => (ms < -600 || (ms > 150 && ms < 450) ? 0.2 : ROOM);
-  expect(await tapStop(word)).toEqual({ waited: FULL_TAIL, keptMs: 300 });
+  expect(await tapStop(word)).toEqual({ waited: 853, keptMs: 300 });
 });
 
 it.each([
@@ -435,13 +465,13 @@ it('does not take a word in steady noise for a pause', async () => {
 });
 
 it('hears a word from a quiet microphone', async () => {
-  expect((await tapStop((ms) => (ms < 300 ? 0.003 : 0.0002))).waited).toBe(FULL_TAIL);
+  expect((await tapStop((ms) => (ms < 300 ? 0.003 : 0.0002))).waited).toBe(725);
 });
 
 // A door slam or a loud first sentence makes the last soft word look quiet.
 it('does not take a soft word after a loud noise for a pause', async () => {
   const soft = (ms: number) => (ms < -1000 ? 0.7 : ms < 300 ? 0.04 : ROOM);
-  expect(await tapStop(soft)).toEqual({ waited: FULL_TAIL, keptMs: 300 });
+  expect(await tapStop(soft)).toEqual({ waited: 725, keptMs: 300 });
 });
 
 it('ends a final take in silence so the recogniser keeps its last word', async () => {

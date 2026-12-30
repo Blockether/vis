@@ -71,14 +71,22 @@ export interface WavRecordingOptions {
    */
   onStream?: (pcm: Int16Array, offset: number) => boolean;
   onPending?: (wav: Blob) => Promise<void>;
+  /**
+   * The microphone opens before the speaker asks for a recording. Until this resolves, only the last
+   * second stays in memory and no callback gets audio. Then the recording starts with that second.
+   */
+  start?: Promise<void>;
 }
+
+/** The audio before the start that a recording keeps. */
+const PRE_ROLL_SECONDS = 1;
 
 // Bound resident audio when offline, not the length of a working dictation.
 const MAX_BUFFERED_SECONDS = 900;
 
 // People tap stop while the last word still sounds, and iOS and Bluetooth inputs deliver it
-// late. A dictation keeps capturing this long after the tap.
-const STOP_TAIL_MS = 500;
+// late. A recording keeps capturing this long after the tap.
+const STOP_TAIL_MS = 1000;
 
 // A built-in microphone may end the tail earlier, once this much audio in a row was quiet. No gap
 // inside a word is that long.
@@ -530,6 +538,12 @@ export async function microphonePermission(): Promise<PermissionStatus | null> {
   }
 }
 
+let hasOpened = false;
+
+/** The microphone opens without a prompt. The desktop web view reports "prompt" even after a grant. */
+export const opensWithoutPrompt = (grant: PermissionStatus | null) =>
+  grant?.state === 'granted' || (hasOpened && grant?.state !== 'denied' && !!desktopInvoke());
+
 // A site grant with a refused capture means the OS blocks the browser itself.
 async function siteMicrophoneGranted(): Promise<boolean> {
   return (await microphonePermission())?.state === 'granted';
@@ -602,6 +616,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
     releaseAudioSession();
     throw await microphoneAccessError(cause);
   }
+  hasOpened = true;
   const context = new AudioContext({ latencyHint: 'interactive' });
   const source = context.createMediaStreamSource(stream);
   const frameSize = 4096;
@@ -641,6 +656,19 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   let finishFrame: (() => void) | undefined;
   let onLimit: ((reason: string) => void) | null = null;
 
+  const keep = (pcm: Int16Array) => {
+    if (dictation) dictation.push(pcm);
+    else chunks.push(pcm);
+  };
+  /** The audio before the start. */
+  let early: Int16Array[] | undefined = options.start && [];
+  let earlySamples = 0;
+  void options.start?.then(() => {
+    const frames = early ?? [];
+    early = undefined;
+    if (!closed) for (const pcm of afterSamples(frames, earlySamples - PRE_ROLL_SECONDS * outputRate)) keep(pcm);
+  });
+
   const receive = (input: Float32Array) => {
     if (closed) return;
     const frame = new Int16Array(Math.ceil(input.length / ratio) + 1);
@@ -663,9 +691,15 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
     }
     if (!written) return;
     const pcm = frame.subarray(0, written);
-    if (dictation) dictation.push(pcm);
-    else chunks.push(pcm);
     sampleCount += written;
+    if (early) {
+      early.push(pcm);
+      earlySamples += written;
+      inputReady?.();
+      while (earlySamples - early[0].length >= PRE_ROLL_SECONDS * outputRate) earlySamples -= early.shift()!.length;
+      return;
+    }
+    keep(pcm);
     inputReady?.();
     finishFrame?.();
     if ((dictation?.bufferedSamples ?? sampleCount) >= limitSamples) {
@@ -781,14 +815,13 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
       if (!closed && !interrupted && context.state === 'running') {
         await new Promise<void>((resolve) => {
           // A queued callback can predate the tap. Drain the device pipeline too.
-          const tailMs = dictation ? STOP_TAIL_MS : 0;
-          const end = sampleCount + Math.ceil(outputRate * tailMs / 1000);
+          const end = sampleCount + Math.ceil(outputRate * STOP_TAIL_MS / 1000);
           const earliest = isBuiltInMicrophone(stream)
             ? sampleCount + Math.ceil(outputRate * STOP_DRAIN_MS / 1000)
             : end;
-          const timeout = setTimeout(resolve, tailMs + Math.ceil(1000 * frameSize / context.sampleRate) + 50);
+          const timeout = setTimeout(resolve, STOP_TAIL_MS + Math.ceil(1000 * frameSize / context.sampleRate) + 50);
           finishFrame = () => {
-            const wordIsOver = sampleCount >= earliest && dictation?.endsInPause();
+            const wordIsOver = sampleCount >= earliest && (dictation ? dictation.endsInPause() : endsInPause(chunks, sampleCount, outputRate));
             if (!closed && sampleCount < end && !wordIsOver) return;
             clearTimeout(timeout);
             resolve();

@@ -201,6 +201,78 @@ describe('a press on the microphone during dictation', () => {
     expect(voice.stop).not.toHaveBeenCalled();
   });
 
+  describe('with the pointer over the microphone', () => {
+    const hover = async () => {
+      const openDictation = vi.fn(async () => ({ readyState: 1, close: vi.fn(), send: vi.fn() }) as unknown as WebSocket);
+      const local = { ...capabilities, features: { ...capabilities.features,
+        voice: { enabled: true, model: { status: 'ready', engine: 'gigaam-local' } } } };
+      Object.defineProperty(navigator, 'permissions', {
+        configurable: true, value: { query: async () => ({ state: 'granted' }) },
+      });
+      onTestFinished(() => { Reflect.deleteProperty(navigator, 'permissions'); });
+      renderSessionScreen({ client: {
+        cachedCapabilities: () => local, capabilities: async () => local,
+        voiceModel: async () => local.features.voice.model, openDictation,
+      } });
+      const mic = await screen.findByRole('button', { name: /^Dictate message/ });
+      await act(async () => {});
+      const starts = vi.mocked(startWavRecording).mock.calls.length;
+      const enter = () => fireEvent(mic, Object.assign(new MouseEvent('pointerover', { bubbles: true }), { pointerType: 'mouse' }));
+      const leave = () => fireEvent(mic, Object.assign(new MouseEvent('pointerout', { bubbles: true }), { pointerType: 'mouse' }));
+      const press = () => {
+        fireEvent(mic, new MouseEvent('pointerdown', { button: 0, bubbles: true }));
+        fireEvent.pointerUp(mic);
+        fireEvent.click(mic);
+      };
+      enter();
+      await waitFor(() => expect(startWavRecording).toHaveBeenCalledTimes(starts + 1));
+      return { mic, starts, openDictation, enter, leave, press };
+    };
+
+    it('opens the microphone early, and only the press starts the dictation', async () => {
+      const { mic, starts, openDictation, press } = await hover();
+      const started = vi.fn();
+      void vi.mocked(startWavRecording).mock.calls.at(-1)![0]!.start!.then(started);
+      await act(async () => {});
+      expect(started).not.toHaveBeenCalled();
+      expect(openDictation).not.toHaveBeenCalled();
+      expect(mic).toHaveAccessibleName(/^Dictate message/);
+      press();
+      await screen.findByRole('button', { name: 'Finish dictation' });
+      expect(started).toHaveBeenCalledOnce();
+      expect(openDictation).toHaveBeenCalledOnce();
+      expect(startWavRecording).toHaveBeenCalledTimes(starts + 1);
+      expect(voice.stop).not.toHaveBeenCalled();
+    });
+
+    it('starts from the keyboard while the pointer rests on the button', async () => {
+      const { mic, starts } = await hover();
+      fireEvent.click(mic);
+      await screen.findByRole('button', { name: 'Finish dictation' });
+      expect(startWavRecording).toHaveBeenCalledTimes(starts + 1);
+    });
+
+    it('closes the microphone when the pointer leaves', async () => {
+      const { openDictation, leave } = await hover();
+      leave();
+      await waitFor(() => expect(voice.cancel).toHaveBeenCalledOnce());
+      expect(openDictation).not.toHaveBeenCalled();
+      expect(savePendingVoice).not.toHaveBeenCalled();
+    });
+
+    it('does not lose a press while the microphone of the last visit still closes', async () => {
+      const closing = deferred<void>();
+      voice.cancel.mockReturnValueOnce(closing.promise);
+      const { starts, leave, press } = await hover();
+      leave();
+      await waitFor(() => expect(voice.cancel).toHaveBeenCalledOnce());
+      press();
+      await act(async () => closing.resolve());
+      await screen.findByRole('button', { name: 'Finish dictation' });
+      expect(startWavRecording).toHaveBeenCalledTimes(starts + 2);
+    });
+  });
+
   it('retries the tail after stop without repeating the committed phrase', async () => {
     skipWaits();
     const { transcribeVoice, mic } = await startDictation();

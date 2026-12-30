@@ -6,6 +6,7 @@ import { speechOutput } from '../../lib/speech';
 import { startWavRecording, type WavRecording } from '../../lib/voice';
 import { liveVoicePanel } from './live-voice-panel';
 import type { SessionParts } from './model';
+import type { VoiceAcquisition } from './voice';
 import { dictationAudioSettled, trackDictationAudio } from './voice-mailbox';
 
 // A word is on screen a moment after its sound. Speech after a pause is not a word yet by then.
@@ -29,8 +30,20 @@ export function buildVoiceCapture({
   'route' | 'draft' | 'draftAttachments' | 'voiceState' | 'voiceCapabilities' | 'speechTranscription'
   | 'recorderOptions'
 >) {
-  async function toggleVoice(press?: Promise<boolean>) {
+  /**
+   * `press` tells whether a press is a tap. With `start` the pointer is only over the button: the microphone
+   * opens, and nobody sees or hears of it before `start` resolves.
+   */
+  async function toggleVoice(press?: Promise<boolean>, start?: Promise<void>) {
+    const early = voiceAcquisitionRef.current;
+    if (early?.closed && !start) {
+      // The pointer left and came back while that microphone still closes. This press must not get lost.
+      early.cancelled = true;
+      await early.closed;
+    }
     if (liveVoiceActive || voiceAcquisitionRef.current || voiceHandoffRef.current) return;
+    if (start && (audioRecording || dictatingElsewhere || isVoiceElsewhere || recordingRef.current
+      || pendingVoiceRef.current || voiceModel?.status !== 'ready')) return;
     if (audioRecording || dictatingElsewhere) {
       setComposerNotice('Finish the current recording before using the microphone.');
       return;
@@ -39,8 +52,10 @@ export function buildVoiceCapture({
       setComposerNotice('Hands-free voice is live in another session. End it before you use the microphone here.');
       return;
     }
-    setVoiceRequested(true);
-    setComposerNotice(null);
+    if (!start) {
+      setVoiceRequested(true);
+      setComposerNotice(null);
+    }
 
     if (recordingRef.current) {
       await finishVoice();
@@ -63,13 +78,24 @@ export function buildVoiceCapture({
     // was silence, and the empty transcript looked like a dead button. That
     // round trip is slowest exactly while a turn streams, which is when this
     // was reported.
-    const operation = { cancelled: false };
+    const operation: VoiceAcquisition = { cancelled: false };
     const visit = voiceVisitRef.current;
-    dictatedRef.current = false;
-    setVoiceTranscribed(false);
-    setVoicePreview('');
     voiceAcquisitionRef.current = operation;
-    setVoiceStarting(true);
+    let started = false;
+    const begin = () => {
+      if (operation.cancelled) return;
+      started = true;
+      operation.closed = undefined;
+      dictatedRef.current = false;
+      setVoiceTranscribed(false);
+      setVoicePreview('');
+      setVoiceStarting(true);
+      if (!start) return;
+      setVoiceRequested(true);
+      setComposerNotice(null);
+    };
+    if (start) void start.then(begin);
+    else begin();
     let recording: WavRecording | null = null;
     readingRef.current = {};
     let socket: DictationSocket | undefined;
@@ -150,7 +176,8 @@ export function buildVoiceCapture({
     };
     // Resolve the provider and request a ticket while the microphone starts.
     // No PCM leaves the buffer until the press and model checks finish.
-    const provider = chosenAsrEngine(capabilities).then((choice) => {
+    const choose = () => chosenAsrEngine(capabilities);
+    const provider = (start ? start.then(choose) : choose()).then((choice) => {
       const engine = choice ?? voiceModel?.engine ?? capabilities?.features.voice.selected;
       if (!operation.cancelled && engine === 'gigaam-local') {
         socket = openSocket();
@@ -160,6 +187,7 @@ export function buildVoiceCapture({
     const acquire = async () => {
       recording = await startWavRecording({
         waitForInput: true,
+        start,
         onPending: (wav) => savePendingVoice(voiceMailboxId, wav),
         onStream: (pcm, offset) => {
           if (!acquired || operation.cancelled) return false;
@@ -183,6 +211,7 @@ export function buildVoiceCapture({
       // Capture locally from press, but only a tap may send audio to the gateway.
       if (press && !(await press)) operation.cancelled = true;
       if (operation.cancelled) return;
+      if (start && !recording.isCapturing()) throw new Error('Microphone could not start — tap the mic again');
       // A gateway we cannot REACH is not a reason to refuse dictation: capture,
       // resampling and WAV encoding are entirely local, and the result queues in
       // the voice outbox until the link is back. Only a gateway that ANSWERS
@@ -225,7 +254,7 @@ export function buildVoiceCapture({
     };
     const acquisition = acquire()
       .catch((cause: unknown) => {
-        if (!operation.cancelled) {
+        if (!operation.cancelled && started) {
           setVoicePhase('idle');
           setComposerNotice((cause as Error).message);
         }
@@ -239,6 +268,7 @@ export function buildVoiceCapture({
         if (voiceAcquisitionRef.current === operation) voiceAcquisitionRef.current = null;
         if (voiceMountedRef.current) setVoiceStarting(false);
       });
+    if (start) operation.closed = acquisition.catch(() => undefined);
     trackDictationAudio(acquisition);
     await acquisition.catch(() => {
       if (!operation.cancelled) setComposerNotice('Microphone cleanup failed. Try again.');
