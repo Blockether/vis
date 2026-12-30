@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LiveVoicePanel, LiveVoicePanelContent } from './LiveVoicePanel';
 import type { LiveVoiceGateway } from '../lib/live-voice';
-import type { SpeechModelSource } from '../lib/live-voice-model';
+import type { VoiceModelSource } from '../lib/live-voice-model';
 import { currentLiveVoice } from '../lib/live-voice-owner';
 import { LIVE_VOICE_LIMITS } from '../lib/live-voice-protocol';
 import type { VoiceLiveCapabilities, VoiceModel, VoiceState } from '../lib/wire.generated';
@@ -59,7 +59,7 @@ class Socket {
 }
 let gateways = 0;
 // Each test has its own gateway, so the closed voice of one test never shows in the next.
-function gateway(enabled = true): LiveVoiceGateway & SpeechModelSource & { base: string } {
+function gateway(enabled = true): LiveVoiceGateway & VoiceModelSource & { base: string } {
   return {
     base: `https://gateway-${++gateways}.example.com`,
     liveVoiceCapabilities: vi.fn(async () => voiceCapabilities({ enabled, available: enabled })),
@@ -75,6 +75,7 @@ function gateway(enabled = true): LiveVoiceGateway & SpeechModelSource & { base:
     liveVoiceSnapshot: vi.fn(async () => ({ state, receipts: [] })),
     endLiveVoice: vi.fn(async () => undefined),
     liveVoiceMediaUrl: () => 'wss://gateway.example.com/media',
+    voiceModel: vi.fn(async () => ({ status: 'ready' as const, engine: 'gigaam-local' })),
     speechModel: vi.fn(async () => ({ status: 'ready' as const, engine: 'pokka-local' })),
   };
 }
@@ -245,6 +246,20 @@ describe('hands-free panel', () => {
     model = { status: 'ready', engine: 'pokka-local' };
     await new Promise((done) => setTimeout(done, 1500));
     expect(client.startLiveVoice).not.toHaveBeenCalled();
+  });
+  it('downloads a missing recognizer before the start', async () => {
+    const client = gateway();
+    const deaf = voiceCapabilities({ available: false });
+    deaf.engines.asr.available = false;
+    vi.mocked(client.liveVoiceCapabilities).mockResolvedValueOnce(deaf);
+    let model: VoiceModel = { status: 'downloading', engine: 'gigaam-local', progress: 10 };
+    vi.mocked(client.voiceModel).mockImplementation(async () => model);
+    render(<LiveVoicePanel title="Chat" client={client} sid="s" startRequest={1} disabled={false} onActive={vi.fn()} onBegin={vi.fn()} />);
+    expect(await screen.findByText('Downloading voice model · 10%')).toBeVisible();
+    expect(client.voiceModel).toHaveBeenCalledWith({ start: true, engine: 'gigaam-local' });
+    expect(client.startLiveVoice).not.toHaveBeenCalled();
+    model = { status: 'ready', engine: 'gigaam-local' };
+    await waitFor(() => expect(client.startLiveVoice).toHaveBeenCalledOnce(), { timeout: 3000 });
   });
   it('says why the download failed and starts it again', async () => {
     const client = silentGateway(() => ({ status: 'failed', engine: 'pokka-local', error: 'The disk is full.' }));

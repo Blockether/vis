@@ -23,7 +23,7 @@ import {
   liveVoiceNeedsVerification,
 } from '../lib/live-voice-audio';
 import { LiveVoiceSession, cancellableVoiceTurn, liveVoiceStatus } from '../lib/live-voice';
-import { prepareSpeech, voiceModelLabel, type SpeechModelSource } from '../lib/live-voice-model';
+import { prepareVoice, voiceModelLabel, type VoiceModelSource } from '../lib/live-voice-model';
 import type { VoiceModel } from '../lib/wire.generated';
 import type { LiveVoiceView, LiveVoiceGateway } from '../lib/live-voice';
 import {
@@ -76,7 +76,7 @@ export function LiveVoicePanel({
   onBegin,
   onDownload,
 }: {
-  client: LiveVoiceGateway & SpeechModelSource & { readonly base: string };
+  client: LiveVoiceGateway & VoiceModelSource & { readonly base: string };
   sid: string;
   title: string;
   disabled: boolean;
@@ -156,14 +156,18 @@ export function LiveVoicePanel({
       setDismissed(previous);
       const deviceReason = liveVoiceDeviceReason();
       if (deviceReason) throw new Error(deviceReason);
-      const capabilities = await client.liveVoiceCapabilities();
+      let capabilities = await client.liveVoiceCapabilities();
       if (attempt.current !== id) return;
+      if (capabilities.enabled) {
+        // A conversation needs a recognizer and a voice. The microphone waits for both.
+        await prepareVoice(client, capabilities, () => attempt.current === id, reportDownload);
+        if (attempt.current !== id) return;
+        if (!capabilities.available) capabilities = await client.liveVoiceCapabilities();
+        if (attempt.current !== id) return;
+      }
       if (!capabilities.enabled || !capabilities.available) {
         throw new Error(capabilities.reason ?? 'Hands-free voice is unavailable on this gateway.');
       }
-      // A conversation without a voice is no hands-free voice. The microphone waits for the model too.
-      await prepareSpeech(client, capabilities, () => attempt.current === id, reportDownload);
-      if (attempt.current !== id) return;
       reportDownload(null);
       const next = new LiveVoiceSession({
         gateway: client,

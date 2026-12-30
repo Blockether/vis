@@ -2,7 +2,7 @@ import type { GatewayClient } from './gateway';
 import { getSpeechPrefs } from './storage';
 import type { VoiceLiveCapabilities, VoiceModel } from './wire.generated';
 
-export type SpeechModelSource = Pick<GatewayClient, 'speechModel'>;
+export type VoiceModelSource = Pick<GatewayClient, 'speechModel' | 'voiceModel'>;
 
 /** How often a download refreshes its progress. */
 const POLL_MS = 1200;
@@ -17,7 +17,7 @@ export function voiceModelLabel({ status, phase, progress, error }: Pick<VoiceMo
 }
 
 /** Whether the voice that this device chose can speak without a download. */
-async function canSpeak(client: SpeechModelSource, { available, engine, providers }: VoiceLiveCapabilities['engines']['tts']): Promise<boolean> {
+async function canSpeak(client: VoiceModelSource, { available, engine, providers }: VoiceLiveCapabilities['engines']['tts']): Promise<boolean> {
   // Without providers the answer is about the local model alone.
   if (!providers.length) return available;
   const { ttsEngine } = await getSpeechPrefs();
@@ -25,24 +25,35 @@ async function canSpeak(client: SpeechModelSource, { available, engine, provider
   return (await client.speechModel({ engine })).status === 'ready';
 }
 
-/** Download the local speech model if the voice needs it. Resolves when Vis can speak, or when `isCurrent` ends. */
-export async function prepareSpeech(
-  client: SpeechModelSource,
-  { engines: { tts } }: VoiceLiveCapabilities,
+/** Read a model until its download ends. `read` starts the download on its first call. */
+async function awaitModel(
+  read: (start: boolean) => Promise<VoiceModel>,
   isCurrent: () => boolean,
   onDownload: (model: VoiceModel) => void,
 ): Promise<void> {
-  if (await canSpeak(client, tts)) return;
-  if (!isCurrent()) return;
-  let model = await client.speechModel({ start: true, engine: tts.engine });
+  let model = await read(true);
   while (isCurrent() && model.status === 'downloading') {
     onDownload(model);
     await new Promise((done) => setTimeout(done, POLL_MS));
     if (!isCurrent()) return;
     // A missed reading is no failure of the download. The next one asks again.
-    model = await client.speechModel({ engine: tts.engine }).catch(() => model);
+    model = await read(false).catch(() => model);
   }
   if (!isCurrent() || model.status === 'ready') return;
   if (model.licenses?.length) throw new Error('Accept the terms of the voice model in the speech settings first.');
-  throw new Error(voiceModelLabel(model) ?? 'This gateway has no voice to answer with.');
+  throw new Error(voiceModelLabel(model) ?? 'This gateway has no voice model to use.');
+}
+
+/** Download the local models that a conversation needs. Resolves when Vis can hear and speak, or when `isCurrent` ends. */
+export async function prepareVoice(
+  client: VoiceModelSource,
+  { available, engines: { asr, tts } }: VoiceLiveCapabilities,
+  isCurrent: () => boolean,
+  onDownload: (model: VoiceModel) => void,
+): Promise<void> {
+  // The recognizer brings the detector that cuts the utterances.
+  if (!available && !asr.available)
+    await awaitModel((start) => client.voiceModel({ start, engine: asr.engine }), isCurrent, onDownload);
+  if (!isCurrent() || await canSpeak(client, tts) || !isCurrent()) return;
+  await awaitModel((start) => client.speechModel({ start, engine: tts.engine }), isCurrent, onDownload);
 }
