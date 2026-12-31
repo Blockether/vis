@@ -135,3 +135,94 @@ fn a_link_to_another_session_is_refused_but_can_be_removed() {
         "theirs"
     );
 }
+
+/// Count the paths that a walk asks the policy about.
+#[cfg(unix)]
+struct Counting(Root, Rc<std::cell::Cell<usize>>);
+
+#[cfg(unix)]
+impl Door for Counting {
+    fn resolve(&self, path: &Path, access: Access) -> io::Result<PathBuf> {
+        self.1.set(self.1.get() + 1);
+        self.0.resolve(path, access)
+    }
+
+    fn var(&self, var: Var) -> Option<OsString> {
+        self.0.var(var)
+    }
+}
+
+/// The policy check of one path costs more than the listing of its folder.
+#[cfg(unix)]
+#[test]
+fn a_walk_checks_only_folders_and_source_files() {
+    use std::os::unix::fs::symlink;
+    let (own, other) = (place("walk-own"), place("walk-other"));
+    fs::create_dir(own.join("lib")).unwrap();
+    for n in 0..200 {
+        fs::write(own.join(format!("lib/{n}.txt")), "").unwrap();
+    }
+    fs::write(own.join("lib/a.py"), "").unwrap();
+    fs::write(other.join("b.py"), "").unwrap();
+    symlink(own.join("lib/a.py"), own.join("same.py")).unwrap();
+    symlink(other.join("b.py"), own.join("theirs.py")).unwrap();
+    symlink(&own, own.join("loop")).unwrap();
+    let (found, asked) = std::thread::spawn({
+        let own = own.clone();
+        move || {
+            let asked = Rc::default();
+            let root = Root {
+                root: own.clone(),
+                home: OsString::new(),
+            };
+            door_fs::enter(Rc::new(Counting(root, Rc::clone(&asked))));
+            let found = vis_lang::source_files(&[&own], &[".py"], usize::MAX).unwrap();
+            (found, asked.get())
+        }
+    })
+    .join()
+    .unwrap();
+    assert_eq!(found, [own.join("lib/a.py"), own.join("same.py")]);
+    assert!(asked < 20, "{asked} checks");
+    fs::remove_dir_all(own).unwrap();
+    fs::remove_dir_all(other).unwrap();
+}
+
+#[test]
+fn a_walk_leaves_out_what_git_ignores() {
+    let root = place("walk-ignored");
+    for path in [
+        "src/a.py",
+        "build-out/b.py",
+        "vendor/deep/c.py",
+        "vendor/own.py",
+    ] {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "").unwrap();
+    }
+    fs::write(root.join(".gitignore"), "build-out/\n").unwrap();
+    fs::write(root.join("vendor/.gitignore"), "*\n!own.py\n").unwrap();
+    let found = |path: &Path| vis_lang::source_files(&[path], &[".py"], usize::MAX).unwrap();
+    let (found, named, all) = std::thread::spawn({
+        let root = root.clone();
+        move || {
+            door_fs::enter(Rc::new(Root {
+                root: root.clone(),
+                home: OsString::new(),
+            }));
+            (
+                found(&root),
+                found(&root.join("build-out")),
+                found(&root.join("vendor/deep")),
+            )
+        }
+    })
+    .join()
+    .unwrap();
+    assert_eq!(found, [root.join("src/a.py"), root.join("vendor/own.py")]);
+    // A named folder with only ignored files gives those.
+    assert_eq!(named, [root.join("build-out/b.py")]);
+    assert_eq!(all, [root.join("vendor/deep/c.py")]);
+    fs::remove_dir_all(root).unwrap();
+}

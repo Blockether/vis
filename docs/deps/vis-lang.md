@@ -10,3 +10,4 @@
 | roxmltree | Parse JUnit for pytest, Node and Bun | Optional. Replaces two XML parsers with one. |
 | miniz_oxide | Inflate embedded language sources | Optional. Already linked in the gateway. |
 | tokio | One waiter for the lock of an install | Already in every worker |
+| ignore | Leave out what Git ignores when a tool lists its files | Already in the gateway through `fff-search` |

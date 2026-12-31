@@ -1,9 +1,11 @@
 //! Find the project a tool runs in and the files it reads.
 
 use crate::fs::PathExt as _;
+use ignore::{DirEntry, WalkBuilder};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
+    ffi::OsStr,
     io,
     path::{Path, PathBuf},
 };
@@ -68,8 +70,9 @@ pub fn project_root(start: &Path, markers: &[&str]) -> PathBuf {
 }
 
 /// Every file under `paths` that ends with one of `suffixes` (each with its
-/// dot), sorted, at most `limit`. The walk skips [`IGNORED_DIRECTORIES`] and
-/// refuses the filesystem root, so a broad path gives a bounded answer.
+/// dot), sorted, at most `limit`. The walk skips [`IGNORED_DIRECTORIES`] and what
+/// Git ignores, and refuses the filesystem root, so a broad path gives a bounded
+/// answer. A path with only ignored files gives those.
 ///
 /// # Errors
 /// A path does not exist, is the filesystem root, or cannot be read.
@@ -94,40 +97,56 @@ pub fn source_files(
                 ),
             ));
         }
-        walk(&start, suffixes, limit, &mut found)?;
+        let before = found.len();
+        walk(&start, suffixes, limit, Rules::Git, &mut found)?;
+        if found.len() == before {
+            // The caller named a folder with only ignored files.
+            walk(&start, suffixes, limit, Rules::None, &mut found)?;
+        }
     }
     Ok(found.into_iter().take(limit).collect())
+}
+
+/// Whether a walk follows the ignore rules of Git.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Rules {
+    Git,
+    None,
 }
 
 fn walk(
     dir: &Path,
     suffixes: &[&str],
     limit: usize,
+    rules: Rules,
     found: &mut BTreeSet<PathBuf>,
 ) -> io::Result<()> {
-    let mut entries = crate::fs::read_dir(dir)?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .collect::<Vec<_>>();
-    entries.sort();
-    for path in entries {
+    let is_dir = |entry: &DirEntry| entry.file_type().is_some_and(|kind| kind.is_dir());
+    // The listing has the name and the type of each entry. The policy check of a path costs
+    // much more, so only a folder and a file with a right suffix get it.
+    // A link is followed as a file and never as a directory, so a cycle cannot loop.
+    let is_wanted = move |entry: &DirEntry| {
+        let name = entry.file_name().to_str().unwrap_or_default();
+        !is_dir(entry)
+            || entry.depth() == 0
+            || (!IGNORED_DIRECTORIES.contains(&name) && entry.path().dir_exists())
+    };
+    let entries = WalkBuilder::new(dir)
+        .standard_filters(rules == Rules::Git)
+        .hidden(false)
+        .require_git(false)
+        .sort_by_file_name(OsStr::cmp)
+        .filter_entry(is_wanted)
+        .build();
+    for entry in entries {
         if found.len() >= limit {
-            return Ok(());
+            break;
         }
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        // A link is followed as a file and never as a directory, so a cycle cannot loop.
-        let is_link = path
-            .link_meta()
-            .is_ok_and(|meta| meta.file_type().is_symlink());
-        if path.dir_exists() {
-            if !is_link && !IGNORED_DIRECTORIES.contains(&name) {
-                walk(&path, suffixes, limit, found)?;
-            }
-        } else if path.file_exists() && suffixes.iter().any(|suffix| name.ends_with(suffix)) {
-            found.insert(path);
+        let entry = entry.map_err(io::Error::other)?;
+        let name = entry.file_name().to_str().unwrap_or_default();
+        let is_source = !is_dir(&entry) && suffixes.iter().any(|end| name.ends_with(end));
+        if is_source && entry.path().file_exists() {
+            found.insert(entry.into_path());
         }
     }
     Ok(())

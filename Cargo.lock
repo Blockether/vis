@@ -3938,6 +3938,7 @@ dependencies = [
 name = "vis-lang"
 version = "1.10.0"
 dependencies = [
+ "ignore",
  "miniz_oxide 0.8.9",
  "roxmltree",
  "schemars",

@@ -14,6 +14,7 @@ assets = ["dep:miniz_oxide"]
 junit = ["dep:roxmltree"]
 
 [dependencies]
+ignore = "=0.4.34"
 miniz_oxide = { version = "=0.8.9", optional = true }
 roxmltree = { version = "=0.21.3", optional = true }
 vis-contract = { path = "../../wire/vis-contract" }
