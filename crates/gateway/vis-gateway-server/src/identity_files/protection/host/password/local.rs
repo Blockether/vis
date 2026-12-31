@@ -255,6 +255,11 @@ fn with_access<T>(
         return Err(Conflict);
     }
     let owner = grant.owner.as_deref().ok_or(Conflict)?;
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    if matches!(access, recovery::Access::Cli) {
+        crate::host::runtime::member::check_installation(root, owner, home)
+            .map_err(|_| Conflict)?;
+    }
     let human = LocalFiles::open(owner, Custodian::Human)?;
     use std::os::unix::fs::OpenOptionsExt;
     let home_dir = std::fs::File::options()

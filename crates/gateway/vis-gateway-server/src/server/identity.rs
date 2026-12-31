@@ -99,14 +99,21 @@ pub(super) fn prepare(
         let portal = guard
             .as_ref()
             .ok_or_else(|| io::Error::other("Missing portal"))?;
+        let mut private = Vec::new();
         if let Some(root) = portal.identity_root() {
-            places.push(root.canonicalize()?);
+            private.push(root.canonicalize()?);
         }
-        if let Some((pin, _)) = portal.local_binding() {
+        let binding = portal.local_binding();
+        if let Some((pin, _)) = &binding {
+            private.push(pin.human.canonicalize()?);
+        }
+        places.extend(private.iter().cloned());
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        crate::host::runtime::member::protect_installation(private);
+        if let Some((pin, _)) = binding {
             if pin.database != main {
                 return Err(io::Error::other("Wrong LOCAL store"));
             }
-            places.push(pin.human.canonicalize()?);
             MainStore::Local(std::sync::Arc::new(pin.clone()))
         } else {
             MainStore::Remote(main)

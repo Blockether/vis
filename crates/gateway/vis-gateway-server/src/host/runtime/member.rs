@@ -377,10 +377,55 @@ fn not_real() -> io::Error {
     )
 }
 
+fn worker_reads(home: &Path) -> impl Iterator<Item = PathBuf> {
+    let system = vis_tools::jail::system_read().iter().map(PathBuf::from);
+    // The Landlock shell opens these two folders.
+    let programs = [".local/bin", ".cargo/bin"].map(|bin| home.join(bin));
+    system.chain(programs)
+}
+
+fn check_layout(root: &Path, state: &Path, home: &Path, boot: &[PathBuf]) -> io::Result<()> {
+    let root = canonicalize(root)?;
+    let overlaps = |path: &Path| is_within(path, &root) || is_within(&root, path);
+    if worker_reads(home).any(|path| overlaps(&path)) || overlaps(&state.join("runtimes")) {
+        return Err(not_real());
+    }
+    for path in boot {
+        if overlaps(&canonicalize(path)?) {
+            return Err(not_real());
+        }
+    }
+    Ok(())
+}
+
+// Like the gateway's protected project roots, these outlive portal shutdown.
+static IDENTITY_ROOTS: Lock<Vec<PathBuf>> = Lock::new(Vec::new());
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn protect_installation(roots: Vec<PathBuf>) {
+    IDENTITY_ROOTS.set(roots);
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn check_installation(root: &Path, owner: &Path, state: &Path) -> io::Result<()> {
+    let (state, home) = super::host_roots(state)?;
+    for private in [root, owner] {
+        check_layout(private, &state, &home, &[])?;
+    }
+    Ok(())
+}
+
 /// Refuse a runtime whose files would open the gateway state or the folder of
 /// another member. In the state directory only the installed runtimes are open.
 pub(super) fn check_boot(state: &Path, boot: &[PathBuf]) -> io::Result<()> {
     let state = canonicalize(state)?;
+    let private = IDENTITY_ROOTS.lock().clone();
+    if !private.is_empty() {
+        let (_, home) = super::host_roots(&state)?;
+        for path in private {
+            check_layout(&path, &state, &home, boot)?;
+        }
+    }
     let runtimes = state.join("runtimes");
     let areas = AREAS.lock().clone();
     for path in boot {
@@ -415,17 +460,18 @@ pub(in crate::host) fn member_policy(
     {
         return Err(not_real());
     }
+    let private = IDENTITY_ROOTS.lock().clone();
+    for path in private {
+        check_layout(&path, &state, &home, std::slice::from_ref(&root))?;
+    }
     // A read rule for the state directory would also close the runtime package in it.
     // So nothing that the jail opens may hold that directory or lie in it: see also
     // `check_boot`.
     // The project is checked too, because the other members are beside it.
-    let system = vis_tools::jail::system_read().iter().map(PathBuf::from);
-    // The Landlock shell opens these two folders.
-    let programs = [".local/bin", ".cargo/bin"].map(|bin| home.join(bin));
     let is_open = |open: PathBuf| {
         is_within(&open, &state) || is_within(&state, &open) || is_within(&open, &root)
     };
-    if system.chain(programs).any(is_open) {
+    if worker_reads(&home).any(is_open) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "The gateway state or the project is in a folder that every session can read.",
@@ -502,6 +548,38 @@ mod tests {
             fs::rename(&moved, path).unwrap();
         }
         restart(true);
+    }
+
+    #[test]
+    fn identity_root_stays_outside_worker_reads() {
+        let area = Area::new("identity-layout");
+        let state = area.at("state");
+        let home = area.at("home");
+        let boot = area.at("package");
+        let accepts = |root: PathBuf| {
+            fs::create_dir_all(&root).unwrap();
+            check_layout(&root, &state, &home, std::slice::from_ref(&boot)).is_ok()
+        };
+        fs::create_dir_all(&boot).unwrap();
+        assert!(accepts(area.at("private")));
+        assert!(!accepts(home.join(".cargo/bin/identity")));
+        assert!(!accepts(home.join(".local/bin/identity")));
+        assert!(!accepts(state.join("runtimes/site")));
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            let private = area.at("private");
+            let owner = state.join("runtimes/site");
+            assert!(check_installation(&private, &area.at("alice"), &state).is_ok());
+            assert!(check_installation(&private, &owner, &state).is_err());
+            assert!(check_installation(&owner, &private, &state).is_err());
+        }
+        assert!(!accepts(boot.join("keys")));
+        #[cfg(unix)]
+        {
+            let alias = area.at("alias");
+            std::os::unix::fs::symlink(&boot, &alias).unwrap();
+            assert!(check_layout(&boot.join("keys"), &state, &home, &[alias]).is_err());
+        }
     }
 
     #[test]

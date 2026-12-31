@@ -322,11 +322,8 @@ impl LocalPassphrase<'_> {
         pair_browser: bool,
     ) -> Result<Result<(), &'static str>, StoreError> {
         let db = options.db.clone();
-        let access = if crate::local_agent::ENABLED {
-            Access::Cli
-        } else {
-            Access::Normal
-        };
+        let agent = crate::local_agent::enabled(self.root);
+        let access = if agent { Access::Cli } else { Access::Normal };
         self.local_store(Path::new(&db), None, access, |store| {
             store
                 .startup
@@ -340,7 +337,7 @@ impl LocalPassphrase<'_> {
                         binding: pin.binding,
                         file: pin.file,
                     };
-                    let device = if crate::local_agent::ENABLED {
+                    let device = if agent {
                         store
                             .cli
                             .unlock(store.startup.gateway.files, active.installation, &site)

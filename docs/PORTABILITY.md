@@ -33,10 +33,14 @@ For trusted development projects only, an untagged debug build on macOS or
 Linux with `identity-bootstrap` and a pinned `VIS_BUILD_IDENTITY_ROOT` may run
 workers under the operator account. Use a separate, provisioned passphrase
 installation. Keep its directories and SQLite sidecars private and stable.
-This exception does not authenticate a terminal or enable automatic CLI IPC.
+Keep both gateway and owner identity roots outside system, shell program and runtime directories.
+The account alone does not authenticate a terminal.
 
-The LOCAL CLI agent is staged in test builds only pending FED-ISO-06. It uses
-`cli.sock` in the private, build-pinned installation root. Both peers verify
+Starting LOCAL unlocks its enrolled Native CLI device with the same passphrase.
+Use the same executable in other terminals, for example `vis gateway status`.
+Do not set gateway, home, database or token overrides for the client. No shell
+setup or separate daemon is needed. The endpoint is `cli.sock` in the private,
+build-pinned installation root. Both peers verify
 kernel credentials and the executable. macOS also checks the audit token,
 code signature and sandbox state. Linux requires `SO_PEERPIDFD`, matching
 namespaces and a trusted procfs. These checks do not prove worker isolation.

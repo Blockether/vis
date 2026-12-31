@@ -9,8 +9,35 @@ use std::{
 use tokio::net::{UnixListener, UnixStream};
 use vis_crypto::jws::SigningPair;
 
-// The development HTTP gate alone is not evidence that every worker is isolated.
-pub(crate) const ENABLED: bool = cfg!(test) && crate::DEVELOPMENT_IDENTITY;
+// Only the dedicated launcher and its matching CLI share this installation.
+pub(crate) fn enabled(root: &Path) -> bool {
+    let pin = option_env!("VIS_BUILD_IDENTITY_ROOT").map(Path::new);
+    #[cfg(test)]
+    let pin = pin.or(Some(root));
+    admitted(root, pin, crate::DEVELOPMENT_IDENTITY, crate::release_tag())
+}
+
+fn admitted(root: &Path, pin: Option<&Path>, development: bool, tag: Option<&str>) -> bool {
+    cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))
+        && development
+        && tag.is_none()
+        && root.is_absolute()
+        && pin == Some(root)
+}
+
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[test]
+fn only_the_pinned_development_installation_gets_an_agent() {
+    let root = Path::new("/private/installation");
+    let pin = Some(root);
+    assert!(admitted(root, pin, true, None));
+    assert!(!admitted(root, None, true, None));
+    assert!(!admitted(Path::new("/other"), pin, true, None));
+    assert!(!admitted(root, pin, false, None));
+    assert!(!admitted(root, pin, true, Some("release")));
+    let relative = Path::new("installation");
+    assert!(!admitted(relative, Some(relative), true, None));
+}
 const SOCKET: &str = "cli.sock";
 
 pub(crate) struct Device {
@@ -23,11 +50,7 @@ fn denied() -> io::Error {
 }
 
 fn path(root: &Path) -> io::Result<PathBuf> {
-    if !ENABLED
-        || crate::release_tag().is_some()
-        || !root.is_absolute()
-        || root.canonicalize()? != root
-    {
+    if !enabled(root) || root.canonicalize()? != root {
         return Err(denied());
     }
     let meta = root.symlink_metadata()?;
