@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { manualWatcher, replaceRows, updateManual } from './manual-preview.ts';
+import { manualAsset, manualWatcher, replaceRows, updateManual } from './manual-preview.ts';
 import { referenceSource } from './design-server.ts';
 
 afterEach(() => vi.useRealTimers());
@@ -133,4 +133,27 @@ it('ignores late responses and file events after the dev server closes', () => {
   watcher.open('index.html');
   watcher.changed(join(tmpdir(), 'index.md'));
   expect(change).not.toHaveBeenCalled();
+});
+
+it('serves a new asset on its first request even before the watcher reports it', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'docs-assets-'));
+  try {
+    await mkdir(join(root, 'assets/images'), { recursive: true });
+    const name = 'assets/images/new.svg';
+    expect(await manualAsset(root, name)).toBeUndefined();
+    await writeFile(join(root, name), 'first');
+    expect((await manualAsset(root, name)).toString()).toBe('first');
+    await writeFile(join(root, name), 'second');
+    expect((await manualAsset(root, name)).toString()).toBe('second');
+    await writeFile(join(root, 'private.txt'), 'private');
+    expect(await manualAsset(root, 'assets/../private.txt')).toBeUndefined();
+    await writeFile(join(root, 'assets/docs.js'), 'gateway');
+    expect(await manualAsset(root, 'assets/docs.js')).toBeUndefined();
+    if (process.platform !== 'win32') {
+      await symlink(root, join(root, 'assets/link'));
+      expect(await manualAsset(root, 'assets/link/private.txt')).toBeUndefined();
+    }
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
 });

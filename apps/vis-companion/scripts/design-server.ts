@@ -4,7 +4,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Plugin, ViteDevServer } from 'vite';
 import { readCatalog } from '../../../plugins/map/catalog.mjs';
-import { manualFiles, manualWatcher, updateManual } from './manual-preview.ts';
+import { manualAsset, manualFiles, manualWatcher, updateManual } from './manual-preview.ts';
 import references from '../src/design/references.json' with { type: 'json' };
 
 const types: Record<string, string> = {
@@ -133,7 +133,7 @@ function referencePages(server: ViteDevServer) {
     const type = types[extname(name)];
     if (!type) return response.writeHead(404).end();
     const { files } = await manual.read();
-    const body = files.get(name);
+    const body = files.get(name) ?? await manualAsset(root, name);
     if (!body) return response.writeHead(404).end();
     watcher.open(name);
     if (type !== 'text/html') {

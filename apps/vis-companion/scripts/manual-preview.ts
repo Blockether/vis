@@ -8,9 +8,29 @@ import { articleCss, renderManual } from '../../vis-docs/manual.ts';
 
 const run = promisify(execFile);
 const search = 'assets/search.json';
+const article = 'assets/article.css';
 type Row = { href: string };
 type Preview = { html: string; rows: Row[] };
 type Manual = { files: Map<string, Buffer>; navigation: string; updates: string[] };
+
+function sourceAsset(name: string) {
+  return name.startsWith('assets/') && name !== search && name !== article;
+}
+
+// A new image may be requested before Vite sees its directory event.
+// Serve only regular source files, with the same link policy as vis-manual.
+export async function manualAsset(root: string, name: string) {
+  if (!sourceAsset(name) || name.endsWith('.js')) return;
+  const parts = name.split('/');
+  let path = root;
+  for (const [index, part] of parts.entries()) {
+    if (!/^[\w-][\w.-]*$/.test(part)) return;
+    path = join(path, part);
+    const meta = lstatSync(path, { throwIfNoEntry: false });
+    if (index === parts.length - 1) return meta?.isFile() ? readFile(path) : undefined;
+    if (!meta?.isDirectory()) return;
+  }
+}
 
 // Keep the full build for changes to navigation, runtime links and the renderer.
 export async function manualFiles(repo: string, renderer?: string): Promise<Manual> {
@@ -23,7 +43,8 @@ export async function manualFiles(repo: string, renderer?: string): Promise<Manu
     const entries = await readdir(out, { recursive: true, withFileTypes: true });
     await Promise.all(entries.filter(entry => entry.isFile()).map(async entry => {
       const file = join(entry.parentPath, entry.name);
-      files.set(relative(out, file).split(sep).join('/'), await readFile(file));
+      const name = relative(out, file).split(sep).join('/');
+      if (!sourceAsset(name)) files.set(name, await readFile(file));
     }));
     const source: { pages: { md: string; html: string }[] } = JSON.parse(await readFile(sourceFile, 'utf8'));
     for (const page of source.pages) {
@@ -59,21 +80,13 @@ export async function updateManual(repo: string, binary: string, previous: Manua
   const files = new Map(previous.files);
   const updates: string[] = [];
   for (const name of changes) {
-    if (name.startsWith('assets/') && name !== search && name !== 'assets/article.css') {
-      const path = join(repo, 'resources/vis-docs', name);
+    if (sourceAsset(name)) {
       if (name.split('/').includes('..') || name.endsWith('.js')) return;
-      const meta = lstatSync(path, { throwIfNoEntry: false });
-      if (!meta && name !== 'assets/theme.css') {
-        files.delete(name);
-        updates.push(name);
-        continue;
-      }
-      if (!meta?.isFile()) return;
-      const body = await readFile(path);
-      files.set(name, body);
       if (name === 'assets/theme.css') {
-        files.set('assets/article.css', Buffer.from(articleCss(body.toString())));
-        updates.push('assets/article.css');
+        const body = await manualAsset(join(repo, 'resources/vis-docs'), name);
+        if (!body) return;
+        files.set(article, Buffer.from(articleCss(body.toString())));
+        updates.push(article);
       } else updates.push(name);
       continue;
     }
@@ -127,7 +140,7 @@ export function manualWatcher(root: string, change: (name: string) => void, repo
     open(name: string) {
       if (process.platform !== 'darwin') return;
       if (name.endsWith('.html')) track(name.slice(0, -5) + '.md');
-      else if (name.startsWith('assets/')) track(name === 'assets/article.css' ? 'assets/theme.css' : name);
+      else if (name.startsWith('assets/')) track(name === article ? 'assets/theme.css' : name);
     },
     changed(file: string) {
       if (closed) return;
