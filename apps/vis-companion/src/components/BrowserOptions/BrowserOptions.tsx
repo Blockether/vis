@@ -5,7 +5,7 @@ import type { Viewport } from '@/components/PageSurface/PageSurface';
 import type { BrowserHost } from '@/lib/useProfileAction';
 import {
   AccountKeyIcon, AppIcon, CameraIcon, DeviceIcon, DownloadIcon, MinusIcon, MoreIcon, PlusIcon, PrintIcon,
-  RefreshIcon, SearchIcon, SettingsIcon, SignInIcon, TrashIcon, UploadIcon, VisibilityIcon, ZoomIcon,
+  RefreshIcon, SearchIcon, SettingsIcon, SignInIcon, TrashIcon, UploadIcon, ZoomIcon,
 } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
 import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
@@ -35,7 +35,6 @@ function Zoom({ zoom, change, ready }: { zoom: number; change: (value: number) =
 }
 
 type Props = {
-  annotationBar?: { hidden: boolean; toggle: () => void };
   ready: boolean;
   host: BrowserHost;
   autofill: boolean;
@@ -47,12 +46,11 @@ type Props = {
   onSelect: (id: string) => void;
 };
 
-export function BrowserOptions({ annotationBar, ready, host, autofill, zoom, changeZoom, devices, device, choose, onSelect }: Props) {
+export function BrowserOptions({ ready, host, autofill, zoom, changeZoom, devices, device, choose, onSelect }: Props) {
   const settings = useContext(OpenBrowserSettings);
   const selected = !devices ? 'off' : device === 'width' ? 'width' : device?.id ?? 'responsive';
   return <DropdownMenu label="Browser options" icon={<MoreIcon />} align="end" spacious onSelect={id => {
     if (id === 'settings') return settings?.();
-    if (id === 'annotation-bar') return annotationBar?.toggle();
     if (id === 'off') return choose(null, false);
     if (id === 'responsive') return choose(null, true);
     if (id === 'width') return choose('width', true);
@@ -65,10 +63,6 @@ export function BrowserOptions({ annotationBar, ready, host, autofill, zoom, cha
     { id: 'before-zoom', label: '', isSeparator: true },
     { id: 'zoom', icon: <ZoomIcon />, label: 'Zoom', controls: <Zoom ready={ready} zoom={zoom} change={changeZoom} /> },
     { id: 'after-zoom', label: '', isSeparator: true },
-    ...(annotationBar ? [
-      { id: 'annotation-bar', icon: <VisibilityIcon shown={annotationBar.hidden} />, label: annotationBar.hidden ? 'Show annotation bar' : 'Hide annotation bar' },
-      { id: 'after-annotation-bar', label: '', isSeparator: true },
-    ] : []),
     { id: 'device', icon: <DeviceIcon />, label: 'Device toolbar', children: [
       { id: 'off', label: 'Off' }, { id: 'responsive', label: 'Responsive' }, { id: 'width', label: 'Fit desktop width' },
       ...viewports.map(({ id }) => ({ id, label: id })),

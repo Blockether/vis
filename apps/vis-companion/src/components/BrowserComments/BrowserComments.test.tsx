@@ -71,3 +71,15 @@ it('explains the area fallback without showing raw viewport coordinates', () => 
   expect(screen.queryByText(/viewport\(/)).toBeNull();
   expect(screen.getByText('HTML unavailable')).toBeVisible();
 });
+
+it('keeps the annotation bar while editing and adds the current text from the chat icon', () => {
+  const { prepare, change } = setup({ ...selected, comment: 'Updated' });
+  expect(button('Stop annotating')).toBeVisible();
+  const add = button('Add to chat');
+  expect(add).toHaveAttribute('title', 'Add to chat');
+  expect(add.querySelector('svg')).not.toBeNull();
+  expect(add.textContent).toBe('');
+  fireEvent.click(add);
+  expect(change).toHaveBeenCalledOnce();
+  expect(prepare.mock.calls[0][0]).toContain('Updated');
+});

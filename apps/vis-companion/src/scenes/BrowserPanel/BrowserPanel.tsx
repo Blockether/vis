@@ -1,4 +1,3 @@
-import { AnnotationDock } from './AnnotationDock';
 import { readSelection } from '@/lib/browser-annotations';
 import { useAnnotations } from './useAnnotations';
 import { captureBrowserPage } from '@/lib/browser-capture';
@@ -106,7 +105,6 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const [loading, setLoading] = useState(!!last);
   const [error, setError] = useState('');
   const [enabled, setPicking] = useState(false);
-  const [barHidden, hideBar] = useState(false);
   const [reviewRequested, setReviewRequested] = useVisitState(session + ':review-comments', false);
   const [markersHidden, hideMarkers] = useState(false);
   const [listOpen, setListOpen] = useState(false);
@@ -171,7 +169,6 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   }
 
   function annotate(enabled: boolean) {
-    hideBar(false);
     setPicking(enabled);
     setShowHistory(false);
     expandNotes(false);
@@ -195,7 +192,6 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       return;
     }
     if (next !== notes) setNotes(next);
-    hideBar(false);
     setPicking(true);
     expandNotes(false);
     setEdit(saved ? { ...saved, rect: rect ?? saved.rect } : { id: randomUuid(), label, path, rect, url: page, comment: '' });
@@ -422,8 +418,8 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
 
   if (!active && !url) return null;
   const floating = !invoke && !!url && !privateLink;
-  const annotationUI = picking && (!barHidden || edit) && (
-    <BrowserComments key={edit?.id ?? 'toolbar'} notes={notes} edit={edit} onEdit={note => {
+  const annotationUI = (scale?: number) => picking && (
+    <BrowserComments scale={scale} notes={notes} edit={edit} onEdit={note => {
       setPicking(true);
       expandNotes(false);
       setEdit(note);
@@ -494,8 +490,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
           { id: 'open', label: 'Open in browser', icon: <ArrowOutIcon />, disabled: !url },
           { id: 'copy', label: 'Copy URL', icon: <CopyIcon />, disabled: !url },
         ]} />
-        <BrowserOptions annotationBar={picking && !edit ? { hidden: barHidden, toggle: () => hideBar(value => !value) } : undefined}
-          host={host} autofill={canFill} ready={ready} zoom={zoom} changeZoom={setZoom} devices={devices} device={device}
+        <BrowserOptions host={host} autofill={canFill} ready={ready} zoom={zoom} changeZoom={setZoom} devices={devices} device={device}
           choose={(next, enabled) => { chooseDevice(next); showDevices(enabled); }} onSelect={menu} />
       </form>
       {finding && ready && active && focused && <BrowserFind native={native} searchFrame={searchFrame} close={() => find(false)} />}
@@ -568,16 +563,12 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
               }} />
             {annotating && !connected && <BrowserRegion scale={(fit?.scale ?? 1) * zoom} select={selected}
               pins={pins} />}
-            {floating && annotationUI && (
-              <AnnotationDock key={edit?.id ?? 'toolbar'} target={edit?.rect} scale={(fit?.scale ?? 1) * zoom}>
-                {annotationUI}
-              </AnnotationDock>
-            )}
+            {floating && annotationUI((fit?.scale ?? 1) * zoom)}
           </>
         )}
       </PageSurface>
       </div>
-      {!floating && annotationUI}
+      {!floating && annotationUI()}
       {tools && url && active && focused && !showHistory && !picking && !loading &&
         <BrowserTools key={url} inspect={inspect} onClose={() => showTools(false)} />}
       </div>

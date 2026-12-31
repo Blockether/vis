@@ -307,8 +307,15 @@ async function checkAnnotations(page, panel, base, touch) {
     await click('Page tools');
     await page.getByRole('menuitem', { name: 'Annotate', exact: true }).click();
   }
+  const bar = panel.getByRole('group', { name: 'Annotations' });
+  await bar.waitFor();
+  const barHeight = await bar.evaluate(node => node.offsetHeight);
+  assert.ok(barHeight <= (touch ? 32 : 28));
   await pick('#save');
   await comment.fill('Update button');
+  assert.ok(await bar.isVisible());
+  assert.equal(await bar.evaluate(node => node.offsetHeight), barHeight);
+  assert.ok(await bar.getByRole('button', { name: 'Add to chat' }).isEnabled());
   await pick('h2');
   await frame.locator('vis-pick-pin').nth(1).waitFor();
   assert.equal(await comment.inputValue(), '');

@@ -2,7 +2,6 @@
 import { browserCovered } from '@/lib/browser-control';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { BrowserOptions } from './BrowserOptions';
 import { BrowserPanel } from '@/scenes/BrowserPanel/BrowserPanel';
 import type { PageEvent } from '@/components/DesktopPage/DesktopPage';
 
@@ -55,20 +54,11 @@ it.each(['Browser options', 'Page tools'])('gives each %s command a leading row 
   }
 });
 
-it('toggles the annotation bar when the browser is annotating', () => {
-  const toggle = vi.fn();
-  const menu = (hidden: boolean) => (
-    <BrowserOptions host="web" ready autofill={false} zoom={1} changeZoom={vi.fn()} devices={false}
-      device={null} choose={vi.fn()} onSelect={vi.fn()} annotationBar={{ hidden, toggle }} />
-  );
-  const view = render(menu(false));
-  options();
-  item('Hide annotation bar');
-  expect(toggle).toHaveBeenCalledOnce();
-  view.rerender(menu(true));
-  options();
-  item('Show annotation bar');
-  expect(toggle).toHaveBeenCalledTimes(2);
+it('keeps the annotation bar visible throughout annotation mode', () => {
+  open('annotation-bar');
+  fireEvent.click(screen.getByRole('button', { name: 'Annotate' }));
+  expect(screen.getByRole('button', { name: 'Stop annotating' })).toBeVisible();
+  expect(within(options()).queryByRole('menuitem', { name: /annotation bar/i })).toBeNull();
 });
 
 it('groups Browser commands and adjusts zoom in place without navigating', () => {
