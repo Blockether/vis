@@ -23,6 +23,9 @@ pub(super) use vis_python_runtime::windows::prepare_shell;
 use vis_python_runtime::{PROBE, decode};
 use vis_tools::worker::host::{Package, PythonInterpreter, SystemInterpreter, exit};
 
+#[cfg(unix)]
+mod identity;
+
 // A first interpreter start on a fresh Windows machine took 4 s in CI. Only a hung interpreter waits this long.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -376,9 +379,17 @@ pub(super) async fn bind_session(
     if package.descriptor().interpreter.is_none() {
         return Ok(package);
     }
-    // Reject even a prebound host package. A denial is not an unavailable
-    // interpreter and must not trigger automatic fallback.
-    vis_gateway_core::host_helpers::require()?;
+    if let Err(denied) = vis_gateway_core::host_helpers::require() {
+        #[cfg(unix)]
+        if identity::supports(package.descriptor()) {
+            // Never reuse a host-bound interpreter or fall back from a jail refusal.
+            let raw = machine_config(home).await?;
+            return crate::host::spawn_blocking(move || identity::bind(package, &raw))
+                .await
+                .map_err(io::Error::other)?;
+        }
+        return Err(denied);
+    }
     if package.interpreter().is_some() {
         return Ok(package);
     }
@@ -879,6 +890,47 @@ mod tests {
     use serde_json::json;
     #[cfg(unix)]
     use vis_contract::runtime::RuntimeDescriptor;
+
+    #[cfg(unix)]
+    fn packaged_python(root: &Path) -> Package {
+        fs::create_dir(root).unwrap();
+        fs::write(
+            root.join("vis-runtime.json"),
+            include_bytes!("../../../../vis-python-runtime/package/session/vis-runtime.json"),
+        )
+        .unwrap();
+        Package::read_at(root, vis_contract::package::Target::host().unwrap()).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn identity_python_refuses_an_override_outside_system_paths() {
+        if !crate::login_env::tests::is_own_process(std::thread::current().name().unwrap()) {
+            return;
+        }
+        let (_, directory) = crate::host::runtime::scratch::create("vis-test-probe-").unwrap();
+        let scratch = crate::host::runtime::ScratchDir(directory);
+        let package = packaged_python(&scratch.0.join("package"));
+        let marker = scratch.0.join("ran");
+        let python = scratch.0.join("python3");
+        vis_testkit::write_program(
+            &python,
+            format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+        )
+        .unwrap();
+        fs::write(
+            scratch.0.join("config.yml"),
+            json!({"runtime_settings": {"python": {"interpreter": python}}}).to_string(),
+        )
+        .unwrap();
+        vis_gateway_core::host_helpers::disable();
+        let Err(error) = bind_scope(Arc::new(package), &scratch.0).await else {
+            panic!("A non-system override must not bind on an identity gateway");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(error.to_string().contains("system CPython"), "{error}");
+        assert!(!marker.exists());
+    }
 
     const TOY: Kind<'static> = Kind::External {
         id: "Toy",

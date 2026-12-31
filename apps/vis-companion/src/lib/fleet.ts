@@ -688,7 +688,7 @@ const NO_SESSIONS: Session[] = [];
  * before its own page answers.
  */
 export interface ProjectGroupView {
-  /** Canonical session root — the group's identity, and what a page is asked for by. */
+  /** Canonical session root — the group's local key and the legacy page selector. */
   root: string;
   /** The name the header wears. */
   label: string;
@@ -716,6 +716,7 @@ export function projectGroups(
   isReadSince: (session: Session) => boolean = () => false,
   isStoppedReadSince: (session: Session) => boolean = (session) =>
     sessionWasStopped(session) && isReadSince(session),
+  signedIn = false,
 ): ProjectGroupView[] {
   const tallied = overview?.projects ?? [];
   // A row NAMES its project with `project_id`; its path is only how a client
@@ -729,8 +730,10 @@ export function projectGroups(
   }
   const held = groupByRoot(
     rows,
-    (session) =>
-      (session.project_id ? rootById.get(session.project_id) : undefined) ?? projectPath(session),
+    (session) => {
+      if (signedIn && !session.project_id) return '';
+      return (session.project_id ? rootById.get(session.project_id) : undefined) ?? projectPath(session);
+    },
   );
   const byRoot = new Map(held);
   const groups: ProjectGroupView[] = tallied.map((project) => {

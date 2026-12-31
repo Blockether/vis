@@ -858,14 +858,14 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         let dirty = ids(req, QueryKey::Dirty);
         let wanted = ids(req, QueryKey::Ids);
         let root = req.query_raw(QueryKey::Root);
-        let project = req.query_owned(QueryKey::ProjectId);
+        let project = req.query_raw(QueryKey::ProjectId);
         let space = req.query_owned(QueryKey::SpaceId);
         let prefix = req.query_str(QueryKey::IdPrefix);
         let beside = req.query_word(QueryKey::Spaces)?;
         let aside = beside == Some(SessionListSpaces::Aside);
         let project_cut = root.is_some() || project.is_some();
         let pid = match (&project, &root) {
-            (Some(id), _) => Some(id.clone()),
+            (Some(id), _) => (!id.trim().is_empty()).then(|| id.trim().to_owned()),
             (None, Some(root)) if !root.is_empty() => {
                 Some(project_at(g, req, owner.clone(), root).await?)
             }

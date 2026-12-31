@@ -446,7 +446,13 @@ impl<R: Approved> Authority<R> {
     }
 
     pub fn logout(&self, credential: &Credential) -> Result<(), Invalid> {
-        credential.logout(&mut self.lock()?.db)
+        self.try_logout(credential).map_err(|_| Invalid)
+    }
+
+    pub(crate) fn try_logout(&self, credential: &Credential) -> Result<(), RegistryAccess> {
+        credential
+            .logout(&mut self.try_lock()?.db)
+            .map_err(RegistryAccess::from)
     }
 
     /// Host-authorized revocation does not require the lost client key.

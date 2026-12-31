@@ -117,12 +117,14 @@ fn launch_at(
         session: host.clone(),
         host,
     };
-    let (jail, mut scope, authority, scratch) = prepare(
+    let identity = vis_gateway_core::host_helpers::require().is_err();
+    let (jail, mut scope, authority, scratch) = super::super::super::prepare_session(
         &home,
         root,
         "peer-conformance".into(),
         &path("VIS_GATEWAY_RESOURCES"),
         &sandboxes,
+        identity,
     )
     .unwrap();
     let found =
@@ -132,7 +134,16 @@ fn launch_at(
         std::fs::create_dir(&scope.home).unwrap();
         std::fs::write(scope.home.join("probe.txt"), "session-home").unwrap();
     }
-    let package = interpreter::bind(found, &json!({})).unwrap();
+    let package = if identity {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(interpreter::bind_scope(Arc::new(found), &home))
+            .unwrap()
+    } else {
+        Arc::new(interpreter::bind(found, &json!({})).unwrap())
+    };
     let codec = super::super::live::codec(package.descriptor()).unwrap();
     let authority = Arc::new(authority);
     let launcher = launcher(
@@ -201,6 +212,20 @@ pub(super) fn check_home(source: &str) {
     assert_eq!(output.trim(), "session-home", "{report:?}");
     peer.shutdown(Instant::now() + Duration::from_secs(8))
         .unwrap();
+}
+
+#[cfg(all(unix, feature = "identity-bootstrap"))]
+pub(super) fn launch_identity_python(
+    home: PathBuf,
+) -> (Session, Codec, Arc<super::super::super::WorkerAuthority>) {
+    launch_at(
+        Arc::new(Calls::default()),
+        102,
+        false,
+        false,
+        (home, None),
+        |_, _| {},
+    )
 }
 
 #[test]

@@ -4445,7 +4445,7 @@
               "schema": {
                 "type": "string"
               },
-              "description": "The ID of the project to filter by."
+              "description": "The ID of the project to filter by, or an empty string for sessions with no project."
             },
             {
               "name": "id_prefix",

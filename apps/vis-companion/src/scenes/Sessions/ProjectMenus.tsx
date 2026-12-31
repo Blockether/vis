@@ -296,19 +296,19 @@ function ManageProjectMenu({ view }: { view: ProjectView }) {
 
 // Ask only for an open menu.
 function useHasArchive(view: ProjectView) {
-  const { root, conn, getClient } = view.projectSource;
+  const { target, conn, getClient } = view.projectSource;
   const [hasArchive, setHasArchive] = useState(false);
   useEffect(() => {
     const control = new AbortController();
     void getClient(conn)
-      .listProjectPage(root, 1, '', new Map(), control.signal, false, 'only', undefined, false, 0)
+      .listProjectPage(target, 1, '', new Map(), control.signal, false, 'only', undefined, false, 0)
       // A failed read cannot establish that the archive is empty.
       .then((page) => page.total > 0, () => true)
       .then((found) => {
         if (!control.signal.aborted) setHasArchive(found);
       });
     return () => control.abort();
-  }, [root, conn, getClient]);
+  }, [target, conn, getClient]);
   return hasArchive;
 }
 

@@ -420,6 +420,7 @@ function useSections(
           (session) => isRowUnread(entry.machine.conn, session),
           readSinceCounted(entry.machine, (session) => isRowSeen(entry.machine.conn, session)),
           stoppedReadSinceCounted(entry.machine, (session) => isRowSeen(entry.machine.conn, session)),
+          clientFor(entry.machine.conn).isSignedIn,
         ).filter((group) => !hidesProject(removals, clientFor(entry.machine.conn).base, group)),
       })),
     [listed, removals, pageSize, isVisible, isRowUnread, isRowSeen, machineReads, pageCheck, projectNudges, foldAll],

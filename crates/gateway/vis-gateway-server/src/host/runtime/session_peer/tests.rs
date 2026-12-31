@@ -101,6 +101,61 @@ fn session_peer_respects_runtime_platform_exclusions() {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod jailed;
 
+#[cfg(all(unix, feature = "identity-bootstrap"))]
+#[test]
+#[ignore = "needs a staged package, system CPython >= 3.12 and pinned jail"]
+fn identity_session_peer_runs_packaged_python_in_the_jail() {
+    use std::{
+        env, fs,
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    const CHILD: &str = "VIS_TEST_IDENTITY_PYTHON_CHILD";
+    if env::var_os(CHILD).is_none() {
+        let output = Command::new(env::current_exe().unwrap())
+            .args([
+                std::thread::current().name().unwrap(),
+                "--exact",
+                "--ignored",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+    let _ = vis_tools::jail::userns::proxy_available();
+    vis_gateway_core::host_helpers::disable();
+    let (_, directory) = crate::host::runtime::scratch::create("vis-test-cpython-").unwrap();
+    let scratch = super::super::ScratchDir(directory);
+    let home = scratch.0.join("state");
+    fs::create_dir(&home).unwrap();
+    let private = home.join("gateway.token");
+    fs::write(&private, "test fixture").unwrap();
+    // Even when configuration disables the jail, identity forces it on.
+    let (peer, _, _guard) = jailed::launch_identity_python(home);
+    let path = crate::json_text(&private);
+    let source = format!(
+        "import os\ntry:\n    fd = os.open({path}, os.O_RDONLY)\nexcept OSError:\n    print('confined')\nelse:\n    os.close(fd)\n    raise AssertionError('gateway state is visible')"
+    );
+    let report = peer.eval(&source, None, Duration::from_secs(10)).unwrap();
+    assert!(
+        report
+            .output
+            .iter()
+            .any(|event| event.text.contains("confined")),
+        "{report:?}"
+    );
+    peer.shutdown(Instant::now() + Duration::from_secs(8))
+        .unwrap();
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[test]
 #[ignore = "needs a staged interpreter package and home probe"]

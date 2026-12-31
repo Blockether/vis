@@ -141,8 +141,8 @@ impl<I: Installation> Site<I> {
         };
         let council = self.council()?;
         // Lists the people only for the live owner.
-        match self.people(target, &caller.credential) {
-            Ok(people) => match action {
+        match self.owner_people(target, &caller.credential)? {
+            Some(people) => match action {
                 "" => {
                     empty(body)?;
                     let links: Vec<_> = council
@@ -265,7 +265,7 @@ impl<I: Installation> Site<I> {
                 }
                 _ => Err(Invalid),
             },
-            Err(_) => self.council_member(action, caller, body),
+            None => self.council_member(action, caller, body),
         }
     }
 

@@ -230,7 +230,9 @@ export function sessionsWindow(
     })
     : rankSessions(standing, dirty);
   const root = query.root;
-  const inProject = root ? ranked.filter((row) => projectPath(row) === root) : ranked;
+  const inProject = query.project_id !== undefined
+    ? ranked.filter((row) => (row.project_id ?? '') === query.project_id)
+    : root ? ranked.filter((row) => projectPath(row) === root) : ranked;
   const aside = query.spaces === 'aside';
   const offset = Number(query.space_offset ?? 0);
   const count = Number(query.space_limit ?? spaces.length);
@@ -303,11 +305,11 @@ export function searchAnswer(rows: Session[], asked: GatewayCall['query'] = {}) 
 
 /** The reads of the whole list. A read with `root` is one project's own page. */
 export const windowReads = (requests: GatewayCall[]) =>
-  requests.filter(({ route, query }) => route === 'listSessions' && !('root' in query));
+  requests.filter(({ route, query }) => route === 'listSessions' && !('root' in query || 'project_id' in query));
 
 /** The reads of a project's own page. */
 export const pageReads = (requests: GatewayCall[]) =>
-  requests.filter(({ route, query }) => route === 'listSessions' && 'root' in query);
+  requests.filter(({ route, query }) => route === 'listSessions' && ('root' in query || 'project_id' in query));
 
 export function renderSessionsScreen({
   machines = [{}] as MachineFixture[],
@@ -424,7 +426,7 @@ export function renderSessionsScreen({
     // rides on whatever the machine is doing. What a fixture COUNTS is the fleet read
     // the poll makes, so `drops`, `hangs` and `heals` still name the reads they were
     // written for.
-    const isPage = 'root' in query;
+    const isPage = 'root' in query || 'project_id' in query;
     const seen = (reads.get(call.origin) ?? 0) + (isPage ? 0 : 1);
     if (!isPage) reads.set(call.origin, seen);
     if (machine.hangs && seen > 1) return blackhole(init?.signal);

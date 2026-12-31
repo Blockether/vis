@@ -77,6 +77,54 @@ it('signs the requests of the ordinary client with one login', async () => {
   expect(sent('/healthz')).toEqual([null]);
 });
 
+it.each(['overview', 'group', 'unfiled'] as const)('reads a signed project page from %s without asking for host folders', async (source) => {
+  const root = source === 'unfiled' ? '' : '/home/vis/project';
+  const projectId = source === 'unfiled' ? '' : 'project-1';
+  const target = source === 'group' ? { root, projectId } : root;
+  const etag = 'W/"project-page"';
+  const fallback = gateway.getMockImplementation()!;
+  gateway.mockImplementation(async (input, init) => {
+    const url = new URL(input, location.origin);
+    if (url.pathname !== '/v1/sessions') return fallback(input, init);
+    const headers = new Headers(init?.headers);
+    expect(headers.get('Authorization')).toMatch(/^Vis-Identity /);
+    if (!url.searchParams.has('spaces')) return Response.json({
+      sessions: [], ...(source === 'overview' ? { overview: { projects: [{ root, project_id: projectId }] } } : {}),
+    });
+    if (url.searchParams.has('root')) return new Response(null, { status: 403 });
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      order: 'recent', project_id: projectId, limit: '15', spaces: 'aside', shelf_limit: '0',
+    });
+    if (headers.get('If-None-Match') === etag) return new Response(null, { status: 304 });
+    return Response.json({ sessions: [], total: 0 }, { headers: { ETag: etag } });
+  });
+  try {
+    const client = (await openTab())();
+    await client.listSessions();
+    const pins = new Map();
+    const page = () => client.listProjectPage(target, 15, '', pins, undefined, true, 'exclude', undefined, false, 0);
+    const first = await page();
+    expect(first.total).toBe(0);
+    expect(client.heldProjectPage(target, 15, '', new Map(), 'exclude', undefined, 0)).toEqual(first);
+    expect(client.heldProjectPage({ root, projectId: 'other' }, 15, '', pins, 'exclude', undefined, 0)).toBeNull();
+    expect((await page()).rows).toBe(first.rows);
+    const reads = gateway.mock.calls.filter(([url]) => url.includes(`project_id=${projectId}`));
+    expect(reads.map(([, init]) => new Headers(init?.headers).get('If-None-Match'))).toEqual([null, etag]);
+    expect(tickets).toHaveLength(1);
+  } finally {
+    gateway.mockImplementation(fallback);
+  }
+});
+
+it('does not ask for authenticated history by an unresolved folder', async () => {
+  const client = (await openTab())();
+  const root = '/home/vis/not-in-the-overview';
+  const pins = new Map();
+  expect(await client.listProjectPage(root, 15, '', pins)).toMatchObject({ rows: [], total: 0 });
+  expect(client.heldProjectPage(root, 15, '', pins)).toBeNull();
+  expect(gateway).not.toHaveBeenCalled();
+});
+
 it('gives the login to no other address and does not replace a token', async () => {
   const open = await openTab();
   await open({ url: 'https://elsewhere.example' }).decisionModels().catch(() => null);

@@ -725,6 +725,9 @@ where
     let reads = matches!(
         operation,
         "session"
+            | "people"
+            | "projects"
+            | "council"
             | "chat/list"
             | "chat/history"
             | "chat/access"
@@ -749,10 +752,21 @@ where
                         return Some((hyper::StatusCode::SERVICE_UNAVAILABLE, Body::Empty));
                     }
                 }
+            } else if operation == "logout" {
+                let waiting = tokio::time::Instant::now();
+                loop {
+                    match prepare()? {
+                        Reply::LogoutBusy if waiting.elapsed() < ANSWER => {
+                            tokio::time::sleep(AGAIN).await
+                        }
+                        reply => break reply,
+                    }
+                }
             } else {
                 prepare()?
             };
             let body = match reply {
+                Reply::LogoutBusy => return None,
                 Reply::Ready(value) => Body::Bytes(text(value)),
                 Reply::Chat(work) => match work.await.ok()? {
                     ChatResponse::Delivered(bytes, approval) => released(bytes, move |pending| {

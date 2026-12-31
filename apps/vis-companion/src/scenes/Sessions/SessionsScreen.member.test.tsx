@@ -51,6 +51,20 @@ it.each([
   await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', expanded));
 });
 
+it('reads a signed project by the ID on its rows when the overview has no ID', async () => {
+  vi.mocked(isMemberAt).mockReturnValue(false);
+  vi.mocked(readerAt).mockReturnValue('pin.alice');
+  const conn = { url: 'http://signed-project.example.com', token: '', label: 'machine' };
+  const session = listSession({ id: 'named', title: 'Known project', root: '/home/vis/work', project_id: 'p1' });
+  const view = renderSessionsScreen({ machines: [{ sessions: [session] }], at: [conn] });
+  restore = view.restore;
+  await screen.findByText('Known project');
+  expect(view.requests).toContainEqual(expect.objectContaining({
+    route: 'listSessions', query: expect.objectContaining({ project_id: 'p1' }),
+  }));
+  expect(view.requests.some(({ route, query }) => route === 'listSessions' && 'root' in query)).toBe(false);
+});
+
 it.each([
   { role: 'owner', isMember: false },
   { role: 'member', isMember: true },
@@ -92,6 +106,10 @@ it.each([
   expect(view.requests).toContainEqual(expect.objectContaining({ route: 'updateSpace', body: { name: 'Research' } }));
 
   fireEvent.click(await screen.findByRole('button', { name: 'Actions for Loose session' }));
+  expect(view.requests).toContainEqual(expect.objectContaining({
+    route: 'listSessions', query: expect.objectContaining({ project_id: '' }),
+  }));
+  expect(view.requests.some(({ route, query }) => route === 'listSessions' && 'root' in query)).toBe(false);
   const actions = within(await screen.findByRole('dialog', { name: 'Loose session actions' }));
   if (isMember) {
     expect(actions.getByRole('button', { name: 'Copy session id' })).toBeVisible();

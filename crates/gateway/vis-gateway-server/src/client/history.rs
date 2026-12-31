@@ -1,10 +1,12 @@
 use super::table::{self, Column};
 use super::*;
 use crate::store::backend::Backend;
+use std::collections::BTreeSet;
 use std::{
     fmt::Write as _,
     io::{Read, Write as _},
 };
+use vis_contract::{projects::Project, routes::QueryKey};
 use vis_store as db;
 
 const SNAPSHOT_LIMIT: usize = 1024 * 1024 * 1024;
@@ -26,11 +28,14 @@ pub(super) fn sessions(
     command: Sessions,
     args: &Arguments,
 ) -> io::Result<Output> {
-    require_legacy(
-        globals,
-        args,
-        "Direct session history is unavailable for LOCAL CLI.",
-    )?;
+    if let Some(endpoint) = Endpoint::local(globals, args)? {
+        return match command {
+            Sessions::List => local_sessions(&endpoint, args.value(Name::Channel)),
+            _ => Err(argument(
+                "Direct session history is unavailable for LOCAL CLI.",
+            )),
+        };
+    }
     match command {
         Sessions::Import => import(globals, args),
         Sessions::List => list(&*opened(globals, args)?, args.value(Name::Channel)),
@@ -44,14 +49,17 @@ pub(super) fn projects(
     command: Projects,
     args: &Arguments,
 ) -> io::Result<Output> {
-    require_legacy(
-        globals,
-        args,
-        "Direct project history is unavailable for LOCAL CLI.",
-    )?;
+    if let Some(endpoint) = Endpoint::local(globals, args)? {
+        return match command {
+            Projects::List => local_projects(&endpoint),
+            Projects::Delete => Err(argument(
+                "Direct project history is unavailable for LOCAL CLI.",
+            )),
+        };
+    }
     let store = opened(globals, args)?;
     match command {
-        Projects::List => list_projects(&*store),
+        Projects::List => legacy_projects(&*store),
         Projects::Delete => delete_project(globals, args, &*store),
     }
 }
@@ -174,9 +182,8 @@ fn date(value: Option<i64>) -> String {
     value.map_or_else(|| "-".into(), table::date)
 }
 
-fn list(store: &dyn db::Store, channel: Option<&str>) -> io::Result<Output> {
-    let mut output = String::new();
-    let filter = match channel {
+fn channel_filter<'a>(output: &mut String, channel: Option<&'a str>) -> Option<&'a str> {
+    match channel {
         Some(ch @ ("tui" | "cli")) => Some(ch),
         Some(ch) if ch != "all" => {
             let _ = writeln!(
@@ -186,7 +193,105 @@ fn list(store: &dyn db::Store, channel: Option<&str>) -> io::Result<Output> {
             None
         }
         _ => None,
-    };
+    }
+}
+
+fn session_heading(output: &mut String, filter: Option<&str>, is_empty: bool) {
+    if is_empty {
+        let _ = writeln!(
+            output,
+            "No {}sessions found.",
+            filter.map(|ch| format!("{ch} ")).unwrap_or_default()
+        );
+    } else {
+        let _ = writeln!(
+            output,
+            "\n  {} Sessions\n",
+            filter
+                .map(str::to_ascii_uppercase)
+                .unwrap_or_else(|| "All".into())
+        );
+    }
+}
+
+/// The fields the CLI displays from a gateway session row.
+#[derive(Deserialize)]
+struct ListedSession {
+    id: String,
+    title: Option<String>,
+    channel: String,
+    turn_count: i64,
+    modified_at: Option<i64>,
+    created_at: i64,
+}
+
+#[derive(Deserialize)]
+struct SessionPage {
+    sessions: Vec<ListedSession>,
+    next_cursor: Option<String>,
+    has_more: bool,
+}
+
+fn local_sessions(endpoint: &Endpoint, channel: Option<&str>) -> io::Result<Output> {
+    let mut output = String::new();
+    let filter = channel_filter(&mut output, channel);
+    let base = format!(
+        "/v1/sessions?{}={}&{}=true",
+        QueryKey::Archived.name(),
+        db::ArchiveFilter::Include.wire(),
+        QueryKey::IncludeEmpty.name(),
+    );
+    let mut path = base.clone();
+    let mut cursors = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut rows = Vec::new();
+    loop {
+        let page: SessionPage = endpoint.get(&path)?;
+        rows.extend(page.sessions.into_iter().filter_map(|s| {
+            (filter.is_none_or(|ch| s.channel == ch) && seen.insert(s.id.clone())).then(|| {
+                vec![
+                    s.id,
+                    s.title.unwrap_or_else(|| "-".into()),
+                    s.channel,
+                    s.turn_count.to_string(),
+                    date(s.modified_at),
+                    date(Some(s.created_at)),
+                ]
+            })
+        }));
+        if !page.has_more {
+            break;
+        }
+        let cursor = page
+            .next_cursor
+            .filter(|cursor| !cursor.is_empty() && cursors.insert(cursor.clone()))
+            .ok_or_else(|| io::Error::other("The gateway did not advance the session list."))?;
+        path = format!("{base}&{}={}", QueryKey::After.name(), escaped(&cursor));
+    }
+    session_heading(&mut output, filter, rows.is_empty());
+    if !rows.is_empty() {
+        table::render(
+            &mut output,
+            &[
+                Column::left("ID", 36),
+                Column::left("Title", 24).grow(),
+                Column::left("Last Channel", 12),
+                Column::right("Turns", 5),
+                Column::left("Last Activity", 16),
+                Column::left("Created", 16),
+            ],
+            &rows,
+        );
+        output.push_str("\n  ");
+        output.push_str(&rows.len().to_string());
+        output.push_str(" session(s)\n");
+    }
+    Ok(Output::stdout(output))
+}
+
+fn list(store: &dyn db::Store, channel: Option<&str>) -> io::Result<Output> {
+    let mut output = String::new();
+    let filter = channel_filter(&mut output, channel);
     let mut sessions = store.session_list(filter).map_err(io::Error::other)?;
     let stats = store
         .all_session_turn_stats(true)
@@ -198,21 +303,10 @@ fn list(store: &dyn db::Store, channel: Option<&str>) -> io::Result<Output> {
             s.id.clone(),
         )
     });
+    session_heading(&mut output, filter, sessions.is_empty());
     if sessions.is_empty() {
-        let _ = writeln!(
-            output,
-            "No {}sessions found.",
-            filter.map(|ch| format!("{ch} ")).unwrap_or_default()
-        );
         return Ok(Output::stdout(output));
     }
-    let _ = writeln!(
-        output,
-        "\n  {} Sessions\n",
-        filter
-            .map(str::to_ascii_uppercase)
-            .unwrap_or_else(|| "All".into())
-    );
     let rows = sessions
         .into_iter()
         .map(|s| {
@@ -368,10 +462,40 @@ fn project_rows(store: &dyn db::Store) -> io::Result<Vec<db::ProjectRecord>> {
         .map_err(io::Error::other)
 }
 
-fn list_projects(store: &dyn db::Store) -> io::Result<Output> {
-    let rows = project_rows(store)?;
+fn legacy_projects(store: &dyn db::Store) -> io::Result<Output> {
+    let rows = project_rows(store)?
+        .into_iter()
+        .map(|mut p| {
+            let root = p.root.take();
+            p.with_root(root)
+        })
+        .collect();
+    Ok(render_projects(rows, ProjectListMode::Legacy))
+}
+
+#[derive(Deserialize)]
+struct ProjectList {
+    projects: Vec<Project>,
+}
+
+fn local_projects(endpoint: &Endpoint) -> io::Result<Output> {
+    let answer: ProjectList = endpoint.get(&format!(
+        "/v1/projects?{}={}",
+        QueryKey::Archived.name(),
+        db::ArchiveFilter::Include.wire(),
+    ))?;
+    Ok(render_projects(answer.projects, ProjectListMode::Local))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectListMode {
+    Legacy,
+    Local,
+}
+
+fn render_projects(rows: Vec<Project>, mode: ProjectListMode) -> Output {
     if rows.is_empty() {
-        return Ok(Output::stdout("No projects found.\n"));
+        return Output::stdout("No projects found.\n");
     }
     let mut output = String::from("\n  Projects\n\n");
     let rows: Vec<_> = rows
@@ -401,12 +525,16 @@ fn list_projects(store: &dyn db::Store) -> io::Result<Output> {
         ],
         &rows,
     );
-    let _ = writeln!(
-        output,
-        "\n  {} project(s)\n\n  Delete the project only:      vis-agent projects delete <ID>\n  Delete it and its sessions:   vis-agent projects delete <ID> --with-sessions",
-        rows.len()
-    );
-    Ok(Output::stdout(output))
+    output.push_str("\n  ");
+    output.push_str(&rows.len().to_string());
+    output.push_str(" project(s)\n");
+    if mode == ProjectListMode::Legacy {
+        let _ = writeln!(
+            output,
+            "\n  Delete the project only:      vis-agent projects delete <ID>\n  Delete it and its sessions:   vis-agent projects delete <ID> --with-sessions"
+        );
+    }
+    Output::stdout(output)
 }
 
 fn delete_project(
@@ -658,4 +786,171 @@ fn atomic(path: &Path, data: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(tmp);
     }
     result
+}
+
+#[cfg(all(
+    test,
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux")
+))]
+mod local_tests {
+    use super::*;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    #[test]
+    fn history_list_local_uses_agent_without_falling_back_to_the_store() {
+        let root = env::temp_dir().join(format!("vis-history-list-{}", process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let mut grant = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(root.join("host.json"))
+            .unwrap();
+        grant
+            .write_all(br#"{"home":"/unused","installation":"test","group":"passphrase","allow_first_use":false,"mode":"local"}"#)
+            .unwrap();
+        local::FIXTURE.with(|slot| slot.set(Some(Box::leak(root.clone().into_boxed_path()))));
+        let globals = Globals::default();
+        let args = Arguments::default();
+        let outputs = [
+            projects_command(&globals, Projects::List, &args),
+            sessions_command(&globals, Sessions::List, &args),
+        ];
+        local::FIXTURE.with(|slot| slot.set(None));
+        fs::remove_dir_all(root).unwrap();
+
+        for output in outputs {
+            assert_eq!(output.code, 2);
+            assert!(output.stdout.is_empty());
+            assert!(
+                output
+                    .stderr
+                    .contains("Cannot connect to a verified LOCAL gateway"),
+                "{output:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{io::BufRead as _, net::TcpListener};
+
+    /// A disposable HTTP peer for the list client; no gateway or database runs.
+    fn mock(
+        replies: Vec<(&'static str, &'static str, &'static str)>,
+    ) -> (Endpoint, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = Endpoint {
+            transport: Transport::Tcp,
+            authority: listener.local_addr().unwrap().to_string(),
+            prefix: String::new(),
+            token: None,
+            local_pid: None,
+            lifecycle_min: None,
+            lease: None,
+        };
+        let server = thread::spawn(move || {
+            for (target, status, body) in replies {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(QUICK)).unwrap();
+                let mut reader = io::BufReader::new(&mut socket);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(line, format!("GET {target} HTTP/1.1\r\n"));
+                while line != "\r\n" {
+                    line.clear();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                }
+                write!(socket, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        (endpoint, server)
+    }
+
+    #[test]
+    fn history_list_legacy_keeps_store_data_and_action_hints() {
+        let store = Backend::SqliteMemory.open().unwrap();
+        store
+            .project_create(&db::NewProject {
+                name: "Legacy project".into(),
+                root: Some("/fixture".into()),
+                owner_id: None,
+                color: None,
+            })
+            .unwrap();
+        store
+            .session_create(&db::NewSession {
+                root: "/fixture".into(),
+                channel: Some("cli".into()),
+                title: Some("Legacy session".into()),
+                ..Default::default()
+            })
+            .unwrap();
+
+        let projects = legacy_projects(&*store).unwrap().stdout;
+        assert!(projects.contains("Legacy project"));
+        assert!(projects.contains("/fixture"));
+        assert!(projects.contains("projects delete"));
+        let sessions = list(&*store, Some("cli")).unwrap().stdout;
+        assert!(sessions.contains("Legacy session"));
+        assert!(sessions.contains("Forks"));
+        assert!(sessions.contains("sessions fork"));
+        assert_eq!(
+            list(&*store, Some("tui")).unwrap().stdout,
+            "No tui sessions found.\n"
+        );
+    }
+
+    #[test]
+    fn history_list_local_projects_include_archived_and_propagate_refusal() {
+        const TARGET: &str = "/v1/projects?archived=include";
+        let (endpoint, server) = mock(vec![
+            (
+                TARGET,
+                "200 OK",
+                r#"{"projects":[{"id":"project-id","owner_id":"me","name":"Old project","root":null,"session_count":2,"created_at":0,"archived_at":1,"color":null,"position":0}]}"#,
+            ),
+            (
+                TARGET,
+                "403 Forbidden",
+                r#"{"error":{"type":"denied","message":"Access denied."}}"#,
+            ),
+        ]);
+        let output = local_projects(&endpoint).unwrap().stdout;
+        assert!(output.contains("Old project"));
+        assert!(output.contains("archived"));
+        assert!(output.contains("1 project(s)"));
+        assert!(!output.contains("projects delete"));
+        let error = local_projects(&endpoint).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Gateway HTTP 403 Forbidden: Access denied."
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn history_list_local_sessions_page_past_other_channels() {
+        let (endpoint, server) = mock(vec![
+            (
+                "/v1/sessions?archived=include&include_empty=true",
+                "200 OK",
+                r#"{"sessions":[{"id":"first","title":"Web session","channel":"web","turn_count":0,"created_at":0}],"has_more":true,"next_cursor":"3:1:first & next"}"#,
+            ),
+            (
+                "/v1/sessions?archived=include&include_empty=true&after=3%3A1%3Afirst%20%26%20next",
+                "200 OK",
+                r#"{"sessions":[{"id":"second","title":"CLI session","channel":"cli","turn_count":1,"modified_at":1,"created_at":0}],"has_more":false,"next_cursor":null}"#,
+            ),
+        ]);
+        let output = local_sessions(&endpoint, Some("cli")).unwrap().stdout;
+        assert!(output.contains("CLI Sessions"));
+        assert!(output.contains("CLI session"));
+        assert!(!output.contains("Web session"));
+        assert!(output.contains("1 session(s)"));
+        server.join().unwrap();
+    }
 }

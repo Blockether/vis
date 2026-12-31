@@ -40,7 +40,9 @@ const ARCHIVED_SPACES_PAGE = 15;
 export function useProjectSource(
   { group, machine, context, reading, creation }: ProjectGroupProps,
 ) {
-  const { label: project, root, sessions, tally } = group;
+  const { label: project, root, projectId, sessions, tally } = group;
+  const rowProjectId = root ? sessions[0]?.project_id : null;
+  const knownId = projectId || (rowProjectId && sessions.every((row) => row.project_id === rowProjectId) ? rowProjectId : '');
   const { conn } = machine;
   // Read this project's page when its rows or counts change, not for a change in
   // a different project.
@@ -61,6 +63,8 @@ export function useProjectSource(
   const reads = (reading.reads ?? 0) + nudge;
   const { state: creating, start: onNewSession, importSnapshot } = creation;
   const client = getClient(conn);
+  const pageProjectId = client.isSignedIn ? knownId : '';
+  const target = useMemo(() => pageProjectId ? { root, projectId: pageProjectId } : root, [root, pageProjectId]);
   const { base } = client;
   const hasOwnerControls = !client.isMember;
   const pendingDeleteId =
@@ -68,18 +72,18 @@ export function useProjectSource(
       ? rowActions.deletion.target.session.id
       : null;
   return {
-    isSpaces, project, root, sessions, tally, conn, getClient, drafts, needle, rowActions, openRow, previewId,
+    isSpaces, project, root, target, sessions, tally, conn, getClient, drafts, needle, rowActions, openRow, previewId,
     preview, readFloors, pageSize, isVisible, revision, pageCheck, reads, creating, onNewSession,
     importSnapshot, base, pendingDeleteId, hasOwnerControls,
   };
 }
 
 export function usePageWindow(
-  { isSpaces, root, conn, getClient, needle, pageSize }: ReturnType<typeof useProjectSource>,
+  { isSpaces, root, target, conn, getClient, needle, pageSize }: ReturnType<typeof useProjectSource>,
 ) {
   // A PROJECT'S PAGE IS CUT BY WHOEVER OWNS THE LIST.
   //
-  // What this group paints is the gateway's answer to `?root=&limit=&after=` —
+  // What this group paints is the gateway's answer to a scoped, paginated list —
   // this project, at the size this screen measured, ordered and banded there
   // (`GatewayClient.listProjectPage`). It used to be a slice of an array this
   // device had downloaded, re-filtered and re-ordered for itself: the gateway
@@ -150,7 +154,7 @@ export function usePageWindow(
     // Only the active session page is available in the held window.
     if (readProjectFold(isSpaces ? spaceRevealKey : sessionRevealKey)) return null;
     const held = getClient(conn).heldProjectPage(
-      root, isSpaces ? 0 : pageSize, '', new Map(), 'exclude', bandWindow, shelfLimit,
+      target, isSpaces ? 0 : pageSize, '', new Map(), 'exclude', bandWindow, shelfLimit,
     );
     return held
       ? {
@@ -172,10 +176,11 @@ export function usePageWindow(
   };
   const showHeldPage = useCallback((limit: number, spacesRead: number) => {
     const api = getClient(conn);
-    const question = `${limit}\u0000${bandWindow ? bandOffset : ''}\u0000${shelfLimit}`;
+    const projectId = typeof target === 'string' ? '' : target.projectId;
+    const question = `${projectId}\u0000${limit}\u0000${bandWindow ? bandOffset : ''}\u0000${shelfLimit}`;
     if (question !== asked.current) {
       asked.current = question;
-      const held = api.heldProjectPage(root, limit, '', pins.current, archived, bandWindow, shelfLimit);
+      const held = api.heldProjectPage(target, limit, '', pins.current, archived, bandWindow, shelfLimit);
       if (held)
         setPaged({
           rows: held.rows,
@@ -188,7 +193,7 @@ export function usePageWindow(
           read: spacesRead,
         });
     }
-  }, [getClient, conn, bandWindow, bandOffset, shelfLimit, root, archived]);
+  }, [getClient, conn, bandWindow, bandOffset, shelfLimit, target, archived]);
   return {
     resetPage, showHeldPage, setSteps, depth, spaceRevealKey, sessionRevealKey, isSpaceRevealed, setIsSpaceRevealed, isSessionRevealed,
     setIsSessionRevealed, isSpaceRevealing, isSessionRevealing, archived, spacesArchived, spacePage,
@@ -340,7 +345,7 @@ export function useSpacePages(
 }
 
 export function useProjectPage(
-  { isSpaces, root, conn, getClient, isVisible, revision, pageCheck }: ReturnType<typeof useProjectSource>,
+  { isSpaces, target, conn, getClient, isVisible, revision, pageCheck }: ReturnType<typeof useProjectSource>,
   {
     depth, archived, bandWindow, bandOffset, pins, showHeldPage, shelfLimit, setPaged,
   }: ReturnType<typeof usePageWindow>,
@@ -397,7 +402,7 @@ export function useProjectPage(
     void (async () => {
       try {
         const answer = await api.listProjectPage(
-          root,
+          target,
           limit,
           '',
           pins.current,
@@ -431,7 +436,7 @@ export function useProjectPage(
       control.abort();
     };
   }, [
-    hasNoSpaces, conn, root, depth, isVisible, isShowing, searching, archived, bandWindow,
+    hasNoSpaces, conn, target, depth, isVisible, isShowing, searching, archived, bandWindow,
     bandOffset, getClient, spacesRead, revision, pageCheck, noteRefresh, answerWall,
     shelfLimit, showHeldPage, pins, setPaged,
   ]);

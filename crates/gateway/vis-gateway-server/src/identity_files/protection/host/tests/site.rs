@@ -3080,8 +3080,19 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     let projects = Projects::start(store.clone(), admin).await.unwrap();
     serve(&host, projects.clone());
 
+    let authority = SERVED.lock().as_ref().unwrap().upgrade().unwrap();
+    for uses in 0..4 {
+        let ticket = login(&phone).await.unwrap();
+        let headers = [("authorization", ticket.as_str())];
+        authority.test_busy_at(uses);
+        let closed = post("logout", &headers, json!({})).await;
+        assert!(authority.test_busy_at(-1));
+        assert!(closed.is_some(), "logout at {uses}");
+        assert!(post("session", &headers, json!({})).await.is_none());
+    }
     let owner = login(&phone).await.unwrap();
     let auth = [("authorization", owner.as_str())];
+    drop(authority);
     let issued = post("invite", &auth, json!({})).await.unwrap();
     let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, Some("Bob"))
         .await
@@ -3093,6 +3104,7 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     post("invite/decide", &auth, allow).await.unwrap();
     let member = login(&laptop).await.unwrap();
     let bob_auth = [("authorization", member.as_str())];
+    assert!(post("people", &bob_auth, json!({})).await.is_none());
     let home = post("personal", &bob_auth, json!({"offset": 0}))
         .await
         .unwrap();
@@ -3631,6 +3643,31 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     assert_eq!(opened["author"], json!({"human": bob_id, "name": "Bob"}));
     assert_eq!(opened["sessions"], json!([chat]));
     let mine = post("council", &bob_auth, json!({})).await.unwrap();
+    let authority = served.upgrade().unwrap();
+    for operation in ["people", "projects", "council"] {
+        let expected = post(operation, &auth, json!({})).await.unwrap();
+        if operation == "council" {
+            assert_ne!(
+                expected, mine,
+                "owner sees the linked people, not just session IDs"
+            );
+        }
+        for uses in 0.. {
+            authority.test_busy_at(uses);
+            let response = post(operation, &auth, json!({})).await;
+            let reached = authority.test_busy_at(-1);
+            assert_eq!(
+                response.as_ref(),
+                Some(&expected),
+                "owner {operation} at {uses}"
+            );
+            if !reached {
+                assert!(uses > 0);
+                break;
+            }
+        }
+    }
+    drop(authority);
     let mut mine: Vec<_> = mine["links"].as_array().unwrap().clone();
     mine.sort_by_key(ToString::to_string);
     let mut both = vec![

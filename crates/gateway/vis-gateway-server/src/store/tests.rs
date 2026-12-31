@@ -976,6 +976,13 @@ async fn m1_schema_answers_and_store_writes() {
     store.call(seed(db::TurnStatus::Done)).await.unwrap();
     let first = call(&g, "GET", &scoped, Value::Null, 200, Some("session_list")).await;
     assert_eq!(first["space_sessions"], json!([]));
+    let unfiled = "/v1/sessions?project_id=&include_empty=true";
+    let page = call(&g, "GET", unfiled, Value::Null, 200, Some("session_list")).await;
+    assert_eq!(
+        page["sessions"],
+        json!([]),
+        "a filed session is not unfiled"
+    );
     // Spaces belong to no project, so their list needs none.
     let spaces = "/v1/sessions?spaces=aside&limit=0";
     let spaces = call(&g, "GET", spaces, Value::Null, 200, Some("session_list")).await;

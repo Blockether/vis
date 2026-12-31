@@ -184,6 +184,22 @@ impl Launcher {
         pipe(self.start(command, profile, false)?)
     }
 
+    /// Capture bounded output from one confined command. Use no ambient stdin.
+    pub fn confined_output(
+        &self,
+        command: Command,
+        profile: &Profile,
+        deadline: Instant,
+        output_limit: usize,
+    ) -> io::Result<(Vec<u8>, ExitStatus)> {
+        if !self.confined {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        let (mut child, mut streams) = self.start(command, profile, false)?;
+        streams.stdin = None;
+        exchange_package(&mut child, streams, &[], deadline, output_limit)
+    }
+
     /// Stop descendants of workers previously stopped with worker-only scope.
     pub fn end_retired(&self) -> io::Result<()> {
         #[cfg(target_os = "macos")]

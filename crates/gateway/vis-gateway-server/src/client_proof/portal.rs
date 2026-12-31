@@ -72,6 +72,8 @@ pub(crate) type Later = vis_codec::future::BoxFuture<'static, Result<Value, Inva
 
 pub(crate) enum Reply {
     Ready(Value),
+    /// No logout mutation was entered. Recheck the whole login before trying again.
+    LogoutBusy,
     /// An authorized chat result and the check that comes before delivery.
     Chat(vis_codec::future::BoxFuture<'static, Result<ChatResponse, Invalid>>),
     Later(Later),
@@ -365,6 +367,27 @@ impl<I: Installation> Site<I> {
             (None, Some(bearer)) if operation == "people/remove" => {
                 self.remove_person(&bearer, body).map(Reply::Later)
             }
+            (None, Some(Bearer { client, ticket })) if operation == "logout" => {
+                use super::authority::{RegistryAccess, busy_refusals};
+                #[derive(serde::Serialize)]
+                struct Closed {
+                    closed: bool,
+                }
+                empty(body)?;
+                let before = busy_refusals();
+                let (state, _, credential) = match self.resume(&client, &ticket) {
+                    Ok(login) => login,
+                    Err(_) if busy_refusals() != before => return Ok(Reply::LogoutBusy),
+                    Err(error) => return Err(error),
+                };
+                match state.authority.try_logout(&credential) {
+                    Ok(()) => Ok(Reply::Ready(
+                        serde_json::to_value(Closed { closed: true }).map_err(|_| Invalid)?,
+                    )),
+                    Err(RegistryAccess::Busy) => Ok(Reply::LogoutBusy),
+                    Err(RegistryAccess::Refused) => Err(Invalid),
+                }
+            }
             (_, bearer) => self.answer(operation, bearer, body).map(Reply::Ready),
         }?;
         let pending = self.outstanding.clone();
@@ -529,6 +552,23 @@ impl<I: Installation> Site<I> {
         }))
     }
 
+    // A failed owner check must not select a member response.
+    fn owner_people(
+        &self,
+        target: Target,
+        credential: &Credential,
+    ) -> Result<Option<Vec<Person>>, Invalid> {
+        let state = self.state.as_ref().ok_or(Invalid)?;
+        let person = state
+            .authority
+            .registry(|roster| roster.person(target.human))?;
+        if person.role == Role::Owner {
+            self.people(target, credential).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
     fn project(&mut self, action: &str, bearer: &Bearer, body: &[u8]) -> Result<Reply, Invalid> {
         let projects = self.projects.clone().ok_or(Invalid)?;
         let (state, target, credential) = self.resume(&bearer.client, &bearer.ticket)?;
@@ -540,7 +580,7 @@ impl<I: Installation> Site<I> {
         };
         self.open_shares()?;
         // Lists the people only for the live owner.
-        let people = self.people(target, &caller.credential).ok();
+        let people = self.owner_people(target, &caller.credential)?;
         match action {
             "" => {
                 empty(body)?;
@@ -829,12 +869,6 @@ impl<I: Installation> Site<I> {
                     .authority
                     .registry(|roster| roster.person(target.human))?;
                 Ok(json!({"human": target.human.as_bytes(), "role": role(person.role)}))
-            }
-            ("logout", Some(Bearer { client, ticket })) => {
-                empty(body)?;
-                let (state, _, credential) = self.resume(&client, &ticket)?;
-                state.authority.logout(&credential)?;
-                Ok(json!({"closed": true}))
             }
             ("join/begin", None) => {
                 let input: BeginJoin = read(body)?;

@@ -1383,6 +1383,9 @@ const SPACE_WALL_VALIDATOR_LIMIT = 64;
 /** The place of `listProjectPage` that holds every Space of the machine. No path equals it. */
 export const ALL_SPACES = '\u0000spaces';
 
+/** A project group may already know its ID before the overview arrives. */
+export type ProjectPageTarget = string | { root: string; projectId: string };
+
 /** The saved live Spaces (`listSpaces`). */
 type SavedSpaceWall = { key: string; etag?: string; page: SpacePage };
 
@@ -5124,7 +5127,7 @@ export class GatewayClient {
    * each poll of its project about 560 KB, for a band that paints 60 rows.
    */
   async listProjectPage(
-    root: string,
+    target: ProjectPageTarget,
     limit: number,
     after: string,
     pins: ProjectWindows,
@@ -5140,13 +5143,22 @@ export class GatewayClient {
     // page short (see `dirtySessionIds`).
     await hydrateDraftMessages();
     const overlay = dirtySessionIds(this.base).join(',');
-    const key = this.projectWindowKey(root, limit, after, archived, bands, shelfLimit);
+    const root = typeof target === 'string' ? target : target.root;
+    const projectId = this.projectPageId(target);
+    if (this.isSignedIn && root !== ALL_SPACES && projectId === null) {
+      // A folder without a known project is not a safe selector for authenticated history.
+      signal?.throwIfAborted();
+      return { rows: [], total: 0, nextCursor: '', awaiting: [], spaceSessions: [], spaceSessionsRest: [], spacePage: null };
+    }
+    const key = this.projectWindowKey(root, projectId, limit, after, archived, bands, shelfLimit);
     // Only the window this reader already shows can hold its next answer back.
     const seen = pins.get(key);
-    const pin = this.heldProjectWindow(root, limit, after, pins, archived, bands, shelfLimit);
+    const pin = this.heldProjectWindow(root, projectId, limit, after, pins, archived, bands, shelfLimit);
+    const selector = projectId !== null ? `&project_id=${encodeURIComponent(projectId)}`
+      : root === ALL_SPACES ? '' : `&root=${encodeURIComponent(root)}`;
     const res = await this.requestFull<SessionList>(
       'GET',
-      `/v1/sessions?order=recent${root === ALL_SPACES ? '' : `&root=${encodeURIComponent(root)}`}&limit=${limit}${
+      `/v1/sessions?order=recent${selector}&limit=${limit}${
         after ? `&after=${encodeURIComponent(after)}` : ''
       }${overlay ? `&dirty=${encodeURIComponent(overlay)}` : ''}${
         archived === 'exclude' ? '' : `&archived=${archived}`
@@ -5221,7 +5233,7 @@ export class GatewayClient {
    * paint: it has no `nextCursor`, and `total` tells if more rows follow.
    */
   heldProjectPage(
-    root: string,
+    target: ProjectPageTarget,
     limit: number,
     after: string,
     pins: ProjectWindows,
@@ -5229,12 +5241,16 @@ export class GatewayClient {
     bands?: BandWindow,
     shelfLimit?: number,
   ): ProjectPage | null {
-    const held = this.heldProjectWindow(root, limit, after, pins, archived, bands, shelfLimit)?.page;
+    const root = typeof target === 'string' ? target : target.root;
+    const projectId = this.projectPageId(target);
+    if (this.isSignedIn && root !== ALL_SPACES && projectId === null) return null;
+    const held = this.heldProjectWindow(root, projectId, limit, after, pins, archived, bands, shelfLimit)?.page;
     return held ? this.withoutDeletedProjectSessions(held) : null;
   }
 
   private heldProjectWindow(
     root: string,
+    projectId: string | null,
     limit: number,
     after: string,
     pins: ProjectWindows,
@@ -5242,7 +5258,7 @@ export class GatewayClient {
     bands?: BandWindow,
     shelfLimit?: number,
   ): { etag: string; page: ProjectPage } | null {
-    const key = this.projectWindowKey(root, limit, after, archived, bands, shelfLimit);
+    const key = this.projectWindowKey(root, projectId, limit, after, archived, bands, shelfLimit);
     const pin = pins.get(key);
     if (pin) return pin;
     if (after) return null;
@@ -5251,7 +5267,7 @@ export class GatewayClient {
     // The list was longer when it was saved: its first rows still answer a shorter question.
     // The validator belongs to the longer answer, and so does the cursor of its last row.
     const isLonger = saved.limit > limit &&
-      saved.key === this.projectWindowKey(root, saved.limit, after, archived, bands, shelfLimit);
+      saved.key === this.projectWindowKey(root, projectId, saved.limit, after, archived, bands, shelfLimit);
     if (!isLonger) return null;
     const { page } = saved;
     return page.rows.length <= limit
@@ -5275,9 +5291,19 @@ export class GatewayClient {
     }
   }
 
+  /** Authenticated history is a store read, not a request to resolve a host path. */
+  private projectPageId(target: ProjectPageTarget): string | null {
+    const root = typeof target === 'string' ? target : target.root;
+    if (!this.isSignedIn || root === ALL_SPACES) return null;
+    if (typeof target !== 'string' && target.projectId) return target.projectId;
+    if (root === '') return '';
+    return this.overview?.projects.find((project) => project.root === root)?.project_id ?? null;
+  }
+
   /** The question a project window answered, as one string. */
   private projectWindowKey(
     root: string,
+    projectId: string | null,
     limit: number,
     after: string,
     archived: ArchiveView,
@@ -5292,6 +5318,7 @@ export class GatewayClient {
       archived,
       bands ? `${bands.limit}:${bands.offset}` : '',
       dirtySessionIds(this.base).join(','),
+      ...(projectId !== null ? [`project:${projectId}`] : []),
       // A page held for whole shelves answers no shelf limit, and the other way round.
       ...(shelfLimit === undefined ? [] : [`shelf:${shelfLimit}`]),
     ].join('\u0000');
