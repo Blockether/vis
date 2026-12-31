@@ -27,7 +27,8 @@ vi.mock('@/lib/live-voice-audio', () => ({
 }));
 
 import { claimLiveVoice, updateLiveVoice } from '@/lib/live-voice-owner';
-import type { LiveVoiceSession, LiveVoiceView } from '@/lib/live-voice';
+import { GatewayClient } from '@/lib/gateway';
+import { LiveVoiceSession, type LiveVoiceView } from '@/lib/live-voice';
 import { sessionFixture, renderSessionScreen } from './session-screen-harness';
 import { readPendingVoice, savePendingVoice } from '@/lib/pending-voice';
 import { startWavRecording } from '@/lib/voice';
@@ -790,7 +791,17 @@ describe('dictation acquisition ownership', () => {
 // User report: hands-free voice hid behind a hold on the microphone. It has its own button.
 it('replaces live speech in the dictation preview and clears it on end', async () => {
   const session = sessionFixture();
-  const voice = { stop: vi.fn() } as unknown as LiveVoiceSession;
+  const voice = new LiveVoiceSession({
+    sid: session.id,
+    gateway: new GatewayClient({ url: 'https://live.example.com' }),
+    audio: {
+      prepare: vi.fn(), capture: vi.fn(), stopCapture: vi.fn(),
+      play: vi.fn(), stopOutput: vi.fn(), close: vi.fn(),
+    },
+    changed: vi.fn(),
+  });
+  const interrupt = vi.spyOn(voice, 'interrupt');
+  const stopVoice = vi.spyOn(voice, 'stop');
   const view: LiveVoiceView = {
     phase: 'live', muted: false, outputMuted: false, speaks: true, transcript: 'One', final: false,
     state: null, turnId: null, message: null, reconciled: false, receipts: [],
@@ -812,10 +823,14 @@ it('replaces live speech in the dictation preview and clears it on end', async (
     expect(notice.closest('[class*="max-sm:py-"]')).toBeNull();
     change({ transcript: 'One two', final: true });
     expect(editor().value).toBe('One two');
-    // Keep the call controls together even when the microphone changes to Stop speech.
+    // The microphone and speaker keep their places during a reply.
     expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
     const end = screen.getByRole('button', { name: 'End voice mode' });
-    expect(screen.getByRole('button', { name: 'Mute microphone' }).nextElementSibling).toBe(end);
+    const mic = screen.getByRole('button', { name: 'Mute microphone' });
+    const speaker = screen.getByRole('button', { name: 'Mute speech' });
+    expect(mic.nextElementSibling).toBe(speaker);
+    expect(speaker.nextElementSibling).toBe(end);
+    expect(screen.queryByRole('button', { name: 'More voice controls' })).toBeNull();
     expect(end).toHaveClass('text-err-ink');
     change({
       transcript: '',
@@ -825,10 +840,22 @@ it('replaces live speech in the dictation preview and clears it on end', async (
       },
     });
     expect(editor().value).toBe('');
-    expect(editor()).toHaveAttribute('data-placeholder', 'Speaking…');
-    expect(screen.getByRole('button', { name: 'Stop speech' }).nextElementSibling).toBe(end);
-    expect(screen.getByRole('button', { name: 'Stop speech' })).toHaveClass('text-warn');
-    expect(screen.queryByRole('button', { name: 'Mute microphone' })).toBeNull();
+    const stop = screen.getByRole('button', { name: 'Stop speech' });
+    expect(stop).toHaveTextContent('Speaking…');
+    expect(screen.getByRole('button', { name: 'Mute microphone' })).toBe(mic);
+    expect(screen.getByRole('button', { name: 'Mute speech' })).toBe(speaker);
+    fireEvent.click(stop);
+    expect(interrupt).toHaveBeenCalledOnce();
+    expect(stopVoice).not.toHaveBeenCalled();
+    const state = {
+      voice_session_id: 'v', capture_generation: 1, output_epoch: 1,
+      capture: 'live', utterance: 'idle', agent: 'running', output: 'playing',
+    } as const;
+    change({ muted: true, transcript: '', state });
+    expect(screen.getByRole('button', { name: 'Stop speech' })).toBeVisible();
+    change({ muted: false, outputMuted: true, transcript: '', state });
+    expect(screen.queryByRole('button', { name: 'Stop speech' })).toBeNull();
+    expect(editor()).toHaveAttribute('data-placeholder', 'Working…');
     change({ muted: true });
     expect(screen.getByRole('button', { name: 'Unmute microphone' })).toHaveClass('text-muted');
   } finally {

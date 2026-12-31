@@ -1,4 +1,4 @@
-import { LiveVoiceIcon } from '@/components/Icons/Icons';
+import { LiveVoiceIcon, StopIcon } from '@/components/Icons/Icons';
 import { ButtonBase } from '@/components/Button/Button';
 import { startTransition } from 'react';
 import { ComposerEditor } from '@/components/ComposerEditor/ComposerEditor';
@@ -30,8 +30,9 @@ function editorPlaceholder(model: SessionViewModel, showPrediction: boolean, spe
   const { sessionAgentName, running } = model.turnState;
   if (inVoice) {
     if (!liveView || liveView.phase === 'starting') return 'Connecting…';
+    if (speaking) return '';
     if (liveView.muted) return 'Microphone muted';
-    if (speaking) return 'Speaking…';
+    if (liveView.state?.agent === 'running') return 'Working…';
     return 'Listening…';
   }
   if (showPrediction) return '';
@@ -66,7 +67,7 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
     setFileDismissed,
   } = model.completionState;
   const { setAttachments } = model.draftAttachments;
-  const { voicePhase } = model.voiceState;
+  const { voicePhase, deviceVoice } = model.voiceState;
   const { scrollRef } = model.followState;
   const { recallAttachments } = model.queuedDrafts;
   const { inVoice, voicePreview, liveView } = model.speechTranscription;
@@ -81,7 +82,7 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
   const canSuggest = supportsPrediction(model);
   const showPrediction = canSuggest && !prompt;
   const speaking = inVoice && liveView?.phase === 'live' && liveView.state?.output === 'playing'
-    && !liveView.outputMuted && !liveView.muted && !voicePreview;
+    && !liveView.outputMuted;
   function acceptPrediction() {
     if (!showPrediction || composerRef.current?.value) return;
     dismissPrediction();
@@ -94,11 +95,6 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
       {/* A suggestion is ghost text in the empty box, as in Codex. Box and ghost
         share one grid cell, so the box grows to the ghost's height. */}
       <div className="grid min-w-0">
-        {speaking && (
-          <span aria-hidden="true" className="pointer-events-none col-start-1 row-start-1 flex items-center text-ok-ink">
-            <LiveVoiceIcon className="size-(--icon-row)" />
-          </span>
-        )}
         <ComposerEditor
           editorRef={composerRef}
           marks={composerMarks}
@@ -124,7 +120,7 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
           // The box grows with its text up to 80px, then scrolls. Its own height is
           // one line between 6px paddings, so the text stands 12px from the top and the sides.
           // Confirmed words keep their color while the person dictates the next ones.
-          className={`${speaking ? 'empty:before:ml-(--layout-xl)' : ''} ${isArchived ? 'text-cancelled-foreground' : 'text-dialog-foreground'} col-start-1 row-start-1`}
+          className={`${isArchived ? 'text-cancelled-foreground' : 'text-dialog-foreground'} col-start-1 ${speaking && voicePreview ? 'row-start-2' : 'row-start-1'}`}
           onPaste={handlePaste}
           onCopy={handleComposerCopy}
           onFocus={pinBeforeComposerGrowth}
@@ -296,6 +292,19 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
             }
           }}
         />
+        {speaking && (
+          <ButtonBase
+            aria-label="Stop speech"
+            title="Stop speech"
+            type="button"
+            className="app-focus-ring group relative col-start-1 row-start-1 flex min-h-(--layout-control-height) items-center gap-(--layout-xs) justify-self-start py-(--layout-composer-line-padding) type-composer text-dialog-hint"
+            onClick={() => deviceVoice?.session.interrupt()}
+          >
+            <LiveVoiceIcon className="size-(--icon-row) text-ok-ink motion-safe:animate-pulse group-hover:hidden group-focus-visible:hidden" />
+            <StopIcon className="hidden size-(--icon-row) text-ok-ink group-hover:block group-focus-visible:block" />
+            Speaking…
+          </ButtonBase>
+        )}
         {showPrediction && (
           <span
             data-suggestion

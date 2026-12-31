@@ -119,6 +119,7 @@ import {
   Download,
   Upload,
   Volume2,
+  VolumeX,
   Ellipsis,
   EllipsisVertical,
   Eraser,
@@ -514,6 +515,10 @@ export function LiveVoiceIcon({ className }: { className?: string }) {
 /** Speech that plays now. */
 export function SpeakerIcon({ className }: { className?: string }) {
   return <Mark icon={Volume2} className={className} />;
+}
+
+export function SpeakerMutedIcon({ className }: { className?: string }) {
+  return <Mark icon={VolumeX} className={className} />;
 }
 
 export function ReplyIcon({ className }: { className?: string }) {

@@ -4,21 +4,17 @@ import { createPortal } from 'react-dom';
 import { Capacitor } from '@capacitor/core';
 import {
   CircleAlertIcon,
-  CloseIcon,
   EndVoiceIcon,
   LoadingIcon,
   MicIcon,
   MicOffIcon,
-  MoreIcon,
   SpeakerIcon,
+  SpeakerMutedIcon,
   StopIcon,
 } from '@/components/Icons/Icons';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
-import { MENU_WIDTH } from '@/lib/ui/menu-sizes';
 import { Button } from '@/components/Button/Button';
 import { StatusLines, type StatusLine } from '@/components/StatusLines/StatusLines';
 import { Checkbox } from '@/components/Checkbox/Checkbox';
-import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 import {
   createLiveVoiceAudio,
   liveVoiceDeviceReason,
@@ -350,7 +346,6 @@ export function LiveVoicePanelContent({
   allowMobileTest?: boolean;
   onAllowMobileTest?: (allowed: boolean) => void;
 }) {
-  const [menu, setMenu] = useState<MenuPosition | null>(null);
   const { status, stopped, cancelTarget, face, details, live, stoppable } = voicePresentation({ connecting, waiting, view, reason });
   const message = reason || view?.message || 'Voice stopped.';
   const uncertain = view && !view.reconciled;
@@ -360,7 +355,7 @@ export function LiveVoicePanelContent({
   if (failure) return onFailure ? null : <StatusLines lines={[failure]} />;
   const actions = status && face && (
     <VoiceActions {...{
-      toolbar, face, details, live, status, onMute, stoppable, onStopSpeech, onEnd, menu, setMenu, view,
+      toolbar, face, details, live, status, onMute, onEnd, view,
       onOutputMute, cancelTarget, onCancelTask,
     }} />
   );
@@ -379,7 +374,13 @@ export function LiveVoicePanelContent({
     >
       {face && (
         <div className="flex min-h-11 items-center gap-(--layout-gap) mouse:min-h-7">
-          <face.Icon className={`size-(--icon-row) shrink-0 ${face.ink}`} />
+          {stoppable ? (
+            <Button size="icon" variant="ghost" aria-label="Stop speech" title="Stop speech" onClick={onStopSpeech}>
+              <StopIcon />
+            </Button>
+          ) : (
+            <face.Icon className={`size-(--icon-row) shrink-0 ${face.ink}`} />
+          )}
           <div role="status" className="min-w-0 flex-1">
             <p className={`type-detail emphasis-strong ${face.ink}`}>{face.title}</p>
             {details.length > 0 && (
@@ -456,7 +457,7 @@ function voicePresentation({ connecting, waiting, view, reason }: {
 }
 
 function VoiceActions({
-  toolbar, face, details, live, status, onMute, stoppable, onStopSpeech, onEnd, menu, setMenu, view,
+  toolbar, face, details, live, status, onMute, onEnd, view,
   onOutputMute, cancelTarget, onCancelTask,
 }: {
   toolbar: Element | null | undefined;
@@ -465,47 +466,46 @@ function VoiceActions({
   live: boolean;
   status: NonNullable<ReturnType<typeof voicePresentation>['status']>;
   onMute: (muted: boolean) => void;
-  stoppable: boolean;
-  onStopSpeech: () => void;
   onEnd: () => void;
-  menu: MenuPosition | null;
-  setMenu: React.Dispatch<React.SetStateAction<MenuPosition | null>>;
   view: LiveVoiceView | null;
   onOutputMute: (muted: boolean) => void;
   cancelTarget: string | null;
   onCancelTask: (turnId: string) => void;
 }) {
-  // One button for what the reader wants now: stop the speech, or close the microphone.
-  const stopsSpeech = stoppable && status.state === 'speaking';
-  const end = (
-    <Button size="inline" variant="ghost" className="shrink-0 gap-(--layout-xs) px-0 text-err-ink enabled:hover:text-err" aria-label="End voice mode" title="End voice mode" onClick={onEnd}>
-      <EndVoiceIcon className="size-(--icon-row)" />
-      End voice
-    </Button>
-  );
+  const mic = status.muted ? 'Unmute microphone' : 'Mute microphone';
+  const sound = view?.outputMuted ? 'Unmute speech' : 'Mute speech';
   return (
     <div className="flex shrink-0 items-center icon-row">
       {toolbar && <span className="sr-only" role="status">{[face.title, ...details].join('. ')}</span>}
       {live ? (
-        <Button
-          size="icon"
-          variant="ghost"
-          className={toolbar ? face.ink : undefined}
-          aria-label={stopsSpeech ? 'Stop speech' : status.muted ? 'Unmute microphone' : 'Mute microphone'}
-          title={stopsSpeech ? 'Stop speech' : status.muted ? 'Unmute microphone' : 'Mute microphone'}
-          aria-pressed={stopsSpeech ? undefined : status.muted}
-          onClick={() => stopsSpeech ? onStopSpeech() : onMute(!status.muted)}
-        >
-          {toolbar || stopsSpeech ? <face.Icon /> : status.muted ? <MicIcon /> : <MicOffIcon />}
-        </Button>
+        <>
+          <Button
+            size="icon" variant="ghost" className={status.muted ? 'text-muted' : 'text-ok-ink'}
+            aria-label={mic} title={mic} aria-pressed={status.muted} onClick={() => onMute(!status.muted)}
+          >
+            {status.muted ? <MicOffIcon /> : <MicIcon />}
+          </Button>
+          {view?.speaks && (
+            <Button
+              size="icon" variant="ghost" className={view.outputMuted ? 'text-muted' : 'text-ok-ink'}
+              aria-label={sound} title={sound} aria-pressed={view.outputMuted} onClick={() => onOutputMute(!view.outputMuted)}
+            >
+              {view.outputMuted ? <SpeakerMutedIcon /> : <SpeakerIcon />}
+            </Button>
+          )}
+        </>
       ) : toolbar ? (
         <LoadingIcon className="size-(--icon-row) text-accent-ink" />
       ) : null}
-      {end}
-      <VoiceOptions {...{
-        live, menu, setMenu, view, onOutputMute, cancelTarget, onCancelTask,
-        onMute: stopsSpeech ? onMute : undefined, onStopSpeech: stoppable && !stopsSpeech ? onStopSpeech : undefined,
-      }} />
+      <Button size="icon" variant="ghost" className="text-err-ink enabled:hover:text-err" aria-label="End voice mode" title="End voice" onClick={onEnd}>
+        <EndVoiceIcon />
+      </Button>
+      {/* The standalone panel has no composer to host the task action. */}
+      {!toolbar && cancelTarget && (
+        <Button size="icon" variant="ghost" className="text-err-ink" aria-label="Cancel voice task" title="Cancel voice task" onClick={() => onCancelTask(cancelTarget)}>
+          <StopIcon />
+        </Button>
+      )}
     </div>
   );
 }
@@ -539,78 +539,6 @@ function VoiceNotices({
         </p>
       )}
       <VoiceConsent {...{ status, mobile, allowMobileTest, onAllowMobileTest, onDismiss, disabled, onStart }} />
-    </>
-  );
-}
-
-function VoiceOptions({ live, menu, setMenu, view, onMute, onStopSpeech, onOutputMute, cancelTarget, onCancelTask }: {
-  /** Set while the button beside the menu does something else. */
-  onMute: ((muted: boolean) => void) | undefined;
-  onStopSpeech: (() => void) | undefined;
-  live: boolean;
-  menu: MenuPosition | null;
-  setMenu: React.Dispatch<React.SetStateAction<MenuPosition | null>>;
-  view: LiveVoiceView | null;
-  onOutputMute: (muted: boolean) => void;
-  cancelTarget: string | null;
-  onCancelTask: (turnId: string) => void;
-}) {
-  return (
-    <>
-      {live && (
-        <>
-          <Button
-            size="icon"
-            aria-label="More voice controls"
-            variant="ghost"
-            aria-haspopup="dialog"
-            aria-expanded={menu !== null}
-            onClick={(event) =>
-              setMenu(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))
-            }
-          >
-            <MoreIcon className="size-(--icon-action)" />
-          </Button>
-          {menu && view && (
-            <DropdownMenu open onOpenChange={() => setMenu(null)}><DropdownMenuContent label="More voice controls" at={menu}>
-              {onMute && <DropdownMenuItem
-                title="Mute microphone"
-                icon={<MicOffIcon className="size-(--icon-row)" />}
-                onSelect={() => {
-                  setMenu(null);
-                  onMute(true);
-                }}
-              />}
-              {onStopSpeech && <DropdownMenuItem
-                title="Stop speech"
-                icon={<StopIcon className="size-(--icon-row)" />}
-                onSelect={() => {
-                  setMenu(null);
-                  onStopSpeech();
-                }}
-              />}
-              {view.speaks && <DropdownMenuItem
-                title={view.outputMuted ? 'Unmute speech' : 'Mute speech'}
-                icon={<SpeakerIcon className="size-(--icon-row)" />}
-                onSelect={() => {
-                  setMenu(null);
-                  onOutputMute(!view.outputMuted);
-                }}
-              />}
-              <DropdownMenuItem
-                title="Cancel voice task"
-                icon={<CloseIcon className="size-(--icon-row)" />}
-                variant="destructive"
-                disabled={!cancelTarget}
-                onSelect={() => {
-                  setMenu(null);
-                  if (cancelTarget) onCancelTask(cancelTarget);
-                }}
-              />
-            </DropdownMenuContent></DropdownMenu>
-          )}
-        </>
-      )}
     </>
   );
 }

@@ -186,10 +186,10 @@ describe('hands-free panel', () => {
       for (const other of ['Speaking', 'Waiting for you', 'Microphone muted', 'Listening']) {
         expect(screen.queryAllByText(other, { selector: 'p' })).toHaveLength(other === headline ? 1 : 0);
       }
-      // One button for what the reader wants now. The menu has the other action.
-      expect(screen.queryByRole('button', { name: 'Stop speech' }) !== null).toBe(headline === 'Speaking');
-      expect(screen.queryByRole('button', { name: /mute microphone/i }) !== null).toBe(headline !== 'Speaking');
-      expect(screen.getByRole('button', { name: 'End voice mode' })).toHaveTextContent('End voice');
+      expect(screen.queryByRole('button', { name: 'More voice controls' })).toBeNull();
+      expect(screen.getByRole('button', { name: /mute microphone/i })).toHaveAttribute('aria-pressed', String(muted));
+      expect(screen.getByRole('button', { name: 'Mute speech' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'End voice mode' })).toHaveTextContent(/^$/);
       expect(screen.getByText(taskLabel)).toBeInTheDocument();
       expect(screen.getByText(outputLabel)).toBeInTheDocument();
       expect(screen.getByText('Choose a task with the task controls.')).toBeInTheDocument();
@@ -210,9 +210,7 @@ describe('hands-free panel', () => {
       />,
     );
     expect(screen.getByText('Answers in text')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'More voice controls' }));
-    expect(screen.getByText('Cancel voice task')).toBeInTheDocument();
-    expect(screen.queryByText(/mute speech/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /mute speech/i })).toBeNull();
   });
   /** A gateway without the speech model, as after a new installation. */
   function silentGateway(model: () => VoiceModel) {
@@ -364,7 +362,10 @@ describe('hands-free panel', () => {
       Socket.last.onmessage?.({ data: JSON.stringify({ type: 'session.state', state: { ...state, agent: 'running', running_turn_id: 't' } }) });
       Socket.last.onmessage?.({ data: JSON.stringify({ type: 'utterance.admitted', utterance_id: 2, turn_id: 'q', idempotency_key: 'v:2', status: 'queued' }) });
     });
-    fireEvent.click(screen.getByRole('button', { name: 'More voice controls' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mute speech' }));
+    expect(screen.getByRole('button', { name: 'Unmute speech' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Unmute speech' }));
+    expect(screen.getByRole('button', { name: 'Unmute microphone' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel voice task' }));
     expect(Socket.last.send).toHaveBeenCalledWith(JSON.stringify({ type: 'task.cancel', turn_id: 't' }));
     fireEvent.click(screen.getByRole('button', { name: 'End voice mode' }));
