@@ -320,7 +320,7 @@ fn begin(id: IdentityId) -> Vec<u8> {
     .unwrap()
 }
 
-async fn challenge(http: &Http<'_, '_>, id: IdentityId) -> Challenge {
+pub(crate) async fn challenge(http: &Http<'_, '_>, id: IdentityId) -> Challenge {
     serde_json::from_slice(&post(http, BEGIN, &[], &begin(id), StatusCode::OK).await).unwrap()
 }
 
@@ -336,7 +336,7 @@ pub async fn login(http: &Http<'_, '_>, phone: &Device<'_>) -> String {
     finish_once(http, &challenge(http, phone.id).await, phone).await
 }
 
-async fn renewal(http: &Http<'_, '_>, ticket: &str) -> Challenge {
+pub(crate) async fn renewal(http: &Http<'_, '_>, ticket: &str) -> Challenge {
     let headers = [(Header::Authorization, ticket)];
     serde_json::from_slice(&post(http, RENEW, &headers, b"{}", StatusCode::OK).await).unwrap()
 }
@@ -382,7 +382,11 @@ async fn rotate(
     rotated
 }
 
-async fn finish_once(http: &Http<'_, '_>, attempt: &Challenge, phone: &Device<'_>) -> String {
+pub(crate) async fn finish_once(
+    http: &Http<'_, '_>,
+    attempt: &Challenge,
+    phone: &Device<'_>,
+) -> String {
     let finish = proof(attempt, phone);
     let body = post(http, FINISH, &[], &finish, StatusCode::OK).await;
     let login: Login = serde_json::from_slice(&body).unwrap();

@@ -87,18 +87,36 @@ async fn rejected(http: &Http<'_, '_>, ticket: &str) {
 #[cfg(debug_assertions)]
 #[test]
 fn fresh_local_uses_gateway_data_routes() {
-    gateway_commands(false);
+    gateway_commands(Scenario::Restart);
 }
 
 #[cfg(debug_assertions)]
 #[test]
 #[ignore = "waits for the real LOCAL CLI batch deadline"]
 fn local_cli_drains_before_session_rotation() {
-    gateway_commands(true);
+    gateway_commands(Scenario::Rotation);
 }
 
 #[cfg(debug_assertions)]
-fn gateway_commands(hold_open: bool) {
+mod python;
+
+#[cfg(debug_assertions)]
+#[test]
+#[ignore = "requires the workspace Python SDK virtual environment"]
+fn local_python_native_over_http() {
+    gateway_commands(Scenario::Python);
+}
+
+#[cfg(debug_assertions)]
+enum Scenario {
+    Restart,
+    Rotation,
+    Python,
+}
+
+#[cfg(debug_assertions)]
+fn gateway_commands(scenario: Scenario) {
+    let hold_open = matches!(scenario, Scenario::Rotation);
     use std::{
         io::BufRead,
         process::{Command, Stdio},
@@ -155,7 +173,16 @@ fn gateway_commands(hold_open: bool) {
             .output()
             .unwrap()
     };
-    for attempt in 0..if hold_open { 1 } else { 3 } {
+    let sdk = matches!(scenario, Scenario::Python).then(|| {
+        let device = Client::new(97);
+        let target = super::native::enroll(&host, &device);
+        (device, target)
+    });
+    for attempt in 0..if matches!(scenario, Scenario::Restart) {
+        3
+    } else {
+        1
+    } {
         let revoked = attempt == 2;
         if revoked {
             host.unlocked(|devices| {
@@ -296,6 +323,9 @@ fn gateway_commands(hold_open: bool) {
                         assert_eq!(waiting.await, StatusCode::OK);
                         assert_eq!(generation(), slow_generation + 1);
                     }
+                }
+                if let Some((device, target)) = &sdk {
+                    python::exercise(address, device, target).await;
                 }
                 let health = hyper::Request::get("/healthz")
                     .body(http_body_util::Full::new(hyper::body::Bytes::new()))

@@ -8,6 +8,19 @@ use vis_crypto::jws::Invalid;
 
 use super::super::cli::Channel;
 
+pub(super) fn enroll(host: &Host, device: &Client) -> crate::client_proof::enrollment::Target {
+    host.unlocked(|devices| {
+        let document = devices
+            .begin_on(device.genesis.clone(), [1; 32], Surface::Native)?
+            .to_vec();
+        devices.test_finish(&device.proof(&document), |review| {
+            assert_eq!(review.target.surface, Surface::Native);
+            Ok(sha256_hex(&document))
+        })
+    })
+    .unwrap()
+}
+
 #[test]
 fn one_unlock_serves_multiple_commands_but_not_a_revoked_device() {
     let host = Host::new();
@@ -296,17 +309,7 @@ fn native_owner_cli_uses_only_the_approved_surface_after_restart() {
     let device = Client::new(97);
     let browser = Client::new(101);
     host.enroll(&browser);
-    let target = host
-        .unlocked(|devices| {
-            let document = devices
-                .begin_on(device.genesis.clone(), [1; 32], Surface::Native)?
-                .to_vec();
-            devices.test_finish(&device.proof(&document), |review| {
-                assert_eq!(review.target.surface, Surface::Native);
-                Ok(sha256_hex(&document))
-            })
-        })
-        .unwrap();
+    let target = enroll(&host, &device);
     let keys = pair(device.seed);
     let read = |_| Ok(Zeroizing::new(PASSWORD.to_vec()));
     let launcher = LocalPassphrase::new(&host.root, &host.home).reading(&read);
