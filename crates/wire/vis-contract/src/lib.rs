@@ -78,6 +78,7 @@ pub mod state;
 pub mod steps;
 pub mod strict;
 pub mod task;
+pub mod transcription;
 pub mod turns;
 pub mod usage;
 pub mod view;

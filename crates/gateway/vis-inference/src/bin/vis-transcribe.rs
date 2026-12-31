@@ -10,7 +10,9 @@
 )]
 
 use std::{env, ffi::OsString, path::Path, process::ExitCode};
-use vis_inference::transcription::{self, Code, Event, Failure, Transcript, error, status};
+use vis_inference::transcription::{
+    self, ErrorCode, Event, Failure, Transcript, error, line, status,
+};
 use vis_inference::{ConfidenceMethod, Transcriber, TranscriptMode};
 
 const USAGE: &str = "Usage:
@@ -24,24 +26,22 @@ const USAGE: &str = "Usage:
 )]
 fn main() -> ExitCode {
     let args = env::args_os().skip(1).collect::<Vec<_>>();
-    match run(&args, |event| println!("{event}")) {
-        Ok(result) => {
-            println!("{result}");
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            println!("{error}");
-            ExitCode::FAILURE
-        }
-    }
+    let reply = run(&args, |event| println!("{}", line(Ok(event))));
+    let code = if reply.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    };
+    println!("{}", line(reply));
+    code
 }
 
-fn real(count: usize) -> f64 {
-    f64::from(u32::try_from(count).unwrap_or(u32::MAX))
+fn real(count: impl TryInto<u32>) -> f64 {
+    f64::from(count.try_into().unwrap_or(u32::MAX))
 }
 
 fn run(args: &[OsString], mut emit: impl FnMut(Event)) -> Result<Event, Failure> {
-    let usage = || error(Code::InvalidArguments, USAGE);
+    let usage = || error(ErrorCode::InvalidArguments, USAGE);
     let (command, options) = args.split_first().ok_or_else(usage)?;
     let mut models_dir = None;
     let mut language = None;
@@ -66,7 +66,7 @@ fn run(args: &[OsString], mut emit: impl FnMut(Event)) -> Result<Event, Failure>
                     Some("arithmetic") => ConfidenceMethod::Arithmetic,
                     _ => {
                         return Err(error(
-                            Code::UnsupportedConfidenceMethod,
+                            ErrorCode::UnsupportedConfidenceMethod,
                             "Use geometric or arithmetic",
                         ));
                     }
@@ -92,14 +92,19 @@ fn run(args: &[OsString], mut emit: impl FnMut(Event)) -> Result<Event, Failure>
                     progress: percent as f64 / 100.0,
                 });
             })
-            .map_err(|_| error(Code::InstallFailed, "Could not install the speech models"))?;
+            .map_err(|_| {
+                error(
+                    ErrorCode::InstallFailed,
+                    "Could not install the speech models",
+                )
+            })?;
             Ok(status(dir))
         }
         Some("transcribe") if !inputs.is_empty() => transcribe(
             dir,
             &inputs,
             language.flatten(),
-            mode.unwrap_or_default(),
+            mode.unwrap_or(TranscriptMode::Verbatim),
             confidence_method.unwrap_or_default(),
             emit,
         ),
@@ -119,17 +124,20 @@ fn transcribe(
         .map_err(|_| {
             let models = Transcriber::status(dir);
             if models.asr && models.vad {
-                error(Code::ModelLoadFailed, "Could not load the speech models")
+                error(
+                    ErrorCode::ModelLoadFailed,
+                    "Could not load the speech models",
+                )
             } else {
                 error(
-                    Code::ModelsMissing,
+                    ErrorCode::ModelsMissing,
                     "Install both speech models before transcribing",
                 )
             }
         })?
         .with_confidence_method(confidence_method);
     let mut result = Transcript::default();
-    for (index, path) in inputs.iter().enumerate() {
+    for (index, path) in (0_u64..).zip(inputs) {
         let failure = |code, message: &str| Failure {
             input_index: Some(index),
             ..error(code, message)
@@ -141,16 +149,23 @@ fn transcribe(
             });
         };
         progress(0);
-        let wav = vis_inference_c::Wav::open(path)
-            .map_err(|_| failure(Code::InvalidWav, "Expected a 16 kHz PCM16 or float32 WAV"))?;
+        let wav = vis_inference_c::Wav::open(path).map_err(|_| {
+            failure(
+                ErrorCode::InvalidWav,
+                "Expected a 16 kHz PCM16 or float32 WAV",
+            )
+        })?;
         if wav.sample_count() == 0 {
-            return Err(failure(Code::InvalidWav, "The WAV contains no samples"));
+            return Err(failure(
+                ErrorCode::InvalidWav,
+                "The WAV contains no samples",
+            ));
         }
         let row = transcriber
             .transcribe_wav(wav, language, mode, &mut progress)
             .map_err(|_| {
                 failure(
-                    Code::TranscriptionFailed,
+                    ErrorCode::TranscriptionFailed,
                     "Could not transcribe the recording",
                 )
             })?;
@@ -188,7 +203,7 @@ mod tests {
         result.append(1, AsrResult::default());
         result.append(
             2,
-            AsrResult::from_words(vec![word("Tak.", 0.32, 0.68, Some(0.75))], None),
+            AsrResult::from_words(vec![word("Tak.", 0.32, 0.68, Some(0.72))], None),
         );
         assert_eq!(
             json!(result.into_event(None)),
@@ -201,7 +216,7 @@ mod tests {
                 "words": [
                     {"input_index": 0, "start_ms": 120, "end_ms": 500, "text": "Dzień"},
                     {"input_index": 0, "start_ms": 600, "end_ms": 1100, "text": "dobry!"},
-                    {"input_index": 2, "start_ms": 320, "end_ms": 680, "text": "Tak.", "confidence": 0.75}
+                    {"input_index": 2, "start_ms": 320, "end_ms": 680, "text": "Tak.", "confidence": 0.72}
                 ]
             })
         );
@@ -233,16 +248,22 @@ mod tests {
                 .split_whitespace()
                 .map(OsString::from)
                 .collect::<Vec<_>>();
-            assert_eq!(run(&args, |_| {}).unwrap_err().code, Code::InvalidArguments);
+            assert_eq!(
+                run(&args, |_| {}).unwrap_err().code,
+                ErrorCode::InvalidArguments
+            );
         }
     }
 
     #[test]
     fn unsupported_choices_fail_before_opening_models_or_audio() {
         for (flag, code) in [
-            ("--confidence-method min", Code::UnsupportedConfidenceMethod),
-            ("--mode raw", Code::UnsupportedMode),
-            ("--language xx", Code::UnsupportedLanguage),
+            (
+                "--confidence-method min",
+                ErrorCode::UnsupportedConfidenceMethod,
+            ),
+            ("--mode raw", ErrorCode::UnsupportedMode),
+            ("--language xx", ErrorCode::UnsupportedLanguage),
         ] {
             let args = format!("transcribe --models-dir missing --input recording.wav {flag}")
                 .split_whitespace()

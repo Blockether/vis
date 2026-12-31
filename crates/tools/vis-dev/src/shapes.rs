@@ -4,7 +4,7 @@
 //! `model` reads the schemas. `list` names the shapes that Rust code uses. `types` reads them and
 //! each shape that they lead to, and refuses a form that it cannot say without a loss. `rust`
 //! prints these types, and `events` the enum of the session events. `typescript` prints every
-//! definition of the wire schemas. `schema` joins the parts of an object, and `sdk` prints the
+//! definition of the wire schemas, and the types of the speech package. `schema` joins the parts of an object, and `sdk` prints the
 //! answers of the routes and the events.
 use std::{
     io,
@@ -53,6 +53,9 @@ pub(crate) fn generate(root: &Path) -> io::Result<Vec<(PathBuf, String)>> {
     }
     let types = typescript::print(&documents).map_err(io::Error::other)?;
     files.push(("apps/vis-companion/src/lib/wire.generated.ts".into(), types));
+    let types = typescript::print_file(&documents, "transcription").map_err(io::Error::other)?;
+    let path = "packages/vis-speech/src/transcription.generated.ts";
+    files.push((path.into(), types));
     let types = sdk::print(&documents).map_err(io::Error::other)?;
     let sdk = "crates/gateway/vis-python-runtime/sdk/src/blockether/vis";
     files.push((Path::new(sdk).join("_types_generated.py"), types));

@@ -23,6 +23,7 @@ use tokio::{sync::watch, task::JoinSet, time::Instant};
 use vis_codec::{id::is_uuid, lock::Lock};
 use vis_contract::{
     base64::base64_encode,
+    transcription::Language,
     voice::{
         VoiceLimits, VoiceLiveCapabilities, VoiceLiveStart, VoiceReceipt, VoiceSnapshot,
         VoiceState, VoiceStateCapture, VoiceStateOutput, VoiceStateUtterance,
@@ -30,7 +31,7 @@ use vis_contract::{
 };
 use vis_gateway_core::{
     ApiError, Gateway, Header,
-    ports::{ASR_LANGUAGES, LiveReadiness, Random, SpeechLanguage, SpeechSession},
+    ports::{LiveReadiness, Random, SpeechLanguage, SpeechSession},
     services::{ApiFuture, LiveKind, LiveStart, LiveTalk, VoiceMedia, VoiceTicket},
     voice_session::{TicketAdmission, close_state, initial_state},
 };
@@ -48,7 +49,9 @@ const PATH_MARKER: &str = "/voice/live/";
 fn asr_language(tag: &str) -> SpeechLanguage {
     match tag.split('-').next().unwrap_or_default() {
         "" | "auto" => SpeechLanguage::Learned,
-        primary if ASR_LANGUAGES.contains(&primary) => SpeechLanguage::Named(primary.to_owned()),
+        primary if Language::from_wire(primary).is_some() => {
+            SpeechLanguage::Named(primary.to_owned())
+        }
         _ => SpeechLanguage::Detected,
     }
 }

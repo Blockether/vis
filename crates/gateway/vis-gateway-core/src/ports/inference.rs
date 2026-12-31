@@ -11,6 +11,7 @@ use vis_contract::{
     },
     gateway::LoadedModels,
     generation::{Generation, GenerationModels},
+    transcription::Language,
     voice::{
         SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice, VoiceEdit,
         VoiceLimits, VoiceLiveCapabilities, VoiceLiveEngines, VoiceLiveProfile,
@@ -281,7 +282,10 @@ impl LiveReadiness {
                     sample_rate,
                     max_samples: sample_rate * limits.max_utterance_ms / 1000,
                     providers: self.asr_providers.clone(),
-                    languages: ASR_LANGUAGES.map(str::to_owned).into(),
+                    languages: Language::ALL
+                        .iter()
+                        .map(|language| language.wire().to_owned())
+                        .collect(),
                     concurrency: 1,
                     abort_bound_ms: None,
                 },
@@ -338,12 +342,6 @@ const LIVE_CLIENTS: [&str; 4] = [
     "tui_headset",
 ];
 
-/// Languages the recognizer can be told to expect.
-pub const ASR_LANGUAGES: [&str; 21] = [
-    "az", "ba", "be", "de", "en", "es", "fr", "hy", "it", "ka", "kk", "ky", "nl", "pl", "pt", "ro",
-    "ru", "tg", "tk", "tt", "uz",
-];
-
 /// The language of a voice session, as its client names it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum SpeechLanguage {
@@ -352,7 +350,7 @@ pub enum SpeechLanguage {
     Learned,
     /// The recognizer does not know the named language, so it detects one.
     Detected,
-    /// One of [`ASR_LANGUAGES`].
+    /// The word of a [`Language`].
     Named(String),
 }
 
