@@ -79,12 +79,12 @@ Vis ends with a spoken result or question. Progress is separate. Ask for a silen
 
 | Companion control | Effect |
 |---|---|
-| **Mute microphone** | Stop capture. Speech from before the mute still becomes a request. |
+| **Mute microphone** | The green microphone. Stop capture. Speech from before the mute still becomes a request. |
 | **Unmute microphone** | Resume capture from the interface. A muted microphone cannot hear an unmute command. |
-| **Stop speech** | Stop playback and clear queued audio. The task continues. |
-| **Mute speech** | Mute output separately from input. |
-| **End voice mode** | Close voice devices. Tasks continue. |
-| **Cancel voice task** | Request normal task cancellation. Completed actions stay in place. |
+| **Stop speech** | Takes the place of the microphone while Vis speaks. Stop playback and clear queued audio. The task continues. |
+| **Mute speech** | In the **…** menu. Mute output separately from input. |
+| **End voice** | Takes the place of the send button. Close voice devices. Tasks continue. |
+| **Cancel voice task** | In the **…** menu. Request normal task cancellation. Completed actions stay in place. |
 | **Send now** | Pass queued messages to the running task at its next step. |
 
 Say "Stop speaking" or "End voice mode" for the same audio controls. Misheard commands can become requests. Synthetic tests missed some "End voice mode" commands. Use the interface if a command fails.

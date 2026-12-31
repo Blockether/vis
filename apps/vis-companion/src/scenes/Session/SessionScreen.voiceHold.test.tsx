@@ -808,7 +808,9 @@ it('replaces live speech in the dictation preview and clears it on end', async (
     expect(screen.queryByRole('region', { name: 'Hands-free voice' })).toBeNull();
     change({ transcript: 'One two', final: true });
     expect(editor().value).toBe('One two');
-    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+    // Voice sends by itself, so the place of Send ends the voice.
+    expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'End voice mode' })).toBeVisible();
     change({
       transcript: '',
       state: {
@@ -817,8 +819,8 @@ it('replaces live speech in the dictation preview and clears it on end', async (
       },
     });
     expect(editor().value).toBe('');
-    expect(screen.getByRole('button', { name: 'Mute microphone' })).toHaveClass('text-warn');
-    expect(screen.getByRole('button', { name: 'Stop speech' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Stop speech' })).toHaveClass('text-warn');
+    expect(screen.queryByRole('button', { name: 'Mute microphone' })).toBeNull();
     change({ muted: true });
     expect(screen.getByRole('button', { name: 'Unmute microphone' })).toHaveClass('text-muted');
   } finally {

@@ -1,5 +1,5 @@
 import { VoiceControls } from './VoiceControls';
-import { Button, ButtonBase } from '@/components/Button/Button';
+import { Button } from '@/components/Button/Button';
 import { ComposerAttachmentPicker } from '@/components/ComposerAttachmentPicker/ComposerAttachmentPicker';
 import { ComposerPayloadShelf } from '@/scenes/ComposerPayloadShelf/ComposerPayloadShelf';
 import { ComposerResponseControls } from '@/components/ComposerResponseControls/ComposerResponseControls';
@@ -12,44 +12,10 @@ import {
   ConversationComposer,
 } from '@/components/ConversationComposer/ConversationComposer';
 import { StopIcon } from '@/components/Icons/Icons';
-import { downloadArtifact } from '@/lib/artifact-share';
 import { keepKeyboard } from '@/lib/keyboard';
 import { MemberModelPicker } from '@/scenes/Router/RouterScreen';
 import { DraftEditor } from './DraftEditor';
 import type { SessionViewModel } from './model';
-
-function ComposerNotice({ model }: { model: SessionViewModel }) {
-  const { notice, setComposerNotice, composerNotice } = model.draftAttachments;
-
-  return (
-    <>
-      {composerNotice && (
-        <div className="pointer-events-none absolute bottom-full left-0 mb-(--layout-sm) flex max-w-full items-center max-sm:left-(--layout-edge) max-sm:max-w-[calc(100%-2*var(--layout-edge))] gap-(--layout-xs) whitespace-pre-line border border-dialog-edge bg-panel px-(--layout-sm) py-(--layout-hairline) face-app type-session-badge text-dialog-hint transition-[opacity,transform,translate,scale,rotate] starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
-          <span className="min-w-0 break-words">{composerNotice}</span>
-          {typeof notice === 'object' && notice?.recording && (
-            <ButtonBase
-              type="button"
-              className="pointer-events-auto shrink-0 underline"
-              onClick={() => {
-                if (notice.recording) downloadArtifact(notice.recording, 'dictation.wav');
-              }}
-            >
-              Save audio
-            </ButtonBase>
-          )}
-          <Button variant="close"
-            type="button"
-            size="sm"
-            className="pointer-events-auto"
-            aria-label="Dismiss notice"
-            onMouseDown={keepKeyboard}
-            onClick={() => setComposerNotice(null)}
-          />
-        </div>
-      )}
-    </>
-  );
-}
 
 function ComposerRecorder({ model }: { model: SessionViewModel }) {
   const { sid } = model.route;
@@ -92,7 +58,7 @@ function ComposerRecorder({ model }: { model: SessionViewModel }) {
 function ComposerActions({ model }: { model: SessionViewModel }) {
   const { isArchived } = model.conversation;
   const { running, runningTurn } = model.turnState;
-  const { voicePhase, setVoiceToolbar, speechDownload } = model.voiceState;
+  const { voicePhase, setVoiceToolbar, setVoiceEnd, speechDownload } = model.voiceState;
   const { inVoice } = model.speechTranscription;
   const { nativeBusy, attachmentIntake } = model.recorderOptions;
   const { attachmentCommands } = model.fileIntake;
@@ -150,14 +116,17 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
             </Button>
           </div>
         )}
-        <ConversationComposerSend
-          onSend={() => void send()}
-          onHold={running ? () => void send({ isNow: true }) : undefined}
-          // Read the live draft even if a native keyboard edit has not reached React yet.
-          disabled={inVoice || voicePhase !== 'idle' || nativeBusy || isArchived}
-          label={running ? 'Queue message' : 'Send message'}
-          title={running ? 'Queue behind the running turn. Ctrl+Enter or ⌘Enter sends it now' : 'Send'}
-        />
+        {/* Voice sends each message itself, so its End takes the place of Send. */}
+        {inVoice ? <div className="contents" ref={setVoiceEnd} /> : (
+          <ConversationComposerSend
+            onSend={() => void send()}
+            onHold={running ? () => void send({ isNow: true }) : undefined}
+            // Read the live draft even if a native keyboard edit has not reached React yet.
+            disabled={voicePhase !== 'idle' || nativeBusy || isArchived}
+            label={running ? 'Queue message' : 'Send message'}
+            title={running ? 'Queue behind the running turn. Ctrl+Enter or ⌘Enter sends it now' : 'Send'}
+          />
+        )}
       </ConversationComposerActions>
     </>
   );
@@ -202,7 +171,6 @@ export function ComposerCard({ model }: { model: SessionViewModel }) {
             commands={payloadCommands}
           />
 
-          <ComposerNotice model={model} />
 
           <ConversationComposerBody editor={<DraftEditor model={model} />} actions={<ComposerActions model={model} />} />
         </div>

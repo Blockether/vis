@@ -315,6 +315,8 @@ export class LiveVoiceSession {
           .toLowerCase();
         if (event.final && ['stop speaking', 'end voice mode'].includes(control)) {
           this.uncertainAdmissions.delete(event.utterance_id);
+          this.clearTranscript(event.utterance_id);
+          break;
         }
         if (this.transcriptRevision.size > 32)
           this.transcriptRevision.delete(this.transcriptRevision.keys().next().value!);
@@ -330,6 +332,7 @@ export class LiveVoiceSession {
         break;
       case 'utterance.rejected':
         this.uncertainAdmissions.delete(event.utterance_id);
+        this.clearTranscript(event.utterance_id);
         // Speech without words needs no notice. Only an overflow pauses input.
         if (event.reason === 'input_overflow')
           this.update({
@@ -340,6 +343,8 @@ export class LiveVoiceSession {
         break;
       case 'utterance.admitted':
         this.uncertainAdmissions.delete(event.utterance_id);
+        // The session shows the message now.
+        this.clearTranscript(event.utterance_id);
         if (!this.ownedTurns.has(event.turn_id)) {
           this.ownedTurns.set(event.turn_id, 'admitted');
           if (!this.view.outputMuted && !this.suppressed) this.playback.cue('admitted');
@@ -395,6 +400,10 @@ export class LiveVoiceSession {
         break;
     }
   }
+  /** The words of a finished utterance leave the message box, unless newer speech is there. */
+  private clearTranscript(utteranceId: number): void {
+    if (utteranceId === this.utteranceId) this.update({ transcript: '', final: false });
+  }
   private applyState(state: VoiceState): void {
     if (!this.opened || state.voice_session_id !== this.opened.voice_session_id)
       throw new Error('Voice session identity does not match.');
@@ -438,6 +447,9 @@ export class LiveVoiceSession {
         } catch (error) {
           void this.stop(error instanceof Error ? error.message : 'Voice capture failed.', true);
         }
+      }, () => {
+        if (this.stopped || this.captureGeneration !== generation) return;
+        this.update({ message: 'Part of your speech was lost because this device is busy. Check the text that was sent.' });
       })
       .catch((error: unknown) => {
         if (!this.stopped && this.captureGeneration === generation)

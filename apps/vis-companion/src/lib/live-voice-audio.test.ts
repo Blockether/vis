@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BrowserLiveVoiceAudio, createLiveVoiceAudio, liveVoiceDeviceReason, liveVoiceNeedsVerification } from './live-voice-audio';
+import { BrowserLiveVoiceAudio, CaptureClock, createLiveVoiceAudio, liveVoiceDeviceReason, liveVoiceNeedsVerification } from './live-voice-audio';
 import { NativeLiveVoiceAudio } from './live-voice-native-audio';
 
 const native = vi.hoisted(() => ({ value: false, available: true, platform: 'ios' }));
@@ -25,6 +25,8 @@ class FakeNode {
 }
 class FakeContext extends EventTarget {
   static last: FakeContext;
+  static all: FakeContext[] = [];
+  readonly options?: AudioContextOptions;
   state = 'suspended';
   currentTime = 0;
   baseLatency = 0.02;
@@ -32,9 +34,11 @@ class FakeContext extends EventTarget {
   destination = {};
   audioWorklet = { addModule: vi.fn(async () => undefined) };
   sources: FakeNode[] = [];
-  constructor() {
+  constructor(options?: AudioContextOptions) {
     super();
+    this.options = options;
     FakeContext.last = this;
+    FakeContext.all.push(this);
   }
   resume = vi.fn(async () => {
     this.state = 'running';
@@ -78,6 +82,7 @@ function audio() {
 }
 beforeEach(() => {
   vi.useFakeTimers();
+  FakeContext.all = [];
   native.value = false;
   native.available = true;
   native.platform = 'ios';
@@ -282,6 +287,33 @@ describe('browser live audio lifecycle', () => {
     } finally {
       hidden.mockRestore();
     }
+  });
+  // User report: a long sentence arrived with half of its sound missing on a busy machine.
+  it('captures in its own context with a long buffer and closes both', async () => {
+    const value = audio();
+    await value.prepare(vi.fn());
+    await value.capture(vi.fn());
+    const [capture, output] = FakeContext.all;
+    expect([capture.options?.latencyHint, output.options?.latencyHint]).toEqual(['playback', 'interactive']);
+    expect(capture.createMediaStreamSource).toHaveBeenCalledTimes(1);
+    expect(output.createMediaStreamSource).not.toHaveBeenCalled();
+    value.close();
+    expect(FakeContext.all.map((context) => context.close.mock.calls.length)).toEqual([1, 1]);
+  });
+  it('reports lost sound once, but not frames that only come late', async () => {
+    const value = audio();
+    await value.prepare(vi.fn());
+    const lost = vi.fn();
+    await value.capture(vi.fn(), lost);
+    for (let i = 0; i < 300; i++) {
+      await vi.advanceTimersByTimeAsync(40);
+      FakeWorklet.last.port.onmessage?.({ data: new Int16Array(480) });
+    }
+    expect(lost).toHaveBeenCalledTimes(1);
+    const clock = new CaptureClock();
+    // Two seconds without a frame, then all of them at once.
+    const reports = Array.from({ length: 400 }, (_, i) => clock.frame(480, Math.max(i * 20, i < 200 && i > 100 ? 4000 : 0)));
+    expect(reports).not.toContain(true);
   });
   it('selects gated native audio only when its app plugin is installed', () => {
     native.value = true;

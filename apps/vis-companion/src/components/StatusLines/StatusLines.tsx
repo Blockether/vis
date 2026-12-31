@@ -10,8 +10,8 @@ export type StatusLine = {
   /** Unique in the list. It keeps the line in place while its text changes. */
   id: string;
   text: string;
-  /** `failed` has no bar and no dots. */
-  state: 'running' | 'failed';
+  /** Only `running` has a bar or dots. A `notice` tells one thing in full, on more lines if needed. */
+  state: 'running' | 'failed' | 'notice';
   /** From 0 to 1. Without it a running line ends in dots. */
   progress?: number;
   /** False if another control already announces the same text. */
@@ -22,28 +22,32 @@ export type StatusLine = {
   region?: string;
   summary?: string;
   retry?: { label: string; disabled: boolean; run(): void };
+  action?: { label: string; run(): void };
 };
 
-function Line({ id, text, state, progress, isAnnounced = true, onDismiss, dismissLabel, region, retry }: StatusLine) {
+function Line({ id, text, state, progress, isAnnounced = true, onDismiss, dismissLabel, region, retry, action }: StatusLine) {
   const isFailed = state === 'failed';
-  const shown = isFailed ? undefined : progress;
+  const isNotice = state === 'notice';
+  const shown = state === 'running' ? progress : undefined;
   const hasMeter = shown !== undefined;
   return (
     <div
       data-status-line={id}
       role={region ? 'region' : undefined}
       aria-label={region}
-      className={`col-span-full grid grid-cols-subgrid items-center border-b border-edge footer-row-height edge-inner sm:border-field-edge sm:last:border-b-0 ${FOOTER_TITLE} ${isFailed ? 'text-err-ink' : 'text-vis-message'}`}
+      className={`col-span-full grid grid-cols-subgrid items-center border-b border-edge ${isNotice ? 'min-h-[calc(var(--layout-footer-height)-var(--layout-pixel))] py-(--layout-xs)' : 'footer-row-height'} edge-inner sm:border-field-edge sm:last:border-b-0 ${FOOTER_TITLE} ${isFailed ? 'text-err-ink' : 'text-vis-message'}`}
     >
-      <span role={isAnnounced ? 'status' : undefined} title={text} className={`min-w-0 truncate ${hasMeter ? '' : 'col-span-2'}`}>
-        {text}{!isFailed && !hasMeter && '...'}
+      <span role={isAnnounced ? 'status' : undefined} title={text} className={`min-w-0 ${isNotice ? 'whitespace-pre-line break-words' : 'truncate'} ${hasMeter ? '' : 'col-span-2'}`}>
+        {text}{state === 'running' && !hasMeter && '...'}
       </span>
       {hasMeter && <ProgressMeter value={shown} label={text} />}
-      {(hasMeter || retry || onDismiss) && (
+      {(hasMeter || retry || action || onDismiss) && (
         <span className="col-start-3 flex items-center justify-end icon-row">
           {hasMeter && <span aria-hidden="true" className="figures-table">{Math.round(shown * 100)}%</span>}
           {retry && <Button variant="plain" className="relative vertical-target shrink-0 px-(--layout-sm) text-fg hover:text-accent-ink"
             aria-label={retry.label} disabled={retry.disabled} onMouseDown={keepKeyboard} onClick={retry.run}>Retry</Button>}
+          {action && <Button variant="plain" className="relative vertical-target shrink-0 px-(--layout-sm) text-fg hover:text-accent-ink"
+            onMouseDown={keepKeyboard} onClick={action.run}>{action.label}</Button>}
           {onDismiss && <Button variant="close" type="button" size="sm" aria-label={dismissLabel ?? 'Dismiss notice'} onMouseDown={keepKeyboard} onClick={onDismiss} />}
         </span>
       )}

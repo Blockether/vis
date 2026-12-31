@@ -39,6 +39,7 @@ export function useVoiceState({
   const [speechDownload, setSpeechDownload] = useState<VoiceDownload | null>(null);
   const [voiceFailure, setVoiceFailure] = useState<StatusLine | null>(null);
   const [voiceToolbar, setVoiceToolbar] = useState<HTMLDivElement | null>(null);
+  const [voiceEnd, setVoiceEnd] = useState<HTMLDivElement | null>(null);
   const [voiceControlsTarget, setVoiceControlsTarget] = useState<HTMLDivElement | null>(null);
   const [voiceStarting, setVoiceStarting] = useState(false);
   const voiceAcquisitionRef = useRef<VoiceAcquisition | null>(null);
@@ -89,7 +90,7 @@ export function useVoiceState({
   return {
     securePage, dictationPressRef, dictationPressedRef, settleDictationPress, voicePhase, setVoicePhase,
     dictationPreview, setVoicePreview, readingRef, voicePhaseRef, retryPendingVoiceRef, liveVoiceActive,
-    voiceFailure, setVoiceFailure, setLiveVoiceActive, speechDownload, setSpeechDownload, voiceToolbar, setVoiceToolbar, voiceControlsTarget, setVoiceControlsTarget,
+    voiceFailure, setVoiceFailure, setLiveVoiceActive, speechDownload, setSpeechDownload, voiceToolbar, setVoiceToolbar, voiceEnd, setVoiceEnd, voiceControlsTarget, setVoiceControlsTarget,
     voiceStarting, setVoiceStarting, voiceAcquisitionRef, voiceHandoffRef, voiceVisitRef, voiceMountedRef,
     liveVoiceRequest, setLiveVoiceRequest, reportDictation, dictatingElsewhere, deviceVoice, isVoiceHere,
     isVoiceElsewhere, isVoicePanelShown, voiceProgress, setVoiceProgress, voiceRequested,

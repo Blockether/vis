@@ -9,10 +9,11 @@ import { SessionArchivedBar } from '@/components/SessionArchivedBar/SessionArchi
 import { ArrowDownIcon } from '@/components/Icons/Icons';
 import { keepKeyboardInside } from '@/lib/keyboard';
 import { QueueFlight } from '@/lib/queue-flight';
+import { downloadArtifact } from '@/lib/artifact-share';
 import { speechOutput } from '@/lib/speech';
 import { liveVoicePanel } from './live-voice-panel';
 import { ComposerCard } from './ComposerCard';
-import { StatusLines, StatusToggle } from '@/components/StatusLines/StatusLines';
+import { StatusLines, StatusToggle, type StatusLine } from '@/components/StatusLines/StatusLines';
 import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
 import { voiceDownloadLines } from './voice-download-lines';
 import type { SessionViewModel } from './model';
@@ -76,6 +77,12 @@ function PhaseAndQueue({ model, joined, hideComposer }: { model: SessionViewMode
   const interrupted = takesInput && !hideComposer && model.voiceState.voiceFailure;
   const failedLines = lines.filter((line) => line.state === 'failed');
   const statusLines = lines.filter((line) => line.state === 'running');
+  const { notice, composerNotice, setComposerNotice } = model.draftAttachments;
+  const recording = typeof notice === 'object' ? notice?.recording : undefined;
+  const noticeLine: StatusLine | null = takesInput && !hideComposer && composerNotice ? {
+    id: 'composer-notice', state: 'notice', text: composerNotice, onDismiss: () => setComposerNotice(null),
+    ...(recording && { action: { label: 'Save audio', run: () => downloadArtifact(recording, 'dictation.wav') } }),
+  } : null;
   if (interrupted) statusLines.unshift(interrupted);
   const isRunning = runningTurn?.status === 'running';
   const hasStatus = isRunning && statusLines.length > 0;
@@ -97,7 +104,7 @@ function PhaseAndQueue({ model, joined, hideComposer }: { model: SessionViewMode
           {inPhaseLine && <QueueToggle count={queued.length} {...fold} />}
         </>
       )} />
-      <StatusLines lines={failedLines} />
+      <StatusLines lines={noticeLine ? [...failedLines, noticeLine] : failedLines} />
       {statusLines.length > 0 && (
         // Without a running line nothing can open the status, so it stays open.
         <CollapsibleContent id={statusFold.listId} open={!isRunning || statusFold.open} isKept growsUp>
@@ -130,6 +137,7 @@ function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: 
     setLiveVoiceActive,
     setSpeechDownload,
     voiceToolbar,
+    voiceEnd,
     voiceControlsTarget,
     voiceStarting,
     liveVoiceRequest,
@@ -170,6 +178,7 @@ function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: 
               startRequest={liveVoiceRequest.sid === sid ? liveVoiceRequest.count : 0}
               controlsTarget={voiceControlsTarget}
               toolbar={voiceToolbar}
+              endTarget={voiceEnd}
               disabled={voiceStarting || voicePhase !== 'idle'}
               onActive={setLiveVoiceActive}
               onDownload={setSpeechDownload}

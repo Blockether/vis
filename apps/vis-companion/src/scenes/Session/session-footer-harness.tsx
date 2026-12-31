@@ -8,6 +8,8 @@ import type { TurnQueuedPayload } from '@/lib/wire.generated';
 import type { QueuedTurn } from '@/lib/types';
 import { live as liveTeam } from '@/test-data/team';
 import { voiceCapabilities } from '@/test-live-voice';
+import { claimLiveVoice } from '@/lib/live-voice-owner';
+import type { LiveVoiceSession } from '@/lib/live-voice';
 import type { VoiceModel } from '@/lib/wire.generated';
 
 /** The transcription model of a machine, in one state of the footer. */
@@ -21,7 +23,8 @@ const machine = (model: VoiceModel) => ({
 
 function mountFooter(state: string) {
   const sidebar = state === 'sidebar';
-  const team = !sidebar && state !== 'running' && !listening[state] && state !== 'queued';
+  const isVoice = state.startsWith('voice');
+  const team = !sidebar && state !== 'running' && !isVoice && !listening[state] && state !== 'queued';
   const agents = team ? liveTeam : [];
   const started = agents[0]?.created_at ?? Date.now() - 72_000;
   const session = sessionFixture({
@@ -34,7 +37,7 @@ function mountFooter(state: string) {
   const tasks: Task[] = [{ ...task, session_id: session.id, kind: 'tool', state: 'running', started_at: started }];
   let seq = 0;
   const messages = ['Check the mobile layout too.', 'Test the migration rollback.', 'Summarize the changes.'];
-  let turns: QueuedTurn[] = sidebar || state === 'running' || (listening[state] && state !== 'download-both') || state === 'team' ? [] :
+  let turns: QueuedTurn[] = sidebar || isVoice || state === 'running' || (listening[state] && state !== 'download-both') || state === 'team' ? [] :
     messages.map((request, i) => ({ turnId: `next-${i}`, request, preview: request, attachments: [] }));
   const mark = (id: string, deliver: TurnQueuedPayload['deliver']) => {
     turns = turns.map(row => row.turnId === id ? { ...row, deliver } : row);
@@ -53,6 +56,7 @@ function mountFooter(state: string) {
       },
     },
     client: {
+      ...(isVoice && { base: 'https://live.example.com' }),
       ...(listening[state] && {
         cachedCapabilities: () => machine(listening[state]),
         capabilities: async () => machine(listening[state]),
@@ -116,9 +120,28 @@ async function showVoiceDownload(container: HTMLElement) {
 async function showVoiceFailure(container: HTMLElement) {
   const { fireEvent, within } = await import('@testing-library/react');
   fireEvent.click(await within(container).findByRole('button', { name: 'Dictate message' }));
-  const isMicrophoneNotice = (button: HTMLElement) => !button.closest('[data-status-line]');
+  const isMicrophoneNotice = (button: HTMLElement) => button.closest('[data-status-line]')?.getAttribute('data-status-line') === 'composer-notice';
   const dismiss = await within(container).findAllByRole('button', { name: 'Dismiss notice' }, { timeout: 5000 });
   dismiss.filter(isMicrophoneNotice).forEach((button) => fireEvent.click(button));
+}
+
+/** Hands-free voice without a microphone: Vis hears the user, or speaks. */
+function showVoice(state: 'voice' | 'voice-speaking') {
+  const isSpeaking = state === 'voice-speaking';
+  const session: Pick<LiveVoiceSession, 'stop' | 'setMuted' | 'setOutputMuted' | 'interrupt'> = {
+    stop: async () => {}, setMuted: () => {}, setOutputMuted: () => {}, interrupt: () => {},
+  };
+  claimLiveVoice({
+    base: 'https://live.example.com', sid: 'leader', title: 'Review the vote routes', session: session as LiveVoiceSession,
+    view: {
+      phase: 'live', muted: false, outputMuted: false, speaks: true, final: false, turnId: null, message: null, reconciled: false, receipts: [],
+      transcript: isSpeaking ? '' : 'Check the mobile layout as well',
+      state: {
+        voice_session_id: 'v', capture_generation: 1, output_epoch: 1, capture: 'live',
+        utterance: 'idle', agent: 'idle', output: isSpeaking ? 'playing' : 'idle',
+      },
+    },
+  });
 }
 
 // Let SessionScreen own the layout, subscriptions and interactions. Only the data is local.
@@ -131,7 +154,10 @@ export function SessionFooterPage({ state, ready }: { state: string; ready: () =
       if (state === 'expanded') footer.querySelector<HTMLButtonElement>('[data-agent-dock] button[aria-expanded="false"]')?.click();
       if (state === 'download-both') void showVoiceDownload(view.container).then(ready);
       else if (state === 'download-failed') void showVoiceFailure(view.container).then(ready);
-      else frame = requestAnimationFrame(ready);
+      else {
+        if (state === 'voice' || state === 'voice-speaking') showVoice(state);
+        frame = requestAnimationFrame(ready);
+      }
     });
     return () => cancelAnimationFrame(frame);
   }, [ready, state]);

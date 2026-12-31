@@ -186,7 +186,10 @@ describe('hands-free panel', () => {
       for (const other of ['Speaking', 'Waiting for you', 'Microphone muted', 'Listening']) {
         expect(screen.queryAllByText(other, { selector: 'p' })).toHaveLength(other === headline ? 1 : 0);
       }
-      expect(screen.queryByRole('button', { name: 'Stop speech' }) !== null).toBe(output !== 'muted');
+      // One button for what the reader wants now. The menu has the other action.
+      expect(screen.queryByRole('button', { name: 'Stop speech' }) !== null).toBe(headline === 'Speaking');
+      expect(screen.queryByRole('button', { name: /mute microphone/i }) !== null).toBe(headline !== 'Speaking');
+      expect(screen.getByRole('button', { name: 'End voice mode' })).toHaveTextContent('End voice');
       expect(screen.getByText(taskLabel)).toBeInTheDocument();
       expect(screen.getByText(outputLabel)).toBeInTheDocument();
       expect(screen.getByText('Choose a task with the task controls.')).toBeInTheDocument();

@@ -19,7 +19,7 @@
     "ticket_ms": 15000,
     "max_control_bytes": 8192,
     "max_sessions": 1,
-    "max_pending_utterances": 2,
+    "max_pending_utterances": 8,
     "max_pending_segments": 8,
     "max_projection_chars": 65536,
     "max_speech_segment_chars": 400,

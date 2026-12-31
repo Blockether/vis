@@ -19,6 +19,7 @@ const MAX_SEGMENTS: usize = 8;
 struct Segment {
     id: u32,
     turn: String,
+    source: String,
     text: String,
     generated: u32,
     sent: u32,
@@ -114,8 +115,15 @@ impl Output {
             .collect()
     }
 
+    /// The turn, source and text of each segment that did not play to its end.
+    pub(super) fn unplayed(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        self.segments
+            .iter()
+            .map(|row| (row.turn.as_str(), row.source.as_str(), row.text.as_str()))
+    }
+
     /// Queue the text. The value is the ID of its segment.
-    pub(super) fn commit(&mut self, turn: &str, text: &str) -> Option<u32> {
+    pub(super) fn commit(&mut self, turn: &str, source: &str, text: &str) -> Option<u32> {
         if self.segments.len() >= MAX_SEGMENTS {
             return None;
         }
@@ -124,6 +132,7 @@ impl Output {
         self.segments.push_back(Segment {
             id,
             turn: turn.into(),
+            source: source.into(),
             text: text.into(),
             generated: 0,
             sent: 0,
@@ -244,11 +253,11 @@ mod tests {
     #[test]
     fn output_rejects_bad_receipts_and_invalidates_epochs() {
         let mut output = Output::default();
-        assert_eq!(output.commit("turn", "Hello."), Some(0));
+        assert_eq!(output.commit("turn", "answer", "Hello."), Some(0));
         assert!(output.receipt("voice", 0, 0, 1).is_err());
         output.interrupt();
         assert_eq!(output.epoch(), 1);
-        assert_eq!(output.commit("turn", "Goodbye."), Some(1));
+        assert_eq!(output.commit("turn", "answer", "Goodbye."), Some(1));
         assert!(output.receipt("voice", 0, 1, 1).unwrap().is_none());
     }
 

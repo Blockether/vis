@@ -24,7 +24,8 @@ export interface LiveVoiceAudio {
   /** Show the state outside the app. */
   present?(status: LiveVoiceStatus): void;
   prepare(onFailure: (message: string) => void): Promise<void>;
-  capture(onFrame: (samples: Int16Array) => void): Promise<void>;
+  /** `onLoss` tells once that the device delivered clearly less sound than the time that passed. */
+  capture(onFrame: (samples: Int16Array) => void, onLoss?: () => void): Promise<void>;
   stopCapture(): void;
   play(samples: Int16Array, onPlayed: (count: number) => void): void;
   stopOutput(): void;
@@ -65,6 +66,31 @@ export function liveVoiceDeviceReason(): string | null {
   return null;
 }
 
+const LOSS_MS = 1000;
+const LOSS_WINDOW_FRAMES = 100;
+
+/**
+ * Compare the captured sound with the clock. A busy page gets its frames late and then catches
+ * up, so only a gap that stays through a whole window counts as lost.
+ */
+export class CaptureClock {
+  private start: number | null = null;
+  private frames = 0;
+  private samples = 0;
+  private smallestGap = Infinity;
+
+  /** True when at least a second of sound is missing. */
+  frame(count: number, now = performance.now()): boolean {
+    this.start ??= now - (count * 1000) / L.sample_rate;
+    this.samples += count;
+    this.smallestGap = Math.min(this.smallestGap, now - this.start - (this.samples * 1000) / L.sample_rate);
+    if (++this.frames % LOSS_WINDOW_FRAMES) return false;
+    const lost = this.smallestGap >= LOSS_MS;
+    this.smallestGap = Infinity;
+    return lost;
+  }
+}
+
 type PlayingFrame = {
   node: AudioBufferSourceNode;
   start: number;
@@ -76,6 +102,8 @@ type PlayingFrame = {
 /** Local media only. This class has no device TTS or network fallback. */
 export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
   private context: AudioContext | null = null;
+  /** The microphone has its own context: a short output buffer drops microphone blocks on a busy machine. */
+  private captureContext: AudioContext | null = null;
   private contextOriginMs = 0;
   private releaseOutput: (() => void) | null = null;
   private onFailure: ((message: string) => void) | null = null;
@@ -94,11 +122,13 @@ export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
     const reason = liveVoiceDeviceReason();
     if (reason) throw new Error(reason);
     this.releaseOutput = speechOutput.reserveLiveOutput();
+    const captureContext = new AudioContext({ latencyHint: 'playback' });
+    this.captureContext = captureContext;
     const context = new AudioContext({ latencyHint: 'interactive' });
     this.context = context;
     this.onFailure = onFailure;
     // Resume inside the request. The permission prompt can outlast it.
-    const resumed = context.resume();
+    const resumed = Promise.all([context.resume(), captureContext.resume()]);
     // Get permission before connecting to the gateway.
     if ((await microphonePermission())?.state !== 'granted') {
       const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -113,26 +143,28 @@ export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
       if (document.hidden) onFailure(hiddenMessage);
     };
     const stateChanged = () => {
-      if (context.state !== 'running' && this.context === context)
+      if ((context.state !== 'running' || captureContext.state !== 'running') && this.context === context)
         onFailure('Audio was interrupted.');
     };
     document.addEventListener('visibilitychange', hidden);
     this.disposeListeners = () => {
       document.removeEventListener('visibilitychange', hidden);
       context.removeEventListener('statechange', stateChanged);
+      captureContext.removeEventListener('statechange', stateChanged);
     };
     await resumed;
     this.contextOriginMs = performance.now() - context.currentTime * 1000;
-    await context.audioWorklet.addModule(captureWorkletUrl);
+    await captureContext.audioWorklet.addModule(captureWorkletUrl);
     if (this.context !== context) throw new Error('Voice start was cancelled.');
-    if (context.state !== 'running') throw new Error('The audio context is not running.');
+    if (context.state !== 'running' || captureContext.state !== 'running') throw new Error('The audio context is not running.');
     context.addEventListener('statechange', stateChanged);
+    captureContext.addEventListener('statechange', stateChanged);
   }
 
-  async capture(onFrame: (samples: Int16Array) => void): Promise<void> {
+  async capture(onFrame: (samples: Int16Array) => void, onLoss?: () => void): Promise<void> {
     this.stopCapture();
     const run = this.captureRun;
-    const context = this.context;
+    const context = this.captureContext;
     if (!context) throw new Error('Voice audio is closed.');
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -142,7 +174,7 @@ export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
         autoGainControl: true,
       },
     });
-    if (run !== this.captureRun || context !== this.context) {
+    if (run !== this.captureRun || context !== this.captureContext) {
       stream.getTracks().forEach((track) => track.stop());
       return;
     }
@@ -182,6 +214,8 @@ export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
       if (run !== this.captureRun || this.captureNode !== node) return;
       this.onFailure?.('The microphone processor stopped.');
     };
+    const clock = new CaptureClock();
+    let isLossKnown = false;
     node.port.onmessage = (event: MessageEvent<Int16Array | { error: string }>) => {
       if (run !== this.captureRun || this.captureNode !== node) return;
       if (!(event.data instanceof Int16Array)) {
@@ -189,7 +223,11 @@ export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
         return;
       }
       node.port.postMessage({ type: 'ack' });
+      const count = event.data.length;
       onFrame(event.data);
+      if (!clock.frame(count) || isLossKnown || run !== this.captureRun) return;
+      isLossKnown = true;
+      onLoss?.();
     };
     this.source = context.createMediaStreamSource(stream);
     this.source.connect(node);
@@ -295,11 +333,13 @@ export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
     this.stopOutput();
     this.disposeListeners?.();
     this.disposeListeners = null;
-    const context = this.context;
+    const contexts = [this.context, this.captureContext];
     this.context = null;
+    this.captureContext = null;
     this.onFailure = null;
     this.releaseOutput?.();
     this.releaseOutput = null;
-    if (context && context.state !== 'closed') void context.close().catch(() => undefined);
+    for (const context of contexts)
+      if (context && context.state !== 'closed') void context.close().catch(() => undefined);
   }
 }

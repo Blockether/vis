@@ -51,7 +51,8 @@ use vis_gateway_core::{
 };
 
 const MAX_SAMPLES: u32 = 720_000;
-const MAX_INPUTS: usize = 2;
+/// Speech that waits for recognition. A slow machine must not lose a part of a long message.
+const MAX_INPUTS: usize = 8;
 const MAX_ADMISSIONS: usize = 1024;
 const MAX_TEXT: usize = 4000;
 /// The microphone hears the assistant for this long after its last sample: latency and room echo.
@@ -86,6 +87,16 @@ struct Input {
 struct Pending {
     revision: u32,
     epoch: u32,
+    /// The output epoch that this utterance interrupted.
+    interrupted: Option<u32>,
+}
+
+/// Speech that an utterance interrupted. It plays on if that utterance has no words.
+struct HeldSpeech {
+    epoch: u32,
+    turn: String,
+    source: String,
+    text: String,
 }
 
 impl Input {
@@ -138,6 +149,7 @@ struct Media {
     input: Input,
     output: Output,
     turns: BTreeMap<String, Turn>,
+    held: Vec<HeldSpeech>,
     views: BTreeMap<String, String>,
     record: Record,
 }
@@ -397,7 +409,17 @@ impl Media {
             events.push(rejected(id, Rejection::InputOverflow));
             return Ok(());
         }
-        if self.input.epoch == Some(self.output.epoch()) {
+        let before = self.output.epoch();
+        let interrupted = (self.input.epoch == Some(before)).then_some(before);
+        if interrupted.is_some() {
+            let unplayed = self.output.unplayed();
+            self.held
+                .extend(unplayed.map(|(turn, source, text)| HeldSpeech {
+                    epoch: before,
+                    turn: turn.into(),
+                    source: source.into(),
+                    text: text.into(),
+                }));
             self.abort_output("barge_in", events).await;
         }
         self.input.epoch = Some(self.output.epoch());
@@ -408,6 +430,7 @@ impl Media {
             Pending {
                 epoch: self.output.epoch(),
                 revision: 0,
+                interrupted,
             },
         );
         self.input.enqueue(
@@ -482,10 +505,13 @@ impl Media {
                 }
             }
             LiveUpdate::Unheard => {
-                self.input.pending.remove(&id);
+                let row = self.input.pending.remove(&id);
                 self.record.event(&Entry::Unheard { utterance_id: id });
                 self.utterance(Utterance::Rejected);
                 events.push(rejected(id, Rejection::TranscriptionFailed));
+                if let Some(row) = row {
+                    self.resume_speech(&row, events).await?;
+                }
                 events.push(state_event(&self.lease));
             }
             _ => (),
@@ -520,7 +546,9 @@ impl Media {
         if text.is_empty() {
             self.utterance(Utterance::Rejected);
             events.push(rejected(id, Rejection::NoSpeech));
+            self.resume_speech(row, events).await?;
         } else {
+            self.held.retain(|held| Some(held.epoch) != row.interrupted);
             self.check_room(text)?;
             let revision = row.revision.saturating_add(1);
             let key = format!("voice/{}/{id}", self.lease.id);
@@ -629,6 +657,31 @@ impl Media {
         }
     }
 
+    /// A noise is no interruption: give the turns their voice back and play the rest.
+    async fn resume_speech(&mut self, row: &Pending, events: &mut Events) -> Result<()> {
+        let Some(before) = row.interrupted else {
+            return Ok(());
+        };
+        for task in self.turns.values_mut().filter(|task| task.epoch == before) {
+            task.epoch = row.epoch;
+        }
+        for held in self.held.iter_mut().filter(|held| held.epoch == before) {
+            held.epoch = row.epoch;
+        }
+        // A later utterance interrupted it again and decides about the rest.
+        if row.epoch != self.output.epoch() {
+            return Ok(());
+        }
+        for held in std::mem::take(&mut self.held) {
+            if held.epoch != self.output.epoch() || self.output.muted {
+                continue;
+            }
+            self.say(&held.turn, &held.text, &held.source, events)
+                .await?;
+        }
+        Ok(())
+    }
+
     async fn speak(
         &mut self,
         turn: &str,
@@ -642,7 +695,10 @@ impl Media {
                 .speech(turn, source, text, Some("turn_not_owned"));
             return Ok(());
         };
-        let skipped = if task.epoch != self.output.epoch() {
+        // The utterance that interrupted this turn is not recognized yet. It can be a noise.
+        let is_waiting = task.epoch != self.output.epoch()
+            && (self.input.pending.values()).any(|row| row.interrupted == Some(task.epoch));
+        let skipped = if task.epoch != self.output.epoch() && !is_waiting {
             Some("stale_epoch")
         } else if task.status == Agent::Terminal {
             Some("turn_terminal")
@@ -670,8 +726,29 @@ impl Media {
             Some(_) => return Ok(()),
             None => (),
         }
+        if is_waiting {
+            task.sources.insert(source.into());
+            self.held.push(HeldSpeech {
+                epoch: task.epoch,
+                turn: turn.into(),
+                source: source.into(),
+                text: text.into(),
+            });
+            return Ok(());
+        }
+        self.say(turn, text, source, events).await
+    }
+
+    /// Put checked text in the playback queue.
+    async fn say(
+        &mut self,
+        turn: &str,
+        text: &str,
+        source: &str,
+        events: &mut Events,
+    ) -> Result<()> {
         let epoch = self.output.epoch();
-        let Some(id) = self.output.commit(turn, text) else {
+        let Some(id) = self.output.commit(turn, source, text) else {
             self.record
                 .speech(turn, source, text, Some("segment_overflow"));
             self.output_overflow(events).await;
@@ -810,6 +887,7 @@ impl Media {
     }
 
     async fn abort_turn(&mut self, turn: &str, reason: &str, events: &mut Events) {
+        self.held.retain(|held| held.turn != turn);
         let task = self.turns.get(turn);
         if task.is_some_and(|task| task.epoch == self.output.epoch()) {
             self.abort_output(reason, events).await;
@@ -1058,6 +1136,7 @@ pub(super) async fn run(
         input: Input::new(inputs, &lease.limits),
         output: Output::new(!lease.speaks),
         turns: BTreeMap::new(),
+        held: Vec::new(),
         views: BTreeMap::new(),
         record: Record::open(
             record.as_deref(),
@@ -1275,6 +1354,7 @@ mod tests {
             gateway: Arc::new(Gateway::new(Config::default(), ports, Readiness::Ready)),
             store: Arc::new(store.0),
             turns: BTreeMap::new(),
+            held: Vec::new(),
             views: BTreeMap::new(),
             record: Record::default(),
         }
@@ -1323,6 +1403,85 @@ mod tests {
         assert_eq!(media.lease.state().output, Speech::Muted);
     }
 
+    /// Start an utterance and give it this final text.
+    async fn hear(media: &mut Media, text: &str) -> Events {
+        let mut events = Events::new();
+        media.open_utterance(&mut events).await.unwrap();
+        media.input.current = None;
+        let id = media.input.previous.unwrap();
+        let text = text.into();
+        let last = media.input_update(id, Ok(LiveUpdate::Final { text }), &mut events);
+        last.await.unwrap();
+        events
+    }
+
+    fn spoken(events: &Events) -> Vec<String> {
+        let text = |event: &VoiceEvent| match event {
+            VoiceEvent::SpeechCommitted { text, .. } => Some(text.to_string()),
+            _ => None,
+        };
+        events.iter().filter_map(text).collect()
+    }
+
+    // User report: Vis spoke only from the middle of the answer.
+    #[tokio::test]
+    async fn a_noise_does_not_silence_the_running_answer() {
+        let sid = "00000000-0000-0000-0000-000000000003";
+        let mut media = voice(sid, Some("pokka-local")).await;
+        let (commands, _jobs) = mpsc::channel(64);
+        media.input = Input::new(commands, &media.lease.limits);
+        media.input.epoch = Some(0);
+        let task = Turn {
+            epoch: 0,
+            status: Agent::Running,
+            min_iteration: 0,
+            sources: BTreeSet::new(),
+        };
+        media.turns.insert("turn".into(), task);
+        let mut events = Events::new();
+        media
+            .speak("turn", "One.", "a", None, &mut events)
+            .await
+            .unwrap();
+        // The text that comes while the noise is not recognized waits for the result.
+        media.open_utterance(&mut events).await.unwrap();
+        media.input.current = None;
+        events.clear();
+        media
+            .speak("turn", "Two.", "b", None, &mut events)
+            .await
+            .unwrap();
+        assert!(spoken(&events).is_empty());
+        let end = LiveUpdate::Final { text: " ".into() };
+        media.input_update(1, Ok(end), &mut events).await.unwrap();
+        assert_eq!(spoken(&events), ["One.", "Two."]);
+        assert_eq!(spoken(&hear(&mut media, "").await), ["One.", "Two."]);
+        // Real words stop the answer for good.
+        assert!(spoken(&hear(&mut media, "Stop speaking.").await).is_empty());
+        assert!(spoken(&hear(&mut media, "").await).is_empty());
+        let mut late = Events::new();
+        media
+            .speak("turn", "Three.", "c", None, &mut late)
+            .await
+            .unwrap();
+        assert!(spoken(&late).is_empty());
+    }
+
+    // User report: a long message lost its later parts on a busy machine.
+    #[tokio::test]
+    async fn speech_waits_for_a_slow_recognizer() {
+        let sid = "00000000-0000-0000-0000-000000000004";
+        let mut media = voice(sid, None).await;
+        assert_eq!(media.lease.limits.max_pending_utterances, MAX_INPUTS as u64);
+        let (commands, _jobs) = mpsc::channel(64);
+        media.input = Input::new(commands, &media.lease.limits);
+        for count in 1..=MAX_INPUTS + 1 {
+            media.open_utterance(&mut Events::new()).await.unwrap();
+            media.input.current = None;
+            assert_eq!(media.input.pending.len(), count.min(MAX_INPUTS));
+        }
+    }
+
     #[test]
     fn unmute_keeps_pending_finals() {
         let (tx, mut rx) = mpsc::channel(2);
@@ -1332,6 +1491,7 @@ mod tests {
             Pending {
                 epoch: 0,
                 revision: 1,
+                interrupted: None,
             },
         );
         input.current = Some((1, 120));
