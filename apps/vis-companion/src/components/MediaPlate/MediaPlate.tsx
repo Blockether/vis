@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { type ReactNode } from 'react';
 import { mediaCaptionClass, mediaFrameClass, mediaLineClass, plateFit, type PictureSize } from '@/lib/media-frame';
 import { cn } from '@/lib/utils';
@@ -45,15 +46,10 @@ export function MediaPlate({
         <figcaption className={size === undefined ? mediaCaptionClass : mediaLineClass}>
           <span className={cn('min-w-0 truncate', size === undefined && 'flex-1')}>{name}</span>
           {meta ? <span className="shrink-0 casing-heading spacing-caps">{meta}</span> : null}
-          {meta && action ? <CaptionRule /> : null}
+          {meta && action ? <Separator decorative data-caption-rule /> : null}
           {action}
         </figcaption>
       ) : null}
     </figure>
   );
-}
-
-/** Separates the facts of a caption from its control. */
-export function CaptionRule() {
-  return <span aria-hidden="true" data-caption-rule className="h-3.5 shrink-0 border-l border-field-edge" />;
 }

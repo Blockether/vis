@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
@@ -1526,7 +1527,7 @@ function ReviewControls({
   return createPortal(<>
     {(total.additions > 0 || total.deletions > 0) && <>
       <DiffStat {...total} review />
-      <span aria-hidden className="h-(--icon-row) w-px shrink-0 bg-edge" />
+      <Separator decorative />
     </>}
     <div className="flex shrink-0 items-center icon-row">
       <FoldAll {...{ allFolded, onFold }} />

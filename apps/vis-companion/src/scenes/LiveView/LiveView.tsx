@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { SearchInput } from '@/components/SearchInput/SearchInput';
 import {
   memo,
@@ -1921,19 +1922,7 @@ function buttonPress(node: LiveNodeOf<'button'>, presentation: NodePresentation)
 function TextNode({ node, inRow, presentation }: Pick<NodeCellProps, 'node' | 'inRow' | 'presentation'>) {
   return (
     <>
-      {/* A divider is vertical in a flex row. */}
-      {node.type === 'divider' &&
-        (inRow ? (
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            className="flex h-[1lh] items-center face-app type-media-copy"
-          >
-            <span className="h-full w-px bg-edge-strong" />
-          </div>
-        ) : (
-          <hr className="m-0 w-full border-0 border-t border-edge-strong" />
-        ))}
+      {node.type === 'divider' && <Separator orientation={inRow ? 'vertical' : 'horizontal'} />}
       {node.type === 'paragraph' && (
         <ViewParagraph>
           <InlineMarkdown>{node.text}</InlineMarkdown>

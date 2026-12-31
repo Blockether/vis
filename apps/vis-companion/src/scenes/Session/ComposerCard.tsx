@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { VoiceControls } from './VoiceControls';
 import { Button } from '@/components/Button/Button';
 import { ComposerAttachmentPicker } from '@/components/ComposerAttachmentPicker/ComposerAttachmentPicker';
@@ -99,7 +100,7 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
           <>
             <ComposerResponseControls controls={responseControls} />
             {/* Take back the button's padding so both sides have one gap. */}
-            <span data-composer-rule aria-hidden="true" className="-ml-(--layout-composer-model-inset) h-(--icon-mark) w-px shrink-0 bg-edge" />
+            <Separator decorative data-composer-rule className="-ml-(--layout-composer-model-inset)" />
           </>
         )}
         {/* The stop affordance retires the moment the cancel is

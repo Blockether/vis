@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
 import { useRef } from 'react';
 import { Button } from '@/components/Button/Button';
@@ -8,13 +9,6 @@ import type { Rect } from '@/lib/zoom-pan';
 
 const ratios = [['Free', 0], ['1:1', 1], ['4:3', 4 / 3], ['16:9', 16 / 9]] as const;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
-
-function CropSeparator() {
-  return (
-    <span role="separator" aria-orientation="vertical"
-      className="pointer-events-none h-5 w-px shrink-0 bg-edge-strong" />
-  );
-}
 
 export function CropTools({ options, change, area, onChange, imageRef, cancel, apply, busy }: {
   cancel: () => void;
@@ -46,7 +40,7 @@ export function CropTools({ options, change, area, onChange, imageRef, cancel, a
       <Button size="icon" variant="cancel" aria-label="Cancel crop" title="Cancel crop" disabled={busy} onClick={cancel}>
         <CloseIcon className="size-(--icon-action)" />
       </Button>
-      <CropSeparator />
+      <Separator />
       <ToggleGroup type="single" variant="plain" aria-label="Crop ratio" className="items-center gap-(--layout-ratio-gap)"
         value={String(ratio)} onValueChange={(value) => fit({ ...options, ratio: Number(value) })}>
         {ratios.map(([label, value]) => (
@@ -66,7 +60,7 @@ export function CropTools({ options, change, area, onChange, imageRef, cancel, a
         <Button size="icon" variant="outline" aria-label="Rotate left" title="Rotate left"
           onClick={() => fit({ ...options, turns: (turns + 1) % 4, horizontal: vertical, vertical: horizontal })}><RotateLeftIcon /></Button>
       </div>
-      <CropSeparator />
+      <Separator />
       <Button size="icon" aria-label="Apply crop" title="Apply crop" disabled={busy} onClick={() => void apply()}>
         {busy ? <Spinner /> : <CheckIcon className="size-(--icon-action)" />}
       </Button>

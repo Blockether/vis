@@ -962,7 +962,7 @@ describe('a mouse while the pen is out', () => {
     expect(tools).toBeVisible();
     expect(document.querySelector('[aria-label="Selection tools"]')).toBeNull();
     expect(tools).toHaveClass('overflow-clip');
-    expect(tools!.querySelector('[data-slot="dropdown-menu-separator"]')).toBeNull();
+    expect(tools!.querySelector('hr[data-slot="separator"]')).toBeNull();
     for (const icon of [trigger, tools!].flatMap((element) => [...element.querySelectorAll('svg')])) {
       expect(icon).toHaveAttribute('fill', 'none');
     }

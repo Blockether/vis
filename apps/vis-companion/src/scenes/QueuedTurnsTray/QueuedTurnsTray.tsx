@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { type ComponentProps, useRef, useState } from 'react';
 
 import type { GatewayClient } from '@/lib/gateway';
@@ -380,7 +381,7 @@ export function QueuedTurnsTray({
                         >
                           Steer
                         </Button>
-                        <span aria-hidden="true" data-action-divider className="h-3.5 border-l border-code-duration/40" />
+                        <Separator decorative data-action-divider />
                       </>)}
                       <Button
                         aria-label={`Delete queued message ${index + 1}`}

@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { useRef, useState } from 'react';
 import { menuPosition } from '@/lib/anchored-menu';
 import type { GatewayClient } from '@/lib/gateway';
@@ -6,7 +7,7 @@ import type { Session } from '@/lib/wire.generated';
 import { CheckIcon, CloseIcon, PlusIcon } from '@/components/Icons/Icons';
 import { ProjectList, type ProjectChoice } from '@/scenes/ProjectList/ProjectList';
 import { ProjectFolderSheet } from '@/scenes/ProjectFolderSheet/ProjectFolderSheet';
-import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/DropdownMenu/DropdownMenu';
+import { DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
 import { dropdownSurface } from '@/components/DropdownMenu/dropdown-menu-variants';
 import { COMPACT_MENU, PANEL_SIZES } from '@/lib/ui/menu-sizes';
 import { Popover, PopoverContent } from '@/components/Popover/Popover';
@@ -83,7 +84,7 @@ export function WelcomeProjectPicker({ client, session, onChange }: {
           }}>
           <ProjectList client={client} error={error} isCurrent={current} isDisabled={() => saving}
             onLoad={setProjects} onSelect={(p) => current(p) ? close() : void select(p)} />
-          <DropdownMenuSeparator />
+          <Separator orientation="horizontal" />
           <DropdownMenuItem className={COMPACT_MENU.item} title="New project" icon={<PlusIcon />}
             disabled={saving} onSelect={() => setPanel('add')} />
           <DropdownMenuItem className={COMPACT_MENU.item} title="Don't work in a project"

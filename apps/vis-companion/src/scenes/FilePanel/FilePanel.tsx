@@ -1,5 +1,6 @@
 /** Open files keep their tabs whether the sidebar is docked or full screen. */
 
+import { Separator } from '@/components/Separator/Separator';
 import { TabList } from "@/components/Tabs/Tabs";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -374,7 +375,7 @@ export function FilePanel({
           />
         )}
         {shown && <OpenInMenu key={shown.path} compact client={client} sid={sid} path={shown.path} line={shown.line} onFailure={read.setFailure} />}
-        {files.length > 1 && <span data-close-rule aria-hidden="true" className="h-3 w-px shrink-0 bg-dialog-hint/40" />}
+        {files.length > 1 && <Separator decorative data-close-rule />}
         {files.length > 1 && (
           <Button variant="close"
             aria-label="Close files"

@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { imageMarker } from '@/lib/chip-reference';
 import { TimeLabel } from '@/components/TimeLabel/TimeLabel';
 import { PhaseMeta } from '@/components/PhaseMeta/PhaseMeta';
@@ -2365,7 +2366,7 @@ function DeliveredUserInputBand({
         <MessageActions text={messages.map((message) => userCopyText(parseUserMessage(deliveredText(message)))).join('\n\n')} />
         <span className="ml-auto flex items-center gap-(--layout-gap) emphasis-regular text-dialog-hint" data-queued-stamp>
           <span>(from queue)</span>
-          {deliveredAt != null && <span aria-hidden="true" className="h-3.5 border-l border-field-edge" data-queue-rule />}
+          {deliveredAt != null && <Separator decorative data-queue-rule />}
           <TurnStamp compact={compact} createdAt={deliveredAt} />
         </span>
       </div>

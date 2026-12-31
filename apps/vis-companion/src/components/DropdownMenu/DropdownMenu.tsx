@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { Slot } from '@radix-ui/react-slot';
 import {
   forwardRef,
@@ -148,7 +149,7 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
     >
       {onBack && <DropdownMenuBack menuItem onSelect={onBack} />}
       {items.map((item) => item.isSeparator ? (
-        <DropdownMenuSeparator key={item.id} title={item.hint} />
+        <Separator orientation="horizontal" key={item.id} title={item.hint} />
       ) : item.controls ? (
         <div key={item.id} role="group" aria-label={item.label}
           className="flex min-h-(--layout-menu-row) items-center justify-between gap-(--layout-gap) px-(--layout-menu-inset) py-(--layout-sm)">
@@ -504,17 +505,11 @@ export function DropdownMenuBack({ onSelect, disabled, menuItem }: {
         disabled={disabled}
         onSelect={onSelect}
       />
-      <DropdownMenuSeparator />
+      <Separator orientation="horizontal" />
     </>
   );
 }
 
-export const DropdownMenuSeparator = forwardRef<HTMLHRElement, HTMLAttributes<HTMLHRElement>>(
-  function DropdownMenuSeparator({ className, ...props }, ref) {
-    return <hr {...props} ref={ref} data-slot="dropdown-menu-separator" className={cn('my-0 shrink-0 border-0 border-t border-edge-strong', className)} />;
-  },
-);
-DropdownMenuSeparator.displayName = 'DropdownMenuSeparator';
 
 /** Show progress, an empty state, or an error in the menu. */
 export const DropdownMenuNote = forwardRef<HTMLParagraphElement, HTMLAttributes<HTMLParagraphElement> & { asChild?: boolean }>(

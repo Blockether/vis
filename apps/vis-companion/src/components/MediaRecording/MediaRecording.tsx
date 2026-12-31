@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { BAND_NAME } from '@/lib/ui/classes';
 import { useRef, useState, type ReactNode } from 'react';
 import type { TranscriptionSegment, TranscriptionStatus } from '@/lib/wire.generated';
@@ -5,7 +6,6 @@ import { CollapsibleTrigger, CollapsibleContent } from '@/components/Collapsible
 import { Button } from '@/components/Button/Button';
 import { PROSE } from '@/components/Text/Text';
 import { cn } from '@/lib/utils';
-import { CaptionRule } from '@/components/MediaPlate/MediaPlate';
 import { RecordingTimelineContext } from '@/components/RecordingPlayer/recording-timeline';
 
 // The current transcript line uses the accent fill.
@@ -128,7 +128,7 @@ export function MediaRecording({
               </span>
             ) : null}
             {meta ? <span className="shrink-0 casing-heading spacing-caps">{meta}</span> : null}
-            {meta && action ? <CaptionRule /> : null}
+            {meta && action ? <Separator decorative data-caption-rule /> : null}
             {action}
           </figcaption>
         ) : null}

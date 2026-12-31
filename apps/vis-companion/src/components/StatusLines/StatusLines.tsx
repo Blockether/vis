@@ -1,8 +1,10 @@
+import type { ReactNode } from 'react';
+import { Separator } from '@/components/Separator/Separator';
 import { Button } from '@/components/Button/Button';
-import { FOOTER_TITLE } from '@/lib/ui/classes';
+import { FOOTER_TITLE, iconSize } from '@/lib/ui/classes';
 import { keepKeyboard } from '@/lib/keyboard';
 import { ProgressMeter, ProgressRing } from '@/components/ProgressMeter/ProgressMeter';
-import { CircleXIcon } from '@/components/Icons/Icons';
+import { CircleXIcon, RefreshIcon } from '@/components/Icons/Icons';
 import { PhaseToggle } from '@/components/PhaseToggle/PhaseToggle';
 
 /** One thing that runs or failed beside the session. */
@@ -22,12 +24,12 @@ export type StatusLine = {
   region?: string;
   summary?: string;
   retry?: { label: string; disabled: boolean; run(): void };
-  action?: { label: string; run(): void };
+  action?: { label: string; leadingIcon?: ReactNode; run(): void };
 };
 
 function Line({ id, text, state, progress, isAnnounced = true, onDismiss, dismissLabel, region, retry, action }: StatusLine) {
   const isFailed = state === 'failed';
-  const isNotice = state === 'notice';
+  const canWrap = state === 'notice' || !!retry || !!action;
   const shown = state === 'running' ? progress : undefined;
   const hasMeter = shown !== undefined;
   return (
@@ -35,21 +37,21 @@ function Line({ id, text, state, progress, isAnnounced = true, onDismiss, dismis
       data-status-line={id}
       role={region ? 'region' : undefined}
       aria-label={region}
-      className={`col-span-full grid grid-cols-subgrid items-center border-b border-edge ${isNotice ? 'min-h-[calc(var(--layout-footer-height)-var(--layout-pixel))] py-(--layout-xs)' : 'footer-row-height'} edge-inner sm:border-field-edge sm:last:border-b-0 ${FOOTER_TITLE} ${isFailed ? 'text-err-ink' : 'text-vis-message'}`}
+      className={`col-span-full grid grid-cols-subgrid items-center border-b border-edge ${canWrap ? 'min-h-[calc(var(--layout-footer-height)-var(--layout-pixel))] py-(--layout-xs)' : 'footer-row-height'} edge-inner sm:border-field-edge sm:last:border-b-0 ${FOOTER_TITLE} ${isFailed ? 'text-err-ink' : 'text-vis-message'}`}
     >
-      <span role={isAnnounced ? 'status' : undefined} title={text} className={`min-w-0 ${isNotice ? 'whitespace-pre-line break-words' : 'truncate'} ${hasMeter ? '' : 'col-span-2'}`}>
+      <span role={isAnnounced ? 'status' : undefined} title={text} className={`min-w-0 ${canWrap ? 'whitespace-pre-line break-words' : 'truncate'} ${hasMeter ? '' : 'col-span-2'}`}>
         {text}{state === 'running' && !hasMeter && '...'}
       </span>
       {hasMeter && <ProgressMeter value={shown} label={text} />}
       {(hasMeter || retry || action || onDismiss) && (
         <span className="col-start-3 flex items-center justify-end icon-row">
           {hasMeter && <span aria-hidden="true" className="figures-table">{Math.round(shown * 100)}%</span>}
-          {retry && <Button variant="plain" className="relative vertical-target shrink-0 px-(--layout-sm) text-fg hover:text-accent-ink"
+          {retry && <Button type="button" size="sm" className="slant-upright" leadingIcon={<RefreshIcon className={iconSize.mark} />}
             aria-label={retry.label} disabled={retry.disabled} onMouseDown={keepKeyboard} onClick={retry.run}>Retry</Button>}
-          {action && <Button variant="plain" className="relative vertical-target shrink-0 px-(--layout-sm) text-fg hover:text-accent-ink"
+          {action && <Button type="button" size="sm" className="slant-upright" leadingIcon={action.leadingIcon}
             onMouseDown={keepKeyboard} onClick={action.run}>{action.label}</Button>}
           {onDismiss && (retry || action) && (
-            <span role="separator" aria-orientation="vertical" className="h-3.5 border-l border-field-edge" />
+            <Separator />
           )}
           {onDismiss && <Button variant="close" type="button" size="sm" aria-label={dismissLabel ?? 'Dismiss notice'} onMouseDown={keepKeyboard} onClick={onDismiss} />}
         </span>

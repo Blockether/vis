@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { iconSize } from '@/lib/ui/classes';
 import { Component, type RefObject, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { holdRows } from '@/lib/background-rows';
@@ -268,7 +269,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
                     disabled={stopping} onClick={() => void cancel(task)}>
                     <StopIcon className={iconSize.mark} />
                   </Button>
-                  <span aria-hidden data-stop-rule className="h-(--icon-row) w-px shrink-0 bg-edge-strong" />
+                  <Separator decorative data-stop-rule />
                 </>
               )}
               <span className="inline-flex shrink-0 justify-end min-w-[7ch] whitespace-nowrap type-trace-caption figures-table text-dialog-hint">

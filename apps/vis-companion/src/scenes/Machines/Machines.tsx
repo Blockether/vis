@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { hasHardwarePointer } from '@/lib/pointer';
 import { QrScannerView } from '@/components/QrScannerView/QrScannerView';
 import { iconSize } from '@/lib/ui/classes';
@@ -1147,9 +1148,9 @@ function ConnectionForm({ onAdd, initialAddress = '', tokenNote, onInvite, revie
 function ConnectionSeparator() {
   return (
     <div className="my-(--layout-lg) flex items-center gap-(--layout-md) type-navigation-detail text-dialog-hint">
-      <span className="flex-1 border-t border-edge-strong" />
+      <Separator orientation="horizontal" decorative className="flex-1" />
       or
-      <span className="flex-1 border-t border-edge-strong" />
+      <Separator orientation="horizontal" decorative className="flex-1" />
     </div>
   );
 }

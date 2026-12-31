@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import {
   Fragment,
   useCallback,
@@ -15,7 +16,7 @@ import { flushSync } from 'react-dom';
 import { CONTEXT_TRIGGER } from '@/lib/ui/navigator-style';
 import { LIST_EDGE_END } from '@/lib/ui/navigator-style';
 import { DotsIcon } from '@/components/Icons/Icons';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/DropdownMenu/DropdownMenu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
 import { Button } from '@/components/Button/Button';
 import { COMPACT_MENU, MENU_WIDTH } from '@/lib/ui/menu-sizes';
 import {
@@ -258,7 +259,7 @@ function RowActionMenu({
             {menuActions.map((action, index) => (
               <Fragment key={action.key}>
                 {index > 0 && (menuActions[index - 1].menuGroup ?? 0) !== (action.menuGroup ?? 0) && (
-                  <DropdownMenuSeparator />
+                  <Separator orientation="horizontal" />
                 )}
                 <DropdownMenuItem
                   size={compact ? 'sm' : 'default'}

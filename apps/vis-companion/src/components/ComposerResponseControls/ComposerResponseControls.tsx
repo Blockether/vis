@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { modelName } from '@/lib/model-name';
 import { useEffect, useRef } from 'react';
 
@@ -82,7 +83,7 @@ export function ComposerResponseControls({
       {model.mark}
       <span className="truncate emphasis-label">{name}</span>
       {level && <>
-        <span data-model-rule aria-hidden="true" className="h-(--icon-mark) w-px shrink-0 bg-edge max-sm:hidden @max-[40rem]/session:hidden" />
+        <Separator decorative data-model-rule className="max-sm:hidden @max-[40rem]/session:hidden" />
         <span className="shrink-0 text-dialog-hint max-sm:hidden @max-[40rem]/session:hidden">{level}</span>
       </>}
     </ButtonBase>

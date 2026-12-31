@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { Button } from '@/components/Button/Button';
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { SyntaxCodeBlock } from '@/components/SyntaxCodeBlock/SyntaxCodeBlock';
@@ -86,7 +87,7 @@ export function Section({ id, title, source: name, summary, children, variables 
     <div className="ml-auto flex shrink-0 items-center">
       {variables.length > 0 && action('Variables')}
       {variables.length > 0 && name &&
-        <span role="separator" aria-orientation="vertical" className="h-(--icon-row) border-l border-edge-strong" />}
+        <Separator />}
       {name && action('Script')}
     </div>
   );

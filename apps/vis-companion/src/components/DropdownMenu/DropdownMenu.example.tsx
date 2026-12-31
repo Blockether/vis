@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { useState } from 'react';
 import { Button } from '@/components/Button/Button';
 import { FolderIcon, MoreIcon, PencilIcon, TrashIcon } from '@/components/Icons/Icons';
@@ -5,7 +6,7 @@ import { Example } from '@/design/Example';
 import { menuPosition, type MenuPosition } from '@/lib/anchored-menu';
 import { MENU_WIDTH } from '@/lib/ui/menu-sizes';
 import {
-  DropdownMenu, DropdownMenuContent, type DropdownMenuEntry, DropdownMenuItem, DropdownMenuLabel, DropdownMenuNote, DropdownMenuSeparator,
+  DropdownMenu, DropdownMenuContent, type DropdownMenuEntry, DropdownMenuItem, DropdownMenuLabel, DropdownMenuNote,
 } from './DropdownMenu';
 
 export const group = 'Overlays';
@@ -44,7 +45,7 @@ export default function DropdownMenuExample() {
             <DropdownMenuLabel onClose={close} closeLabel="Close project menu">Project</DropdownMenuLabel>
             <DropdownMenuItem title="Companion" meta="main" hint="Open the project folder" icon={<FolderIcon open={false} />} isNavigation onSelect={close} />
             <DropdownMenuItem title="Gateway" badge="New" isCurrent onSelect={close} />
-            <DropdownMenuSeparator />
+            <Separator orientation="horizontal" />
             <DropdownMenuItem title="Remove" variant="destructive" onSelect={close} />
             <DropdownMenuNote>No more projects</DropdownMenuNote>
           </DropdownMenuContent>

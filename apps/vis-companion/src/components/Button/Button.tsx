@@ -23,6 +23,7 @@
  *    `aria-current` — never a colour alone, which a screen reader cannot see and
  *    a colour-blind reader cannot tell apart.
  */
+import { Separator } from '@/components/Separator/Separator';
 import { Slot, Slottable } from '@radix-ui/react-slot';
 import type { VariantProps } from 'class-variance-authority';
 import { forwardRef, type ButtonHTMLAttributes, type LabelHTMLAttributes, type ReactNode, type Ref } from 'react';
@@ -248,12 +249,12 @@ export const LoadMore = forwardRef<HTMLButtonElement | HTMLDivElement, LoadMoreP
 ) {
   // Use the error ink and rule on the error surface to keep the count legible.
   const face = variant === 'destructive' ? 'load-more-error' : 'load-more';
-  const line = cn('h-px min-w-3 flex-1', variant === 'destructive' ? 'bg-err-edge' : 'bg-edge-strong');
+  const line = cn('min-w-3 flex-1', variant === 'destructive' && 'border-err-edge');
   const content = (
     <>
-      <span aria-hidden="true" className={line} />
+      <Separator orientation="horizontal" decorative className={line} />
       <span className="min-w-0 truncate">{children}</span>
-      <span aria-hidden="true" className={line} />
+      <Separator orientation="horizontal" decorative className={line} />
     </>
   );
 

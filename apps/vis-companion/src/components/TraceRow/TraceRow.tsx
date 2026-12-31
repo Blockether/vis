@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { useId, type ReactNode } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { ChevronIcon } from '@/components/Icons/Icons';
@@ -39,7 +40,7 @@ export function TraceRow({ agentId, open, toggle, preview, action, onJump, child
 function TraceJump({ action, onJump, className = '' }: { action: string; onJump: () => void; className?: string }) {
   return (
     <span className={`inline-flex items-center gap-(--layout-sm) self-center justify-self-end row-reach ${className}`}>
-      <span role="separator" aria-orientation="vertical" className="h-3.5 border-l border-field-edge" />
+      <Separator />
       <Button variant="ghost" size="icon" aria-label={action} title={action}
         className="text-dialog-hint" onClick={onJump}>
         <ArrowUpRight className="size-(--icon-row)" />

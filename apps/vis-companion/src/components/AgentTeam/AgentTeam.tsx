@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { useTranscriptFold } from '@/lib/transcript-fold';
 import { TimeLabel } from '@/components/TimeLabel/TimeLabel';
 import { TraceRow, traceGrid } from '@/components/TraceRow/TraceRow';
@@ -158,7 +159,8 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
           <span className="hidden @min-[18rem]/team:inline">Graph</span>
         </Button>
       )}
-      <span id={tally} className={`pointer-events-none ${hasGraph ? 'border-l border-code-duration/40' : 'ml-auto'} flex items-center gap-(--layout-gap) pl-(--layout-sm) type-ui`}>
+      <span id={tally} className={`pointer-events-none ${hasGraph ? '' : 'ml-auto pl-(--layout-sm)'} flex items-center gap-(--layout-gap) type-ui`}>
+        {hasGraph && <Separator decorative />}
         <MixProgress agents={agents} />
         {time !== undefined && <TimeLabel clock divided={agents.length > 0} data-team-time>{formatAgentTime(time)}</TimeLabel>}
       </span>
@@ -631,7 +633,7 @@ function AgentRoleIcon({ agent }: { agent: AgentsAgent }) {
   const role = agentRole(agent);
   if (role.text === NO_ROLE) return null;
   return <>
-    <span aria-hidden="true" className="h-3.5 shrink-0 border-l border-field-edge" />
+    <Separator decorative />
     <span role="img" aria-label={role.text} className={role.ink}>
       {ROLE_ICONS.get(role.text) ?? <User aria-hidden="true" className="size-(--icon-mark)" />}
     </span>

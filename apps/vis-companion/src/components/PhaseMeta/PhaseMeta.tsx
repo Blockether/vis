@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import type { ReactNode } from 'react';
 import { TimeLabel } from '@/components/TimeLabel/TimeLabel';
 
@@ -19,7 +20,10 @@ export function PhaseMeta({ iteration, time, controls }: { iteration?: number; t
     <span data-slot="phase-meta" className="ml-auto flex shrink-0 items-center gap-(--layout-gap)">
       {controls}
       {(iteration || time) && (
-        <span className="flex items-center gap-(--layout-gap) border-l border-code-duration/40 pl-(--layout-sm)">{meta}</span>
+        <>
+          <Separator decorative />
+          {meta}
+        </>
       )}
     </span>
   );

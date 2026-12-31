@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import type { GatewayClient } from '@/lib/gateway';
 import { SessionAttachments } from '@/scenes/SessionAttachments/SessionAttachments';
 import { SessionSpaceActions, type SessionSpaces } from '@/scenes/SessionSpaceActions/SessionSpaceActions';
@@ -15,7 +16,7 @@ import { EDGE_MARGIN, menuPosition, type AnchorBox, type MenuPosition } from '@/
 import { useClock } from '@/lib/clock';
 import { appStateWord, canOpenApp } from '@/lib/app-view';
 import { copiedSessionId } from '@/lib/session-id';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/DropdownMenu/DropdownMenu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/DropdownMenu/DropdownMenu';
 import { layoutViewport } from '@/lib/viewport-metrics';
 import {
   AlertIcon,
@@ -348,7 +349,7 @@ export function SessionHeader({
       </>}
       actions={<>
         {model.goal && <GoalMark key={model.sessionId} goal={model.goal} commands={commands} />}
-        {model.goal && panel && <span aria-hidden="true" data-goal-rule className="h-3.5 shrink-0 border-l border-field-edge" />}
+        {model.goal && panel && <Separator decorative data-goal-rule />}
         {panel && <ConversationSidebarToggle {...panel} />}
       </>}
     >
@@ -401,7 +402,7 @@ function SessionMenuLinks({ commands, closeMenu, setRenaming, apps }: {
         <DropdownMenuItem size="sm" title="Rename" meta="R" icon={<PencilIcon className="size-(--icon-row)" />}
           onSelect={() => { closeMenu(); setRenaming(true); }} />
       )}
-      {(commands.pin || commands.rename) && <DropdownMenuSeparator />}
+      {(commands.pin || commands.rename) && <Separator orientation="horizontal" />}
       {apps?.items.map((app) => {
         const isOpen = app.id === apps.openId;
         // An open app can always close. A closed row opens only an app that can open.
@@ -506,12 +507,12 @@ function SessionMenuActions({ commands, kebab, openMenu, closeMenu, deleteArmed,
       )}
       {commands.fork && (
         <>
-          <DropdownMenuSeparator />
+          <Separator orientation="horizontal" />
           <DropdownMenuItem size="sm" title="Fork" icon={<ForkIcon className="size-(--icon-row)" />}
             onSelect={() => { closeMenu(); commands.fork?.(); }} />
         </>
       )}
-      {(commands.promptAudit || commands.settings) && <DropdownMenuSeparator />}
+      {(commands.promptAudit || commands.settings) && <Separator orientation="horizontal" />}
       {commands.promptAudit && (
         <DropdownMenuItem
           size="sm"
@@ -526,7 +527,7 @@ function SessionMenuActions({ commands, kebab, openMenu, closeMenu, deleteArmed,
       {commands.settings && (
         <DropdownMenuItem size="sm" title="Settings" icon={<SettingsIcon className="size-(--icon-row)" />} onSelect={() => { closeMenu(); commands.settings?.(); }} />
       )}
-      {(commands.archive || commands.remove) && <DropdownMenuSeparator />}
+      {(commands.archive || commands.remove) && <Separator orientation="horizontal" />}
       {commands.archive && (
         <DropdownMenuItem size="sm" title={commands.archive.isArchived ? 'Unarchive' : 'Archive'} meta="A"
           icon={<ArchiveIcon className="size-(--icon-row)" />}

@@ -97,7 +97,7 @@ it('previews a finished reply without opening its session and skips empty result
   const toggle = screen.getByRole('button', { name: /A1\s*research\s*Review/ });
   const icon = within(toggle).getByRole('img', { name: 'research' });
   expect(icon).toHaveClass('text-role-research');
-  expect(icon.previousElementSibling).toHaveClass('border-l', 'border-field-edge');
+  expect(icon.previousElementSibling).toHaveAttribute('data-slot', 'separator');
   expect(icon.nextElementSibling).toHaveTextContent('Review');
   expect(icon.closest('[data-slot="tooltip-trigger"], [title]')).toBeNull();
   expect(toggle.closest('li')).toHaveClass('px-(--layout-md)');
@@ -270,7 +270,8 @@ it('holds the team header at the end of the transcript and separates counts from
   fireEvent.scroll(viewport);
   expect(feed).not.toHaveAttribute('data-team-fold');
   expect(container.querySelector('[data-count-pair]')).toHaveClass('gap-(--layout-xs)');
-  expect(container.querySelector('[data-team-time]')).toHaveClass('border-l', 'type-trace-detail', 'face-app', 'figures-table');
+  expect(container.querySelector('[data-team-time]')?.firstElementChild).toHaveAttribute('data-slot', 'separator');
+  expect(container.querySelector('[data-team-time]')).toHaveClass('type-trace-detail', 'face-app', 'figures-table');
   expect(toggle.querySelector('svg')).toHaveClass('text-white');
 });
 

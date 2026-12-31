@@ -1,3 +1,4 @@
+import { Separator } from '@/components/Separator/Separator';
 import { useEffect, useState } from 'react';
 import { ShareSpaceDialog } from '@/scenes/ShareSpaceDialog/ShareSpaceDialog';
 import { readerAt, ROLE } from '@/lib/identity-transport';
@@ -7,7 +8,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuNote,
-  DropdownMenuSeparator,
 } from '@/components/DropdownMenu/DropdownMenu';
 import { COMPACT_MENU, PANEL_SIZES } from '@/lib/ui/menu-sizes';
 import {
@@ -320,7 +320,7 @@ function ArchivedItems({ view }: { view: ProjectView }) {
   if (!isSessionRevealed && !hasArchive) return null;
   return (
     <>
-      <DropdownMenuSeparator />
+      <Separator orientation="horizontal" />
       <DropdownMenuItem {...projectItem}
         title={isSessionRevealed ? 'Hide archived sessions' : 'Show archived sessions'}
         icon={<ArchiveIcon className="size-(--icon-row)" />}
@@ -348,7 +348,7 @@ function ProjectMenu({ view }: { view: ProjectView }) {
     <>
       <DropdownMenuItem {...projectItem} title="Manage project" icon={<ProjectsIcon />} isNavigation
         onSelect={() => goTo({ kind: 'manage' })} />
-      <DropdownMenuSeparator />
+      <Separator orientation="horizontal" />
       {listed.length > 0 && (
         <DropdownMenuItem {...projectItem}
           title="Select sessions"
@@ -366,7 +366,7 @@ function ProjectMenu({ view }: { view: ProjectView }) {
       />
       <ArchivedItems view={view} />
       {(projectActions || canArchive) && (
-        <DropdownMenuSeparator />
+        <Separator orientation="horizontal" />
       )}
       {canArchive && (
         <DropdownMenuItem {...projectItem}

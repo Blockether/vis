@@ -31,11 +31,13 @@ it('shows a failure without a bar and lets the user dismiss it', () => {
   expect(onDismiss).toHaveBeenCalledOnce();
 });
 
-it('anchors the extended retry target to its own button', () => {
+it('uses a filled button with a retry icon', () => {
   const retry = { label: 'Retry the download', disabled: false, run: vi.fn() };
   render(<StatusLines lines={[{ id: 'a', text: 'Download failed', state: 'failed', retry }]} />);
   const button = screen.getByRole('button', { name: retry.label });
-  expect(button).toHaveClass('relative', 'vertical-target');
+  expect(button).toHaveClass('relative', 'border', 'bg-accent');
+  expect(button.querySelector('.lucide-refresh-cw')).toBeInTheDocument();
+  expect(screen.getByRole('status')).not.toHaveClass('truncate');
   fireEvent.click(button);
   expect(retry.run).toHaveBeenCalledOnce();
 });
@@ -52,6 +54,7 @@ it('separates a retry or action from dismissal only when both are present', () =
   for (const control of [{ retry }, { action }]) {
     view.rerender(<StatusLines lines={[{ ...line, ...control, onDismiss }]} />);
     const divider = screen.getByRole('separator');
+    expect(divider).toHaveAttribute('data-slot', 'separator');
     expect(divider).toHaveAttribute('aria-orientation', 'vertical');
     expect(screen.getByRole('button', { name: 'retry' in control ? retry.label : action.label })).toAppearBefore(divider);
     expect(divider).toAppearBefore(screen.getByRole('button', { name: 'Dismiss notice' }));

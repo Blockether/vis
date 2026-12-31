@@ -59,7 +59,7 @@ it('starts without a browser, adds browsers from the menu and closes any tab ind
   const items = screen.getAllByRole('menuitem');
   for (const item of items) expect(item.querySelector('svg'), item.textContent!).not.toBeNull();
   // User request: Close tab stands alone behind its own divider, and no Maximize group.
-  const rows = screen.getByRole('menu').querySelectorAll('[role=menuitem], [data-slot=dropdown-menu-separator]');
+  const rows = screen.getByRole('menu').querySelectorAll('[role=menuitem], hr[data-slot=separator]');
   expect([...rows].map((row) => row.textContent || '---')).toEqual([
     'Files', 'Review', 'Browser', '---', 'Split right', 'Split down', '---', 'Close tab',
   ]);

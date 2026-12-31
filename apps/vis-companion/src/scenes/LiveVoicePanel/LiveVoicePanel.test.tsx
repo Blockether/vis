@@ -284,7 +284,10 @@ describe('hands-free panel', () => {
     render(<LiveVoicePanel title="Chat" client={client} sid="s" startRequest={1} disabled={false} onActive={vi.fn()} onBegin={vi.fn()} />);
     const retry = await screen.findByRole('button', { name: 'Retry voice' });
     const row = retry.closest('[data-status-line="live-voice"]');
-    expect(row).toHaveClass('footer-row-height', 'text-err-ink');
+    expect(row).toHaveClass('items-center', 'text-err-ink');
+    expect(retry).toHaveClass('border', 'bg-accent');
+    expect(retry.nextElementSibling).toHaveAttribute('data-slot', 'separator');
+    expect(retry.nextElementSibling?.nextElementSibling).toBe(screen.getByRole('button', { name: 'Close voice panel' }));
     expect(row).toContainElement(screen.getByRole('button', { name: 'Close voice panel' }));
     expect(row).toContainElement(screen.getByText('Hands-free voice is unavailable on this gateway.'));
     expect(screen.queryByText('Voice stopped')).toBeNull();

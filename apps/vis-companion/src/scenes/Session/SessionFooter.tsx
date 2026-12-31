@@ -6,7 +6,8 @@ import { TurnPhaseLine } from '@/scenes/ChatContent/ChatContent';
 import { QueueEditDialog } from '@/scenes/QueueEditDialog/QueueEditDialog';
 import { QueuedTurnsTray, QueueToggle } from '@/scenes/QueuedTurnsTray/QueuedTurnsTray';
 import { SessionArchivedBar } from '@/components/SessionArchivedBar/SessionArchivedBar';
-import { ArrowDownIcon } from '@/components/Icons/Icons';
+import { iconSize } from '@/lib/ui/classes';
+import { ArrowDownIcon, DownloadIcon } from '@/components/Icons/Icons';
 import { keepKeyboardInside } from '@/lib/keyboard';
 import { QueueFlight } from '@/lib/queue-flight';
 import { downloadArtifact } from '@/lib/artifact-share';
@@ -81,7 +82,7 @@ function PhaseAndQueue({ model, joined, hideComposer }: { model: SessionViewMode
   const recording = typeof notice === 'object' ? notice?.recording : undefined;
   const noticeLine: StatusLine | null = takesInput && !hideComposer && composerNotice ? {
     id: 'composer-notice', state: 'notice', text: composerNotice, onDismiss: () => setComposerNotice(null),
-    ...(recording && { action: { label: 'Save audio', run: () => downloadArtifact(recording, 'dictation.wav') } }),
+    ...(recording && { action: { label: 'Save audio', leadingIcon: <DownloadIcon className={iconSize.mark} />, run: () => downloadArtifact(recording, 'dictation.wav') } }),
   } : null;
   if (interrupted) statusLines.unshift(interrupted);
   const isRunning = runningTurn?.status === 'running';

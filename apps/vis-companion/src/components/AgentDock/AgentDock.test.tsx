@@ -186,7 +186,8 @@ describe('phase line iteration', () => {
     const time = container.querySelector('time')!;
     expect(time.previousElementSibling).toHaveTextContent(/^I25$/);
     expect(time.previousElementSibling).toHaveClass('ml-auto', 'shrink-0');
-    expect(time).toHaveClass('border-l', 'shrink-0');
+    expect(time).toHaveClass('shrink-0');
+    expect(time.firstElementChild).toHaveAttribute('data-slot', 'separator');
     expect(screen.getByText('Vis is working...')).not.toHaveTextContent('I25');
   });
 });

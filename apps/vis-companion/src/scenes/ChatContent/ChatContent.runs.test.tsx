@@ -254,7 +254,7 @@ describe('gateway runs', () => {
     expect(digest.closest('[data-digest-row]')).toHaveClass('py-(--layout-fixed-7)', 'mouse:py-(--layout-fixed-5)');
     expect(digest.querySelector(':scope > svg:not(.lucide-chevron-right)')).toBeNull();
     expect(digest.parentElement).toHaveTextContent('49ms');
-    expect(digest.nextElementSibling).toHaveClass('border-l');
+    expect(digest.nextElementSibling?.firstElementChild).toHaveAttribute('data-slot', 'separator');
     expect(digest.nextElementSibling?.querySelector('svg.lucide-clock')).toBeTruthy();
     expect(digest.nextElementSibling).toHaveClass('type-activity-meta');
     view.rerender(trace(first + '\n\n**Bumping the SDK version**\n\nCheck the release.'));
