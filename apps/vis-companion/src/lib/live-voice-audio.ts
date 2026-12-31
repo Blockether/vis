@@ -214,7 +214,8 @@ export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
       if (run !== this.captureRun || this.captureNode !== node) return;
       this.onFailure?.('The microphone processor stopped.');
     };
-    const clock = new CaptureClock();
+    // A diagnosis for development only. A release does not measure.
+    const clock = import.meta.env.DEV ? new CaptureClock() : null;
     let isLossKnown = false;
     node.port.onmessage = (event: MessageEvent<Int16Array | { error: string }>) => {
       if (run !== this.captureRun || this.captureNode !== node) return;
@@ -225,7 +226,7 @@ export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
       node.port.postMessage({ type: 'ack' });
       const count = event.data.length;
       onFrame(event.data);
-      if (!clock.frame(count) || isLossKnown || run !== this.captureRun) return;
+      if (!clock?.frame(count) || isLossKnown || run !== this.captureRun) return;
       isLossKnown = true;
       onLoss?.();
     };

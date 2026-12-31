@@ -300,6 +300,20 @@ describe('browser live audio lifecycle', () => {
     value.close();
     expect(FakeContext.all.map((context) => context.close.mock.calls.length)).toEqual([1, 1]);
   });
+  it('does not measure lost sound in a release', async () => {
+    vi.stubEnv('DEV', false);
+    const value = audio();
+    await value.prepare(vi.fn());
+    const lost = vi.fn();
+    await value.capture(vi.fn(), lost);
+    for (let i = 0; i < 300; i++) {
+      await vi.advanceTimersByTimeAsync(40);
+      FakeWorklet.last.port.onmessage?.({ data: new Int16Array(480) });
+    }
+    expect(lost).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+  });
+
   it('reports lost sound once, but not frames that only come late', async () => {
     const value = audio();
     await value.prepare(vi.fn());
