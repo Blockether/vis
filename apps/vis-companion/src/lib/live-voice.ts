@@ -450,9 +450,6 @@ export class LiveVoiceSession {
         } catch (error) {
           void this.stop(error instanceof Error ? error.message : 'Voice capture failed.', true);
         }
-      }, () => {
-        if (this.stopped || this.captureGeneration !== generation) return;
-        this.update({ message: 'Part of your speech was lost because this device is busy. Check the text that was sent.' });
       })
       .catch((error: unknown) => {
         if (!this.stopped && this.captureGeneration === generation)

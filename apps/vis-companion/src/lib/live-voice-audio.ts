@@ -24,8 +24,7 @@ export interface LiveVoiceAudio {
   /** Show the state outside the app. */
   present?(status: LiveVoiceStatus): void;
   prepare(onFailure: (message: string) => void): Promise<void>;
-  /** `onLoss` tells once that the device delivered clearly less sound than the time that passed. */
-  capture(onFrame: (samples: Int16Array) => void, onLoss?: () => void): Promise<void>;
+  capture(onFrame: (samples: Int16Array) => void): Promise<void>;
   stopCapture(): void;
   play(samples: Int16Array, onPlayed: (count: number) => void): void;
   stopOutput(): void;
@@ -66,28 +65,32 @@ export function liveVoiceDeviceReason(): string | null {
   return null;
 }
 
-const LOSS_MS = 1000;
-const LOSS_WINDOW_FRAMES = 100;
+const LAG_MS = 1000;
+const LAG_WINDOW_FRAMES = 100;
 
-/**
- * Compare the captured sound with the clock. A busy page gets its frames late and then catches
- * up, so only a gap that stays through a whole window counts as lost.
- */
+/** Delayed frames can catch up. Measure the minimum lag across a whole window. */
 export class CaptureClock {
-  private start: number | null = null;
+  private start: { wall: number; audio: number; samples: number } | null = null;
   private frames = 0;
   private samples = 0;
   private smallestGap = Infinity;
 
-  /** True when at least a second of sound is missing. */
-  frame(count: number, now = performance.now()): boolean {
-    this.start ??= now - (count * 1000) / L.sample_rate;
+  frame(count: number, audioTime: number, now = performance.now()) {
     this.samples += count;
-    this.smallestGap = Math.min(this.smallestGap, now - this.start - (this.samples * 1000) / L.sample_rate);
-    if (++this.frames % LOSS_WINDOW_FRAMES) return false;
-    const lost = this.smallestGap >= LOSS_MS;
+    this.start ??= { wall: now, audio: audioTime, samples: this.samples };
+    const elapsedMs = now - this.start.wall;
+    const deliveredMs = ((this.samples - this.start.samples) * 1000) / L.sample_rate;
+    this.smallestGap = Math.min(this.smallestGap, elapsedMs - deliveredMs);
+    if (++this.frames % LAG_WINDOW_FRAMES) return null;
+    const lag = this.smallestGap;
     this.smallestGap = Infinity;
-    return lost;
+    if (lag < LAG_MS) return null;
+    return {
+      lagMs: Math.round(lag),
+      audioClockMs: Math.round((audioTime - this.start.audio) * 1000),
+      deliveredMs: Math.round(deliveredMs),
+      elapsedMs: Math.round(elapsedMs),
+    };
   }
 }
 
@@ -161,7 +164,7 @@ export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
     captureContext.addEventListener('statechange', stateChanged);
   }
 
-  async capture(onFrame: (samples: Int16Array) => void, onLoss?: () => void): Promise<void> {
+  async capture(onFrame: (samples: Int16Array) => void): Promise<void> {
     this.stopCapture();
     const run = this.captureRun;
     const context = this.captureContext;
@@ -215,8 +218,7 @@ export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
       this.onFailure?.('The microphone processor stopped.');
     };
     // A diagnosis for development only. A release does not measure.
-    const clock = import.meta.env.DEV ? new CaptureClock() : null;
-    let isLossKnown = false;
+    let clock = import.meta.env.DEV ? new CaptureClock() : null;
     node.port.onmessage = (event: MessageEvent<Int16Array | { error: string }>) => {
       if (run !== this.captureRun || this.captureNode !== node) return;
       if (!(event.data instanceof Int16Array)) {
@@ -226,9 +228,10 @@ export class BrowserLiveVoiceAudio implements LiveVoiceAudio {
       node.port.postMessage({ type: 'ack' });
       const count = event.data.length;
       onFrame(event.data);
-      if (!clock?.frame(count) || isLossKnown || run !== this.captureRun) return;
-      isLossKnown = true;
-      onLoss?.();
+      const timing = clock?.frame(count, context.currentTime);
+      if (!timing || run !== this.captureRun) return;
+      clock = null;
+      console.debug('Voice capture lag', timing);
     };
     this.source = context.createMediaStreamSource(stream);
     this.source.connect(node);

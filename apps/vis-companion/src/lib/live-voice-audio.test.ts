@@ -112,6 +112,8 @@ afterEach(() => {
   for (const value of audios.splice(0)) value.close();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 describe('browser live audio lifecycle', () => {
@@ -300,34 +302,34 @@ describe('browser live audio lifecycle', () => {
     value.close();
     expect(FakeContext.all.map((context) => context.close.mock.calls.length)).toEqual([1, 1]);
   });
-  it('does not measure lost sound in a release', async () => {
+  it('does not log capture lag in a release', async () => {
     vi.stubEnv('DEV', false);
     const value = audio();
     await value.prepare(vi.fn());
-    const lost = vi.fn();
-    await value.capture(vi.fn(), lost);
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    await value.capture(vi.fn());
     for (let i = 0; i < 300; i++) {
       await vi.advanceTimersByTimeAsync(40);
       FakeWorklet.last.port.onmessage?.({ data: new Int16Array(480) });
     }
-    expect(lost).not.toHaveBeenCalled();
-    vi.unstubAllEnvs();
+    expect(debug).not.toHaveBeenCalled();
   });
 
-  it('reports lost sound once, but not frames that only come late', async () => {
+  it('logs persistent capture lag once in development, but not frames that only come late', async () => {
     const value = audio();
     await value.prepare(vi.fn());
-    const lost = vi.fn();
-    await value.capture(vi.fn(), lost);
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    await value.capture(vi.fn());
     for (let i = 0; i < 300; i++) {
       await vi.advanceTimersByTimeAsync(40);
       FakeWorklet.last.port.onmessage?.({ data: new Int16Array(480) });
     }
-    expect(lost).toHaveBeenCalledTimes(1);
+    expect(debug).toHaveBeenCalledTimes(1);
+    expect(debug).toHaveBeenCalledWith('Voice capture lag', { lagMs: 2000, audioClockMs: 0, deliveredMs: 3980, elapsedMs: 7960 });
     const clock = new CaptureClock();
     // Two seconds without a frame, then all of them at once.
-    const reports = Array.from({ length: 400 }, (_, i) => clock.frame(480, Math.max(i * 20, i < 200 && i > 100 ? 4000 : 0)));
-    expect(reports).not.toContain(true);
+    const reports = Array.from({ length: 400 }, (_, i) => clock.frame(480, i / 50, Math.max(i * 20, i < 200 && i > 100 ? 4000 : 0)));
+    expect(reports.every((report) => report === null)).toBe(true);
   });
   it('selects gated native audio only when its app plugin is installed', () => {
     native.value = true;

@@ -38,6 +38,8 @@ const MAX_TOKENS: usize = 280;
 const PAUSE: usize = 2_880;
 const SEED: u32 = 470;
 const TAKES: u32 = 3;
+/// A shorter phrase needs its neighbour and has no reliable duration bound.
+const MIN_LETTERS: usize = 10;
 /// Sentences that are ready or in work before the listener needs them.
 const AHEAD: usize = 8;
 /// With less sound than this left, a reading goes before the others.
@@ -439,7 +441,7 @@ struct Part {
 /// The length that speech of `text` can have. The limits are wide: they find failed takes only.
 fn expected_samples(language: &str, text: &str) -> std::ops::RangeInclusive<usize> {
     let letters = text.chars().filter(|c| c.is_alphanumeric()).count();
-    if letters < 10 {
+    if letters < MIN_LETTERS {
         return 0..=usize::MAX;
     }
     let rate = RATE as usize;
@@ -463,7 +465,7 @@ struct Run {
 /// Split `text` where its language changes. A name or a term of another language changes nothing.
 fn runs(text: &str, base: &str, speaks: &dyn Fn(&str) -> bool) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
-    for sentence in crate::tts::sentences(text) {
+    for (index, sentence) in crate::tts::sentences(text).into_iter().enumerate() {
         let letters = sentence.chars().filter(|c| c.is_alphabetic()).count();
         let language = (letters >= SWITCH_LETTERS)
             .then(|| detect(sentence))
@@ -471,11 +473,16 @@ fn runs(text: &str, base: &str, speaks: &dyn Fn(&str) -> bool) -> Vec<Run> {
             .filter(|code| speaks(code))
             .unwrap_or_else(|| base.to_owned());
         match runs.last_mut() {
-            // The model reads each line on its own, and a short greeting alone fails often.
-            // Only a line without an end mark, such as a heading, stays a line.
+            // A merged opening can start mid-word. Give it its own line so the
+            // live duration check need not wait for the next sentence either.
+            // Very short greetings still need a neighbour.
             Some(run) if run.language == language => {
                 let is_ended = run.text.ends_with(['.', '!', '?', '…']);
-                run.text.push(if is_ended { ' ' } else { '\n' });
+                let separate = index == 1
+                    && letters >= MIN_LETTERS
+                    && run.text.chars().filter(|c| c.is_alphabetic()).count() >= MIN_LETTERS;
+                run.text
+                    .push(if is_ended && !separate { ' ' } else { '\n' });
                 run.text.push_str(sentence);
             }
             _ => runs.push(Run {
@@ -800,6 +807,11 @@ mod tests {
     #[test]
     fn a_greeting_stays_in_the_line_of_the_next_sentence() {
         let text = |text: &str| runs(text, "pl", &|code| code == "pl").remove(0).text;
+        assert_eq!(
+            text("Jasne, sprawdź. Testy przeszły."),
+            "Jasne, sprawdź.\nTesty przeszły."
+        );
+        assert_eq!(text("Testy przeszły. Tak."), "Testy przeszły. Tak.");
         assert_eq!(text("Cześć! Testy przeszły."), "Cześć! Testy przeszły.");
         assert_eq!(text("Wyniki\nTesty przeszły."), "Wyniki\nTesty przeszły.");
     }
@@ -843,6 +855,31 @@ mod tests {
         }
         assert!(!seconds("cs", 6.0));
         assert!(expected_samples("en", "Yes.").contains(&12_000));
+    }
+
+    #[test]
+    fn offline_pokka_keeps_the_start_of_a_polish_reply() {
+        if std::env::var("VIS_INFERENCE_TEST_LIVE_POKKA").as_deref() != Ok("1") {
+            return;
+        }
+        let home = crate::env_path("VIS_INFERENCE_TEST_HOME").unwrap();
+        let port = crate::NativeInference::open(&home);
+        let text = "Jasne, sprawdź. Nowy pasek i osobny tor mikrofonu są w aplikacji.";
+        let mut start = Vec::new();
+        port.work
+            .tts_stream(text, &|| false, &mut |pcm| {
+                start.extend_from_slice(pcm);
+                start.len() < RATE as usize / 5
+            })
+            .unwrap();
+        let hop = RATE as usize / 100;
+        let rms =
+            |samples: &[f32]| (samples.iter().map(|x| x * x).sum::<f32>() / hop as f32).sqrt();
+        assert!(
+            rms(&start[..hop]) < 0.005,
+            "speech already active at the first frame"
+        );
+        assert!(start.chunks_exact(hop).any(|frame| rms(frame) > 0.01));
     }
 
     /// The time that a person waits for the first sound and for the whole text.
