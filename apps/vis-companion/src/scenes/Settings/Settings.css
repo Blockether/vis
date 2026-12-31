@@ -41,36 +41,18 @@
   margin-block: 0;
 }
 
-/* Reserve space for each touch target outside its visible frame. */
-@media (pointer: coarse) {
-  .appearance-choice {
-    min-height: var(--layout-touch-target);
-  }
-  .appearance-choices {
-    row-gap: 0;
-    padding-block-end: var(--layout-hairline);
-  }
+.appearance-choices {
+  grid-template-columns: minmax(0, var(--layout-settings-picker-width));
 }
 
-.appearance-choice > .picker-height {
-  width: var(--layout-settings-picker-width);
+.settings-view [data-slot="form-label"] .picker-height {
+  width: min(100%, var(--layout-settings-picker-width));
   min-width: 0;
 }
 
-/* The navigation rail can leave the same space as a phone. */
-@container appearance (width < 32rem) {
+@container appearance (width >= 32rem) {
   .appearance-choices {
-    display: grid;
-    grid-template-columns: minmax(max-content, 1fr) minmax(0, var(--layout-settings-picker-width));
-    column-gap: var(--layout-sm);
-  }
-  .appearance-choice {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: subgrid;
-  }
-  .appearance-choice > .picker-height {
-    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, var(--layout-settings-picker-width)));
   }
 }
 

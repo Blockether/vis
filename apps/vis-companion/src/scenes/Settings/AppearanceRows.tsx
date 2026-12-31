@@ -1,24 +1,9 @@
-import { Item } from '@/components/Item/Item';
-import { SaveIndicator } from '@/components/SaveIndicator/SaveIndicator';
+import { FormLabel } from '@/components/FormLabel/FormLabel';
 import { type SaveStatus } from '@/lib/ui/use-save-status';
-import type { ReactNode } from 'react';
-import { SettingInfo } from '@/components/SettingInfo/SettingInfo';
 import { ThemePicker } from './AppearancePickers';
 import { FontPreview } from './FontPreview';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ToggleGroup/ToggleGroup';
 import { defaultFamily, themeModes, themeSelection } from '@/lib/appearance';
-
-export function GeneralRow({ label, hint, status, children, compact }: { compact?: boolean; status?: SaveStatus; label: string; hint?: string; children: ReactNode }) {
-  return (
-    <Item inset={compact ? undefined : 'regular'} as="div" trailing={children} className={`flex items-center gap-(--layout-sm) ${compact ? 'appearance-choice' : 'min-h-(--layout-row) justify-between'}`}>
-      <div className="flex min-w-0 items-center">
-        <span className="type-appearance emphasis-label">{label}</span>
-        <SaveIndicator status={status} label={label} />
-        <SettingInfo label={label} hint={hint} />
-      </div>
-    </Item>
-  );
-}
 
 type AppearanceProps = {
   theme: string;
@@ -41,11 +26,11 @@ export function AppearanceRows({ theme, status, onTheme }: AppearanceProps) {
   );
   return (
     <div className="@container/appearance">
-      <div className="appearance-choices flex flex-wrap items-center justify-between gap-x-(--layout-xxl) gap-y-(--layout-xs) px-(--layout-gutter) pb-(--layout-sm)">
-        <GeneralRow compact label="Theme" status={status}>
+      <div className="appearance-choices grid items-start gap-(--layout-md) px-(--layout-gutter) pb-(--layout-sm)">
+        <FormLabel label="Theme" status={status}>
           <ThemePicker theme={theme} onTheme={onTheme} saving={saving} />
-        </GeneralRow>
-        {modePicker && <GeneralRow compact label="Mode">{modePicker}</GeneralRow>}
+        </FormLabel>
+        {modePicker && <FormLabel group label="Mode">{modePicker}</FormLabel>}
       </div>
       <FontPreview />
     </div>

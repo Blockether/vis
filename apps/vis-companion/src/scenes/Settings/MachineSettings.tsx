@@ -2,10 +2,9 @@ import { useAbortableLoad } from '@/lib/use-abortable-load';
 import { settingPreview, type SettingAction } from './setting-preview';
 import { NestedFieldStatus, useFieldSaves } from '@/lib/ui/use-field-saves';
 import { SaveIndicator } from '@/components/SaveIndicator/SaveIndicator';
-import { SettingFeedback, useSaveStatus } from '@/lib/ui/use-save-status';
+import { SettingFeedback, useSaveStatus, type SaveStatus } from '@/lib/ui/use-save-status';
 import { useEditorBoundary } from '@/lib/ui/use-editor-boundary';
 import { FormLabel } from '@/components/FormLabel/FormLabel';
-import { SettingInfo } from '@/components/SettingInfo/SettingInfo';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { reserveAuthTab, watchAuth, type AuthTab, type AuthWatch } from '@/lib/oauth';
 import { projectName } from '@/lib/path';
@@ -93,7 +92,7 @@ export function EnumSetting({
 }) {
   return (
     <Select
-      className="w-28 self-center justify-end border-0 bg-transparent pr-0 sm:w-40"
+      className="w-full"
       aria-label={toggle.label}
       aria-busy={busy}
       value={typeof toggle.value === 'string' ? toggle.value : ''}
@@ -110,7 +109,7 @@ export function EnumSetting({
 type FieldFeedback = ReturnType<typeof useSaveStatus>;
 
 // Keep the acknowledged status on the row even when a new value remounts its input.
-function fieldStatus(feedback: FieldFeedback | undefined, dirty: boolean, invalid = false) {
+function fieldStatus(feedback: FieldFeedback | undefined, dirty: boolean, invalid = false): SaveStatus {
   if (invalid) return 'error';
   if (feedback && feedback.status !== 'idle') return feedback.status;
   return dirty ? 'dirty' : 'idle';
@@ -279,28 +278,24 @@ export function SecretSetting({
         }}
       />
     );
-  return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-(--layout-gap) px-(--layout-gutter) py-(--layout-hairline) min-h-(--layout-row)">
-      <div className="flex min-w-0 items-center">
-        <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
-        <SaveIndicator label={toggle.label} status={fieldStatus(feedback, !!draft.trim(), isFailed)} />
-        <SettingInfo label={toggle.label} hint={toggle.description} />
-      </div>
-      {/* On a phone the actions take their own line, so the label keeps the width. */}
-      <div className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-(--layout-gap) mt-(--layout-xs) empty:hidden sm:col-span-1 sm:mt-0">
-        {!isEditing && (
-          <Button
-            ref={action}
-            type="button"
-            variant="outline"
-            size="panel"
-            disabled={busy || disabled}
-            onClick={() => setIsEditing(true)}
-          >
-            {isSet ? 'Replace' : 'Set'}
-          </Button>
-        )}
-        {!isEditing && onRemove && (
+  const caption = {
+    label: toggle.label, optional: toggle.is_optional, tag: <SettingTag />, hint: toggle.description,
+    status: fieldStatus(feedback, !!draft.trim(), isFailed),
+  };
+  if (!isEditing) return (
+    <FormLabel className="px-(--layout-gutter) py-(--layout-sm)" group {...caption}>
+      <div className="flex flex-wrap items-center gap-(--layout-gap)">
+        <Button
+          ref={action}
+          type="button"
+          variant="outline"
+          size="panel"
+          disabled={busy || disabled}
+          onClick={() => setIsEditing(true)}
+        >
+          {isSet ? 'Replace' : 'Set'}
+        </Button>
+        {onRemove && (
           <Button
             ref={remove}
             type="button"
@@ -313,46 +308,42 @@ export function SecretSetting({
           </Button>
         )}
       </div>
-      {isEditing && (
-        <form
-          className="settings-expanded col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-(--layout-gap)"
-          {...editor}
-          aria-busy={busy}
-          onSubmit={(event) => {
-            event.preventDefault();
-            save(true);
+    </FormLabel>
+  );
+  return (
+    <form className="min-w-0 px-(--layout-gutter) py-(--layout-sm)" {...editor} aria-busy={busy}
+      onSubmit={(event) => {
+        event.preventDefault();
+        save(true);
+      }}>
+      <FormLabel {...caption}>
+        <Input
+          ref={field}
+          type="password"
+          aria-label={toggle.label}
+          value={draft}
+          maxLength={toggle.max_length}
+          disabled={busy || disabled}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          data-1p-ignore
+          data-lpignore="true"
+          autoFocus
+          onChange={(event) => {
+            feedback?.setStatus('idle');
+            setIsFailed(false);
+            setDraft(event.target.value);
           }}
-        >
-          <div className="min-w-0 flex-1 basis-48">
-            <Input
-              ref={field}
-              type="password"
-              aria-label={toggle.label}
-              value={draft}
-              maxLength={toggle.max_length}
-              disabled={busy || disabled}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              data-1p-ignore
-              data-lpignore="true"
-              autoFocus
-              onChange={(event) => {
-                feedback?.setStatus('idle');
-                setIsFailed(false);
-                setDraft(event.target.value);
-              }}
-            />
-          </div>
-          {isFailed && (
-            <p role="alert" className="w-full face-app type-settings-detail text-err">
-              Not saved. Enter the value again.
-            </p>
-          )}
-        </form>
+        />
+      </FormLabel>
+      {isFailed && (
+        <p role="alert" className="mt-(--layout-gap) face-app type-settings-detail text-err">
+          Not saved. Enter the value again.
+        </p>
       )}
-    </div>
+    </form>
   );
 }
 
@@ -434,6 +425,32 @@ export function ValueSetting({
     onLeave: save,
     onCancel: cancel,
   });
+  const status = fieldStatus(feedback, changed, !!fieldError);
+  const control = (
+    <NestedFieldStatus.Provider value={fields.field}>
+      <SettingField
+        setting={toggle}
+        value={draft}
+        disabled={disabled || (busy && fields.summary !== 'saving')}
+        raw={raw}
+        onChange={(value, keepRaw) => {
+          feedback?.setStatus('idle');
+          setSaveError(undefined);
+          setDraft(value);
+          if (!keepRaw) {
+            setRaw(undefined);
+            setError(undefined);
+          }
+        }}
+        onRawChange={(text, problem) => {
+          feedback?.setStatus('idle');
+          setRaw(text);
+          setError(problem);
+          setSaveError(undefined);
+        }}
+      />
+    </NestedFieldStatus.Provider>
+  );
   return (
     <form
       className="flex min-h-(--layout-row) min-w-0 flex-col justify-center gap-(--layout-gap) px-(--layout-gutter) py-(--layout-xs)"
@@ -445,41 +462,16 @@ export function ValueSetting({
         save();
       }}
     >
-      <SettingFeedback.Provider value={<SaveIndicator label={toggle.label} status={fieldStatus(feedback, changed, !!fieldError)} />}>
-        {/* A list's own legend holds the label, the description and its add action. */}
-        {!ownsLegend(toggle) && (
-          <div className="flex min-w-0 items-center">
-            <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
-            <SettingInfo label={toggle.label} hint={toggle.description} />
-          </div>
-        )}
-        {/* Safari counts a flex-item fieldset's legend twice in its height; a block parent avoids it. */}
-        <div className="min-w-0">
-          <NestedFieldStatus.Provider value={fields.field}>
-            <SettingField
-              setting={toggle}
-              value={draft}
-              disabled={disabled || (busy && fields.summary !== 'saving')}
-              raw={raw}
-              onChange={(value, keepRaw) => {
-                feedback?.setStatus('idle');
-                setSaveError(undefined);
-                setDraft(value);
-                if (!keepRaw) {
-                  setRaw(undefined);
-                  setError(undefined);
-                }
-              }}
-              onRawChange={(text, problem) => {
-                feedback?.setStatus('idle');
-                setRaw(text);
-                setError(problem);
-                setSaveError(undefined);
-              }}
-            />
-          </NestedFieldStatus.Provider>
-        </div>
-      </SettingFeedback.Provider>
+      {ownsLegend(toggle) ? (
+        <SettingFeedback.Provider value={<SaveIndicator label={toggle.label} status={status} />}>
+          {/* A block parent avoids double-counting the legend height in Safari. */}
+          <div className="min-w-0">{control}</div>
+        </SettingFeedback.Provider>
+      ) : (
+        <FormLabel label={toggle.label} optional={toggle.is_optional} tag={<SettingTag />} hint={toggle.description} status={status}>
+          {control}
+        </FormLabel>
+      )}
       {fieldError && (
         <p className="text-err" role="alert">
           <Text variant="description" ink="inherit">
@@ -543,26 +535,6 @@ function useSettingEditor({ toggle, busy, preview, head, error, onToggle, onPick
 
 type SettingEditorModel = ReturnType<typeof useSettingEditor>;
 
-function SettingLabel({ model }: { model: SettingEditorModel }) {
-  const { toggle, head, status } = model;
-  return (
-    <div className="min-w-0">
-      <div className="flex items-center">
-        {toggle.id === 'speech_model_memory' && <MemoryIcon className="mr-(--layout-gap) size-(--icon-row) text-dialog-hint" />}
-        {toggle.id === 'speech_preload_model' && <FastIcon className="mr-(--layout-gap) size-(--icon-row) text-dialog-hint" />}
-        <Text as={head ? (head.level === 4 ? 'h4' : head.level === 5 ? 'h5' : 'h6') : 'p'} id={head?.id} variant={head ? 'heading' : 'label'} className="min-w-0 break-words">{toggle.label}</Text>
-        <SaveIndicator status={status} label={toggle.label} />
-        {!head && <SettingInfo label={toggle.label} hint={toggle.description} />}
-        {toggle.is_experimental && (
-          <span className="ml-(--layout-sm) bg-thinking-surface px-(--layout-xs) face-app type-settings-detail text-warn">Experimental</span>
-        )}
-        <SettingTag />
-        {head?.scope && <Text variant="meta" className="ms-auto">{head.scope}</Text>}
-      </div>
-    </div>
-  );
-}
-
 function SettingControl({ model }: { model: SettingEditorModel }) {
   const {
     toggle, busy, preview, error, onToggle, onInherit, feedback, status, track, pick, remove, lock,
@@ -594,14 +566,32 @@ function SettingControl({ model }: { model: SettingEditorModel }) {
       <ValueSetting key={toggle.id} toggle={toggle} busy={busy} disabled={lock !== null} feedback={feedback} onSave={pick} />
     );
   }
-  return (
-    <Item inset="regular" as="div" className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] min-h-(--layout-row) items-center gap-x-(--layout-gap) gap-y-(--layout-xs)" trailing={
-      toggle.type === 'boolean'
-        ? <Switch className="self-center" label={toggle.label} checked={typeof preview === 'boolean' ? preview : !!toggle.enabled} isBusy={busy} disabled={busy || lock !== null} onCheckedChange={() => void track(onToggle)} />
-        : toggle.type === 'enum' && <EnumSetting toggle={typeof preview === 'string' ? { ...toggle, value: preview } : toggle} busy={busy} disabled={lock !== null} onPick={(value) => void pick(value)} />
-    }>
-      <SettingLabel model={model} />
+  const { head } = model;
+  const control = toggle.type === 'boolean'
+    ? <Switch label={toggle.label} checked={typeof preview === 'boolean' ? preview : !!toggle.enabled} isBusy={busy} disabled={busy || lock !== null} onCheckedChange={() => void track(onToggle)} />
+    : toggle.type === 'enum' && <EnumSetting toggle={typeof preview === 'string' ? { ...toggle, value: preview } : toggle} busy={busy} disabled={lock !== null} onPick={(value) => void pick(value)} />;
+  const tag = <>
+    {toggle.is_experimental && (
+      <span className="ml-(--layout-sm) bg-thinking-surface px-(--layout-xs) face-app type-settings-detail text-warn">Experimental</span>
+    )}
+    <SettingTag />
+  </>;
+  // An extension's enable switch belongs to its section heading.
+  if (head) return (
+    <Item inset="regular" as="div" className="flex min-w-0 min-h-(--layout-row) items-center gap-(--layout-gap)" trailing={control}>
+      <Text as={head.level === 4 ? 'h4' : head.level === 5 ? 'h5' : 'h6'} id={head.id} variant="heading" className="min-w-0 break-words">{toggle.label}</Text>
+      <SaveIndicator status={status} label={toggle.label} />
+      {tag}
+      {head.scope && <Text variant="meta" className="ms-auto">{head.scope}</Text>}
     </Item>
+  );
+  return (
+    <FormLabel className="px-(--layout-gutter) py-(--layout-sm)" label={toggle.label}
+      optional={toggle.is_optional} status={status} hint={toggle.description} tag={tag}
+      leading={toggle.id === 'speech_model_memory' ? <MemoryIcon className="inline size-(--icon-row) text-dialog-hint" />
+        : toggle.id === 'speech_preload_model' ? <FastIcon className="inline size-(--icon-row) text-dialog-hint" /> : undefined}>
+      {control}
+    </FormLabel>
   );
 }
 
@@ -1733,19 +1723,21 @@ function McpServerEditor({ model }: { model: McpServersModel }) {
         <SaveIndicator status={editorStatus} label="New server" />
       </div>}
       {!editing && (
-        <ToggleGroup type="single" variant="spaced" aria-label="MCP transport" value={transport}
-          className="grid grid-cols-2 gap-(--layout-xs)" disabled={saving || created}
-          onValueChange={(kind) => {
-            if (kind !== 'stdio' && kind !== 'streamable_http') return;
-            setError(null);
-            setTransport(kind);
-          }}>
-          {(['stdio', 'streamable_http'] as const).map((kind) => (
-            <ToggleGroupItem key={kind} value={kind} className="w-full">
-              {kind === 'stdio' ? 'Local command' : 'Streamable HTTP'}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        <FormLabel group label="Transport">
+          <ToggleGroup type="single" variant="spaced" aria-label="MCP transport" value={transport}
+            className="grid grid-cols-2 gap-(--layout-xs)" disabled={saving || created}
+            onValueChange={(kind) => {
+              if (kind !== 'stdio' && kind !== 'streamable_http') return;
+              setError(null);
+              setTransport(kind);
+            }}>
+            {(['stdio', 'streamable_http'] as const).map((kind) => (
+              <ToggleGroupItem key={kind} value={kind} className="w-full">
+                {kind === 'stdio' ? 'Local command' : 'Streamable HTTP'}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </FormLabel>
       )}
       {!editing && (
         <FormLabel label="Server name" status={writes.field('name')}>

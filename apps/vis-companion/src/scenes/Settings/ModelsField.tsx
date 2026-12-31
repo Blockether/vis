@@ -1,6 +1,5 @@
-import { SaveIndicator } from '@/components/SaveIndicator/SaveIndicator';
+import { FormLabel } from '@/components/FormLabel/FormLabel';
 import { type SaveStatus } from '@/lib/ui/use-save-status';
-import { SettingInfo } from '@/components/SettingInfo/SettingInfo';
 import { useContext, useId, useState } from 'react';
 import { AgentIcon, ChevronIcon, SubagentsIcon } from '@/components/Icons/Icons';
 import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
@@ -59,23 +58,19 @@ export function ModelsField({
     ? `Custom · ${(value.custom ?? PRESETS[value.preset]).length}`
     : profiles.find(([id]) => id === value.preset)?.[1];
   const content = (
-    <>
-      <div className="flex min-h-(--layout-row) items-center px-(--layout-gutter)">
-        <Text variant="label">{asPanel ? 'Model priority' : toggle.label}</Text>
-        <SaveIndicator label={toggle.label} status={status} />
-        <SettingInfo label={toggle.label} hint={asPanel ? (
-          <>
-            {toggle.id === 'subagent_models'
-              ? 'Subagents handle tasks your agent delegates. Give them a separate model order to control cost.'
-              : 'Your main agent answers your messages and coordinates the work in your session.'}
-            {' Choose Recommended to balance quality and cost, or Custom to set the order. Vis uses the first model with quota left.'}
-          </>
-        ) : toggle.description} />
-      </div>
+    <FormLabel group className="px-(--layout-gutter) py-(--layout-sm)" label={asPanel ? 'Model priority' : toggle.label}
+      name={toggle.label} status={status} hint={asPanel ? (
+        <>
+          {toggle.id === 'subagent_models'
+            ? 'Subagents handle tasks your agent delegates. Give them a separate model order to control cost.'
+            : 'Your main agent answers your messages and coordinates the work in your session.'}
+          {' Choose Recommended to balance quality and cost, or Custom to set the order. Vis uses the first model with quota left.'}
+        </>
+      ) : toggle.description}>
       {machine && (
         <PriorityEditor label={toggle.label} client={machine.client} value={value} isLocked={isLocked} onSave={onSave} />
       )}
-    </>
+    </FormLabel>
   );
   if (asPanel) {
     const Icon = toggle.id === 'subagent_models' ? SubagentsIcon : AgentIcon;

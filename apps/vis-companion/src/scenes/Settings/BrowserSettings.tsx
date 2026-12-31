@@ -3,7 +3,7 @@ import { Select } from '@/components/Select/Select';
 import { Switch } from '@/components/Switch/Switch';
 import { Text } from '@/components/Text/Text';
 import { useBrowserPreferences } from '@/lib/browser-preferences';
-import { GeneralRow } from './AppearanceRows';
+import { FormLabel } from '@/components/FormLabel/FormLabel';
 import { SettingsPanel } from '@/components/SettingsPanel/SettingsPanel';
 import { engines, rows, matches } from './browser-rows';
 
@@ -30,26 +30,26 @@ export function BrowserSettings({ query = '' }: { query?: string }) {
     <>
       <SettingsPanel title="Browser">
         {search && (
-          <GeneralRow label={rows.searchEngine.label}>
+          <FormLabel className="px-(--layout-gutter) py-(--layout-sm)" label={rows.searchEngine.label}>
             <Select aria-label={rows.searchEngine.label} className={pickerFrame} options={engines}
               value={prefs.searchEngine} onValueChange={value => {
                 const engine = engines.find(item => item.value === value);
                 if (engine) update({ searchEngine: engine.value });
               }} />
-          </GeneralRow>
+          </FormLabel>
         )}
         {zoom && (
-          <GeneralRow label={rows.zoom.label}>
+          <FormLabel className="px-(--layout-gutter) py-(--layout-sm)" label={rows.zoom.label}>
             <Select aria-label={rows.zoom.label} className={pickerFrame}
               options={levels.map(level => ({ value: String(level), label: Math.round(level * 100) + '%' }))}
               value={String(prefs.zoom)} onValueChange={value => update({ zoom: Number(value) })} />
-          </GeneralRow>
+          </FormLabel>
         )}
         {controls.map(key => (
           <div key={key} className="pb-(--layout-sm)">
-            <GeneralRow label={rows[key].label}>
+            <FormLabel className="px-(--layout-gutter) py-(--layout-sm)" label={rows[key].label}>
               <Switch label={rows[key].label} checked={prefs[key]} onCheckedChange={value => update({ [key]: value })} />
-            </GeneralRow>
+            </FormLabel>
             <Text as="p" variant="description" className="px-(--layout-gutter)">{rows[key].detail}</Text>
           </div>
         ))}

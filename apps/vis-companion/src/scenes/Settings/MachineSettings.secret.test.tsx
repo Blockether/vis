@@ -51,6 +51,7 @@ it('sets a secret through a masked field and keeps no typed text after blur', as
   expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Set' }));
   const field = screen.getByLabelText<HTMLInputElement>('Knowledge base token');
+  expect(field.closest('[data-slot="form-label"]')).toHaveTextContent('Knowledge base token');
   expect(field).toHaveAttribute('type', 'password');
   expect(field).toHaveAttribute('autocomplete', 'off');
   expect(field).toHaveAttribute('spellcheck', 'false');
@@ -64,7 +65,7 @@ it('sets a secret through a masked field and keeps no typed text after blur', as
   fireEvent.blur(field);
   expect(save).toHaveBeenCalledExactlyOnceWith('graphify_kb_token', 'value', 'tok-123');
   await screen.findByRole('button', { name: 'Replace' });
-  expect(screen.queryByLabelText('Knowledge base token')).toBeNull();
+  expect(screen.queryByLabelText('Knowledge base token', { selector: 'input' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Replace' })).not.toHaveFocus();
   expect(document.body.innerHTML).not.toContain('tok-123');
   fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
@@ -79,7 +80,7 @@ it('cancels a typed secret and shows a save error without the value', async () =
   fireEvent.click(screen.getByRole('button', { name: 'Set' }));
   fireEvent.change(screen.getByLabelText('Knowledge base token'), { target: { value: 'draft' } });
   fireEvent.keyDown(screen.getByLabelText('Knowledge base token'), { key: 'Escape' });
-  expect(screen.queryByLabelText('Knowledge base token')).toBeNull();
+  expect(screen.queryByLabelText('Knowledge base token', { selector: 'input' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Set' })).toHaveFocus();
   fireEvent.click(screen.getByRole('button', { name: 'Set' }));
   const field = screen.getByLabelText('Knowledge base token');

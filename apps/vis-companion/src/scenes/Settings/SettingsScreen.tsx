@@ -43,7 +43,8 @@ import { Button } from '@/components/Button/Button';
 import { SwipeActions } from '@/components/SwipeActions/SwipeActions';
 import { SearchInput } from '@/components/SearchInput/SearchInput';
 import { cn } from '@/lib/utils';
-import { AppearanceRows, GeneralRow } from './AppearanceRows';
+import { FormLabel } from '@/components/FormLabel/FormLabel';
+import { AppearanceRows } from './AppearanceRows';
 import type { PluginTarget } from '@/lib/open-settings';
 import { PluginSettings } from './PluginSettings';
 import { BrowserSettings } from './BrowserSettings';
@@ -717,9 +718,9 @@ function GeneralPreferences({ model }: { model: SettingsDialogModel }) {
           </div>
         )}
         {appRows.map((row) => (
-          <GeneralRow key={row.label} status={thinkingSave.status} label={row.label} hint={row.description}>
+          <FormLabel className="px-(--layout-gutter) py-(--layout-sm)" key={row.label} status={thinkingSave.status} label={row.label} hint={row.description}>
             {row.control}
-          </GeneralRow>
+          </FormLabel>
         ))}
       </div>
     </>

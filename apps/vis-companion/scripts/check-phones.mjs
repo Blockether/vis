@@ -177,6 +177,11 @@ export async function checkPhones(browser, base) {
     await shared.evaluate((el) => el.remove());
     await checkApplicationRows(desktop, 28);
     await checkPreviewResize(desktop);
+    await desktop.getByRole('button', { name: 'Browser', exact: true }).click();
+    const browserSettings = desktop.getByRole('main', { name: 'Browser' });
+    const [engine, zoom] = await browserSettings.getByRole('combobox').evaluateAll(nodes =>
+      nodes.map(node => node.getBoundingClientRect().width));
+    assert(engine > 0 && engine === zoom, 'Browser pickers share a width regardless of value');
   } finally {
     await desktop.close();
   }

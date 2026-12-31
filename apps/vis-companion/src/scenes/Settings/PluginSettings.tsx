@@ -1,3 +1,4 @@
+import { FormLabel } from '@/components/FormLabel/FormLabel';
 import { lazy, Suspense, useState, type RefObject } from 'react';
 import { Alert } from '@/components/Alert/Alert';
 import { Button } from '@/components/Button/Button';
@@ -39,13 +40,14 @@ export function PluginSettings({ gateways, initial, session, onClose }: Props) {
   </SettingsPanel>;
   return <>
     <SettingsPanel title="Plugins">
-      <div className="flex flex-wrap items-center justify-between gap-(--layout-gap) px-(--layout-gutter) py-(--layout-md)">
-        <div className="min-w-0 flex-1 wrap-anywhere">
-          <Text as="p" variant="label">{owners.length > 1 ? 'Machine' : machineLabel(machine)}</Text>
-          <Text as="p" variant="description">Changes apply to all devices on this gateway.</Text>
-        </div>
-        {owners.length > 1 && <Select className={pickerFrame} aria-label="Plugin machine" value={machine.url}
-          options={owners.map(conn => ({ label: machineLabel(conn), value: conn.url }))} onValueChange={select} />}
+      <div className="min-w-0 space-y-(--layout-xs) px-(--layout-gutter) py-(--layout-md)">
+        {owners.length > 1 ? (
+          <FormLabel label="Machine">
+            <Select className={pickerFrame} aria-label="Plugin machine" value={machine.url}
+              options={owners.map(conn => ({ label: machineLabel(conn), value: conn.url }))} onValueChange={select} />
+          </FormLabel>
+        ) : <Text as="p" variant="label">{machineLabel(machine)}</Text>}
+        <Text as="p" variant="description">Changes apply to all devices on this gateway.</Text>
       </div>
     </SettingsPanel>
     <InstalledPlugins key={machine.url} client={clientFor(machine)} session={session} onClose={onClose} />

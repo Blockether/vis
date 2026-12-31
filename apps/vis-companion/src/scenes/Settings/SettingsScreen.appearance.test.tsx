@@ -133,9 +133,9 @@ it('updates the inline transcript and switches presets in Application', async ()
   expect(preview).toContainElement(feed);
   expect(preview.closest('.settings-expanded')).toBeNull();
   expect(screen.getByRole('combobox', { name: 'Theme' })).toAppearBefore(preview);
-  expect(screen.getByText('Mode').parentElement?.parentElement?.parentElement).toHaveClass('justify-between');
   for (const label of ['Theme', 'Mode']) {
-    expect(screen.getByText(label).parentElement?.parentElement).not.toHaveClass('justify-between');
+    const field = screen.getByText(label).closest('[data-slot="form-label"]');
+    expect(field).toContainElement(page.querySelector(`[aria-label="${label}"]`));
   }
   expect(page).toContainElement(preview);
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();

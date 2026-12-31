@@ -55,7 +55,9 @@ async function openSettings() {
       onSpeechChange={async () => DEFAULT_SPEECH_PREFS}
     />,
   );
-  return await screen.findByRole('combobox', { name: 'Sample mode' });
+  const control = await screen.findByRole('combobox', { name: 'Sample mode' });
+  expect(control.closest('[data-slot="form-label"]')).toHaveTextContent('Sample mode');
+  return control;
 }
 
 it('shows skill tabs by installation and extension, not by name prefix', async () => {
@@ -360,6 +362,7 @@ describe('typed settings', () => {
       />,
     );
     const field = await screen.findByRole(role, { name });
+    if (role === 'spinbutton') expect(field.closest('[data-slot="form-label"]')).toHaveTextContent('Maximum turns');
     return { field, form: within(field.closest('form')!) };
   };
 

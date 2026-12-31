@@ -159,7 +159,7 @@ pre, code, kbd, samp, .face-code { font-family: var(--font-mono); }
   input:not([type='range'], [type='checkbox'], [type='radio'], [data-slot='search-input'] > input),
   textarea:not(.diff-draft > textarea),
   select,
-  [data-slot="form-label"] label > [data-slot="text"]:first-child,
+  [data-slot="form-label"] [data-form-caption],
   [data-slot="form-label"] :is([data-slot="input"], [data-slot="select-trigger"]) {
     font-size: 16px;
     line-height: 24px;

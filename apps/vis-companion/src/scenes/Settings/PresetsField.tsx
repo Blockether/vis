@@ -1,5 +1,4 @@
 import { useFieldSaves } from '@/lib/ui/use-field-saves';
-import { SaveIndicator } from '@/components/SaveIndicator/SaveIndicator';
 import { type SaveStatus } from '@/lib/ui/use-save-status';
 import { useEditorBoundary } from '@/lib/ui/use-editor-boundary';
 import { FormLabel } from '@/components/FormLabel/FormLabel';
@@ -332,13 +331,9 @@ export function PresetsField(props: PresetsFieldProps) {
   const { toggle, busy, error, isDeleteAsked, setDeleteAsked, custom, feedback, remove } = model;
   return (
     <div className="flex min-w-0 flex-col gap-(--layout-md) px-(--layout-gutter) py-(--layout-sm)">
-      <div className="flex min-w-0 items-center">
-        <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
-        <SaveIndicator label={toggle.label} status={feedback} />
-        <SettingInfo label={toggle.label} hint={toggle.description} />
-      </div>
-      {/* The picker has its own line, so a longer preset name or the verbs of an own preset do not move the text. */}
-      <PresetPicker model={model} />
+      <FormLabel group label={toggle.label} optional={toggle.is_optional} tag={<SettingTag />} status={feedback} hint={toggle.description}>
+        <PresetPicker model={model} />
+      </FormLabel>
       <PresetSlots model={model} />
       {isDeleteAsked && custom && (
         <ItemConfirm

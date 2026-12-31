@@ -26,6 +26,9 @@ it('opens Browser beside Application and saves device choices independently of a
   const view = settings();
   await user.click(screen.getByRole('button', { name: 'Browser' }));
   const page = within(screen.getByRole('main', { name: 'Browser' }));
+  for (const control of [...page.getAllByRole('combobox'), ...page.getAllByRole('switch')]) {
+    expect(control.closest('[data-slot="form-label"]')).toContainElement(control);
+  }
   expect(page.getByRole('combobox', { name: 'Search engine' })).toHaveTextContent('Google');
   expect(page.getByRole('combobox', { name: 'Page zoom' })).toHaveTextContent('100%');
   await user.click(page.getByRole('combobox', { name: 'Search engine' }));
