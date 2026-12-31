@@ -882,15 +882,17 @@ mod native {
     fn test_entry(root: &Path, now: Instant) -> Arc<Entry> {
         use super::super::{Scope, WorkerAuthority};
         let root = root.to_owned();
+        // Each actor deletes its own scratch on exit, never the shared project.
+        let (namespace, scratch) = jailed_scratch().unwrap();
         let authority = Arc::new(LivePolicy(RwLock::new(Arc::new(WorkerAuthority::new(
             Policy::default(),
             None,
         )))));
         let scope = Scope {
             session: "session".into(),
-            namespace: vis_contract::worker::Namespace("sdk".into()),
+            namespace,
             root: root.clone(),
-            scratch: Some(root.clone()),
+            scratch: Some(scratch.clone()),
             home: root.clone(),
         };
         let actor = ShellActor::start(
@@ -907,7 +909,7 @@ mod native {
                         #[cfg(any(target_os = "macos", target_os = "linux"))]
                         descriptors: None,
                     }),
-                    root.clone(),
+                    scratch.clone(),
                 )),
                 bridge: None,
                 shell_logs: None,
@@ -923,7 +925,7 @@ mod native {
             actor,
             root: root.clone(),
             root_inode: Some(super::super::retained::inode(&root).unwrap()),
-            scratch: root,
+            scratch,
             authority,
             used: Lock::new(now),
         })
@@ -1066,6 +1068,7 @@ mod native {
         // The read ended with the process, so the other calls did not wait for it.
         assert_eq!(process(end).result.exit, Some(0));
         drop(entry);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(all(test, unix))]
@@ -1117,18 +1120,20 @@ mod native {
         assert_eq!(process(end).result.exit, Some(0));
         // A silent command leaves no log.
         let is_log = |path: &Path| path.extension().is_some_and(|ext| ext == "log");
-        let mut files = std::fs::read_dir(&root).unwrap().flatten();
+        let scratch = entry.scratch.clone();
+        let mut files = std::fs::read_dir(&scratch).unwrap().flatten();
         assert!(!files.any(|entry| is_log(&entry.path())));
         drop(entry);
         shells.sweep_idle(future, ttl).await;
         assert!(!shells.0.lock().contains_key(&key));
         tokio::time::timeout(Duration::from_secs(5), async {
-            while root.exists() {
+            while scratch.exists() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
         .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 
