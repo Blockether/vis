@@ -605,3 +605,20 @@ it('rejects invalid results and abandons pending evaluation on detach', async ()
   expect((await evaluate('1')).ok).toBe(false);
   window.close();
 });
+
+it('accepts annotation requests only from the configured parent and removes the picker on close', () => {
+  const { parent, window } = cooperatingPage('<button>Save</button>');
+  const port = { postMessage: vi.fn(), close: vi.fn() };
+  const offer = origin => window.dispatchEvent(Object.assign(new window.Event('message'), {
+    source: parent, origin, data: { kind: 'vis.annotate' }, ports: [port],
+  }));
+  offer('https://other.test');
+  expect(port.postMessage).not.toHaveBeenCalled();
+  offer('https://owner.test');
+  expect(port.postMessage).toHaveBeenCalledWith({ kind: 'ready' });
+  port.onmessage({ data: { active: true, pins: [] } });
+  expect(window.document.querySelector('vis-pick')).not.toBeNull();
+  port.onmessage({ data: { active: false } });
+  expect(window.document.querySelector('vis-pick')).toBeNull();
+  window.close();
+});

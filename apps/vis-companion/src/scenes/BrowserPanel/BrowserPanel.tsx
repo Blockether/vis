@@ -1,3 +1,5 @@
+import { readSelection } from '@/lib/browser-annotations';
+import { useAnnotations } from './useAnnotations';
 import { captureBrowserPage } from '@/lib/browser-capture';
 import { useBrowserPreferences, type BrowserPreferences } from '@/lib/browser-preferences';
 import { BrowserOptions } from '@/components/BrowserOptions/BrowserOptions';
@@ -22,7 +24,10 @@ import { BrowserComments, type BrowserComment } from '@/components/BrowserCommen
 import { PageSurface, type Viewport } from '@/components/PageSurface/PageSurface';
 import { BrowserRegion } from '@/components/BrowserRegion/BrowserRegion';
 import { DesktopPage, type PageEvent, type PageHandle, type Selection } from '@/components/DesktopPage/DesktopPage';
-import { ArrowOutIcon, CodeIcon, CopyIcon, DeviceIcon, KeyArrowIcon, RefreshIcon, SelectIcon, ThinkingIcon, WebLinkIcon } from '@/components/Icons/Icons';
+import {
+  AgentIcon, AppIcon, ArrowOutIcon, CodeIcon, CopyIcon, DeviceIcon, KeyArrowIcon, PlusIcon, RefreshIcon,
+  SelectIcon, ThinkingIcon, WebLinkIcon,
+} from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
 import { iconSize } from '@/lib/ui/classes';
 import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
@@ -99,8 +104,10 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const [loading, setLoading] = useState(!!last);
   const [error, setError] = useState('');
   const [picking, setPicking] = useState(false);
+  const [markersHidden, hideMarkers] = useState(false);
   const [comments, setComments] = useState(false);
   const [edit, setEdit] = useState<BrowserComment | null>(null);
+  const [preview, setPreview] = useState<BrowserComment['changes']>();
   const [notes, setNotes] = useVisitState<BrowserComment[]>(session + ':comments', []);
   const [device, setDevice] = useVisitState<Viewport>(session + ':viewport', null);
   const [devices, showDevices] = useVisitState(session + ':devices', false);
@@ -136,6 +143,11 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   useEffect(() => {
     if (!active || !focused || clearing) return;
     function shortcut(event: KeyboardEvent) {
+      if (event.key === 'Escape' && picking && !event.defaultPrevented) {
+        setPicking(false);
+        hideMarkers(false);
+        return;
+      }
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'l') return;
       event.preventDefault();
       field.current?.focus();
@@ -143,20 +155,28 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     }
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [active, focused, clearing]);
+  }, [active, focused, clearing, picking]);
 
   function annotate(enabled: boolean) {
     setPicking(enabled);
+    setPreview(undefined);
     setShowHistory(false);
     setComments(false);
     setEdit(null);
-    native.current?.send({ kind: 'annotate', active: enabled });
+    if (!enabled) hideMarkers(false);
   }
 
-  function selected({ label, path, url: page = url }: Selection & { url?: string }) {
-    if (!active || !picking) return;
+  function selected({ label, path, rect, styles, pin, url: page = url }: Selection & { url?: string }) {
+    if (!active || !focused || !picking || privatePage) return;
+    // The native page may have changed its route through pushState since its last load.
+    if (page !== url) {
+      if (!invoke || !URL.canParse(page) || new URL(page).origin !== new URL(url).origin) return;
+      setHistory(previous => visit(previous, page));
+    }
+    const saved = pin === undefined ? undefined : notes[pin - 1];
+    if (pin !== undefined && (!saved || saved.url !== page || markersHidden)) return;
     setPicking(false);
-    setEdit({ id: randomUuid(), label, path, url: page, comment: '' });
+    setEdit(saved ?? { id: randomUuid(), label, path, rect, styles, url: page, comment: '' });
     setComments(true);
   }
 
@@ -164,6 +184,12 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     inspecting: tools || finding,
     focused: active && focused, back: history.pages[history.index - 1], forward: history.pages[history.index + 1],
     url, proxy, loading, error, desktop: !!invoke, obstructed: picking || showHistory || comments || !!sheet || privatePage, go,
+  });
+
+  const annotating = active && focused && ready && !sheet && !privatePage && (picking || edit?.url === url);
+  const { pins, connected } = useAnnotations({
+    enabled: annotating, native, frame, url, proxy, notes, edit, preview, hidden: markersHidden,
+    select: selected, cancel: () => annotate(false),
   });
 
   useEffect(() => {
@@ -217,10 +243,14 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       return;
     }
     if (page.kind === 'browser') return reply(page);
-    if (page.kind === 'selection') return selected(page);
-    if (page.kind === 'cancel') return setPicking(false);
+    if (page.kind === 'selection') {
+      const area = readSelection(page);
+      if (area) selected({ ...area, url: page.url });
+      return;
+    }
+    if (page.kind === 'cancel') return annotate(false);
     disconnect();
-    setPicking(false);
+    if (picking || edit) annotate(false);
     setLoading(page.loading);
     if (!page.loading) {
       setError('');
@@ -239,7 +269,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
 
   function go(destination: string, delta = 0, navigate = false) {
     if (clearing) setSheet(null);
-    if (picking) annotate(false);
+    if (picking || comments) annotate(false);
     find(false);
     notify('');
     reportInspector('');
@@ -272,7 +302,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   }
 
   function chooseDevice(next: Viewport) {
-    if (picking) annotate(false);
+    if (picking || edit) annotate(false);
     if (invoke && url && userAgentFor(next === 'width' ? null : next) !== agent) {
       // Changing identity creates a fresh native view with the same profile.
       requested.current = true;
@@ -293,6 +323,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       if (picking) annotate(false);
       setShowHistory(false);
       setEdit(null);
+      setPreview(undefined);
       setComments(!comments);
     }
     if (id === 'autofill' && canFill) {
@@ -309,20 +340,17 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       });
     }
     if (id === 'diagnostics') {
-      if (picking) annotate(false);
-      setComments(false);
+      if (picking || comments) annotate(false);
       setShowHistory(false);
       showTools(!tools);
     }
     if (id === 'find') {
-      if (picking) annotate(false);
-      setComments(false);
+      if (picking || comments) annotate(false);
       find(true);
     }
     if (id === 'clear') {
       find(false);
-      if (picking) annotate(false);
-      setComments(false);
+      if (picking || comments) annotate(false);
       showTools(false);
     }
     if (id === 'downloads' || id === 'clear' || id === 'import') setSheet(id);
@@ -350,8 +378,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     if (id === 'agent-control') control?.toggle();
     if (id === 'history') {
       find(false);
-      if (picking) annotate(false);
-      setComments(false);
+      if (picking || comments) annotate(false);
       setShowHistory(true);
     }
     if (id === 'open') openExternalUrl(url);
@@ -373,8 +400,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       setDraft(null);
       setError('');
       setLoading(false);
-      setPicking(false);
-      setComments(false);
+      annotate(false);
       setZoom(undefined);
       field.current?.focus();
     }
@@ -401,24 +427,38 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
         <Button size="icon" variant="ghost" aria-label="Reload" title="Reload" disabled={!url}
           onClick={() => go(url)}><RefreshIcon isBusy={loading} /></Button>
         <Input ref={field} className="flex-1" htmlSize={1} aria-label="Address" placeholder="URL or query"
+          inputClassName="focus:ring-(length:--focus-width) focus:ring-inset focus:ring-accent-edge"
           value={draft ?? url} spellCheck={false} autoCorrect="off" autoCapitalize="none" inputMode="url" autoComplete="off"
-          onFocus={(event) => event.target.select()} onChange={(event) => { setError(''); setDraft(event.target.value); }}
+          onMouseDown={event => {
+            // WebKit places the caret after focus, clearing the first selection.
+            if (event.button !== 0 || event.currentTarget === document.activeElement) return;
+            event.preventDefault();
+            event.currentTarget.focus();
+          }}
+          onFocus={event => {
+            event.currentTarget.select();
+            event.currentTarget.scrollLeft = 0;
+          }}
+          onChange={(event) => { setError(''); setDraft(event.target.value); }}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') {
+            if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+              event.preventDefault();
               event.stopPropagation();
               setDraft(null);
               setError('');
               field.current?.blur();
             }
           }} />
-        <Button size="icon" variant="ghost" aria-label="Annotate" title={invoke ? 'Annotate an element or area' : 'Annotate an area'}
+        <Button size="icon" variant="ghost" aria-label="Annotate" title="Annotate an element or area"
           aria-pressed={picking} className="@max-sm:hidden aria-pressed:text-accent-ink" disabled={!url || privatePage} onClick={() => menu('annotate')}>
           <SelectIcon />
         </Button>
         <Button size="icon" variant="ghost" aria-label="Comments" title="Comments" aria-expanded={comments}
           className="@max-sm:hidden aria-expanded:text-accent-ink" onClick={() => menu('comments')}>
           <ThinkingIcon />
-          {notes.length > 0 && <span className="type-control-caption text-accent-ink">{notes.length}</span>}
+          {notes.length > 0 && !comments && !picking && (
+            <span className="absolute -end-(--layout-sm) -top-(--layout-xs) bg-panel-2 type-control-caption text-accent-ink">{notes.length}</span>
+          )}
         </Button>
         <Button size="icon" variant="ghost" aria-label="Toggle device toolbar" title="Toggle device toolbar"
           aria-pressed={devices} className="@max-sm:hidden aria-pressed:text-accent-ink" onClick={() => {
@@ -426,12 +466,12 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
             showDevices(!devices);
           }}><DeviceIcon /></Button>
         <DropdownMenu label="Page tools" icon={<CodeIcon />} align="end" onSelect={menu} items={[
-          { id: 'new', label: 'New page' },
+          { id: 'new', icon: <PlusIcon />, label: 'New page' },
           { id: 'annotate', label: picking ? 'Stop annotating' : 'Annotate', icon: <SelectIcon />, disabled: !url || privatePage },
           { id: 'comments', label: comments ? 'Hide comments' : notes.length ? `Comments (${notes.length})` : 'Comments', icon: <ThinkingIcon /> },
-          ...(invoke ? [{ id: 'devtools', label: 'Open DevTools', disabled: !url || !focused || showHistory || privatePage }] : []),
-          { id: 'diagnostics', label: tools ? 'Close page diagnostics' : 'Page diagnostics', disabled: !url || privatePage },
-          ...(control ? [{ id: 'agent-control', label: control.enabled ? 'Stop agent control' : 'Allow agent control', disabled: privatePage && !control.enabled }] : []),
+          ...(invoke ? [{ id: 'devtools', icon: <CodeIcon />, label: 'Open DevTools', disabled: !url || !focused || showHistory || privatePage }] : []),
+          { id: 'diagnostics', icon: <AppIcon name="activity" />, label: tools ? 'Close page diagnostics' : 'Page diagnostics', disabled: !url || privatePage },
+          ...(control ? [{ id: 'agent-control', icon: <AgentIcon />, label: control.enabled ? 'Stop agent control' : 'Allow agent control', disabled: privatePage && !control.enabled }] : []),
           { id: 'open', label: 'Open in browser', icon: <ArrowOutIcon />, disabled: !url },
           { id: 'copy', label: 'Copy URL', icon: <CopyIcon />, disabled: !url },
         ]} />
@@ -466,8 +506,6 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
       </div>}
       {inspectorError && <div role="alert" className="edge-start edge-end type-ui text-fg">{inspectorError}</div>}
       {control?.error && focused && <div role="alert" className="edge-start edge-end type-ui text-fg">{control.error}</div>}
-      {comments && <BrowserComments key={edit ? 'edit' : 'list'} notes={notes} edit={edit} onEdit={setEdit}
-        onChange={setNotes} onClose={() => { setEdit(null); setComments(false); }} />}
       {error && <div role="alert" className="edge-start edge-end py-(--layout-sm) type-ui text-fg">{error}</div>}
       {showHistory && <BrowserHistory recent={recent} open={go} close={() => setShowHistory(false)} />}
       <div className={showHistory ? 'hidden' : 'contents'}>
@@ -493,6 +531,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
               style={frameStyle(fit, zoom)}
               onLoad={event => {
                 disconnect();
+                if (picking || edit) annotate(false);
                 setLoading(false);
                 if (proxy) {
                   // Firefox does not always expose the parent origin to the document.
@@ -508,11 +547,18 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
                   if (!(reason instanceof DOMException && reason.name === 'SecurityError')) throw reason;
                 }
               }} />
-            {picking && <BrowserRegion scale={(fit?.scale ?? 1) * zoom} select={selected} />}
+            {annotating && !connected && <BrowserRegion scale={(fit?.scale ?? 1) * zoom} select={selected}
+              pins={pins} review={!!edit} />}
           </>
         )}
       </PageSurface>
       </div>
+      {(picking || comments) && (
+        <BrowserComments key={edit?.id ?? (picking ? 'pick' : 'list')} notes={notes} edit={edit} onEdit={setEdit} onPreview={setPreview}
+          compact={picking} markersHidden={markersHidden} onToggleMarkers={() => hideMarkers(!markersHidden)}
+          onReview={() => menu('comments')} onResume={ready && !privatePage ? () => annotate(true) : undefined}
+          onChange={setNotes} onClose={() => annotate(false)} />
+      )}
       {tools && url && active && focused && !showHistory && !comments && !picking && !loading &&
         <BrowserTools key={url} inspect={inspect} onClose={() => showTools(false)} />}
       </div>

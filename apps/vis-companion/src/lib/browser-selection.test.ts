@@ -17,7 +17,7 @@ let live: Set<string>;
 let under: Element | null;
 
 const overlay = () => document.querySelector('vis-pick');
-const run = () => { new Function('window', script)(host); };
+const run = () => { new Function('window', `(${script})()`)(host); };
 
 /** Sends one input event to the overlay, as a browser does. Returns false when it was prevented. */
 function send(type: string, x = 5, y = 5, button = 0) {
@@ -237,4 +237,103 @@ it('limits the label and the path', () => {
   pick('p');
   expect(sent().label).toHaveLength(80);
   expect(sent().path).toHaveLength(320);
+});
+
+it('describes the highlighted node and sends only bounded geometry and appearance', () => {
+  document.body.innerHTML = '<input id="user" value="secret" placeholder="Username" style="padding-left:12px;width:144px">';
+  under = document.querySelector('input')!;
+  under.getBoundingClientRect = () => new DOMRect(10, 20, 144, 30);
+  run();
+  send('pointermove');
+  const label = overlay()!.querySelector('vis-pick-label')!;
+  expect(label.textContent).toContain('<input>');
+  expect(label.textContent).toContain('Username');
+  expect(label.textContent).not.toContain('secret');
+  press([30, 30]);
+  const data = new URL(host.location.href).searchParams;
+  expect(JSON.parse(data.get('rect')!)).toEqual({ x: 10, y: 20, width: 144, height: 30 });
+  expect(JSON.parse(data.get('styles')!)).toMatchObject({ paddingLeft: '12px', width: '144px' });
+  expect(host.location.href).not.toContain('secret');
+});
+
+it('keeps an element selector when dragging inside one visible control', () => {
+  document.body.innerHTML = '<button id="submit">Save</button>';
+  under = document.querySelector('button')!;
+  under.getBoundingClientRect = () => new DOMRect(10, 20, 144, 30);
+  run();
+  press([15, 25], [130, 48]);
+  vi.runAllTimers();
+  expect(sent()).toMatchObject({ label: 'Save', path: 'button#submit' });
+});
+
+it('repositions numbered markers after scrolling and reopens the selected one', () => {
+  document.body.innerHTML = '<button id="a">One</button><button id="b">Two</button>';
+  const before = document.documentElement.outerHTML;
+  let y = 90;
+  under = document.querySelector('#b')!;
+  under.getBoundingClientRect = () => new DOMRect(30, y, 80, 22);
+  document.querySelector('#a')!.getBoundingClientRect = () => new DOMRect(30, 12, 80, 22);
+  const emit = vi.fn();
+  new Function('window', 'emit', `(${script})({pins:[{index:1,path:"button#a"},{index:2,path:"button#b"}]},emit)`)(host, emit);
+  const pins = overlay()!.querySelectorAll<HTMLElement>('vis-pick-pin');
+  expect([...pins].map(pin => pin.textContent)).toEqual(['1', '2']);
+  // A marker can sit over a different element from the one it describes.
+  under = document.querySelector('#a');
+  pins[1]!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, cancelable: true }));
+  expect(overlay()!.querySelector('vis-pick-label')).toHaveTextContent('<button> Two');
+  const top = parseFloat(pins[1]!.style.top);
+  y -= 20;
+  send('scroll');
+  vi.runAllTimers();
+  expect(parseFloat(pins[1]!.style.top)).toBe(top - 20);
+  for (const type of ['pointerdown', 'pointerup', 'click']) {
+    pins[1]!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+  }
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'selection', pin: 2, path: 'button#b' }));
+  expect(host.location.href).toBe(START);
+  expectClean(before);
+});
+
+it('previews only safe styles, highlights the reviewed node and restores it on close', () => {
+  document.body.innerHTML = '<div id="a" style="width: 10px !important">Hello</div>';
+  const node = document.querySelector<HTMLElement>('#a')!;
+  node.getBoundingClientRect = () => new DOMRect(10, 10, 50, 25);
+  const emit = vi.fn();
+  const options = { review: true, pins: [{ index: 1, path: 'div#a', changes: {
+    width: '50px', fontWeight: '700', paddingTop: 'url(disallowed)', position: 'fixed', color: 'var(--unknown)',
+  } }] };
+  new Function('window', 'options', 'emit', `(${script})(options,emit)`)(host, options, emit);
+  expect(node.style.width).toBe('50px');
+  expect(node.style.fontWeight).toBe('700');
+  expect(node.style.position).toBe('');
+  expect(node.style.color).toBe('');
+  expect(node.style.paddingTop).toBe('');
+  expect((overlay()!.firstElementChild as HTMLElement).style.width).toBe('50px');
+  expect(send('click')).toBe(true);
+  expect(emit).not.toHaveBeenCalled();
+  host.__visCancelPick?.();
+  expect(node.style.width).toBe('10px');
+  expect(node.style.getPropertyPriority('width')).toBe('important');
+  expect(node.style.fontWeight).toBe('');
+});
+
+it('accepts a touch release even when WebKit suppresses the following click', () => {
+  document.body.innerHTML = '<button>Save</button>';
+  under = document.querySelector('button');
+  run();
+  send('pointerdown');
+  // Cancel the synthetic click before the overlay disappears on touch release.
+  expect(send('touchstart')).toBe(false);
+  const release = new MouseEvent('pointerup', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 });
+  Object.defineProperty(release, 'pointerType', { value: 'touch' });
+  overlay()!.dispatchEvent(release);
+  expect(sent().label).toBe('Save');
+});
+
+it('does not remove a replacement picker when a previous port closes', () => {
+  const close = new Function('window', `return (${script})()`)(host);
+  run();
+  close();
+  host.__visCancelPick?.();
+  expect(overlay()).toBeNull();
 });

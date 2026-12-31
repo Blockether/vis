@@ -1,3 +1,4 @@
+import type { Picker, Selection } from '../lib/browser-annotations';
 import type { BrowserCommand, BrowserUiCommand } from '../lib/browser-command';
 
 type PageKey = Extract<BrowserCommand, { kind: 'press' }>['key'];
@@ -86,7 +87,9 @@ interface State {
 
 // A cooperating website loads this script with data-vis-parent set to its exact Vis origin.
 // The desktop host invokes the returned function on the same child webview for each operation.
-export function createBrowserRunner(keys: readonly PageKey[]) {
+export function createBrowserRunner(keys: readonly PageKey[], installPicker: (
+  options: Picker, emit: (event: ({ kind: 'selection' } & Selection) | { kind: 'cancel' }) => void,
+) => () => void) {
   const key = Symbol.for('vis.browser.document');
   const host: Window & { [key]?: State } = window;
   const isField = (element: Element): element is Field => element.matches('input,textarea');
@@ -978,7 +981,28 @@ export function createBrowserRunner(keys: readonly PageKey[]) {
       }
       return done(true, JSON.stringify({ found: !!active, current, total }));
     }
-    window.addEventListener('pagehide', clearSearch);
+    let closePicker: (() => void) | undefined;
+    window.addEventListener('pagehide', () => {
+      clearSearch();
+      closePicker?.();
+    });
+    window.addEventListener('message', event => {
+      if (event.source !== window.parent || event.origin !== origin || event.data?.kind !== 'vis.annotate' || !event.ports[0]) return;
+      closePicker?.();
+      const channel = event.ports[0];
+      let stop: (() => void) | undefined;
+      closePicker = () => {
+        stop?.();
+        channel.close();
+        closePicker = undefined;
+      };
+      channel.onmessage = ({ data }: MessageEvent<Picker>) => {
+        if (!data?.active) return closePicker?.();
+        stop?.();
+        stop = installPicker(data, pick => channel.postMessage(pick));
+      };
+      channel.postMessage({ kind: 'ready' });
+    });
     window.addEventListener('message', event => {
       if (event.source !== window.parent || event.origin !== origin || event.data?.kind !== 'vis.browser' || !event.ports[0]) return;
       if (port) {

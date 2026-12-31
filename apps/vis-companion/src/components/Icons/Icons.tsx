@@ -97,6 +97,8 @@ import {
   ArrowUpRight,
   CalendarDays,
   Camera,
+  Printer,
+  ZoomIn,
   ChartNoAxesColumn,
   Check,
   ChevronDown,
@@ -440,6 +442,14 @@ export function MinusIcon({ className }: { className?: string }) {
 }
 
 /** Take a photo. */
+export function PrintIcon({ className }: { className?: string }) {
+  return <Mark icon={Printer} className={className} />;
+}
+
+export function ZoomIcon({ className }: { className?: string }) {
+  return <Mark icon={ZoomIn} className={className} />;
+}
+
 export function CameraIcon({ className }: { className?: string }) {
   return <Mark icon={Camera} className={className} />;
 }

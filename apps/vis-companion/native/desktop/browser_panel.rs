@@ -74,7 +74,8 @@ fn fragment_load(current: &mut Option<Url>, seen: Url) -> Option<Page> {
     })
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Bounds {
     x: i32,
     y: i32,
@@ -92,6 +93,77 @@ impl Bounds {
     }
 }
 
+#[derive(serde::Deserialize, serde::Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase")]
+pub enum StyleKey {
+    Width,
+    Height,
+    PaddingTop,
+    PaddingRight,
+    PaddingBottom,
+    PaddingLeft,
+    BorderRadius,
+    BorderWidth,
+    BorderColor,
+    Color,
+    BackgroundColor,
+    FontSize,
+    FontWeight,
+}
+
+type Styles = std::collections::BTreeMap<StyleKey, String>;
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Pin {
+    index: std::num::NonZeroU16,
+    path: String,
+    rect: Option<Bounds>,
+    #[serde(default)]
+    changes: Styles,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct PickerTheme {
+    accent: String,
+    ink: String,
+    surface: String,
+    font: String,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct Picker {
+    #[serde(default)]
+    review: bool,
+    #[serde(default)]
+    pins: Vec<Pin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    theme: Option<PickerTheme>,
+}
+
+impl Picker {
+    fn script(self) -> Result<String, String> {
+        if self.pins.len() > 256
+            || self
+                .pins
+                .iter()
+                .any(|pin| pin.path.chars().count() > 320 || !valid_styles(&pin.changes))
+        {
+            return Err("Invalid annotation.".into());
+        }
+        let options = serde_json::to_string(&self).map_err(|error| error.to_string())?;
+        let install = include_str!("browser_selection.js");
+        Ok(format!("({install})({options});"))
+    }
+}
+
+fn valid_styles(styles: &Styles) -> bool {
+    styles
+        .values()
+        .all(|value| value.len() <= 128 && !value.chars().any(char::is_control))
+}
+
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Page {
@@ -107,6 +179,12 @@ pub enum Page {
         label: String,
         path: String,
         url: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rect: Option<Bounds>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        styles: Option<Styles>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pin: Option<std::num::NonZeroU16>,
     },
     Browser {
         id: String,
@@ -410,28 +488,70 @@ fn browser_reply(url: &Url) -> Option<Page> {
     })
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectionQuery {
+    label: String,
+    path: String,
+    #[serde(default)]
+    rect: String,
+    #[serde(default)]
+    styles: String,
+    #[serde(default)]
+    pin: String,
+}
+
 // Intercept the picker locally. Treat every value from the page as untrusted text.
 // No page can submit a comment or issue a command.
 fn selection(url: &Url, page: &Url) -> Option<Page> {
-    if url.scheme() != "vis-pick" || url.as_str().len() > 4096 {
+    if url.scheme() != "vis-pick" || url.as_str().len() > 8192 {
         return None;
     }
     match url.host_str()? {
         "cancel" => Some(Page::Cancel),
         "selection" => {
-            let field = |key: &str, limit| {
-                let (_, value) = url.query_pairs().find(|(name, _)| name == key)?;
-                let text: String = value
-                    .chars()
+            use serde::{
+                Deserialize,
+                de::value::{Error, MapDeserializer},
+            };
+            let pairs = url
+                .query_pairs()
+                .map(|(key, value)| (key.into_owned(), value.into_owned()));
+            let query =
+                SelectionQuery::deserialize(MapDeserializer::<_, Error>::new(pairs)).ok()?;
+            let text = |raw: String, limit| {
+                raw.chars()
                     .filter(|c| !c.is_control())
                     .take(limit)
-                    .collect();
-                (!text.is_empty()).then_some(text)
+                    .collect::<String>()
             };
+            let label = text(query.label, 80);
+            let path = text(query.path, 320);
+            let rect = (!query.rect.is_empty())
+                .then(|| serde_json::from_str(&query.rect))
+                .transpose()
+                .ok()?;
+            let styles = (!query.styles.is_empty())
+                .then(|| serde_json::from_str(&query.styles))
+                .transpose()
+                .ok()?;
+            let pin = (!query.pin.is_empty())
+                .then(|| query.pin.parse())
+                .transpose()
+                .ok()?;
+            if label.trim().is_empty()
+                || path.trim().is_empty()
+                || !styles.as_ref().is_none_or(valid_styles)
+            {
+                return None;
+            }
             Some(Page::Selection {
                 url: page.to_string(),
-                label: field("label", 80)?,
-                path: field("path", 320)?,
+                label,
+                path,
+                rect,
+                styles,
+                pin,
             })
         }
         _ => None,
@@ -500,6 +620,8 @@ pub enum Action {
     AutofillSettings,
     Annotate {
         active: bool,
+        #[serde(flatten)]
+        picker: Picker,
     },
     Route {
         route: Option<ProxyRouteOptions>,
@@ -733,7 +855,7 @@ pub async fn browser_panel_update(
         Action::Browser { .. }
             | Action::Screenshot
             | Action::Devtools
-            | Action::Annotate { active: true }
+            | Action::Annotate { active: true, .. }
     ) {
         child()?;
         passwords::claim(panel, passwords::Mode::Tools)?;
@@ -860,12 +982,17 @@ pub async fn browser_panel_update(
             #[cfg(not(target_os = "macos"))]
             return Err("Browser screenshots require macOS.".into());
         }
-        Action::Annotate { active: true } => {
+        Action::Annotate {
+            active: true,
+            picker,
+        } => {
             let view = child()?;
-            view.set_focus()
-                .and_then(|_| view.eval(include_str!("browser_selection.js")))
+            if !picker.review {
+                view.set_focus().map_err(|error| error.to_string())?;
+            }
+            view.eval(picker.script()?)
         }
-        Action::Annotate { active: false } => child()?.eval("window.__visCancelPick?.()"),
+        Action::Annotate { active: false, .. } => child()?.eval("window.__visCancelPick?.()"),
         Action::Route { route } => return set_panel_route(panel, route).map(|()| None),
         Action::Zoom { factor } => child()?.set_zoom(factor.clamp(0.025, 3.0)),
         Action::Place { bounds } => {
@@ -1154,6 +1281,46 @@ mod tests {
                 .unwrap()
                 .contains(&serde_json::to_string(&command).unwrap())
         );
+    }
+
+    #[test]
+    fn annotation_script_passes_only_typed_display_data() {
+        let options = r##"{"kind":"annotate","active":true,"review":true,"pins":[{"index":1,"path":"button#save","changes":{"color":"#fff"}}]}"##;
+        let Action::Annotate { picker, .. } = serde_json::from_str(options).unwrap() else {
+            panic!("missing picker")
+        };
+        assert!(picker.script().unwrap().contains(r#""path":"button#save""#));
+        assert!(
+            serde_json::from_str::<Action>(&options.replace("color", "backgroundImage")).is_err()
+        );
+        assert!(serde_json::from_str::<Action>(r#"{"kind":"annotate","active":false}"#).is_ok());
+    }
+
+    #[test]
+    fn annotation_target_includes_only_known_fields() {
+        let page = address("https://site.test/").unwrap();
+        let mut pick = Url::parse("vis-pick://selection/?label=Save&path=button&pin=2").unwrap();
+        pick.query_pairs_mut()
+            .append_pair("rect", r#"{"x":5,"y":1,"width":46,"height":22}"#)
+            .append_pair("styles", r#"{"paddingLeft":"12px"}"#);
+        let selected = selection(&pick, &page).unwrap();
+        let data = serde_json::to_string(&selected).unwrap();
+        assert!(data.contains(r#""pin":2"#));
+        assert!(data.contains(r#""paddingLeft":"12px""#));
+        assert!(data.contains(r#""width":46"#));
+        for invalid in [
+            "pin=0",
+            "pin=-1",
+            "pin=2&pin=3",
+            "rect=[]",
+            "styles=%7B%22html%22:1%7D",
+        ] {
+            let url = Url::parse(&format!(
+                "vis-pick://selection/?label=Save&path=button&{invalid}"
+            ))
+            .unwrap();
+            assert!(selection(&url, &page).is_none());
+        }
     }
 
     #[test]

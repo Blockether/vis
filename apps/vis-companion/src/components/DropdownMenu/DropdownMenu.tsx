@@ -152,8 +152,9 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
         <Separator orientation="horizontal" key={item.id} title={item.hint} />
       ) : item.controls ? (
         <div key={item.id} role="group" aria-label={item.label}
-          className="flex min-h-(--layout-menu-row) items-center justify-between gap-(--layout-gap) px-(--layout-menu-inset) py-(--layout-sm)">
-          <span>{item.label}</span>
+          className="flex min-h-(--layout-menu-row) items-center gap-(--layout-menu-gap) px-(--layout-menu-inset) py-(--layout-sm)">
+          {item.icon}
+          <span className="min-w-0 flex-1">{item.label}</span>
           {item.controls}
         </div>
       ) : (

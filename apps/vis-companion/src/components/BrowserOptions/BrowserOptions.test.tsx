@@ -25,11 +25,45 @@ function item(name: string) {
   fireEvent.click(screen.getByRole('menuitem', { name }));
 }
 
+it('selects the address on first press, allows editing and cancels without navigation', () => {
+  open('address-focus');
+  const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Address' });
+  const frame = screen.getByTitle('Browser page');
+  expect(field).toHaveClass('focus:ring-accent-edge');
+  field.scrollLeft = 100;
+  fireEvent.mouseDown(field, { button: 0 });
+  expect(field.scrollLeft).toBe(0);
+  expect(field).toHaveFocus();
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, field.value.length]);
+  field.setSelectionRange(3, 3);
+  expect(fireEvent.mouseDown(field, { button: 0 })).toBe(true);
+  expect(field.selectionStart).toBe(3);
+  fireEvent.change(field, { target: { value: 'elsewhere' } });
+  fireEvent.keyDown(field, { key: 'Escape' });
+  expect(field).not.toHaveFocus();
+  expect(field).toHaveValue('https://example.org/');
+  expect(screen.getByTitle('Browser page')).toBe(frame);
+});
+
+it.each(['Browser options', 'Page tools'])('gives each %s command a leading row icon', name => {
+  open(name);
+  fireEvent.click(screen.getByRole('button', { name }));
+  const menu = within(screen.getByRole('menu', { name }));
+  for (const command of menu.getAllByRole('menuitem')) {
+    expect(command.firstElementChild).toHaveClass('size-(--icon-row)');
+  }
+});
+
 it('groups Browser commands and adjusts zoom in place without navigating', () => {
   open('zoom-menu');
   const frame = screen.getByTitle('Browser page');
   fireEvent.load(frame);
   const menu = options();
+  const zoom = within(menu).getByRole('group', { name: 'Zoom' });
+  expect(zoom.firstElementChild).toHaveClass('size-(--icon-row)');
+  for (const control of within(zoom).getAllByRole('menuitem')) {
+    expect(control).toHaveClass('[&_svg]:size-(--icon-row)');
+  }
   const commands = within(menu).getAllByRole('menuitem').map(el => el.textContent).filter(Boolean);
   expect(commands).toEqual(['Find in page', 'Print', 'Hide composer', 'Device toolbar', 'Take a screenshot',
     'Import from browser…', 'Passwords and autofill', 'Downloads', 'History', 'Clear browsing data', 'Browser settings']);

@@ -1,15 +1,16 @@
+import type { Picker, Selection } from '@/lib/browser-annotations';
 import { nativeTab } from '@/lib/browser-profile';
 import type { BrowserCommand } from '@/lib/browser-command';
 import { browserCovered } from '@/lib/browser-control';
 import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useSyncExternalStore, type Ref } from 'react';
 import { currentPrivateRoute, proxyOptions, watchPrivateLinks, type HostInvoke } from '@/lib/private-links';
 
-export type Selection = { label: string; path: string };
+export type { Selection } from '@/lib/browser-annotations';
 export type BrowserReply = { kind: 'browser'; id: string; ok: boolean; text: string; reset?: boolean };
 export type PageEvent = BrowserReply | { kind: 'title'; url: string; title: string } | { kind: 'download'; ok: boolean } | { kind: 'load'; url: string; loading: boolean } | ({ kind: 'selection'; url: string } & Selection) | { kind: 'cancel' };
 type Bounds = { x: number; y: number; width: number; height: number };
 type Navigation = { kind: 'browser'; id: string; command: BrowserCommand } | { kind: 'back' | 'forward' | 'reload' } | { kind: 'navigate'; url: string }
-  | { kind: 'annotate'; active: boolean } | { kind: 'zoom'; factor: number };
+  | ({ kind: 'annotate' } & Picker) | { kind: 'zoom'; factor: number };
 type Action = Navigation | { kind: 'route'; route: ReturnType<typeof proxyOptions> | null } | { kind: 'hide' | 'close' } | { kind: 'place'; bounds: Bounds };
 type PageAction = { kind: 'devtools' | 'stopFind' | 'print' | 'saveScreenshot' | 'autofill' }
   | { kind: 'findInPage'; text: string; backwards: boolean };

@@ -264,10 +264,64 @@ export async function checkSidebars(browser, base) {
         }
         assert.equal(await cursor(browserTab), 'grab');
       }
+      if (touch) await resize(390);
+      await checkAnnotations(page, panel, base, touch);
       await panel.getByRole('button', { name: 'Close Browser tab' }).click();
       assert.equal(await tab('Browser').count(), 0);
     } finally {
       await page.close();
     }
   }
+}
+
+async function checkAnnotations(page, panel, base, touch) {
+  const script = await page.request.get(base + 'vis-browser.js');
+  assert.ok(script.ok());
+  const source = await script.text();
+  const url = 'http://127.0.0.1:19190/';
+  await page.route(url, route => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html><script data-vis-parent="${new URL(base).origin}">${source}</script>
+      <p><button id="save" onclick="this.remove()">Subscribe</button></p>
+      <input placeholder="Email" value="private">`,
+  }));
+  const address = panel.getByRole('textbox', { name: 'Address' });
+  await address.fill(url);
+  await address.press('Enter');
+  const frame = panel.frameLocator('iframe[title="Browser page"]');
+  const click = name => panel.getByRole('button', { name, exact: true }).click();
+  const comment = panel.getByLabel('Comment', { exact: true });
+  const pick = async selector => {
+    // The editor keeps a passive overlay until the page receives the saved pins.
+    await frame.locator('vis-pick').click({ trial: true });
+    const box = await frame.locator(selector).boundingBox();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    if (touch) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    await comment.waitFor();
+    await panel.getByRole('button', { name: 'Edit styles' }).waitFor();
+  };
+  await frame.locator('#save').waitFor();
+  if (await panel.getByRole('button', { name: 'Annotate', exact: true }).isVisible()) await click('Annotate');
+  else {
+    await click('Page tools');
+    await page.getByRole('menuitem', { name: 'Annotate', exact: true }).click();
+  }
+  await pick('#save');
+  await comment.fill('Update button');
+  await click('Edit styles');
+  await panel.getByLabel('Width', { exact: true }).fill('170');
+  await frame.locator('#save[style*="170px"]').waitFor();
+  await click('Save comment');
+  await pick('input');
+  await comment.fill('Change hint');
+  await click('Save comment');
+  await frame.locator('vis-pick-pin').nth(1).waitFor();
+  await pick('vis-pick-pin:first-of-type');
+  assert.equal(await comment.inputValue(), 'Update button');
+  await click('Cancel comment');
+  await click('Review 2 comments');
+  await frame.locator('vis-pick').waitFor({ state: 'detached' });
+  assert.equal(await frame.locator('#save').evaluate(node => node.style.width), '');
 }

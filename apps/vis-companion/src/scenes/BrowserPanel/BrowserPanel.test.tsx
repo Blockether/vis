@@ -100,14 +100,28 @@ it('uses the active gateway route in the desktop view and hides it on tab change
   act(() => notify(pick));
   expect(screen.queryByRole('textbox', { name: 'Comment' })).toBeNull();
   click('Annotate');
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { panel: expect.any(Array), action: { kind: 'annotate', active: true } }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { panel: expect.any(Array), action: expect.objectContaining({ kind: 'annotate', active: true, pins: [] }) }));
   act(() => notify(pick));
   fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Change the label' } });
   click('Save comment');
   expect(prepare).not.toHaveBeenCalled();
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', {
+    panel: expect.any(Array), action: expect.objectContaining({
+      kind: 'annotate', active: true, pins: [{ index: 1, path: 'button#save' }],
+    }),
+  }));
+  act(() => notify({ ...pick, path: 'button#send', label: 'Send' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Move this' } });
+  click('Save comment');
+  act(() => notify({ ...pick, pin: 1 }));
+  expect(screen.getByRole('textbox', { name: 'Comment' })).toHaveValue('Change the label');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Rename it' } });
+  click('Save comment');
   click('Add to chat');
   expect(prepare).toHaveBeenCalledWith(expect.stringContaining('button#save'), expect.stringContaining('Save'));
-  expect(prepare.mock.calls[0][0]).toContain('Change the label');
+  expect(prepare.mock.calls[0][0]).toContain('Rename it');
+  expect(prepare.mock.calls[0][0]).toContain('Move this');
+  expect(prepare.mock.calls[0][0]).not.toContain('Change the label');
   expect(prepare.mock.calls[0][0]).toContain('https://site.test/updated');
   expect(prepare.mock.calls[0][0]).not.toContain('draft=private');
   await act(async () => setPrivateLinkRoute({ ...route }, invoke));

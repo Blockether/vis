@@ -4,16 +4,18 @@ import { OpenBrowserSettings } from '@/lib/open-settings';
 import { viewports } from '@/lib/browser-viewport';
 import type { Viewport } from '@/components/PageSurface/PageSurface';
 import type { BrowserHost } from '@/lib/useProfileAction';
-import { MinusIcon, MoreIcon, PlusIcon, RefreshIcon } from '@/components/Icons/Icons';
+import {
+  AccountKeyIcon, AppIcon, CameraIcon, DeviceIcon, DownloadIcon, MinusIcon, MoreIcon, PlusIcon, PrintIcon,
+  RefreshIcon, SearchIcon, SettingsIcon, SignInIcon, TrashIcon, UploadIcon, VisibilityIcon, ZoomIcon,
+} from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
-import { iconSize } from '@/lib/ui/classes';
 import { DropdownMenu } from '@/components/DropdownMenu/DropdownMenu';
 
 function Zoom({ zoom, change, ready }: { zoom: number; change: (value: number) => void; ready: boolean }) {
   function step(label: string, value: number, icon: ReactNode) {
     const disabled = !ready || value === zoom;
     return <Button data-slot="dropdown-menu-item" role="menuitem" size="icon" variant="ghost" tabIndex={-1}
-      aria-label={label} title={label} aria-disabled={disabled} className="aria-disabled:opacity-(--disabled-item-opacity)"
+      aria-label={label} title={label} aria-disabled={disabled} className="[&_svg]:size-(--icon-row) aria-disabled:opacity-(--disabled-item-opacity)"
       onClick={() => { if (!disabled) change(value); }}>{icon}</Button>;
   }
   return <div className="flex items-center icon-row" onKeyDown={event => {
@@ -25,11 +27,11 @@ function Zoom({ zoom, change, ready }: { zoom: number; change: (value: number) =
     buttons[(index + (event.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length].focus();
   }}>
     <div className="flex items-center icon-row">
-      {step('Zoom out', Math.max(0.5, zoom - 0.25), <MinusIcon className={iconSize.row} />)}
+      {step('Zoom out', Math.max(0.5, zoom - 0.25), <MinusIcon />)}
       <span className="min-w-[5ch] text-center tabular-nums" aria-live="polite">{Math.round(zoom * 100)}%</span>
-      {step('Zoom in', Math.min(2, zoom + 0.25), <PlusIcon className={iconSize.row} />)}
+      {step('Zoom in', Math.min(2, zoom + 0.25), <PlusIcon />)}
     </div>
-    {step('Reset zoom', 1, <RefreshIcon className={iconSize.row} />)}
+    {step('Reset zoom', 1, <RefreshIcon />)}
   </div>;
 }
 
@@ -66,30 +68,30 @@ export function BrowserOptions({ session, focused, ready, host, autofill, zoom, 
     if (preset) return choose(preset, true);
     onSelect(id);
   }} items={[
-    { id: 'find', label: 'Find in page', disabled: !ready },
-    { id: 'print', label: 'Print', disabled: !ready },
+    { id: 'find', icon: <SearchIcon />, label: 'Find in page', disabled: !ready },
+    { id: 'print', icon: <PrintIcon />, label: 'Print', disabled: !ready },
     { id: 'before-zoom', label: '', isSeparator: true },
-    { id: 'zoom', label: 'Zoom', controls: <Zoom ready={ready} zoom={zoom} change={changeZoom} /> },
+    { id: 'zoom', icon: <ZoomIcon />, label: 'Zoom', controls: <Zoom ready={ready} zoom={zoom} change={changeZoom} /> },
     { id: 'after-zoom', label: '', isSeparator: true },
-    { id: 'composer', label: hidden ? 'Show composer' : 'Hide composer', disabled: !hide },
+    { id: 'composer', icon: <VisibilityIcon shown={hidden} />, label: hidden ? 'Show composer' : 'Hide composer', disabled: !hide },
     { id: 'after-composer', label: '', isSeparator: true },
-    { id: 'device', label: 'Device toolbar', children: [
+    { id: 'device', icon: <DeviceIcon />, label: 'Device toolbar', children: [
       { id: 'off', label: 'Off' }, { id: 'responsive', label: 'Responsive' }, { id: 'width', label: 'Fit desktop width' },
       ...viewports.map(({ id }) => ({ id, label: id })),
     ].map(row => ({ ...row, indicator: 'radio', checked: selected === row.id })) },
-    { id: 'capture', label: 'Take a screenshot', disabled: !ready },
+    { id: 'capture', icon: <CameraIcon />, label: 'Take a screenshot', disabled: !ready },
     { id: 'before-profile', label: '', isSeparator: true },
-    { id: 'import', label: 'Import from browser…' },
-    { id: 'credentials', label: 'Passwords and autofill', children: [
-      ...(host === 'web' ? [] : [{ id: 'autofill', label: 'AutoFill login…', disabled: !autofill }]),
+    { id: 'import', icon: <UploadIcon />, label: 'Import from browser…' },
+    { id: 'credentials', icon: <AccountKeyIcon />, label: 'Passwords and autofill', children: [
+      ...(host === 'web' ? [] : [{ id: 'autofill', icon: <SignInIcon />, label: 'AutoFill login…', disabled: !autofill }]),
       ...(host === 'desktop' ? [] : [
-        { id: 'passwords', label: 'Password manager' }, { id: 'autofillSettings', label: 'Autofill settings' },
+        { id: 'passwords', icon: <AccountKeyIcon />, label: 'Password manager' }, { id: 'autofillSettings', icon: <SettingsIcon />, label: 'Autofill settings' },
       ]),
     ] },
-    { id: 'downloads', label: 'Downloads' },
-    { id: 'history', label: 'History' },
-    { id: 'clear', label: 'Clear browsing data' },
+    { id: 'downloads', icon: <DownloadIcon />, label: 'Downloads' },
+    { id: 'history', icon: <AppIcon name="clock" />, label: 'History' },
+    { id: 'clear', icon: <TrashIcon />, label: 'Clear browsing data' },
     { id: 'before-settings', label: '', isSeparator: true },
-    { id: 'settings', label: 'Browser settings', disabled: !settings },
+    { id: 'settings', icon: <SettingsIcon />, label: 'Browser settings', disabled: !settings },
   ]} />;
 }
