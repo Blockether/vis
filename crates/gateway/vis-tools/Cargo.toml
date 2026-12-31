@@ -32,7 +32,7 @@ vis-gateway-core = { path = "../vis-gateway-core" }
 
 [target.'cfg(any(unix, windows))'.dependencies]
 # The Blockether fork of FFF. docs/deps/vis-tools.md tells why.
-fff-search = { git = "https://github.com/Blockether/fff", rev = "ffa820225093d1fb029076d8d3448186725bdea3", default-features = false, features = ["ripgrep"], optional = true }
+fff-search = { git = "https://github.com/Blockether/fff", rev = "113651c57614bb064c7edb89e16d0259ac8215e3", default-features = false, features = ["ripgrep"], optional = true }
 vis-engine = { path = "../vis-engine", optional = true }
 vis-policy = { path = "../vis-policy", optional = true }
 

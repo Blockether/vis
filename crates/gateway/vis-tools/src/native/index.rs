@@ -32,8 +32,6 @@ use vis_contract::foreign;
 /// The largest file that a search of a folder reads. Each search thread holds one whole file.
 pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const SLOTS: usize = 24;
-const CONTENT_BYTES: u64 = 8 * 1024 * 1024;
-const CONTENT_FILES: usize = 4000;
 const REFRESH: Duration = Duration::from_secs(2);
 
 /// Folders that a walk skips when `grep.always_exclude` is not set.
@@ -201,8 +199,6 @@ impl Index {
         let checked = Mutex::new(SystemTime::now());
         let pooled = kind == Kind::Pooled;
         let budget = ContentCacheBudget {
-            max_bytes: CONTENT_BYTES,
-            max_files: CONTENT_FILES,
             // FFF skips a larger file and does not say so. `Matched::large` names it.
             max_file_size: MAX_FILE_BYTES,
             ..ContentCacheBudget::zero()
@@ -870,15 +866,13 @@ mod tests {
     }
 
     #[test]
-    fn content_cache_is_bounded_even_for_large_repositories() {
+    fn the_index_reads_files_up_to_the_size_limit() {
         let root = vis_testkit::current_workspace()
             .unwrap()
             .join("crates/gateway/vis-tools");
         let index = Index::open(&root, &Settings::default(), Kind::Snapshot).unwrap();
         let picker = index.picker.read().unwrap();
         let budget = picker.as_ref().unwrap().cache_budget();
-        assert_eq!(budget.max_bytes, CONTENT_BYTES);
-        assert_eq!(budget.max_files, CONTENT_FILES);
         assert_eq!(budget.max_file_size, MAX_FILE_BYTES);
     }
 

@@ -717,12 +717,12 @@ dependencies = [
 [[package]]
 name = "fff-fuzzy"
 version = "0.11.0"
-source = "git+https://github.com/Blockether/fff?rev=ffa820225093d1fb029076d8d3448186725bdea3#ffa820225093d1fb029076d8d3448186725bdea3"
+source = "git+https://github.com/Blockether/fff?rev=113651c57614bb064c7edb89e16d0259ac8215e3#113651c57614bb064c7edb89e16d0259ac8215e3"
 
 [[package]]
 name = "fff-grep"
 version = "0.11.0"
-source = "git+https://github.com/Blockether/fff?rev=ffa820225093d1fb029076d8d3448186725bdea3#ffa820225093d1fb029076d8d3448186725bdea3"
+source = "git+https://github.com/Blockether/fff?rev=113651c57614bb064c7edb89e16d0259ac8215e3#113651c57614bb064c7edb89e16d0259ac8215e3"
 dependencies = [
  "bstr",
  "memchr",
@@ -731,12 +731,12 @@ dependencies = [
 [[package]]
 name = "fff-query-parser"
 version = "0.11.0"
-source = "git+https://github.com/Blockether/fff?rev=ffa820225093d1fb029076d8d3448186725bdea3#ffa820225093d1fb029076d8d3448186725bdea3"
+source = "git+https://github.com/Blockether/fff?rev=113651c57614bb064c7edb89e16d0259ac8215e3#113651c57614bb064c7edb89e16d0259ac8215e3"
 
 [[package]]
 name = "fff-search"
 version = "0.11.0"
-source = "git+https://github.com/Blockether/fff?rev=ffa820225093d1fb029076d8d3448186725bdea3#ffa820225093d1fb029076d8d3448186725bdea3"
+source = "git+https://github.com/Blockether/fff?rev=113651c57614bb064c7edb89e16d0259ac8215e3#113651c57614bb064c7edb89e16d0259ac8215e3"
 dependencies = [
  "ahash",
  "aho-corasick",
@@ -1275,9 +1275,9 @@ dependencies = [
 
 [[package]]
 name = "ignore"
-version = "0.4.33"
+version = "0.4.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00b69833ed729dc5aa7d19541d96d6cf8e9137194207a04916d658e43168402f"
+checksum = "484be5657551d7868d67587df967fb4fcbe9d266a761cc855aaa148fda0b3cc7"
 dependencies = [
  "crossbeam-deque",
  "globset",
