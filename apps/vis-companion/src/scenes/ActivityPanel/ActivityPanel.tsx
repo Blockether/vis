@@ -53,6 +53,7 @@ import {
   searchCaptionParts,
   searchDescription,
   receiptHeadline,
+  stepName,
   mergeActivity,
   type OperationGroup,
 } from '@/lib/activity';
@@ -94,8 +95,8 @@ function activityStepObject(row: ActivityRow): string {
 }
 
 function activityStepHeadline(row: ActivityRow): string {
-  if (row.presentation) return receiptHeadline(row) ?? row.presentation.headline;
-  return [receiptHeadline(row) ?? row.operation, activityStepObject(row)].filter(Boolean).join(' · ');
+  if (row.presentation) return stepName(row);
+  return [stepName(row), activityStepObject(row)].filter(Boolean).join(' · ');
 }
 
 function TallyMark({ icon }: { icon: NonNullable<ActivityCostPart['icon']> }) {
@@ -888,7 +889,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   const running = row.state === 'running';
   const cancelled = row.state === 'cancelled';
   const presentation = row.presentation;
-  const headline = testTitle(row) ?? workTitle(row) ?? receiptHeadline(row) ?? row.operation;
+  const headline = testTitle(row) ?? workTitle(row) ?? stepName(row);
   const error = stepError(row);
   const body = presentation && activityContentWithoutError(presentation.content, error?.text);
   // Keep the first tally visible without opening the details.

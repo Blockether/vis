@@ -51,7 +51,13 @@ const OPERATION_NAMES = new Map<string, { name: string; verbs: readonly string[]
 export function receiptHeadline(row: ActivityRow): string | undefined {
   const headline = row.presentation?.headline ?? row.fallback?.headline;
   const operation = OPERATION_NAMES.get(row.operation);
-  return headline && operation?.verbs.includes(headline.trim()) ? operation.name : headline;
+  const words = headline?.trim();
+  return operation && words && (words === row.operation || operation.verbs.includes(words)) ? operation.name : headline;
+}
+
+/** The name of a step, also without a receipt: `List` and `Read`, never `ls` and `cat`. */
+export function stepName(row: ActivityRow): string {
+  return receiptHeadline(row) || OPERATION_NAMES.get(row.operation)?.name || row.operation;
 }
 
 /** The group of a language tool row: `<language>.<tool>` with a language presenter. */

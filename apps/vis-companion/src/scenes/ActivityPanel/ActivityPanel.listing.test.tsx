@@ -84,6 +84,21 @@ it.each([
   expect([...container.querySelectorAll('code')].map((code) => code.textContent)).toEqual(shown);
 });
 
+it.each([['ls', 'List'], ['cat', 'Read'], ['grep', 'Search'], ['patch', 'Patch']])(
+  'names a %s call without a receipt %s', (operation, name) => {
+    for (const count of [1, 2]) {
+      const activity = plainListings(['/Users/ana/a.ts', '/Users/ana/b.ts'].slice(0, count));
+      for (const row of activity.rows) row.operation = operation;
+      const { container, unmount } = render(<ActivityPanel activity={activity} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+      const group = screen.queryByRole('button', { name: new RegExp('^' + name) });
+      if (count === 2 && group) fireEvent.click(group);
+      expect(container.textContent).toContain(name);
+      expect(container.textContent).not.toMatch(new RegExp(`\\b${operation}\\b`));
+      unmount();
+    }
+  });
+
 it('shows a tilde in the heading of a repeated List call', () => {
   const { container } = render(
     <ActivityPanel activity={plainListings(['/Users/ana/logs', '/Users/ana/logs', '/Users/ana/src'])} />,
