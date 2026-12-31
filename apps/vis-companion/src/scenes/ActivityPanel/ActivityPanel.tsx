@@ -57,7 +57,7 @@ import {
   type OperationGroup,
 } from '@/lib/activity';
 import { fileName } from '@/lib/session-file';
-import { rootRelativePath } from '@/lib/path';
+import { homeifyPath, rootRelativePath } from '@/lib/path';
 import { AppIcon, ArrowOutIcon, CameraIcon, DeviceIcon, GitHubMark, LoadingIcon, ImageIcon, PackageIcon, PencilIcon, SearchIcon, SelectToolIcon } from '@/components/Icons/Icons';
 import { ReviewPathContext, useOpenPath } from '@/lib/open-path';
 import { useSessionRoots } from '@/lib/session-roots';
@@ -1171,7 +1171,7 @@ function StepTarget({ row, step }: StepProps) {
   if (step.gitFile) return <ActivityTargets names={[object]} />;
   if (row.operation === 'cat' || row.operation === 'patch') return <ActivityPath id={object} diff={patch} />;
   if (targets) return <>{targets.prefix}<ActivityTargets names={targets.names} /></>;
-  if (row.operation === 'ls') return <code className={MARKDOWN_LOOK.code}>{object}</code>;
+  if (row.operation === 'ls') return <ActivityTargets names={[homeifyPath(object)]} />;
   return <ActivityText text={object} format={row.summary_format} />;
 }
 
@@ -1593,12 +1593,20 @@ function groupListClass(group: OperationGroup, singleton: boolean) {
   return cn('min-w-0', group.language === 'tests' && 'divide-y-0 [&>li]:border-0', transcriptEnterClass);
 }
 
+/** Operations whose argument is a path. */
+const FILE_OPERATIONS: ReadonlySet<string> = new Set(['cat', 'ls', 'patch']);
+
+function argumentLabel(row: ActivityRow) {
+  const object = activityStepObject(row);
+  return FILE_OPERATIONS.has(row.operation) ? homeifyPath(object) : object;
+}
+
 function groupsByArgument(group: OperationGroup) {
   // A single call already has the first invocation id used by argumentGroups.
   // Keep the keyed group so a later repeat preserves the open step.
   if (group.rows.length === 1) return [group];
   return argumentGroups(mergePatchRows(mergeReadRows(group.rows)), 'adjacent').map(({ id, rows }) => ({
-    id, rows, label: activityStepObject(rows[0]) || group.label,
+    id, rows, label: argumentLabel(rows[0]) || group.label,
   }));
 }
 
@@ -1618,10 +1626,9 @@ function previewTarget(row: ActivityRow): string {
 
 function previewNames(group: OperationGroup) {
   const targets = [...new Set(group.rows.map(previewTarget).filter(name => name && name !== group.label))];
-  const operation = group.rows[0].operation;
-  if (operation !== 'cat' && operation !== 'patch' && operation !== 'ls') return targets;
+  if (!FILE_OPERATIONS.has(group.rows[0].operation)) return targets;
   const files = targets.map(fileName);
-  return new Set(files).size === targets.length ? files : targets;
+  return new Set(files).size === targets.length ? files : targets.map(homeifyPath);
 }
 
 let previewCanvas: CanvasRenderingContext2D | null | undefined;
@@ -1694,7 +1701,7 @@ function ActivityGroup({
   const expanded = singleton || (open && !search);
   const names = expanded || parent || search ? [] : previewNames(group);
   const description = search ? searchDescription(group.rows.map(previewTarget)) : [];
-  const files = ['cat', 'ls', 'patch'].includes(group.rows[0].operation);
+  const files = FILE_OPERATIONS.has(group.rows[0].operation);
   const preview = names.length > 0 ? <GroupPreview names={names} code={files} /> : null;
   // Even live steps stay folded: the group's tally already reports running work.
   return (

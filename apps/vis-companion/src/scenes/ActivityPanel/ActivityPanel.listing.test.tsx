@@ -63,3 +63,33 @@ it('keeps multi-directory sections behind their List call', () => {
   expect(document.querySelector('[data-activity-section]')).toBeNull();
   expect(screen.queryByRole('table')).toBeNull();
 });
+
+function plainListings(paths: string[]) {
+  const activity = structuredClone(ACTIVITY_LISTING);
+  const { presentation: _, ...row } = activity.rows[0];
+  activity.rows = paths.map((path, index) => ({
+    ...row, id: `ls-${index}`, sequence: index + 1, summary: path, resources: [],
+  }));
+  activity.counts.succeeded = paths.length;
+  return activity;
+}
+
+it.each([
+  ['one call', ['/Users/ana/.vis/logs'], ['~/.vis/logs']],
+  ['folders with one name', ['/Users/ana/a/logs', '/Users/ana/b/logs'], ['~/a/logs', '~/b/logs']],
+  ['a folder outside home', ['/var/logs'], ['/var/logs']],
+])('shows the home folder of List as a tilde: %s', (_name, paths, shown) => {
+  const { container } = render(<ActivityPanel activity={plainListings(paths)} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+  expect([...container.querySelectorAll('code')].map((code) => code.textContent)).toEqual(shown);
+});
+
+it('shows a tilde in the heading of a repeated List call', () => {
+  const { container } = render(
+    <ActivityPanel activity={plainListings(['/Users/ana/logs', '/Users/ana/logs', '/Users/ana/src'])} />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+  fireEvent.click(screen.getByRole('button', { name: /^List/ }));
+  expect(container.textContent).toContain('~/logs');
+  expect(container.textContent).not.toContain('/Users/ana');
+});
