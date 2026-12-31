@@ -47,6 +47,15 @@ emit("silence", vis_transcribe_pcm(handle, silence, silence.count, "auto", "clea
 emit("long", vis_transcribe_wav(handle, dir + "/long.wav", "pl", "verbatim", { _, percent in
     print("progress", percent)
 }, nil))
+emit("live_start", vis_transcribe_live_start(handle, "pl", "clean", 1500))
+emit("live_busy", vis_transcribe_pcm(handle, samples, samples.count, "pl", "clean", nil, nil))
+let spoken = samples + [Float](repeating: 0, count: 32000)
+for start in stride(from: 0, to: spoken.count, by: 1600) {
+    let part = Array(spoken[start..<min(start + 1600, spoken.count)])
+    emit("live", vis_transcribe_live_feed(handle, part, part.count))
+}
+emit("live_result", vis_transcribe_live_finish(handle))
+emit("live_closed", vis_transcribe_live_feed(handle, silence, silence.count))
 memory("decoded")
 vis_transcribe_close(handle)
 memory("closed")

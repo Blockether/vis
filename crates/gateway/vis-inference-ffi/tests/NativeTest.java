@@ -5,6 +5,7 @@ import java.io.DataInputStream;
 import java.io.FileInputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 
 public class NativeTest {
     static void emit(String key, String result) {
@@ -40,6 +41,15 @@ public class NativeTest {
                 float[] samples = new float[audio.length / 4];
                 ByteBuffer.wrap(audio).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(samples);
                 emit("pcm", engine.pcm(samples, "pl", "clean", null));
+                emit("live_start", engine.startLive("pl", "clean", 1500));
+                emit("live_busy", engine.pcm(samples, "pl", "clean", null));
+                float[] spoken = Arrays.copyOf(samples, samples.length + 32000);
+                for (int start = 0; start < spoken.length; start += 1600) {
+                    int end = Math.min(start + 1600, spoken.length);
+                    emit("live", engine.feedLive(Arrays.copyOfRange(spoken, start, end)));
+                }
+                emit("live_result", engine.finishLive());
+                emit("live_closed", engine.feedLive(new float[16000]));
             }
             emit("cancel", engine.wav(dir + "/long.wav", "pl", "clean", percent -> {
                 emit("cancel_progress", Integer.toString(percent));

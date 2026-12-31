@@ -5,6 +5,7 @@ import sys
 events = {}
 progress = []
 cancel_progress = []
+live = []
 for line in sys.stdin:
     if not line.strip():
         continue
@@ -15,6 +16,8 @@ for line in sys.stdin:
         cancel_progress.append(int(payload))
     elif name == "progress":
         progress.append(int(payload))
+    elif name == "live":
+        live.append(json.loads(payload))
     else:
         event = events[name] = json.loads(payload)
         print(name, event.get("text", event))
@@ -30,7 +33,17 @@ assert 20 < cancel_progress[-1] < 99 and max(cancel_progress[:-1]) <= 20
 assert events["silence"] == {"event": "result", "text": "", "words": [], "segments": []}
 assert progress == sorted(progress) and progress[0] == 0 and progress[-1] == 100
 assert any(20 < value < 100 for value in progress)
-for name in ("pl", "auto", "tak", "long"):
+assert events["live_start"]["event"] == "ready"
+assert events["live_busy"]["code"] == "busy"
+assert events["live_closed"]["code"] == "invalid_arguments"
+assert all(update["event"] == "dictation" for update in live)
+previews = [update["preview"] for update in live if update["preview"]]
+print("live", len(live), "updates,", len(set(previews)), "previews, last:", previews[-1])
+assert len(set(previews)) > 5
+assert any(update["speaking"] for update in live) and not live[-1]["speaking"]
+assert live[-1]["ended"] and not live[0]["ended"]
+assert live[-1]["text"] == events["live_result"]["text"]
+for name in ("live_result", "pl", "auto", "tak", "long"):
     result = events[name]
     text = result["text"].lower()
     assert result["event"] == "result"

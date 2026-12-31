@@ -282,3 +282,88 @@ fn quietest(pcm: &[f32]) -> usize {
             frame.saturating_add(FRAMES / 2).saturating_mul(FRAME)
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_is_not_speech_and_a_pause_is_counted() {
+        let mut ear = Ear::default();
+        ear.hear(&[1.0; 6]);
+        assert!(ear.voiced < LEAST_SPEECH);
+        ear.hear(&[0.0; SMOOTH]);
+        assert_eq!(ear.voiced, 0);
+        ear.hear(&[1.0; 30]);
+        assert!(ear.voiced >= LEAST_SPEECH);
+        assert_eq!(ear.quiet, 0);
+        ear.hear(&[0.0; PAUSE + SMOOTH]);
+        assert!(ear.quiet >= PAUSE);
+    }
+
+    #[test]
+    fn speech_without_a_pause_is_cut_at_its_quietest_part() {
+        let mut pcm = vec![0.5; LONGEST];
+        pcm[15 * SECOND..15 * SECOND + SECOND / 2].fill(0.01);
+        // This one is quieter, but the phrase before it would be short.
+        pcm[SECOND..2 * SECOND].fill(0.0);
+        let cut = quietest(&pcm);
+        assert!(
+            (15 * SECOND..15 * SECOND + SECOND / 2).contains(&cut),
+            "{cut}"
+        );
+    }
+
+    /// Real model check: `VIS_SPEECH_MODELS_DIR=<models> VIS_INFER_WAV=<speech wav>`.
+    #[test]
+    fn a_quiet_voice_has_live_text_and_its_silence_ends_the_dictation() {
+        let (Some(dir), Some(wav)) = (
+            crate::env_path("VIS_SPEECH_MODELS_DIR"),
+            crate::env_path("VIS_INFER_WAV"),
+        ) else {
+            return;
+        };
+        let asr = Arc::new(Transcriber::open(&dir).unwrap());
+        let mut audio = vec![0.; 3 * SECOND];
+        audio.extend(vis_inference_c::read_wav(&wav).unwrap());
+        audio.extend(vec![0.; 3 * SECOND]);
+        let silence = Some(Duration::from_millis(1500));
+        let mut dictation = Dictation::open(asr, None, TranscriptMode::Clean, silence).unwrap();
+        // Values without new text while someone speaks.
+        let (mut same, mut longest, mut last) = (0, 0, String::new());
+        let mut has_ended = false;
+        for part in audio.chunks(SECOND / 10) {
+            let part: Vec<f32> = part.iter().map(|v| v * 0.03).collect();
+            let Event::Dictation {
+                text,
+                preview,
+                speaking,
+                ended,
+            } = dictation.push(&part).unwrap()
+            else {
+                panic!("not a dictation");
+            };
+            let seen = format!("{text} {preview}");
+            same = if speaking && seen == last {
+                same + 1
+            } else {
+                0
+            };
+            longest = longest.max(same);
+            last = seen;
+            if ended {
+                has_ended = true;
+                break;
+            }
+        }
+        let Event::Result(result) = dictation.finish().unwrap() else {
+            panic!("no result");
+        };
+        println!("{result:?}");
+        assert!(has_ended);
+        assert!(longest <= 20, "{longest}");
+        assert_eq!(result.text.unwrap(), last.trim());
+        assert!(result.words.iter().all(|word| word.start_ms >= 2500));
+        assert!(result.words.is_sorted_by_key(|word| word.start_ms));
+    }
+}
