@@ -103,6 +103,105 @@ fn fresh_cli_is_independent_and_never_reenrolled_on_reopen() {
     assert_eq!(fs::read(&file).unwrap(), saved);
 }
 
+#[test]
+fn active_cli_session_respects_expiry_and_revocation() {
+    use crate::client_proof::{enrollment::Target, site::Site};
+    use crate::identity_files::bootstrap::LocalOwner;
+    use std::cell::Cell;
+    use vis_contract::identity::{LOGIN_FINISH_PATH, LoginFinish, LoginResult};
+
+    #[derive(Clone, Copy)]
+    enum Event {
+        Access,
+        Refresh,
+        Revoke,
+    }
+    struct Fixture<'a, 'slot> {
+        site: &'a mut Site<LocalOwner<'slot>>,
+        target: Target,
+        event: &'a Cell<Option<Event>>,
+    }
+    impl Pinned for Fixture<'_, '_> {
+        fn post(
+            &mut self,
+            path: &'static str,
+            authorization: Option<&str>,
+            body: &[u8],
+        ) -> Result<Vec<u8>, Invalid> {
+            match self.event.get() {
+                Some(Event::Revoke) => {
+                    self.event.set(None);
+                    self.site.state()?.authority.revoke(self.target)?;
+                }
+                Some(period) if path == LOGIN_FINISH_PATH => {
+                    assert!(authorization.is_none());
+                    self.event.set(None);
+                    let LoginFinish { attempt, proof } = serde_json::from_slice(body).unwrap();
+                    let credential = self.site.finish_login(&attempt, proof.as_bytes())?;
+                    match period {
+                        Event::Access => credential.observe_access_expiry(),
+                        Event::Refresh => credential.observe_refresh_expiry(),
+                        Event::Revoke => unreachable!(),
+                    }
+                    return Ok(vis_codec::json::to_vec(&LoginResult {
+                        ticket: crate::client_proof::portal::hex(credential.ticket())
+                            .try_into()
+                            .unwrap(),
+                    })
+                    .unwrap());
+                }
+                _ => (),
+            }
+            Channel(self.site).post(path, authorization, body)
+        }
+    }
+    let host = Host::new();
+    host.initialize();
+    let read = |_| Ok(Zeroizing::new(PASSWORD.to_vec()));
+    let launcher = LocalPassphrase::new(&host.root, &host.home).reading(&read);
+    launcher
+        .with_runtime(&host.database, |runtime| {
+            let device = runtime.device.as_ref().unwrap();
+            let event = Cell::new(Some(Event::Refresh));
+
+            let mut expired = NativeClient::login(
+                Fixture {
+                    site: runtime.site,
+                    target: device.target,
+                    event: &event,
+                },
+                device.target,
+                [0; 3],
+                &device.keys,
+            )
+            .unwrap();
+            assert_ne!(status(&mut expired).code, 0);
+            assert!(expired.renew().is_err());
+            assert!(expired.bearer().is_err());
+            event.set(Some(Event::Access));
+            let mut active = NativeClient::login(
+                Fixture {
+                    site: runtime.site,
+                    target: device.target,
+                    event: &event,
+                },
+                device.target,
+                [0; 3],
+                &device.keys,
+            )
+            .unwrap();
+            assert_ne!(status(&mut active).code, 0);
+            active.renew().unwrap();
+            assert_eq!(status(&mut active).code, 0);
+            event.set(Some(Event::Revoke));
+            assert_ne!(status(&mut active).code, 0);
+            assert!(active.renew().is_err());
+            assert!(active.bearer().is_err());
+            Ok(())
+        })
+        .unwrap();
+}
+
 struct LostRenewal<T>(T);
 impl<T: Pinned> Pinned for LostRenewal<T> {
     fn post(

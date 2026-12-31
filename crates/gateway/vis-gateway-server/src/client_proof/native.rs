@@ -175,6 +175,11 @@ impl<'a, T: Pinned> NativeClient<'a, T> {
         generation.checked_add(1).ok_or(Invalid)
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_generation(&self) -> u64 {
+        self.access.as_ref().unwrap().generation
+    }
+
     pub(crate) fn bearer(&self) -> Result<super::portal::Bearer, Invalid> {
         super::portal::Bearer::parse(&self.access.as_ref().ok_or(Invalid)?.header).ok_or(Invalid)
     }

@@ -87,6 +87,18 @@ async fn rejected(http: &Http<'_, '_>, ticket: &str) {
 #[cfg(debug_assertions)]
 #[test]
 fn fresh_local_uses_gateway_data_routes() {
+    gateway_commands(false);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[ignore = "waits for the real LOCAL CLI batch deadline"]
+fn local_cli_drains_before_session_rotation() {
+    gateway_commands(true);
+}
+
+#[cfg(debug_assertions)]
+fn gateway_commands(hold_open: bool) {
     use std::{
         io::BufRead,
         process::{Command, Stdio},
@@ -143,7 +155,7 @@ fn fresh_local_uses_gateway_data_routes() {
             .output()
             .unwrap()
     };
-    for attempt in 0..3 {
+    for attempt in 0..if hold_open { 1 } else { 3 } {
         let revoked = attempt == 2;
         if revoked {
             host.unlocked(|devices| {
@@ -174,9 +186,13 @@ fn fresh_local_uses_gateway_data_routes() {
                 .unwrap(),
         );
         let (tx, rx) = std::sync::mpsc::channel();
+        let (admit, admissions) = std::sync::mpsc::channel();
         let pipe = child.0.stdout.take().unwrap();
         let reader = std::thread::spawn(move || {
             for line in std::io::BufReader::new(pipe).lines().map_while(Result::ok) {
+                if let Some(n) = line.strip_prefix("LOCAL test admission generation ") {
+                    admit.send(n.parse::<u64>().unwrap()).unwrap();
+                }
                 if let Some((_, address)) = line.split_once("listening on http://") {
                     tx.send(address.parse::<std::net::SocketAddr>().unwrap())
                         .unwrap();
@@ -200,7 +216,8 @@ fn fresh_local_uses_gateway_data_routes() {
         }
         let runtime = crate::gateway_runtime().unwrap();
         runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(20), async {
+            let limit = Duration::from_secs(if hold_open { 60 } else { 20 });
+            tokio::time::timeout(limit, async {
                 if !revoked {
                     let socket = &socket;
                     let exchange = |legacy: bool| async move {
@@ -239,6 +256,46 @@ fn fresh_local_uses_gateway_data_routes() {
                         (StatusCode::OK, StatusCode::OK)
                     );
                     assert_ne!(exchange(true).await, StatusCode::OK);
+                    if hold_open {
+                        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                        // Hold the final header terminator. The next successful command
+                        // confirms that the listener has admitted this socket first.
+                        let mut slow = crate::local_agent::connect(socket.parent().unwrap())
+                            .await
+                            .unwrap();
+                        let start = format!(
+                            "GET /v1/settings HTTP/1.1\r\nHost: localhost\r\n{}: 26\r\n",
+                            Header::Protocol.name()
+                        );
+                        slow.write_all(start.as_bytes()).await.unwrap();
+                        assert_eq!(exchange(false).await, StatusCode::OK);
+                        let generation =
+                            || admissions.recv_timeout(Duration::from_secs(3)).unwrap();
+                        // Status, two concurrent reads and the rejected legacy request.
+                        for _ in 0..4 {
+                            generation();
+                        }
+                        let slow_generation = generation();
+                        assert_eq!(generation(), slow_generation);
+                        tokio::time::sleep(Duration::from_secs(31)).await;
+                        let waiting = exchange(false);
+                        tokio::pin!(waiting);
+                        assert!(
+                            tokio::time::timeout(Duration::from_millis(250), &mut waiting)
+                                .await
+                                .is_err()
+                        );
+                        assert!(matches!(
+                            admissions.try_recv(),
+                            Err(std::sync::mpsc::TryRecvError::Empty)
+                        ));
+                        slow.write_all(b"\r\n").await.unwrap();
+                        let mut response = Vec::new();
+                        slow.read_to_end(&mut response).await.unwrap();
+                        assert!(response.starts_with(b"HTTP/1.1 200 "));
+                        assert_eq!(waiting.await, StatusCode::OK);
+                        assert_eq!(generation(), slow_generation + 1);
+                    }
                 }
                 let health = hyper::Request::get("/healthz")
                     .body(http_body_util::Full::new(hyper::body::Bytes::new()))

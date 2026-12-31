@@ -64,6 +64,11 @@ pub(super) async fn serve(
         let Ok(bearer) = client.0.bearer() else {
             return;
         };
+        #[cfg(test)]
+        println!(
+            "LOCAL test admission generation {}",
+            client.0.test_generation()
+        );
         let Ok(policy) = super::identity_policy(address) else {
             return;
         };

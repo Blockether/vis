@@ -338,6 +338,12 @@ impl Credential {
     }
 
     #[cfg(test)]
+    pub(crate) fn observe_access_expiry(&self) {
+        // Advance the live clock without rotating the database generation.
+        assert!(!self.current(false, self.expires_at, self.started));
+    }
+
+    #[cfg(test)]
     pub(crate) fn observe_refresh_expiry(&self) {
         assert!(!self.current(true, self.refresh_until_at, self.refresh_end - 1));
     }
