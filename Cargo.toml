@@ -11,7 +11,7 @@ members = [
     "crates/tools/vis-fuzz",
 ]
 # The desktop Companion build unpacks a Tauri project here. It is not a member.
-exclude = ["apps/vis-companion/build", "vendor/neo_frizbee"]
+exclude = ["apps/vis-companion/build"]
 
 [workspace.package]
 version = "1.10.0"
@@ -250,6 +250,9 @@ opt-level = 2
 [profile.dev.package.fff-search]
 opt-level = 2
 
+[profile.dev.package.fff-fuzzy]
+opt-level = 3
+
 # A session open unpacks and reads each stored step and the event journal.
 [profile.dev.package.ruzstd]
 opt-level = 3
@@ -374,6 +377,10 @@ opt-level = 3
 [profile.release.package.vis-codec]
 opt-level = 3
 
+# File names are matched on each key press. This adds no size.
+[profile.release.package.fff-fuzzy]
+opt-level = 3
+
 # Each answer with JSON goes through gzip.
 [profile.release.package.miniz_oxide]
 opt-level = 3
@@ -397,6 +404,3 @@ trim-paths = "none"
 [profile.ffi]
 inherits = "release"
 panic = "unwind"
-
-[patch.crates-io]
-neo_frizbee = { path = "vendor/neo_frizbee" }

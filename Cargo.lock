@@ -715,9 +715,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fff-fuzzy"
+version = "0.11.0"
+source = "git+https://github.com/Blockether/fff?rev=d64670cc638fe98cf25a10b3ac5fda42fbf0035e#d64670cc638fe98cf25a10b3ac5fda42fbf0035e"
+
+[[package]]
 name = "fff-grep"
 version = "0.11.0"
-source = "git+https://github.com/Blockether/fff?rev=f548aabd739cd5f3dd8f38f9fe3e32b5e0dd7753#f548aabd739cd5f3dd8f38f9fe3e32b5e0dd7753"
+source = "git+https://github.com/Blockether/fff?rev=d64670cc638fe98cf25a10b3ac5fda42fbf0035e#d64670cc638fe98cf25a10b3ac5fda42fbf0035e"
 dependencies = [
  "bstr",
  "memchr",
@@ -726,18 +731,19 @@ dependencies = [
 [[package]]
 name = "fff-query-parser"
 version = "0.11.0"
-source = "git+https://github.com/Blockether/fff?rev=f548aabd739cd5f3dd8f38f9fe3e32b5e0dd7753#f548aabd739cd5f3dd8f38f9fe3e32b5e0dd7753"
+source = "git+https://github.com/Blockether/fff?rev=d64670cc638fe98cf25a10b3ac5fda42fbf0035e#d64670cc638fe98cf25a10b3ac5fda42fbf0035e"
 
 [[package]]
 name = "fff-search"
 version = "0.11.0"
-source = "git+https://github.com/Blockether/fff?rev=f548aabd739cd5f3dd8f38f9fe3e32b5e0dd7753#f548aabd739cd5f3dd8f38f9fe3e32b5e0dd7753"
+source = "git+https://github.com/Blockether/fff?rev=d64670cc638fe98cf25a10b3ac5fda42fbf0035e#d64670cc638fe98cf25a10b3ac5fda42fbf0035e"
 dependencies = [
  "ahash",
  "aho-corasick",
  "bitflags",
  "blake3",
  "dunce",
+ "fff-fuzzy",
  "fff-grep",
  "fff-query-parser",
  "glidesort",
@@ -746,7 +752,6 @@ dependencies = [
  "ignore",
  "libc",
  "memchr",
- "neo_frizbee",
  "notify",
  "notify-debouncer-full",
  "parking_lot",
@@ -1775,10 +1780,6 @@ dependencies = [
  "portable-atomic-util",
  "rawpointer",
 ]
-
-[[package]]
-name = "neo_frizbee"
-version = "0.13.3"
 
 [[package]]
 name = "nom"

@@ -14,8 +14,7 @@
 | `regex-syntax` | Escape literal glob characters | Shared through `regex-automata` |
 | `vis-testkit` | Replay shared fixtures. Turn checks against contract schemas and fixtures need `native` | None in releases. |
 | `rustix` | The filesystem and the end of a process (kqueue, pidfd), descriptor-relative paths, process group signals, bridge polling and terminal modes (`native`) | `bitflags`, `errno` and `libc` on macOS, optional `linux-raw-sys` on Linux |
-| `neo_frizbee` | Vendored fuzzy matcher for `fff-search`. Share three ARM64 kernels across matcher variants. | 519,032 to 109,564 bytes of linked code on Apple Silicon. |
-| `fff-search` | Session root index (`native`): Git ignore rules, watcher, fuzzy names with frecency and `grep` prefilter. Includes `fff-grep` and `fff-query-parser` | Pinned to Blockether’s `blockether/main` at `https://github.com/Blockether/fff`. `default-features = false, features = ["ripgrep"]` uses the ripgrep walker with Git backend off. Adds `notify`, `heed` with LMDB (frecency), `neo_frizbee`, `rayon` and tracing |
+| `fff-search` | Session root index (`native`): Git ignore rules, watcher, fuzzy names with frecency and `grep` prefilter. Includes `fff-fuzzy`, `fff-grep` and `fff-query-parser` | Pinned to Blockether’s `blockether/main` at `https://github.com/Blockether/fff`. `default-features = false, features = ["ripgrep"]` uses the ripgrep walker with Git backend off. Adds `notify`, `heed` with LMDB (frecency), `rayon` and tracing |
 | `notify-debouncer-full` | Batch file events for `fff-search` and sleep when idle. | Replaces `fff-notify-debouncer-full` one for one. On Windows, `notify` also pulls in version 0.101 of `windows-sys` and `windows-link` alongside older versions. |
 | `uds_windows` | Local Windows bridge sockets (`native`) | The worker already uses it on Windows. |
 | `windows-sys` | Windows file, process and terminal APIs, watch of package trees (`native`) | Shared Windows API bindings. |
