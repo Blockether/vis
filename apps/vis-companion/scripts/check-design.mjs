@@ -112,6 +112,28 @@ async function checkButtonIcons(page) {
   }
 }
 
+async function checkColourFields(page) {
+  const picker = page.locator('#color-picker');
+  const selector = picker.getByRole('combobox', { name: 'Colour format' });
+  for (const format of ['HEX', 'RGB', 'HSL']) {
+    if (format !== 'HEX') {
+      await selector.click();
+      await page.getByRole('option', { name: format, exact: true }).click();
+    }
+    await page.mouse.move(0, 0);
+    await selector.blur();
+    const fields = picker.locator('input:not([type=range]), [role=combobox]');
+    assert.equal(await fields.count(), format === 'HEX' ? 2 : 4);
+    for (const field of await fields.all()) {
+      assert(await field.evaluate(node => {
+        const style = getComputedStyle(node);
+        return style.borderWidth === '1px' && style.borderStyle === 'solid'
+          && style.borderColor !== 'rgba(0, 0, 0, 0)' && style.borderColor !== style.backgroundColor;
+      }), format + ' fields and format selector need visible edges before focus');
+    }
+  }
+}
+
 async function check(page) {
   await checkSections(page, components);
   const ids = await page.locator('[data-example]').evaluateAll(nodes => nodes.map(node => node.id));
@@ -374,6 +396,7 @@ async function check(page) {
   const levels = page.locator('#level-slider');
   await levels.getByRole('tab', { name: 'Plain' }).click();
   assert.equal(await levels.getByRole('slider').getAttribute('aria-label'), 'Effort');
+  await checkColourFields(page);
   const palette = await page.locator('#color-picker').getAttribute('data-roles');
   assert(palette.includes('--palette-dialog-hint'));
   const navigation = page.getByRole('button', { name: 'Design navigation' });

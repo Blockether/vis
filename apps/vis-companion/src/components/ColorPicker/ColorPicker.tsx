@@ -54,7 +54,8 @@ function fromChannels(format: Exclude<Format, 'HEX'>, values: number[], lastHue:
 
 const formats = ['HEX', 'RGB', 'HSL'] as const;
 const formatOptions = formats.map(value => ({ value, label: value }));
-const fieldInk = 'h-6 py-0 px-(--layout-xs) text-center figures-table focus:ring-(length:--focus-thin-width) focus:ring-accent-edge';
+const fieldFrame = 'h-6 border border-field-edge bg-input enabled:hover:border-accent-edge focus:border-accent-edge';
+const fieldInk = cn(fieldFrame, 'py-0 px-(--layout-xs) text-center figures-table focus:ring-(length:--focus-thin-width) focus:ring-accent-edge');
 
 function ChannelFields({ format, hsv, onChange }: {
   format: Exclude<Format, 'HEX'>;
@@ -212,7 +213,7 @@ export function ColorPicker({ color, onColor, label, onPick }: {
         ) : (
           <ChannelFields key={format} format={format} hsv={hsv} onChange={next => update(next, true)} />
         )}
-        <Select aria-label="Colour format" className="h-6 shrink-0 self-start mouse:h-6"
+        <Select aria-label="Colour format" className={cn(fieldFrame, 'shrink-0 self-start enabled:hover:bg-input aria-expanded:border-accent-edge')}
           options={formatOptions} value={format} onValueChange={(value: string) => {
             const next = formats.find(name => name === value);
             if (next) { setDraft(null); setFormat(next); }
