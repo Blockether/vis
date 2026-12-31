@@ -119,6 +119,17 @@ fn concurrent_leaves_keep_workspaces_and_control_pipes_private() {
         path
     });
     let entry = compile(&dir, &runs);
+    // Hold the pre-CLOEXEC window open across both launches. The child probe
+    // checks every descriptor at entry and again while both workers are live.
+    let (ready, pending) = std::sync::mpsc::sync_channel(0);
+    let (resume, paused) = std::sync::mpsc::sync_channel(0);
+    let creator = std::thread::spawn(move || {
+        let pair = crate::client_proof::native::agent::pending_pair();
+        ready.send(()).unwrap();
+        paused.recv().unwrap();
+        pair
+    });
+    pending.recv_timeout(Duration::from_secs(5)).unwrap();
     let mut children = runs
         .each_ref()
         .map(|run| jail.spawn_leaf(&entry, run, || Ok(())).unwrap());
@@ -145,6 +156,14 @@ fn concurrent_leaves_keep_workspaces_and_control_pipes_private() {
         channel.write.write_all(b"?").unwrap();
     }
     barrier(&mut children, &runs, "checked");
+    resume.send(()).unwrap();
+    let [mut left, mut right] = creator.join().unwrap();
+    left.write_all(b"!").unwrap();
+    let mut byte = [0];
+    right.read_exact(&mut byte).unwrap();
+    assert_eq!(byte, *b"!");
+    drop(left);
+    assert_eq!(right.read(&mut byte).unwrap(), 0);
     // Finish Alice while Bob still has an open pipe. No inherited writer
     // may keep Alice alive and no peer may consume her output.
     for (index, (channel, id)) in channels.into_iter().zip(b"AB").enumerate() {

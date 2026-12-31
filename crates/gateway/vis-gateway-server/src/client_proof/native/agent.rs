@@ -68,6 +68,27 @@ fn private_pair() -> io::Result<(UnixStream, UnixStream)> {
     Ok(pair)
 }
 
+// Model a worker fork before close-on-exec takes effect. Only ever duplicate
+// these empty, unconnected-to-authority test endpoints, never a live agent.
+#[cfg(test)]
+pub(in crate::client_proof) fn pending_pair() -> [UnixStream; 2] {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let (a, b) = private_pair().unwrap();
+    [a, b].map(|stream| {
+        // SAFETY: stream owns the source. F_DUPFD returns a fresh descriptor
+        // without CLOEXEC. Transfer its ownership exactly once on success.
+        let fd = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_DUPFD, 3) };
+        assert!(fd >= 3);
+        // SAFETY: fd is a new duplicate of this UnixStream.
+        let copy = unsafe { UnixStream::from_raw_fd(fd) };
+        // SAFETY: copy owns fd. F_GETFD has no third argument.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        assert!(flags >= 0);
+        assert_eq!(flags & libc::FD_CLOEXEC, 0);
+        copy
+    })
+}
+
 fn request(socket: &mut UnixStream) -> io::Result<()> {
     let mut bytes = Vec::new();
     socket.take(2).read_to_end(&mut bytes)?;
