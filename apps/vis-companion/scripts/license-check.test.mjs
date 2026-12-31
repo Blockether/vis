@@ -267,13 +267,13 @@ test('npm rejects a missing platform optional and a peer installed below its con
   ]);
 });
 
-test('web recognizes only the two shared plugin theme inputs', () => {
+test('web recognizes only the shared plugin theme and network inputs', () => {
   const { root, write } = fixture();
   write('package-lock.json', {});
   mkdirSync(join(root, 'out'));
   mkdirSync(join(root, 'public'), { recursive: true });
   const other = 'app:../../plugins/sdk/other.ts';
-  const modules = ['app:../../plugins/sdk/theme.ts', 'app:../../plugins/sdk/theme.generated.ts', other];
+  const modules = ['app:../../plugins/sdk/theme.ts', 'app:../../plugins/sdk/theme.generated.ts', 'app:../../plugins/sdk/network.ts', other];
   const record = { modules, files: {}, npmLockSha256: digest(join(root, 'package-lock.json')) };
   assert.deepEqual(checkWeb(root, join(root, 'out'), {}, [record]), [`${other}: unknown web input provenance`]);
 });
