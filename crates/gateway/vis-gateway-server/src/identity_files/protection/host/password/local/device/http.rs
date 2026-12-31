@@ -96,13 +96,14 @@ fn fresh_local_uses_gateway_data_routes() {
     const CHILD: &str = "VIS_TEST_FRESH_LOCAL_HTTP";
     let client = Client::new(54);
     if std::env::var_os(CHILD).is_some() {
-        let host = Host::fixture(true);
-        host.initialize();
-        host.enroll(&client);
+        let base = std::env::current_dir().unwrap();
+        let root = base.join("gateway");
+        let home = base.join("home");
+        let database = home.join("store");
         let mut options = crate::Options::new(&Default::default(), &Default::default()).unwrap();
-        options.home = host.home.clone();
-        options.db = host.database.to_str().unwrap().into();
-        options.token_file = host.home.join("gateway.token");
+        options.home = home.clone();
+        options.db = database.to_str().unwrap().into();
+        options.token_file = home.join("gateway.token");
         options.host = "127.0.0.1".into();
         options.port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -113,166 +114,193 @@ fn fresh_local_uses_gateway_data_routes() {
             assert!(matches!(input, Input::Unlock));
             Ok(Zeroizing::new(PASSWORD.to_vec()))
         };
-        let launcher = LocalPassphrase::new(&host.root, &host.home).reading(&read);
-        println!("IPC {}", host.root.display());
+        let launcher = LocalPassphrase::new(&root, &home).reading(&read);
         launcher.start_local(options, false).unwrap().unwrap();
-        assert!(host.base.join("projects/Personal").is_dir());
-        assert!(!host.home.join("gateway.token").exists());
-        assert!(!host.home.join("gateway/registry").exists());
-        assert!(crate::store::backend::require_ordinary(&host.home).is_err());
-        launcher.with_site(&host.database, |_| Ok(())).unwrap();
+        assert!(base.join("projects/Personal").is_dir());
+        assert!(!home.join("gateway.token").exists());
+        assert!(!home.join("gateway/registry").exists());
+        assert!(crate::store::backend::require_ordinary(&home).is_err());
+        launcher.with_site(&database, |_| Ok(())).unwrap();
         return;
     }
-    struct Process(std::process::Child);
-    impl Drop for Process {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-    let scratch = Host::new();
-    let mut child = Process(
-        Command::new(std::env::current_exe().unwrap())
-            .args(["fresh_local_uses_gateway_data_routes", "--nocapture"])
-            .env_clear()
-            .env(CHILD, "1")
-            .env(Var::Home.name(), &scratch.base)
-            .env(Var::VisHome.name(), &scratch.home)
-            .env(Var::TmpDir.name(), "/tmp")
-            .env(Var::LoginEnv.name(), "0")
-            .current_dir(&scratch.base)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    let (tx, rx) = std::sync::mpsc::channel();
-    let pipe = child.0.stdout.take().unwrap();
-    let (path_tx, path_rx) = std::sync::mpsc::channel();
-    let reader = std::thread::spawn(move || {
-        for line in std::io::BufReader::new(pipe).lines().map_while(Result::ok) {
-            if let Some((_, root)) = line.split_once("IPC ") {
-                path_tx.send(Path::new(root).join("cli.sock")).unwrap();
-            }
-            if let Some((_, address)) = line.split_once("listening on http://") {
-                tx.send(address.parse::<std::net::SocketAddr>().unwrap())
-                    .unwrap();
-            }
-        }
-    });
-    let address = rx.recv_timeout(Duration::from_secs(30)).unwrap();
-    assert!(address.ip().is_loopback());
-    let socket = path_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-    let status = Command::new(std::env::current_exe().unwrap())
-        .args(["local_agent_status_process", "--nocapture"])
-        .env_clear()
-        .env("VIS_TEST_LOCAL_STATUS_PROCESS", "1")
-        .env(Var::Home.name(), &scratch.base)
-        .env(Var::LoginEnv.name(), "0")
-        .current_dir(socket.parent().unwrap())
-        .output()
+    let host = Host::fixture(true);
+    host.initialize();
+    let [cli] = host
+        .unlocked(|devices| devices.owner_devices())
+        .unwrap()
+        .try_into()
         .unwrap();
-    assert!(
-        status.status.success(),
-        "{}",
-        String::from_utf8_lossy(&status.stderr)
-    );
-    let report = String::from_utf8_lossy(&status.stdout);
-    assert!(report.contains("1 passed") && report.contains("auth=local-identity"));
-    let runtime = crate::gateway_runtime().unwrap();
-    runtime.block_on(async {
-        tokio::time::timeout(Duration::from_secs(20), async {
-            let socket = &socket;
-            let exchange = |legacy: bool| async move {
-                let stream = crate::local_agent::connect(socket.parent().unwrap())
-                    .await
-                    .unwrap();
-                let (mut client, connection) =
-                    hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
+    host.enroll(&client);
+    let socket = host.root.join("cli.sock");
+    let status = || {
+        Command::new(std::env::current_exe().unwrap())
+            .args(["local_agent_status_process", "--nocapture"])
+            .env_clear()
+            .env("VIS_TEST_LOCAL_STATUS_PROCESS", "1")
+            .env(Var::Home.name(), &host.base)
+            .env(Var::LoginEnv.name(), "0")
+            .current_dir(&host.root)
+            .output()
+            .unwrap()
+    };
+    for attempt in 0..3 {
+        let revoked = attempt == 2;
+        if revoked {
+            host.unlocked(|devices| {
+                devices.test_revoke(cli, |review| Ok(review.confirmation.clone()))
+            })
+            .unwrap();
+        }
+        struct Process(std::process::Child);
+        impl Drop for Process {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut child = Process(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["fresh_local_uses_gateway_data_routes", "--nocapture"])
+                .env_clear()
+                .env(CHILD, "1")
+                .env(Var::Home.name(), &host.base)
+                .env(Var::VisHome.name(), &host.home)
+                .env(Var::TmpDir.name(), "/tmp")
+                .env(Var::LoginEnv.name(), "0")
+                .current_dir(&host.base)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        let pipe = child.0.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            for line in std::io::BufReader::new(pipe).lines().map_while(Result::ok) {
+                if let Some((_, address)) = line.split_once("listening on http://") {
+                    tx.send(address.parse::<std::net::SocketAddr>().unwrap())
+                        .unwrap();
+                }
+            }
+        });
+        let address = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(address.ip().is_loopback());
+        let result = status();
+        if revoked {
+            assert!(!socket.try_exists().unwrap());
+            assert!(!result.status.success());
+        } else {
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let report = String::from_utf8_lossy(&result.stdout);
+            assert!(report.contains("1 passed") && report.contains("auth=local-identity"));
+        }
+        let runtime = crate::gateway_runtime().unwrap();
+        runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(20), async {
+                if !revoked {
+                    let socket = &socket;
+                    let exchange = |legacy: bool| async move {
+                        let stream = crate::local_agent::connect(socket.parent().unwrap())
+                            .await
+                            .unwrap();
+                        let (mut client, connection) = hyper::client::conn::http1::handshake(
+                            hyper_util::rt::TokioIo::new(stream),
+                        )
                         .await
                         .unwrap();
-                tokio::spawn(connection);
-                let mut request = hyper::Request::get("/v1/settings")
-                    .header(Header::Protocol.name(), "26")
-                    .header(Header::Host.name(), "localhost");
-                if legacy {
-                    request = request.header(Header::Authorization.name(), "Bearer legacy");
+                        tokio::spawn(connection);
+                        let mut request = hyper::Request::get("/v1/settings")
+                            .header(Header::Protocol.name(), "26")
+                            .header(Header::Host.name(), "localhost");
+                        if legacy {
+                            request = request.header(Header::Authorization.name(), "Bearer legacy");
+                        }
+                        let response = client
+                            .send_request(
+                                request
+                                    .body(http_body_util::Full::new(hyper::body::Bytes::new()))
+                                    .unwrap(),
+                            )
+                            .await
+                            .unwrap();
+                        assert!(
+                            !response
+                                .headers()
+                                .contains_key(Header::Authorization.name())
+                        );
+                        response.status()
+                    };
+                    assert_eq!(
+                        tokio::join!(exchange(false), exchange(false)),
+                        (StatusCode::OK, StatusCode::OK)
+                    );
+                    assert_ne!(exchange(true).await, StatusCode::OK);
                 }
-                let response = client
-                    .send_request(
-                        request
-                            .body(http_body_util::Full::new(hyper::body::Bytes::new()))
-                            .unwrap(),
-                    )
-                    .await
-                    .unwrap();
-                assert!(
-                    !response
-                        .headers()
-                        .contains_key(Header::Authorization.name())
-                );
-                response.status()
-            };
-            assert_eq!(
-                tokio::join!(exchange(false), exchange(false)),
-                (StatusCode::OK, StatusCode::OK)
-            );
-            assert_ne!(exchange(true).await, StatusCode::OK);
-            let health = hyper::Request::get("/healthz")
-                .body(http_body_util::Full::new(hyper::body::Bytes::new()))
-                .unwrap();
-            assert_eq!(contract::exchange(address, health).await.0, 200);
-            let http = Http::Gateway(address);
-            let login = login(
-                &http,
-                &Device {
-                    id: client.id,
-                    sign: &|doc| client.proof(doc),
-                },
-            )
-            .await;
-            let settings = |ticket: &str| {
-                hyper::Request::get("/v1/settings")
-                    .header(Header::Authorization.name(), ticket)
-                    .header(Header::Protocol.name(), "26")
+                let health = hyper::Request::get("/healthz")
                     .body(http_body_util::Full::new(hyper::body::Bytes::new()))
-                    .unwrap()
-            };
-            assert_eq!(
-                contract::exchange(address, settings("Bearer legacy"))
-                    .await
-                    .0,
-                401
+                    .unwrap();
+                assert_eq!(contract::exchange(address, health).await.0, 200);
+                let http = Http::Gateway(address);
+                let login = login(
+                    &http,
+                    &Device {
+                        id: client.id,
+                        sign: &|doc| client.proof(doc),
+                    },
+                )
+                .await;
+                let settings = |ticket: &str| {
+                    hyper::Request::get("/v1/settings")
+                        .header(Header::Authorization.name(), ticket)
+                        .header(Header::Protocol.name(), "26")
+                        .body(http_body_util::Full::new(hyper::body::Bytes::new()))
+                        .unwrap()
+                };
+                assert_eq!(
+                    contract::exchange(address, settings("Bearer legacy"))
+                        .await
+                        .0,
+                    401
+                );
+                assert_eq!(contract::exchange(address, settings(&login)).await.0, 200);
+                post(
+                    &http,
+                    "/v1/identity/logout",
+                    &[(Header::Authorization, &login)],
+                    b"{}",
+                    StatusCode::OK,
+                )
+                .await;
+                assert_eq!(contract::exchange(address, settings(&login)).await.0, 401);
+            })
+            .await
+            .unwrap();
+        });
+        // SAFETY: the PID is the still-unreaped child of this test.
+        assert_eq!(
+            unsafe { libc::kill(child.0.id().try_into().unwrap(), libc::SIGTERM) },
+            0
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(exit) = child.0.try_wait().unwrap() {
+                reader.join().unwrap();
+                assert!(exit.success());
+                assert!(!socket.try_exists().unwrap());
+                assert!(!status().status.success());
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "LOCAL failed to release the store worker"
             );
-            assert_eq!(contract::exchange(address, settings(&login)).await.0, 200);
-            post(
-                &http,
-                "/v1/identity/logout",
-                &[(Header::Authorization, &login)],
-                b"{}",
-                StatusCode::OK,
-            )
-            .await;
-            assert_eq!(contract::exchange(address, settings(&login)).await.0, 401);
-        })
-        .await
-        .unwrap();
-    });
-    // SAFETY: the PID is the still-unreaped child of this test.
-    assert_eq!(
-        unsafe { libc::kill(child.0.id().try_into().unwrap(), libc::SIGTERM) },
-        0
-    );
-    for _ in 0..300 {
-        if let Some(status) = child.0.try_wait().unwrap() {
-            reader.join().unwrap();
-            assert!(status.success());
-            assert!(!socket.exists());
-            return;
+            std::thread::sleep(Duration::from_millis(50));
         }
-        std::thread::sleep(Duration::from_millis(50));
     }
-    panic!("LOCAL failed to release the store worker");
 }
 
 #[test]

@@ -48,7 +48,17 @@ impl Host {
         Self::fixture(false)
     }
     fn fixture(projects: bool) -> Self {
-        let (_, base) = crate::host::runtime::scratch::create("vis-local-device-").unwrap();
+        let base = if projects {
+            // Leave room for the agent socket even when TMPDIR exceeds sun_path.
+            let name = format!("vis-local-{:016x}", getrandom::u64().unwrap());
+            let base = Path::new("/tmp").canonicalize().unwrap().join(name);
+            DirBuilder::new().mode(0o700).create(&base).unwrap();
+            base
+        } else {
+            crate::host::runtime::scratch::create("vis-local-device-")
+                .unwrap()
+                .1
+        };
         let root = base.join("gateway");
         let home = base.join("home");
         let owner = base.join("human");

@@ -78,6 +78,12 @@ for (;;) {
 }
 "#;
 
+// Deno's permission flags do not provide the OS boundary required by VIS-FED.
+fn require_host_worker() -> Result<(), ApiError> {
+    vis_gateway_core::host_helpers::require()
+        .map_err(|_| error(403, "Host plugin workers are disabled on this gateway."))
+}
+
 fn deno() -> Result<PathBuf, ApiError> {
     let path = Var::Path.os().unwrap_or_default();
     let binary = if cfg!(windows) { "deno.exe" } else { "deno" };
@@ -130,6 +136,7 @@ struct Process {
 
 impl Process {
     async fn start(source: &str) -> Result<Self, ApiError> {
+        require_host_worker()?;
         let path = deno()?;
         let root = path.ancestors().last().ok_or_else(|| rejected(()))?;
         let mut child = Command::new(&path)
@@ -164,6 +171,7 @@ impl Process {
     }
 
     async fn call(&mut self, nonce: &str, frame: &[u8]) -> Result<Value, ApiError> {
+        require_host_worker()?;
         self.input.write_all(frame).await.map_err(rejected)?;
         let size = self.output.read_u32().await.map_err(rejected)? as usize;
         // Bound before allocating. Allow only the JSON envelope above the state budget.
@@ -312,6 +320,7 @@ impl Runtime {
         source: &str,
         input: &PluginInvocation,
     ) -> Result<Pending, ApiError> {
+        require_host_worker()?;
         let deadline = Instant::now() + self.deadline;
         if source.len() > MAX_SOURCE || json_len(input) > MAX_INPUT {
             return Err(error(413, "Plugin input exceeds its size limit."));
@@ -399,6 +408,34 @@ mod tests {
         let mut data = input();
         data.sid = sid.map(str::to_owned);
         runtime.invoke("counter", digest, sid, source, &data).await
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn identity_blocks_new_and_retained_plugin_processes() {
+        // The helper restriction is irreversible and must not affect other tests.
+        const CHILD: &str = "VIS_TEST_PLUGIN_PROCESS";
+        if env::var_os(CHILD).is_none() {
+            let result = Command::new(env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap()])
+                .env(CHILD, "1")
+                .status()
+                .await
+                .unwrap();
+            assert!(result.success());
+            return;
+        }
+        let runtime = Runtime::default();
+        for session in [None, Some("session")] {
+            assert_eq!(call(&runtime, "one", session, COUNTER).await.unwrap(), 1);
+        }
+        vis_gateway_core::host_helpers::disable();
+        for session in [None, Some("session"), Some("fresh")] {
+            let denied = call(&runtime, "one", session, COUNTER).await.unwrap_err();
+            assert_eq!(denied.status, 403);
+        }
+        assert_eq!(Process::start(COUNTER).await.err().unwrap().status, 403);
+        runtime.stop("counter").await;
     }
 
     #[tokio::test]
