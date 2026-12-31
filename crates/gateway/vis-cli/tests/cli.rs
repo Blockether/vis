@@ -3,6 +3,30 @@ use vis_cli::{
     dispatch, parse,
 };
 
+#[test]
+fn status_native_is_exclusive() {
+    let (_, parsed) = parse(["gateway", "status", "--native"].map(str::to_owned));
+    assert!(
+        matches!(parsed, Command::Gateway(GatewayCommand::Status, args) if args.flag(Name::Native))
+    );
+    for args in [
+        ["gateway", "status", "--native", "--db", "store"],
+        ["--gateway", "remote", "gateway", "status", "--native"],
+        [
+            "--gateway-token",
+            "redact-me",
+            "gateway",
+            "status",
+            "--native",
+        ],
+    ] {
+        let (_, parsed) = parse(args.map(str::to_owned));
+        assert!(
+            matches!(parsed, Command::Display(out) if out.code != 0 && !out.stderr.contains("redact-me"))
+        );
+    }
+}
+
 struct Stub;
 impl GatewayClient for Stub {
     fn execute(&mut self, _: &Globals, _: GatewayCommand, _: vis_cli::Arguments) -> Output {
@@ -211,7 +235,7 @@ fn pinned_usage_errors_use_the_correct_stream() {
         (
             &["gateway", "status", "--json"][..],
             format!(
-                "Unknown flag: --json\n\nAccepted flags: --db\n\nAlso accepted: --help, -h.\n\n{help}"
+                "Unknown flag: --json\n\nAccepted flags: --db, --native\n\nAlso accepted: --help, -h.\n\n{help}"
             ),
         ),
         (

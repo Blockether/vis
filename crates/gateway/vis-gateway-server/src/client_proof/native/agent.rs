@@ -10,7 +10,6 @@ use std::{
 use vis_cli::{Arguments, GatewayClient, GatewayCommand, Globals, Output};
 
 const STATUS: u8 = 1;
-const MAX_REPLY: u16 = 256;
 
 pub struct Agent<'a, 'key, T> {
     client: &'a mut NativeClient<'key, T>,
@@ -32,9 +31,22 @@ impl std::fmt::Debug for Endpoint {
 }
 
 impl<'key, T: Pinned> NativeClient<'key, T> {
-    /// Keep the agent with the unlocked client. Give only the peer to a trusted CLI.
-    /// Run the two blocking ends on separate threads, outside the async listener.
+    /// Only a dedicated trusted launcher may request a child channel. On macOS
+    /// call before starting threads and without signal handlers that spawn children.
     pub fn agent(&mut self) -> io::Result<(Agent<'_, 'key, T>, Endpoint)> {
+        #[cfg(target_os = "macos")]
+        require_single_thread()?;
+        self.channel_pair()
+    }
+
+    // The test harness itself is multithreaded. Exercise the protocol separately
+    // from the launcher precondition, using only the isolated test device.
+    #[cfg(test)]
+    pub(crate) fn fixture_agent(&mut self) -> io::Result<(Agent<'_, 'key, T>, Endpoint)> {
+        self.channel_pair()
+    }
+
+    fn channel_pair(&mut self) -> io::Result<(Agent<'_, 'key, T>, Endpoint)> {
         let (socket, peer) = private_pair()?;
         Ok((
             Agent {
@@ -44,6 +56,29 @@ impl<'key, T: Pinned> NativeClient<'key, T> {
             Endpoint(Some(peer)),
         ))
     }
+}
+
+// Darwin sets CLOEXEC after socketpair. Do not enter that window if another
+// thread could fork. Linux creates both descriptors with SOCK_CLOEXEC.
+#[cfg(target_os = "macos")]
+fn require_single_thread() -> io::Result<()> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
+    let size = i32::try_from(size_of_val(&info)).map_err(|_| io::ErrorKind::InvalidInput)?;
+    // SAFETY: proc_pidinfo receives the exact writable size of a task info record.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            libc::getpid(),
+            libc::PROC_PIDTASKINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    // SAFETY: only read the record after a complete response.
+    if written != size || unsafe { info.assume_init() }.pti_threadnum != 1 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
 }
 
 // Reject an inheritable descriptor instead of repairing it after creation:
@@ -106,32 +141,91 @@ impl<T: Pinned> Agent<'_, '_, T> {
             .client
             .status()
             .map_err(|_| io::ErrorKind::PermissionDenied)?;
-        let size = u16::try_from(out.stdout.len()).map_err(|_| io::ErrorKind::InvalidData)?;
-        if size == 0 || size > MAX_REPLY {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        self.socket.write_all(&size.to_be_bytes())?;
-        self.socket.write_all(out.stdout.as_bytes())
+        self.socket.write_all(&out.gateway)?;
+        self.socket.write_all(&out.device)
     }
+}
+
+/// The launcher supplies a private endpoint, never a pathname or token.
+pub(crate) fn inherited_status() -> io::Result<Output> {
+    use std::os::fd::{AsFd, AsRawFd};
+    let fd = io::stdin().as_fd().try_clone_to_owned()?;
+    let mut kind: libc::c_int = 0;
+    let mut len = size_of_val(&kind) as libc::socklen_t;
+    // SAFETY: fd is live and kind is writable for exactly len bytes.
+    if unsafe {
+        libc::getsockopt(
+            fd.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_TYPE,
+            (&raw mut kind).cast(),
+            &raw mut len,
+        )
+    } != 0
+        || kind != libc::SOCK_STREAM
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let socket = UnixStream::from(fd);
+    if !socket.local_addr()?.is_unnamed() || !socket.peer_addr()?.is_unnamed() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    socket.set_write_timeout(Some(Duration::from_secs(5)))?;
+    status(socket)
 }
 
 fn status(mut socket: UnixStream) -> io::Result<Output> {
     socket.write_all(&[STATUS])?;
     socket.shutdown(Shutdown::Write)?;
-    let mut size = [0; 2];
-    socket.read_exact(&mut size)?;
-    let size = u16::from_be_bytes(size);
-    if size == 0 || size > MAX_REPLY {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut bytes = [0; 65];
+    let mut rest = bytes.as_mut_slice();
+    socket.set_nonblocking(true)?;
+    while !rest.is_empty() {
+        use std::os::fd::AsRawFd;
+        let remaining = deadline
+            .checked_duration_since(std::time::Instant::now())
+            .ok_or(io::ErrorKind::TimedOut)?;
+        let mut poll = libc::pollfd {
+            fd: socket.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let timeout =
+            i32::try_from(remaining.as_millis()).map_err(|_| io::ErrorKind::InvalidInput)?;
+        // SAFETY: poll references a single live descriptor for this call.
+        match unsafe { libc::poll(&raw mut poll, 1, timeout) } {
+            1 => (),
+            0 => return Err(io::ErrorKind::TimedOut.into()),
+            _ => return Err(io::Error::last_os_error()),
+        }
+        let n = socket.read(rest)?;
+        if n == 0 {
+            break;
+        }
+        rest = rest.split_at_mut(n).1;
+    }
+    if rest.len() != 1 {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let mut text = vec![0; usize::from(size)];
-    socket.read_exact(&mut text)?;
-    Ok(Output::stdout(
-        String::from_utf8(text).map_err(|_| io::ErrorKind::InvalidData)?,
-    ))
+    let (gateway, tail) = bytes
+        .split_first_chunk::<32>()
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let device = tail.first_chunk::<32>().ok_or(io::ErrorKind::InvalidData)?;
+    Ok(super::Status {
+        gateway: *gateway,
+        device: *device,
+    }
+    .output())
 }
 
 impl Endpoint {
+    /// Pass only to a trusted CLI child as stdin for `gateway status --native`.
+    pub fn into_stdio(self) -> io::Result<std::process::Stdio> {
+        let peer = self.0.ok_or(io::ErrorKind::NotConnected)?;
+        Ok(std::os::fd::OwnedFd::from(peer).into())
+    }
+
     pub fn command(&mut self, args: impl IntoIterator<Item = String>) -> Output {
         let result = super::execute_command(self, args);
         // A parser refusal also consumes the one-shot channel.

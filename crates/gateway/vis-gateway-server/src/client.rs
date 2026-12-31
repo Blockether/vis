@@ -925,6 +925,17 @@ fn execute(
 }
 
 fn status_command(globals: &Globals, args: &Arguments) -> io::Result<Output> {
+    if args.flag(Name::Native) {
+        #[cfg(all(
+            feature = "identity-bootstrap",
+            any(target_os = "linux", target_os = "macos")
+        ))]
+        if globals.gateway.is_none() && globals.gateway_token.is_none() && !args.flag(Name::Db) {
+            return crate::client_proof::native::agent::inherited_status()
+                .map_err(|_| io::Error::other("Native status refused."));
+        }
+        return Err(io::Error::other("Native status unavailable."));
+    }
     if let Some(endpoint) = Endpoint::remote(globals)? {
         endpoint.health()?;
         return Ok(Output::stdout(endpoint.status()?.report(false)));

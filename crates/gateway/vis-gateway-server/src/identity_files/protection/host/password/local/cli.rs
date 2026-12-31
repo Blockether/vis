@@ -88,20 +88,9 @@ impl Runtime<'_, '_> {
         let mut client =
             NativeClient::login(Channel(self.site), device.target, [0; 3], &device.keys)
                 .map_err(|_| Conflict)?;
-        let result = std::thread::scope(|scope| {
-            let (agent, mut endpoint) = client.agent().map_err(|_| Conflict)?;
-            let task = std::thread::Builder::new()
-                .spawn_scoped(scope, move || {
-                    endpoint.command(["gateway", "status"].map(str::to_owned))
-                })
-                .map_err(|_| Conflict)?;
-            let served = agent.serve();
-            let output = task.join().map_err(|_| Conflict)?;
-            served.map_err(|_| Conflict)?;
-            Ok(output)
-        });
+        let result = client.command(["gateway", "status"].map(str::to_owned));
         client.logout().map_err(|_| Conflict)?;
-        result
+        (result.code == 0).then_some(result).ok_or(Conflict)
     }
 }
 

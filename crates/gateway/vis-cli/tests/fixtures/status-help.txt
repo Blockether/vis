@@ -1,11 +1,12 @@
 USAGE
-  vis-agent gateway status [--db PATH]
+  vis-agent gateway status [--db PATH | --native]
 
 DESCRIPTION
   Show the gateway this invocation drives — the --gateway target, else the daemon registered for the current DB — without starting it.
 
 FLAGS
   --db DB             SQLite DB path whose gateway registry should be inspected (ignored when --gateway names a remote gateway).
+  --native            Read status from a trusted launcher's one-shot stdin socket. No discovery or token.
 
 EXAMPLES
   $ vis-agent gateway status

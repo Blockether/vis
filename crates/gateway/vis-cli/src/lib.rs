@@ -343,11 +343,18 @@ fn command_spec(args: &[String]) -> Option<&'static Spec> {
 fn offline_identity(spec: &Spec, args: &[String]) -> bool {
     match spec.run {
         Some(Run::Local(LocalCommand::Activate | LocalCommand::Recover)) => true,
-        Some(Run::Gateway(GatewayCommand::Pair)) => args.iter().any(|arg| {
-            arg.strip_prefix("--")
-                .and_then(|flag| Name::read(flag.split_once('=').map_or(flag, |(name, _)| name)))
-                == Some(Name::Exchange)
-        }),
+        Some(Run::Gateway(command @ (GatewayCommand::Pair | GatewayCommand::Status))) => {
+            let name = if command == GatewayCommand::Pair {
+                Name::Exchange
+            } else {
+                Name::Native
+            };
+            args.iter().any(|arg| {
+                arg.strip_prefix("--")
+                    .and_then(|flag| Name::read(flag.split_once('=').map_or(flag, |(key, _)| key)))
+                    == Some(name)
+            })
+        }
         _ => false,
     }
 }
@@ -448,8 +455,13 @@ fn parse_command(args: &[String], run: Vec<String>, spec: Option<&Spec>, offline
         Err(LeafError::Usage(msg)) => return invalid(spec, msg),
         Err(LeafError::Value(msg)) => return Command::Display(Output::user_error(msg)),
     };
-    if parsed.flag(Name::Native) && !parsed.flag(Name::Exchange) {
-        return invalid(spec, "--native requires --exchange PATH");
+    if parsed.flag(Name::Native) {
+        if matches!(run, Run::Gateway(GatewayCommand::Status)) && parsed.flag(Name::Db) {
+            return invalid(spec, "--native does not accept --db");
+        }
+        if matches!(run, Run::Gateway(GatewayCommand::Pair)) && !parsed.flag(Name::Exchange) {
+            return invalid(spec, "--native requires --exchange PATH");
+        }
     }
     if parsed.flag(Name::Exchange) {
         if parsed.flag(Name::Advertise) {

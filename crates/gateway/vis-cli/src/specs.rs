@@ -880,17 +880,27 @@ pub(super) const SPECS: &[Spec] = &[
     Spec {
         path: &["gateway", "status"],
         doc: "Show the gateway this invocation drives — the --gateway target, else the daemon registered for the current DB — without starting it.",
-        usage: Some("vis-agent gateway status [--db PATH]"),
+        usage: Some("vis-agent gateway status [--db PATH | --native]"),
         raw: false,
         run: Some(Run::Gateway(GatewayCommand::Status)),
-        args: &[Arg {
-            name: Name::Db,
-            doc: "SQLite DB path whose gateway registry should be inspected (ignored when --gateway names a remote gateway).",
-            kind: Kind::Text,
-            flag: true,
-            required: false,
-            variadic: false,
-        }],
+        args: &[
+            Arg {
+                name: Name::Db,
+                doc: "SQLite DB path whose gateway registry should be inspected (ignored when --gateway names a remote gateway).",
+                kind: Kind::Text,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+            Arg {
+                name: Name::Native,
+                doc: "Read status from a trusted launcher's one-shot stdin socket. No discovery or token.",
+                kind: Kind::Bool,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+        ],
         examples: &[
             "vis-agent gateway status",
             "vis-agent --gateway 10.0.0.5 --gateway-token TOKEN gateway status",

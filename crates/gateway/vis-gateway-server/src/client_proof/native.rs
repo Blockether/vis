@@ -188,7 +188,7 @@ impl<'a, T: Pinned> NativeClient<'a, T> {
         closed.then_some(()).ok_or(Invalid)
     }
 
-    fn status(&mut self) -> Result<Output, Invalid> {
+    fn status(&mut self) -> Result<Status, Invalid> {
         #[derive(Deserialize)]
         struct Session {
             human: [u8; 32],
@@ -201,11 +201,25 @@ impl<'a, T: Pinned> NativeClient<'a, T> {
         if &human != self.target.human.as_bytes() {
             return Err(Invalid);
         }
-        Ok(Output::stdout(format!(
+        Ok(Status {
+            gateway: *self.target.gateway.as_bytes(),
+            device: *self.target.client.as_bytes(),
+        })
+    }
+}
+
+struct Status {
+    gateway: [u8; 32],
+    device: [u8; 32],
+}
+
+impl Status {
+    fn output(self) -> Output {
+        Output::stdout(format!(
             "Gateway: {}\nAuthenticated native device: {}\n",
-            hex(self.target.gateway.as_bytes()),
-            hex(self.target.client.as_bytes())
-        )))
+            hex(&self.gateway),
+            hex(&self.device)
+        ))
     }
 }
 
@@ -232,7 +246,7 @@ impl<T: Pinned> GatewayClient for NativeClient<'_, T> {
         if status_request(globals, command, &args)
             && let Ok(out) = self.status()
         {
-            return out;
+            return out.output();
         }
         Output::user_error("Native gateway request refused.")
     }

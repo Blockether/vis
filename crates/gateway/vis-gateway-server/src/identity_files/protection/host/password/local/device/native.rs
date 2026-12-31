@@ -124,7 +124,7 @@ fn status(client: &mut NativeClient<'_, impl Pinned>) -> vis_cli::Output {
 
 fn check_agent(client: &mut NativeClient<'_, impl Pinned>, args: &[&str], allowed: bool) {
     let expected = allowed.then(|| status(client));
-    let (agent, mut endpoint) = client.agent().unwrap();
+    let (agent, mut endpoint) = client.fixture_agent().unwrap();
     std::thread::scope(|scope| {
         let cli = scope.spawn(move || {
             let output = endpoint.command(args.iter().map(|arg| (*arg).to_owned()));
@@ -146,6 +146,48 @@ fn check_agent(client: &mut NativeClient<'_, impl Pinned>, args: &[&str], allowe
             assert!(output.stdout.is_empty());
         }
     });
+}
+
+#[test]
+#[ignore = "child of native_owner_cli_uses_only_the_approved_surface_after_restart"]
+fn inherited_cli_status_child() {
+    crate::main_with(["gateway", "status", "--native"].map(str::to_owned).into()).unwrap();
+}
+
+fn check_child(client: &mut NativeClient<'_, impl Pinned>, home: &std::path::Path) {
+    use std::process::{Command, Stdio};
+    let expected = status(client);
+    assert_eq!(expected.code, 0);
+    #[cfg(target_os = "macos")]
+    std::thread::scope(|scope| {
+        let (send, wait) = std::sync::mpsc::channel::<()>();
+        scope.spawn(move || {
+            let _ = wait.recv();
+        });
+        assert!(
+            matches!(client.agent(), Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+        );
+        send.send(()).unwrap();
+    });
+    let (agent, endpoint) = client.fixture_agent().unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .env_clear()
+        .env("HOME", home)
+        .args(["--ignored", "--nocapture", "inherited_cli_status_child"])
+        .stdin(endpoint.into_stdio().unwrap())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let served = agent.serve();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    served.unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).contains(&expected.stdout));
 }
 
 #[test]
@@ -183,6 +225,7 @@ fn native_owner_cli_uses_only_the_approved_surface_after_restart() {
             let mut client = NativeClient::login(Channel(site), target, [0; 3], &keys).unwrap();
             assert_eq!(status(&mut client).code, 0);
             assert_eq!(format!("{client:?}"), "NativeClient(..)");
+            check_child(&mut client, &host.home);
             let command = ["gateway", "status"];
             check_agent(&mut client, &command, true);
             check_agent(&mut client, &["gateway", "start"], false);
