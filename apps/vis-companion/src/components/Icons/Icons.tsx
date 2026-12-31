@@ -124,6 +124,7 @@ import {
   VolumeX,
   Ellipsis,
   EllipsisVertical,
+  GripVertical,
   Eraser,
   Folder,
   FolderPlus,
@@ -795,6 +796,10 @@ export function UnifiedDiffIcon({ className }: { className?: string }) {
 /** Long lines continue on the next row, not past the edge. */
 export function WrapIcon({ className }: { className?: string }) {
   return <Mark icon={TextWrap} className={className} />;
+}
+
+export function DragHandleIcon({ className }: { className?: string }) {
+  return <Mark icon={GripVertical} className={className} />;
 }
 
 /** More commands, in a menu. */

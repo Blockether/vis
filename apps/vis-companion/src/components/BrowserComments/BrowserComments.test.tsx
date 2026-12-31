@@ -64,7 +64,7 @@ it('keeps only the annotation controls and the count between selections', () => 
   fireEvent.click(button('Hide markers'));
   expect(toggle).toHaveBeenCalledOnce();
   fireEvent.click(button('Add to chat'));
-  expect(prepare).toHaveBeenCalledWith(expect.stringContaining('Shorten this'), 'Save, Save');
+  expect(prepare).toHaveBeenCalledWith(expect.stringContaining('Shorten this'), 'Save, Save', 'Browser');
   expect(close).toHaveBeenCalledOnce();
 });
 
@@ -130,4 +130,48 @@ it('previews valid changes and rolls them back on reset without saving', () => {
   fireEvent.click(button('Reset styles'));
   expect(preview).toHaveBeenLastCalledWith({});
   expect(change).not.toHaveBeenCalled();
+});
+
+it('keeps one draft while selections change and never moves CSS to a new primary', () => {
+  const change = vi.fn();
+  const edit = vi.fn();
+  const preview = vi.fn();
+  const other = { label: 'Cancel', path: 'form > button#cancel' };
+  const props = { notes: [], onEdit: edit, onChange: change, onClose: vi.fn(), onPreview: preview };
+  const view = render(<BrowserComments {...props} edit={selected} />);
+  fireEvent.change(screen.getByLabelText('Comment'), { target: { value: 'Move both' } });
+  fireEvent.click(button('Edit styles'));
+  fireEvent.change(screen.getByLabelText('Width'), { target: { value: '90' } });
+  view.rerender(<BrowserComments {...props} edit={{ ...selected, extra: [other] }} />);
+  expect(screen.getByLabelText('Comment')).toHaveValue('Move both');
+  fireEvent.click(button('Unselect Save'));
+  expect(preview).toHaveBeenLastCalledWith({});
+  expect(edit).toHaveBeenCalledWith(expect.objectContaining({ id: selected.id, path: other.path, label: other.label, styles: undefined }));
+  view.rerender(<BrowserComments {...props} edit={edit.mock.calls[0][0]} />);
+  fireEvent.click(button('Save comment'));
+  expect(change).toHaveBeenCalledWith([expect.objectContaining({ comment: 'Move both', changes: undefined, path: other.path })]);
+});
+
+it('includes every selected DOM path once in one comment, keeping notes until explicitly cleared', () => {
+  const prepare = vi.fn();
+  const change = vi.fn();
+  const notes = [{ ...selected, comment: 'Align them', extra: [{ label: 'Name', path: 'form > input#name' }] }];
+  render(<VisualizationPrompt.Provider value={prepare}>
+    <BrowserComments compact notes={notes} edit={null} onEdit={vi.fn()} onChange={change} onClose={vi.fn()} />
+  </VisualizationPrompt.Provider>);
+  fireEvent.click(button('Add to chat'));
+  const [message] = prepare.mock.calls[0];
+  expect(message).toContain('form > input#name');
+  expect(message).toContain('form > button#save');
+  expect(message.match(/Align them/g)).toHaveLength(1);
+  expect(change).not.toHaveBeenCalled();
+  fireEvent.click(button('Clear all'));
+  expect(change).toHaveBeenCalledExactlyOnceWith([]);
+});
+
+it('explains the area fallback without showing raw viewport coordinates', () => {
+  const edit = { ...selected, label: 'Selected area', path: 'viewport(x=10, y=12, width=0, height=0)', styles: undefined };
+  render(<BrowserComments notes={[]} edit={edit} onChange={vi.fn()} onEdit={vi.fn()} onClose={vi.fn()} />);
+  expect(screen.queryByText(/viewport\(/)).toBeNull();
+  expect(screen.getByText('HTML unavailable')).toBeVisible();
 });

@@ -279,9 +279,10 @@ export function useComposerPayload({
   voiceCapabilities: { capabilities },
   recorderOptions: { advertisedAttachmentLimits },
   fileIntake: { addBrowserFiles },
+  reviewPanel,
 }: Pick<SessionParts,
   'route' | 'draft' | 'sessionNotices' | 'draftAttachments' | 'sessionSurfaces' | 'voiceCapabilities'
-  | 'recorderOptions' | 'fileIntake'
+  | 'recorderOptions' | 'fileIntake' | 'reviewPanel'
 >) {
   function replaceComposerToken(token: string, replacement: string) {
     const editor = composerRef.current;
@@ -318,6 +319,7 @@ export function useComposerPayload({
   function openPasteEditor(id: string) {
     const paste = pastes.get(id);
     if (!paste) return;
+    if (designLabel(paste.token)?.startsWith('Browser · ') && reviewPanel.openBrowserComments(paste)) return;
     setEditingPaste(paste);
   }
 

@@ -2,6 +2,7 @@
 import { browserCovered } from '@/lib/browser-control';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { BrowserOptions } from './BrowserOptions';
 import { BrowserPanel } from '@/scenes/BrowserPanel/BrowserPanel';
 import type { PageEvent } from '@/components/DesktopPage/DesktopPage';
 
@@ -54,6 +55,22 @@ it.each(['Browser options', 'Page tools'])('gives each %s command a leading row 
   }
 });
 
+it('toggles the annotation bar when the browser is annotating', () => {
+  const toggle = vi.fn();
+  const menu = (hidden: boolean) => (
+    <BrowserOptions host="web" ready autofill={false} zoom={1} changeZoom={vi.fn()} devices={false}
+      device={null} choose={vi.fn()} onSelect={vi.fn()} annotationBar={{ hidden, toggle }} />
+  );
+  const view = render(menu(false));
+  options();
+  item('Hide annotation bar');
+  expect(toggle).toHaveBeenCalledOnce();
+  view.rerender(menu(true));
+  options();
+  item('Show annotation bar');
+  expect(toggle).toHaveBeenCalledTimes(2);
+});
+
 it('groups Browser commands and adjusts zoom in place without navigating', () => {
   open('zoom-menu');
   const frame = screen.getByTitle('Browser page');
@@ -65,7 +82,7 @@ it('groups Browser commands and adjusts zoom in place without navigating', () =>
     expect(control).toHaveClass('[&_svg]:size-(--icon-row)');
   }
   const commands = within(menu).getAllByRole('menuitem').map(el => el.textContent).filter(Boolean);
-  expect(commands).toEqual(['Find in page', 'Print', 'Hide composer', 'Device toolbar', 'Take a screenshot',
+  expect(commands).toEqual(['Find in page', 'Print', 'Device toolbar', 'Take a screenshot',
     'Import from browser…', 'Passwords and autofill', 'Downloads', 'History', 'Clear browsing data', 'Browser settings']);
   item('Zoom in');
   expect(screen.getByText('125%')).toBeVisible();

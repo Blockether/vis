@@ -8,6 +8,8 @@ import { fileFolders } from '@/lib/file-folders';
 import { useMediaMatch } from '@/lib/fit-rows';
 import type { GatewayClient } from '@/lib/gateway';
 import { livePlacement, type LiveView } from '@/lib/live-view';
+import { requestBrowserReview } from '@/lib/browser-review';
+import type { ComposerPaste } from '@/lib/paste';
 import { useVisitState } from '@/lib/review-memory';
 import { useSessionViews } from '@/lib/session-views';
 import { appIconName } from '@/lib/view';
@@ -204,7 +206,7 @@ export function useAppPicker({
 }
 
 export function useReviewPanel({
-  route: { client },
+  route: { client, sid },
   conversation: { session },
   readStatus: { isActive },
   appViews: { panelViews, docksPanel, sideTab, setSideTab, panelChoice, setPanelChoice },
@@ -220,6 +222,13 @@ export function useReviewPanel({
     setSideTab('review');
     setReviewTarget({ path, handled: () => setReviewTarget(undefined) });
   }, [setPickedAppId, setPanelChoice, setSideTab]);
+  function openBrowserComments(paste: ComposerPaste) {
+    if (!requestBrowserReview(client.base, sid, session?.space_ids, paste)) return false;
+    setPickedAppId(null);
+    setSideTab('browser');
+    setPanelChoice(true);
+    return true;
+  }
   const toggleReview = useCallback(() => {
     if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
     setPanelChoice(!(isPanelOpen && selectedTab === 'review'));
@@ -238,5 +247,5 @@ export function useReviewPanel({
     return () => window.removeEventListener('keydown', onReviewKey);
   }, [reviewAvailable, isActive]);
 
-  return { reviewAvailable, isPanelOpen, selectedTab, reviewTarget, openReviewPath };
+  return { reviewAvailable, isPanelOpen, selectedTab, reviewTarget, openReviewPath, openBrowserComments };
 }

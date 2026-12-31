@@ -1,3 +1,4 @@
+import { AnnotationDock } from './AnnotationDock';
 import { readSelection } from '@/lib/browser-annotations';
 import { useAnnotations } from './useAnnotations';
 import { captureBrowserPage } from '@/lib/browser-capture';
@@ -104,8 +105,11 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   const [loading, setLoading] = useState(!!last);
   const [error, setError] = useState('');
   const [picking, setPicking] = useState(false);
+  const [barHidden, hideBar] = useState(false);
+  const [reviewRequested, setReviewRequested] = useVisitState(session + ':review-comments', false);
   const [markersHidden, hideMarkers] = useState(false);
-  const [comments, setComments] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const comments = listOpen || reviewRequested;
   const [edit, setEdit] = useState<BrowserComment | null>(null);
   const [preview, setPreview] = useState<BrowserComment['changes']>();
   const [notes, setNotes] = useVisitState<BrowserComment[]>(session + ':comments', []);
@@ -157,7 +161,13 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     return () => window.removeEventListener('keydown', shortcut);
   }, [active, focused, clearing, picking]);
 
+  function setComments(open: boolean) {
+    setReviewRequested(false);
+    setListOpen(open);
+  }
+
   function annotate(enabled: boolean) {
+    hideBar(false);
     setPicking(enabled);
     setPreview(undefined);
     setShowHistory(false);
@@ -167,14 +177,22 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   }
 
   function selected({ label, path, rect, styles, pin, url: page = url }: Selection & { url?: string }) {
-    if (!active || !focused || !picking || privatePage) return;
+    if (!active || !focused || (!picking && !edit && !reviewRequested) || privatePage) return;
     // The native page may have changed its route through pushState since its last load.
     if (page !== url) {
       if (!invoke || !URL.canParse(page) || new URL(page).origin !== new URL(url).origin) return;
       setHistory(previous => visit(previous, page));
     }
+    if (edit && edit.url === page) {
+      // Keep draft text and style edits while the page picker re-arms.
+      const extra = edit.extra ?? [];
+      const duplicate = pin !== undefined || [edit, ...extra].some(item => item.path === path);
+      setEdit({ ...edit, extra: duplicate ? extra : [...extra, { label, path, rect, styles }] });
+      return;
+    }
     const saved = pin === undefined ? undefined : notes[pin - 1];
     if (pin !== undefined && (!saved || saved.url !== page || markersHidden)) return;
+    hideBar(false);
     setPicking(false);
     setEdit(saved ?? { id: randomUuid(), label, path, rect, styles, url: page, comment: '' });
     setComments(true);
@@ -186,7 +204,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
     url, proxy, loading, error, desktop: !!invoke, obstructed: picking || showHistory || comments || !!sheet || privatePage, go,
   });
 
-  const annotating = active && focused && ready && !sheet && !privatePage && (picking || edit?.url === url);
+  const annotating = active && focused && ready && !sheet && !privatePage && (picking || reviewRequested || edit?.url === url);
   const { pins, connected } = useAnnotations({
     enabled: annotating, native, frame, url, proxy, notes, edit, preview, hidden: markersHidden,
     select: selected, cancel: () => annotate(false),
@@ -407,6 +425,13 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
   }
 
   if (!active && !url) return null;
+  const floating = !invoke && !!url && !privateLink && (picking || !!edit);
+  const annotationUI = (comments || (picking && !barHidden)) && (
+    <BrowserComments key={edit?.id ?? (picking ? 'pick' : 'list')} notes={notes} edit={edit} onEdit={setEdit} onPreview={setPreview}
+          floating={floating} compact={picking && !comments} markersHidden={markersHidden} onToggleMarkers={() => hideMarkers(!markersHidden)}
+          onReview={() => menu('comments')} onResume={ready && !privatePage ? () => annotate(true) : undefined}
+          onChange={setNotes} onClose={() => annotate(false)} />
+  );
   return (
     <section data-browser-panel aria-label="Browser" hidden={!active} className="@container flex min-h-0 flex-1 flex-col hidden:hidden">
       <form inert={clearing} className="flex min-h-[calc(var(--layout-touch-target)+var(--layout-pixel))] shrink-0 items-center icon-row border-b border-edge edge-start edge-end"
@@ -475,7 +500,7 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
           { id: 'open', label: 'Open in browser', icon: <ArrowOutIcon />, disabled: !url },
           { id: 'copy', label: 'Copy URL', icon: <CopyIcon />, disabled: !url },
         ]} />
-        <BrowserOptions session={session} focused={active && focused && (control?.visible ?? true)}
+        <BrowserOptions annotationBar={picking && !comments ? { hidden: barHidden, toggle: () => hideBar(value => !value) } : undefined}
           host={host} autofill={canFill} ready={ready} zoom={zoom} changeZoom={setZoom} devices={devices} device={device}
           choose={(next, enabled) => { chooseDevice(next); showDevices(enabled); }} onSelect={menu} />
       </form>
@@ -548,17 +573,17 @@ export function BrowserPanel({ slot, active, session, scope, focused = true }: {
                 }
               }} />
             {annotating && !connected && <BrowserRegion scale={(fit?.scale ?? 1) * zoom} select={selected}
-              pins={pins} review={!!edit} />}
+              pins={pins} />}
+            {floating && annotationUI && (
+              <AnnotationDock key={edit?.id ?? 'toolbar'} target={edit?.rect} scale={(fit?.scale ?? 1) * zoom}>
+                {annotationUI}
+              </AnnotationDock>
+            )}
           </>
         )}
       </PageSurface>
       </div>
-      {(picking || comments) && (
-        <BrowserComments key={edit?.id ?? (picking ? 'pick' : 'list')} notes={notes} edit={edit} onEdit={setEdit} onPreview={setPreview}
-          compact={picking} markersHidden={markersHidden} onToggleMarkers={() => hideMarkers(!markersHidden)}
-          onReview={() => menu('comments')} onResume={ready && !privatePage ? () => annotate(true) : undefined}
-          onChange={setNotes} onClose={() => annotate(false)} />
-      )}
+      {!floating && annotationUI}
       {tools && url && active && focused && !showHistory && !comments && !picking && !loading &&
         <BrowserTools key={url} inspect={inspect} onClose={() => showTools(false)} />}
       </div>

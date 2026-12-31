@@ -1,5 +1,4 @@
-import { useContext, useEffect, type ReactNode } from 'react';
-import { BrowserComposer } from '@/lib/browser-composer';
+import { useContext, type ReactNode } from 'react';
 import { OpenBrowserSettings } from '@/lib/open-settings';
 import { viewports } from '@/lib/browser-viewport';
 import type { Viewport } from '@/components/PageSurface/PageSurface';
@@ -36,8 +35,7 @@ function Zoom({ zoom, change, ready }: { zoom: number; change: (value: number) =
 }
 
 type Props = {
-  session: string;
-  focused: boolean;
+  annotationBar?: { hidden: boolean; toggle: () => void };
   ready: boolean;
   host: BrowserHost;
   autofill: boolean;
@@ -49,18 +47,12 @@ type Props = {
   onSelect: (id: string) => void;
 };
 
-export function BrowserOptions({ session, focused, ready, host, autofill, zoom, changeZoom, devices, device, choose, onSelect }: Props) {
+export function BrowserOptions({ annotationBar, ready, host, autofill, zoom, changeZoom, devices, device, choose, onSelect }: Props) {
   const settings = useContext(OpenBrowserSettings);
-  const composer = useContext(BrowserComposer);
-  const hidden = composer?.hiddenBy === session;
-  const hide = composer?.hide;
-  useEffect(() => {
-    if (hidden && focused) return () => hide?.(null);
-  }, [hidden, focused, hide]);
   const selected = !devices ? 'off' : device === 'width' ? 'width' : device?.id ?? 'responsive';
   return <DropdownMenu label="Browser options" icon={<MoreIcon />} align="end" spacious onSelect={id => {
     if (id === 'settings') return settings?.();
-    if (id === 'composer') return hide?.(hidden ? null : session);
+    if (id === 'annotation-bar') return annotationBar?.toggle();
     if (id === 'off') return choose(null, false);
     if (id === 'responsive') return choose(null, true);
     if (id === 'width') return choose('width', true);
@@ -73,8 +65,10 @@ export function BrowserOptions({ session, focused, ready, host, autofill, zoom, 
     { id: 'before-zoom', label: '', isSeparator: true },
     { id: 'zoom', icon: <ZoomIcon />, label: 'Zoom', controls: <Zoom ready={ready} zoom={zoom} change={changeZoom} /> },
     { id: 'after-zoom', label: '', isSeparator: true },
-    { id: 'composer', icon: <VisibilityIcon shown={hidden} />, label: hidden ? 'Show composer' : 'Hide composer', disabled: !hide },
-    { id: 'after-composer', label: '', isSeparator: true },
+    ...(annotationBar ? [
+      { id: 'annotation-bar', icon: <VisibilityIcon shown={annotationBar.hidden} />, label: annotationBar.hidden ? 'Show annotation bar' : 'Hide annotation bar' },
+      { id: 'after-annotation-bar', label: '', isSeparator: true },
+    ] : []),
     { id: 'device', icon: <DeviceIcon />, label: 'Device toolbar', children: [
       { id: 'off', label: 'Off' }, { id: 'responsive', label: 'Responsive' }, { id: 'width', label: 'Fit desktop width' },
       ...viewports.map(({ id }) => ({ id, label: id })),

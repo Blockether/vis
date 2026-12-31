@@ -1,4 +1,3 @@
-import { BrowserComposer } from '@/lib/browser-composer';
 import { ConversationLayout } from '@/components/ConversationLayout/ConversationLayout';
 import { TeamView } from '@/components/AgentTeam/team-view';
 import { ExportChoices } from '@/scenes/SessionExportMenu/SessionExportMenu';
@@ -296,8 +295,6 @@ export function SessionLayout({ model }: { model: SessionViewModel }) {
   const { sessionRoots, openPath, codeComments, promptDesign } = model.sessionFiles;
   const { isSubagent } = model.headerModel;
 
-  const [hiddenBy, hide] = useState<string | null>(null);
-  const composer = useMemo(() => isSubagent || isArchived ? null : { hiddenBy, hide }, [hiddenBy, isSubagent, isArchived]);
   const screen = (
     <AttachImageContext.Provider value={attachCapturedImage}>
       <SessionAppViewsContext.Provider value={sessionAppViews}>
@@ -309,9 +306,9 @@ export function SessionLayout({ model }: { model: SessionViewModel }) {
                 header={<SessionTopBar model={model} />}
                 transcript={<TeamView.Provider value="mix"><TranscriptPane model={model} /></TeamView.Provider>}
                 composer={<TeamView.Provider value="mix">
-                  <SessionFooter model={model} hideComposer={!!composer?.hiddenBy && model.reviewPanel.isPanelOpen} />
+                  <SessionFooter model={model} />
                 </TeamView.Provider>}
-                panel={<BrowserComposer.Provider value={composer}><SessionPanels model={model} /></BrowserComposer.Provider>}
+                panel={<SessionPanels model={model} />}
               />
             </SessionRootsContext.Provider>
           </AppRevealContext.Provider>

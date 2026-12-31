@@ -6,6 +6,7 @@ import { WorkspaceDivider } from '@/components/WorkspaceDivider/WorkspaceDivider
 
 import { PluginNavigation } from '@/lib/open-settings';
 import { BrowserContext } from '@/lib/browser-control';
+import { browserSession, useBrowserReviewTarget, workspaceKey } from '@/lib/browser-review';
 import { browserScope } from '@/lib/browser-profile';
 import { lazy, Suspense, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { GatewayClient } from '@/lib/gateway';
@@ -43,7 +44,7 @@ type Props = {
 
 export function SessionSidebar({ under, client, sid, spaceIds, selected, onSelect, onOpen, onClose, plugins, files, fileGroup, review, processes, live }: Props) {
   const scope = browserScope(client.base, sid, spaceIds);
-  const storage = JSON.stringify(['workspace', scope ?? ['loading', client.base], sid]);
+  const storage = workspaceKey(scope ?? ['loading', client.base], sid);
   const kinds: Kind[] = ['files'];
   if (review) kinds.push('review');
   kinds.push('browser');
@@ -81,6 +82,7 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
   const [saved] = useState(() => restore(storage, kinds, selected));
   const [tree, setTree] = useState(saved.tree);
   const [focus, setFocus] = useState(saved.focus);
+  const [reviewSlot, setReviewSlot] = useBrowserReviewTarget(storage);
   const available = kinds.join(',');
   const previous = useRef(saved.available);
   const shown = visible(tree, kinds) ?? initial(kinds, 'files');
@@ -115,9 +117,12 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
     }
     previous.current = available;
     const all = groups(next);
-    const target = [all.find(g => g.id === focus), ...all].find(g => g?.tabs.some(t => t.kind === requested));
+    const review = requested === 'browser' && reviewSlot
+      ? all.find(group => group.tabs.some(tab => tab.kind === 'browser' && tab.id === reviewSlot)) : undefined;
+    if (reviewSlot) setReviewSlot(null);
+    const target = review ?? [all.find(g => g.id === focus), ...all].find(g => g?.tabs.some(t => t.kind === requested));
     if (target) {
-      const tab = target.tabs.find(t => t.kind === requested && t.id === target.active) ?? target.tabs.find(t => t.kind === requested)!;
+      const tab = target.tabs.find(t => t.kind === requested && t.id === (review ? reviewSlot : target.active)) ?? target.tabs.find(t => t.kind === requested)!;
       if (target.active !== tab.id) next = change(next, target.id, () => ({ ...target, active: tab.id }));
       setFocus(target.id);
     } else {
@@ -126,7 +131,7 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
       setFocus(first.id);
     }
     setTree(next);
-  }, [selected, available, catalogReady]);
+  }, [selected, available, catalogReady, reviewSlot, setReviewSlot]);
 
   function activate(next: Tree, id: string) {
     const rendered = visible(next, kinds);
@@ -297,7 +302,7 @@ function Workspace({ fileGroup, plugins, storage, scope, sid, kinds: builtins, s
             </Suspense>
           )
             : scope === null ? <PanelLoading label="Loading Browser…" /> : (
-            <BrowserPanel slot={tab.id} session={JSON.stringify(['browser', scope, sid, tab.id])} scope={scope}
+            <BrowserPanel slot={tab.id} session={browserSession(scope, sid, tab.id)} scope={scope}
               active={active} focused={focused === group} />
           )}
         </div>

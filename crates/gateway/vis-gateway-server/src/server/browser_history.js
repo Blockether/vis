@@ -1,5 +1,5 @@
 // The page can describe itself, but has no access to the Vis document or its history.
-(() => {
+(installPicker => {
   if (parent === window) return;
   const clients = new Set([
     'http://127.0.0.1:15273', 'http://localhost:15273',
@@ -25,8 +25,27 @@
     if (event.persisted) { last = undefined; ready(); }
   });
   let nextMobile = mobile;
+  // Only a trusted local parent can request picks. This port cannot run browser commands.
+  let closePicker;
+  window.addEventListener('pagehide', () => closePicker?.());
   window.addEventListener('message', event => {
     if (event.source !== parent || !clients.has(event.origin)) return;
+    if (event.data?.kind === 'vis.annotate' && event.ports[0]) {
+      closePicker?.();
+      const channel = event.ports[0];
+      let stop;
+      closePicker = () => {
+        stop?.();
+        channel.close();
+        closePicker = undefined;
+      };
+      channel.onmessage = ({ data }) => {
+        if (!data?.active) return closePicker?.();
+        stop?.();
+        stop = installPicker(data, pick => channel.postMessage(pick));
+      };
+      channel.postMessage({ kind: 'ready' });
+    }
     if (event.data?.kind === 'vis.history.request') report(event.origin);
     if (event.data?.kind === 'vis.layout') nextMobile = event.data.mobile === true;
   });
@@ -42,4 +61,4 @@
     url.search = nextMobile ? query + (query ? '&' : '?') + '__vis_mobile=1' : query;
     if (link.href !== url.href) link.href = url.href;
   });
-})();
+})

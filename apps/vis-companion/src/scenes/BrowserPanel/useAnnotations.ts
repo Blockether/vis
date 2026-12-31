@@ -18,9 +18,9 @@ type Options = {
   cancel: () => void;
 };
 
-function marker(note: BrowserComment, index: number): PagePin {
-  const { path, rect, changes } = note;
-  return { index, path, rect, changes };
+function markers(note: BrowserComment, index: number, changes = note.changes): PagePin[] {
+  return [{ index, path: note.path, rect: note.rect, changes },
+    ...(note.extra ?? []).map(({ path, rect }) => ({ index, path, rect }))];
 }
 
 export function useAnnotations({ enabled, native, frame, url, proxy, notes, edit, preview, hidden, select, cancel }: Options) {
@@ -29,17 +29,16 @@ export function useAnnotations({ enabled, native, frame, url, proxy, notes, edit
   const review = !!edit;
   const pins = useMemo(() => {
     const saved = hidden ? [] : notes.flatMap((note, i) =>
-      note.url === url && note !== edit ? [marker(note, i + 1)] : []);
+      note.url === url && note.id !== edit?.id ? markers(note, i + 1) : []);
     if (edit?.url === url) {
-      const index = notes.indexOf(edit);
-      const current = marker(edit, (index < 0 ? notes.length : index) + 1);
-      saved.push({ ...current, changes: preview ?? current.changes });
+      const index = notes.findIndex(note => note.id === edit.id);
+      saved.push(...markers(edit, (index < 0 ? notes.length : index) + 1, preview));
     }
     return saved;
   }, [notes, url, edit, preview, hidden]);
-  const options = useMemo(() => ({ active: true, review, pins }), [review, pins]);
+  const options = useMemo(() => ({ active: true, review, multiple: review, pins }), [review, pins]);
   const receive = useEffectEvent((data: unknown) => {
-    if (review || !enabled) return;
+    if (!enabled) return;
     const kind = record<{ kind: string }>(data)?.kind;
     if (kind === 'cancel') cancel();
     if (kind === 'selection') {

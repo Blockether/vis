@@ -282,7 +282,7 @@ async function checkAnnotations(page, panel, base, touch) {
   await page.route(url, route => route.fulfill({
     contentType: 'text/html',
     body: `<!doctype html><script data-vis-parent="${new URL(base).origin}">${source}</script>
-      <p><button id="save" onclick="this.remove()">Subscribe</button></p>
+      <h2>News</h2><p><button id="save" onclick="this.remove()">Subscribe</button></p>
       <input placeholder="Email" value="private">`,
   }));
   const address = panel.getByRole('textbox', { name: 'Address' });
@@ -292,8 +292,7 @@ async function checkAnnotations(page, panel, base, touch) {
   const click = name => panel.getByRole('button', { name, exact: true }).click();
   const comment = panel.getByLabel('Comment', { exact: true });
   const pick = async selector => {
-    // The editor keeps a passive overlay until the page receives the saved pins.
-    await frame.locator('vis-pick').click({ trial: true });
+    await frame.locator('vis-pick').click({ trial: true, position: { x: 16, y: 8 } });
     const box = await frame.locator(selector).boundingBox();
     const x = box.x + box.width / 2;
     const y = box.y + box.height / 2;
@@ -310,6 +309,10 @@ async function checkAnnotations(page, panel, base, touch) {
   }
   await pick('#save');
   await comment.fill('Update button');
+  await pick('h2');
+  await frame.locator('vis-pick-pin').nth(1).waitFor();
+  assert.equal(await comment.inputValue(), 'Update button');
+  if (!touch) assert.ok(await comment.evaluate(node => node === document.activeElement));
   await click('Edit styles');
   await panel.getByLabel('Width', { exact: true }).fill('170');
   await frame.locator('#save[style*="170px"]').waitFor();
@@ -317,7 +320,8 @@ async function checkAnnotations(page, panel, base, touch) {
   await pick('input');
   await comment.fill('Change hint');
   await click('Save comment');
-  await frame.locator('vis-pick-pin').nth(1).waitFor();
+  await frame.locator('vis-pick-pin').nth(2).waitFor();
+  assert.deepEqual(await frame.locator('vis-pick-pin').allTextContents(), ['1', '1', '2']);
   await pick('vis-pick-pin:first-of-type');
   assert.equal(await comment.inputValue(), 'Update button');
   await click('Cancel comment');

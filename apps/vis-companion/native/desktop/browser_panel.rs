@@ -137,6 +137,8 @@ pub struct Picker {
     #[serde(default)]
     review: bool,
     #[serde(default)]
+    multiple: bool,
+    #[serde(default)]
     pins: Vec<Pin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     theme: Option<PickerTheme>,
@@ -1285,10 +1287,11 @@ mod tests {
 
     #[test]
     fn annotation_script_passes_only_typed_display_data() {
-        let options = r##"{"kind":"annotate","active":true,"review":true,"pins":[{"index":1,"path":"button#save","changes":{"color":"#fff"}}]}"##;
+        let options = r##"{"kind":"annotate","active":true,"review":true,"multiple":true,"pins":[{"index":1,"path":"button#save","changes":{"color":"#fff"}}]}"##;
         let Action::Annotate { picker, .. } = serde_json::from_str(options).unwrap() else {
             panic!("missing picker")
         };
+        assert!(picker.multiple);
         assert!(picker.script().unwrap().contains(r#""path":"button#save""#));
         assert!(
             serde_json::from_str::<Action>(&options.replace("color", "backgroundImage")).is_err()

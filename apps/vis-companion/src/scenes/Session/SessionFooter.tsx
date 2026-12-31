@@ -62,7 +62,7 @@ function useSessionFold(sid: string) {
 }
 
 /** The running line with the status and the queue right under it. The team, if any, follows them. */
-function PhaseAndQueue({ model, joined, hideComposer }: { model: SessionViewModel; joined: boolean; hideComposer?: boolean }) {
+function PhaseAndQueue({ model, joined }: { model: SessionViewModel; joined: boolean }) {
   const { client, sid } = model.route;
   const { setError } = model.sessionNotices;
   const { running, runningTurn } = model.turnState;
@@ -73,14 +73,14 @@ function PhaseAndQueue({ model, joined, hideComposer }: { model: SessionViewMode
   // A subagent and an archived session take no input, so they show no queue.
   const takesInput = !model.headerModel.isSubagent && !model.conversation.isArchived;
   const queued = takesInput ? visibleQueue : [];
-  const lines = takesInput && !hideComposer ? voiceDownloadLines(model) : [];
+  const lines = takesInput ? voiceDownloadLines(model) : [];
   // Download errors stay visible. A voice interruption shares the phase toggle.
-  const interrupted = takesInput && !hideComposer && model.voiceState.voiceFailure;
+  const interrupted = takesInput && model.voiceState.voiceFailure;
   const failedLines = lines.filter((line) => line.state === 'failed');
   const statusLines = lines.filter((line) => line.state === 'running');
   const { notice, composerNotice, setComposerNotice } = model.draftAttachments;
   const recording = typeof notice === 'object' ? notice?.recording : undefined;
-  const noticeLine: StatusLine | null = takesInput && !hideComposer && composerNotice ? {
+  const noticeLine: StatusLine | null = takesInput && composerNotice ? {
     id: 'composer-notice', state: 'notice', text: composerNotice, onDismiss: () => setComposerNotice(null),
     ...(recording && { action: { label: 'Save audio', leadingIcon: <DownloadIcon className={iconSize.mark} />, run: () => downloadArtifact(recording, 'dictation.wav') } }),
   } : null;
@@ -129,7 +129,7 @@ function PhaseAndQueue({ model, joined, hideComposer }: { model: SessionViewMode
   );
 }
 
-function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: boolean }) {
+function SessionComposer({ model }: { model: SessionViewModel }) {
   const { client, sid } = model.route;
   const { session, draftMessageId, isArchived, isUnarchiving, unarchiveError } = model.conversation;
   const { setQueued, queueDeltasRef, noteQueueDelta } = model.turnQueue;
@@ -167,7 +167,7 @@ function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: 
         />
       )}
       {/* Keep the draft mounted while the footer replaces the input controls. */}
-      <div className={isArchived || hidden ? 'hidden' : 'contents'} hidden={isArchived || hidden}>
+      <div className={isArchived ? 'hidden' : 'contents'} hidden={isArchived}>
         {isVoicePanelShown && (
           <div className={voiceToolbar ? 'contents' : 'empty:hidden max-sm:border-b max-sm:border-edge max-sm:bg-ink max-sm:edge-inner max-sm:py-(--layout-compact) sm:mb-(--layout-compact)'}>
             <LiveVoicePanel
@@ -208,7 +208,7 @@ function SessionComposer({ model, hidden }: { model: SessionViewModel; hidden?: 
   );
 }
 
-export function SessionFooter({ model, hideComposer }: { model: SessionViewModel; hideComposer?: boolean }) {
+export function SessionFooter({ model }: { model: SessionViewModel }) {
   const { sid, onOpenSession } = model.route;
   const { isArchived } = model.conversation;
   const { safeBottomStyle } = model.draft;
@@ -255,7 +255,7 @@ export function SessionFooter({ model, hideComposer }: { model: SessionViewModel
 
         {/* The live team of this session, above the composer. */}
         <AgentDock
-          renderPhase={joined => <PhaseAndQueue model={model} joined={joined} hideComposer={hideComposer} />}
+          renderPhase={joined => <PhaseAndQueue model={model} joined={joined} />}
           agents={agents}
           clocks={clocks}
           sid={sid}
@@ -267,7 +267,7 @@ export function SessionFooter({ model, hideComposer }: { model: SessionViewModel
         {/* A subagent session takes no input: its leader gives it work. */}
         {!isSubagent && (
           <>
-            <SessionComposer model={model} hidden={hideComposer} />
+            <SessionComposer model={model} />
           </>
         )}
       </footer>

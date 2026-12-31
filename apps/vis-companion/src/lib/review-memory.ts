@@ -35,7 +35,8 @@ function cell<T>(initial: T | (() => T)): Cell<T> {
 // Memory dies with this page, so one browser visit never leaves draft text on disk.
 const visit = new Map<string, Cell<unknown>>();
 
-function heldCell<T>(key: string | null, initial: T | (() => T)): Cell<T> {
+/** Read or update visit state from an action without subscribing the whole screen. */
+export function heldCell<T>(key: string | null, initial: T | (() => T)): Cell<T> {
   if (key === null) return cell(initial);
   let held = visit.get(key);
   if (!held) {

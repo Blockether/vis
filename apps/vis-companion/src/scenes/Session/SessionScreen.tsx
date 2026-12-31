@@ -110,10 +110,6 @@ export function SessionScreen({ fresh: isMade = false, ...props }: SessionScreen
     route, conversation, draft, modelPreferences, readStatus, draftAttachments, voiceState,
     recorderOptions,
   });
-  const composerPayload = useComposerPayload({
-    route, draft, sessionNotices, draftAttachments, sessionSurfaces, voiceCapabilities, recorderOptions,
-    fileIntake,
-  });
   const voiceCapture = buildVoiceCapture({
     route, draft, draftAttachments, voiceState, voiceCapabilities, speechTranscription, recorderOptions,
   });
@@ -138,6 +134,10 @@ export function SessionScreen({ fresh: isMade = false, ...props }: SessionScreen
   const appViews = useAppViews({ route, conversation, readStatus, sessionSurfaces });
   const appPicker = useAppPicker({ route, draftAttachments, sessionSurfaces, appViews });
   const reviewPanel = useReviewPanel({ route, conversation, readStatus, appViews, appPicker });
+  const composerPayload = useComposerPayload({
+    route, draft, sessionNotices, draftAttachments, sessionSurfaces, voiceCapabilities, recorderOptions,
+    fileIntake, reviewPanel,
+  });
   const recordingUpdates = useRecordingUpdates({
     route, conversation, turnState, visibleTurns, appViews,
   });

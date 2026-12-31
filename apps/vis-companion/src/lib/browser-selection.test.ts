@@ -308,7 +308,7 @@ it('previews only safe styles, highlights the reviewed node and restores it on c
   expect(node.style.position).toBe('');
   expect(node.style.color).toBe('');
   expect(node.style.paddingTop).toBe('');
-  expect((overlay()!.firstElementChild as HTMLElement).style.width).toBe('50px');
+  expect(overlay()!.querySelector<HTMLElement>('vis-pick-outline')!.style.width).toBe('50px');
   expect(send('click')).toBe(true);
   expect(emit).not.toHaveBeenCalled();
   host.__visCancelPick?.();
@@ -335,5 +335,40 @@ it('does not remove a replacement picker when a previous port closes', () => {
   run();
   close();
   host.__visCancelPick?.();
+  expect(overlay()).toBeNull();
+});
+
+it('picks the image itself inside a link and shows its HTML tag', () => {
+  document.body.innerHTML = '<a href="/news" id="news"><img alt="Cover"></a>';
+  run();
+  under = document.querySelector('img');
+  send('pointermove');
+  expect(overlay()!.querySelector('vis-pick-label')).toHaveTextContent('<img> Cover');
+  press([5, 5]);
+  expect(sent()).toMatchObject({ label: 'Cover', path: 'a#news > img:nth-child(1)' });
+});
+
+it('outlines both targets of a shared pin and accepts another pick during review', () => {
+  document.body.innerHTML = '<button id="a">One</button><button id="b">Two</button><input id="c">';
+  document.querySelector('#a')!.getBoundingClientRect = () => new DOMRect(30, 12, 80, 22);
+  document.querySelector('#b')!.getBoundingClientRect = () => new DOMRect(30, 70, 90, 22);
+  const emit = vi.fn();
+  const options = { review: true, multiple: true, pins: [{ index: 3, path: '#a' }, { index: 3, path: '#b' }] };
+  new Function('window', 'options', 'emit', `(${script})(options,emit)`)(host, options, emit);
+  const pins = [...overlay()!.querySelectorAll<HTMLElement>('vis-pick-pin')];
+  expect(pins.map(el => el.textContent)).toEqual(['3', '3']);
+  expect(pins[0]!.style.backgroundColor).toBe(pins[0]!.style.borderColor);
+  expect(parseInt(pins[0]!.style.height)).toBeGreaterThan(20);
+  expect([...overlay()!.querySelectorAll<HTMLElement>('vis-pick-outline')].map(el => el.style.width))
+    .toEqual(['80px', '90px']);
+  pick('input');
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'selection', path: 'input#c' }));
+});
+
+it('supports Escape while adding targets to an open comment', () => {
+  const emit = vi.fn();
+  new Function('window', 'emit', `(${script})({ review: true, multiple: true }, emit)`)(host, emit);
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  expect(emit).toHaveBeenCalledWith({ kind: 'cancel' });
   expect(overlay()).toBeNull();
 });

@@ -1,6 +1,6 @@
 // Native and proxied pages use the same local picker. No comment text crosses this boundary.
 // Labels and paths follow `src/lib/visualization-selection.ts`, without text that a user typed.
-(function installVisPicker({ pins = [], theme = {}, review = false } = {}, emit) {
+(function installVisPicker({ pins = [], theme = {}, review = false, multiple = false } = {}, emit) {
   window.__visCancelPick?.();
   const FIELD = 'input,textarea,select,[contenteditable]:not([contenteditable="false"])';
   const EVENTS = ['touchstart', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mouseup',
@@ -18,7 +18,8 @@
   overlay.setAttribute('popover', 'manual');
   overlay.style.cssText = 'all:initial;display:block;position:fixed;inset:0;width:100vw;height:100vh;'
     + 'z-index:2147483647;cursor:crosshair;touch-action:none;overflow:hidden';
-  if (review) overlay.style.pointerEvents = 'none';
+  const picking = !review || multiple;
+  if (!picking) overlay.style.pointerEvents = 'none';
   function layer(name, css) {
     const node = document.createElement('vis-pick-' + name);
     node.style.cssText = 'all:initial;position:fixed;box-sizing:border-box;pointer-events:none;' + css;
@@ -33,11 +34,18 @@
   mark.style.backgroundColor = `color-mix(in srgb,${accent} 12%,transparent)`;
   const label = layer('label', 'display:none;max-width:calc(100vw - 8px);padding:3px 6px;font-size:12px;line-height:18px;'
     + 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid');
+  function position(el, box) {
+    el.style.left = box.x + 'px';
+    el.style.top = box.y + 'px';
+    el.style.width = box.width + 'px';
+    el.style.height = box.height + 'px';
+  }
+  label.style.zIndex = '2';
   function paint(box, caption) {
     mark.style.display = box ? 'block' : 'none';
     label.style.display = caption ? 'block' : 'none';
     if (!box) return;
-    for (const side of ['left', 'top', 'width', 'height']) mark.style[side] = box[side] + 'px';
+    position(mark, { x: box.left, y: box.top, width: box.width, height: box.height });
     if (!caption) return;
     label.textContent = caption;
     const below = box.top + box.height + 4;
@@ -75,30 +83,38 @@
     try { return document.querySelector(path); } catch { return null; }
   }
   const markers = pins.map(pin => {
-    const el = layer('pin', 'display:grid;place-items:center;min-width:20px;height:20px;padding:0 3px;'
-      + 'border:2px solid;font-size:12px;font-weight:700;line-height:16px;cursor:pointer');
-    el.style.pointerEvents = review ? 'none' : 'auto';
+    const outline = layer('outline', 'border:2px solid');
+    outline.style.backgroundColor = `color-mix(in srgb,${accent} 8%,transparent)`;
+    const el = layer('pin', 'display:grid;place-items:center;min-width:24px;height:24px;padding:0 4px;'
+      + 'border:1px solid;font-size:13px;font-weight:700;line-height:18px;cursor:pointer;z-index:1');
+    el.style.pointerEvents = picking ? 'auto' : 'none';
+    el.style.backgroundColor = accent;
+    el.style.color = surface;
+    el.style.outline = `1px solid ${surface}`;
     el.textContent = String(pin.index);
     const node = lookup(pin.path);
     if (node?.style && pin.changes) preview(node, pin.changes);
-    return { el, node, pin };
+    return { el, outline, node, pin };
   });
   function place() {
     const placed = [];
     for (const marker of markers) {
-      const { el, pin } = marker;
+      const { el, pin, outline } = marker;
       if (!marker.node?.isConnected) marker.node = lookup(pin.path);
       const box = marker.node?.getBoundingClientRect() ?? pin.rect;
       const visible = box && box.x < innerWidth && box.y < innerHeight && box.x + box.width >= 0 && box.y + box.height >= 0;
       el.style.display = visible ? 'grid' : 'none';
-      if (review && marker === markers.at(-1)) paint(visible && { left: box.x, top: box.y, width: box.width, height: box.height });
+      outline.style.display = visible ? 'block' : 'none';
       if (!visible) continue;
-      let left = Math.max(0, Math.min(innerWidth - 24, box.x + box.width - 10));
-      const top = Math.max(0, Math.min(innerHeight - 20, box.y - 10));
-      while (left >= 22 && placed.some(p => Math.abs(p.left - left) < 22 && Math.abs(p.top - top) < 22)) left -= 22;
+      position(outline, box);
+      const width = Math.max(24, el.offsetWidth);
+      let left = Math.max(1, Math.min(innerWidth - width - 1, box.x + box.width - width / 2));
+      const top = Math.max(1, Math.min(innerHeight - 25, box.y - 12));
+      while (left >= width + 3 && placed.some(p => left < p.left + p.width + 2 && left + width + 2 > p.left &&
+        Math.abs(p.top - top) < 26)) left -= width + 2;
       el.style.left = left + 'px';
       el.style.top = top + 'px';
-      placed.push({ left, top });
+      placed.push({ left, top, width });
     }
   }
   const resize = markers.length && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null;
@@ -143,7 +159,9 @@
   function target({x, y}) {
     const node = document.elementsFromPoint(x, y).find(el => !overlay.contains(el));
     if (!node || node === document.body || !document.body.contains(node)) return null;
-    return node.closest('button,a,input,select,textarea,[role="button"],svg') || node;
+    // Keep formatted button labels together. Images and other link children are independent targets.
+    if (node.matches('b,strong,i,em')) return node.closest('button,[role="button"]') || node;
+    return node.closest('svg') || node;
   }
   function area(from, to) {
     const clamp = (value, max) => Math.round(Math.min(Math.max(value, 0), max));
@@ -195,7 +213,7 @@
   function handle(event) {
     const {type} = event;
     if (type === 'scroll' || type === 'resize') {
-      if (!start && !review) paint();
+      if (!start && picking) paint();
       place();
       return;
     }
@@ -242,7 +260,7 @@
     }
   }
 
-  const events = review ? ['scroll', 'resize'] : [...EVENTS, 'resize'];
+  const events = picking ? [...EVENTS, 'resize'] : ['scroll', 'resize'];
   // Stop the synthesized tap before releasing the overlay over a real page control.
   for (const type of events) window.addEventListener(type, handle, type === 'touchstart'
     ? { capture: true, passive: false } : true);

@@ -12,6 +12,7 @@ export type PagePin = { index: number; path: string; rect?: Bounds; changes?: Pa
 export type Picker = {
   active: boolean;
   review?: boolean;
+  multiple?: boolean;
   pins?: PagePin[];
   theme?: { accent: string; surface: string; ink: string; font: string };
 };

@@ -2,21 +2,19 @@ import { Input } from '@/components/Input/Input';
 import { useContext, useRef, useState } from 'react';
 import { VisualizationPrompt } from '@/lib/visualization-prompt';
 import type { Selection } from '@/lib/browser-annotations';
-import { MessageIcon, PaletteIcon, SelectIcon, TrashIcon, UndoIcon, ViewOptionsIcon, VisibilityIcon } from '@/components/Icons/Icons';
+import { CloseIcon, MessageIcon, PaletteIcon, SelectIcon, TrashIcon, UndoIcon, ViewOptionsIcon, VisibilityIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
 import { ColorPicker } from '@/components/ColorPicker/ColorPicker';
 import { DraftSubmit } from '@/components/DraftActions/DraftActions';
 import { Switch } from '@/components/Switch/Switch';
 import { isSubmitEnter } from '@/lib/keyboard';
+import { inlineChip } from '@/lib/ui/inline-chip-variants';
+import { iconSize } from '@/lib/ui/classes';
 import { hasHardwarePointer } from '@/lib/pointer';
-import { cssName, fields, hex, isColor, label, pixels, review, type Changes, type StyleKey } from './annotation-styles';
+import { clean, describe } from './feedback';
+import { fields, hex, isColor, label, pixels, review, type Changes, type StyleKey } from './annotation-styles';
 
-export type BrowserComment = Selection & { id: string; url: string; comment: string; changes?: Changes };
-
-// Send only reviewed notes. Keep query strings, fragments and page HTML out of the draft.
-function clean(text: string) {
-  return text.replace(/[\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '');
-}
+export type BrowserComment = Selection & { id: string; url: string; comment: string; changes?: Changes; extra?: Selection[] };
 
 function BrowserQuote({ add }: { add: (text: string, label: string) => void }) {
   const [value, setValue] = useState('');
@@ -42,20 +40,6 @@ function BrowserQuote({ add }: { add: (text: string, label: string) => void }) {
   );
 }
 
-function describe(notes: BrowserComment[]) {
-  const quote = (text: string) => JSON.stringify(clean(text));
-  return ['Browser feedback', ...notes.map(({ url, label, path, comment, changes }) => {
-    const page = new URL(url);
-    const lines = ['- ' + quote(page.origin + page.pathname) + ' ' + quote(label) + ' ' + quote(path)];
-    if (comment) lines.push('  Comment: ' + quote(comment));
-    for (const key of fields) {
-      const value = changes?.[key];
-      if (value) lines.push('  ' + quote(cssName(key) + ': ' + value));
-    }
-    return lines.join('\n');
-  })].join('\n');
-}
-
 type Props = {
   notes: BrowserComment[];
   edit: BrowserComment | null;
@@ -63,6 +47,7 @@ type Props = {
   onChange: (notes: BrowserComment[]) => void;
   onClose: () => void;
   compact?: boolean;
+  floating?: boolean;
   onResume?: () => void;
   onPreview?: (changes: Changes) => void;
   onReview?: () => void;
@@ -130,7 +115,8 @@ function Inspector({ styles, edits, change, invalid }: {
   );
 }
 
-function Editor({ note, save, cancel, onPreview, remove }: {
+function Editor({ note, save, cancel, onPreview, remove, onEdit }: {
+  onEdit: Props['onEdit'];
   onPreview?: Props['onPreview'];
   remove?: () => void;
   note: BrowserComment;
@@ -147,7 +133,16 @@ function Editor({ note, save, cancel, onPreview, remove }: {
     setEdits(next);
     if (note.styles) onPreview?.(review(note.styles, next).changes);
   }
-  const tag = /^[a-z][a-z0-9-]*(?=[:#.]|$)/i.exec(note.path.split(' > ').at(-1) ?? '')?.[0];
+  const members = [note, ...(note.extra ?? [])];
+  function unselect(index: number) {
+    const [primary, ...extra] = members.filter((_, position) => position !== index);
+    if (!primary) return cancel();
+    if (index === 0) {
+      change({});
+      expand(false);
+      onEdit({ id: note.id, url: note.url, comment: note.comment, styles: undefined, ...primary, extra });
+    } else onEdit({ ...note, extra });
+  }
   const count = Object.keys(changes).length;
   const disabled = busy || invalid.size > 0 || text.length > 2000 || (!text.trim() && !count);
   function commit() {
@@ -165,9 +160,24 @@ function Editor({ note, save, cancel, onPreview, remove }: {
       }
     }}>
       <div className="flex min-h-(--layout-touch-target) items-center icon-row">
-        {tag && <span className="max-w-1/4 truncate face-code text-accent-ink">{'<' + tag + '>'}</span>}
-        {note.label !== tag && <span className="max-w-1/3 truncate emphasis-heading" title={note.label}>{note.label}</span>}
-        <span dir="rtl" className="min-w-0 flex-1 truncate text-left face-code text-dialog-hint" title={note.path}><bdi dir="ltr">{note.path}</bdi></span>
+        <div className={`flex min-w-0 flex-1 items-center gap-(--layout-xs) ${members.length > 1 ? 'max-h-(--layout-panel) flex-wrap overflow-auto' : ''}`}>
+          {members.map(({ path, label }, index) => {
+            const tag = /^[a-z][a-z0-9-]*(?=[:#.]|$)/i.exec(path.split(' > ').at(-1) ?? '')?.[0];
+            return (
+              <span key={path} className={inlineChip() + ' shrink-0'} title={path}>
+                {tag && <span className="max-w-28 shrink-0 truncate face-code">{'<' + tag + '>'}</span>}
+                {label !== tag && <span className="max-w-24 truncate">{label}</span>}
+                {members.length > 1 && <Button variant="plain" className="app-focus-ring inline-flex h-full w-(--layout-lg) shrink-0 items-center justify-center"
+                  aria-label={'Unselect ' + label} title={'Unselect ' + label} onClick={() => unselect(index)}>
+                  <CloseIcon className={iconSize.chip} />
+                </Button>}
+              </span>
+            );
+          })}
+          {members.length === 1 && <span dir="rtl" className="min-w-0 flex-1 truncate text-left face-code text-dialog-hint" title={note.path}>
+            <bdi dir="ltr">{note.path.startsWith('viewport(') ? 'HTML unavailable' : note.path}</bdi>
+          </span>}
+        </div>
         {count > 0 && <Button size="icon" variant="ghost" aria-label="Reset styles" title="Reset styles"
           onClick={() => change({})}><UndoIcon /></Button>}
         {remove && <Button size="icon" variant="ghost" aria-label="Delete comment" title="Delete comment" onClick={remove}>
@@ -190,12 +200,12 @@ function Editor({ note, save, cancel, onPreview, remove }: {
   );
 }
 
-export function BrowserComments({ notes, edit, onEdit, onChange, onClose, compact, onResume, onReview, onPreview, markersHidden, onToggleMarkers }: Props) {
+export function BrowserComments({ notes, edit, onEdit, onChange, onClose, compact, floating, onResume, onReview, onPreview, markersHidden, onToggleMarkers }: Props) {
   const prepare = useContext(VisualizationPrompt);
   const [quote, showQuote] = useState(false);
   const send = notes.length > 0 && prepare && (
     <Button size="sm" onClick={() => {
-      prepare(describe(notes), notes.map(note => note.label).join(', '));
+      prepare(describe(notes), notes.map(note => note.label).join(', '), 'Browser');
       onClose();
     }}>Add to chat</Button>
   );
@@ -206,8 +216,8 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose, compac
   const visibility = markersHidden ? 'Show markers' : 'Hide markers';
   const reviewLabel = 'Review ' + notes.length + (notes.length === 1 ? ' comment' : ' comments');
   return (
-    <div className="flex max-h-1/2 shrink-0 flex-col gap-(--layout-xs) overflow-auto border-t border-edge bg-panel edge-start edge-end py-(--layout-xs) type-ui">
-      {edit ? <Editor key={edit.id} note={edit} cancel={leaveEditor} onPreview={onPreview}
+    <div className={`flex min-h-0 flex-col gap-(--layout-xs) overflow-auto border-edge bg-panel edge-start edge-end py-(--layout-xs) type-ui ${floating ? 'max-h-full min-w-0 flex-1 border-l' : 'max-h-1/2 shrink-0 border-t'}`}>
+      {edit ? <Editor key={edit.id} note={edit} onEdit={onEdit} cancel={leaveEditor} onPreview={onPreview}
         remove={notes.some(note => note.id === edit.id) ? () => {
           onChange(notes.filter(note => note.id !== edit.id));
           leaveEditor();
@@ -221,6 +231,8 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose, compac
             title={reviewLabel} onClick={onReview}><span className="truncate">Annotating</span><span className="figures-table text-accent-ink">{notes.length}</span></Button>
           {onToggleMarkers && <Button size="icon" variant="ghost" aria-label={visibility} title={visibility} disabled={!notes.length}
             onClick={onToggleMarkers}><VisibilityIcon shown={!!markersHidden} /></Button>}
+          <Button size="icon" variant="ghost" aria-label="Clear all" title="Clear all" disabled={!notes.length}
+            onClick={() => onChange([])}><TrashIcon /></Button>
           {send}
           <Button variant="close" aria-label="Stop annotating" onClick={onClose} />
         </div>
@@ -243,7 +255,7 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose, compac
           {notes.map((note, index) => (
             <div key={note.id} className="flex min-h-(--layout-touch-target) items-center icon-row">
               <Button size="inline" variant="ghost" className="min-w-0 flex-1 justify-start px-0 type-ui" onClick={() => onEdit(note)}>
-                <span className="truncate">{index + 1}. {note.label} · {note.comment || fields.filter(key => note.changes?.[key]).map(label).join(', ')}</span>
+                <span className="truncate">{index + 1}. {note.label}{note.extra?.length ? ' +' + note.extra.length : ''} · {note.comment || fields.filter(key => note.changes?.[key]).map(label).join(', ')}</span>
               </Button>
               <Button size="icon" variant="ghost" aria-label="Delete comment" onClick={() => onChange(notes.filter(item => item !== note))}>
                 <TrashIcon />

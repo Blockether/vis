@@ -103,11 +103,13 @@ it('uses the active gateway route in the desktop view and hides it on tab change
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', { panel: expect.any(Array), action: expect.objectContaining({ kind: 'annotate', active: true, pins: [] }) }));
   act(() => notify(pick));
   fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Change the label' } });
+  act(() => notify({ ...pick, path: 'img#icon', label: 'Logo' }));
+  expect(screen.getByRole('textbox', { name: 'Comment' })).toHaveValue('Change the label');
   click('Save comment');
   expect(prepare).not.toHaveBeenCalled();
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_panel_update', {
     panel: expect.any(Array), action: expect.objectContaining({
-      kind: 'annotate', active: true, pins: [{ index: 1, path: 'button#save' }],
+      kind: 'annotate', active: true, pins: [{ index: 1, path: 'button#save' }, { index: 1, path: 'img#icon' }],
     }),
   }));
   act(() => notify({ ...pick, path: 'button#send', label: 'Send' }));
@@ -118,7 +120,8 @@ it('uses the active gateway route in the desktop view and hides it on tab change
   fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Rename it' } });
   click('Save comment');
   click('Add to chat');
-  expect(prepare).toHaveBeenCalledWith(expect.stringContaining('button#save'), expect.stringContaining('Save'));
+  expect(prepare).toHaveBeenCalledWith(expect.stringContaining('button#save'), expect.stringContaining('Save'), 'Browser');
+  expect(prepare.mock.calls[0][0]).toContain('img#icon');
   expect(prepare.mock.calls[0][0]).toContain('Rename it');
   expect(prepare.mock.calls[0][0]).toContain('Move this');
   expect(prepare.mock.calls[0][0]).not.toContain('Change the label');

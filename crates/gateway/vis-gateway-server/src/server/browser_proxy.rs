@@ -377,7 +377,13 @@ fn page(body: Vec<u8>, layout: Layout) -> Vec<u8> {
                 include_str!("browser_viewport.css"),
                 "</style>",
                 "<script>",
+                "((",
                 include_str!("browser_history.js"),
+                ")(",
+                include_str!(
+                    "../../../../../apps/vis-companion/native/desktop/browser_selection.js"
+                ),
+                "));",
                 include_str!("browser_scroll.js"),
                 "</script>"
             ),
@@ -623,6 +629,9 @@ mod tests {
         assert!(html.starts_with("<!doctype html>"));
         assert!(html.contains("document.title"));
         assert!(html.contains("vis.history"));
+        assert!(html.contains("vis.annotate"));
+        assert!(html.contains("installVisPicker"));
+        assert!(!html.contains("vis.browser"));
         assert!(html.contains("favicon.ico"));
     }
 
