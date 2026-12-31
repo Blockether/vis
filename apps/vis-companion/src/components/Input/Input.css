@@ -1,5 +1,7 @@
 @layer base {
   :root {
+    --layout-textarea-default: --spacing(20);
+    --layout-textarea-min: var(--layout-field);
     --layout-field-inset: var(--layout-gutter);
     --layout-field-nested: calc(var(--layout-field-inset) + var(--layout-indent));
     --layout-field-block: var(--layout-compact);
@@ -13,7 +15,7 @@
   padding-block: clamp(0px, calc((var(--layout-control-height) - 1lh) / 2 - var(--layout-pixel)), var(--layout-field-block));
 }
 
-:root :is([data-slot='input'], [data-slot='commit-input']) {
+:root :is([data-slot='input'], [data-slot='commit-input'], [data-slot='textarea']) {
   border-radius: var(--control-radius);
 }
 

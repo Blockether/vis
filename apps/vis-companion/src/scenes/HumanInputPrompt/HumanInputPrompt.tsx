@@ -924,7 +924,7 @@ function OtpBoxes({
         ))}
         {/* No `maxLength`: a browser cuts a paste at that length BEFORE the
             digits are picked out, so `123 456` would lose its last digit. */}
-        <input
+        <Input bare
           id={controlId}
           type="text"
           inputMode="numeric"

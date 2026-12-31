@@ -1,3 +1,4 @@
+import { Input } from '@/components/Input/Input';
 import {
   useEffect,
   useEffectEvent,
@@ -670,7 +671,7 @@ export function AnnotationLayer(props: AnnotationProps) {
         <SelectionBox {...selected} zoom={zoom} />
       )}
       {draft ? (
-        <textarea
+        <Input multiline bare
           aria-label="Text on image"
           rows={1}
           wrap="off"

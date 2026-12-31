@@ -315,8 +315,11 @@ async function check(page) {
   assert.deepEqual(labels.map(label => label.text), ['default', 'outline', 'cancel', 'ghost', 'danger', 'info']);
   assert.equal(await actions.count(), labels.length + 1);
   await checkIconPickers(page);
-  assert.equal(await page.locator('#textarea [data-preview] textarea').count(), 1);
   const input = page.locator('#input [data-preview]');
+  const note = input.locator('textarea');
+  assert.equal(await note.count(), 1);
+  await note.fill('First line\nSecond line');
+  assert.equal(await note.inputValue(), 'First line\nSecond line');
   const field = input.getByRole('textbox', { name: 'Project name' });
   const clear = input.getByRole('button', { name: 'Clear' });
   await field.fill('Demo');
@@ -336,6 +339,13 @@ async function check(page) {
   await page.locator('main').evaluate(node => node.style.setProperty('--control-min-width', '86px'));
   assert((await measure()).every(width => width >= 86));
   await page.locator('main').evaluate(node => node.style.removeProperty('--control-min-width'));
+  const path = page.locator('#search-input').getByText('src /', { exact: true });
+  const query = page.locator('#search-input').getByRole('searchbox', { name: 'Search files' });
+  const metrics = locator => locator.evaluate(node => {
+    const style = getComputedStyle(node);
+    return [style.fontFamily, style.fontSize, style.lineHeight, style.fontWeight];
+  });
+  assert.deepEqual(await metrics(path), await metrics(query), 'The path and search query share one type style');
   const settings = page.locator('#search-input').getByRole('searchbox', { name: 'Search settings' });
   await settings.fill('Test');
   await settings.press('Escape');

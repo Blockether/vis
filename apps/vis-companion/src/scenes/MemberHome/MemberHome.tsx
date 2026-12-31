@@ -1,3 +1,4 @@
+import { Input } from '@/components/Input/Input';
 import { Activity, useEffect, useRef, useState } from 'react';
 
 import { sessionTitle } from '@/lib/draft-messages';
@@ -12,7 +13,6 @@ import { MessageIcon } from '@/components/Icons/Icons';
 import { PrivateTranscript } from '@/scenes/PrivateTranscript/PrivateTranscript';
 import { ProjectFiles } from '@/scenes/ProjectFiles/ProjectFiles';
 import { Button } from '@/components/Button/Button';
-import { Textarea } from '@/components/Textarea/Textarea';
 
 type Row = Awaited<ReturnType<typeof projectSessions>>[number];
 type Messages = Awaited<ReturnType<typeof projectHistory>>;
@@ -88,7 +88,7 @@ function Council({ call, session }: { call: Call; session: string }) {
       <Button disabled={busy} onClick={refresh}>Check again</Button>
     </>}
     {state === 'joined' && !review && <>
-      <Textarea aria-label="File for the owner" placeholder="Write Markdown" value={draft} disabled={busy}
+      <Input multiline aria-label="File for the owner" placeholder="Write Markdown" value={draft} disabled={busy}
         onChange={event => setDraft(event.target.value)} />
       <Button disabled={busy || !draft.trim()} onClick={check}>Review</Button>
     </>}

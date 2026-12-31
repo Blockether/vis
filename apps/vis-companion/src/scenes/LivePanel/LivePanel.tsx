@@ -111,7 +111,6 @@ export function LivePanel({
                   key={owner}
                   role="tab"
                   pressed={isSelected}
-                  aria-pressed={undefined}
                   aria-selected={isSelected}
                   tabIndex={isSelected ? 0 : -1}
                   onClick={() => setTab(owner)}

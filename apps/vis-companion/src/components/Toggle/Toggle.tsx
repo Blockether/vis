@@ -9,7 +9,7 @@ export const Toggle = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLBut
   pressed?: boolean;
   defaultPressed?: boolean;
   onPressedChange?: (pressed: boolean) => void;
-  variant?: 'outline';
+  variant?: 'outline' | 'plain';
   size?: 'default';
 }>(function Toggle({
   asChild = false,
@@ -31,9 +31,10 @@ export const Toggle = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLBut
       ref={ref}
       type={asChild ? undefined : 'button'}
       data-slot="toggle"
-      aria-pressed={isPressed}
+      aria-checked={props.role === 'radio' ? isPressed : undefined}
+      aria-pressed={props.role === 'radio' || props.role === 'tab' ? undefined : isPressed}
       disabled={disabled}
-      className={cn(toggleVariants({ variant, size, pressed: isPressed }), className)}
+      className={cn(variant === 'plain' ? undefined : toggleVariants({ size, pressed: isPressed }), className)}
       onClick={(event) => {
         onClick?.(event);
         if (disabled || event.defaultPrevented) return;

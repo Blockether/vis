@@ -1,7 +1,8 @@
-import { useCallback, useRef, type RefObject } from 'react';
+import { useCallback, useRef, type ComponentProps } from 'react';
 
 import type { GatewayClient } from '@/lib/gateway';
-import { importFailure, type ImportTarget } from '@/lib/session-import';
+import type { FileInput } from '@/components/Input/Input';
+import { SESSION_IMPORT_ACCEPT, importFailure, type ImportTarget } from '@/lib/session-import';
 import type { Session } from '@/lib/wire.generated';
 import type { Notices } from '@/lib/use-notices';
 
@@ -16,7 +17,7 @@ function importedName(session: Session): string {
  */
 export function useSessionImport(notices: Notices): {
   open: (client: GatewayClient, target: ImportTarget, onImported: (session: Session) => void) => void;
-  input: { field: RefObject<HTMLInputElement | null>; run: (file: File) => Promise<void> };
+  input: ComponentProps<typeof FileInput>;
 } {
   const field = useRef<HTMLInputElement>(null);
   const asked = useRef<{
@@ -48,5 +49,10 @@ export function useSessionImport(notices: Notices): {
       push({ id, kind: 'err', title, text: importFailure(cause) });
     }
   };
-  return { open, input: { field, run } };
+  return { open, input: {
+    ref: field,
+    accept: SESSION_IMPORT_ACCEPT,
+    'aria-label': 'Session file to import',
+    onFiles: ([file]) => void run(file),
+  } };
 }

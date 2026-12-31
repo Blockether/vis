@@ -2,7 +2,7 @@ import { removeInBackground, useRemovalNotices } from './background-delete';
 import { deleteInOrder } from './delete-in-order';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSessionExport } from '@/scenes/SessionExportMenu/use-session-export';
-import { useSessionImport } from '@/components/SessionImport/use-session-import';
+import { useSessionImport } from '@/hooks/use-session-import';
 import { useNotices } from '@/lib/use-notices';
 import type { SessionListActions, SessionRowAction, SessionRowCommands } from '@/components/SessionRow/SessionRow';
 import type { ProjectActions, ProjectCreation } from './SessionProjectGroups';

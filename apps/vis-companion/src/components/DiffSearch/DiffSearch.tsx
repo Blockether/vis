@@ -2,6 +2,12 @@ import { Button } from '@/components/Button/Button';
 import { SearchInput } from '@/components/SearchInput/SearchInput';
 import { useDiffSearch } from './diff-search';
 
+const options = [
+  { key: 'caseSensitive', label: 'Match case', mark: 'Aa' },
+  { key: 'wholeWord', label: 'Whole word', mark: 'Ab|' },
+  { key: 'regex', label: 'Regular expression', mark: '.*' },
+] as const;
+
 /** The search controls stay independent from code layout and comment state. */
 export function DiffSearch({ search }: { search: ReturnType<typeof useDiffSearch> }) {
   const {
@@ -50,36 +56,12 @@ export function DiffSearch({ search }: { search: ReturnType<typeof useDiffSearch
         value={query}
         onChange={(event) => onQuery(event.target.value)}
       />
-      <Button
-        type="button"
-        variant="diff-action"
-        aria-label="Match case"
-        title="Match case"
-        aria-pressed={Boolean(searchOptions.caseSensitive)}
-        onClick={() => toggleSearchOption('caseSensitive')}
-      >
-        Aa
-      </Button>
-      <Button
-        type="button"
-        variant="diff-action"
-        aria-label="Whole word"
-        title="Whole word"
-        aria-pressed={Boolean(searchOptions.wholeWord)}
-        onClick={() => toggleSearchOption('wholeWord')}
-      >
-        Ab|
-      </Button>
-      <Button
-        type="button"
-        variant="diff-action"
-        aria-label="Regular expression"
-        title="Regular expression"
-        aria-pressed={Boolean(searchOptions.regex)}
-        onClick={() => toggleSearchOption('regex')}
-      >
-        .*
-      </Button>
+      {options.map(({ key, label, mark }) => (
+        <Button key={key} type="button" variant="diff-action" aria-label={label} title={label}
+          aria-pressed={Boolean(searchOptions[key])} onClick={() => toggleSearchOption(key)}>
+          {mark}
+        </Button>
+      ))}
       <output aria-live="polite">
         {matches.length ? `${(matchIndex % matches.length) + 1} of ${matches.length}` : 'No results'}
       </output>

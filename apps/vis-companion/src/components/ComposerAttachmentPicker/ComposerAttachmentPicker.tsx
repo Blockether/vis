@@ -1,5 +1,6 @@
+import { FileInput } from '@/components/Input/Input';
 import { Capacitor } from '@capacitor/core';
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useRef, useState } from 'react';
 
 import { useCommands } from '@/lib/command-registry';
 import { keepKeyboard } from '@/lib/keyboard';
@@ -63,24 +64,9 @@ export function ComposerAttachmentPicker({
     void commands.pickNative(source);
   }
 
-  function receiveBrowserFiles(event: ChangeEvent<HTMLInputElement>) {
-    const input = event.currentTarget;
-    const files = Array.from(input.files ?? []);
-    input.value = '';
-    if (files.length) void commands.addBrowserFiles(files);
-  }
-
   return (
     <>
-      <input
-        ref={inputRef}
-        type="file"
-        accept={accept}
-        aria-label="Choose attachment files"
-        multiple
-        className="hidden"
-        onChange={receiveBrowserFiles}
-      />
+      <FileInput ref={inputRef} multiple accept={accept} aria-label="Choose attachment files" onFiles={files => void commands.addBrowserFiles(files)} />
 
       <div
         className="relative shrink-0 icon-row"

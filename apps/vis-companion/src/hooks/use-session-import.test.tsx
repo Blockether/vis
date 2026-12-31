@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { SessionImport } from './SessionImport';
+import { FileInput } from '@/components/Input/Input';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -23,7 +23,7 @@ function Screen({ client, onImported }: { client: GatewayClient; onImported: (se
       <button type="button" onClick={() => sessionImport.open(client, target, onImported)}>
         Import
       </button>
-      <SessionImport {...sessionImport.input} />
+      <FileInput {...sessionImport.input} />
       <NoticeToast notices={notices} />
     </>
   );

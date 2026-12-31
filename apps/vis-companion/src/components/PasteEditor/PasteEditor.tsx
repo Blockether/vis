@@ -1,3 +1,4 @@
+import { Input } from '@/components/Input/Input';
 import { useLayoutEffect, useRef, useState } from 'react';
 
 import { designLabel, type ComposerPaste } from '@/lib/paste';
@@ -63,7 +64,7 @@ export function PasteEditor({
           if (event.keyCode !== 229) dialogKey(event);
         }}
       >
-        <textarea
+        <Input multiline bare
           ref={field}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}

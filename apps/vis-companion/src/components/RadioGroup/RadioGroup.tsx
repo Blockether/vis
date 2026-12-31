@@ -1,3 +1,4 @@
+import { updateSelection } from '@/lib/ui/choice';
 import { cn } from '@/lib/utils';
 
 type Option = { value: string; label: string };
@@ -25,10 +26,7 @@ export function RadioGroup({ id, label, options, value, disabled, describedBy, o
             className="size-(--choice-mark-size) accent-accent"
             onChange={(event) => {
               if (!selected) return onChange(option.value);
-              const next = new Set(selected);
-              if (event.target.checked) next.add(option.value);
-              else next.delete(option.value);
-              onChange(options.map((row) => row.value).filter((key) => next.has(key)));
+              onChange(updateSelection(options, selected, option.value, event.target.checked));
             }}
           />
           {option.label}

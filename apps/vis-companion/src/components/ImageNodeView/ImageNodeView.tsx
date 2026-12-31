@@ -1,3 +1,4 @@
+import { RangeSlider } from '@/components/RangeSlider/RangeSlider';
 /**
  * The `image` node of an app. One picture fits the width and keeps its place
  * while it loads. With `before`, the node compares the old picture with the new
@@ -135,8 +136,7 @@ function Swipe({ node, before }: { node: LiveNodeOf<'image'>; before: ViewPictur
       <span aria-hidden className={`pointer-events-none absolute right-2 top-2 bg-panel/85 px-(--layout-compact) py-(--layout-hairline) ${CAPTION}`}>
         After
       </span>
-      <input
-        type="range"
+      <RangeSlider overlay
         min={0}
         max={100}
         step={1}

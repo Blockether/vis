@@ -37,3 +37,22 @@ it('moves single-toggle focus without selecting until Space or Enter', async () 
   await user.keyboard(' {ArrowLeft}{Enter}');
   expect(onToggle.mock.calls).toEqual([['grid'], ['list']]);
 });
+
+it('shares toggle semantics and emits multiple choices in display order', async () => {
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  render(
+    <ToggleGroup type="multiple" variant="spaced" value={['last']} onValueChange={onChange}>
+      <ToggleGroupItem value="first">First</ToggleGroupItem>
+      <ToggleGroupItem value="middle" onClick={event => event.preventDefault()}>Middle</ToggleGroupItem>
+      <ToggleGroupItem value="last">Last</ToggleGroupItem>
+    </ToggleGroup>,
+  );
+  const first = screen.getByRole('button', { name: 'First', pressed: false });
+  const last = screen.getByRole('button', { name: 'Last', pressed: true });
+  expect(first).not.toHaveAttribute('aria-checked');
+  await user.click(first);
+  await user.click(screen.getByRole('button', { name: 'Middle' }));
+  await user.click(last);
+  expect(onChange.mock.calls).toEqual([[['first', 'last']], [[]]]);
+});

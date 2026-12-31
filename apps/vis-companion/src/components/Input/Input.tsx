@@ -3,7 +3,7 @@ import type { VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 import { VisibilityIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
-import { Textarea } from '@/components/Textarea/Textarea';
+import { fieldClass } from '@/lib/ui/classes';
 import { inputVariants } from './input-variants';
 
 type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & {
@@ -19,12 +19,32 @@ type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & {
 // Placement classes apply to the wrapper. Use inputClassName to style the field.
 type FieldProps =
   | (InputProps & { multiline?: false; ref?: ComponentPropsWithRef<'input'>['ref'] })
-  | (ComponentPropsWithRef<typeof Textarea> & { multiline: true });
+  | (ComponentPropsWithRef<'textarea'> & { multiline: true; autoGrow?: boolean });
 
-export function Input(field: FieldProps) {
+// Embedded fields use their parent's frame and keep the native focus target.
+type EmbeddedField =
+  | (ComponentPropsWithRef<'input'> & { bare: true; multiline?: false })
+  | (ComponentPropsWithRef<'textarea'> & { bare: true; multiline: true });
+
+export function Input(field: FieldProps | EmbeddedField) {
+  if ('bare' in field) {
+    if (field.multiline) {
+      const { bare: _, multiline: _multi, ...props } = field;
+      return <textarea {...props} />;
+    }
+    const { bare: _, multiline: _multi, ...props } = field;
+    return <input {...props} />;
+  }
   if (field.multiline) {
-    const { multiline: _, ...props } = field;
-    return <Textarea {...props} />;
+    const { multiline: _, autoGrow, className, ...props } = field;
+    return <textarea
+      rows={autoGrow ? 1 : undefined}
+      data-slot="textarea"
+      className={cn(fieldClass, 'py-(--layout-sm)', autoGrow
+        ? 'min-h-(--layout-textarea-min) max-h-[calc(10*var(--space-lg))] resize-none field-sizing-content'
+        : 'min-h-(--layout-textarea-default) resize-y', className)}
+      {...props}
+    />;
   }
   return <SingleLineInput {...field} />;
 }
@@ -96,6 +116,18 @@ function SingleLineInput(field: Extract<FieldProps, { multiline?: false }>) {
       )}
     </span>
   );
+}
+
+// Snapshot before reset so picking the same file again still fires change.
+export function FileInput({ onFiles, ...props }: Pick<ComponentPropsWithRef<'input'>, 'ref' | 'accept' | 'multiple'> & {
+  'aria-label': string;
+  onFiles: (files: File[]) => void;
+}) {
+  return <input type="file" hidden {...props} onChange={event => {
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = '';
+    if (files.length) onFiles(files);
+  }} />;
 }
 
 type CommitInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'onBlur' | 'onKeyDown'> & {

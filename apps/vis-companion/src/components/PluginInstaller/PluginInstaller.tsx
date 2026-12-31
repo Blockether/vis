@@ -1,3 +1,4 @@
+import { FileInput } from '@/components/Input/Input';
 import { PluginIcon } from '@/components/Icons/Icons';
 import { Alert } from '@/components/Alert/Alert';
 import { Button } from '@/components/Button/Button';
@@ -10,11 +11,7 @@ export function PluginInstaller({ catalog }: { catalog: ReturnType<typeof usePlu
   const manifest = candidate?.manifest;
   return <>
     {/* Mobile file pickers can hide custom extensions when accept is set. */}
-    <input ref={input} type="file" hidden aria-label="Plugin package" onChange={event => {
-      const file = event.target.files?.[0];
-      event.target.value = '';
-      if (file) void inspect(file);
-    }} />
+    <FileInput ref={input} aria-label="Plugin package" onFiles={([file]) => void inspect(file)} />
     {(error || manifest) && <Dialog variant="fit" onOpenChange={close}>
       <DialogContent title="Install plugin" onClose={busy ? undefined : close} manageFocus>
         <div className="flex flex-col gap-(--layout-md) overflow-auto p-(--layout-gutter) type-ui wrap-anywhere">

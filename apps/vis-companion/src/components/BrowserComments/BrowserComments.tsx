@@ -1,9 +1,9 @@
+import { Input } from '@/components/Input/Input';
 import { useContext, useState } from 'react';
 import { VisualizationPrompt } from '@/lib/visualization-prompt';
 import type { Selection } from '@/components/DesktopPage/DesktopPage';
 import { TrashIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
-import { Textarea } from '@/components/Textarea/Textarea';
 
 export type BrowserComment = Selection & { id: string; url: string; comment: string };
 
@@ -18,7 +18,7 @@ function BrowserQuote({ add }: { add: (text: string, label: string) => void }) {
   const limit = 8000;
   return (
     <>
-      <Textarea autoGrow aria-label="Selected text" placeholder="Drop or paste selected text here…"
+      <Input multiline autoGrow aria-label="Selected text" placeholder="Drop or paste selected text here…"
         value={value} onChange={event => setValue(event.target.value)}
         onDragOver={event => event.preventDefault()}
         onDrop={event => {
@@ -70,7 +70,7 @@ export function BrowserComments({ notes, edit, onEdit, onChange, onClose }: Prop
       {edit ? (
         <>
           <span className="truncate face-code text-dialog-hint" title={edit.path}>{edit.path}</span>
-          <Textarea autoGrow autoFocus aria-label="Comment" placeholder="Describe the change…" value={text} maxLength={2000}
+          <Input multiline autoGrow autoFocus aria-label="Comment" placeholder="Describe the change…" value={text} maxLength={2000}
             onChange={(event) => setText(event.target.value)} onKeyDown={(event) => {
               if (event.key === 'Escape') { event.stopPropagation(); onClose(); }
               if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) save();

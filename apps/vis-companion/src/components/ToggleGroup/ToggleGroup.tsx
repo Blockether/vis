@@ -1,3 +1,4 @@
+import { updateSelection } from '@/lib/ui/choice';
 import { Slot } from '@radix-ui/react-slot';
 import {
   Children,
@@ -11,8 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import { cn } from '@/lib/utils';
-import { ButtonBase } from '@/components/Button/Button';
-import { toggleVariants } from '@/components/Toggle/toggle-variants';
+import { Toggle } from '@/components/Toggle/Toggle';
 import { ToggleGroupContext, type ToggleGroupVariant } from './toggle-group-context';
 import { toggleGroupItemVariants, toggleGroupVariants } from './toggle-group-variants';
 
@@ -85,10 +85,7 @@ export const ToggleGroup = forwardRef<HTMLDivElement, ToggleGroupProps>(function
         if (type === 'single') {
           onValueChange(item);
         } else {
-          const selected = new Set(values);
-          if (selected.has(item)) selected.delete(item);
-          else selected.add(item);
-          onValueChange(items.map(({ value }) => value).filter((value) => selected.has(value)));
+          onValueChange(updateSelection(items, values, item, !values.has(item)));
         }
       },
     }}>
@@ -126,32 +123,26 @@ export const ToggleGroupItem = forwardRef<HTMLButtonElement, ToggleGroupItemProp
   const single = group.type === 'single';
   const roving = single && group.variant !== 'segments';
   const isDisabled = disabled || group.disabled;
-  const { className: itemClass, ...slot } = group.variant === 'spaced'
-    ? { 'data-slot': 'toggle', className: toggleVariants({ pressed }) }
-    : {
-        'data-slot': 'toggle-group-item',
-        className: group.variant === 'plain' ? 'app-focus-ring' : toggleGroupItemVariants({ variant: group.variant, pressed }),
-      };
+  const spaced = group.variant === 'spaced';
+  const itemClass = group.variant === 'plain' ? 'app-focus-ring'
+    : group.variant === 'spaced' ? undefined : toggleGroupItemVariants({ variant: group.variant, pressed });
   return (
-    <ButtonBase
+    <Toggle
       asChild={asChild}
       ref={ref}
-      type={asChild ? undefined : 'button'}
+      variant={spaced ? 'outline' : 'plain'}
+      pressed={pressed}
       data-toggle-item=""
-      {...slot}
+      data-slot={spaced ? 'toggle' : 'toggle-group-item'}
       role={single ? 'radio' : undefined}
-      aria-checked={single ? pressed : undefined}
-      aria-pressed={single ? undefined : pressed}
       tabIndex={roving && value !== group.tabStop ? -1 : undefined}
       onFocus={(event) => {
         onFocus?.(event);
         if (roving) group.onFocus(value);
       }}
       disabled={isDisabled}
-      onClick={(event) => {
-        onClick?.(event);
-        if (!event.defaultPrevented && !isDisabled) group.onPress(value);
-      }}
+      onClick={onClick}
+      onPressedChange={() => group.onPress(value)}
       className={cn(itemClass, className)}
       {...props}
     >
@@ -163,7 +154,7 @@ export const ToggleGroupItem = forwardRef<HTMLButtonElement, ToggleGroupItemProp
           <span className="col-start-1 row-start-1">{children}</span>
         </span>
       ) : children}
-    </ButtonBase>
+    </Toggle>
   );
 });
 ToggleGroupItem.displayName = 'ToggleGroupItem';

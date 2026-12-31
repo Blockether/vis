@@ -33,7 +33,7 @@ import { SettingsItemList } from '@/components/SettingsItemList/SettingsItemList
 import { Alert } from '@/components/Alert/Alert';
 import { Button } from '@/components/Button/Button';
 import { CollapsibleContent } from '@/components/Collapsible/Collapsible';
-import { Input } from '@/components/Input/Input';
+import { FileInput, Input } from '@/components/Input/Input';
 import { ItemChoiceCell, ItemConfirm } from '@/components/Item/Item';
 import { Text } from '@/components/Text/Text';
 import { SwipeActions } from '@/components/SwipeActions/SwipeActions';
@@ -197,7 +197,6 @@ function useVoiceLibrary({
     setClip(file);
     setNote(null);
     setErr(null);
-    if (fileRef.current && !file) fileRef.current.value = '';
     if (file && !voiceName.trim()) {
       setVoiceName(
         file.name
@@ -530,14 +529,7 @@ function VoiceImport({ model }: { model: VoiceLibraryModel }) {
     <>
       {canImport && (
         <>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="audio/*"
-            className="hidden"
-            aria-label="Recording to import as a voice"
-            onChange={(event) => chooseClip(event.target.files?.[0] ?? null)}
-          />
+          <FileInput ref={fileRef} accept="audio/*" aria-label="Recording to import as a voice" onFiles={([file]) => chooseClip(file)} />
           {clip === null ? (
             <div className="space-y-(--layout-md) px-(--layout-gutter) py-(--layout-md)">
               <Text as="p" variant="description">

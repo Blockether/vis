@@ -1,3 +1,4 @@
+import { Input } from '@/components/Input/Input';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   attachmentsFromFiles, ATTACHMENTS_UNAVAILABLE, editedAttachment, hasAttachmentBytes,
@@ -201,7 +202,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
       >
         <div className="absolute right-(--layout-gutter) top-(--layout-gutter) flex text-dialog-hint"><Button variant="close" className="edge-end-action text-cancel" aria-label="Cancel" onClick={cancel} /></div>
         {paste ? (
-          <textarea ref={inner} aria-label="Paste text" defaultValue={paste.content} spellCheck={false}
+          <Input multiline bare ref={inner} aria-label="Paste text" defaultValue={paste.content} spellCheck={false}
             className={`${fieldClass} h-(--layout-queue-paste) resize-none`} />
         ) : (
           <ComposerEditor editorRef={editor} marks={marks} disabled={false} placeholder=""

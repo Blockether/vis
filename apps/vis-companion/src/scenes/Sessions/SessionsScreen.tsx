@@ -3,7 +3,7 @@ import { clientFor } from '@/lib/gateway';
 import { SharedProjects, SharedProjectsProvider } from './SharedProjects';
 import type { SharedSpace } from '@/lib/identity-chat';
 import { ExportChoices } from '@/scenes/SessionExportMenu/SessionExportMenu';
-import { SessionImport } from '@/components/SessionImport/SessionImport';
+import { FileInput } from '@/components/Input/Input';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/Button/Button';
@@ -16,7 +16,7 @@ import { NoticeToast } from '@/components/NoticeToast/NoticeToast';
 import { MachineGap, MachineSwitcher, MachineTab } from '@/components/MachineSwitcher/MachineSwitcher';
 import { LoadingIcon, NewSessionIcon } from '@/components/Icons/Icons';
 import { LIST_MARK } from '@/lib/ui/navigator-style';
-import { SearchRow } from '@/components/SearchRow/SearchRow';
+import { SearchTrigger } from '@/components/SearchInput/SearchInput';
 import { ProjectsHeader } from '@/components/ProjectsHeader/ProjectsHeader';
 import { NavigatorSkeleton } from '@/components/NavigatorSkeleton/NavigatorSkeleton';
 import {
@@ -565,7 +565,7 @@ function ProjectsList({ view }: { view: SessionsView }) {
           one verb a person opens this list for: start a session, no menu in the way. */}
       {newSessionAtTop && newSessionRow}
       {/* On a desk the search is the glass beside the app's name over the list. */}
-      {!isDesk && onSearch && <SearchRow onPress={onSearch} />}
+      {!isDesk && onSearch && <SearchTrigger label="Search sessions" onPress={onSearch} />}
       {/* Starred sessions stand over every project, under the verb that starts one. */}
       {sessions !== null && <PinnedSessions rows={pinned} context={rowContext} />}
       <SharedProjectsProvider client={member ? clientFor(member.machine.conn) : undefined}>
@@ -755,7 +755,7 @@ export function SessionsScreen(props: Props) {
           Sharing the first header's pixel avoids a doubled rule or a layout shift. */}
       <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-page before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-20 before:border-t before:border-edge-strong sm:max-h-full">
         {sessionExport.menu && <ExportChoices {...sessionExport.menu} />}
-        <SessionImport {...sessionImport.input} />
+        <FileInput {...sessionImport.input} />
         {/* The export toast hangs in the overlay layer, so it shows above the session
             search, whose rows have the same export action. */}
         {notices.page &&

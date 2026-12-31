@@ -41,7 +41,6 @@ import { Input } from '@/components/Input/Input';
 import { Select } from '@/components/Select/Select';
 import { Tabs } from '@/components/Tabs/Tabs';
 import { Text } from '@/components/Text/Text';
-import { Textarea } from '@/components/Textarea/Textarea';
 
 const VERDICT_WORD: Record<PromptAuditVerdict, string> = {
   keep: 'Keep',
@@ -476,7 +475,7 @@ function PromptPartDetail({
         {part.content}
       </pre>
       <div className="mt-(--layout-sm) flex flex-col gap-(--layout-gap) sm:flex-row sm:items-end">
-        <Textarea
+        <Input multiline
           aria-label={`Note about ${partLabel(part)}`}
           placeholder="What should change?"
           rows={2}

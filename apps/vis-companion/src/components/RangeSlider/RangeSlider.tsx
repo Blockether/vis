@@ -5,7 +5,8 @@ import { cn } from '@/lib/utils';
  * The range field's square track and thumb, with a finger-sized target. The input fills
  * its row, so the whole row takes a press; only the track paints the 4px line.
  */
-export function RangeSlider({ className = '', ...props }: InputHTMLAttributes<HTMLInputElement>) {
+export function RangeSlider({ className = '', overlay, ...props }: InputHTMLAttributes<HTMLInputElement> & { overlay?: boolean }) {
+  if (overlay) return <input type="range" className={className} {...props} />;
   const vertical = props['aria-orientation'] === 'vertical';
   return (
     <span className={cn('flex min-h-(--layout-choice-height) min-w-0 items-center mouse:min-h-(--layout-choice-height)', className)}>

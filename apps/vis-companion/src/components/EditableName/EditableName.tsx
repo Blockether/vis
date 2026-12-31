@@ -1,3 +1,4 @@
+import { Input } from '@/components/Input/Input';
 import { forwardRef, useState, type InputHTMLAttributes } from 'react';
 import { Button } from '@/components/Button/Button';
 import { cn } from '@/lib/utils';
@@ -18,7 +19,7 @@ export const EditableNameField = forwardRef<
   }
 >(function EditableNameField({ face, fit = 'content', ...props }, ref) {
   return (
-    <input
+    <Input bare
       ref={ref}
       className={`${face} appearance-none border-0 bg-transparent p-0 focus:outline-none ${
         fit === 'track' ? 'min-w-0 w-full' : ''

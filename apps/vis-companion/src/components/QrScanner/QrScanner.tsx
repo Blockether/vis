@@ -1,3 +1,4 @@
+import { FileInput } from '@/components/Input/Input';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Button } from '@/components/Button/Button';
 import { QrScannerView, type ScanPhase } from '@/components/QrScannerView/QrScannerView';
@@ -47,7 +48,7 @@ export function QrImagePicker({ initialImage, onCancel, onResult }: Props & { in
     return () => { cancelled = true; };
   }, [file]);
 
-  function read(files: FileList) {
+  function read(files: FileList | File[]) {
     if (file instanceof Blob) return;
     const image = Array.from(files).find(item => item.type.startsWith('image/'));
     setError(image ? '' : 'Choose an image containing a QR code.');
@@ -82,11 +83,7 @@ export function QrImagePicker({ initialImage, onCancel, onResult }: Props & { in
       }}>
       <div className={`flex flex-col items-center gap-(--layout-md) border border-dashed p-(--layout-xxl) text-center ${dragging ? 'border-accent bg-panel-2' : 'border-edge-strong'}`}>
         <p role="status">{file instanceof Blob ? 'Reading QR code…' : 'Paste a screenshot or drop a QR code image here.'}</p>
-        <input hidden ref={input} type="file" accept="image/*" aria-label="QR code image"
-          onChange={event => {
-            if (event.target.files?.length) read(event.target.files);
-            event.target.value = '';
-          }} />
+        <FileInput ref={input} accept="image/*" aria-label="QR code image" onFiles={read} />
         <Button type="button" disabled={file instanceof Blob} onClick={() => input.current?.click()}>Choose image</Button>
       </div>
       {error && <p role="alert" className="text-err">{error}</p>}

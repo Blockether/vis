@@ -481,7 +481,7 @@ function FolderSearch({
         onClear={() => setQuery('')}
         onKeyDown={onFieldKey}
         breadcrumbs={!typedSplit && (
-          <span className="flex min-w-0 shrink items-center overflow-hidden">
+          <>
             {crumbs.length > shown.length && (
               <span className="shrink-0 text-dialog-hint" aria-hidden>
                 …/
@@ -511,7 +511,7 @@ function FolderSearch({
                 </span>
               );
             })}
-          </span>
+          </>
         )}
       >
         {/* The new folder is the field's own text, so its verb stands in the field. It

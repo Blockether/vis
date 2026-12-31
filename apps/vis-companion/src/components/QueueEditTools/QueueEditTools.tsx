@@ -1,4 +1,5 @@
-import { useRef, useState, type ChangeEvent } from 'react';
+import { FileInput } from '@/components/Input/Input';
+import { useRef, useState } from 'react';
 import { keepKeyboard } from '@/lib/keyboard';
 import { PlusIcon } from '@/components/Icons/Icons';
 import { Button } from '@/components/Button/Button';
@@ -14,24 +15,9 @@ export function QueueEditTools({ onFiles, ...voice }: QueueEditToolsProps) {
 
   const mic = useDictation({ ...voice, onWaiting: setWaiting });
 
-  function receiveFiles(event: ChangeEvent<HTMLInputElement>) {
-    const input = event.currentTarget;
-    const files = Array.from(input.files ?? []);
-    // The input keeps no state of its own: the same file must be pickable twice.
-    input.value = '';
-    if (files.length) onFiles(files);
-  }
-
   return (
     <>
-      <input
-        ref={picker}
-        type="file"
-        aria-label="Choose files to attach"
-        multiple
-        className="hidden"
-        onChange={receiveFiles}
-      />
+      <FileInput ref={picker} multiple aria-label="Choose files to attach" onFiles={onFiles} />
       <Button
         variant="ghost"
         size="icon"

@@ -1,3 +1,4 @@
+import { Input } from '@/components/Input/Input';
 import { useRef, useImperativeHandle, type ComponentPropsWithRef, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { ClearIcon, CloseIcon, SearchIcon } from '@/components/Icons/Icons';
@@ -57,8 +58,12 @@ export function SearchInput({
       className,
     )}>
       <SearchMark />
-      {breadcrumbs}
-      <input
+      {breadcrumbs && (
+        <span className="flex min-w-0 items-center justify-end overflow-hidden face-app type-field">
+          {breadcrumbs}
+        </span>
+      )}
+      <Input bare
         ref={field}
         type="search"
         aria-keyshortcuts={shortcut}
