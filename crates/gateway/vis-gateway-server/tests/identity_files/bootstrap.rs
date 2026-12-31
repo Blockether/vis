@@ -405,6 +405,53 @@ fn remote_or_unpinned_slot_cannot_be_claimed() {
 }
 
 #[test]
+fn protected_start_refuses_before_unlock_without_operator_separation() {
+    const CHILD: &str = "VIS_TEST_OPERATOR_START";
+    if let Ok(mode) = std::env::var(CHILD) {
+        vis_gateway_server::main_with_startup(
+            vec![
+                "gateway".into(),
+                "start".into(),
+                format!("--identity={mode}"),
+                if mode == "disabled" {
+                    "--key-store=external"
+                } else {
+                    "--key-store=auto"
+                }
+                .into(),
+            ],
+            |_, _, _| Err(std::io::Error::other("reached unlock")),
+        )
+        .unwrap();
+        panic!("start bypassed the hook");
+    }
+    for mode in ["auto", "local", "remote", "disabled"] {
+        let home = Home::new("operator-home");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env_clear()
+            .env("HOME", &home.0)
+            .env("VIS_HOME", &home.0)
+            .env("TMPDIR", &home.0)
+            .env("VIS_LOGIN_ENV", "0")
+            .env(CHILD, mode)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(
+            stderr.contains("separate worker identity"),
+            "{mode}: {stderr}"
+        );
+        assert!(!stderr.contains("reached unlock"));
+    }
+}
+
+#[test]
 fn gateway_start_initializes_before_runtime() {
     const CHILD: &str = "VIS_TEST_BOOTSTRAP_START";
     if let Some(root) = std::env::var_os(CHILD) {
@@ -421,21 +468,24 @@ fn gateway_start_initializes_before_runtime() {
             "127.0.0.1",
             "--port",
             "0",
-            "--identity=local",
-            "--key-store",
-            "external",
+            "--identity=disabled",
         ];
         vis_gateway_server::main_with_startup(
             args.map(str::to_owned).into(),
             |home, mode, store| {
-                assert_eq!(store, KeyStore::External);
-                assert_eq!(mode, vis_gateway_server::IdentityMode::Local);
+                assert_eq!(store, KeyStore::Auto);
+                assert_eq!(mode, vis_gateway_server::IdentityMode::Disabled);
                 assert_eq!(
                     home,
                     std::path::Path::new(&std::env::var_os("VIS_HOME").unwrap())
                 );
-                let first = disk(&g, Some(&h), true).unwrap();
-                assert_eq!(disk(&g, Some(&h), false).unwrap(), first);
+                let _lease = with_host(&g, Some(&h), true, |host| host.start(&g.0, mode, store))
+                    .unwrap()
+                    .unwrap();
+                assert!(matches!(
+                    fs::File::open(&g.0).unwrap().try_lock(),
+                    Err(std::fs::TryLockError::WouldBlock)
+                ));
                 fs::write(home.join("ready"), b"ok").unwrap();
                 Err(std::io::Error::other("stop after bootstrap"))
             },
@@ -459,6 +509,7 @@ fn gateway_start_initializes_before_runtime() {
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
     assert!(stderr.contains("stop after bootstrap"), "{stderr}");
     assert_eq!(fs::read(home.0.join("ready")).unwrap(), b"ok");
 }

@@ -373,7 +373,7 @@ pub fn main_with(args: Vec<String>) -> io::Result<()> {
             });
         }
     }
-    main_with_startup(args, |_, mode, store| unconfigured(mode, store))
+    dispatch(args, |_, mode, store| unconfigured(mode, store))
 }
 
 fn unconfigured(mode: IdentityMode, store: KeyStore) -> io::Result<()> {
@@ -465,6 +465,28 @@ fn unconfigured_start_never_grants_explicit_requests_or_echoes_values() {
 /// The trusted launcher supplies protected storage for the selected home.
 /// Without a backend the legacy entry point never enrolls an identity.
 pub fn main_with_startup(
+    args: Vec<String>,
+    mut startup: impl FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>,
+) -> io::Result<()> {
+    dispatch(args, |home, mode, store| {
+        // Disabled still needs the host's vacancy check and lifetime lease.
+        if (mode, store) != (IdentityMode::Disabled, KeyStore::Auto) {
+            require_operator_separation()?;
+        }
+        startup(home, mode, store)
+    })
+}
+
+// No shipped launcher binds every worker and descendant to a separate OS
+// principal. A jail preference, a different HOME or a UID check is not proof.
+fn require_operator_separation() -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "VIS-FED serving requires a separate worker identity. This launcher cannot provide one.",
+    ))
+}
+
+fn dispatch(
     args: Vec<String>,
     startup: impl FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>,
 ) -> io::Result<()> {

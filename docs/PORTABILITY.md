@@ -17,6 +17,34 @@ The gateway uses installed runtime packages. A missing package fails without an 
 
 The pinned Windows sidecar fixture checks staging, ACLs, streams, ConPTY and Job Object cleanup. The CI text turn runs without confinement. No AppContainer can open the NUL device. The jailed shell supplies a `sitecustomize` shim: `os.devnull` names a scratch file, and `os.mkdir(mode=0o700)` keeps the inherited ACL. [Windows copy-in policy](subsystems/guest.md#windows-x64-copy-in-and-project-grants)
 
+## VIS-FED operator boundary
+
+The operator trusts the launcher, gateway and other unsandboxed programs under
+that account. A same-account program can change startup files or influence a
+future operator session. Private file modes, a different `HOME`, a loopback
+address and a matching peer UID do not authenticate a terminal.
+
+No shipped launcher supplies a separate OS identity for all workers. Protected
+service startup therefore refuses `Auto`, `Local` and `Remote`, independent of
+sandbox settings. `Disabled` still requires a vacant installation and its lock.
+Ordinary builds without an installation keep their legacy startup. Offline LOCAL
+operations do not authorize a listener or general-purpose agent socket.
+
+Before enabling service, the launcher must enforce all of these conditions:
+
+- Workers and descendants cannot read keys, agent state or gateway home. They
+  cannot replace the launcher, its dependencies, shell startup files or their
+  parent directories, including through project aliases and host file tools.
+- They cannot use privileged IPC, inherited handles, the operator's terminal,
+  process inspection, signals or debugging to control the operator or gateway.
+- The boundary applies before work starts and survives reuse, restarts and
+  sandbox preference changes. Missing evidence must stop launch.
+
+macOS Seatbelt still runs under the operator account and permits terminal I/O.
+Linux namespaces do not establish a distinct host account. Landlock alone
+retains host PIDs and path-based IPC. Neither backend proves this boundary.
+Windows and other targets are unsupported for protected serving too.
+
 ## Linux jail
 
 `vis-policy::Profile` feeds Seatbelt and the Linux jail. Linux uses Landlock signal scope on ABI 6 or later. WSL1 is unsupported. Load or launch failure blocks the child. Host file doors still check live rules after launch. [Linux jail rules](subsystems/guest.md#linux-namespaces-and-landlock)

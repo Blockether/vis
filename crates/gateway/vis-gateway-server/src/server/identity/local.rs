@@ -94,6 +94,8 @@ impl<'a, 'slot> LocalHttp<'a, 'slot> {
                 "LOCAL unlocked. Authenticated serving is not enabled. No listener started.",
             );
         }
+        crate::require_operator_separation()
+            .map_err(|_| "LOCAL serving requires a separate worker identity.")?;
         loopback(&options.host)?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

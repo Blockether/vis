@@ -220,6 +220,7 @@ impl Headless<'_> {
     /// Dedicated service start. Set VIS_HOME to the pinned canonical home.
     /// Both pipes are closed and keys dropped before the login shell can run.
     pub fn run(self) -> io::Result<()> {
+        crate::require_operator_separation()?;
         self.start(|expected| {
             let args = ["gateway", "start", "--key-store=external"].map(str::to_owned);
             crate::main_with_startup(args.into(), |home, mode, store| {
