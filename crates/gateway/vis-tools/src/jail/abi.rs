@@ -1,5 +1,7 @@
 //! Load the pinned jail C ABI from a verified staged resource.
 
+mod leaf;
+
 use super::launch::{LaunchStep, PassedFd};
 use crate::worker::host::blocked_env;
 use serde::Deserialize;
@@ -300,7 +302,7 @@ impl Jail {
 
     // Finish all fallible preparation before the authorization point. The
     // returned guard covers the native call, not the lifetime of the child.
-    pub(super) fn spawn_checked<G>(
+    fn spawn_checked<G>(
         &self,
         command: &Command,
         policy: &LaunchPolicy,
